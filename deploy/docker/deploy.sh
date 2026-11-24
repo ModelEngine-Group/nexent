@@ -671,7 +671,6 @@ get_compose_version() {
 }
 
 disable_dashboard() {
-  update_env_var "DISABLE_CELERY_FLOWER" "true"
 }
 
 docker_monitoring_active_services() {
@@ -1153,8 +1152,9 @@ prepare_core_service_deployment() {
 
   for service in "$@"; do
     case "$service" in
-      nexent-config) image="${NEXENT_MANAGEMENT_IMAGE:-nexent/nexent-management:latest}" ;;
-      nexent-runtime) image="${NEXENT_RUNTIME_IMAGE:-nexent/nexent-runtime:latest}" ;;
+      nexent-config|nexent-mcp) image="${NEXENT_MANAGEMENT_IMAGE:-}" ;;
+      nexent-runtime) image="${NEXENT_RUNTIME_IMAGE:-}" ;;
+      nexent-ops) image="${NEXENT_OPS_IMAGE:-}" ;;
       nexent-gateway) image="${NEXENT_GATEWAY_IMAGE:-}" ;;
       nexent-web) image="${NEXENT_WEB_IMAGE:-}" ;;
       *) image="${NEXENT_IMAGE:-}" ;;

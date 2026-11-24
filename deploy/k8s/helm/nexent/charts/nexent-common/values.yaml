@@ -30,6 +30,8 @@ config:
   timezone: "Asia/Shanghai"
   fileCleanse:
     enabled: "true"
+    parseThreadsPerProcess: "2"
+    preloadModels: "unstructured_default"
   fileStream:
     timeoutSeconds: "900"
   # Service URLs (internal)
@@ -99,9 +101,6 @@ config:
     jwtExpiry: "7200"
     debugJwtExpireSeconds: "0"
     inviteCode: "nexent2025"
-  fileCleanse:
-    parseThreadsPerProcess: "2"
-    preloadModels: "unstructured_default"
   enableUploadImage: "false"
   telemetry:
     enabled: "false"

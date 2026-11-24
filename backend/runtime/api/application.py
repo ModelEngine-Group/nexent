@@ -17,6 +17,7 @@ from nexent.core.concurrency import (
     clear_default_thread_manager,
     set_default_thread_manager,
 )
+from runtime.trajectory import configure_runtime_trajectory
 from runtime.agentos.ephemeral import create_ephemeral_run_router
 from runtime.agentos.evaluation import create_evaluation_router
 from runtime.agentos.knowledge import create_knowledge_router
@@ -79,8 +80,6 @@ async def runtime_lifespan(_app):
             ),
             fn,
         )
-
-    from infrastructure.trace.bootstrap import local_trajectory_processor
 
     try:
         configuration_runtime = await start_system_configuration(run_configuration_io)
@@ -146,6 +145,8 @@ async def runtime_lifespan(_app):
                         finally:
                             clear_default_thread_manager(runtime_thread_manager)
 
+
+local_trajectory_processor = configure_runtime_trajectory()
 
 app = create_app(
     title="Nexent Runtime API",

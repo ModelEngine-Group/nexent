@@ -42,15 +42,15 @@ usage() {
 用法：deploy/images/build.sh [选项]
 
 选项：
-  --images LIST              逗号分隔的镜像列表：all,main,management,runtime,gateway,web,mcp,terminal,docs,sandbox,sandbox-full
+  --images LIST              逗号分隔的镜像列表：all,management,runtime,ops,gateway,web,mcp,terminal,docs,sandbox,sandbox-full
   --image IMAGE              兼容参数，等同于只传一个 --images
-  --all                      构建全部镜像
-  --main                     构建 nexent/nexent
+  --all                      构建默认镜像集合
   --management               构建 nexent/nexent-management
   --runtime                  构建 nexent/nexent-runtime
+  --mcp                      构建 Nexent MCP 后端和代理镜像
+  --ops                      构建 Nexent Ops 后端
   --gateway                  构建 nexent/nexent-gateway
   --web                      构建 nexent/nexent-web
-  --mcp                      构建 nexent/nexent-mcp
   --terminal                 构建 nexent/nexent-ubuntu-terminal
   --docs                     构建 nexent/nexent-docs
   --sandbox                  构建默认轻量沙箱 nexent/nexent-sandbox
@@ -60,7 +60,7 @@ usage() {
   --version VERSION          镜像 tag，例如 v2.2.1 或 latest。默认读取根目录 VERSION
   --registry general|mainland
   --dependency-variant cpu|gpu
-                             Management 与 Runtime 模型依赖变体，默认 cpu
+                             Management 和 Runtime 模型依赖变体，默认 cpu
   --terminal-variant slim|conda
                              terminal 镜像变体，默认 slim
   --push
@@ -76,15 +76,15 @@ USAGE
 Usage: deploy/images/build.sh [options]
 
 Options:
-  --images LIST              Comma-separated image list: all,main,management,runtime,gateway,web,mcp,terminal,docs,sandbox,sandbox-full
+  --images LIST              Comma-separated image list: all,management,runtime,ops,gateway,web,mcp,terminal,docs,sandbox,sandbox-full
   --image IMAGE              Compatibility alias for --images with one image
-  --all                      Build all images
-  --main                     Build nexent/nexent
+  --all                      Build the default image set
   --management               Build nexent/nexent-management
   --runtime                  Build nexent/nexent-runtime
+  --mcp                      Build the Nexent MCP backend and proxy images
+  --ops                      Build the Nexent Ops backend
   --gateway                  Build nexent/nexent-gateway
   --web                      Build nexent/nexent-web
-  --mcp                      Build nexent/nexent-mcp
   --terminal                 Build nexent/nexent-ubuntu-terminal
   --docs                     Build nexent/nexent-docs
   --sandbox                  Build the default lightweight nexent/nexent-sandbox image
@@ -94,7 +94,7 @@ Options:
   --version VERSION          Image tag, for example v2.2.1 or latest. Defaults to root VERSION.
   --registry general|mainland
   --dependency-variant cpu|gpu
-                             Management and Runtime model dependencies. Defaults to cpu.
+                             Management and Runtime model dependency variant. Defaults to cpu.
   --terminal-variant slim|conda
                              terminal image variant. Defaults to slim.
   --push
@@ -111,11 +111,11 @@ while [ $# -gt 0 ]; do
     --images) IMAGES="$2"; shift 2 ;;
     --all) REQUESTED_IMAGES=(all); shift ;;
     --gateway) REQUESTED_IMAGES+=("gateway"); shift ;;
-    --main) REQUESTED_IMAGES+=("main"); shift ;;
     --management) REQUESTED_IMAGES+=("management"); shift ;;
     --runtime) REQUESTED_IMAGES+=("runtime"); shift ;;
+    --mcp) REQUESTED_IMAGES+=("management" "mcp"); shift ;;
+    --ops) REQUESTED_IMAGES+=("ops"); shift ;;
     --web) REQUESTED_IMAGES+=("web"); shift ;;
-    --mcp) REQUESTED_IMAGES+=("mcp"); shift ;;
     --terminal) REQUESTED_IMAGES+=("terminal"); shift ;;
     --docs) REQUESTED_IMAGES+=("docs"); shift ;;
     --sandbox) REQUESTED_IMAGES+=("sandbox"); shift ;;
@@ -162,7 +162,7 @@ add_image_if_missing() {
 }
 
 select_all_images() {
-  SELECTED_IMAGES=(main management runtime gateway web mcp terminal docs sandbox)
+  SELECTED_IMAGES=(management runtime ops gateway web mcp terminal docs sandbox)
 }
 
 select_images_from_csv() {
@@ -180,7 +180,7 @@ select_images_from_csv() {
       all)
         select_all_images
         ;;
-      main|management|runtime|gateway|web|mcp|terminal|docs|sandbox|sandbox-full)
+      management|runtime|ops|gateway|web|mcp|terminal|docs|sandbox|sandbox-full)
         add_image_if_missing "$normalized"
         ;;
       *)
@@ -199,13 +199,14 @@ select_images_from_csv() {
 image_tui_multiselect() {
   [ -t 0 ] || return 1
 
-  local images=(main management runtime gateway web mcp terminal docs sandbox sandbox-full)
+  local images=(management runtime ops gateway web mcp terminal docs sandbox sandbox-full)
   local details=(
-    "$(deployment_i18n image_build.detail.main)"
     "Independent Management API and configuration"
     "Independent AgentOS model and Agent execution Runtime"
+    "Independent Operations backend"
     "Independent authentication and streaming Gateway"
     "$(deployment_i18n image_build.detail.web)"
+    "$(deployment_i18n image_build.detail.data_process)"
     "$(deployment_i18n image_build.detail.mcp)"
     "$(deployment_i18n image_build.detail.terminal)"
     "$(deployment_i18n image_build.detail.docs)"
@@ -310,11 +311,11 @@ run_interactive_configuration() {
       else
         echo "Images:"
       fi
-      echo "  main, web, mcp, terminal, docs, sandbox, sandbox-full"
+      echo "  management, runtime, ops, gateway, web, mcp, terminal, docs, sandbox, sandbox-full"
       if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-        IMAGES="$(prompt_choice "请输入镜像（默认：main,web）：" "main,web")"
+        IMAGES="$(prompt_choice "请输入镜像（默认：management,runtime,ops,gateway,web）：" "management,runtime,ops,gateway,web")"
       else
-        IMAGES="$(prompt_choice "Enter images (default: main,web): " "main,web")"
+        IMAGES="$(prompt_choice "Enter images (default: management,runtime,ops,gateway,web): " "management,runtime,ops,gateway,web")"
       fi
     fi
   fi
@@ -402,9 +403,9 @@ case "$DEPENDENCY_VARIANT" in
   cpu|gpu) ;;
   *)
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      echo "不支持的模型依赖变体：$DEPENDENCY_VARIANT" >&2
+      echo "不支持的 Management 和 Runtime 模型依赖变体：$DEPENDENCY_VARIANT" >&2
     else
-      echo "Unsupported model dependency variant: $DEPENDENCY_VARIANT" >&2
+      echo "Unsupported Management and Runtime model dependency variant: $DEPENDENCY_VARIANT" >&2
     fi
     exit 1
     ;;
@@ -538,7 +539,6 @@ build_one() {
 build_selected_image() {
   case "$1" in
     gateway) build_one nexent-gateway "$DOCKERFILE_DIR/gateway/Dockerfile" "${PY_MIRROR_ARGS[@]}" ;;
-    main) build_one nexent "$DOCKERFILE_DIR/main/Dockerfile" "${PY_MIRROR_ARGS[@]}" ;;
     management|runtime)
       local role="$1"
       local image_name="nexent-$role"
@@ -547,6 +547,7 @@ build_selected_image() {
       build_one "$image_name" "$DOCKERFILE_DIR/main/Dockerfile" --target "$role" \
         --build-arg MODEL_DEPENDENCY_VARIANT="$DEPENDENCY_VARIANT" "${PY_MIRROR_ARGS[@]}"
       ;;
+    ops) build_one "nexent-$1" "$DOCKERFILE_DIR/$1/Dockerfile" "${PY_MIRROR_ARGS[@]}" ;;
     web) build_one nexent-web "$DOCKERFILE_DIR/web/Dockerfile" \
       --build-arg MAX_KNOWLEDGE_FILE_SIZE_MB="${MAX_KNOWLEDGE_FILE_SIZE_MB:-100}" \
       "${WEB_MIRROR_ARGS[@]}" ;;
@@ -584,9 +585,9 @@ select_images_from_components() {
         ;;
       application)
         add_image_if_missing gateway
-        add_image_if_missing main
         add_image_if_missing management
         add_image_if_missing runtime
+        add_image_if_missing ops
         add_image_if_missing web
         add_image_if_missing mcp
         ;;

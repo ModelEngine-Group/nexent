@@ -28,14 +28,14 @@ from management.db.identity.membership import (
     locked_members,
 )
 from management.db.identity.roles import replace_member_roles
-from management.db.models import (
+from management.db.identity.models import (
     TenantGroupInfo,
     TenantGroupUser,
     UserOAuthAccount,
     UserTenant,
 )
 from infrastructure.rdb.orm import as_dict
-from management.db.trajectory.repository import detach_owner
+from infrastructure.rdb.trajectory.repository import detach_owner
 from permissions.role_assignment import check_managed_target
 
 logger = logging.getLogger(__name__)

@@ -106,7 +106,7 @@ from nexent.core.concurrency import (
     ManagedTaskSpec,
     run_blocking,
 )
-from ops.api.access import router as ops_access_router
+from management.api.permission.ops_access import router as ops_access_router
 
 from backend.http.server.app_factory import create_app
 

@@ -53,7 +53,7 @@ def test_management_packages_bootstrap_at_the_migration_runner_paths():
     dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(
         encoding="utf-8"
     )
-    management = dockerfile.split("FROM backend-common AS management\n", 1)[1].split(
+    management = dockerfile.split("FROM management-base AS management\n", 1)[1].split(
         "\nFROM ", 1
     )[0]
     runner = (ROOT / "deploy/common/run-sql-migrations.sh").read_text(encoding="utf-8")

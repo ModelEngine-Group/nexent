@@ -155,6 +155,7 @@ jobs:
           cd ..
 
       - name: Run all tests and collect coverage
+        id: unit-tests
         # Configure NEXENT_PYTEST_WORKERS in the runner environment; the default is the CPU count.
         env:
           NEXENT_PYTEST_TMPDIR: ${{ runner.temp }}/nexent-pytest-${{ github.run_id }}-${{ github.run_attempt }}

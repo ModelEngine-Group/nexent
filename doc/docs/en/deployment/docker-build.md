@@ -11,7 +11,7 @@ bash deploy/images/build.sh
 
 # Build selected images with a fixed version tag
 bash build.sh \
-  --images management,runtime,web,mcp,terminal \
+  --images management,runtime,ops,gateway,web,mcp,terminal \
   --version v2.5.0 \
   --registry general \
   --platform linux/amd64,linux/arm64 \
@@ -19,7 +19,7 @@ bash build.sh \
 
 # Build the same image set as latest
 bash build.sh \
-  --images management,runtime,web,mcp \
+  --images management,runtime,ops,gateway,web,mcp \
   --version latest \
   --registry general \
   --platform linux/amd64 \
@@ -32,7 +32,7 @@ bash build.sh --web --docs --version v2.5.0 --dry-run
 bash build.sh --web --version v2.5.0 --no-cache
 ```
 
-The root `build.sh` forwards image builds to `deploy/images/build.sh`. Use `bash build.sh --package ...` to forward to the offline package builder. When run in a terminal without arguments, `build.sh` prompts for images, image version (`latest` or root `VERSION`), and image source. The interactive defaults are images `main,web` and version `latest`. Use `--interactive` to force the same prompts.
+The root `build.sh` forwards image builds to `deploy/images/build.sh`. Use `bash build.sh --package ...` to forward to the offline package builder. When run in a terminal without arguments, `build.sh` prompts for images, image version (`latest` or root `VERSION`), and image source. The interactive defaults are images `management,runtime,ops,gateway,web` and version `latest`. Use `--interactive` to force the same prompts.
 
 `--platform` and `--no-cache` are command-line only. Omit `--platform` to build for the local architecture. The `mainland` web build also uses `--no-cache` automatically to avoid stale frontend dependency caches.
 
@@ -59,11 +59,9 @@ The runtime mechanism is image-variant agnostic. Keep `NEXENT_SANDBOX_DOCKER_IMA
 When building Management or Runtime, `deploy/images/build.sh` prepares `model-assets` automatically: it first uses an existing root `model-assets` directory, then tries `~/model-assets`, and otherwise clones the Hugging Face repository and runs `git lfs pull`. If you run `docker build` directly, prepare `model-assets` in the repository root first.
 
 Image options:
-- `--main` builds `nexent`
 - `--web` builds `nexent-web`
-- `--management` builds `nexent-management`
-- `--runtime` builds `nexent-runtime`
-- `--mcp` builds `nexent-mcp`
+- `--mcp` builds the shared `nexent-management` backend and the `nexent-mcp` proxy image. Use `--images mcp` to build just the proxy. The deployed MCP backend runs in a separate container using the Management image.
+- `--ops` builds the `nexent-ops` backend image.
 - `--terminal` builds `nexent-ubuntu-terminal`
 - `--docs` builds `nexent-docs`
 - `--sandbox` builds the default lightweight `nexent-sandbox`
@@ -74,8 +72,8 @@ Image options:
 docker buildx create --name nexent_builder --use
 
 # 🚀 build application for multiple architectures
-docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t nexent/nexent -f deploy/images/dockerfiles/main/Dockerfile . --push
-docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t ccr.ccs.tencentyun.com/nexent-hub/nexent -f deploy/images/dockerfiles/main/Dockerfile . --push
+bash build.sh --images management,runtime,ops --platform linux/amd64,linux/arm64 --registry general --push
+bash build.sh --images management,runtime,ops --platform linux/amd64,linux/arm64 --registry mainland --push
 
 # 🌐 build web frontend for multiple architectures
 docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t nexent/nexent-web -f deploy/images/dockerfiles/web/Dockerfile . --push
@@ -97,12 +95,8 @@ docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t ccr.c
 ### 💻 Local Development Build
 
 ```bash
-bash deploy/images/build.sh --management --runtime --version latest --load
-```
-
-```bash
 # 🚀 Build application image (current architecture only)
-docker build --progress=plain -t nexent/nexent -f deploy/images/dockerfiles/main/Dockerfile .
+bash build.sh --images management,runtime,ops --load
 
 # 🌐 Build web frontend image (current architecture only)
 docker build --progress=plain -t nexent/nexent-web -f deploy/images/dockerfiles/web/Dockerfile .
@@ -138,10 +132,10 @@ docker builder prune -f && docker system prune -f
 
 ### 🔧 Image Descriptions
 
-#### Main Application Image (nexent/nexent)
-- Contains backend API service
-- Built from `deploy/images/dockerfiles/main/Dockerfile`
-- Provides core agent services
+#### Backend Images
+- `nexent/nexent-management` provides the Management API and hosts the MCP backend.
+- `nexent/nexent-runtime` runs AgentOS.
+- `nexent/nexent-ops` provides operations and monitoring APIs.
 
 #### Web Frontend Image (nexent/nexent-web)
 - Contains Next.js frontend application
@@ -186,7 +180,7 @@ Repository selection depends on `--registry` and `--push`:
 - `--registry mainland` without `--push` still builds local `nexent/*` tags while using mainland build mirrors.
 
 All images include:
-- `nexent/nexent` - Main application backend service
+- `nexent/nexent-management`, `nexent/nexent-runtime`, and `nexent/nexent-ops` - Backend services
 - `nexent/nexent-web` - Next.js frontend application
 - `nexent/nexent-docs` - Vitepress documentation site
 - `nexent/nexent-mcp` - MCP server proxy service
