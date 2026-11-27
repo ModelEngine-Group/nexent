@@ -10,6 +10,7 @@ import {
   FileIcon,
   FileSpreadsheetIcon,
   FileTextIcon,
+  ImageIcon,
   MusicIcon,
   PlusIcon,
   PresentationIcon,
@@ -189,6 +190,10 @@ const AttachmentPreview: FC<{
   const name = attachment.name || "Untitled";
   const contentType = attachment.contentType;
   const extension = name.split(".").pop()?.toLowerCase() || "";
+  const isHtml =
+    extension === "html" ||
+    extension === "htm" ||
+    contentType?.split(";")[0]?.trim().toLowerCase() === "text/html";
   const isImage =
     type === "image" ||
     contentType?.startsWith("image/") === true ||
@@ -211,11 +216,18 @@ const AttachmentPreview: FC<{
     attachment.content?.[0]?.image ||
     attachment.content?.[0]?.data;
   const thumbnailUrl = isComposer ? localImageUrl : remoteFileUrl;
-  const canOpenRemotePreview = Boolean(objectName || attachment.preview_url);
+  const localHtmlFile = isComposer && isHtml ? attachment.file : undefined;
+  const canOpenLocalPreview = Boolean(localImageUrl || localHtmlFile);
+  const htmlPreviewUrl = isHtml
+    ? remoteFileUrl || attachment.download_url
+    : undefined;
+  const canOpenRemotePreview = Boolean(
+    objectName || attachment.preview_url || htmlPreviewUrl
+  );
 
   const handleCardClick = () => {
     if (isComposer) {
-      if (isImage && localImageUrl) setIsLocalPreviewOpen(true);
+      if (canOpenLocalPreview) setIsLocalPreviewOpen(true);
       return;
     }
     if (canOpenRemotePreview) setIsRemotePreviewOpen(true);
@@ -235,71 +247,93 @@ const AttachmentPreview: FC<{
     }
   };
 
-  // Composer mode renders a compact single-line chip inside the input box:
-  // blue document icon (or image thumbnail), truncated name, always-visible ×.
   if (isComposer) {
+    const fileSize = formatFileSize(attachment.file?.size ?? attachment.size);
+    const CardContent = canOpenLocalPreview ? "button" : "div";
     return (
       <>
-        <div
-          className="group/attachment flex h-8 max-w-65 items-center gap-2 rounded-lg border bg-card py-1 pl-2 pr-1 text-left"
-          onClick={handleCardClick}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              handleCardClick();
+        <div className="flex w-60 max-w-full items-center gap-1 rounded-lg border border-[var(--color-border-separator)] bg-card p-2">
+          <CardContent
+            className={cn(
+              "flex min-w-0 flex-1 items-center gap-2 text-left",
+              canOpenLocalPreview &&
+                "rounded-base focus-visible:outline-2 focus-visible:outline-primary"
+            )}
+            type={canOpenLocalPreview ? "button" : undefined}
+            onClick={canOpenLocalPreview ? handleCardClick : undefined}
+            aria-label={
+              canOpenLocalPreview
+                ? t("chat.attachments.preview", { name })
+                : undefined
             }
-          }}
-          role={isImage && localImageUrl ? "button" : undefined}
-          tabIndex={isImage && localImageUrl ? 0 : undefined}
-          aria-label={
-            isImage && localImageUrl
-              ? t("chat.attachments.preview", { name })
-              : undefined
-          }
-        >
-          {isImage && thumbnailUrl ? (
-            <img
-              src={thumbnailUrl}
-              alt={name}
-              className="size-5 shrink-0 rounded object-cover"
-            />
-          ) : (
-            <span className="shrink-0 text-blue-600 [&_svg]:size-4">
-              {getFileIcon(name, contentType)}
-            </span>
-          )}
-          <span className="min-w-0 flex-1 truncate text-sm leading-5 text-[#191919]">
-            {name}
-          </span>
-          <AttachmentPrimitive.Remove
-            aria-label={t("chat.attachments.remove", { name })}
-            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-black/5 hover:text-foreground"
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => event.stopPropagation()}
           >
-            <XIcon className="size-3.5" />
+            <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-base bg-brand-soft text-primary">
+              {isImage && thumbnailUrl ? (
+                <img
+                  src={thumbnailUrl}
+                  alt=""
+                  className="size-full object-cover"
+                />
+              ) : (
+                (getFileIcon(name, contentType) ?? (
+                  <ImageIcon className="size-5" />
+                ))
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span
+                className="block truncate text-sm font-medium leading-5 text-foreground"
+                title={name}
+              >
+                {name}
+              </span>
+              {fileSize && (
+                <span className="block text-xs leading-4 text-[var(--color-text-secondary)]">
+                  {fileSize}
+                </span>
+              )}
+            </span>
+          </CardContent>
+          <AttachmentPrimitive.Remove
+            type="button"
+            aria-label={t("chat.attachments.remove", { name })}
+            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-base text-foreground hover:bg-accent"
+          >
+            <XIcon className="size-4" />
           </AttachmentPrimitive.Remove>
         </div>
 
-        <Dialog open={isLocalPreviewOpen} onOpenChange={setIsLocalPreviewOpen}>
-          <DialogContent
-            className="flex max-h-[80vh] max-w-3xl flex-col p-0"
-            onOpenAutoFocus={(event) => event.preventDefault()}
+        {localHtmlFile ? (
+          <FilePreviewDrawer
+            open={isLocalPreviewOpen}
+            onClose={() => setIsLocalPreviewOpen(false)}
+            source="local"
+            file={localHtmlFile}
+          />
+        ) : (
+          <Dialog
+            open={isLocalPreviewOpen}
+            onOpenChange={setIsLocalPreviewOpen}
           >
-            <DialogHeader className="border-b px-4 py-3">
-              <h2 className="truncate text-base font-medium">{name}</h2>
-            </DialogHeader>
-            {localImageUrl && (
-              <div className="flex min-h-0 flex-1 items-center justify-center p-4">
-                <img
-                  src={localImageUrl}
-                  alt={name}
-                  className="max-h-[calc(70vh-60px)] max-w-full object-contain"
-                />
-              </div>
-            )}
-          </DialogContent>
-        </Dialog>
+            <DialogContent
+              className="flex max-h-[80vh] max-w-3xl flex-col p-0"
+              onOpenAutoFocus={(event) => event.preventDefault()}
+            >
+              <DialogHeader className="border-b px-4 py-3">
+                <h2 className="truncate text-base font-medium">{name}</h2>
+              </DialogHeader>
+              {localImageUrl && (
+                <div className="flex min-h-0 flex-1 items-center justify-center p-4">
+                  <img
+                    src={localImageUrl}
+                    alt={name}
+                    className="max-h-[calc(70vh-60px)] max-w-full object-contain"
+                  />
+                </div>
+              )}
+            </DialogContent>
+          </Dialog>
+        )}
       </>
     );
   }
@@ -400,7 +434,7 @@ const AttachmentPreview: FC<{
           fileName={name}
           fileType={contentType || attachment.type}
           fileSize={attachment.size}
-          previewUrl={""}
+          previewUrl={htmlPreviewUrl}
           downloadUrl={attachment.download_url}
           onClose={() => setIsRemotePreviewOpen(false)}
         />
@@ -455,7 +489,7 @@ export const ComposerAttachments: FC<{ className?: string }> = ({
   className,
 }) => {
   return (
-    <div className={cn("flex flex-wrap gap-2 px-2 py-1", className)}>
+    <div className={cn("flex min-w-0 flex-wrap gap-2", className)}>
       <ComposerPrimitive.Attachments>
         {({ attachment }) => {
           return <AttachmentPreview attachment={attachment} mode="composer" />;

@@ -86,7 +86,10 @@ with patch('management.db.file.attachment.minio_client', minio_client_mock):
         delete_file,
         file_exists,
         generate_object_name,
+        get_file_size_from_minio,
+        get_file_size_from_minio_strict,
         get_file_stream,
+        get_file_url,
         upload_file,
         upload_fileobj,
     )
@@ -439,6 +442,116 @@ class TestUploadFileobj:
         result = upload_fileobj(file_obj, 'test.txt', 'bucket')
 
         assert result['success'] is True
+
+
+class TestGetFileUrl:
+    """Test cases for get_file_url function"""
+
+    def test_get_file_url_success(self):
+        """Test successful presigned URL generation"""
+        minio_client_mock.get_file_url.return_value = (True, 'http://example.com/presigned-url')
+
+        result = get_file_url('attachments/test.txt', 'bucket', 7200)
+
+        assert result['success'] is True
+        assert result['url'] == 'http://example.com/presigned-url'
+        assert result['object_name'] == 'attachments/test.txt'
+        assert result['expires_in'] == 7200
+        assert 'error' not in result
+        # Default callers keep the internal signing authority (external=False).
+        minio_client_mock.get_file_url.assert_called_once_with(
+            'attachments/test.txt', 'bucket', 7200, external=False
+        )
+
+    def test_get_file_url_forwards_external_opt_in(self):
+        """Partner direct-link callers opt into the external signing authority."""
+        minio_client_mock.get_file_url.reset_mock()
+        minio_client_mock.get_file_url.return_value = (True, 'https://files.example.com/presigned-url')
+
+        result = get_file_url('attachments/test.txt', 'bucket', 7200, external=True)
+
+        assert result['success'] is True
+        minio_client_mock.get_file_url.assert_called_once_with(
+            'attachments/test.txt', 'bucket', 7200, external=True
+        )
+
+    def test_get_file_url_failure(self):
+        """Test get_file_url handles URL generation failure"""
+        minio_client_mock.get_file_url.return_value = (False, 'URL generation failed')
+
+        result = get_file_url('attachments/test.txt', 'bucket', 7200)
+
+        assert result['success'] is False
+        assert result['error'] == 'URL generation failed'
+
+
+class TestGetFileSizeFromMinio:
+    """Test cases for get_file_size_from_minio function"""
+
+    def test_get_file_size_from_minio_success(self):
+        """Test successful file size retrieval"""
+        minio_client_mock.get_file_size.return_value = 1024
+
+        size = get_file_size_from_minio('attachments/test.txt', 'bucket')
+
+        assert size == 1024
+        minio_client_mock.get_file_size.assert_called_once_with('attachments/test.txt', 'bucket')
+
+    def test_get_file_size_from_minio_uses_default_bucket(self):
+        """Test get_file_size_from_minio uses default bucket when not specified"""
+        minio_client_mock.get_file_size.return_value = 2048
+
+        size = get_file_size_from_minio('attachments/test.txt')
+
+        assert size == 2048
+        assert minio_client_mock.get_file_size.call_args_list[-1] == call(
+            'attachments/test.txt', 'test-bucket'
+        )
+
+    @patch('management.db.file.attachment.minio_client')
+    def test_get_file_size_from_minio_calls_ensure_initialized(self, mock_client):
+        """Test get_file_size_from_minio calls _ensure_initialized before accessing storage_config.
+
+        Regression test: prior to the fix, accessing storage_config without calling
+        _ensure_initialized() first would raise AttributeError when the MinioClient
+        singleton was not yet initialized (lazy init).
+        """
+        # Simulate uninitialized client: _storage_client is None, so _ensure_initialize
+        # must be called before storage_config can be accessed.
+        mock_client._storage_client = None
+        mock_client._ensure_initialized = MagicMock(return_value=False)
+        mock_client.storage_config.default_bucket = 'default-bucket'
+        mock_client.get_file_size.return_value = 4096
+
+        size = get_file_size_from_minio('attachments/test.txt')
+
+        mock_client._ensure_initialized.assert_called_once()
+        assert size == 4096
+        mock_client.get_file_size.assert_called_once_with('attachments/test.txt', 'default-bucket')
+
+    @patch('management.db.file.attachment.minio_client')
+    def test_get_file_size_from_minio_with_explicit_bucket(self, mock_client):
+        """Test get_file_size_from_minio uses explicit bucket when provided."""
+        mock_client._ensure_initialized = MagicMock()
+        mock_client.get_file_size.return_value = 2048
+
+        size = get_file_size_from_minio('attachments/test.txt', bucket='explicit-bucket')
+
+        mock_client._ensure_initialized.assert_called_once()
+        mock_client.get_file_size.assert_called_once_with('attachments/test.txt', 'explicit-bucket')
+
+    @patch('management.db.file.attachment.minio_client')
+    def test_get_file_size_from_minio_strict_normalizes_and_preserves_missing(self, mock_client):
+        mock_client.get_file_size_strict.return_value = None
+
+        size = get_file_size_from_minio_strict(
+            's3://source-bucket/knowledge_base/test.txt'
+        )
+
+        assert size is None
+        mock_client.get_file_size_strict.assert_called_once_with(
+            'knowledge_base/test.txt', 'source-bucket'
+        )
 
 
 class TestDeleteFile:

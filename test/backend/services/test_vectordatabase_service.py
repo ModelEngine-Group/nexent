@@ -2726,8 +2726,8 @@ def test_resolve_knowledge_base_permission_unknown_role_is_rejected(monkeypatch)
 @pytest.mark.parametrize(
     "record,user_group_ids,expected",
     [
-        ({"group_ids": "1,2", "created_by": "other", "ingroup_permission": "EDIT"}, [2], None),
-        ({"group_ids": "1", "created_by": "other", "ingroup_permission": "READ_ONLY"}, [1], None),
+        ({"group_ids": "1,2", "created_by": "other", "ingroup_permission": "EDIT"}, [2], "READ_ONLY"),
+        ({"group_ids": "1", "created_by": "other", "ingroup_permission": "READ_ONLY"}, [1], "READ_ONLY"),
         ({"group_ids": "1", "created_by": "other", "ingroup_permission": "PRIVATE"}, [1], None),
         ({"group_ids": "1", "created_by": "other", "ingroup_permission": "UNKNOWN"}, [1], None),
         ({"group_ids": "1", "created_by": "other", "ingroup_permission": "EDIT"}, [3], None),

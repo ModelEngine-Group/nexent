@@ -7,6 +7,7 @@ import logging
 import httpx
 from contracts.agentos import (
     MAX_REQUEST_BYTES,
+    RECOVERY_STATUS_ACTOR,
     AgentActiveRun,
     AgentLegacyResume,
     AgentMemoryReceipt,
@@ -35,6 +36,8 @@ from contracts.agentos import (
     PreparedEphemeralRun,
     PreparedEvaluationRun,
     PreparedSkillCreatorRun,
+    RunSpecModel,
+    RuntimeRecoveryStatus,
 )
 from contracts.agentos_knowledge import (
     FileCleanseReleased,
@@ -339,6 +342,15 @@ class AgentOSClient:
             AgentOperation.EVALUATION_CASE, payload, user_id, tenant_id, _STREAM_TIMEOUT,
         )
         return self._validate_result(EvaluationAgentResult, result)
+
+    async def recovery_status(self) -> RuntimeRecoveryStatus:
+        result = await self._post_json(
+            AgentOperation.RECOVERY_STATUS, RunSpecModel(), RECOVERY_STATUS_ACTOR, RECOVERY_STATUS_ACTOR,
+        )
+        try:
+            return RuntimeRecoveryStatus.model_validate(result, strict=False)
+        except ValidationError as exc:
+            raise RuntimeServiceUnavailableError("Invalid AgentOS recovery status") from exc
 
     async def find_active_run(self, conversation_id: int, user_id: str, tenant_id: str) -> str | None:
         result = await self._post_json(

@@ -22,11 +22,15 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AppException,
     FileTooLargeException,
+    NotFoundException,
 )
 from contracts.errors.ingestion import ingestion_error_fields
 from fastapi import UploadFile
 from management.db.file.attachment import (
     generate_object_name,
+    get_file_size_from_minio_strict,
+    get_file_stream_raw,
+    get_file_url,
     upload_fileobj,
 )
 from management.db.model.repository import get_model_by_model_id
@@ -633,7 +637,15 @@ async def upload_to_minio(
     return results
 
 
-async def get_file_url_impl(object_name: str, expires: int):
+async def get_file_url_impl(object_name: str, expires: int, *, external: bool = False):
+    if external:
+        result = await run_blocking(
+            "sign-partner-download-url", get_file_url, lane="control-io", owner="config",
+            object_name=object_name, expires=expires, external=True,
+        )
+        if not result["success"]:
+            raise NotFoundException("File does not exist or cannot be accessed: Download link unavailable")
+        return result
     try:
         url = issue_download_url(object_name, expires)
     except InvalidObjectTicket:
@@ -662,6 +674,39 @@ def _list_attachment_files(prefix: str, limit: int | None) -> list[dict]:
         }
         items.append(row)
     return items
+
+
+async def get_file_stream_raw_impl(object_name: str):
+    """Open an unbuffered storage stream without blocking the event loop.
+
+    Unlike ``get_file_stream_impl`` (legacy full-object BytesIO buffering),
+    the returned body is the raw storage stream: the caller iterates it in
+    chunks and owns its close. Opening goes through the managed control-io
+    lane so a saturated lane rejects before any response stream is created.
+    """
+    body = await run_blocking(
+        "open-storage-file-stream",
+        get_file_stream_raw,
+        lane="control-io",
+        owner="config",
+        object_name=object_name,
+    )
+    if body is None:
+        # The raw helper collapses missing keys and operational errors;
+        # confirm absence without treating denied/unavailable storage as 404.
+        size = await run_blocking(
+            "probe-storage-file-size",
+            get_file_size_from_minio_strict,
+            lane="control-io",
+            owner="config",
+            object_name=object_name,
+        )
+        if size is None:
+            raise NotFoundException("Storage object does not exist")
+        raise Exception("File not found or failed to read from storage")
+    return body, get_content_type(object_name)
+
+
 
 
 async def list_files_impl(prefix: str, limit: Optional[int] = None):

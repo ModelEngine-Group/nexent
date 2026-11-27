@@ -197,6 +197,67 @@ def upload_fileobj(
     return response
 
 
+def get_file_url(
+    object_name: str,
+    bucket: Optional[str] = None,
+    expires: int = 86400,
+    *,
+    external: bool = False,
+) -> Dict[str, Any]:
+    """
+    Get presigned URL for file
+
+    Args:
+        object_name: Object name
+        bucket: Bucket name, if not specified will use default bucket
+        expires: URL expiration time in seconds (default 86400 = 24 hours)
+        external: Sign against the configured external endpoint (partner
+            direct-link callers only); default keeps the internal authority
+
+    Returns:
+        Dict[str, Any]: Result containing success flag, URL and error message (if any)
+    """
+    # Get presigned URL
+    success, result = minio_client.get_file_url(object_name, bucket, expires, external=external)
+
+    # Build response
+    response = {"success": success, "object_name": object_name, "expires_in": expires}
+
+    if success:
+        response["url"] = result
+    else:
+        response["error"] = result
+
+    return response
+
+
+def get_file_size_from_minio(object_name: str, bucket: Optional[str] = None) -> int:
+    """
+    Get file size by object name
+    """
+    object_name, bucket = normalize_object_location(object_name, bucket)
+    # Ensure minio_client is initialized before accessing storage_config
+    minio_client._ensure_initialized()
+    bucket = bucket or minio_client.storage_config.default_bucket
+    return minio_client.get_file_size(object_name, bucket)
+
+
+def get_file_size_from_minio_strict(
+    object_name: str,
+    bucket: Optional[str] = None,
+) -> Optional[int]:
+    """Return authoritative size, ``None`` only when MinIO confirms the object is missing."""
+    object_name, bucket = normalize_object_location(object_name, bucket)
+    return minio_client.get_file_size_strict(object_name, bucket)
+
+
+def get_file_stream_raw(object_name: str, bucket: Optional[str] = None) -> Optional[Any]:
+    """Return the storage stream without buffering the object in memory."""
+    object_name, bucket = normalize_object_location(object_name, bucket)
+    success, result = minio_client.get_file_stream(object_name, bucket)
+    return result if success else None
+
+
 def file_exists(object_name: str, bucket: Optional[str] = None) -> bool:
     """
     Check if a file exists in the bucket.

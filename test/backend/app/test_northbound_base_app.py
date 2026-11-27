@@ -48,12 +48,13 @@ class NorthboundContext:
     authorization: str
     token_id: int = 0
 
-# management.services.northbound - provides only NorthboundContext
+# Stub the Northbound service operations used by the router.
 northbound_service_module = types.ModuleType("management.services.northbound")
 northbound_service_module.NorthboundContext = NorthboundContext
 northbound_service_module.search_hybrid_for_northbound = AsyncMock()
 northbound_service_module.get_conversation_history = MagicMock()
 northbound_service_module.list_conversations = MagicMock()
+northbound_service_module.resume_streaming_chat = AsyncMock()
 northbound_service_module.start_streaming_chat = MagicMock()
 northbound_service_module.stop_chat = MagicMock()
 northbound_service_module.get_agent_info_list = MagicMock()
@@ -73,7 +74,6 @@ northbound_service_module.delete_knowledge_document_for_northbound = AsyncMock()
 sys.modules['management.services.northbound'] = northbound_service_module
 
 # management.services.agent.a2a.service - stub with a2a_server_service object and exceptions
-
 a2a_service_module = types.ModuleType("management.services.agent.a2a.service")
 a2a_service_module.EndpointNotFoundError = type("EndpointNotFoundError", (Exception,), {})
 a2a_service_module.AgentNotEnabledError = type("AgentNotEnabledError", (Exception,), {})
@@ -249,6 +249,7 @@ sys.modules["management.thread_management"] = thread_lifecycle_module
 
 runtime_state_module = types.ModuleType("infrastructure.redis.run_state")
 runtime_state_module.runtime_state_service = MagicMock()
+runtime_state_module.creator_runtime_state_service = MagicMock()
 sys.modules["infrastructure.redis.run_state"] = runtime_state_module
 
 # ---------------------------------------------------------------------------
@@ -387,7 +388,6 @@ auth_utils_module.get_user_language = lambda request: "en"
 sys.modules["infrastructure.redis.legacy_task_state"] = MagicMock()
 
 from contracts.a2a import GatewayA2AServerSettings as A2AServerSettings
-from fastapi.testclient import TestClient  # noqa: E402
 from management.api import northbound_application as northbound_base_app_module
 from management.api.northbound_application import northbound_app as app
 

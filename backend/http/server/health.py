@@ -13,7 +13,7 @@ def install_health_contract(app: FastAPI) -> None:
         return {"status": "alive"}
 
     @app.get("/health/ready", include_in_schema=False)
-    async def health_ready(response: Response) -> dict[str, str | int]:
+    async def health_ready(response: Response) -> dict[str, str | int | bool]:
         if any(task.done() for task in getattr(app.state, "required_background_tasks", ())):
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
             return {"status": "not_ready", "background_state": "stopped"}
@@ -24,6 +24,10 @@ def install_health_contract(app: FastAPI) -> None:
                 "status": "not_ready",
                 "configuration_ready": False,
             }
+        coordinator = getattr(app.state, "sandbox_coordinator", None)
+        if coordinator is not None and coordinator.lost_coordination.is_set():
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            return {"status": "not_ready", "reason": "coordination_unknown"}
         manager = getattr(app.state, "thread_manager", None)
         if manager is None:
             return {"status": "ready"}

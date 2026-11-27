@@ -12,7 +12,9 @@ from nexent.core.concurrency import run_blocking
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.knowledge_base.inventory import visible_knowledge_records
 
-MANAGED_KNOWLEDGE_NAMES = {"knowledge_base_search", "aidp_search"}
+from contracts.constants.constants import MANAGED_KNOWLEDGE_TOOL_NAMES as MANAGED_KNOWLEDGE_NAMES
+
+
 _GENERIC_TERMS = {
     "知识库",
     "知识",

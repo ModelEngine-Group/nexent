@@ -50,8 +50,23 @@ async def _resolve(object_name, *, context):
     if file_size > FILE_PREVIEW_SIZE_LIMIT:
         raise FileTooLargeException(f'File size {file_size} bytes exceeds the {FILE_PREVIEW_SIZE_LIMIT // (1024 * 1024)} MB preview limit')
     content_type = get_content_type(object_name)
-    if (content_type == 'application/pdf' or content_type.startswith('image/')
-        or content_type in {'text/plain', 'text/csv', 'text/markdown', 'application/json'}):
+
+    if content_type == 'text/html':
+        # Preview URLs must not open uploaded HTML as a same-origin webpage.
+        return object_name, 'text/plain', file_size
+
+    # PDF, images, and directly readable text files - return directly
+    direct_preview_types = {
+        'text/plain',
+        'text/csv',
+        'text/markdown',
+        'application/json',
+    }
+    if (
+        content_type == 'application/pdf'
+        or content_type.startswith('image/')
+        or content_type in direct_preview_types
+    ):
         return object_name, content_type, file_size
     if content_type not in OFFICE_MIME_TYPES:
         raise UnsupportedFileTypeException(f'Unsupported file type for preview: {content_type}')

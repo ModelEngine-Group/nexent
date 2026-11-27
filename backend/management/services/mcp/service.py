@@ -148,7 +148,7 @@ def update_mcp_service(
     mcp_id: int,
     new_name: str,
     description: str | None,
-    server_url: str,
+    server_url: str | None,
     authorization_token: str | None,
     custom_headers: dict | None,
     config_json: dict | None,
@@ -181,6 +181,9 @@ def update_mcp_service(
     current_record = get_mcp_record_by_id_and_tenant(mcp_id=mcp_id, tenant_id=tenant_id)
     if not current_record:
         raise McpNotFoundError("MCP record not found")
+
+    if _is_container_record(current_record) and not (server_url or "").strip():
+        server_url = current_record.get("mcp_server") or server_url
 
     # Check name uniqueness (exclude the current record itself)
     if new_name != current_record.get("mcp_name"):
@@ -264,7 +267,10 @@ async def update_mcp_service_enabled(
         else None
     )
 
-    if _is_container_record(current_record):
+    config_json = current_record.get("config_json")
+    # Uploaded images have no rebuild configuration. Toggle their availability
+    # and retain the running container ID for deletion.
+    if _is_container_record(current_record) and config_json:
         if enabled:
             port = current_record.get("container_port")
             if port is None:
@@ -318,7 +324,6 @@ async def update_mcp_service_enabled(
                 if not check_runtime_host_port_available(port):
                     raise McpPortConflictError(f"Port {port} is already in use")
 
-            config_json = current_record.get("config_json")
             if not isinstance(config_json, dict):
                 raise McpValidationError(
                     "Container configuration is missing, cannot rebuild container"
@@ -420,10 +425,11 @@ async def update_mcp_service_enabled(
             )
         else:
             current_container_id = current_record.get("container_id")
-            if current_container_id and current_record.get("config_json"):
+            if current_container_id:
                 try:
                     manager = MCPContainerManager()
-                    await manager.stop_mcp_container(current_container_id)
+                    if await manager.stop_mcp_container(current_container_id):
+                        current_container_id = None
                 except Exception as exc:
                     logger.warning(
                         f"Failed to stop container {current_container_id}: {exc}"
@@ -432,7 +438,7 @@ async def update_mcp_service_enabled(
                 mcp_id=mcp_id,
                 tenant_id=tenant_id,
                 user_id=user_id,
-                container_id=None,
+                container_id=current_container_id,
                 container_port=current_record.get("container_port"),
                 mcp_server=current_record.get("mcp_server"),
                 status=None,
@@ -440,7 +446,6 @@ async def update_mcp_service_enabled(
     elif enabled:
         server_url = current_record.get("mcp_server")
         # Skip MCP protocol check for API-type MCPs
-        config_json = current_record.get("config_json")
         api_type = isinstance(config_json, dict) and "openapi" in config_json
         if api_type:
             update_mcp_record_status_by_id(
@@ -570,35 +575,19 @@ async def delete_mcp_by_container_id(
         )
 
 
-async def get_remote_mcp_server_list(
-    tenant_id: str,
-    user_id: str | None = None,
-    is_need_auth: bool = True,
-) -> list[dict]:
-    """Get list of remote MCP servers with full details.
-
-    Args:
-        tenant_id: Tenant ID
-        user_id: User ID for permission checking
-        is_need_auth: Whether to include authorization tokens
-
-    Returns:
-        List of MCP server records with all fields including container_id, description,
-        enabled, source, update_time, tags, container_port, registry_json, config_json,
-        container_status, and authorization_token
-    """
+def list_visible_mcp_records(
+    tenant_id: str, user_id: str | None, *, strict: bool = False,
+) -> tuple[list[dict], list[str] | None]:
+    """Load MCP records and group membership without querying container status."""
     mcp_records = get_mcp_records_by_tenant(tenant_id=tenant_id)
-    mcp_records_list = []
-    can_edit_all = False
     user_groups: list[str] | None = None
     if user_id:
-        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-        user_role = roles_from_record(user_tenant_record)
-        can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
         try:
             raw_groups = query_group_ids_by_user(user_id) or []
             user_groups = [str(g) for g in raw_groups]
         except Exception:
+            if strict:
+                raise
             user_groups = []
 
     if user_groups is not None:
@@ -628,6 +617,22 @@ async def get_remote_mcp_server_list(
             f"total={len(mcp_records)}, filtered={len(filtered_records)}"
         )
         mcp_records = filtered_records
+    return mcp_records, user_groups
+
+
+async def get_remote_mcp_server_list(
+    tenant_id: str,
+    user_id: str | None = None,
+    is_need_auth: bool = True,
+) -> list[dict]:
+    """Get visible remote MCP servers with connection and container details."""
+    can_edit_all = False
+    if user_id:
+        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
+        user_role = roles_from_record(user_tenant_record)
+        can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
+    mcp_records, user_groups = list_visible_mcp_records(tenant_id, user_id)
+    mcp_records_list = []
 
     container_status_map = {}
     try:

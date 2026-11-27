@@ -1,6 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import asyncio
 import logging
 from contextlib import asynccontextmanager
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.constants.environment import (
     AIDP_API_KEY,
@@ -14,6 +17,7 @@ from management.api.agent.agent import agent_config_router as agent_router
 from management.api.agent.agent_repository import agent_repository_router
 from management.api.agent.conversation_run import router as conversation_run_router
 from management.api.agent.creator import router as agent_creator_router
+from management.api.dev.clock import router as clock_router
 from management.api.agent.nl2agent_callback import router as nl2agent_callback_router
 from management.api.agent.workbench_callback import router as workbench_callback_router
 from management.api.automation.agent_automation import (
@@ -91,7 +95,7 @@ from management.api.skill.skill import router as skill_router
 from management.api.skill.skill_repository import skill_repository_router
 from management.api.tag.tag_management import router as tag_management_router
 from management.api.tool.tool_config import router as tool_config_router
-from nexent.core.concurrency import ManagedTaskSpec
+from infrastructure.rdb.agent_execution import renew_execution_leases
 from management.thread_management import config_thread_manager
 from management.recovery import (
     recover_config_tasks,
@@ -101,7 +105,6 @@ from management.services.evaluation.maintenance import (
 )
 from management.services.memory.dreaming.scheduler import dreaming_scheduler
 from management.services.model.outlet_migration import migrate_legacy_outlets
-from management.thread_management import config_thread_manager
 from nexent.core.concurrency import (
     ManagedTaskSpec,
     run_blocking,
@@ -144,25 +147,43 @@ async def stop_dreaming_scheduler():
 
 @asynccontextmanager
 async def automation_lifespan():
+    from contracts.constants.environment import NEXENT_RECOVERY_MODE
     from management.services.automation.scheduler import (
         agent_automation_scheduler,
         recover_automation_runs,
     )
 
-    await config_thread_manager.run(
-        "control-io",
-        ManagedTaskSpec(task_name="recover-automation-runs", owner="management.api.application"),
-        recover_automation_runs,
-    )
-    await agent_automation_scheduler.start()
+    if NEXENT_RECOVERY_MODE == "fixed_replicas":
+        await agent_automation_scheduler.start(fixed_replicas=True)
+    else:
+        await config_thread_manager.run(
+            "control-io",
+            ManagedTaskSpec(task_name="recover-automation-runs", owner="management.api.application"),
+            recover_automation_runs,
+        )
+        await agent_automation_scheduler.start()
     try:
         yield
     finally:
         await agent_automation_scheduler.stop()
 
 
+async def _watch_creator_execution_leases():
+    while True:
+        try:
+            await config_thread_manager.run(
+                "control-io",
+                ManagedTaskSpec(task_name="renew-creator-execution-leases", owner="management.api.application"),
+                renew_execution_leases,
+            )
+        except (RuntimeError, SQLAlchemyError):
+            logger.exception("Creator execution lease renewal failed")
+        await asyncio.sleep(5)
+
+
 @asynccontextmanager
 async def config_lifespan(_app):
+    from contracts.constants.environment import NEXENT_RECOVERY_MODE
     from management.services.agent.prepared_turn import prepared_turn_lifespan
     from management.services.file.cleanse_lifespan import cleanse_lifespan
     from management.services.knowledge_base.ingestion_dispatch import ingestion_lifespan
@@ -173,6 +194,7 @@ async def config_lifespan(_app):
     async with northbound_lifespan(_app):
         maintenance_started = False
         dreaming_started = False
+        lease_watcher = None
         try:
             migration = await run_blocking("model-outlet-upgrade", migrate_legacy_outlets)
             logger.info("LLM outlet upgrade: migrated=%s failed=%s", migration["migrated"], migration["failed"])
@@ -185,12 +207,19 @@ async def config_lifespan(_app):
                 automation_lifespan(), prepared_turn_lifespan(), cleanse_lifespan(_app),
                 ingestion_lifespan(_app), summary_lifespan(_app),
             ):
+                if NEXENT_RECOVERY_MODE == "fixed_replicas":
+                    lease_watcher = asyncio.create_task(_watch_creator_execution_leases())
                 yield
         finally:
             try:
                 await shutdown_creator_streams(timeout=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
             finally:
-                await _stop_config_maintenance(dreaming_started, maintenance_started)
+                try:
+                    if lease_watcher is not None:
+                        lease_watcher.cancel()
+                        await asyncio.gather(lease_watcher, return_exceptions=True)
+                finally:
+                    await _stop_config_maintenance(dreaming_started, maintenance_started)
 
 
 async def _stop_config_maintenance(dreaming_started, maintenance_started):
@@ -291,9 +320,20 @@ app.include_router(memory_dreaming_router)
 app.include_router(memory_provider_router)
 app.include_router(tag_management_router)
 
+# Sample domain router used for OpenAPI→MCP conversion demo endpoints.
+app.include_router(clock_router)
+
 # Northbound and A2A business routes share Management lifecycle and ownership.
 app.include_router(northbound_router)
 app.include_router(a2a_router)
 app.include_router(gateway_identity_router)
+
+# Phase-one northbound capability gates (conversations/automations/files).
+# The gates declare their exposure via @nb_exposed; the offline generator
+# compiles those declarations into the Gateway exposure snapshot.
+from management.api.northbound_gates import nb_capability_routers
+
+for _gate_router in nb_capability_routers():
+    app.include_router(_gate_router)
 
 app.include_router(ops_access_router)

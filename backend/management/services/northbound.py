@@ -22,6 +22,7 @@ from contracts.errors.exceptions import (
     AppException,
     ConversationNotFoundError,
     LimitExceededError,
+    NorthboundStopInProgressError,
     RuntimeMetadataValidationError,
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
@@ -41,10 +42,12 @@ from management.db.conversation.repository import (
     get_conversation_messages,
 )
 from management.db.identity.token import log_token_usage
+from contracts.agentos import AgentResume
 from management.db.knowledge_base.repository import get_knowledge_info_by_tenant_id
 from management.services.agent.management import get_agent_by_name_impl
 from management.services.agent.runtime_client import (
     forward_agent_stop,
+    forward_conversation_resume,
     forward_northbound_run,
 )
 from management.services.agent.versions import list_published_agents_impl
@@ -515,6 +518,7 @@ async def start_streaming_chat(
     model_id: Optional[int] = None,
     idempotency_key: Optional[str] = None,
     final_answer_mode: Literal["complete", "delta"] = "complete",
+    stream_cursor: bool = False,
 ) -> StreamingResponse:
     new_conversation_data: Optional[Dict[str, Any]] = None
     try:
@@ -581,6 +585,7 @@ async def start_streaming_chat(
             version_no=latest_version_no,
             metadata=metadata,
             enable_automation_tool=False,
+            stream_cursor=stream_cursor,
         )
         agent_request.__dict__["_runtime_metadata_entrypoint"] = "northbound"
         await idempotency_start(composed_key)
@@ -632,6 +637,20 @@ async def start_streaming_chat(
     return response
 
 
+async def resume_streaming_chat(ctx: NorthboundContext, conversation_id: int | None, replay_cursor: str):
+    if conversation_id is None or conversation_id <= 0:
+        raise ValueError("Replay requires an existing conversation ID")
+    cursor = AgentResume(
+        conversation_id=conversation_id, run_id=replay_cursor.partition(":")[0], after_event_id=replay_cursor,
+    )
+    await check_and_consume_rate_limit(ctx.tenant_id)
+    response = await forward_conversation_resume(cursor, ctx.user_id, ctx.tenant_id)
+    response.headers["X-Request-Id"] = ctx.request_id
+    response.headers["conversation_id"] = str(conversation_id)
+    response.headers["X-Accel-Buffering"] = "no"
+    return response
+
+
 async def stop_chat(ctx: NorthboundContext, conversation_id: int, meta_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     try:
         stop_result = await forward_agent_stop(
@@ -654,6 +673,7 @@ async def stop_chat(ctx: NorthboundContext, conversation_id: int, meta_data: Opt
 
         return {"message": stop_result.get("message", "success"), "data": conversation_id, "requestId": ctx.request_id}
     except (
+        NorthboundStopInProgressError,
         RuntimeServiceTimeoutError,
         RuntimeServiceUnavailableError,
         RuntimeUpstreamError,
