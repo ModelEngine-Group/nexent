@@ -3,7 +3,7 @@
 """D3 evaluation-set, evaluator, run, result, annotation and report scenarios."""
 
 from __future__ import annotations
-from shared.factories.evaluation import _create_set, _delete_set
+from shared.factories.evaluation import _create_set, _delete_set, ensure_published_code_evaluator
 from shared.resource_ids import absent_numeric_id
 
 import asyncio
@@ -210,6 +210,11 @@ async def _evaluation_run(identity, mode: str) -> None:
             )
         assert_status(seeded, 200)
         judge = absent_numeric_id(__name__) if mode == "dependency" else await model_id("llm", identity)
+        # Since #4337 a run executes only with at least one published
+        # evaluator; the core producer creates or reuses the retained one.
+        evaluator_ids = None
+        if mode != "dependency":
+            evaluator_ids = [await ensure_published_code_evaluator(identity, owner="AGT-059")]
         # From this point POST may commit a PENDING run even when background
         # dispatch fails and the API returns 500. Leave set/run cleanup to the
         # registry, which can discover a partial run by this exact owned set.
@@ -217,7 +222,8 @@ async def _evaluation_run(identity, mode: str) -> None:
         async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
             created = await api.post(
                 "/agent-evaluations",
-                json={"agent_id": int(get_test_asset("agents", "basic_id")), "judge_model_id": judge, "evaluation_set_id": set_id, "agent_version_no": 0},
+                json={"agent_id": int(get_test_asset("agents", "basic_id")), "judge_model_id": judge, "evaluation_set_id": set_id, "agent_version_no": 0,
+                      **({"evaluator_ids": evaluator_ids} if evaluator_ids else {})},
             )
         if created.status_code == 200:
             created_data = _data(created) or {}
