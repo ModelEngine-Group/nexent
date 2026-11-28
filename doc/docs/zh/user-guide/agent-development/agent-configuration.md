@@ -34,7 +34,7 @@
 5. 可点击 × 取消选择此智能体
 
 <div style="display: flex; justify-content: left;">
-  <img src="../assets/agent-development/set-collaboration.jpg" style="width: 50%; height: auto;" />
+  <img src="../assets/agent-development/set-collaboration.jpg" alt="「协作 Agent」页签及添加智能体的加号" style="width: 50%; height: auto;" />
 </div>
 
 #### 🌐 添加外部 A2A Agent
@@ -52,9 +52,9 @@ Nexent 支持通过 URL 或 Nacos 发现第三方 A2A Agent，再将其添加为
    - 如果工具有必填参数没有配置，选择时会弹出弹窗引导进行参数配置
    - 如果所有必备参数已配置完成，选择则会直接选中
 
-![image-20260805052952538](./../assets/agent-development/set-tools-1.png)
+![选择工具或技能](./../assets/agent-development/set-tools-1.png)
 
-![image-20260805053822083](./../assets/agent-development/set-tools-2.png)
+![可用的工具与技能](./../assets/agent-development/set-tools-2.png)
 
 
 > 💡 **小贴士**：
@@ -140,7 +140,7 @@ Nexent 支持通过 URL 或 Nacos 发现第三方 A2A Agent，再将其添加为
 6. 输入完成后点击"执行测试"开始测试，并在下方查看测试结果
 
 <div style="display: flex; justify-content: left;">
-  <img src="../assets/agent-development/tool-test-run-1.png" style="width: 80%; height: auto;" />
+  <img src="../assets/agent-development/tool-test-run-1.png" alt="工具测试面板的入参与执行结果" style="width: 80%; height: auto;" />
 </div>
 
 ## 📝 描述业务逻辑
@@ -171,7 +171,7 @@ Nexent 支持通过 URL 或 Nacos 发现第三方 A2A Agent，再将其添加为
 <div style="display: flex; justify-content: center;">
   <img
     src="../assets/agent-development/nl2agent-requirement.png"
-    alt="智能体配置页面概览"
+    alt="在智能生成中澄清需求"
     style="width: 90%; height: auto;"
   />
 </div>
@@ -265,11 +265,11 @@ Nexent 支持智能体的版本管理，您可以在调试过程中，保存不�
 
 点击"版本管理"栏目右下角的版本对比按钮，可以回顾历史版本的信息，并与最新版本的问答效果进行对比。
 
-![image-20260805130308885](./../assets/agent-development/version_management_1.png)
+![版本对比](./../assets/agent-development/version_management_1.png)
 
 若需回滚到其他版本，可在版本右侧的菜单中点击"回滚"。
 
-![image-20260805132354244](./../assets/agent-development/version_management_2.png)
+![回滚版本](./../assets/agent-development/version_management_2.png)
 
 ### 🚀 发布为 A2A Agent
 
@@ -280,9 +280,9 @@ Nexent 支持智能体的版本管理，您可以在调试过程中，保存不�
 
 ## 🔧 管理智能体清单
 
-点击"选择智能体"，您可浏览当前环境中可以编辑的完整智能体清单。你可以在上方的搜索框中
+点击"选择智能体"，您可浏览当前环境中可以编辑的完整智能体清单，并可在上方的搜索框中定位目标智能体。
 
-![image-20260805115401285](./../assets/agent-development/agent-list.png)
+![智能体列表](./../assets/agent-development/agent-list.png)
 
 智能体条目右侧的一系列icon按钮代表了你可以对智能体执行的所有管理操作。从左至右分别为：
 
@@ -316,7 +316,7 @@ Nexent 支持智能体的版本管理，您可以在调试过程中，保存不�
 查看智能体所使用的协作智能体/工具，以树状图形式明晰查看智能体调用关系。
 
 <div style="display: flex; justify-content: left;">
-  <img src="../assets/agent-development/agent-relationship.png" style="width: 80%; height: auto;" />
+  <img src="../assets/agent-development/agent-relationship.png" alt="智能体调用关系树状图" style="width: 80%; height: auto;" />
 </div>
 
 ### 📤 导出

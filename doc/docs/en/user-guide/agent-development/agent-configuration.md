@@ -33,7 +33,7 @@ Collaborative agents help the current agent complete complex tasks. The sources 
 5. Click × to remove an agent from the selection
 
 <div style="display: flex; justify-content: left;">
-  <img src="../assets/agent-development/set-collaboration.jpg" style="width: 50%; height: auto;" />
+  <img src="../assets/agent-development/set-collaboration.jpg" alt="Collaborative Agents tab with the plus sign to add agents" style="width: 50%; height: auto;" />
 </div>
 
 #### 🌐 Add External A2A Agents
@@ -137,7 +137,7 @@ Nexent provides a "Tool Testing" capability for all types of tools—whether the
 6. After entering the parameters, click "Execute Test" to start the test and view the test results below
 
 <div style="display: flex; justify-content: left;">
-  <img src="../assets/agent-development/tool-test-run.png" style="width: 80%; height: auto;" />
+  <img src="../assets/agent-development/tool-test-run.png" alt="Tool test panel with input parameters and execution result" style="width: 80%; height: auto;" />
 </div>
 
 ## 📝 Describe Business Logic
@@ -311,7 +311,7 @@ Create an identical clone of an agent for version backups or parallel testing.
 View the collaborative agents/tools used by the agent, displayed in a tree diagram to clearly see the agent call relationships.
 
 <div style="display: flex; justify-content: left;">
-  <img src="../assets/agent-development/agent-relationship.png" style="width: 80%; height: auto;" />
+  <img src="../assets/agent-development/agent-relationship.png" alt="Agent call relationship tree diagram" style="width: 80%; height: auto;" />
 </div>
 
 ### 📤 Export

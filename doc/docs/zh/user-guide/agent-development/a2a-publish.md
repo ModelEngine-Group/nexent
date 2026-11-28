@@ -11,13 +11,13 @@ Nexent 支持将已发布的智能体暴露为符合 A2A 1.0 规范的 Agent，�
 5. 确认发布
 
 <div style="display: flex; justify-content: left;">
-  <img src="../assets/agent-development/a2a-published-as.jpg" style="width: 50%; height: auto;" />
+  <img src="../assets/agent-development/a2a-published-as.jpg" alt="发布选项中勾选「发布为 A2A Agent」" style="width: 50%; height: auto;" />
 </div>
 
 发布成功后，系统会显示 A2A Agent 的调用信息：
 
 <div style="display: flex; justify-content: left;">
-  <img src="../assets/agent-development/a2a-detail.jpg" style="width: 50%; height: auto;" />
+  <img src="../assets/agent-development/a2a-detail.jpg" alt="发布成功后显示的 A2A Agent 调用信息" style="width: 50%; height: auto;" />
 </div>
 
 | 信息项             | 说明                                              |
@@ -30,7 +30,7 @@ Nexent 支持将已发布的智能体暴露为符合 A2A 1.0 规范的 Agent，�
 
 在 Agent 列表中，点击最左侧的 icon 可以查看 A2A Agent 的调用详情。
 
-![image-20260805132836142](./../assets/agent-development/a2a-find-detail.jpg)
+![在 Agent 列表中查看 A2A Agent 调用详情](./../assets/agent-development/a2a-find-detail.jpg)
 
 ## 📞 调用方式
 

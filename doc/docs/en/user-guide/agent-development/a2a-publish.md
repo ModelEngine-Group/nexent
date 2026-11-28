@@ -11,13 +11,13 @@ Nexent supports exposing published agents as A2A 1.0–compliant agents so that 
 5. Confirm the publish
 
 <div style="display: flex; justify-content: left;">
-  <img src="../assets/agent-development/a2a-published-as.jpg" style="width: 50%; height: auto;" />
+  <img src="../assets/agent-development/a2a-published-as.jpg" alt="Publish options with Publish as A2A Agent checked" style="width: 50%; height: auto;" />
 </div>
 
 After a successful publish, the system displays the A2A agent's call info:
 
 <div style="display: flex; justify-content: left;">
-  <img src="../assets/agent-development/a2a-detail.jpg" style="width: 50%; height: auto;" />
+  <img src="../assets/agent-development/a2a-detail.jpg" alt="A2A agent calling info displayed after a successful publish" style="width: 50%; height: auto;" />
 </div>
 
 | Field                 | Description                                                                                |
