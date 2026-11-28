@@ -148,9 +148,9 @@ async def _read_generation_context(scope: ResourceScope, goal: str = "prompt") -
     return {"status": "success", **state}
 
 
-async def read_generation_context(goal: Literal["prompt", "complete"] = "prompt") -> dict:
+async def read_generation_context(goal: Literal["prompt", "complete", "partial"] = "prompt") -> dict:
     """Read generation facts without using temporary resource state."""
-    if goal not in {"prompt", "complete"}:
+    if goal not in {"prompt", "complete", "partial"}:
         return _error("invalid_generation_goal")
     _, result = await _run(_read_generation_context, goal)
     return result

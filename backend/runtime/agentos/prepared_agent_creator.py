@@ -4,7 +4,7 @@
 import json
 import logging
 import threading
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import HTTPException
@@ -55,7 +55,7 @@ _TOOL_INPUTS = {
         "verification_batch_id": (str, ...), "checks": (list[dict[str, Any]], ...),
     }),
     SHOW_RESOURCE_CARD_NAME: ("show_resource_card", {}),
-    READ_GENERATION_CONTEXT_NAME: ("read_generation_context", {"goal": (str, "prompt")}),
+    READ_GENERATION_CONTEXT_NAME: ("read_generation_context", {"goal": (Literal["prompt", "complete", "partial"], "prompt")}),
     READ_CONFIGURATION_NAME: ("read_agent_configuration", {"section": (str, ...)}),
     SAVE_CONFIGURATION_NAME: ("save_agent_configuration", {"section": (str, ...), "changes": (dict[str, Any], ...)}),
     NL2A_WRAPPER_NAME: ("wrapper", {
@@ -108,7 +108,10 @@ def _callback_tools(payload, actor, observer=None):
                 meta = output.get("meta")
                 output = "\n".join(item.get("text", "") for item in output["content"])
             if observer is not None:
-                observer.record_verification_result(_operation, output)
+                if _operation == "read_generation_context":
+                    observer.record_generation_context(arguments.get("goal"), output)
+                else:
+                    observer.record_verification_result(_operation, output)
                 if meta is not None:
                     observer.on_mcp_tool_result("nl2a_" + _operation, meta)
             return output
@@ -134,6 +137,7 @@ class _Nl2AgentBoundaryObserver(MessageObserver):
         self._boundary_lock = threading.Lock()
         self._verification_pending = False
         self._generation_stage = generation_stage
+        self._intent_verified = generation_stage is not None
         self._saved_generation_fields: set[str] = set()
         self._target_agent_id = agent_id
         self._run_id = run_id
@@ -158,7 +162,12 @@ class _Nl2AgentBoundaryObserver(MessageObserver):
 
     def pending_full_generation_action(self) -> str | None:
         with self._boundary_lock:
-            if self._boundary_reached or self._generation_stage is None:
+            if self._boundary_reached:
+                return None
+            if self._generation_stage is None:
+                if (not self._intent_verified and "name" in self._saved_generation_fields
+                        and self._saved_generation_fields <= {"name", "display_name"}):
+                    return "declare_creation_goal"
                 return None
             if self._generation_stage == "prepare":
                 if "description" in self._saved_generation_fields:
@@ -170,6 +179,19 @@ class _Nl2AgentBoundaryObserver(MessageObserver):
             } <= self._saved_generation_fields:
                 return "validate"
             return self._generation_stage
+
+    def record_generation_context(self, goal, result):
+        """Honor the model's goal after its authorized context read succeeds."""
+        if (goal not in ("complete", "partial") or not isinstance(result, dict) or result.get("status") != "success"
+                or result.get("type") != "nl2agent_verified_state" or result.get("agent_id") != self._target_agent_id):
+            return
+        with self._boundary_lock:
+            if not self._boundary_reached and self._generation_stage is None:
+                self._intent_verified = True
+                if goal == "complete":
+                    draft = result.get("draft_fields", {})
+                    self._saved_generation_fields.update(field for field in ("name", "description") if draft.get(field))
+                    self._generation_stage = "verify_resources" if self._verification_pending else "prepare"
 
     def record_verification_result(self, operation: str, result: dict | str) -> None:
         if operation not in {"discover_requirements", "verify_requirements", "show_resource_card"}:
@@ -259,17 +281,18 @@ class _Nl2AgentBoundaryObserver(MessageObserver):
         with self._boundary_lock:
             if self._boundary_stop_event.is_set() or event_id in self._seen_receipt_ids:
                 return
-            if self._generation_stage is not None:
-                if is_completion:
-                    if self._generation_stage != "finalize":
-                        return
-                    self._generation_stage = None
-                elif is_save and payload.get("event") == "agent_draft_fields_saved":
-                    fields = payload.get("updated_fields")
-                    if isinstance(fields, list):
-                        self._saved_generation_fields.update(field for field in fields if isinstance(field, str))
-                    if self._generation_stage == "generate_prompt" and "prompt" in self._saved_generation_fields:
-                        self._generation_stage = "finalize"
+            if is_completion:
+                if self._generation_stage not in (None, "finalize"):
+                    return
+                self._generation_stage = None
+                self._intent_verified = True
+            elif is_save and payload.get("event") == "agent_draft_fields_saved":
+                fields = payload.get("updated_fields")
+                if isinstance(fields, list):
+                    self._saved_generation_fields.update(field for field in fields if isinstance(field, str))
+                if (self._generation_stage in {"prepare", "generate_prompt"} and not self._verification_pending
+                        and "prompt" in self._saved_generation_fields):
+                    self._generation_stage = "finalize"
             self._seen_receipt_ids.add(event_id)
             super().add_message(
                 "",

@@ -1253,6 +1253,7 @@ export const conversationService = {
       expected_workbench_config_version?: number;
       runtime_mode?: "nl2agent" | "nl2skill";
       persist_history?: boolean;
+      creation_confirmation_message_id?: number;
       request_id?: string;
       retry_message_index?: number;
       retry_user_message_id?: number;
@@ -1318,6 +1319,10 @@ export const conversationService = {
       }
 
       if (params.target) requestParams.target = params.target;
+      if (params.creation_confirmation_message_id !== undefined) {
+        requestParams.creation_confirmation_message_id =
+          params.creation_confirmation_message_id;
+      }
 
       // Only include agent_id if it has a value
       if (params.agent_id !== undefined && params.agent_id !== null) {

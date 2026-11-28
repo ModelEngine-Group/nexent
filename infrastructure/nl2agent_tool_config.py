@@ -97,8 +97,9 @@ SAVE_CONFIGURATION_DESCRIPTION = (
     "Only include requested changes; unrelated rules and verification settings are preserved."
 )
 READ_GENERATION_CONTEXT_DESCRIPTION = (
-    "Read current safe draft and bound resource contracts before generating or synchronizing Prompt. "
-    "Use goal=complete for full Agent creation, including creation without resources; "
+    "Read the verified draft and bound resource contracts. "
+    "Start full Agent creation, with or without resources, by calling this tool with goal=complete; "
+    "use goal=partial to confirm a name-only edit; "
     "use the default goal=prompt for independent prompt generation or optimization."
 )
 NL2AGENT_AGENT_ID_HEADER = "X-Nexent-NL2Agent-Agent-ID"
@@ -189,7 +190,7 @@ def create_nl2agent_mcp_tool_configs() -> list[ToolConfig]:
         ToolConfig(
             class_name=SHOW_RESOURCE_CARD_NAME, name=SHOW_RESOURCE_CARD_NAME,
             description=SHOW_RESOURCE_CARD_DESCRIPTION,
-            inputs='{"goal": {"type": "string", "enum": ["prompt", "complete"], "default": "prompt"}}',
+            inputs='{"goal": {"type": "string", "enum": ["prompt", "complete", "partial"], "default": "prompt"}}',
             output_type="object", params={}, source="mcp", usage="outer-apis",
         ),
         ToolConfig(

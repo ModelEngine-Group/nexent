@@ -56,10 +56,11 @@ def owned_runtime(monkeypatch, *, native=False):
     finally:
         if runtime is not None:
             scope = PromptScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
-            keys = list(redis.scan_iter(scope.key.removesuffix("pending") + "*"))
+            prefix = scope.key.rsplit(":", 2)[0] + ":"
+            keys = list(redis.scan_iter(prefix + "*"))
             if keys:
                 redis.delete(*keys)
-            assert not list(redis.scan_iter(scope.key.removesuffix("pending") + "*"))
+            assert not list(redis.scan_iter(prefix + "*"))
             assert not inspect(runtime.storage["engine"]).has_schema(runtime.storage["schema"])
             assert not runtime.provider.thread.is_alive()
             for run in runtime.runs:
@@ -173,20 +174,30 @@ def confirm(runtime, previous, card, action, *, prompt=None):
     }))
 
 
-def test_edited_prompt_and_interrupted_confirmation(monkeypatch):
+def assert_prompt_action_rejected(response, caplog, code):
+    assert response.status_code == 200
+    assert any(event["type"] == "error" for event in sse(response))
+    assert not any(event["type"] == "nl2a_state" for event in sse(response))
+    assert any(
+        getattr(record.exc_info[1], "code", None) == code
+        for record in caplog.records if record.exc_info
+    )
+
+
+def test_edited_prompt_and_interrupted_confirmation(monkeypatch, caplog):
     from management.db.agent.repository import agent_draft_operation_lock
 
     with owned_runtime(monkeypatch) as runtime:
         before = draft(runtime)
         response, _, card = propose(runtime, "Generated proposal")
         edited = " User-approved edit\nPreserve this whitespace \n"
-        scope = PromptScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
+        scope = PromptScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id,
+                            card["conversation_id"], card["run_id"])
         with Redis.from_url(os.environ["NEXENT_TEST_NL2AGENT_REDIS_URL"], decode_responses=True) as redis:
             with agent_draft_operation_lock(runtime.agent_id, runtime.storage["tenant"], "prompt-confirmation") as held:
                 assert held
                 busy = confirm(runtime, response, card, "apply", prompt=edited)
-                assert busy.status_code == 409
-                assert busy.json()["detail"]["code"] == "prompt_application_in_progress"
+                assert_prompt_action_rejected(busy, caplog, "prompt_application_in_progress")
                 assert draft(runtime) == before
             state = json.loads(redis.get(scope.key))
             redis.set(scope.key, json.dumps({**state, "status": "applying", "submitted_prompt": edited}))
@@ -195,9 +206,14 @@ def test_edited_prompt_and_interrupted_confirmation(monkeypatch):
             applied_card = json.loads(sse(applied)[-1]["content"])
             assert applied_card["proposed_prompt"] == edited and applied_card["status"] == "applied"
             assert draft(runtime)["prompt"] == edited
-            assert confirm(runtime, response, card, "apply", prompt="Different edit").status_code == 409
+            caplog.clear()
+            rejected = confirm(runtime, response, card, "apply", prompt="Different edit")
+            assert_prompt_action_rejected(rejected, caplog, "prompt_revision_conflict")
+            assert draft(runtime)["prompt"] == edited
 
             response, _, card = propose(runtime, "Another generated proposal")
+            scope = PromptScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id,
+                                card["conversation_id"], card["run_id"])
             state = json.loads(redis.get(scope.key))
             redis.set(scope.key, json.dumps({**state, "status": "applying"}))
             cancelled = confirm(runtime, response, card, "cancel")
@@ -206,7 +222,7 @@ def test_edited_prompt_and_interrupted_confirmation(monkeypatch):
             assert draft(runtime)["prompt"] == edited
 
 
-def test_cancel_conflict_and_full_generation_continuation(monkeypatch):
+def test_cancel_conflict_and_full_generation_continuation(monkeypatch, caplog):
     with owned_runtime(monkeypatch) as runtime:
         before = draft(runtime, **CONVERSATION_SETTINGS)
         response, _, card = propose(runtime, "Cancelled text")
@@ -217,8 +233,7 @@ def test_cancel_conflict_and_full_generation_continuation(monkeypatch):
         response, _, card = propose(runtime, "Stale text")
         draft(runtime, prompt="Manual change")
         conflict = confirm(runtime, response, card, "apply")
-        assert conflict.status_code == 409
-        assert conflict.json()["detail"]["code"] == "prompt_revision_conflict"
+        assert_prompt_action_rejected(conflict, caplog, "prompt_revision_conflict")
         assert draft(runtime)["prompt"] == "Manual change"
         response, events, card = propose(runtime, "Approved full prompt", complete=True)
         assert not any(event["type"] == "nl2a_state" for event in events)
@@ -310,6 +325,63 @@ def test_native_creator_saves_and_validates_with_business_tools(monkeypatch):
         assert '"fields": {"name": "research_assistant"}' in prompt
         assert all(marker not in prompt for marker in ("<code>", "<final_answer>", "print("))
         assert draft(runtime) == {**before, **fields}
+
+
+@pytest.mark.parametrize("native", [False, True], ids=["smolagents", "jiuwen"])
+@pytest.mark.parametrize("intent", ["partial", "full", "late-full"])
+def test_declared_creation_goal_controls_completion_after_first_save(monkeypatch, native, intent):
+    with owned_runtime(monkeypatch, native=native) as runtime:
+        draft(runtime, name="", prompt="", description="")
+
+        def call(name, **arguments):
+            if native:
+                return {"tool_calls": [{"id": f"call-{len(runtime.provider.wire)}", "type": "function", "index": 0,
+                                       "function": {"name": name, "arguments": json.dumps(arguments)}}]}
+            parameters = ", ".join(f"{key}={value!r}" for key, value in arguments.items())
+            return f"<code>print({name}({parameters}))</code>"
+
+        def final(text):
+            return text if native else f"<final_answer>{text}</final_answer>"
+
+        def actions():
+            if intent == "full":
+                yield call("nl2a_read_generation_context", goal="complete")
+            yield call("nl2a_save_agent_draft_fields", fields={"name": "reviewed_research_assistant"})
+            yield final("Only the name is saved.")
+            if intent != "full":
+                yield call("nl2a_read_generation_context", goal="partial" if intent == "partial" else "complete")
+            if intent == "partial":
+                yield final("Name-only edit finished.")
+            else:
+                yield call("nl2a_save_agent_draft_fields", fields={"description": "Review research reports."})
+                yield call("nl2a_save_agent_draft_fields", fields={"prompt": "Summarize sources with citations."})
+                yield call("nl2a_save_agent_draft_fields", fields=CONVERSATION_SETTINGS)
+                yield call("nl2a_validate_agent_generation_complete")
+                yield final("Creation validated.")
+
+        remaining = actions()
+        runtime.provider.responder = lambda body: next(remaining) if body.get("stream") else "Fixture turn"
+        query = ("Create a research assistant, but only initialize its internal name for now." if intent == "partial"
+                 else "Summarize research reports for a study group.")
+        events = sse(runtime.post(PATH, query=query))
+        states = [json.loads(event["content"]) for event in events if event["type"] == "nl2a_state"]
+        assert events[-1]["type"] == "final_answer"
+        assert runtime.runs[-1].attempt_outcome == "completed"
+        assert next(remaining, None) is None
+        persisted = draft(runtime)
+        assert persisted["name"] == "reviewed_research_assistant"
+        if intent == "full":
+            assert "with only the description next" in json.dumps(runtime.provider.wire[3]["messages"])
+        else:
+            assert "goal=complete for full creation or goal=partial" in json.dumps(runtime.provider.wire[2]["messages"])
+        if intent != "partial":
+            assert states == [saved(runtime, ["name"]), saved(runtime, ["description"]), saved(runtime, ["prompt"]),
+                              saved(runtime, CONVERSATION_SETTINGS),
+                              {"event": "agent_generation_completed", "agent_id": runtime.agent_id}]
+            assert persisted["prompt"] == "Summarize sources with citations."
+        else:
+            assert states == [saved(runtime, ["name"])]
+            assert not persisted["prompt"] and not persisted["description"]
 
 
 def test_stdout_cannot_publish_or_stop_before_real_clarification(monkeypatch):

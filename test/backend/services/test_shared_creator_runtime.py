@@ -42,42 +42,40 @@ def preparation(mocker):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("query", "workbench_config", "phase"), [
-    ("创建「文档资料整理助手」，整理工作文档。", {"mode": "agent_create"}, "prepare"),
-    ("Create a document assistant.", None, "prepare"),
-    ("只修改当前智能体的描述。", {"mode": "agent_create"}, None),
-    ("生成当前智能体的提示词。", None, None),
+@pytest.mark.parametrize(("query", "workbench_config"), [
+    ("创建「文档资料整理助手」，整理工作文档。", {"mode": "agent_create"}),
+    ("Create a document assistant.", None),
+    ("只修改当前智能体的描述。", {"mode": "agent_create"}),
+    ("生成当前智能体的提示词。", None),
 ])
-async def test_creator_marks_only_full_generation_requests(preparation, query, workbench_config, phase):
+async def test_creator_leaves_free_text_intent_to_the_model(preparation, query, workbench_config):
     payload = await creator_run.prepare_nl2agent_snapshot(
         NL2AgentRunRequest(query=query, agent_id=42, workbench_config=workbench_config),
         ServicePrincipal("user", "tenant"), "zh",
     )
-    assert payload.generation_stage == phase
-    assert ("generation_stage" in payload.model_dump()) is (phase is not None)
+    assert payload.generation_stage is None
+    assert "generation_stage" not in payload.model_dump()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("request_text", "stage"), [
-    ("Create a research assistant.", "prepare"),
-    ("Update the description.", None),
-    (None, None),
+@pytest.mark.parametrize(("verified", "conversation_id", "stage"), [
+    (True, None, "prepare"),
+    (False, None, None),
+    (True, 7, None),
 ])
-async def test_clarification_uses_the_latest_user_request_to_resume_creation(preparation, request_text, stage):
-    clarification = json.dumps({
-        "type": "nl2agent_card_action", "subtype": "requirement_clarification", "agent_id": 42,
-    })
-    history = [{"role": "user", "content": request_text}] if request_text else []
-    history.extend([
-        {"role": "assistant", "content": "Create an agent?"},
-        {"role": "user", "content": clarification},
-    ])
-
+async def test_only_verified_creation_confirmation_sets_first_turn_stage(preparation, mocker, verified, conversation_id,
+                                                                stage):
+    confirm = mocker.patch.object(creator_run, "has_agent_creation_confirmation", return_value=verified)
     payload = await creator_run.prepare_nl2agent_snapshot(
-        NL2AgentRunRequest(query=clarification, agent_id=42, history=history), ServicePrincipal("user", "tenant"), "en",
+        NL2AgentRunRequest(query="Summarize research reports.", agent_id=42, conversation_id=conversation_id,
+                           creation_confirmation_message_id=123), ServicePrincipal("user", "tenant"), "en",
     )
 
     assert payload.generation_stage == stage
+    if conversation_id is None:
+        confirm.assert_called_once_with(123, "user", "tenant")
+    else:
+        confirm.assert_not_called()
 
 
 @pytest.mark.asyncio

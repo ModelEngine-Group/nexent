@@ -24,6 +24,7 @@ from nexent.core.agents.cores.jiuwen.clarification import (
 )
 from nexent.core.agents.cores.jiuwen.messages import resource_view
 from nexent.core.agents.cores.jiuwen.protocol import EXECUTION_TOOL, JiuwenProtocolError, parse_execution_blocks
+from nexent.core.agents.cores.nl2agent_prompt import GENERATION_ACTIONS
 from nexent.core.agents.output.answer import AnswerBoundaryError, normalize_public_answer
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.model_service.contracts import ModelError
@@ -36,17 +37,6 @@ logger = logging.getLogger(__name__)
 
 _VERIFICATION_PENDING = "NL2AGENT_VERIFICATION_PENDING"
 _GENERATION_PENDING = "NL2AGENT_GENERATION_PENDING"
-_GENERATION_ACTIONS = {
-    "prepare": "Follow the trusted draft state. Initialize the name only if missing, then save the description.",
-    "save_description": "The name is saved. Call nl2a_save_agent_draft_fields with only the description next.",
-    "discover_resources": "Call nl2a_discover_requirements for all resource needs in the original request next.",
-    "prepare_search_queries": "Call nl2a_discover_requirements with search_queries for the returned requirement IDs.",
-    "verify_resources": "Call nl2a_discover_requirements without arguments if needed and verify its current batch.",
-    "show_resource_card": "Call nl2a_show_resource_card to resolve whether the user needs a resource confirmation.",
-    "generate_prompt": "Read trusted bound resources with nl2a_read_generation_context and save the Prompt separately.",
-    "finalize": "Save any missing greeting_message and example_questions, then validate the completed draft.",
-    "validate": "Call nl2a_validate_agent_generation_complete now and wait for its actual result.",
-}
 _ARGUMENT_ERRORS = frozenset({
     "INVALID_TOOL_ARGUMENTS", "JIUWEN_NESTED_EXECUTION_BLOCK",
     "JIUWEN_INVALID_EXECUTION_BLOCK", "JIUWEN_EMPTY_EXECUTION_BLOCK", "JIUWEN_INVALID_CLARIFICATION",
@@ -360,7 +350,7 @@ class JiuwenServiceModel(Model):
             kind = "verification"
         elif category == _GENERATION_PENDING:
             generation_action = self.full_generation_pending()
-            if generation_action not in _GENERATION_ACTIONS or generation_action in self._generation_corrections:
+            if generation_action not in GENERATION_ACTIONS or generation_action in self._generation_corrections:
                 return None
             self._generation_corrections.add(generation_action)
             kind = "generation"
@@ -383,7 +373,7 @@ class JiuwenServiceModel(Model):
         elif category == _GENERATION_PENDING:
             guidance = (
                 "The user requested full Agent creation. Continue with the next authorized tool action. "
-                + _GENERATION_ACTIONS[generation_action]
+                + GENERATION_ACTIONS[generation_action]
                 + " A partial draft update is not a final response."
             )
         elif category == WORKBENCH_CONFIRMATION_REQUIRED:

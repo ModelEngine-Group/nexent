@@ -222,7 +222,7 @@ async def test_show_and_verify_propagate_authorization_error(mocker, context):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("goal,pending", [("prompt", None), ("complete", {"card_id": "pending"})])
+@pytest.mark.parametrize("goal,pending", [("prompt", None), ("partial", None), ("complete", {"card_id": "pending"})])
 async def test_generation_context_refreshes_basis_and_pending_prompt(mocker, context, goal, pending):
     from services import nl2agent_prompt_service as prompts
 

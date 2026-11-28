@@ -125,8 +125,9 @@ SAVE_CONFIGURATION_DESCRIPTION = (
     "Only include requested changes; unrelated rules and verification settings are preserved."
 )
 READ_GENERATION_CONTEXT_DESCRIPTION = (
-    "Read current safe draft and bound resource contracts before generating or synchronizing Prompt. "
-    "Use goal=complete for full Agent creation, including creation without resources; "
+    "Read the verified draft and bound resource contracts. "
+    "Start full Agent creation, with or without resources, by calling this tool with goal=complete; "
+    "use goal=partial to confirm a name-only edit; "
     "use the default goal=prompt for independent prompt generation or optimization."
 )
 NL2AGENT_AGENT_ID_HEADER = "X-Nexent-NL2Agent-Agent-ID"

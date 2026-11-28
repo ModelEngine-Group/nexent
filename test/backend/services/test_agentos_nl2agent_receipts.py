@@ -119,6 +119,52 @@ def test_full_generation_advances_only_on_trusted_receipts():
     assert observer.pending_full_generation_action() is None
 
 
+@pytest.mark.parametrize(("goal", "status", "agent_id", "stage"), [
+    ("complete", "success", 7, "prepare"),
+    ("prompt", "success", 7, None),
+    ("complete", "error", 7, None),
+    ("complete", "success", 8, None),
+])
+def test_only_successful_full_context_calls_activate_generation(mocker, goal, status, agent_id, stage):
+    payload = SimpleNamespace(agent_id=7, run_id="run")
+    observer = runtime._Nl2AgentBoundaryObserver(
+        lang="en", stop_event=Event(), agent_id=7, run_id=payload.run_id, conversation_id="9",
+    )
+    response = {"status": status, "type": "nl2agent_verified_state", "agent_id": agent_id, "draft_fields": {}}
+    invoke = mocker.patch.object(runtime, "_invoke_tool", return_value=response)
+    actor = ServicePrincipal("owner", "tenant")
+    read = next(tool.metadata for tool in runtime._callback_tools(payload, actor, observer)
+                if tool.name == "nl2a_read_generation_context")
+
+    assert read.invoke({"goal": goal}) == response
+    assert observer.pending_full_generation_action() == stage
+    invoke.assert_called_once_with("run", actor, "read_generation_context", 7, goal=goal)
+
+
+@pytest.mark.parametrize(("goal", "status", "stage"), [
+    ("complete", "success", "save_description"),
+    ("partial", "success", None),
+    ("partial", "error", "declare_creation_goal"),
+    ("prompt", "success", "declare_creation_goal"),
+])
+def test_name_only_save_requires_a_verified_model_goal(goal, status, stage):
+    observer = runtime._Nl2AgentBoundaryObserver(
+        lang="en", stop_event=Event(), agent_id=7, run_id="run", conversation_id="9",
+    )
+    observer.on_mcp_tool_result("nl2a_save_agent_draft_fields", {NL2AGENT_RECEIPT_KEY: {
+        "event_id": "name", "run_id": "run", "conversation_id": "9",
+        "payload": {"agent_id": 7, "event": "agent_draft_fields_saved", "updated_fields": ["name", "display_name"]},
+    }})
+    assert observer.pending_full_generation_action() == "declare_creation_goal"
+
+    observer.record_generation_context(goal, {
+        "status": status, "type": "nl2agent_verified_state", "agent_id": 7,
+        "draft_fields": {"name": "research_assistant"},
+    })
+
+    assert observer.pending_full_generation_action() == stage
+
+
 def test_authorized_resource_card_pauses_full_generation_and_clears_pending_actions():
     observer = runtime._Nl2AgentBoundaryObserver(
         lang="en", stop_event=Event(), agent_id=7, run_id="run", conversation_id="9", generation_stage="prepare",

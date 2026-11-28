@@ -4,7 +4,6 @@
 import asyncio
 import json
 import logging
-import re
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from uuid import uuid4
@@ -25,29 +24,12 @@ from management.services.agent.nl2agent_callback import (
 )
 from management.services.agent.preparation.evaluation_snapshot import build_evaluation_input
 from management.services.agent.runtime_client import forward_creator_run
+from management.services.conversation.creation_mode import has_agent_creation_confirmation
 from management.services.model.creator_snapshot import prepare_creator_model
 from nexent.core.concurrency import run_blocking
 from services.nl2agent_prompt_service import build_verified_bound_resources_context
 
 logger = logging.getLogger(__name__)
-
-_EXPLICIT_AGENT_CREATION = re.compile(
-    r"^\s*(?:(?:请(?:帮我)?|帮我|我想(?:要)?|我希望)\s*)?(?:(?:从头|从零)\s*)?(?:"
-    r"(?:创建|新建|搭建|生成)\s*(?:一个|一名)?\s*"
-    r"(?:[「“][^」”\n]{0,70}(?:智能体|助手)[」”]|[^，。！？：:\n]{0,30}(?:智能体|助手))(?=\s*[,，。！？：:\n]|$)"
-    r"|重新生成(?:当前|这个|该)?智能体(?:的)?全部配置)",
-)
-_EXPLICIT_AGENT_CREATION_EN = re.compile(
-    r"^\s*(?:please\s+|help me\s+)?(?:create|build|set up)\s+(?:a|an|the)\s+"
-    r"(?:[\w-]+\s+){0,5}(?:agent|assistant)\b(?!\s+(?:prompt|description|field|name)\b)"
-    r"|^\s*(?:please\s+)?regenerate\s+(?:all|the entire)\s+(?:agent|assistant)\s+configuration\b",
-    re.IGNORECASE,
-)
-
-
-def _requests_full_generation(query: str) -> bool:
-    return bool(_EXPLICIT_AGENT_CREATION.match(query) or _EXPLICIT_AGENT_CREATION_EN.match(query))
-
 
 async def _creator_frames(response, payload, actor):
     """Forward retrieval progress while Runtime waits for a resource callback."""
@@ -99,14 +81,13 @@ async def prepare_nl2agent_snapshot(
     action_agent_id = _parse_nl2agent_card_action_agent_id(request.query)
     if action_agent_id is not None and request.agent_id != action_agent_id:
         raise Nl2AgentDraftSaveError("agent_context_mismatch")
-    full_generation = _requests_full_generation(request.query)
-    if action_agent_id is not None and json.loads(request.query).get("subtype") == "requirement_clarification":
-        previous_request = next(
-            (item.content for item in reversed(request.history or [])
-             if item.role == "user" and _parse_nl2agent_card_action_agent_id(item.content) is None),
-            "",
+    confirmed_creation = False
+    if action_agent_id is None and request.conversation_id is None and request.creation_confirmation_message_id:
+        confirmed_creation = await run_blocking(
+            "nl2agent-confirmed-creation", has_agent_creation_confirmation,
+            request.creation_confirmation_message_id, actor.user_id, actor.tenant_id,
+            lane="control-io", owner="management",
         )
-        full_generation = _requests_full_generation(previous_request)
     model_scope = await run_blocking(
         "nl2agent-model", prepare_creator_model, request, actor.tenant_id, lane="control-io", owner="management",
     )
@@ -121,7 +102,7 @@ async def prepare_nl2agent_snapshot(
     return PreparedAgentCreatorRun(
         mode="nl2agent", run_id=getattr(request, "_creator_run_id", None) or uuid4().hex,
         agent_id=request.agent_id, input=run_input,
-        generation_stage="prepare" if full_generation else None,
+        generation_stage="prepare" if confirmed_creation else None,
         bound_resources=context.content["text"], language="en" if language == "en" else "zh", **model_scope,
     )
 

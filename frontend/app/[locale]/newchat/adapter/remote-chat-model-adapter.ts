@@ -460,6 +460,7 @@ interface NexentRunConfig {
   retry_message_index?: number;
   retry_user_message_id?: number;
   creationWorkbenchConfig?: import("@/features/workbench").WorkbenchSessionConfig;
+  resolveAgentCreationConfirmation?: (query: string) => number | undefined;
   autoCreateAgentDraft?: boolean;
   agentAuthor?: string;
   onNl2AgentDraftCreated?: (draft: {
@@ -2009,6 +2010,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               ? "nl2skill"
               : undefined,
           persist_history: isNl2Agent || isNl2Skill,
+          creation_confirmation_message_id:
+            isNl2Agent && !isResume && !serverThreadId && !structuredNl2AgentInput
+              ? custom?.resolveAgentCreationConfirmation?.(query)
+              : undefined,
           request_id: isNl2Agent || isNl2Skill ? safeUUID() : undefined,
           retry_message_index: custom?.retry_message_index,
           retry_user_message_id: custom?.retry_user_message_id,
