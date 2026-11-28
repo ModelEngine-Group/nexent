@@ -6,6 +6,10 @@ Nexent 是一个强大的企业级 Agent SDK，革命性地简化了智能体开
 
 有关详细的安装说明和使用指南，请参阅 **[基本使用指南](./basic-usage#使用-agent_run推荐的流式运行方式)**，其中包含 `CoreAgent.run` 和流式的 `agent_run`。
 
+![Nexent 架构图](../../assets/architecture_zh.png)
+
+> Nexent 平台整体架构见[软件架构](../getting-started/software-architecture)。
+
 ## ⭐ 主要特性
 
 ### 🏢 企业级Agent框架
@@ -15,7 +19,7 @@ Nexent 是一个强大的企业级 Agent SDK，革命性地简化了智能体开
 基于 asyncio 的高性能异步架构，支持大规模数据的批量处理和优化。
 
 ### 🔧 丰富的 Agent 工具生态
-支持 EXA、Tavily、Linkup 网络搜索，IMAP/SMTP 邮件功能，以及 Model Context Protocol 工具集成。
+约 40 个内置工具：EXA/Tavily/Linkup/DeepSeek 网络搜索、知识库与企业搜索连接器（RAGFlow、Dify、DataMate、iData、Haotian、AIDP）、SQL 工具（MySQL/PostgreSQL/MSSQL）、S3 上传下载、文件/终端操作、IMAP/SMTP 邮件、记忆工具、计划/并行执行工具、定时任务提案，以及 Model Context Protocol 工具集成。
 
 ### 🎭 多模态支持
 集成 STT & TTS 语音服务，支持图像理解和处理，以及长上下文模型。
@@ -33,7 +37,10 @@ LLM/Embedding/Rerank/VLM 经 AdapterRegistry 按 (factory, modality) 统一注�
 Tenant/User/Agent 三层记忆 + 主动记忆工具 + Dreaming 记忆固化（memory/dreaming/）。
 
 ### 🏁 Benchmark
-内置 agent_runner、acon_eval、eventqa_eval 评测脚手架与通用评测对比 harness。
+内置 agent_runner、acon_eval、eventqa_eval、longmemeval_eval 评测脚手架、manual_cases、prompt-cache benchmark 与通用评测对比 harness。
+
+### 🧩 其他子系统
+SDK 还内置：可插拔执行核心层（默认 `smolagents`，可通过 `nexent[jiuwen]` extra 启用可选 `jiuwen` 核心）、沙箱执行（local / Docker / Kubernetes / WASM）、调度与技能加载（`scheduler/`、`skills/`）、MinIO 对象存储客户端（`storage/`）、Docker/K8s 容器客户端（`container/`）、OpenTelemetry 监控（`monitor/`）、模型并发治理（`core/concurrency/`）、带 TOML 配置的 HTTP/SSE 模型服务层（`core/model_service/`）、NLP 工具（`core/nlp/`）与中英文提示词模板（`core/prompts/`）。
 
 有关详细的特性和使用说明，请参阅 **[特性详解](./features)** 和 **[基本使用指南](./basic-usage)**。
 

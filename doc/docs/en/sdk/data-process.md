@@ -2,7 +2,7 @@
 
 ## 📋 Overview
 
-`DataProcessCore` is a unified file processing core class that supports automatic detection and processing of multiple file formats, providing flexible chunking strategies and multiple input source support.
+`DataProcessCore` is a unified file processing core class that supports automatic detection and processing of multiple file formats, providing flexible chunking strategies over in-memory byte input.
 
 ## ⭐ Key Features
 
@@ -25,7 +25,7 @@ def file_process(self,
 | `file_data` | `bytes` | Yes | File byte data (for in-memory processing) | Any valid byte data |
 | `filename` | `str` | Yes | Filename (used to auto-detect the file type and select the processor) | Any valid filename |
 | `chunking_strategy` | `str` | No | Chunking strategy | `"basic"`, `"by_title"`, `"none"` |
-| `processor` | `str` | No | Explicitly specify a processor (auto-selected based on the file extension when omitted) | `"Unstructured"`, `"OpenPyxl"` |
+| `processor` | `str` | No | Explicitly specify a processor (auto-selected based on the file extension when omitted) | `"Unstructured"`, `"OpenPyxl"`, `"UniversalImageExtractor"` |
 | `**params` | `dict` | No | Additional processing parameters | See parameter details below |
 
 **Chunking Strategy (`chunking_strategy`) Details:**
@@ -35,6 +35,8 @@ def file_process(self,
 | `"basic"` | Basic chunking strategy | Most document processing scenarios | Automatic chunking based on content length |
 | `"by_title"` | Title-based chunking | Structured documents (e.g., technical docs, reports) | Chunks divided at title boundaries |
 | `"none"` | No chunking | Short documents or when full content is needed | Returns a single chunk containing all content |
+
+> Note: the strategy is honored by the `Unstructured` processor; the `OpenPyxl` processor ignores `chunking_strategy` and emits one chunk per sheet content block.
 
 **Processor Selection Rules:**
 
@@ -66,7 +68,7 @@ Returns `Tuple[List[Dict], List[Dict]]`, i.e. `(chunks, images_info)`:
 **Optional fields:**
 | Field | Type | Description | Example |
 |-------|------|-------------|---------|
-| `metadata` | `dict` | Metadata information (optional) | `{"chunk_index": 0, "source_type": "..."}` |
+| `metadata` | `dict` | Metadata information (optional); the SDK writes `chunk_index` plus `element_type` (Unstructured) or `file_type` (OpenPyxl) | `{"chunk_index": 0, "element_type": "NarrativeText"}` |
 | `language` | `str` | Language identifier (optional) | `"en"` |
 
 **images_info (the image information list):**
@@ -158,6 +160,8 @@ chunks, images_info = core.file_process(
 print(f"Extracted {len(images_info)} images")
 ```
 
+> ⚠️ **Model dependency caveat**: out of the box only `.xlsx` / `.pptx` files yield extracted images. For `.pdf` / `.doc` / `.docx`, `UniversalImageExtractor` requires detection-model params that the backend pipeline injects (`table_transformer_model_path` and `unstructured_default_model_initialize_params_json_path`); without them a bare SDK call returns `images_info=[]` silently. Initialize them via `DataProcessCore(model_paths=...)` / `preload_models()` when calling the SDK directly.
+
 ### Example 5: Splitting a large file
 ```python
 parts = core.file_split(
@@ -189,7 +193,7 @@ print(f"Is PDF supported: {is_supported}")
 info = core.get_processor_info("spreadsheet.xlsx")
 print(f"Processor type: {info['processor_type']}")
 print(f"File extension: {info['file_extension']}")
-print(f"Is supported: {info['is_supported']}")
+print(f"Is supported: {info['is_supported']}")  # note: a string "True"/"False", not a bool
 ```
 
 ### 4. Get supported strategies and processor types
@@ -209,7 +213,8 @@ print(f"Supported processor types: {processors}")
 | `ValueError` | Invalid parameters (e.g., an unsupported chunking strategy or processor type) | Check the parameter values |
 | `UnsupportedFileFormatError` | The file extension is unsupported, or the type cannot be identified from the in-memory bytes (type detection from memory fails when libmagic is not installed) | Check that the file extension is supported; make sure libmagic is installed before processing in-memory bytes |
 | `ImportError` | A required processing dependency is missing (e.g., unstructured) | Install the `nexent[data_process]` extra |
-| `RuntimeError` | `file_split()` failed | Check the logs to locate the split error |
+
+> `file_split()` does not raise to callers: it catches internal split errors and falls back to returning the whole file as a single part (`[BytesIO(file_data)]`).
 
 > 💡 **libmagic dependency note**: `file_process()` only accepts in-memory byte data, and unstructured relies on the system libmagic to detect the file type from memory bytes. Linux/macOS usually provide it by default; Windows does not ship libmagic by default, so install it first (e.g., `uv pip install python-magic-bin`), otherwise processing formats such as `.txt` will raise `UnsupportedFileFormatError`.
 
@@ -272,13 +277,13 @@ User message → Agent creation → Tool call → Model inference → Streaming 
 File upload → Temporary storage → Data processing → Vectorization → Knowledge base storage → Index update
 ```
 
-**Data processing/ingestion flow diagram** (the full pipeline based on the current implementation):
+**Data processing/ingestion flow diagram** (the full pipeline based on the current implementation; note the service boundary before vectorization):
 
 ```mermaid
 flowchart TD
-    A[User uploads file] --> B[Backend receives and stages it in MinIO]
+    A[User uploads file] --> B[Backend management service receives and stages it in MinIO]
     B --> C[Create processing task and push to the Redis task queue]
-    C --> D[data process service consumes the task]
+    C --> D[data process service worker consumes the task]
     D --> E[Fetch file byte data from MinIO]
     E --> F{Select processor by file extension}
     F -->|Excel xlsx xls| G[OpenPyxl processor]
@@ -288,36 +293,28 @@ flowchart TD
     H --> J
     J --> K[Output chunks and images_info]
     I --> K
-    K --> L[EmbeddingAdapter generates vectors]
-    L --> M[ElasticSearchCore.vectorize_documents batch write]
-    M --> N[Elasticsearch index refresh]
-    N --> O[Update task status to COMPLETED]
+    K --> L[data process worker POSTs formatted chunks<br/>over HTTP to ELASTICSEARCH_SERVICE]
+    L --> M[Management service: EmbeddingAdapter generates vectors]
+    M --> N[ElasticSearchCore.vectorize_documents batch write]
+    N --> O[Elasticsearch index refresh]
+    O --> P[Update task status to COMPLETED]
 ```
 
 **Detailed steps**:
 1. **File upload**: the frontend receives the file uploaded by the user
 2. **Temporary storage**: the file is stored in MinIO
 3. **Task queuing**: a processing task is created and pushed to the Redis task queue
-4. **Data processing**: the data process service consumes the task, and `DataProcessCore.file_process()` performs format parsing and chunking (`file_split()` can pre-split oversized files); for multi-modal embedding scenarios, embedded images are extracted at the same time
-5. **Vectorization**: vector representations are generated by the `EmbeddingAdapter` embedding model
-6. **Knowledge base storage**: the processed content is written to Elasticsearch in batches via `ElasticSearchCore.vectorize_documents()`
+4. **Data processing**: the data process service worker consumes the task, and `DataProcessCore.file_process()` performs format parsing and chunking (`file_split()` can pre-split oversized files); for multi-modal embedding scenarios, embedded images are extracted at the same time
+5. **Cross-service hand-off**: the worker POSTs formatted chunks over HTTP to the management service (`ELASTICSEARCH_SERVICE`); vectorization does not run inside the data process worker
+6. **Vectorization and storage**: in the management service, the `EmbeddingAdapter` generates vectors and `ElasticSearchCore.vectorize_documents()` writes them to Elasticsearch in batches
 7. **Index update**: the search index is refreshed and task statuses are updated to support retrieval
 
-### 4. Real-time File Processing Flow
-```
-File upload → Temporary storage → Data processing → Agent processing → Real-time answer
-```
+### 4. Conversation File Processing (backend product behavior)
 
-**Detailed steps**:
-1. **File upload**: the user uploads a file in the conversation
-2. **Temporary storage**: the file is temporarily saved for processing
-3. **Data processing**: file content and structure are extracted in real time
-4. **Agent processing**: the AI agent analyzes the file content
-5. **Real-time answer**: an immediate reply is provided based on the file content
+Files uploaded inside a conversation are processed by the backend conversation pipeline (temporary storage, content extraction, then Agent analysis) to produce an immediate answer. This flow is product-level backend behavior, not part of the `nexent.data_process` SDK.
 
 ### Data Processing Optimization Strategies
 
 - **Asynchronous processing**: use an async task queue for large file processing
 - **Batch operations**: use batch optimizations when processing multiple files
-- **Caching**: cache processing results for repeated files
 - **Streaming processing**: in-memory streaming processing for large files

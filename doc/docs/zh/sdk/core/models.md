@@ -12,7 +12,7 @@
 
 ## 🎤 语音服务 (STT & TTS)
 
-SDK 在 `nexent.core.models` 中提供 STT/TTS 模型类（`BaseSTTModel` / `BaseTTSModel` 抽象基类，以及 `VolcSTTModel`、`VolcTTSModel`、`AliSTTModel`、`AliTTSModel` 实现，其中阿里云实现基于 DashScope Qwen Realtime WebSocket 协议）。在此之上，后端语音服务（backend/apps/voice_app.py）提供一个统一的语音服务，在单个端口上同时运行语音识别(STT)和语音合成(TTS)服务，使用WebSocket进行实时通信。
+SDK 在 `nexent.core.models` 中提供 STT/TTS 模型类（`BaseSTTModel` / `BaseTTSModel` 抽象基类，以及 `VolcSTTModel`、`VolcTTSModel`、`AliSTTModel`、`AliTTSModel` 实现，其中阿里云实现基于 DashScope Qwen Realtime WebSocket 协议）。在此之上，后端语音服务（backend/runtime/api/voice/streaming.py，模型编排见 backend/runtime/model/voice.py）提供一个统一的语音服务，在单个端口上同时运行语音识别(STT)和语音合成(TTS)服务，使用WebSocket进行实时通信。
 
 ### 功能特点
 
@@ -43,7 +43,7 @@ SDK 在 `nexent.core.models` 中提供 STT/TTS 模型类（`BaseSTTModel` / `Bas
 #### 语音合成(TTS)
 
 - WebSocket: `/voice/tts/ws`（runtime 服务，端口 5014）
-  - **首条消息**: 发送JSON格式的文本: `{"text": "要合成的文本"}`，可额外携带 `model_factory`、`api_key`、`model_appid`、`access_token`、`base_url`、`tenant_id`、`model_name` 等配置
+  - **首条消息**: 发送JSON格式的文本: `{"text": "要合成的文本"}`，可额外携带 `model_factory`、`api_key`、`model_appid`、`access_token`、`base_url`、`model_name` 等配置；租户身份由可信身份层解析，不从该消息读取
   - **响应格式**: 二进制音频块 (默认为MP3格式)
   - **完成信号**: 最终消息: `{"status": "completed"}`
   - **错误响应**: `{"error": "错误信息"}`
@@ -56,7 +56,7 @@ SDK 在 `nexent.core.models` 中提供 STT/TTS 模型类（`BaseSTTModel` / `Bas
 
 -   **多后端支持**: 支持 Jina、OpenAI 兼容、DashScope、Siliconflow 等嵌入服务。
 -   **统一文本接口**: 所有模型均提供统一的 `get_embeddings` 方法，接受字符串或字符串列表作为输入，方便处理纯文本数据。
--   **多模态能力**: 多模态嵌入模型额外提供 `get_multimodal_embeddings` 方法，处理包含文本和图像的混合输入。支持 `JinaEmbedding`（`jina-clip-v2`）、`DashScopeMultimodalEmbedding`（`tongyi-embedding-vision`）、`SiliconflowMultimodalEmbedding`（`Qwen3-VL-Embedding` 系列）。
+-   **多模态能力**: 多模态嵌入模型额外提供 `get_multimodal_embeddings` 方法，处理包含文本和图像的混合输入。支持 `JinaEmbedding`（`jina-clip-v2`）、`DashScopeMultimodalEmbedding`（`tongyi-embedding-vision`，需显式传入 `model_name`）、`SiliconflowMultimodalEmbedding`（`Qwen3-VL-Embedding` 系列）。
 -   **图像输入格式**: `image` 值支持 URL 和原始 bytes。bytes 会自动编码为 base64 data URI（Jina / Siliconflow 按 MIME 类型检测，DashScope 固定转为 PNG）。
 -   **参数化配置**: 所有配置通过构造函数参数传入，SDK 不读取环境变量。
 
@@ -171,12 +171,16 @@ result = model.analyze_image(image_path, system_prompt="请描述这张图片")
 
 ## 🧭 模型能力与治理
 
-- **模型类型全覆盖**：llm / vlm（vlm2-vlm4 分类，支持图/视频/音频理解）/ embedding / rerank / stt / tts / realtime（DashScope 实时 WebSocket）
-- **Provider 扩展**：STT/TTS 继承 `BaseSTTModel` / `BaseTTSModel`（火山引擎、阿里云、ModelEngine、DashScope 等）
+- **模型类型全覆盖**：llm / vlm（vlm2-vlm4 分类，支持图/视频/音频理解）/ embedding / multi_embedding / rerank / stt / tts
+- **Provider 扩展**：STT/TTS 继承 `BaseSTTModel` / `BaseTTSModel`（火山引擎、阿里云实现，阿里云基于 DashScope Qwen Realtime WebSocket 协议）
 - **重试机制**：`core/models/retry.py` 的 `ModelRetryConfig`（max_attempts、backoff_base_seconds、max_backoff_seconds、jitter），对瞬时错误指数退避重试
-- **可选 logprobs**：模型配置包含 logprobs 时自动传参
-- **元数据参数机制**：支持元数据透传并含 prompt 注入防护
+- **可选 logprobs**：后端通过 `extra_body` 传入 logprobs 配置，SDK 向模型客户端透传 `extra_body`
 - **并发治理**：租户级模型并发上限与超时配置
+- **长上下文**：`OpenAILongContextModel` 配合 `LongTextPreparation`（基于 tiktoken 截断）处理超长输入
+- **提示词缓存**：`core/models/prompt_cache.py` 的缓存指令下发（`apply_cache_directives`）与缓存用量指标
+- **推理参数**：支持 `reasoning_effort` / `reasoning_budget_tokens` / `reasoning_capability` 及不同 provider 的线格式适配
+- **输出长度**：优先使用 `max_output_tokens`（`max_tokens` 已废弃）
+- **容量与上下文预算**：`nexent.core.models` 导出 `capacity_resolver` / `capacity_budget` / `tokenizer_registry`，用于上下文预算估算与裁剪
 
 ## 🔧 通用特性
 
@@ -190,9 +194,7 @@ result = model.analyze_image(image_path, system_prompt="请描述这张图片")
 
 ### 配置管理
 
-- 环境变量配置
-- .env文件支持
-- 运行时配置覆盖
+- 所有配置通过构造函数参数传入，SDK 不读取环境变量或 `.env` 文件——服务层集中读取配置后传给 SDK。
 
 ### 连接测试
 
@@ -207,4 +209,6 @@ if connected:
     print("服务连接正常")
 else:
     print("服务连接失败")
-``` 
+```
+
+> 注意：嵌入模型类提供的是异步 `dimension_check` 方法（返回测试嵌入向量而非布尔值），而非 `check_connectivity`。
