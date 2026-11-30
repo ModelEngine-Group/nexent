@@ -7,6 +7,8 @@ from contextlib import asynccontextmanager
 
 import mcp.types
 import pytest
+from nexent.core.agents.contracts.config import ToolConfig
+from nexent.core.agents.resources.compatibility.smolagents_tools import build_lazy_smolagents_tool
 from nexent.core.agents.resources.mcp import ManagedMCPToolCollection
 from nexent.core.agents.cores.smolagents.agent import _wrap_tool_with_monitoring
 from nexent.core.concurrency import (
@@ -44,8 +46,15 @@ def test_ut_sdk_trace_006_mcp_worker_and_event_loop_inherit_tool_span(spans, thr
         manager=threads, server_parameters=[{"url": "http://mcp.invalid/mcp"}],
         cancellation_scope=RunCancellationScope(), tool_timeout_seconds=2, close_timeout_seconds=1,
         session_context_factory=connection,
+        tool_builder=build_lazy_smolagents_tool,
     ) as collection:
-        tool = _wrap_tool_with_monitoring(collection.tools[0], "parent")
+        # Lazy collections build tools from the cached schema on demand; the
+        # server connects on the first forward below.
+        tool = collection.create_tool(ToolConfig(
+            class_name="probe", name="probe", description="test",
+            inputs="{}", output_type="string", source="mcp", origin_name="probe",
+        ))
+        tool = _wrap_tool_with_monitoring(tool, "parent")
         with spans.manager.start_agent_run(AgentRunMetadata(conversation_id=42)):
             assert tool.forward() == "done"
     tree = by_name(spans)
