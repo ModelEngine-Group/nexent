@@ -58,7 +58,7 @@ if [ "$#" -eq 3 ]; then
 fi
 
 env_args=(
-  -e POSTGRES_HOST=postgres -e POSTGRES_USER=root -e POSTGRES_DB=nexent
+  -e POSTGRES_HOST=postgres -e POSTGRES_PORT=5432 -e POSTGRES_USER=root -e POSTGRES_DB=nexent
   -e "NEXENT_POSTGRES_PASSWORD=$password" -e REDIS_URL=redis://redis:6379/0
   -e "JWT_SECRET=$signing_key" -e GATEWAY_AUTH_ENABLED=false -e LANGFUSE_ENABLED=false
   -e MINIO_ENDPOINT=http://minio:9000

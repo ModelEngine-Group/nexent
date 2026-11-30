@@ -97,6 +97,9 @@ def test_smoke_retains_monitoring_and_prepares_its_dependencies(smoke, full):
     result, calls = run(full=full)
     assert result.returncode == 0, result.stdout + result.stderr
     runs = [call for call in calls if call[0] == "run"]
+    backend_runs = [call for call in runs if "POSTGRES_HOST=postgres" in call]
+    assert len(backend_runs) == (5 if full else 4)
+    assert all("POSTGRES_PORT=5432" in call for call in backend_runs)
     mcp, = [call for call in runs if "backend.mcp.launcher" in call]
     assert "management-image" in mcp and "OPS_MONITORING_ENABLED=false" in mcp
     assert all("OPS_MONITORING_ENABLED=false" not in call for call in runs if call != mcp)
