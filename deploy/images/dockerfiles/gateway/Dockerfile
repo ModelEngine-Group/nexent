@@ -28,7 +28,7 @@ COPY backend/gateway /opt/backend/gateway
 COPY infrastructure/__init__.py /opt/infrastructure/__init__.py
 COPY infrastructure/rdb/__init__.py infrastructure/rdb/identity.py /opt/infrastructure/rdb/
 COPY backend/__init__.py /opt/backend/__init__.py
-COPY backend/http/gateway_service.py /opt/backend/http/gateway_service.py
+COPY backend/http/gateway_service.py backend/http/rotating_file_handler.py /opt/backend/http/
 ENV PYTHONPATH=/opt:/opt/backend
 EXPOSE 5013
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD python -m gateway.healthcheck

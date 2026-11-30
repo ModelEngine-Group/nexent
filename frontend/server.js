@@ -14,6 +14,7 @@ import multiparty from "multiparty";
 import dotenv from "dotenv";
 import { BASE_PATH } from "./base-path.mjs";
 import { buildPublicFrontendConfig } from "./base-path.mjs";
+import { installServerFileLogging } from "./server-file-logging.mjs";
 import {
   ensureDir,
   readLocaleConfig,
@@ -25,6 +26,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const dev = process.env.NODE_ENV !== "production";
 let nextConfig;
+
+installServerFileLogging(process.env.WEB_LOG_DIR);
 
 if (!dev) {
   nextConfig = JSON.parse(

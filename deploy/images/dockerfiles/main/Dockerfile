@@ -76,6 +76,7 @@ COPY --from=builder /opt/backend/.venv /opt/backend/.venv
 COPY --from=builder /opt/tiktoken-cache /opt/tiktoken-cache
 COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
 COPY infrastructure /opt/infrastructure
+COPY backend/http/rotating_file_handler.py /opt/backend/http/
 ENV PYTHONPATH=/opt:/opt/backend
 COPY --from=litellm-models /models_dev_catalog.json /opt/backend/configs/models_dev_catalog.json
 COPY VERSION /opt/nexent/VERSION
