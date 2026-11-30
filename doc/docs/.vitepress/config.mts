@@ -88,6 +88,17 @@ export default defineConfig({
                   },
                 ],
               },
+              {
+                text: "Rollback Guide",
+                collapsed: false,
+                items: [
+                  { text: "Docker", link: "/en/quick-start/rollback-guide" },
+                  {
+                    text: "Kubernetes",
+                    link: "/en/quick-start/kubernetes-rollback-guide",
+                  },
+                ],
+              },
               { text: "FAQ", link: "/en/quick-start/faq" },
             ],
           },
@@ -113,34 +124,19 @@ export default defineConfig({
               },
               {
                 "text": "Model Configuration",
-                "link": "/en/user-guide/agent-development/model-configuration"
+                "link": "/en/user-guide/model-configuration"
               },
               {
                 "text": "Knowledge Base Configuration",
-                "link": "/en/user-guide/agent-development/knowledge-configuration"
+                "link": "/en/user-guide/knowledge-configuration"
               },
               {
                 "text": "Agent Configuration",
-                "link": "/en/user-guide/agent-development",
-                "collapsed": false,
-                "items": [
-                  {
-                    "text": "Create and Configure Agents",
-                    "link": "/en/user-guide/agent-development/agent-configuration"
-                  },
-                  {
-                    "text": "Add External A2A Agents",
-                    "link": "/en/user-guide/agent-development/a2a-external"
-                  },
-                  {
-                    "text": "Publish as an A2A Agent",
-                    "link": "/en/user-guide/agent-development/a2a-publish"
-                  }
-                ]
+                "link": "/en/user-guide/agent-configuration"
               },
               {
                 "text": "Memory Configuration",
-                "link": "/en/user-guide/agent-development/memory-configuration"
+                "link": "/en/user-guide/memory-configuration"
               },
               {
                 "text": "Agent Evaluation",
@@ -527,6 +523,20 @@ export default defineConfig({
                   },
                 ],
               },
+              {
+                text: "回滚指南",
+                collapsed: false,
+                items: [
+                  {
+                    text: "Docker",
+                    link: "/zh/quick-start/rollback-guide",
+                  },
+                  {
+                    text: "Kubernetes",
+                    link: "/zh/quick-start/kubernetes-rollback-guide",
+                  },
+                ],
+              },
               { text: "常见问题", link: "/zh/quick-start/faq" },
             ],
           },
@@ -552,34 +562,19 @@ export default defineConfig({
               },
               {
                 "text": "模型配置",
-                "link": "/zh/user-guide/agent-development/model-configuration"
+                "link": "/zh/user-guide/model-configuration"
               },
               {
                 "text": "知识库配置",
-                "link": "/zh/user-guide/agent-development/knowledge-configuration"
+                "link": "/zh/user-guide/knowledge-configuration"
               },
               {
                 "text": "智能体配置",
-                "link": "/zh/user-guide/agent-development",
-                "collapsed": false,
-                "items": [
-                  {
-                    "text": "创建与配置智能体",
-                    "link": "/zh/user-guide/agent-development/agent-configuration"
-                  },
-                  {
-                    "text": "添加外部 A2A 智能体",
-                    "link": "/zh/user-guide/agent-development/a2a-external"
-                  },
-                  {
-                    "text": "发布为 A2A 智能体",
-                    "link": "/zh/user-guide/agent-development/a2a-publish"
-                  }
-                ]
+                "link": "/zh/user-guide/agent-configuration"
               },
               {
                 "text": "记忆配置",
-                "link": "/zh/user-guide/agent-development/memory-configuration"
+                "link": "/zh/user-guide/memory-configuration"
               },
               {
                 "text": "智能体评估",
