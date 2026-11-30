@@ -3757,9 +3757,11 @@ class TestHandleMaxStepsReached:
 
         return agent, module
 
-    def test_handle_max_steps_reached_success(self):
+    @pytest.mark.parametrize("output_protocol", ["code_action", "final_envelope"])
+    def test_handle_max_steps_reached_success(self, output_protocol):
         """Test successful final answer generation when max steps reached."""
         agent, module = self._create_agent_for_handle_max_steps_test()
+        agent.output_protocol = output_protocol
 
         # Mock write_memory_to_messages
         agent.write_memory_to_messages = MagicMock(return_value=[
@@ -3796,6 +3798,11 @@ class TestHandleMaxStepsReached:
         # Verify memory step was added
         assert len(agent.memory.steps) == 1
         assert finalize_calls[0] is agent.memory.steps[0]
+        if output_protocol == "final_envelope":
+            assert agent.memory.steps[0].model_output_message is mock_chat_message
+            assert agent.context_runtime.complete_step.call_args.kwargs["response"] is mock_chat_message
+        else:
+            agent.context_runtime.complete_step.assert_not_called()
 
     @pytest.mark.parametrize(
         ("content", "expected"),
@@ -3835,6 +3842,31 @@ class TestHandleMaxStepsReached:
 
         assert agent._handle_max_steps_reached("original task") == agent._controlled_protocol_failure()
         assert agent.memory.steps[-1].model_output_message is None
+
+    def test_handle_max_steps_reached_preserves_strict_creator_empty_fallback(self):
+        agent, _module = self._create_agent_for_handle_max_steps_test()
+        agent.output_protocol = "final_envelope"
+        agent.model = MagicMock(return_value=SimpleNamespace(content="", token_usage=None))
+        agent._finalize_step = MagicMock()
+
+        result = agent._handle_max_steps_reached("original task")
+
+        assert "unable to generate a valid response" in result
+        assert agent.memory.steps[-1].model_output_message is None
+        agent.context_runtime.complete_step.assert_not_called()
+
+    def test_handle_max_steps_reached_preserves_strict_creator_model_error_fallback(self):
+        agent, _module = self._create_agent_for_handle_max_steps_test()
+        agent.output_protocol = "final_envelope"
+        agent.model = MagicMock(side_effect=RuntimeError("private provider details"))
+        agent._finalize_step = MagicMock()
+
+        result = agent._handle_max_steps_reached("original task")
+
+        assert result == agent._controlled_protocol_failure()
+        assert "private provider details" not in result
+        assert agent.memory.steps[-1].model_output_message is None
+        agent.context_runtime.complete_step.assert_not_called()
 
     def test_handle_max_steps_reached_model_error_is_reported_without_answer(self):
         agent, module = self._create_agent_for_handle_max_steps_test()
