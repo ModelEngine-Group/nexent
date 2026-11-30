@@ -43,6 +43,7 @@ from nexent.core.agents.contracts.clarification import (
     render_question_text,
 )
 from nexent.core.agents.contracts.config import AgentVerificationConfig
+from nexent.core.agents.cores.nl2agent_prompt import GENERATION_ACTIONS
 from nexent.core.agents.cores.smolagents.context_contracts import (
     ContextRuntime,
     UnconfiguredContextRuntime,
@@ -127,6 +128,10 @@ def _strip_reserved_metadata_keys(node: Any) -> Any:
 
 class NonterminalThoughtTurn(Exception):
     """A model turn produced visible text without an executable action."""
+
+
+class _CreatorCompletionRequired(Exception):
+    """A confirmed creator workflow still has a pending action."""
 
 
 _ACTION_FORMAT_REMINDER = (
@@ -1106,6 +1111,7 @@ Additional Args:
     ) -> ActionOutput:
         """Keep the pre-whitelist CodeAgent response and ordinary step-error flow."""
 
+        self._require_creator_completion()
         self._resolve_deferred_model_attempt(memory_step.model_output_message, accepted=True)
         outside_final = re.sub(
             r"<final_answer>.*?</final_answer>", "", str(model_output), flags=re.IGNORECASE | re.DOTALL
@@ -1163,6 +1169,7 @@ Additional Args:
         finish_reason = getattr(self.model, "last_finish_reason", None) or diagnostics.get("finish_reason")
         if finish_reason == "length":
             return False
+        self._require_creator_completion()
         self._resolve_deferred_model_attempt(memory_step.model_output_message, accepted=True)
         self._protocol_repair_messages.clear()
         self._pending_thought_continuation = False
@@ -1388,6 +1395,12 @@ Additional Args:
             tail_overlay.append(self._thought_continuation_message())
         return system_overlay, tail_overlay
 
+    def _require_creator_completion(self):
+        pending = getattr(self.observer, "pending_full_generation_action", None)
+        stage = pending() if callable(pending) else None
+        if isinstance(stage, str) and stage in GENERATION_ACTIONS:
+            raise _CreatorCompletionRequired(stage)
+
     def _step_stream(self, memory_step: ActionStep) -> Generator[Any]:
         """
         Perform one step in the ReAct framework: the agent thinks, acts, and observes the result.
@@ -1578,6 +1591,8 @@ Additional Args:
                         if not isinstance(parsed, ExecutableAction):
                             raise ValueError("Expected an executable action")
                         code_action = parsed.code
+                except _CreatorCompletionRequired:
+                    raise
                 except Exception:
                     yield self._legacy_parse_fallback(memory_step, model_output, finish_reason)
                     return
@@ -1615,6 +1630,7 @@ Additional Args:
                     raise RuntimeFinalAnswer(self._empty_model_response_hint(), "empty_model_output")
                 raise NonterminalThoughtTurn()
             if isinstance(classified_output, ExplicitFinalAnswer):
+                self._require_creator_completion()
                 self._resolve_deferred_model_attempt(
                     memory_step.model_output_message,
                     accepted=not additional_args.get("_suppress_attempt_stream", False),
@@ -1755,7 +1771,7 @@ Additional Args:
                 return
             self._resolve_deferred_model_attempt(memory_step.model_output_message, accepted=False)
             raise
-        except (AgentExecutionError, AgentGenerationError):
+        except (AgentExecutionError, AgentGenerationError, _CreatorCompletionRequired):
             raise
         except Exception:
             if legacy_code_action:
@@ -2176,6 +2192,7 @@ Additional Args:
         self._consecutive_clarification_errors = 0
         self._protocol_repair_messages: list[ChatMessage] = []
         self._pending_thought_continuation = False
+        creator_corrections = set()
         final_verification_round = 0
 
         verification_config = getattr(
@@ -2301,6 +2318,19 @@ Additional Args:
                     "runtime_final_answer",
                     final_answer_source=terminal.source,
                 )
+
+            except _CreatorCompletionRequired as error:
+                interrupted = True
+                self._resolve_deferred_model_attempt(action_step.model_output_message, accepted=False)
+                stage = str(error)
+                if stage in creator_corrections:
+                    raise ModelOutputProtocolExhaustedError(self._controlled_protocol_failure()) from error
+                creator_corrections.add(stage)
+                self._protocol_repair_messages[:] = [ChatMessage(
+                    role=MessageRole.USER,
+                    content=[{"type": "text", "text": GENERATION_ACTIONS[stage] + " " + _ACTION_FORMAT_REMINDER}],
+                )]
+                continue
 
             except DelegationError as error:
                 if self.stop_event.is_set():
@@ -2509,6 +2539,10 @@ Additional Args:
             and getattr(self.observer, "turn_complete", False) is not True
             and self.step_number == max_steps + 1
         ):
+            try:
+                self._require_creator_completion()
+            except _CreatorCompletionRequired as error:
+                raise ModelOutputProtocolExhaustedError(self._controlled_protocol_failure()) from error
             max_steps_data = json.dumps({
                 "completedSteps": self.step_number - 1,
                 "maxSteps": max_steps,
