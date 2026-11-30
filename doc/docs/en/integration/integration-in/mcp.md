@@ -33,14 +33,13 @@ Suitable for independently deployed MCP services, such as MCP services provided 
 | **Server Bearer Token** | Authentication token (optional) | `Bearer xxx` |
 | **Verify SSL certificate** | HTTPS certificate verification toggle for the remote service, enabled by default | Checked / unchecked |
 
-5. Click "Connectivity Test" to confirm the service is accessible
-6. Click "Save and Add" to complete the addition
+5. Click "Save and Add" to complete the addition
 
 The screenshot below shows the full "Add MCP Server" tab form, with "Verify SSL certificate" checked by default:
 
 ![Add MCP Service — "Add MCP Server" tab](./../assets/mcp-add-remote-form.png)
 
-> "Connectivity Test" performs a quick handshake validation before saving; after saving, you can run "Connectivity Test" again on the service card, which fully fetches the service's tool list. The form also supports a service description, and lets you add the service to user groups with in-group permissions.
+> After saving, you can run "Connectivity Test" on the service card, which fully fetches the service's tool list. The form also supports a service description, and lets you add the service to user groups with in-group permissions.
 
 ### SSL Certificate Verification
 
