@@ -39,7 +39,8 @@ COPY backend/ext_components/aidp/__init__.py /opt/backend/ext_components/aidp/
 COPY backend/ext_components/aidp/consts/aidp_exceptions.py /opt/backend/ext_components/aidp/consts/
 COPY backend/gateway/__init__.py /opt/backend/gateway/
 COPY backend/http/logging.py /opt/backend/http/
-COPY backend/http/server/__init__.py backend/http/server/exception_handlers.py backend/http/server/request_context.py /opt/backend/http/server/
+COPY backend/http/server/__init__.py backend/http/server/exception_handlers.py backend/http/server/northbound.py backend/http/server/request_context.py /opt/backend/http/server/
+COPY infrastructure/redis /opt/infrastructure/redis
 COPY backend/management/__init__.py /opt/backend/management/
 COPY backend/management/api/__init__.py /opt/backend/management/api/
 COPY backend/management/api/permission /opt/backend/management/api/permission
@@ -68,6 +69,7 @@ COPY \
     backend/management/db/identity/account.py \
     backend/management/db/identity/cas_session.py \
     backend/management/db/identity/conversation_agent_history_db.py \
+    backend/management/db/identity/local_session.py \
     backend/management/db/identity/membership.py \
     backend/management/db/identity/models.py \
     backend/management/db/identity/role_permission.py \
@@ -119,6 +121,7 @@ COPY \
     infrastructure/rdb/orm.py \
     infrastructure/rdb/skill_execution_records.py \
     infrastructure/rdb/tenant_config_record.py \
+    infrastructure/rdb/token_usage.py \
     /opt/infrastructure/rdb/
 COPY infrastructure/rdb/trajectory /opt/infrastructure/rdb/trajectory
 COPY infrastructure/trace /opt/infrastructure/trace

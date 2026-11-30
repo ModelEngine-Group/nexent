@@ -364,6 +364,46 @@ deployment_run_logged() {
   fi
 }
 
+deployment_run_visible() {
+  if [ -n "${NEXENT_DEPLOY_LOG_FILE:-}" ]; then
+    (
+      # Preserve command failures and keep interactive prompts on the original stderr.
+      set -o pipefail
+      NEXENT_DEPLOY_PROMPT_FD=3 "$@" 3>&"${NEXENT_DEPLOY_PROMPT_FD:-2}" 2>&1 |
+        tee -a -- "$NEXENT_DEPLOY_LOG_FILE"
+    )
+  else
+    "$@"
+  fi
+}
+
+deployment_run_compose() {
+  local -a compose_command
+  read -r -a compose_command <<< "$docker_compose_command"
+  if [ "$docker_compose_command" = "docker compose" ]; then
+    local -x COMPOSE_PROGRESS=plain COMPOSE_ANSI=never
+    if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
+      # Compose sees the logging pipe, so select its terminal renderer explicitly.
+      COMPOSE_PROGRESS=tty
+      COMPOSE_ANSI=always
+      if [ -n "${NEXENT_DEPLOY_LOG_FILE:-}" ]; then
+        (
+          set -o pipefail
+          "${compose_command[@]}" "$@" 2>&1 |
+            tee /dev/fd/3 |
+            tr '\r' '\n' |
+            LC_ALL=C awk '
+              { gsub(/\033\[[0-?]*[ -/]*[@-~]/, "") }
+              NF { print; fflush() }
+            ' >> "$NEXENT_DEPLOY_LOG_FILE"
+        ) 3>&1
+        return
+      fi
+    fi
+  fi
+  deployment_run_visible "${compose_command[@]}" "$@"
+}
+
 deployment_log() {
   printf '%s\n' "$*"
   if [ -n "${NEXENT_DEPLOY_LOG_FILE:-}" ] && [ -z "${NEXENT_DEPLOY_PROMPT_FD:-}" ]; then

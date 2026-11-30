@@ -36,5 +36,12 @@ change:
     - Config 配置/权限/Skill 跨实例可见，配额依赖权威事务；共享卷/日志/密钥及启用的辅助服务满足副本契约，总资源不超预算。
     reason: 已阅读 Dreaming recover_stale(True)、评测维护、本地摘要 _in_flight、MCP 本地缓存、Northbound 回退、Celery 预热和文件生命周期相关现有 UT
       输入/断言；现有测试未证明跨进程竞争，需要加强 owner/代次/事务/失败补偿并新增版本发布 UT。具体选择器在实施后确认，不伪造运行结果。
+    test_selectors:
+    - test/backend/services/test_agent_durable_admission.py
+    - test/backend/services/test_agent_automation_scheduler.py
+    - test/backend/services/test_creator_worker_ownership.py
+    - test/backend/app/test_runtime_application_lifespan.py
+    - test/backend/agents/test_sandbox_coordination.py
+    - test/backend/data_process/test_worker.py
   notes: 本次仅计划合同：Feature planned、七个 Case blocked，无脚本或 execution.yaml。无新增 D1，保留全部历史 D1。默认 deployment；Config jobs/state/Web
     Case system，Northbound runtime，MCP mcp，Data Process knowledge，部署 D5 继承 deployment。缺少准备工厂不是 UT 或运行验收豁免。

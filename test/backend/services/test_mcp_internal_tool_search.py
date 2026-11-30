@@ -308,7 +308,7 @@ async def test_mcp_search_registration_has_stable_name_schema_and_marker():
     assert tool.parameters["properties"]["keywords"]["items"]["type"] == "string"
     assert tool.parameters["required"] == ["keywords"]
     assert tool.meta == NL2AGENT_MCP_TOOL_META
-    assert "print(result)" in tool.description
+    assert "print(" not in tool.description
     assert tool.description == SEARCH_INSTALLED_MCP_TOOLS_DESCRIPTION
     assert resource_search_tool.description == SEARCH_INSTALLED_RESOURCES_DESCRIPTION
     assert resource_search_tool.name == SEARCH_INSTALLED_RESOURCES_LOCAL_NAME
@@ -1339,6 +1339,6 @@ async def test_public_mcp_scanner_skips_internal_tools(mocker):
         "http://mcp.example/sse",
     )
 
-    transport.assert_called_once_with("http://mcp.example/sse", None, None)
+    transport.assert_called_once_with("http://mcp.example/sse", None, None, ssl_verify=True)
     client_class.assert_called_once()
     assert [tool.name for tool in result] == ["public_weather"]

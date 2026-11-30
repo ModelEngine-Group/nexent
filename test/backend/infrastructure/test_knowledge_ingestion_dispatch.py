@@ -35,10 +35,12 @@ def test_discovery_is_minimal_read_only_and_preserves_original_actor(records):  
         row = page.items[0]
         assert row["file_id"] == value.file_id and row["tenant_id"] == "tenant-a"
         assert row["user_id"] == "user-a"
+        assert row["knowledge_id"] == value.knowledge_id
         assert row['operation'] == 'ingest'
         assert set(row) == {
             "file_id",
             "tenant_id",
+            "knowledge_id",
             "user_id",
             "create_time",
             "update_time",

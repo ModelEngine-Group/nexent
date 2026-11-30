@@ -62,4 +62,3 @@ async def test_all_private_authority_precedes_bulk_disable_and_pending_parents_s
     assert set(cascade.events[5:-1]) == {'delete-u1', 'delete-u2'}
     assert cascade.events[-1] == 'execute-shared'
     assert not hasattr(tenants, 'delete_knowledge_record')
-
