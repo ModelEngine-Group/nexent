@@ -44,6 +44,7 @@ from suite_runtime import CommandTimeoutCleanupError, logged
 ENV_LINE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 MEMORY_ENV_KEYS = frozenset({"NEXENT_EXTERNAL_MEMORY_PLUGIN", "NEXENT_EXTERNAL_MEMORY_ENDPOINT",
                              "NEXENT_EXTERNAL_MEMORY_API_KEY"})
+OPS_MONITORING_ENV_PREFIX = "OPS_MONITORING_TEST_"
 
 
 def machine_environment(home: Path, repo: Path) -> dict[str, str]:
@@ -73,6 +74,11 @@ def machine_environment(home: Path, repo: Path) -> dict[str, str]:
             if not match:
                 raise ValueError(f"{path}:{number}: expected NAME=value")
             key, value = match.groups()
+            # Per-batch parameters injected by the isolated Ops monitoring
+            # runtime belong to the current run only; a stale value persisted in
+            # machine config must never override the parent process injection.
+            if key.startswith(OPS_MONITORING_ENV_PREFIX):
+                continue
             # Export only the registered provider settings, not mock control
             # ports/secrets or arbitrary names from the optional service file.
             if filename == "memory-mock.env" and key not in MEMORY_ENV_KEYS:
@@ -314,6 +320,20 @@ def playwright_outcome(result_dir: Path, case_id: str, env: dict[str, str]) -> d
                 "evidence": [], "cleanup_failed": False}
 
 
+def _augment_pythonpath(env: dict[str, str], repo: Path) -> None:
+    """Expose the shared automation package to case-local test subprocesses.
+
+    The suite worker builds the same path explicitly; the targeted runner adds
+    it here so case scripts importing ``shared.*`` resolve identically in both.
+    """
+    automation = str(repo / "test-e2e/infra/automation")
+    if automation in env.get("PYTHONPATH", ""):
+        return
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [
+        automation, str(repo), str(repo / "backend"), str(repo / "sdk"), env.get("PYTHONPATH", ""),
+    ]))
+
+
 def run_one(record: dict, repo: Path, home: Path, env: dict[str, str], *, result_dir: Path | None = None,
             coverage: bool = False, enforce_timeout: bool = True) -> tuple[str, str, Path]:
     case_id = record["case_id"]
@@ -329,6 +349,7 @@ def run_one(record: dict, repo: Path, home: Path, env: dict[str, str], *, result
     if os.name != "nt":
         result_dir.chmod(0o700)
     run_env = dict(env, RESULT_DIR=str(result_dir))
+    _augment_pythonpath(run_env, repo)
     commands, cwd = command_for(record, repo, result_dir, run_env, coverage=coverage)
     framework = record["execution"]["implementations"][0]["framework"]
     exit_code = 0
@@ -439,6 +460,33 @@ def run_prepared_d4_case(case_id: str, repo: Path, home: Path, env: dict[str, st
     ).returncode
 
 
+def _load_ops_monitoring_runtime():
+    automation = str(Path(__file__).resolve().parents[1] / "automation")
+    if automation not in sys.path:
+        sys.path.insert(0, automation)
+    from shared import ops_monitoring_runtime
+
+    return ops_monitoring_runtime
+
+
+def _ensure_ops_monitoring_runtime(module, repo: Path, home: Path, env: dict[str, str], case_ids: list[str]):
+    """Start the shared isolated Ops monitoring environment for the direct runner.
+
+    Returns ``(runtime, error)``.  When startup fails the runtime object is
+    still returned so ``cleanup()`` can reclaim partially-created resources.
+    """
+    if not module.requires_ops_monitoring_runtime([{"case_id": case_id} for case_id in case_ids]):
+        return None, None
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    record_dir = home / "runs/repository-local" / f"{stamp}-ops-monitoring"
+    runtime = module.OpsMonitoringRuntime(repo, record_dir=record_dir)
+    try:
+        env.update(runtime.start())
+        return runtime, None
+    except BaseException as exc:
+        return runtime, f"{type(exc).__name__}: {str(exc)[:500]}"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case_ids", nargs="*")
@@ -483,17 +531,29 @@ def main() -> int:
         for case_id in dict.fromkeys(args.case_ids):
             command.extend(["--case", case_id])
         return subprocess.run(command, cwd=repo, env=env, check=False).returncode
+    ops_monitoring = _load_ops_monitoring_runtime()
+    runtime, runtime_error = _ensure_ops_monitoring_runtime(ops_monitoring, repo, home, env, args.case_ids)
+    monitoring_ids = set(ops_monitoring.OPS_MONITORING_CASE_IDS)
     failed = 0
     data_files = []
-    for case_id in dict.fromkeys(args.case_ids):
-        if cases[case_id]["stage"] == "D4":
-            failed += run_prepared_d4_case(case_id, repo, home, env) != 0
-            continue
-        actual_id, status, result_dir = run_one(cases[case_id], repo, home, env, coverage=args.coverage)
-        print(f"{actual_id}: {status}; local evidence: {result_dir}")
-        failed += status != "PASS"
-        if args.coverage and cases[case_id]["execution"]["implementations"][0]["framework"] == "pytest":
-            data_files.append(result_dir / "coverage/python/.coverage")
+    try:
+        for case_id in dict.fromkeys(args.case_ids):
+            if runtime_error and case_id in monitoring_ids:
+                print(f"{case_id}: BLOCKED_BY_DEPENDENCY: {runtime_error}")
+                failed += 1
+                continue
+            if cases[case_id]["stage"] == "D4":
+                failed += run_prepared_d4_case(case_id, repo, home, env) != 0
+                continue
+            actual_id, status, result_dir = run_one(cases[case_id], repo, home, env, coverage=args.coverage)
+            print(f"{actual_id}: {status}; local evidence: {result_dir}")
+            failed += status != "PASS"
+            if args.coverage and cases[case_id]["execution"]["implementations"][0]["framework"] == "pytest":
+                data_files.append(result_dir / "coverage/python/.coverage")
+    finally:
+        if runtime is not None and not runtime.cleanup():
+            print("Ops monitoring runtime cleanup failed; inspect machine-local cleanup-record.json", file=sys.stderr)
+            failed += 1
     if data_files:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         directory = home / "runs/repository-local" / f"{stamp}-d1-coverage"

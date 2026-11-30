@@ -1,0 +1,299 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+"""Offline tests for the isolated Ops monitoring runtime selection and lifecycle."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+AUTOMATION = Path(__file__).resolve().parents[2] / "automation"
+TOOLS = Path(__file__).resolve().parents[1]
+for entry in (TOOLS, AUTOMATION):
+    if str(entry) not in sys.path:
+        sys.path.insert(0, str(entry))
+
+from shared.ops_monitoring_runtime import (  # noqa: E402
+    OPS_MONITORING_CASE_IDS,
+    OpsMonitoringRuntime,
+    OpsMonitoringRuntimeError,
+    eligible_monitoring_cases,
+    load_ops_monitoring_connection,
+    monitoring_block_rows,
+    requires_ops_monitoring_runtime,
+)
+import run_cases  # noqa: E402
+
+
+class Result:
+    def __init__(self, returncode: int = 0, stdout: str = "", stderr: str = ""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+def _make_fake_run(commands: list[list[str]]):
+    def fake_run(command, *, env=None, timeout=None):
+        commands.append(list(command))
+        if len(command) >= 3 and command[1] == "inspect":
+            if "pg" in command[2]:
+                ports = {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "32768"}]}
+            else:
+                ports = {"9200/tcp": [{"HostIp": "127.0.0.1", "HostPort": "32769"}]}
+            return Result(0, json.dumps(ports))
+        if len(command) >= 3 and command[2] == "ls":
+            kind = command[1]
+            identifiers = {"container": "cid-1", "network": "nid-1", "volume": "vid-1\nvid-2"}[kind]
+            return Result(0, identifiers)
+        return Result(0)
+
+    return fake_run
+
+
+class SelectionTests(unittest.TestCase):
+    def test_unrelated_cases_never_require_the_runtime(self):
+        self.assertFalse(requires_ops_monitoring_runtime([{"case_id": "OTHER-D3-001"}]))
+        self.assertEqual(eligible_monitoring_cases([{"case_id": "OTHER-D3-001"}]), [])
+
+    def test_any_monitoring_case_requires_the_runtime(self):
+        for case_id in OPS_MONITORING_CASE_IDS:
+            self.assertTrue(requires_ops_monitoring_runtime([{"case_id": case_id}]))
+
+    def test_all_three_monitoring_cases_share_one_eligibility_set(self):
+        records = [{"case_id": case_id, "status": "active", "execution": {"implementations": []}}
+                   for case_id in sorted(OPS_MONITORING_CASE_IDS)]
+        self.assertEqual({r["case_id"] for r in eligible_monitoring_cases(records)}, set(OPS_MONITORING_CASE_IDS))
+
+    def test_already_blocked_or_inert_monitoring_cases_do_not_trigger_startup(self):
+        active = {"case_id": "OPS-AGENT-FACTS-D3-001", "status": "active", "execution": {"implementations": []}}
+        self.assertEqual(eligible_monitoring_cases([active], blocked={"OPS-AGENT-FACTS-D3-001"}), [])
+        self.assertEqual(eligible_monitoring_cases([{"case_id": "OPS-AGENT-FACTS-D3-001",
+                                                     "status": "retired",
+                                                     "execution": {"implementations": []}}]), [])
+        self.assertEqual(eligible_monitoring_cases([{"case_id": "OPS-AGENT-FACTS-D3-001",
+                                                     "status": "active"}]), [])
+
+    def test_block_rows_cover_only_monitoring_cases(self):
+        records = [{"case_id": case_id} for case_id in
+                   ("OPS-AGENT-FACTS-D3-001", "OPS-MCP-TOOL-MONITORING-D3-001",
+                    "OPS-MODEL-MONITORING-D3-001", "OTHER-D3-001")]
+        self.assertEqual(set(monitoring_block_rows(records, "down")), set(OPS_MONITORING_CASE_IDS))
+
+    def test_connection_absent_without_isolated_flag(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "config"
+            config.mkdir()
+            for name in ("daily.env", "secrets.env"):
+                (config / name).write_text("", encoding="utf-8")
+            (config / "environment.yaml").write_text("{}", encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertIsNone(load_ops_monitoring_connection())
+
+
+class EnvironmentGuardTests(unittest.TestCase):
+    def _home(self, root: Path, daily: str) -> Path:
+        home = root / "home"
+        (home / "config").mkdir(parents=True)
+        (home / "config/daily.env").write_text(daily, encoding="utf-8")
+        (home / "config/secrets.env").write_text("", encoding="utf-8")
+        (home / "config/environment.yaml").write_text("{}", encoding="utf-8")
+        return home
+
+    def test_process_injection_survives_stale_daily_env(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = self._home(Path(temporary), (
+                "OPS_MONITORING_TEST_POSTGRES_HOST=192.0.2.1\n"
+                "OPS_MONITORING_TEST_POSTGRES_PORT=9999\n"
+                "OPS_MONITORING_TEST_POSTGRES_PASSWORD=stale-secret\n"
+                "OPS_MONITORING_TEST_ISOLATED=0\n"
+            ))
+            fresh = {
+                "OPS_MONITORING_TEST_POSTGRES_HOST": "127.0.0.1",
+                "OPS_MONITORING_TEST_POSTGRES_PORT": "54321",
+                "OPS_MONITORING_TEST_POSTGRES_PASSWORD": "runtime-secret",
+                "OPS_MONITORING_TEST_ISOLATED": "1",
+            }
+            with patch.dict(os.environ, fresh, clear=True):
+                env = run_cases.machine_environment(home, home)
+            self.assertEqual(env["OPS_MONITORING_TEST_POSTGRES_HOST"], "127.0.0.1")
+            self.assertEqual(env["OPS_MONITORING_TEST_POSTGRES_PORT"], "54321")
+            self.assertEqual(env["OPS_MONITORING_TEST_POSTGRES_PASSWORD"], "runtime-secret")
+            self.assertEqual(env["OPS_MONITORING_TEST_ISOLATED"], "1")
+
+    def test_stale_daily_env_cannot_enable_isolation_by_itself(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = self._home(Path(temporary), "OPS_MONITORING_TEST_ISOLATED=1\n"
+                                                "OPS_MONITORING_TEST_POSTGRES_HOST=192.0.2.1\n")
+            with patch.dict(os.environ, {}, clear=True):
+                env = run_cases.machine_environment(home, home)
+            self.assertNotIn("OPS_MONITORING_TEST_ISOLATED", env)
+            self.assertNotIn("OPS_MONITORING_TEST_POSTGRES_HOST", env)
+
+
+class RuntimeLifecycleTests(unittest.TestCase):
+    def _runtime(self, root: Path):
+        record_dir = root / "records"
+        return OpsMonitoringRuntime(Path("/repo"), record_dir=record_dir), record_dir
+
+    def test_successful_start_injects_isolated_environment_without_logging_password(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime, record_dir = self._runtime(Path(temporary))
+            commands: list[list[str]] = []
+            patchers = [
+                patch.object(runtime, "_run", _make_fake_run(commands)),
+                patch.object(runtime, "_elasticsearch_health_ok", return_value=True),
+                patch.object(runtime, "_es_json", side_effect=([], {"index_templates": []})),
+                patch.object(runtime, "_prepare_ops_database", return_value=None),
+            ]
+            for p in patchers:
+                p.start()
+            try:
+                env = runtime.start()
+                cleaned = runtime.cleanup()
+            finally:
+                for p in reversed(patchers):
+                    p.stop()
+            self.assertTrue(cleaned)
+            self.assertEqual(env["OPS_MONITORING_TEST_ISOLATED"], "1")
+            self.assertEqual(env["OPS_MONITORING_TEST_POSTGRES_HOST"], "127.0.0.1")
+            self.assertEqual(env["OPS_MONITORING_TEST_ES_HOST"], "http://127.0.0.1:32769")
+            self.assertEqual(env["OPS_MONITORING_TEST_POSTGRES_DB"], "nexent_ops")
+            record = json.loads((record_dir / "prepare-record.json").read_text(encoding="utf-8"))
+            self.assertNotIn(runtime.postgres_password, json.dumps(record))
+            cleanup_record = json.loads((record_dir / "cleanup-record.json").read_text(encoding="utf-8"))
+            self.assertNotIn(runtime.postgres_password, json.dumps(cleanup_record))
+
+    def test_migration_failure_does_not_set_isolated_flag_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runtime, record_dir = self._runtime(root)
+            commands: list[list[str]] = []
+            patchers = [
+                patch.object(runtime, "_run", _make_fake_run(commands)),
+                patch.object(runtime, "_elasticsearch_health_ok", return_value=True),
+                patch.object(runtime, "_es_json", side_effect=([], {"index_templates": []})),
+                patch.object(runtime, "_prepare_ops_database",
+                             side_effect=OpsMonitoringRuntimeError("migration failed")),
+            ]
+            for p in patchers:
+                p.start()
+            try:
+                with self.assertRaises(OpsMonitoringRuntimeError):
+                    runtime.start()
+                self.assertNotIn("OPS_MONITORING_TEST_ISOLATED", runtime.environment())
+            finally:
+                cleaned = runtime.cleanup()
+                for p in reversed(patchers):
+                    p.stop()
+            self.assertTrue(cleaned)
+            removal = [c for c in commands if c[0] == "docker" and c[1] in ("rm", "remove")]
+            self.assertTrue(any(c[1:3] == ["container", "ls"] for c in commands))
+            self.assertTrue(removal, "cleanup must remove labelled resources")
+
+    def test_postgres_not_ready_reclaims_created_resources(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime, record_dir = self._runtime(Path(temporary))
+            commands: list[list[str]] = []
+            patchers = [
+                patch.object(runtime, "_run", _make_fake_run(commands)),
+                patch.object(runtime, "_elasticsearch_health_ok", return_value=True),
+                patch.object(runtime, "_wait_postgres", side_effect=OpsMonitoringRuntimeError("never ready")),
+            ]
+            for p in patchers:
+                p.start()
+            try:
+                with self.assertRaises(OpsMonitoringRuntimeError):
+                    runtime.start()
+            finally:
+                cleaned = runtime.cleanup()
+                for p in reversed(patchers):
+                    p.stop()
+            self.assertTrue(cleaned)
+            label_filters = [command for command in commands
+                             if command[1:3] == ["network", "ls"] or command[1:3] == ["container", "ls"]
+                             or command[1:3] == ["volume", "ls"]]
+            self.assertTrue(label_filters, "cleanup must list resources to remove")
+            self.assertTrue(all(command[command.index("--filter") + 1].startswith("label=")
+                                for command in label_filters),
+                            "cleanup must scope removal by the batch label, never a broad name")
+
+    def test_elasticsearch_not_ready_reclaims_created_resources(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime, record_dir = self._runtime(Path(temporary))
+            commands: list[list[str]] = []
+            patchers = [
+                patch.object(runtime, "_run", _make_fake_run(commands)),
+                patch.object(runtime, "_wait_elasticsearch",
+                             side_effect=OpsMonitoringRuntimeError("never ready")),
+            ]
+            for p in patchers:
+                p.start()
+            try:
+                with self.assertRaises(OpsMonitoringRuntimeError):
+                    runtime.start()
+            finally:
+                cleaned = runtime.cleanup()
+                for p in reversed(patchers):
+                    p.stop()
+            self.assertTrue(cleaned)
+
+    def test_keyboard_interrupt_still_cleans_up(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime, record_dir = self._runtime(Path(temporary))
+            commands: list[list[str]] = []
+            patchers = [
+                patch.object(runtime, "_run", _make_fake_run(commands)),
+                patch.object(runtime, "_wait_postgres", side_effect=KeyboardInterrupt),
+            ]
+            for p in patchers:
+                p.start()
+            try:
+                with self.assertRaises(KeyboardInterrupt):
+                    runtime.start()
+            finally:
+                cleaned = runtime.cleanup()
+                for p in reversed(patchers):
+                    p.stop()
+            self.assertTrue(cleaned)
+
+
+class RunnerIntegrationTests(unittest.TestCase):
+    def test_targeted_runner_skips_runtime_for_unrelated_cases(self):
+        from shared import ops_monitoring_runtime as module
+
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary) / "repo"
+            home = Path(temporary) / "home"
+            runtime, error = run_cases._ensure_ops_monitoring_runtime(
+                module, repo, home, {}, ["UNRELATED-D3-001"])
+            self.assertIsNone(runtime)
+            self.assertIsNone(error)
+
+    def test_suite_startup_failure_blocks_only_monitoring_cases(self):
+        import suite
+
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            directory = Path(temporary) / "batch"
+            records = [
+                {"case_id": case_id, "status": "active", "execution": {"implementations": []}}
+                for case_id in ("OPS-AGENT-FACTS-D3-001", "OPS-MCP-TOOL-MONITORING-D3-001",
+                                "OPS-MODEL-MONITORING-D3-001", "OTHER-D3-001")
+            ]
+            with patch.object(OpsMonitoringRuntime, "start", side_effect=RuntimeError("docker down")), \
+                    patch.object(OpsMonitoringRuntime, "cleanup", return_value=True):
+                blocked: dict = {}
+                result = suite._ensure_ops_monitoring_runtime(repo, {}, records, blocked, directory)
+            self.assertIsNone(result)
+            self.assertEqual(set(blocked), set(OPS_MONITORING_CASE_IDS))
+            self.assertNotIn("OTHER-D3-001", blocked)
+            self.assertTrue((directory / "d0/ops-monitoring-runtime.json").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()
