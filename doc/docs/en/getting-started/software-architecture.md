@@ -2,7 +2,7 @@
 
 Nexent separates the web frontend, configuration management, agent runtime, MCP, northbound APIs, and data processing into independent services. These services collaborate through well-defined APIs and use PostgreSQL, Elasticsearch, Redis, and MinIO to store different types of data. The project provides both Docker Compose and Kubernetes deployment options.
 
-![Software Architecture Diagram](../../assets/architecture_zh.png)
+![Software Architecture Diagram](../../assets/architecture_en.png)
 
 ## 🏗️ Overall Architecture Design
 

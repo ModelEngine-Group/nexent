@@ -8,8 +8,8 @@ This guide distinguishes between full-stack development and SDK-only usage. Comp
 
 ## 🧱 Common Requirements
 
-- Python 3.11+
-- Node.js 18.18+ and pnpm
+- Python 3.11 (>=3.11, <3.12)
+- Node.js 20+ and npm
 - Docker and Docker Compose
 - uv for Python package and virtual-environment management
 - Git Bash, WSL, or another terminal that can run Bash scripts
@@ -31,6 +31,8 @@ bash deploy.sh docker --components infrastructure --port-policy development
 ::: info Important
 Infrastructure mode generates a `.env` file in the repository root containing the service addresses and secrets required for local development. Do not commit this file or copy its sensitive values into documentation, logs, or chat Metadata.
 :::
+
+Deployment output is shown in the terminal and also written to `logs/deploy/deploy-<timestamp>.log` for troubleshooting.
 
 System-scoped runtime sandboxes are enabled by default. Keep Docker running when debugging tools or Skills that execute scripts.
 
@@ -95,8 +97,8 @@ Using multiple sources can improve installation reliability.
 
 ```bash
 cd frontend
-pnpm install
-pnpm dev
+npm install
+npm run dev
 ```
 
 The development server listens on the port configured by the project. After the terminal displays the address, open it in a browser. The page refreshes automatically when frontend code changes.
@@ -130,6 +132,7 @@ python -m backend.http.data_process_service
 python -m backend.http.config_service
 python -m backend.http.runtime_service
 python -m backend.http.gateway_service
+python -m backend.http.ops_service
 ```
 
 | Service | Primary Responsibility |
@@ -139,8 +142,42 @@ python -m backend.http.gateway_service
 | `config_service.py` | Model, agent, knowledge-base, and resource configuration APIs |
 | `runtime_service.py` | Agent execution and streaming chat |
 | `gateway_service.py` | Northbound APIs for external systems |
+| `ops_service.py` | Operations APIs: health, system configuration, access control, and monitoring (port 5016 by default) |
 
-When debugging one module, you can start only the services it depends on. Start all core services when you need to use the complete platform.
+```mermaid
+flowchart LR
+    subgraph S["Backend services (backend/http/)"]
+        GW["gateway_service"]
+        CFG["config_service"]
+        RT["runtime_service"]
+        MCP["mcp_service"]
+        DP["data_process_service"]
+        OPS["ops_service"]
+    end
+    subgraph I["Infrastructure (deploy.sh docker --components infrastructure)"]
+        PG[("PostgreSQL")]
+        RD[("Redis")]
+        ES[("Elasticsearch")]
+        MO[("MinIO")]
+    end
+
+    GW -.->|"proxy"| CFG
+    GW -.->|"proxy"| RT
+    CFG --> PG
+    CFG --> ES
+    CFG --> MO
+    RT --> RD
+    RT --> ES
+    RT --> MO
+    DP --> RD
+    DP --> ES
+    DP --> MO
+    OPS --> PG
+    OPS --> ES
+    OPS --> RD
+```
+
+The diagram shows which infrastructure each service connects to directly; `mcp_service` and `gateway_service` do not touch the data stores themselves. When debugging one module, you can start only the services it depends on. Start all core services when you need to use the complete platform.
 
 After making changes, run the backend and SDK tests from the repository root:
 
@@ -153,7 +190,7 @@ Run the complete frontend check with:
 
 ```bash
 cd frontend
-pnpm run check-all
+npm run check-all
 ```
 
 ## 🧰 SDK-Only Development
