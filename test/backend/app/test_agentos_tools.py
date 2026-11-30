@@ -161,7 +161,7 @@ def test_runtime_owns_tool_monitoring_and_cancellation_scope(mocker):
         tools, "materialize_analysis_tools", return_value={"analyze_text_file": config}
     )
     tool = SimpleNamespace(forward=MagicMock(return_value=["analysis"]))
-    mocker.patch.object(tools.NexentAgent, "create_local_tool", return_value=tool)
+    mocker.patch.object(tools.ToolResources, "create_local_tool", return_value=tool)
     monitor = mocker.patch.object(tools, "set_monitoring_context")
     operation = mocker.patch.object(tools, "set_monitoring_operation")
     request = payload()

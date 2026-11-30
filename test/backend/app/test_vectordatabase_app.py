@@ -2549,11 +2549,7 @@ async def test_hybrid_search_forbidden_without_read_permission(vdb_core_mock, au
 
         assert response.status_code == 403
         assert "No permission to access this knowledge base" in response.json()["detail"]
-        mock_perm.assert_called_once_with(
-            index_name="private_kb",
-            user_id=auth_data["user_id"],
-            tenant_id=auth_data["tenant_id"],
-        )
+        mock_perm.assert_called_once_with("private_kb", auth_data["user_id"], auth_data["tenant_id"])
         mock_search.assert_not_called()
 
 

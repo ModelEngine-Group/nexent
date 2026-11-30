@@ -73,10 +73,10 @@ def test_backend_pods_mount_the_shared_ssh_claim_read_only(mode, claim_name):
         "global.sandboxSingleNodeDevelopment=true", "global.sharedStorage.sshKeys.existingClaim=shared-ssh-keys",
     )
     expected_containers = {
-        "nexent-config": {"nexent-config"},
+        "nexent-config": {"nexent-management"},
         "nexent-runtime": {"nexent-runtime", "wait-for-management", "sandbox-workspace-permissions"},
         "nexent-mcp": {"nexent-mcp", "wait-for-management"},
-        "storage-test-system-bootstrap-1": {"nexent-config"},
+        "storage-test-system-bootstrap-1": {"nexent-management"},
     }
     pod_specs = {
         doc["metadata"]["name"]: doc["spec"]["template"]["spec"]
@@ -106,7 +106,9 @@ def test_application_disabled_does_not_provision_ssh_storage():
     assert not any(doc["metadata"]["name"] in {"nexent-ssh-keys", "nexent-ssh-keys-pv"} for doc in documents)
 
 
-def test_deployment_persistence_values_configure_the_ssh_claim():
+def test_deployment_persistence_values_configure_the_ssh_claim(tmp_path, monkeypatch):
+    output = tmp_path / "shared-storage.yaml"
+    monkeypatch.setenv("FIXTURE_PERSISTENCE_VALUES", output.as_posix())
     functions = "\n".join(shell_function("k8s", name) for name in (
         "yaml_quote", "persistence_existing_claim", "render_shared_storage_persistence_values",
     ))
@@ -115,10 +117,10 @@ PERSISTENCE_MODE=existing
 STORAGE_CLASS_NAME=shared
 LOCAL_PATH="/custom data/"
 EXISTING_CLAIM_PREFIX=external
-render_shared_storage_persistence_values /dev/stdout
+render_shared_storage_persistence_values "$FIXTURE_PERSISTENCE_VALUES"
 ''')
     assert result.returncode == 0, result.stderr
-    ssh_keys = yaml.safe_load(result.stdout)["global"]["sharedStorage"]["sshKeys"]
+    ssh_keys = yaml.safe_load(output.read_text(encoding="utf-8"))["global"]["sharedStorage"]["sshKeys"]
     assert ssh_keys["localPath"] == "/custom data/nexent-ssh-keys"
     assert ssh_keys["existingClaim"] == "external-nexent-ssh-keys"
 

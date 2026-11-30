@@ -35,16 +35,9 @@ NL2AGENT_KNOWLEDGE_MIN_SIMILARITY = parse_similarity_threshold(os.getenv('NL2AGE
 # Runtime and Management AgentOS
 RUNTIME_SERVICE_URL = os.getenv('RUNTIME_SERVICE_URL', 'http://localhost:5014').rstrip('/')
 MANAGEMENT_AGENTOS_URL = os.getenv('MANAGEMENT_AGENTOS_URL', 'http://nexent-management:5010').rstrip('/')
-_FILE_CLEANSE_FLAG = os.getenv('MANAGEMENT_FILE_CLEANSE_ENABLED', 'false').lower()
-if _FILE_CLEANSE_FLAG not in {'true', 'false'}:
-    raise ValueError('MANAGEMENT_FILE_CLEANSE_ENABLED must be true or false')
-MANAGEMENT_FILE_CLEANSE_ENABLED = _FILE_CLEANSE_FLAG == 'true'
-MANAGEMENT_FILE_STREAM_TIMEOUT_SECONDS = parse_positive_float(
-    os.getenv('MANAGEMENT_FILE_STREAM_TIMEOUT_SECONDS'), 'MANAGEMENT_FILE_STREAM_TIMEOUT_SECONDS', 900.0,
-)
-AGENTOS_STREAM_OPEN_TIMEOUT_SECONDS = parse_positive_float(
-    os.getenv('AGENTOS_STREAM_OPEN_TIMEOUT_SECONDS'), 'AGENTOS_STREAM_OPEN_TIMEOUT_SECONDS', 60.0,
-)
+MANAGEMENT_FILE_CLEANSE_ENABLED = _require_choice(os.getenv('MANAGEMENT_FILE_CLEANSE_ENABLED', 'false').lower(), ('true', 'false'), 'MANAGEMENT_FILE_CLEANSE_ENABLED must be true or false') == 'true'
+MANAGEMENT_FILE_STREAM_TIMEOUT_SECONDS = parse_positive_float(os.getenv('MANAGEMENT_FILE_STREAM_TIMEOUT_SECONDS'), 'MANAGEMENT_FILE_STREAM_TIMEOUT_SECONDS', 900.0)
+AGENTOS_STREAM_OPEN_TIMEOUT_SECONDS = parse_positive_float(os.getenv('AGENTOS_STREAM_OPEN_TIMEOUT_SECONDS'), 'AGENTOS_STREAM_OPEN_TIMEOUT_SECONDS', 60.0)
 # Downstream verification settings; Gateway owns its upstream configuration.
 # Staged compatibility flag; shipped deployment and the standalone image enable it.
 GATEWAY_AUTH_ENABLED = _require_choice(os.getenv('GATEWAY_AUTH_ENABLED', 'false').lower(), ('true', 'false'), 'GATEWAY_AUTH_ENABLED must be true or false') == 'true'

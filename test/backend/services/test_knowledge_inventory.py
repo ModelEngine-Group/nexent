@@ -61,7 +61,7 @@ async def invoke(s, **kwargs):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('roles,expected', [(['USER'],{'kb-1':'CREATOR'}),
+@pytest.mark.parametrize('roles,expected', [(['USER'],{'kb-1':'CREATOR','kb-3':'READ_ONLY'}),
     (['DEV'],{'kb-1':'CREATOR','kb-3':'READ_ONLY'}), (['DEV','OPS'],{'kb-1':'CREATOR','kb-3':'READ_ONLY'}),
     (['ADMIN'],{'kb-1':'CREATOR','kb-3':'EDIT'}), (['SU'],{'kb-1':'CREATOR','kb-3':'EDIT'}),
     (['ASSET_OWNER'],{'kb-1':'CREATOR','kb-3':'EDIT'}), (['OPS'],{})])

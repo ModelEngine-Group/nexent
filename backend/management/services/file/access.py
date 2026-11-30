@@ -1,15 +1,51 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 
-from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX
+from time import monotonic
 from typing import Dict
 from typing import List
 from typing import Optional
+
+from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX
+from contracts.knowledge import STORAGE_LEDGER_DATASET
+from management.services.knowledge_base.source_reference import resolve_storage_reference
+from nexent.storage.models import Comparison, Junction, OperationContext, PageRequest, RecordQuery
+
+from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.knowledge_catalog import CATALOG
+from infrastructure.knowledge_document_quota import document_quota_ports
 from infrastructure.object_storage.read_access import (
     can_read_object,
     validate_s3_url_access as validate_s3_url_access,
     validate_urls_access as validate_urls_access,
 )
+
+
+def partner_owns_knowledge_source(object_name: str, user_id: str, tenant_id: str) -> bool:
+    """Match an exact committed source to one active KB in the caller's tenant."""
+    reference = resolve_storage_reference(object_name)
+    if not user_id or not tenant_id or reference is None:
+        return False
+
+    actor = ServicePrincipal(user_id, tenant_id)
+    context = OperationContext("partner-knowledge-source-access", monotonic() + 5)
+    with document_quota_ports(actor, context=context) as (catalog, ledger, _):
+        addresses = ledger.query(STORAGE_LEDGER_DATASET, RecordQuery(where=Junction("and", (
+            Comparison("bucket_name", "eq", reference.bucket_name),
+            Comparison("object_name", "eq", reference.object_name),
+            Comparison("status", "eq", "COMMITTED"),
+        ))), PageRequest(limit=2), context=context)
+        if addresses.next_cursor or len(addresses.items) != 1:
+            return False
+        source = addresses.items[0]
+        if source.get("tenant_id") != tenant_id or not source.get("knowledge_id") or not source.get("index_name"):
+            return False
+        owners = catalog.query(CATALOG, RecordQuery(where=Junction("and", (
+            Comparison("knowledge_id", "eq", source["knowledge_id"]),
+            Comparison("index_name", "eq", source["index_name"]),
+        ))), PageRequest(limit=2), context=context)
+        return not owners.next_cursor and len(owners.items) == 1 and owners.items[0].get("tenant_id") == tenant_id
+
 
 def check_file_access(
     object_name: str,

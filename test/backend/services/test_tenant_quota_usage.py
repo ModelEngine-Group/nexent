@@ -76,7 +76,7 @@ async def test_usage_preserves_source_authority_and_pinned_actor_scoped_protocol
     request, user, tenant = call.args
     assert (user, tenant) == ('actual-user', 'actor-tenant') and request.view == 'usage'
     assert request.expected_revisions == {r['knowledge_id']: knowledge_search_revision(r) for r in s.rows}
-    assert set(request.model_dump()) == {'knowledge_ids', 'expected_revisions', 'view'}
+    assert set(request.model_dump()) == {'knowledge_ids', 'expected_revisions', 'view', 'native_documents'}
 
 
 async def test_cache_ttl_force_refresh_and_current_identity_on_every_hit(usage):

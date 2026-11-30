@@ -21,7 +21,7 @@ async def test_async_success_owns_actual_identity_lane_and_context(mocker):
         assert args == (files, "kb", actor)
         assert (name, kwargs["lane"], kwargs["owner"]) == (
             "document-tag-projection",
-            "control-io",
+            "data-process",
             "management.tag",
         )
         captured.append(kwargs["context"])
@@ -136,7 +136,7 @@ async def test_real_managed_worker_exits_after_display_deadline(mocker, caplog):
     )
     manager = ThreadManager(
         service_name="document-tags-timeout",
-        lane_policies={"control-io": LanePolicy("control-io", 1, 1)},
+        lane_policies={"data-process": LanePolicy("data-process", 1, 1)},
     )
     manager.start()
     set_default_thread_manager(manager)

@@ -125,11 +125,14 @@ async def test_file_list_adapter_passes_actual_actor_and_preserves_service_paylo
 
     payload = {"files": [{"file": "a.txt", "status": "FORWARDING"}]}
     listing = AsyncMock(return_value=payload)
-    monkeypatch.setattr(module.ElasticSearchService, "list_files", listing)
-    ctx, core = SimpleNamespace(user_id="reader", tenant_id="asset-tenant"), object()
-    result = await module.list_knowledge_files_for_northbound(ctx=ctx, index_name="kb", vdb_core=core)
+    from infrastructure.agentos_identity import ServicePrincipal
+    from management.services.knowledge_base import file_listing
+
+    monkeypatch.setattr(file_listing, "list_knowledge_files", listing)
+    ctx = SimpleNamespace(user_id="reader", tenant_id="asset-tenant")
+    result = await module.list_knowledge_files_for_northbound(ctx=ctx, index_name="kb")
     assert result is payload
-    listing.assert_awaited_once_with("kb", include_chunks=False, vdb_core=core, user_id="reader", tenant_id="asset-tenant")
+    listing.assert_awaited_once_with("kb", ServicePrincipal("reader", "asset-tenant"))
 
 
 async def test_delete_adapter_passes_actor_without_new_public_parameters(monkeypatch):

@@ -5,6 +5,7 @@ import asyncio
 import os
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -94,6 +95,7 @@ def test_environment_flag_is_strict_and_explicit(value, expected):
             "-c",
             "from contracts.constants.environment import MANAGEMENT_FILE_CLEANSE_ENABLED; print(MANAGEMENT_FILE_CLEANSE_ENABLED)",
         ],
+        cwd=Path(__file__).resolve().parents[3] / "backend",
         env={**os.environ, "MANAGEMENT_FILE_CLEANSE_ENABLED": value},
         capture_output=True,
         text=True,

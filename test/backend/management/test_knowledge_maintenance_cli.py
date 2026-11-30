@@ -2,7 +2,9 @@
 """The maintenance CLI streams read evidence and never accepts an execution mode."""
 
 import asyncio
+import os
 import json
+from pathlib import Path
 import subprocess
 import sys
 from threading import Event, current_thread
@@ -225,7 +227,9 @@ sys.meta_path.insert(0, Block())
 import management.maintenance.knowledge
 print('source_cli_without_es_ok')
 '''
-    result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=15, check=False)
+    root = Path(__file__).resolve().parents[3]
+    env = {**os.environ, 'PYTHONPATH': os.pathsep.join(str(p) for p in (root / 'backend', root / 'sdk', root))}
+    result = subprocess.run([sys.executable, '-c', script], cwd=root, env=env, capture_output=True, text=True, timeout=15, check=False)
     assert result.returncode == 0, result.stderr
     assert 'source_cli_without_es_ok' in result.stdout
 

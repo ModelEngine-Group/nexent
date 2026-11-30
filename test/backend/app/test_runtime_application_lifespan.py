@@ -6,6 +6,7 @@ import asyncio
 import importlib.util
 import sys
 import types
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -78,13 +79,18 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
             stop_system_configuration=stop_configuration,
         ),
     )
+    from contracts.constants import environment
+
+    monkeypatch.setattr(environment, "RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS", 1)
+    monkeypatch.setattr(environment, "NEXENT_RECOVERY_MODE", recovery_mode)
+
+    @asynccontextmanager
+    async def knowledge_lifespan(app):
+        yield
+
     monkeypatch.setitem(
-        sys.modules,
-        "contracts.constants.environment",
-        _module(
-            "contracts.constants.environment", RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS=1,
-            NEXENT_RECOVERY_MODE=recovery_mode,
-        ),
+        sys.modules, "runtime.knowledge_base.dispatch",
+        _module("runtime.knowledge_base.dispatch", knowledge_lifespan=knowledge_lifespan),
     )
     manager = RuntimeThreadManager()
     shutdown_streams = AsyncMock(return_value=[])
@@ -96,6 +102,8 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     )
 
     for name, attribute in (
+        ("runtime.agentos.knowledge", "create_knowledge_router"),
+        ("runtime.agentos.tools", "create_tool_router"),
         ("runtime.agentos.memory", "create_memory_store_router"),
         ("runtime.agentos.model", "create_model_router"),
         ("runtime.agentos.model_administration", "create_model_administration_router"),
@@ -144,18 +152,12 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     manager_state = SimpleNamespace(CREATED="created")
     set_default = MagicMock()
     clear_default = MagicMock()
-    monkeypatch.setitem(
-        sys.modules,
-        "nexent.core.concurrency",
-        _module(
-            "nexent.core.concurrency",
-            ManagedTaskSpec=lambda *args, **kwargs: SimpleNamespace(**kwargs),
-            ManagedThreadSpec=lambda **kwargs: SimpleNamespace(**kwargs),
-            ManagerState=manager_state,
-            set_default_thread_manager=set_default,
-            clear_default_thread_manager=clear_default,
-        ),
-    )
+    from nexent.core import concurrency
+    monkeypatch.setattr(concurrency, "ManagedTaskSpec", lambda *args, **kwargs: SimpleNamespace(**kwargs))
+    monkeypatch.setattr(concurrency, "ManagedThreadSpec", lambda **kwargs: SimpleNamespace(**kwargs))
+    monkeypatch.setattr(concurrency, "ManagerState", manager_state)
+    monkeypatch.setattr(concurrency, "set_default_thread_manager", set_default)
+    monkeypatch.setattr(concurrency, "clear_default_thread_manager", clear_default)
 
     trajectory_processor = MagicMock()
     conversation_deleted = MagicMock()

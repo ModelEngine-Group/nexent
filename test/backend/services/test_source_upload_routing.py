@@ -103,8 +103,9 @@ async def test_unknown_or_cancelled_batch_never_publishes_success(mocker, outcom
         "upload_to_minio",
         new=AsyncMock(return_value=[upload_result]),
     )
+    mocker.patch("management.services.knowledge_base.file_listing.list_knowledge_files", new=AsyncMock(return_value={"files": []}))
     transition = mocker.patch.object(
-        service, "transition_file_record", return_value=None
+        service, "update_upload_record", new=AsyncMock(return_value=None)
     )
     result = await service.upload_files_impl(
         "minio",
@@ -117,7 +118,7 @@ async def test_unknown_or_cancelled_batch_never_publishes_success(mocker, outcom
     if outcome == "unknown":
         transition.assert_not_called()
     else:
-        transition.assert_called_once()
+        transition.assert_awaited_once()
         assert transition.call_args.kwargs["status"] == "UPLOADED"
     errors, paths, names = result
     assert errors and not paths and not names

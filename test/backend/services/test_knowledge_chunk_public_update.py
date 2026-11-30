@@ -34,7 +34,7 @@ def update(monkeypatch):
     source = {"id": "alias", "filename": ["old.txt"], "title": "old", "created_by": "creator",
               "custom": {"keep": 1, "change": 2, "inner": {"keep": 3, "replace": 4}}, "array": [1, 2]}
     target = ChunkMutationTarget(knowledge_id=1, chunk_id="alias", operation="update", resource_revision=revision,
-        resolve_public_id=True, change_epoch=7, generation="created", chunk={"knowledge_id": 1,
+        resolve_public_id=True, native_documents=True, storage_revision="d" * 64, change_epoch=7, chunk={"knowledge_id": 1,
             "chunk_id": "physical", "content": "old body", "location": {PUBLIC_CHUNK_SOURCE_KEY: deepcopy(source)}})
     state = ChunkMutationState(knowledge_id=1, chunk_id="physical", operation="update", mutation_id="a" * 64,
         status="completed", writer_ended=True, count_delta=0, commit_epoch=8)
@@ -69,6 +69,7 @@ async def test_recursive_metadata_merge_keeps_unmodified_fields_and_actual_stora
     assert raw["array"] == [3] and raw["created_by"] == "creator" and raw["updated_by"] == "display-only"
     assert raw["embedding_model_id"] == "opaque" and raw["update_time"] and "content" not in raw
     assert s.target.chunk.location[PUBLIC_CHUNK_SOURCE_KEY] == s.source
+    assert intent.native_documents and intent.storage_revision == "d" * 64
     assert (user, tenant) == ("editor", "tenant") and s.contexts[0].cancelled.is_set()
 
 
@@ -95,6 +96,7 @@ async def test_original_file_source_uses_authorized_path_and_keeps_binding(updat
     s = update
     chunk = s.target.chunk
     s.target.chunk_id = "physical"
+    s.target.generation = "created"
     chunk.file_id, chunk.file_version, chunk.chunk_index = "c" * 32, 3, 2
     chunk.location, chunk.filename = {"page": 7}, "original.txt"
     s.reader.files.return_value = [{"file_id": chunk.file_id, "knowledge_id": 1, "tenant_id": "tenant",
@@ -112,6 +114,7 @@ async def test_original_file_source_uses_authorized_path_and_keeps_binding(updat
 async def test_missing_file_metadata_cannot_invent_a_public_source(update):
     s = update
     s.target.chunk_id = "physical"
+    s.target.generation = "created"
     s.target.chunk.file_id, s.target.chunk.file_version, s.target.chunk.chunk_index = "c" * 32, 3, 2
     s.target.chunk.location = {}
     with pytest.raises(ScopeDenied):
@@ -121,7 +124,7 @@ async def test_missing_file_metadata_cannot_invent_a_public_source(update):
 
 async def test_missing_chunk_keeps_original_update_failure(update):
     s = update
-    s.target.chunk, s.target.generation = None, None
+    s.target.chunk, s.target.generation, s.target.storage_revision = None, None, None
     with pytest.raises(RuntimeError, match="Error updating chunk"):
         await update_manual_chunk("kb", "alias", ChunkUpdateRequest(), s.actor, reader=s.reader, client=s.client)
     s.client.mutate_knowledge_chunk.assert_not_awaited()

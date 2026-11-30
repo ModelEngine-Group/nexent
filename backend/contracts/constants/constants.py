@@ -2,6 +2,7 @@
 import os
 from datetime import timedelta
 
+# Worker lanes for document and knowledge processing.
 DATA_PROCESS_CONCURRENCY = 4
 
 # A2A

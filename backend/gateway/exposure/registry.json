@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-643-rows",
+  "revision": "generated-647-rows",
   "routes": [
     {
       "method": "GET",
@@ -1962,6 +1962,17 @@
     },
     {
       "method": "GET",
+      "path": "/api/file/download/{object_name:path}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/file/file_management.py",
+      "route_id": "route-8c60926473671c75",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/file/knowledge/content",
       "transport": "http",
       "target": "management",
@@ -1978,17 +1989,6 @@
       "target": "management",
       "source": "backend/management/api/file/knowledge_content.py",
       "route_id": "route-b32ab582efb8cf36",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/file/download/{object_name:path}",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/file/file_management.py",
-      "route_id": "route-8c60926473671c75",
       "credential_kinds": [
         "session"
       ]
@@ -2346,17 +2346,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/indices/{index_name}/deletion",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/knowledge_base/vectordatabase.py",
-      "route_id": "route-af335b585bb32dc1",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
       "method": "DELETE",
       "path": "/api/indices/{index_name}",
       "transport": "http",
@@ -2440,6 +2429,17 @@
       "target": "management",
       "source": "backend/management/api/knowledge_base/vectordatabase.py",
       "route_id": "route-c22c5d12c37eef47",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/indices/{index_name}/deletion",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/knowledge_base/vectordatabase.py",
+      "route_id": "route-af335b585bb32dc1",
       "credential_kinds": [
         "session"
       ]

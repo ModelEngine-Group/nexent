@@ -30,9 +30,9 @@ def deletion(monkeypatch):
     reader = SimpleNamespace(knowledge=Mock(return_value=row))
     grant = chunks_resource_grant(row)
     target = ChunkMutationTarget(knowledge_id=1, chunk_id="alias", operation="delete",
-        resource_revision=grant.revision, resolve_public_id=True, change_epoch=7,
+        resource_revision=grant.revision, resolve_public_id=True, native_documents=True, storage_revision="d" * 64, change_epoch=7,
         chunk={"knowledge_id": 1, "chunk_id": "actual", "content": "body",
-               "location": {PUBLIC_CHUNK_SOURCE_KEY: {"id": "alias"}}}, generation="published")
+               "location": {PUBLIC_CHUNK_SOURCE_KEY: {"id": "alias"}}})
     state = ChunkMutationState(knowledge_id=1, chunk_id="actual", operation="delete",
         mutation_id="b" * 64, status="completed", writer_ended=True, count_delta=-1, commit_epoch=8)
     client = SimpleNamespace(inspect_knowledge_chunk=AsyncMock(return_value=target),
@@ -60,6 +60,7 @@ async def test_alias_deletion_uses_real_target_and_returns_original_path_id(dele
     intent, user, tenant = s.client.mutate_knowledge_chunk.await_args.args
     assert intent.chunk_id == "actual" and intent.expected_change_epoch == 7
     assert intent.file_ref is None and intent.generation is None and not intent.changes
+    assert intent.native_documents and intent.storage_revision == "d" * 64
     assert (user, tenant) == ("editor", "tenant")
     s.reader.knowledge.assert_called_once_with("kb", s.actor, edit=True, context=s.contexts[0])
     assert s.contexts[0].cancelled.is_set()
@@ -70,6 +71,7 @@ async def test_file_binding_is_transported_without_inventing_identity(deletion):
     s.target.chunk.file_id = "c" * 32
     s.target.chunk.file_version = 3
     s.target.chunk.chunk_index = 2
+    s.target.generation = "published"
     await delete_manual_chunk("kb", "alias", s.actor, reader=s.reader, client=s.client)
     intent = s.client.mutate_knowledge_chunk.await_args.args[0]
     assert intent.file_ref.model_dump() == {"knowledge_id": 1, "file_id": "c" * 32, "file_version": 3}
@@ -78,7 +80,7 @@ async def test_file_binding_is_transported_without_inventing_identity(deletion):
 
 async def test_missing_chunk_retains_old_public_failure_and_does_not_write(deletion):
     s = deletion
-    s.target.chunk, s.target.generation = None, None
+    s.target.chunk, s.target.generation, s.target.storage_revision = None, None, None
     with pytest.raises(RuntimeError, match="Error deleting chunk: Chunk alias not found in index kb"):
         await delete_manual_chunk("kb", "alias", s.actor, reader=s.reader, client=s.client)
     s.client.mutate_knowledge_chunk.assert_not_awaited()

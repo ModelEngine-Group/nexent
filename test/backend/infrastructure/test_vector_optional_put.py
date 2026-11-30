@@ -38,9 +38,12 @@ def test_readonly_plaintext_mapping_supports_lexical_without_dense_or_write(opti
     factory.reset_mock()
     with pytest.raises(CapabilityUnsupported):
         port.search('kb', SearchQuery(vector=(1., 0.)), context=context())
+    factory.assert_called_once()
+    factory.reset_mock()
     with pytest.raises(ScopeDenied):
         port.put(row, expected_generation=None, context=context())
     factory.assert_not_called()
+    client.index.assert_not_called()
 
 
 def test_configured_readonly_unbounded_mapping_is_describable_without_creation_rights():

@@ -104,7 +104,7 @@ def test_parent_cancellation_and_deadline_abort_routing(mocker, error):
 async def manager():
     value = ThreadManager(
         service_name="summary-unit",
-        lane_policies={"control-io": LanePolicy("control-io", 1, 4)},
+        lane_policies={"data-process": LanePolicy("data-process", 1, 4)},
     )
     value.start()
     set_default_thread_manager(value)
@@ -211,9 +211,12 @@ async def test_current_compiler_passes_actor_and_authorized_summaries_to_context
     )
     mocker.patch.object(compiler, "_get_skills_for_template", return_value=[])
     mocker.patch.object(compiler, "_get_skill_script_tools", return_value=[])
+    mocker.patch.object(compiler, "get_config_snapshot", return_value={})
     mocker.patch.object(compiler, "load_agent_prompt_bundle", return_value=None)
     mocker.patch.object(compiler, "AgentPromptComposer")
     mocker.patch.object(compiler, "_select_agent_model_id", return_value=None)
+    mocker.patch.object(compiler.tenant_config_manager, "get_model_config", return_value={})
+    mocker.patch.object(compiler, "_resolve_input_budget", return_value=(None, None, None))
     mocker.patch.object(compiler, "_resolve_context_budget", return_value=None)
     read = mocker.patch.object(resources, "SummaryMetadata").return_value.read
     read.return_value = {"summary": "Authorized summary"}

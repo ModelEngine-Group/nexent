@@ -156,7 +156,7 @@ async def test_existing_file_key_is_conditionally_overwritten_with_zero_count_de
     s = creation
     async def existing(*args):
         result = await s.lookup(*args)
-        return ChunkMutationTarget(**{**result.model_dump(), "generation": "published", "chunk": {
+        return ChunkMutationTarget(**{**result.model_dump(), "generation": "published", "storage_revision": "d" * 64, "chunk": {
             "knowledge_id": 1, "chunk_id": "existing", "content": "old",
             "file_id": "c" * 32, "file_version": 3, "chunk_index": 2}})
     async def overwrite(*args):

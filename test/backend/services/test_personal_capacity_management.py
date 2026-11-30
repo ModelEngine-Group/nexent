@@ -31,9 +31,15 @@ def management_capacity(mocker):
     reader = SimpleNamespace(read_management=Mock(return_value=inputs), authorize_management=Mock())
     display = SimpleNamespace(read=Mock(return_value=({'one': 'z@example.test', 'two': 'a@example.test'},
         {'one': {'cas_username': 'Alpha CAS'}, 'two': {'cas_username': 'Zulu CAS'}})))
-    client = SimpleNamespace(knowledge_collection_usage=AsyncMock(return_value=KnowledgeCollectionsUsageResult(items=[
-        {'knowledge_id': r['knowledge_id'], 'expected_revision': knowledge_search_revision(r), 'present': True,
-            'statistics': {'record_count': key*2, 'source_count': key, 'size_bytes': 1024*key}} for key, r in enumerate(rows, 1)])))
+    def statistics(request, user, tenant):
+        assert (user, tenant) == (actor.user_id, actor.tenant_id)
+        return KnowledgeCollectionsUsageResult(items=[
+            {'knowledge_id': key, 'expected_revision': request.expected_revisions[key], 'present': True,
+             'statistics': {'record_count': key * 2, 'source_count': key, 'size_bytes': 1024 * key}}
+            for key in request.knowledge_ids
+        ])
+
+    client = SimpleNamespace(knowledge_collection_usage=AsyncMock(side_effect=statistics))
 
     async def blocking(name, callback, *args, **kwargs):
         assert kwargs.pop('lane') == 'data-process' and kwargs.pop('owner') == 'management.knowledge_base'
@@ -54,8 +60,8 @@ async def test_email_sort_and_page_precede_cas_enrichment(management_capacity):
     assert item['total_bytes'] == 11 and item['es_physical_bytes'] == 3072 and item['quota_source'] == 'default'
     s.display.read.assert_called_once()
     assert s.display.read.call_args.args[:3] == ('resource', s.actor, ['one', 'two'])
-    request, user, tenant = s.client.knowledge_collection_usage.call_args.args
-    assert (user, tenant, request.knowledge_ids) == ('actual', 'home', [1, 2, 3])
+    calls = s.client.knowledge_collection_usage.await_args_list
+    assert [(c.args[0].knowledge_ids, c.args[0].native_documents) for c in calls] == [([1, 2], True), ([3], False)]
 
 
 async def test_keyword_uses_email_not_cas_name(management_capacity):
@@ -105,15 +111,17 @@ async def test_invalid_sort_is_checked_after_live_permission(management_capacity
 async def test_historical_alias_summary_counts_once_but_user_rows_count_each(management_capacity):
     s = management_capacity
     s.rows[1]['index_name'] = s.rows[0]['index_name']
-    s.client.knowledge_collection_usage.return_value = KnowledgeCollectionsUsageResult(items=[{
-        'knowledge_id': r['knowledge_id'], 'expected_revision': knowledge_search_revision(r), 'present': True,
-        'statistics': {'record_count': 1, 'source_count': 1, 'size_bytes': 1024}} for r in s.rows[1:]])
+    s.client.knowledge_collection_usage.side_effect = lambda request, *_: KnowledgeCollectionsUsageResult(items=[
+        {'knowledge_id': key, 'expected_revision': request.expected_revisions[key], 'present': True,
+         'statistics': {'record_count': 1, 'source_count': 1, 'size_bytes': 1024}}
+        for key in request.knowledge_ids
+    ])
     total = await s.service.read('summary', 'resource', s.actor, context=context())
     users = await s.service.read('users', 'resource', s.actor, context=context())
     assert total['total_bytes'] == 18 and sum(row['total_bytes'] for row in users['items']) == 25
     assert total['total_es_physical_bytes'] == 2048
     assert sum(row['es_physical_bytes'] for row in users['items']) == 3072
-    assert s.client.knowledge_collection_usage.call_args.args[0].knowledge_ids == [2, 3]
+    assert [c.args[0].knowledge_ids for c in s.client.knowledge_collection_usage.await_args_list] == [[2], [3], [2], [3]]
 
 
 async def test_empty_tenant_has_no_runtime_request_or_display_query(management_capacity):

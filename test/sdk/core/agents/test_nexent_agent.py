@@ -291,6 +291,8 @@ class _MockSearchResultTextMessage:
 mock_tools_common_message_module.ToolCategory = _MockToolCategory
 mock_tools_common_message_module.ToolSign = _MockToolSign
 mock_tools_common_message_module.SearchResultTextMessage = _MockSearchResultTextMessage
+mock_tools_common_message_module.build_knowledge_search_response = MagicMock()
+mock_tools_common_message_module.resolve_knowledge_search_scope = MagicMock()
 
 mock_nexent_core_utils_module.observer = mock_nexent_core_utils_observer_module
 mock_nexent_core_utils_module.prompt_template_utils = mock_prompt_template_utils_module

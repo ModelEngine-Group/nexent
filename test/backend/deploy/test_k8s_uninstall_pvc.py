@@ -82,6 +82,7 @@ esac
             "wrong-namespace|uid-wrong|nexent|other-ns|dynamic\n"
             + ("nexent-ssh-keys|uid-ssh-keys|nexent|test-ns|dynamic\n" if ssh_keys else ""),
             encoding="utf-8",
+            newline="\n",
         )
         if not released:
             (manifests / "nexent").write_text(
@@ -151,12 +152,10 @@ def test_prompt_only_deletes_for_literal_lowercase_y(uninstall, answer, deleted)
     if deleted:
         application_uninstall = calls.index("helm uninstall nexent --namespace test-ns")
         infrastructure_uninstall = calls.index("helm uninstall nexent-infrastructure --namespace test-ns")
-        leftover_cleanup_start = calls.index("kubectl delete deployment nexent-data-process")
         leftover_cleanup_end = calls.index("kubectl delete deployment,service,configmap,rs,pod "
                                            "-n test-ns -l app=nexent-langfuse-worker")
         first_pvc_delete = calls.index("kubectl delete --raw")
-        assert application_uninstall < infrastructure_uninstall < leftover_cleanup_start
-        assert leftover_cleanup_start < leftover_cleanup_end < first_pvc_delete
+        assert application_uninstall < infrastructure_uninstall < leftover_cleanup_end < first_pvc_delete
         assert '"preconditions":{"uid":"uid-redis"}' in calls
         helm_stage = result.stdout.index("Uninstalling Helm release...")
         leftover_cleanup_log = result.stdout.index("Cleaning up leftover monitoring resources...")
@@ -171,7 +170,7 @@ def test_explicit_delete_is_scoped_and_uses_the_discovered_uid(uninstall, releas
     result, calls = uninstall("--release-scope", "nexent", "--delete-pvc", "true", released=released)
     assert result.returncode == 0, result.stderr
     helm_uninstall = calls.index("helm uninstall nexent --namespace test-ns")
-    leftover_cleanup = calls.index("kubectl delete deployment nexent-data-process")
+    leftover_cleanup = calls.index("kubectl delete deployment,service,configmap,rs,pod -n test-ns -l app=nexent-langfuse-worker")
     assert helm_uninstall < leftover_cleanup < calls.index("kubectl delete --raw")
     deletions = [call for call in calls.splitlines() if call.startswith("kubectl delete --raw")]
     assert deletions == ["kubectl delete --raw /api/v1/namespaces/test-ns/persistentvolumeclaims/nexent-workspace -f -"]
@@ -231,5 +230,5 @@ def test_replaced_pvc_prevents_namespace_deletion(uninstall, monkeypatch):
     result, calls = uninstall("--delete-pvc", "true", "--remove-namespace")
     assert result.returncode != 0
     assert "the UID was replaced" in result.stderr
-    assert calls.index("kubectl delete deployment nexent-data-process") < calls.index("kubectl delete --raw")
+    assert calls.index("kubectl delete deployment,service,configmap,rs,pod -n test-ns -l app=nexent-langfuse-worker") < calls.index("kubectl delete --raw")
     assert "kubectl delete namespace" not in calls

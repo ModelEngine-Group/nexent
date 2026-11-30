@@ -110,7 +110,7 @@ async def test_delegated_identity_adapter_reads_gateway_origin_and_key_from_sett
     """
     from contracts.constants import environment
 
-    from backend.http import mcp_service
+    from backend.mcp import launcher as mcp_service
     from gateway.identity.protocol import derive_signing_key
 
     seen = {}
@@ -166,7 +166,7 @@ async def test_mcp_router_uses_delegated_identity_and_restores_context(monkeypat
 
 @pytest.mark.asyncio
 async def test_mcp_service_binds_gateway_origin_and_signing_key(monkeypatch):
-    from backend.http import mcp_service as service
+    from backend.mcp import launcher as service
 
     delegate = AsyncMock(return_value=PRINCIPAL)
     tenant_app = AsyncMock()

@@ -35,7 +35,7 @@ from test.backend.services.test_runtime_knowledge_base_deletion import (
 async def setup(sqlite_threads, journal):  # noqa: F811
     s = journal
     manager = ThreadManager(service_name='collection-ut', lane_policies={
-        'control-io': LanePolicy(name='control-io', max_workers=1, max_queue_size=8,
+        'data-process': LanePolicy(name='data-process', max_workers=1, max_queue_size=8,
                                 queue_timeout_seconds=1, cancel_grace_seconds=1, shutdown_grace_seconds=2),
     })
     manager.start()
