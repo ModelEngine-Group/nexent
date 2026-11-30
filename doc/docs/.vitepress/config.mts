@@ -440,6 +440,7 @@ export default defineConfig({
                 ],
               },
               { text: "Performance Monitoring", link: "/en/sdk/monitoring" },
+              { text: "OpenTelemetry Design", link: "/en/sdk/opentelemetry-design" },
               { text: "Vector Database", link: "/en/sdk/vector-database" },
               { text: "Data Processing", link: "/en/sdk/data-process" },
             ],

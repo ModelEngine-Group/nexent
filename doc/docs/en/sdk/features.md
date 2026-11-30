@@ -21,7 +21,7 @@ Nexent SDK provides comprehensive enterprise-grade intelligent agent development
 ### Asynchronous Processing Architecture
 - **Based on asyncio**: High-performance asynchronous architecture supporting concurrent processing
 - **Multi-threading Support**: Thread-safe concurrent processing mechanisms
-- **Celery-friendly**: Design optimized for distributed task queues
+- **Task-queue friendly**: design fits distributed task-queue workers (the backend data-process pipeline runs on Celery)
 - **Batch Operations**: Support for large-scale data batch processing and optimization
 
 ### Performance Optimization
@@ -57,7 +57,7 @@ Nexent SDK provides comprehensive enterprise-grade intelligent agent development
 
 ### Vision Models
 - **Image Understanding**: Support for image content analysis and understanding
-- **Image Processing**: Provide image editing and processing functions
+- **Document Image Extraction**: Extract images embedded in PDF/Office documents (`UniversalImageExtractor`)
 - **Multi-modal Fusion**: Support for multi-modal fusion of text, image, and voice
 
 ### Long Context Models
@@ -68,22 +68,18 @@ Nexent SDK provides comprehensive enterprise-grade intelligent agent development
 ## 📊 Powerful Data Processing Capabilities
 
 ### Multi-format Support
-- **Document Formats**: PDF, Word, Excel, PowerPoint, HTML, etc.
-- **Table Data**: CSV, Excel, database exports, etc.
-- **Image Formats**: JPG, PNG, GIF, SVG, etc.
-- **Audio Formats**: MP3, WAV, FLAC, etc.
-- **Video Formats**: MP4, AVI, MOV, etc.
+- **Document Formats**: PDF, Word, Excel, PowerPoint, HTML, Markdown, EPUB, XML, JSON, CSV, etc. (currently 17 extensions; see the [Data Processing Guide](./data-process) for the exact list)
+- **Embedded Images**: Images inside PDF/Office files can be extracted in multi-embedding scenarios
+- **Image/Audio/Video Analysis**: Handled by the multimodal analysis tools (`AnalyzeImageTool` / `AnalyzeAudioTool` / `AnalyzeVideoTool`) rather than data ingestion — `DataProcessCore` ingests document/table formats only
 
 ### Intelligent Chunking Strategies
 - **Basic Chunking**: Document chunking by fixed size
 - **Title Chunking**: Intelligent chunking based on document structure
 - **No Chunking**: Processing method maintaining document integrity
-- **Custom Chunking**: Support for user-defined chunking strategies
 
 ### Memory Processing Optimization
 - **Streaming Processing**: Support for streaming processing of large files in memory
 - **Memory Management**: Intelligent memory usage and release mechanisms
-- **Caching Strategy**: Multi-level caching to improve processing efficiency
 
 ## 🔍 Vector Database Integration
 
@@ -99,8 +95,7 @@ Nexent SDK provides comprehensive enterprise-grade intelligent agent development
 
 ### Advanced Features
 - **Similarity Search**: Intelligent search based on vector similarity
-- **Clustering Analysis**: Automatic document clustering and classification
-- **Recommendation System**: Content recommendation based on vector similarity
+- **Chunk CRUD**: Create, update, and delete individual chunks through the SDK
 - **Real-time Updates**: Support for real-time updates to vector databases
 
 ## 🛠️ Development Tools and Ecosystem
@@ -108,7 +103,6 @@ Nexent SDK provides comprehensive enterprise-grade intelligent agent development
 ### Development Tools
 - **Code Quality Checks**: Integration with code quality tools like ruff
 - **Testing Framework**: Complete pytest testing framework
-- **Documentation Generation**: Automatic API documentation generation
 - **Performance Monitoring**: Real-time performance monitoring and optimization
 
 ### Deployment and Operations
@@ -120,5 +114,5 @@ Nexent SDK provides comprehensive enterprise-grade intelligent agent development
 ### Community Support
 - **Open Source Ecosystem**: Active open source community support
 - **Comprehensive Documentation**: Detailed Chinese and English documentation
-- **Rich Examples**: Extensive usage examples and best practices
-- **Technical Support**: Professional technical support services 
+- **Benchmark Suites**: Built-in evaluation scaffolds (`agent_runner`, `acon_eval`, `eventqa_eval`, `longmemeval_eval`, and a generic comparison harness)
+- **Technical Support**: Professional technical support services

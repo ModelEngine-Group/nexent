@@ -10,6 +10,7 @@
 - **ExaSearchTool**: 基于 EXA API 的网络搜索工具
 - **TavilySearchTool**: 基于 Tavily API 的网络搜索工具
 - **LinkupSearchTool**: 基于 Linkup API 的搜索工具
+- **DeepSeekSearchTool**: 基于 DeepSeek API 的网络搜索工具
 - **KnowledgeBaseSearchTool**: 本地知识库搜索工具
 - **RAGFlowSearchTool**: RAGFlow 知识检索
 - **HaotianSearchTool / IndependentAidpSearchTool / AidpSearchTool / DifySearchTool / DataMateSearchTool / IdataSearchTool**: 企业级检索源接入
@@ -52,6 +53,7 @@
 - **ReadSkillConfigTool / ReadSkillMdTool**: 读取技能目录下的 config.yaml 与 SKILL.md
 - **RunSkillScriptTool**: 执行技能脚本
 - **CreateScheduledTaskProposalTool**: 创建待用户确认的定时任务提案（仅保存提案，不执行业务任务）
+- **ReadExecutionOutputTool**: 从执行历史中读取某一步的执行输出；由 `CoreAgent` 自动注入到每个智能体，无需用户注册
 
 > 注：以上工具由系统内部管理，未在 `nexent.core.tools` 的 `__init__.py` 中统一导出。
 
@@ -126,6 +128,8 @@ class ToolExample(Tool):
   - `e`: DataMate 搜索 (DATAMATE_SEARCH)
   - `f`: 文件操作 (FILE_OPERATION)
   - `g` / `h` / `i` / `j` / `k` / `l`: Dify / iData / Haotian / AIDP / RAGFlow / IndependentAIDP 搜索
+  - `o`: DeepSeek 搜索 (DEEPSEEK_SEARCH, DeepSeekSearchTool)
+  - `q`: MCP 搜索 (MCP_SEARCH)
   - `m` / `n` / `p` / `s` / `t` / `z`: 多模态 / 记忆 / 规划 / 技能 / 终端 / 数据库操作
 
 ## 🏗️ 代码结构模板

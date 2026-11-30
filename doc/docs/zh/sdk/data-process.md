@@ -2,7 +2,7 @@
 
 ## 📋 概述
 
-`DataProcessCore` 是一个统一的文件处理核心类，支持多种文件格式的自动检测和处理，提供灵活的分块策略和多种输入源支持。
+`DataProcessCore` 是一个统一的文件处理核心类，支持多种文件格式的自动检测和处理，基于内存字节数据输入提供灵活的分块策略。
 
 ## ⭐ 主要功能
 
@@ -25,7 +25,7 @@ def file_process(self,
 | `file_data` | `bytes` | 是 | 文件的字节数据（用于内存处理） | 任何有效的字节数据 |
 | `filename` | `str` | 是 | 文件名（用于自动检测文件类型和选择处理器） | 任何有效的文件名 |
 | `chunking_strategy` | `str` | 否 | 分块策略 | `"basic"`, `"by_title"`, `"none"` |
-| `processor` | `str` | 否 | 指定处理器（不指定时根据文件扩展名自动选择） | `"Unstructured"`, `"OpenPyxl"` |
+| `processor` | `str` | 否 | 指定处理器（不指定时根据文件扩展名自动选择） | `"Unstructured"`, `"OpenPyxl"`, `"UniversalImageExtractor"` |
 | `**params` | `dict` | 否 | 额外的处理参数 | 见下方参数详情 |
 
 **分块策略 (`chunking_strategy`) 详解：**
@@ -35,6 +35,8 @@ def file_process(self,
 | `"basic"` | 基础分块策略 | 大多数文档处理场景 | 根据内容长度自动分块 |
 | `"by_title"` | 按标题分块 | 结构化文档（如技术文档、报告） | 以标题为界限进行分块 |
 | `"none"` | 不分块 | 短文档或需要完整内容的场景 | 返回单个包含全部内容的块 |
+
+> 注意：分块策略由 `Unstructured` 处理器遵循；`OpenPyxl` 处理器会忽略 `chunking_strategy`。
 
 **处理器选择规则：**
 
@@ -66,7 +68,7 @@ def file_process(self,
 **可选字段：**
 | 字段名 | 类型 | 描述 | 示例 |
 |--------|------|------|------|
-| `metadata` | `dict` | 元数据信息（可选） | `{"chunk_index": 0, "source_type": "..."}` |
+| `metadata` | `dict` | 元数据信息（可选）；SDK 写入 `chunk_index` 加 `element_type`（Unstructured）或 `file_type`（OpenPyxl） | `{"chunk_index": 0, "element_type": "NarrativeText"}` |
 | `language` | `str` | 语言标识（可选） | `"en"` |
 
 **images_info（图像信息列表）：**
@@ -158,6 +160,8 @@ chunks, images_info = core.file_process(
 print(f"提取到 {len(images_info)} 张图像")
 ```
 
+> ⚠️ **模型依赖提示**：开箱即用时只有 `.xlsx` / `.pptx` 能提取到图像。对 `.pdf` / `.doc` / `.docx`，`UniversalImageExtractor` 需要后端管道注入的检测模型参数（`table_transformer_model_path` 与 `unstructured_default_model_initialize_params_json_path`）；缺失时裸调 SDK 会静默返回 `images_info=[]`。直接调用 SDK 时请通过 `DataProcessCore(model_paths=...)` / `preload_models()` 初始化。
+
 ### 示例5：拆分大文件
 ```python
 parts = core.file_split(
@@ -189,7 +193,7 @@ print(f"PDF文件是否支持: {is_supported}")
 info = core.get_processor_info("spreadsheet.xlsx")
 print(f"处理器类型: {info['processor_type']}")
 print(f"文件扩展名: {info['file_extension']}")
-print(f"是否支持: {info['is_supported']}")
+print(f"是否支持: {info['is_supported']}")  # 注意：字符串 "True"/"False"，不是布尔值
 ```
 
 ### 4. 获取支持的策略和处理器类型
@@ -209,7 +213,8 @@ print(f"支持的处理器类型: {processors}")
 | `ValueError` | 参数无效（如不支持的分块策略或处理器类型） | 检查参数取值 |
 | `UnsupportedFileFormatError` | 文件扩展名不受支持，或内存字节无法识别出类型（未安装 libmagic 时从内存检测类型会失败） | 检查文件扩展名是否受支持；处理内存字节前确认已安装 libmagic |
 | `ImportError` | 缺少必需的处理依赖（如 unstructured） | 安装 `nexent[data_process]` extra |
-| `RuntimeError` | `file_split()` 拆分失败 | 查看日志定位拆分错误 |
+
+> `file_split()` 不会向调用方抛出异常：内部拆分失败会被捕获并回退为返回整个文件（`[BytesIO(file_data)]`）。
 
 > 💡 **libmagic 依赖提示**：`file_process()` 仅支持内存字节数据输入，unstructured 从内存字节检测文件类型依赖系统 libmagic。Linux/macOS 一般默认可用；Windows 默认无 libmagic，需要先安装（如 `uv pip install python-magic-bin`），否则处理 `.txt` 等格式会抛出 `UnsupportedFileFormatError`。
 
@@ -272,13 +277,13 @@ Nexent 系统中的数据处理遵循以下流程模式：
 文件上传 → 临时存储 → 数据处理 → 向量化 → 知识库存储 → 索引更新
 ```
 
-**数据处理/入库流程图**（基于当前实现的完整链路）：
+**数据处理/入库流程图**（基于当前实现的完整链路，注意向量化前的服务边界）：
 
 ```mermaid
 flowchart TD
-    A[用户上传文件] --> B[后端接收并暂存到 MinIO]
+    A[用户上传文件] --> B[后端 management 服务接收并暂存到 MinIO]
     B --> C[创建处理任务并写入 Redis 任务队列]
-    C --> D[data process 服务消费任务]
+    C --> D[data process 服务 worker 消费任务]
     D --> E[从 MinIO 拉取文件字节数据]
     E --> F{按文件扩展名选择处理器}
     F -->|Excel xlsx xls| G[OpenPyxl 处理器]
@@ -288,36 +293,28 @@ flowchart TD
     H --> J
     J --> K[输出 chunks 与 images_info]
     I --> K
-    K --> L[EmbeddingAdapter 生成向量]
-    L --> M[ElasticSearchCore.vectorize_documents 批量写入]
-    M --> N[Elasticsearch 索引刷新]
-    N --> O[更新任务状态为 COMPLETED]
+    K --> L[data process worker 将格式化 chunks<br/>通过 HTTP POST 发送到 ELASTICSEARCH_SERVICE]
+    L --> M[management 服务：EmbeddingAdapter 生成向量]
+    M --> N[ElasticSearchCore.vectorize_documents 批量写入]
+    N --> O[Elasticsearch 索引刷新]
+    O --> P[更新任务状态为 COMPLETED]
 ```
 
 **详细步骤**：
 1. **文件上传**: 前端接收用户上传的文件
 2. **临时存储**: 文件存储到 MinIO
 3. **任务排队**: 创建处理任务并写入 Redis 任务队列
-4. **数据处理**: data process 服务消费任务，`DataProcessCore.file_process()` 完成格式解析与分块（`file_split()` 可预先拆分超大文件），多模态嵌入场景下同时提取内嵌图像
-5. **向量化**: 通过 `EmbeddingAdapter` 嵌入模型生成向量表示
-6. **知识库存储**: 将处理后的内容经 `ElasticSearchCore.vectorize_documents()` 批量写入 Elasticsearch
+4. **数据处理**: data process 服务 worker 消费任务，`DataProcessCore.file_process()` 完成格式解析与分块（`file_split()` 可预先拆分超大文件），多模态嵌入场景下同时提取内嵌图像
+5. **跨服务交接**: worker 通过 HTTP POST 将格式化 chunks 发送到 management 服务（`ELASTICSEARCH_SERVICE`）；向量化不在 data process worker 内执行
+6. **向量化与存储**: management 服务中由 `EmbeddingAdapter` 生成向量表示，并经 `ElasticSearchCore.vectorize_documents()` 批量写入 Elasticsearch
 7. **索引更新**: 刷新搜索索引并更新任务状态以支持检索
 
-### 4. 实时文件处理流程
-```
-文件上传 → 临时存储 → 数据处理 → Agent处理 → 实时回答
-```
+### 4. 会话文件处理（后端产品行为）
 
-**详细步骤**：
-1. **文件上传**: 用户在对话中上传文件
-2. **临时存储**: 文件临时保存用于处理
-3. **数据处理**: 实时提取文件内容和结构
-4. **Agent处理**: AI智能体分析文件内容
-5. **实时回答**: 基于文件内容提供即时回复
+对话中上传的文件由后端会话管道处理（临时存储、内容提取、Agent 分析）以产生即时回答。该流程是产品级后端行为，不属于 `nexent.data_process` SDK。
 
 ### 数据处理优化策略
 
 - **异步处理**: 大文件处理使用异步任务队列
 - **批量操作**: 多文件处理时使用批量优化
-- **缓存机制**: 重复文件的处理结果缓存
 - **流式处理**: 大文件的内存流式处理
