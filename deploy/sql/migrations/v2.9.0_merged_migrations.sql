@@ -1586,10 +1586,8 @@ $$;
 -- tenant and provisions one when the database has none. Users that already hold
 -- a membership of the real tenant keep it and their placeholder row is retired.
 -- ASSET_OWNER and SU identities and retired (system) accounts are left
--- untouched: ASSET_OWNER resolves to the virtual asset_owner_tenant_id, retired
--- accounts are not real logins, and the SU is platform-scoped so binding it to a
--- business tenant would let a tenant-delete cascade reach it. The SU membership
--- is set tenant-less by the final section of this bundle instead.
+-- untouched: they resolve to a virtual tenant, are not real logins, or are
+-- platform-scoped and must stay out of reach of a tenant-delete cascade.
 --
 -- Safe to re-run: the guard returns when no placeholder membership is left.
 
@@ -1897,30 +1895,11 @@ COMMENT ON COLUMN nexent.user_local_session_t.delete_flag IS 'Soft-delete marker
 -- Source migration: v2.9.1_001_su_tenantless_membership.sql
 -- Source SHA-256: 1fba77315e075afd4ad5ab78654067593d03253dc73e4e4810d4e0e67e11c720
 
--- Return the super administrator to a platform-scoped, tenant-less membership.
---
--- Binding the SU to a business tenant made every tenant-delete cascade select
--- its membership and disable the account. An empty tenant_id keeps the SU out of
--- every tenant-scoped statement; scoped reads still resolve to a real tenant
--- through resolve_tenant_id_from_user_tenant_record.
---
--- This only re-points an ACTIVE membership row. It never re-activates a
--- soft-deleted row, never touches user_account_t, and never touches any business
--- table, so no deleted account, tenant, model, agent, knowledge base or
--- conversation is restored.
---
--- (user_id, tenant_id) is unique across soft-deleted rows, so an account that
--- already owns a retired tenant-less row cannot be re-pointed in place without
--- either resurrecting that row or hard-deleting it. Both are left to manual
--- repair: such accounts are skipped here and stay tenant-bound, protected by the
--- delete_account and tenant-sweep guards. Installs bootstrapped after PR #4364
--- have no tenant-less row and are handled by this statement.
---
--- This must stay the final section of the bundle: the placeholder reconciliation
--- above moves empty memberships back onto a real tenant.
---
--- Idempotent: re-running finds no active non-empty special-identity membership
--- left that is eligible for an in-place clear.
+-- An empty tenant_id keeps the platform SU out of every tenant-scoped statement,
+-- so no tenant-delete cascade can select it. Accounts that already own a
+-- tenant-less row are skipped: (user_id, tenant_id) is unique across soft-deleted
+-- rows, so re-pointing them in place would collide. Those need a one-time manual
+-- membership repair.
 
 UPDATE nexent.user_tenant_t AS bound
 SET tenant_id = '',
