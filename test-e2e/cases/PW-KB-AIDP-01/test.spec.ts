@@ -125,7 +125,7 @@ journey("PW-KB-AIDP-01", async (context) => {
         }
         expect(oracleChip).toBeGreaterThanOrEqual(0);
         await chips.nth(oracleChip).click();
-        const sourcesPanel = page.getByLabel("来源面板");
+        const sourcesPanel = page.locator('[data-slot="sources-panel"]').last();
         await expect(sourcesPanel).toBeVisible({ timeout: 30_000 });
         await expect(sourcesPanel).toContainText(oracle.expectedSource, {
           timeout: 30_000,

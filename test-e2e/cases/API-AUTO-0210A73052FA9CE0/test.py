@@ -151,7 +151,8 @@ async def test_aidp_kb_list_count_intersection_pagination(tenant_a_admin, tenant
         # the injection and prove the same call succeeds again.
         async with httpx.AsyncClient(timeout=15) as mock:
             scheduled = await mock.post(
-                runner_url('_mock/fail-next'), params={'n': 3, 'status': 503}
+                runner_url('_mock/fail-next'),
+                json={'service': 'aidp', 'count': 3, 'status': 503},
             )
         assert_status(scheduled, 200)
         async with client('config', token=admin.access_token) as api:
@@ -165,7 +166,9 @@ async def test_aidp_kb_list_count_intersection_pagination(tenant_a_admin, tenant
         failed_body = failed.json()
         assert 'value' not in failed_body, 'an outage must not be reported as a listing'
         async with httpx.AsyncClient(timeout=15) as mock:
-            reset = await mock.post(runner_url('_mock/fail-reset'))
+            reset = await mock.post(
+                runner_url('_mock/fail-reset'), json={'service': 'aidp'}
+            )
         assert_status(reset, 200)
         async with client('config', token=admin.access_token) as api:
             recovered = await api.get(
