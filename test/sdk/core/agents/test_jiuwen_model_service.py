@@ -521,7 +521,9 @@ async def test_full_creation_recovers_a_premature_answer_once_per_pending_action
     assert "with only the description next" in service.ainvoke.await_args.args[0].model_dump_json()
     pending.return_value = "discover_resources"
     assert (await model.invoke(MESSAGES, tools=TOOLS)).tool_calls[0].id == "next"
-    assert "Call nl2a_discover_requirements" in service.ainvoke.await_args.args[0].model_dump_json()
+    retry_request = service.ainvoke.await_args.args[0].model_dump_json()
+    assert "Discover resources needed by the original request." in retry_request
+    assert "If none are needed, generate the Prompt." in retry_request
     with pytest.raises(ModelServiceError, match="NL2AGENT_GENERATION_PENDING"):
         await model.invoke(MESSAGES, tools=TOOLS)
     pending.return_value = None
