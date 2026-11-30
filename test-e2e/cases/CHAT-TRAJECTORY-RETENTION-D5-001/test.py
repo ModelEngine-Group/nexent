@@ -16,6 +16,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from secrets import token_hex
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -692,8 +693,61 @@ def test_pg_confirmed_deletion_queues_and_retries_while_periodic_cleanup_is_disa
         assert digest(foreign.path) == original
 
 
+def test_pg_worker_restart_recovers_a_committed_delete_when_cleanup_queue_is_full(files, retention_database):
+    deleted = files.add()
+    foreign = files.add(files.other)
+    archive_digest = digest(deleted.path)
+    foreign_digest = digest(foreign.path)
+    with running_maintenance(files, enabled=False) as processor:
+        wait_for(lambda: processor._next_maintenance > time.monotonic(), "Startup maintenance did not complete")
+        assert digest(deleted.path) == archive_digest
+        lookup_entered, release_lookup = Event(), Event()
+        verify_deletion = processor.deleted_conversation_check
+
+        def blocked_lookup(identity):
+            lookup_entered.set()
+            if not release_lookup.wait(timeout=8):
+                raise TimeoutError("Controlled database lookup was not released")
+            return verify_deletion(identity)
+
+        # Keep one real lookup in flight so the worker cannot drain the bounded queue during setup.
+        processor.deleted_conversation_check = blocked_lookup
+        try:
+            assert processor.request_conversation_cleanup(
+                [files.other.conversation_id], files.other.owner_user_id
+            )
+            assert lookup_entered.wait(timeout=8)
+            capacity = processor._deletions.maxsize
+            assert processor.request_conversation_cleanup(
+                range(10_000, 10_000 + capacity), files.other.owner_user_id
+            )
+            assert processor._deletions.full()
+            with get_db_session() as session:
+                session.get(ConversationRecord, int(files.owner.conversation_id)).delete_flag = "Y"
+            assert not processor.request_conversation_cleanup(
+                [files.owner.conversation_id], files.owner.owner_user_id
+            )
+        finally:
+            processor.request_stop()
+            release_lookup.set()
+    assert digest(deleted.path) == archive_digest
+    assert state(files, deleted)["cleanup_reason"] is None
+
+    with running_maintenance(files, enabled=False) as restarted:
+        wait_for(
+            lambda: state(files, deleted)["file_deleted_at"] is not None,
+            "The restarted worker did not recover the committed deletion",
+        )
+        assert restarted._deletions.unfinished_tasks == 0
+        assert state(files, deleted)["cleanup_reason"] == "conversation_deleted"
+        assert not deleted.path.exists()
+        assert digest(foreign.path) == foreign_digest
+
+
 @pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
-def test_pg_delete_http_commits_before_archive_cleanup_handoff(files, retention_database, monkeypatch, batch):
+def test_pg_delete_http_rolls_back_on_database_failure_and_hands_off_after_commit(
+    files, retention_database, monkeypatch, batch
+):
     from management.api.conversation import conversation_management
     from management.services.automation.service import agent_automation_facade
 
@@ -746,6 +800,20 @@ def test_pg_delete_http_commits_before_archive_cleanup_handoff(files, retention_
     method = "POST" if batch else "DELETE"
     token = sign_identity(identity, "management", method, path, b"")
     request_args = {"json": {"conversation_ids": [owner_id, foreign_id]}} if batch else {}
+    archive_digest = digest(selected.path)
+    manifest_digest = digest(selected.path.parent / "meta.json")
+
+    def assert_delete_flags(owner_flag):
+        with get_db_session() as session:
+            for conversation_id, run, delete_flag in (
+                (owner_id, selected, owner_flag),
+                (foreign_id, foreign, "N"),
+            ):
+                assert session.get(ConversationRecord, conversation_id).delete_flag == delete_flag
+                assert session.get(TrajectoryExecution, run.id).delete_flag == delete_flag
+                message = session.query(ConversationMessage).filter_by(conversation_id=conversation_id).one()
+                assert message.delete_flag == delete_flag
+
     with running_maintenance(files, enabled=False) as processor:
         monkeypatch.setattr(bootstrap, "local_trajectory_processor", processor)
         handoffs = []
@@ -761,22 +829,30 @@ def test_pg_delete_http_commits_before_archive_cleanup_handoff(files, retention_
         monkeypatch.setattr(processor, "request_conversation_cleanup", observe_handoff)
         wait_for(lambda: processor._next_maintenance > time.monotonic(), "Startup maintenance did not complete")
         with locked(files, selected, "hold_run"), TestClient(app) as api:
+            # Reject the message update after the conversation and summary updates have executed.
+            with get_db_session() as session:
+                session.execute(text(
+                    f"ALTER TABLE {ConversationMessage.__table__.fullname} "
+                    "ADD CONSTRAINT fixture_keep_message CHECK (delete_flag = 'N')"
+                ))
+            rejected = api.request(method, path, headers={IDENTITY_HEADER: token}, **request_args)
+            assert_status(rejected, 500)
+            assert handoffs == []
+            assert processor._deletions.unfinished_tasks == 0
+            assert_delete_flags("N")
+            assert digest(selected.path) == archive_digest
+            assert digest(selected.path.parent / "meta.json") == manifest_digest
+            with get_db_session() as session:
+                session.execute(text(
+                    f"ALTER TABLE {ConversationMessage.__table__.fullname} DROP CONSTRAINT fixture_keep_message"
+                ))
+
             result = api.request(method, path, headers={IDENTITY_HEADER: token}, **request_args)
             assert_status(result, 200)
             expected = {"deleted_count": 1, "failed_ids": [foreign_id]} if batch else True
             assert result.json()["data"] == expected
             assert handoffs == [([owner_id], files.owner.owner_user_id, "Y", "Y")]
-            with get_db_session() as session:
-                for conversation_id, run, delete_flag in (
-                    (owner_id, selected, "Y"),
-                    (foreign_id, foreign, "N"),
-                ):
-                    assert session.get(ConversationRecord, conversation_id).delete_flag == delete_flag
-                    assert session.get(TrajectoryExecution, run.id).delete_flag == delete_flag
-                    message = (
-                        session.query(ConversationMessage).filter_by(conversation_id=conversation_id).one()
-                    )
-                    assert message.delete_flag == delete_flag
+            assert_delete_flags("Y")
             wait_for(
                 lambda: state(files, selected)["cleanup_reason"] == "conversation_deleted",
                 "The committed HTTP deletion did not reach the managed queue",

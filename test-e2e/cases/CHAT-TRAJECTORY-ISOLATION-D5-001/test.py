@@ -3,6 +3,7 @@
 """PostgreSQL-backed portions of the trajectory authorization risk contract."""
 
 import asyncio
+import json
 import os
 import shutil
 from datetime import UTC, datetime, timedelta
@@ -53,13 +54,16 @@ def pg_scope(tmp_path, monkeypatch):
         return {"user_id": user_id, "tenant_id": tenant_id, "roles": [role], "kind": "session"}
 
     actor_a = session_identity("ops-a", "tenant-a", "OPS")
+    other_superuser = session_identity("other-superuser", "tenant-a", "SU")
     actor_b = session_identity("ops-b", "tenant-b", "OPS")
     superuser = session_identity("superuser", "tenant-a", "SU")
     owner_a = session_identity("ordinary-a", "tenant-a", "USER")
+    other_owner_a = session_identity("other-ordinary-a", "tenant-a", "USER")
     owner_b = session_identity("ordinary-b", "tenant-b", "USER")
     developer = session_identity("developer-a", "tenant-a", "DEV")
     asset_owner = session_identity("asset-a", "tenant-a", "ASSET_OWNER")
     identity_a = CaptureIdentity("tenant-a", "ordinary-a", "123", "7")
+    other_identity_a = CaptureIdentity("tenant-a", "other-ordinary-a", "124", "9")
     identity_b = CaptureIdentity("tenant-b", "ordinary-b", "456", "8")
     title_a = "fixture-private-title-a"
     title_b = "fixture-private-title-b"
@@ -68,13 +72,18 @@ def pg_scope(tmp_path, monkeypatch):
             session.execute(text("CREATE SCHEMA IF NOT EXISTS nexent"))
             for table in (UserAccount, UserTenant, ConversationRecord, ConversationMessage, AgentInfo):
                 table.__table__.create(session.connection(), checkfirst=True)
-            for identity in (actor_a, actor_b, superuser, owner_a, owner_b, developer, asset_owner):
+            for identity in (
+                actor_a, actor_b, superuser, other_superuser, owner_a, other_owner_a,
+                owner_b, developer, asset_owner,
+            ):
                 user, tenant = identity["user_id"], identity["tenant_id"]
                 session.add(
                     UserAccount(user_id=user, user_roles=identity["roles"], user_email=f"{user}@example.test")
                 )
                 session.add(UserTenant(user_id=user, tenant_id=tenant))
-            for identity, title in ((identity_a, title_a), (identity_b, title_b)):
+            for identity, title in (
+                (identity_a, title_a), (other_identity_a, "fixture-other-title-a"), (identity_b, title_b),
+            ):
                 session.add(
                     ConversationRecord(
                         conversation_id=int(identity.conversation_id),
@@ -93,9 +102,9 @@ def pg_scope(tmp_path, monkeypatch):
                     )
                 )
 
-        now = datetime.now(UTC)
+        clock = [datetime.now(UTC)]
         store = TrajectoryFileStore(
-            tmp_path / "traces", authorize=CaptureCatalog().authorize, clock=lambda: now
+            tmp_path / "traces", authorize=CaptureCatalog().authorize, clock=lambda: clock[0]
         )
         service = TrajectoryService(store, TrajectoryCatalog(), ReferenceStore())
         monkeypatch.setattr(trajectory, "get_service", lambda: service)
@@ -119,14 +128,16 @@ def pg_scope(tmp_path, monkeypatch):
                 yield SimpleNamespace(
                     client=client,
                     store=store,
-                    now=now,
+                    clock=clock,
                     actor_a=actor_a,
                     actor_b=actor_b,
                     superuser=superuser,
+                    other_superuser=other_superuser,
                     owner_a=owner_a,
                     developer=developer,
                     asset_owner=asset_owner,
                     identity_a=identity_a,
+                    other_identity_a=other_identity_a,
                     identity_b=identity_b,
                     title_a=title_a,
                     title_b=title_b,
@@ -147,7 +158,7 @@ def request(scope, actor, method, path, *, params=None, **kwargs):
 
 def add_run(scope, identity, *, age_days=0):
     run_id = str(uuid4())
-    finish = scope.now - timedelta(days=age_days)
+    finish = scope.clock[0] - timedelta(days=age_days)
     started = finish - timedelta(seconds=1)
     values = {
         "tenant.id": identity.tenant_id,
@@ -287,3 +298,89 @@ def test_pg_manual_cleanup_is_restricted_to_the_authorized_tenant(pg_scope):
     assert_status(outcome, 200)
     assert outcome.json()["data"]["deleted_runs"] == 1 and not selected.exists()
     assert retained.read_bytes() == original
+
+
+def test_pg_cleanup_continuation_rechecks_actor_tenant_and_fixed_cutoff(pg_scope, caplog):
+    scope = pg_scope
+    endpoint = "/trajectory/cleanup"
+    old_paths = {add_run(scope, scope.identity_a, age_days=8)[1] for _ in range(100)}
+    old_paths.add(add_run(scope, scope.other_identity_a, age_days=8)[1])
+    _, newer = add_run(scope, scope.other_identity_a, age_days=6)
+    _, foreign = add_run(scope, scope.identity_b, age_days=8)
+    preserved = {path: path.read_bytes() for path in (newer, foreign)}
+    expected_bytes = sum(path.stat().st_size for path in old_paths)
+    caplog.set_level("INFO", logger="infrastructure.trace.trajectory_audit")
+
+    actor = scope.superuser
+    cleanup = {"before_days": 7, "tenant_id": scope.identity_a.tenant_id}
+    first = request(scope, actor, "POST", endpoint, json=cleanup)
+    assert_status(first, 200)
+    first_batch = first.json()["data"]
+    cursor = first_batch["next_cursor"]
+    assert not first_batch["done"] and cursor
+    assert 0 < first_batch["deleted_runs"] <= 100
+    remaining = {path: path.read_bytes() for path in old_paths if path.exists()}
+    assert len(remaining) == len(old_paths) - first_batch["deleted_runs"]
+    continuation = {**cleanup, "cursor": cursor}
+
+    for requester, body in (
+        (scope.other_superuser, continuation),
+        (actor, {**continuation, "tenant_id": scope.identity_b.tenant_id}),
+        (actor, {**continuation, "before_days": 8}),
+        (actor, {**continuation, "path": str(scope.store.root)}),
+    ):
+        denied = request(scope, requester, "POST", endpoint, json=body)
+        assert_status(denied, 422)
+        assert denied.headers["cache-control"] == "private,no-store"
+    with get_db_session() as session:
+        membership = session.query(UserTenant).filter_by(user_id=actor["user_id"]).one()
+        membership.delete_flag = "Y"
+    assert_status(request(scope, actor, "POST", endpoint, json=continuation), 403)
+    assert {path: path.read_bytes() for path in remaining | preserved} == remaining | preserved
+    with get_db_session() as session:
+        membership = session.query(UserTenant).filter_by(user_id=actor["user_id"]).one()
+        membership.delete_flag = "N"
+
+    scope.clock[0] += timedelta(days=2)
+    batches = [first_batch]
+    for _ in range(len(remaining) + 1):
+        assert cursor
+        response = request(scope, actor, "POST", endpoint, json={**continuation, "cursor": cursor})
+        assert_status(response, 200)
+        batch = response.json()["data"]
+        assert batch["cutoff_at"] == first_batch["cutoff_at"]
+        assert batch["deleted_runs"] <= 100 and batch["scanned_runs"] <= 1000
+        batches.append(batch)
+        cursor = batch["next_cursor"]
+        if batch["done"]:
+            assert cursor is None
+            break
+    assert batches[-1]["done"]
+    assert sum(batch["deleted_runs"] for batch in batches) == len(old_paths)
+    assert sum(batch["deleted_bytes"] for batch in batches) == expected_bytes
+    replay = request(scope, actor, "POST", endpoint, json=continuation)
+    assert_status(replay, 200)
+    repeated = replay.json()["data"]
+    assert repeated["done"] and repeated["next_cursor"] is None
+    assert repeated["cutoff_at"] == first_batch["cutoff_at"]
+    assert repeated["deleted_runs"] == repeated["deleted_bytes"] == 0
+    batches.append(repeated)
+    assert not any(path.exists() for path in old_paths)
+    assert {path: path.read_bytes() for path in preserved} == preserved
+
+    audit = [
+        json.loads(record.getMessage().removeprefix("trajectory.cleanup "))
+        for record in caplog.records
+        if record.getMessage().startswith("trajectory.cleanup ")
+    ]
+    assert len(audit) == len(batches)
+    for event, batch in zip(audit, batches, strict=True):
+        assert event["actor_id"] == actor["user_id"]
+        assert event["tenant_id"] == scope.identity_a.tenant_id
+        assert event["before_days"] == 7 and event["cutoff_at"] == batch["cutoff_at"]
+        assert event["deleted_runs"] == batch["deleted_runs"]
+        assert event["deleted_bytes"] == batch["deleted_bytes"]
+        assert event["pending_runs"] == batch["pending_runs"]
+        assert event["failed_runs"] == batch["failed_runs"] == 0
+        expected_status = "pending" if batch["pending_runs"] else "success"
+        assert event["status"] == expected_status and event["counts_complete"]
