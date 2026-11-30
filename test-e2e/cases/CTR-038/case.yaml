@@ -14,6 +14,7 @@ case:
   preconditions:
   - Nexent 测试服务和租户管理员身份可用。
   - config/a2a.yaml 符合 Schema，受控 Mock 就绪且无残留故障。
+  - 在 a2a-retry-timeout 部署配置中运行，产品每次 A2A 请求超时为 3 秒。
   test_data:
     resource_ownership: 独立 nonce 和动态 Agent ID；凭据从受保护 fixture 获取。
   steps:
@@ -21,7 +22,7 @@ case:
     action: 发现 idkey Agent 并保存凭据及 requirement index
     expected: 真实发现成功，凭据不暴露于详情
   - order: 2
-    action: 延迟 305 秒后刷新卡片，记录真实尝试
+    action: Mock 注入 12 秒响应延迟后发起卡片刷新，记录真实尝试
     expected: 实际认证 wire 三次；按当前兼容契约超时返回 500，message 为 Failed to refresh agent
   - order: 3
     action: 恢复 Mock，读取凭据标记并刷新、调用
@@ -47,7 +48,7 @@ case:
     protocol: Nexent A2A API and controlled real wire
     request_expectations:
     - 发现 idkey Agent 并保存凭据及 requirement index
-    - 延迟 305 秒后刷新卡片，记录真实尝试
+    - Mock 注入 12 秒响应延迟后发起卡片刷新，记录真实尝试
     - 恢复 Mock，读取凭据标记并刷新、调用
     - 删除本用例 Agent 并回读
     response_expectations:

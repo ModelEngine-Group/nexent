@@ -294,6 +294,31 @@ def test_mode_verification_authenticates_via_gateway(tmp_path, monkeypatch, mode
     assert [request.method for request in requests[:2]] == ["POST", "GET"]
 
 
+def test_a2a_retry_profile_verifies_timeout_and_restoration(tmp_path, monkeypatch):
+    switch = modes.ModeSwitch(REPO, tmp_path, tmp_path, {}, {}, None)
+    switch.a2a_retry_requested = True
+
+    async def deployment_mode():
+        return {"enable_aidp_knowledge": False}
+
+    management_env = ["A2A_AGENT_INVOCATION_TIMEOUT_SECONDS=900"]
+    monkeypatch.setattr(switch, "_gateway_deployment_mode", deployment_mode)
+    monkeypatch.setattr(modes.time, "sleep", lambda _: None)
+    monkeypatch.setattr(modes.subprocess, "check_output", lambda *_args, **_kwargs: json.dumps([
+        {"Name": "/nexent-config", "Config": {"Env": management_env}},
+        {"Name": "/nexent-runtime", "Config": {"Env": []}},
+    ]))
+
+    with pytest.raises(RuntimeError, match="mode mismatch"):
+        switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "3"}, "a2a-retry-timeout")
+    management_env[:] = ["A2A_AGENT_INVOCATION_TIMEOUT_SECONDS=3"]
+    switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "3"}, "a2a-retry-timeout")
+    with pytest.raises(RuntimeError, match="mode mismatch"):
+        switch.verify({}, "restore-local")
+    management_env.clear()
+    switch.verify({}, "restore-local")
+
+
 @pytest.mark.asyncio
 async def test_shared_login_and_api_use_gateway_while_readiness_keeps_downstream(tmp_path, monkeypatch):
     import httpx
