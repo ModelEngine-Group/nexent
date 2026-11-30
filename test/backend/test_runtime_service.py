@@ -90,7 +90,7 @@ setattr(vector_db_module, "base", vector_db_base_module)
 setattr(vector_db_module, "elasticsearch_core", vector_db_es_module)
 
 sys.modules['nexent.core.agents'] = MagicMock()
-sys.modules['nexent.core.agents.contracts.config'] = MagicMock()
+sys.modules['nexent.core.agents.agent_model'] = MagicMock()
 sys.modules['nexent.storage.storage_client_factory'] = MagicMock()
 
 # Patch storage factory and MinIO config validation to avoid errors during initialization
@@ -98,7 +98,7 @@ sys.modules['nexent.storage.storage_client_factory'] = MagicMock()
 storage_client_mock = MagicMock()
 patch('nexent.storage.storage_client_factory.create_storage_client_from_config', return_value=storage_client_mock).start()
 patch('nexent.storage.minio_config.MinIOStorageConfig.validate', lambda self: None).start()
-patch('infrastructure.object_storage.client.MinioClient', return_value=minio_client_mock).start()
+patch('backend.database.client.MinioClient', return_value=minio_client_mock).start()
 
 # Pre-inject a stubbed base_app to avoid import side effects
 backend_pkg = types.ModuleType("backend")
@@ -108,7 +108,7 @@ base_app_mod.app = MagicMock()
 
 # Stub logging_utils so runtime_service can import get_uvicorn_logging_config
 # (it was migrated from configure_logging to dictConfig)
-logging_utils_mod = types.ModuleType("backend.http.logging")
+logging_utils_mod = types.ModuleType("infrastructure.logging")
 logging_utils_mod.configure_logging = MagicMock()
 logging_utils_mod.configure_elasticsearch_logging = MagicMock()
 logging_utils_mod.get_uvicorn_logging_config = MagicMock(
@@ -122,14 +122,14 @@ sys.modules.setdefault("backend", backend_pkg)
 sys.modules["backend.apps"] = apps_pkg
 sys.modules["backend.apps.base_app"] = base_app_mod
 sys.modules.setdefault("utils", utils_mod)
-sys.modules["backend.http.logging"] = logging_utils_mod
+sys.modules["infrastructure.logging"] = logging_utils_mod
 
 # Also stub non-namespaced imports used by the application
 apps_pkg_flat = types.ModuleType("apps")
-base_app_mod_flat = types.ModuleType("runtime.api.application")
+base_app_mod_flat = types.ModuleType("apps.runtime_app")
 base_app_mod_flat.app = MagicMock()
 sys.modules["apps"] = apps_pkg_flat
-sys.modules["runtime.api.application"] = base_app_mod_flat
+sys.modules["apps.runtime_app"] = base_app_mod_flat
 setattr(apps_pkg_flat, "runtime_app", base_app_mod_flat)
 
 # Wire package attributes
@@ -162,12 +162,12 @@ class TestMainServiceModuleIntegration:
         expected_call = call(categories=["runtime", "model_call"])
         try:
             with patch(
-                'backend.http.logging.get_uvicorn_logging_config',
+                'infrastructure.logging.get_uvicorn_logging_config',
                 return_value=self.RUNTIME_LOGGING_CONFIG,
             ) as mock_get_config, patch(
-                'backend.http.logging.configure_elasticsearch_logging'
+                'infrastructure.logging.configure_elasticsearch_logging'
             ) as mock_configure_es, patch('uvicorn.run') as mock_uvicorn_run:
-                runpy.run_module("backend.http.runtime_service", run_name="__main__")
+                runpy.run_module("runtime_service", run_name="__main__")
         finally:
             # The executed module reconfigures the root logger; restore it so
             # this test does not leak logging state into the rest of the suite.

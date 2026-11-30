@@ -17,11 +17,16 @@ import redis
 from celery import states
 from PIL import Image
 
-from contracts.constants.environment import CLIP_MODEL_PATH, IMAGE_FILTER, REDIS_BACKEND_URL, REDIS_URL
-from contracts.constants.constants import MAX_CONCURRENT_CONVERSIONS
-from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, OfficeConversionException
-from contracts.knowledge import BatchTaskRequest
+from consts.const import (
+    CLIP_MODEL_PATH,
+    IMAGE_FILTER,
+    MAX_CONCURRENT_CONVERSIONS,
+    REDIS_BACKEND_URL,
+    REDIS_URL,
+)
+from consts.error_code import ErrorCode
+from consts.exceptions import AppException, OfficeConversionException
+from consts.model import BatchTaskRequest
 from data_process.app import app as celery_app
 from data_process.tasks import submit_process_forward_chain
 from data_process.utils import (
@@ -29,9 +34,15 @@ from data_process.utils import (
     get_task_info,
 )
 from data_process.utils import get_task_details as get_task_details_info
-from management.db.file.attachment import delete_file, file_exists, get_file_size_from_minio, get_file_stream, upload_file
-from infrastructure.office_conversion import convert_office_to_pdf
-from contracts.errors.ingestion import classify_ingestion_exception
+from database.attachment_db import (
+    delete_file,
+    file_exists,
+    get_file_size_from_minio,
+    get_file_stream,
+    upload_file,
+)
+from management.services.file.upload import convert_office_to_pdf
+from infrastructure.ingestion.errors import classify_ingestion_exception
 
 
 # Optional heavy dependencies are loaded only when their feature is used.  The

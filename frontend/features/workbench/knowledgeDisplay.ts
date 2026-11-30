@@ -1,5 +1,3 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import type {
   ConversationKnowledgeScope,
@@ -7,17 +5,14 @@ import type {
 } from "@/types/knowledgeScope";
 
 export async function restoreKnowledgeDisplay(
-  scope: ConversationKnowledgeScope | null,
-  lookupNames = true
+  scope: ConversationKnowledgeScope | null
 ): Promise<KnowledgeScopeEffectivePreview | null> {
   if (!scope) return null;
   const [local, aidp] = await Promise.all([
-    lookupNames &&
-    scope.local.mode === "override" &&
-    scope.local.knowledge_ids.length
+    scope.local.mode === "override" && scope.local.knowledge_ids.length
       ? knowledgeBaseService.getKnowledgeBasesInfo(true, false)
       : null,
-    lookupNames && scope.aidp.mode === "override" && scope.aidp.kds_ids.length
+    scope.aidp.mode === "override" && scope.aidp.kds_ids.length
       ? knowledgeBaseService.getAidpKnowledgeBasesAll()
       : null,
   ]);

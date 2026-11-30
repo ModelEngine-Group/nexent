@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useState } from "react";
-import Link from "next/link";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import {
@@ -26,20 +25,15 @@ function AssistantLeaf({
   agent,
   readOnly,
   onSkillFileSelect,
-  showAgentCreationResult = true,
 }: {
   agent: Agent | PublishedAgent;
   readOnly?: boolean;
   onSkillFileSelect?: (path: string) => void;
-  showAgentCreationResult?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   return (
     <div>
       <span>{agent.name}</span>
-      {showAgentCreationResult && (
-        <Link href="/agents/42">Open generated Agent</Link>
-      )}
       <button
         disabled={readOnly}
         aria-expanded={expanded}
@@ -61,12 +55,10 @@ it("keeps message state and DOM while applying current save locks, Agent and cal
   const view = (
     readOnly: boolean,
     currentAgent: Agent,
-    callback: (path: string) => void,
-    showAgentCreationResult = true
+    callback: (path: string) => void
   ) => (
     <ThreadMessageRenderProvider
       agent={currentAgent}
-      showAgentCreationResult={showAgentCreationResult}
       readOnly={readOnly}
       UserMessage={UserLeaf}
       AssistantMessage={AssistantLeaf}
@@ -89,21 +81,6 @@ it("keeps message state and DOM while applying current save locks, Agent and cal
   expect(draft).toBeDisabled();
   expect(expand).toHaveAttribute("aria-expanded", "true");
   expect(expand).toBeDisabled();
-  expect(
-    screen.getByRole("link", { name: "Open generated Agent" })
-  ).toBeInTheDocument();
-  rerender(view(false, agent, second, false));
-  expect(
-    screen.queryByRole("link", { name: "Open generated Agent" })
-  ).toBeNull();
-  expect(screen.getByRole("textbox", { name: "Message local draft" })).toBe(
-    draft
-  );
-  expect(draft).toHaveValue("Preserved message state");
-  rerender(view(false, agent, second));
-  expect(
-    screen.getByRole("link", { name: "Open generated Agent" })
-  ).toBeInTheDocument();
   rerender(view(false, { ...agent, name: "Updated Agent" }, second));
   expect(screen.getByText("Updated Agent")).toBeVisible();
   expect(draft).toBeEnabled();

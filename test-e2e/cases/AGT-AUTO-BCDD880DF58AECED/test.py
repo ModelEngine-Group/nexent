@@ -15,8 +15,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
-
 
 CASE_ID = 'AGT-AUTO-BCDD880DF58AECED'
 
@@ -105,10 +103,7 @@ def _minimal_agent_info():
 
 
 def _setup_memory_runtime(monkeypatch, provider):
-    import management.services.agent.preparation.compiler as mod
-
-    snapshot = DEFAULT_CATALOG.build_snapshot(DEFAULT_CATALOG.defaults)
-    monkeypatch.setattr(mod, 'get_config_snapshot', lambda: snapshot)
+    import agents.create_agent_info as mod
 
     run_blocking_spy = _RunBlockingSpy()
     fixed_tool_spy = _FixedSearchToolSpy()
@@ -125,6 +120,12 @@ def _setup_memory_runtime(monkeypatch, provider):
     monkeypatch.setattr(mod, '_get_skills_for_template', lambda *args, **kwargs: [])
     monkeypatch.setattr(mod, '_get_skill_script_tools', lambda *args, **kwargs: [])
 
+    async def _no_prompt_templates(*args, **kwargs):
+        # AgentConfig.prompt_templates is a mapping.  Returning a list makes
+        # the fixture fail Pydantic validation before memory pre-search runs.
+        return {}
+
+    monkeypatch.setattr(mod, 'prepare_prompt_templates', _no_prompt_templates)
     monkeypatch.setattr(mod, 'get_local_python_authorized_imports', lambda: [])
 
     def _memory_context(*args, **kwargs):
@@ -167,7 +168,7 @@ def _setup_memory_runtime(monkeypatch, provider):
 
 
 async def _run_create_agent_config(monkeypatch, provider, query):
-    import management.services.agent.preparation.compiler as mod
+    import agents.create_agent_info as mod
 
     handle = _setup_memory_runtime(monkeypatch, provider)
     config = await mod.create_agent_config(

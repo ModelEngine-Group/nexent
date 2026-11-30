@@ -25,16 +25,14 @@ from nexent.memory.embedding_model import EmbeddingModelInfo
 from nexent.memory.models import MemoryLayer, MemorySearchRequest, MemorySearchResult
 from nexent.memory.policy import MemoryRetrievalPolicy
 
-from management.db.memory import long_term as memory_long_term_db
-from management.db.memory import record as memory_record_db
-from management.db.memory import retrieval_hit as memory_retrieval_hit_db
+from database import memory_long_term_db, memory_record_db, memory_retrieval_hit_db
 from management.services.memory.index import (
     MemoryIndexService,
     get_memory_index_service,
 )
-from management.services.memory.embedding import embed_memory_text
 from management.services.memory.records import (
     MemoryRecordService,
+    _compute_content_embedding,
     _resolve_tenant_embedding_model_info,
     get_memory_record_service,
 )
@@ -126,7 +124,6 @@ class MemoryRetrievalService:
         *,
         embedding_model_info: Optional[EmbeddingModelInfo] = None,
         write_hits: bool = True,
-        deadline: float | None = None,
     ) -> List[MemorySearchResult]:
         """Run a retrieval against the requested layers.
 
@@ -154,7 +151,6 @@ class MemoryRetrievalService:
                         layer=layer.value,
                         top_k=top_k,
                         embedding_model_info=embedding_model_info,
-                        **({"deadline": deadline} if deadline is not None else {}),
                     )
                 )
             else:
@@ -207,7 +203,7 @@ class MemoryRetrievalService:
         # Compute query embedding when a model is available.
         embedding: Optional[List[float]] = None
         if query and embedding_model_info:
-            embedding = await embed_memory_text(query, embedding_model_info, user_id, tenant_id)
+            embedding = _compute_content_embedding(query, embedding_model_info)
 
         request = MemorySearchRequest(
             tenant_id=tenant_id,
@@ -250,7 +246,6 @@ class MemoryRetrievalService:
         layer: str,
         top_k: int,
         embedding_model_info: Optional[EmbeddingModelInfo],
-        deadline: float | None = None,
     ) -> List[MemorySearchResult]:
         embedding = request.embedding
         if embedding is None or not embedding_model_info:
@@ -262,13 +257,27 @@ class MemoryRetrievalService:
             logger.warning("No index name found")
             return []
 
-        search_options = {}
-        if deadline is not None:
-            from infrastructure.memory_io import remaining_time
-            remaining = remaining_time(deadline)
-            if remaining <= 0:
-                return []
-            search_options["request_timeout"] = remaining
+        # The hybrid branch in ``search_similar`` needs an actual
+        # ``OpenAICompatibleEmbedding`` instance so it can re-vectorise
+        # ``query_text`` via ``hybrid_search``. Build it lazily so that the
+        # default (hybrid=False) path doesn't pay this cost.
+        embedding_client = None
+        if getattr(request, "hybrid", False):
+            try:
+                from nexent.memory.embedding_model import get_embedding_client
+                embedding_client = get_embedding_client(
+                    model_name=embedding_model_info.model_name,
+                    dimension=embedding_model_info.dimension,
+                    base_url=embedding_model_info.base_url,
+                    api_key=embedding_model_info.api_key,
+                    model_repo=embedding_model_info.model_repo,
+                    ssl_verify=embedding_model_info.ssl_verify,
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to build embedding client for hybrid: search_similar will fall back to kNN.",
+                )
+
         raw_hits = self.index_service.search_similar(
             index_name=index_name,
             embedding=list(embedding),
@@ -280,7 +289,7 @@ class MemoryRetrievalService:
             hybrid=getattr(request, "hybrid", False),
             query_text=request.query if getattr(request, "hybrid", False) else None,
             weight_accurate=getattr(request, "weight_accurate", 0.3),
-            **search_options,
+            embedding_model=embedding_client,
         )
 
         if not raw_hits:

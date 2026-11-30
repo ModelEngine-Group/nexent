@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { errors, expect, Page } from "playwright/test";
+import { expect, Page } from "playwright/test";
 import type { TestUser } from "../runner/runtime-config";
 import { appPath } from "../runner/runtime-config";
 
@@ -16,25 +16,12 @@ export class AuthPage {
   }
 
   async login(user: TestUser): Promise<number> {
-    const signIn = this.page.getByRole("button", { name: "登录账户" });
-    const reauthenticate = this.page.getByRole("dialog", { name: "登录已过期" })
-      .getByRole("button", { name: "立即登录" });
-    if (!(await reauthenticate.isVisible())) {
-      try {
-        await signIn.click({ timeout: 2_000 });
-      } catch (error) {
-        if (!(error instanceof errors.TimeoutError)) throw error;
-        // The initial deployment-info request may display this dialog while
-        // Playwright is waiting for the ordinary login button to be clickable.
-        if (!(await reauthenticate.isVisible())) await signIn.click();
-      }
-    }
-    if (await reauthenticate.isVisible()) await reauthenticate.click();
+    await this.page.getByRole("button", { name: "登录账户" }).click();
     await this.page.getByPlaceholder("your@email.com").first().fill(user.username);
     await this.page.getByPlaceholder("请输入密码").first().fill(user.password);
     const [response] = await Promise.all([
       this.page.waitForResponse((candidate) => candidate.url().includes("/api/user/signin") && candidate.request().method() === "POST"),
-      this.page.getByRole("button", { name: "登录", exact: true }).click(),
+      this.page.getByRole("button", { name: "登 录", exact: true }).click(),
     ]);
     await expect(this.page.getByRole("button", { name: "登录账户" })).toBeHidden();
     return response.status();
@@ -54,7 +41,7 @@ export class AuthPage {
     await this.page.getByRole("menuitem", { name: /退出登录/ }).click();
     const [response] = await Promise.all([
       this.page.waitForResponse((candidate) => candidate.url().includes("/api/user/logout")),
-      this.page.getByRole("button", { name: "确定", exact: true }).click(),
+      this.page.getByRole("button", { name: "确 定", exact: true }).click(),
     ]);
     await this.expectLoggedOut();
     return response.status();

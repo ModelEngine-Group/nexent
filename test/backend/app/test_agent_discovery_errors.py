@@ -1,23 +1,11 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 """Regression coverage for Agent discovery error classification."""
 
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-from management.api.agent.agent import agent_config_router
-from contracts.errors.exceptions import AgentNotFoundError
-
-
-@pytest.fixture
-def client():
-    app = FastAPI()
-    app.include_router(agent_config_router)
-    with TestClient(app) as test_client:
-        yield test_client
+from test.backend.app import test_agent_app as legacy
+from consts.exceptions import AgentNotFoundError
 
 
 @pytest.mark.parametrize("lookup", ["detail", "name"])
@@ -29,23 +17,23 @@ def client():
         (ValueError("invalid internal configuration"), 500),
     ],
 )
-def test_discovery_classifies_errors_without_disclosure(mocker, client, lookup, error, status):
+def test_discovery_classifies_errors_without_disclosure(mocker, lookup, error, status):
     mocker.patch(
-        "management.api.agent.agent.get_current_user_id", return_value=("user-b", "tenant-b")
+        "apps.agent_app.get_current_user_id", return_value=("user-b", "tenant-b")
     )
     if lookup == "detail":
         service = mocker.patch(
-            "management.api.agent.agent.get_agent_info_impl",
+            "apps.agent_app.get_agent_info_impl",
             new_callable=AsyncMock,
             side_effect=error,
         )
-        response = client.post(
+        response = legacy.config_client.post(
             "/agent/search_info", json={"agent_id": 42, "version_no": 0}
         )
         service.assert_awaited_once_with(42, "tenant-b", 0, "user-b")
     else:
-        service = mocker.patch("management.api.agent.agent.get_agent_by_name_impl", side_effect=error)
-        response = client.get("/agent/by-name/missing")
+        service = mocker.patch("apps.agent_app.get_agent_by_name_impl", side_effect=error)
+        response = legacy.config_client.get("/agent/by-name/missing")
         service.assert_called_once_with("missing", "tenant-b")
 
     assert response.status_code == status

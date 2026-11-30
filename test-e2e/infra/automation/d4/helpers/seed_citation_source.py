@@ -1,5 +1,3 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 from __future__ import annotations
 
 import argparse
@@ -18,13 +16,13 @@ def main() -> int:
     from shared.config import repo_root
 
     repo = repo_root()
-    sys.path[:0] = [str(repo), str(repo / "backend")]
+    sys.path.insert(0, str(repo / "backend"))
 
     # Product DB modules resolve POSTGRES_* at import time.
     from shared.postgres import apply_product_postgres_env
 
     apply_product_postgres_env()
-    from management.db.conversation.repository import create_source_search
+    from database.conversation_db import create_source_search
 
     common = {
         "message_id": args.message_id,

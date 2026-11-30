@@ -4,7 +4,7 @@
 
 import { ComposerPrimitive, useAui } from "@assistant-ui/react";
 import { useTranslation } from "react-i18next";
-import { Button } from "antd";
+import { StandardButton } from "@/components/common/StandardButton";
 
 export function UserMessageEditComposer() {
   const { t } = useTranslation();
@@ -31,18 +31,21 @@ export function UserMessageEditComposer() {
       />
       <div className="flex items-center justify-end gap-2">
         <ComposerPrimitive.Cancel asChild>
-          <Button htmlType="button" className="!rounded-full !bg-background">
+          <StandardButton
+            htmlType="button"
+            className="!rounded-full !bg-background"
+          >
             {t("common.cancel")}
-          </Button>
+          </StandardButton>
         </ComposerPrimitive.Cancel>
         <ComposerPrimitive.Send asChild>
-          <Button
+          <StandardButton
             htmlType="button"
-            type="primary"
+            variant="primary"
             className="!rounded-full !bg-foreground !text-background"
           >
             {t("chat.composer.send")}
-          </Button>
+          </StandardButton>
         </ComposerPrimitive.Send>
       </div>
     </ComposerPrimitive.Root>

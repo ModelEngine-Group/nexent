@@ -1,5 +1,3 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 import React from "react";
 import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -70,8 +68,10 @@ function renderCard(
       agent={agent}
       onEdit={vi.fn()}
       onView={vi.fn()}
+      onApplyListing={vi.fn()}
       onViewReview={vi.fn()}
       onDelete={vi.fn()}
+      onEvaluate={vi.fn()}
       onUsageGuide={onUsageGuide}
       {...guideMenuProps}
     />
@@ -108,18 +108,21 @@ beforeEach(() => {
 });
 
 describe("Agent usage guide component coverage", () => {
-  it("omits migrated listing and evaluation entries without another request", async () => {
+  it("shows apply listing from the paged agent data without another request", async () => {
     const fetchListings = vi
       .spyOn(agentRepositoryService, "fetchAgentRepositoryListings")
       .mockResolvedValue({ items: [] });
+    const onApplyListing = vi.fn();
     const onGuideMenuOpenChange = vi.fn();
     renderWithProviders(
       <MyAgentCard
         agent={editableAgent}
         onEdit={vi.fn()}
         onView={vi.fn()}
+        onApplyListing={onApplyListing}
         onViewReview={vi.fn()}
         onDelete={vi.fn()}
+        onEvaluate={vi.fn()}
         onUsageGuide={vi.fn()}
         onGuideMenuOpenChange={onGuideMenuOpenChange}
       />
@@ -130,17 +133,13 @@ describe("Agent usage guide component coverage", () => {
       .click(
         screen.getByRole("button", { name: "agentRepository.mine.menu.more" })
       );
-    await screen.findByRole("menu");
-    expect(
-      screen.queryByRole("menuitem", {
-        name: "agentRepository.mine.menu.apply",
-      })
-    ).toBeNull();
-    expect(
-      screen.queryByRole("menuitem", { name: "agentRepository.mine.evaluate" })
-    ).toBeNull();
+    const applyItem = await screen.findByRole("menuitem", {
+      name: "agentRepository.mine.menu.apply",
+    });
     expect(fetchListings).not.toHaveBeenCalled();
     expect(onGuideMenuOpenChange.mock.calls[0]?.[0]).toBe(true);
+    await userEvent.setup().click(applyItem);
+    expect(onApplyListing).toHaveBeenCalledOnce();
     fetchListings.mockRestore();
   });
 
@@ -569,7 +568,7 @@ describe("Agent usage guide component coverage", () => {
     ).toBeInTheDocument();
   });
 
-  it("UT-FE-AGUG-019 uses the northbound service default when config is absent", async () => {
+  it("UT-FE-AGUG-019 uses the current site origin when config is absent", async () => {
     const user = userEvent.setup();
     renderWithProviders(
       <AgentUsageGuideModal
@@ -581,7 +580,7 @@ describe("Agent usage guide component coverage", () => {
     );
     await openTab(user, "agentUsageGuide.tabs.northbound");
     expect(
-      await screen.findByText(/http:\/\/localhost:5013\/api\/nb\/v1\/chat\/run/)
+      await screen.findByText(/http:\/\/localhost:\d+\/nb\/v1\/chat\/run/)
     ).toBeInTheDocument();
   });
 

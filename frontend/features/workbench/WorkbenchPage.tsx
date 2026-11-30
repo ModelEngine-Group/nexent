@@ -2,6 +2,11 @@
 
 "use client";
 
+import {
+  ComposerAttachment,
+  ComposerDictation,
+} from "@/app/newchat/assistant-ui/composer-tools";
+import { DEFAULT_MODEL_PARAMETER_VALUES } from "@/const/modelParameterSettings";
 import { restoreKnowledgeDisplay } from "./knowledgeDisplay";
 
 import {
@@ -9,6 +14,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type FC,
@@ -20,7 +26,6 @@ import type {
   Nl2SkillStreamEvent,
 } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import type { ChatMode } from "@/app/newchat/assistant-ui/composer";
-import { useWorkbenchComposerDraft } from "./hooks/useWorkbenchComposerDraft";
 import { ThreadListSidebar } from "@/app/newchat/assistant-ui/threadlist-sidebar";
 import { getWorkbenchPinStorageKey } from "@/app/newchat/assistant-ui/thread-pins";
 import {
@@ -34,14 +39,14 @@ import {
 import { applyComposerRunConfig } from "@/app/newchat/adapter/composer-run-config";
 import { useConversationResume } from "./hooks/useConversationResume";
 import { useConversationScopedState } from "./hooks/useConversationScopedState";
-import { useCreationModeConfirmation } from "./hooks/useCreationModeConfirmation";
-import { CreationModeConfirmationContext } from "@/components/interaction/creation-mode-context";
 import { WorkbenchConversationLayout } from "./components/WorkbenchConversationLayout";
 import { message } from "antd";
 import type { Agent } from "@/types/agentConfig";
 import { useModelList } from "@/hooks/model/useModelList";
 import { useConfig } from "@/hooks/useConfig";
+import { withDefaultWorkbenchModel } from "./modelOptions";
 import { WorkbenchLoadingBoundary } from "./components/WorkbenchLoadingBoundary";
+import { selectWorkbenchModel } from "@/features/model-controls/modelOptions";
 import log from "@/lib/logger";
 import { ConversationTitleGuard } from "@/lib/conversationTitle";
 import { conversationService } from "@/services/conversationService";
@@ -55,7 +60,6 @@ import {
   changeAgentTopology,
   changeCreationThread,
   returnFromCreation,
-  startWorkbenchConversation,
 } from "./conversationTransitions";
 import { CreationActions } from "./components/CreationActions";
 import { WorkbenchGreeting } from "./components/WorkbenchGreeting";
@@ -65,11 +69,7 @@ import {
   buildSkillSavePayload,
   initialSkillCreationDraft,
 } from "./creationRuntime";
-import {
-  createSkill,
-  updateSkillById,
-  searchAgentInfo,
-} from "@/services/agentConfigService";
+import { createSkill, searchAgentInfo } from "@/services/agentConfigService";
 import { prepareWorkbenchAgentDraft } from "./agentCreationDraft";
 import {
   isAgentCreationAwaitingDraft,
@@ -102,11 +102,8 @@ type CreatedAgentResult = {
 };
 
 export default function WorkbenchPage() {
-  const { user } = useAuthorizationContext();
   return (
-    <Nl2AgentFlowProvider
-      draftScope={user ? JSON.stringify([user.tenantId, user.id]) : undefined}
-    >
+    <Nl2AgentFlowProvider>
       <WorkbenchSessionProvider>
         <HomeContent />
       </WorkbenchSessionProvider>
@@ -134,11 +131,18 @@ const HomeContent: FC = () => {
     dispatchWorkbench,
     conversationDetails,
   } = useWorkbenchSession();
-  const { llmModels, isLoading: isLoadingModels } = useModelList();
-  const { defaultLlmModelConfig } = useConfig();
-  const effectiveWorkbenchConfig = workbenchState.config;
+  const { availableLlmModels, isLoading: isLoadingModels } = useModelList();
+  const { modelConfig } = useConfig();
+  const effectiveWorkbenchConfig = useMemo(
+    () =>
+      withDefaultWorkbenchModel(
+        workbenchState.config,
+        availableLlmModels,
+        modelConfig?.llm?.id
+      ),
+    [workbenchState.config, availableLlmModels, modelConfig?.llm?.id]
+  );
   const { t, i18n } = useTranslation();
-
   const { hasPermission, user } = useAuthorizationContext();
   const {
     resetFlow: resetNl2AgentFlow,
@@ -150,8 +154,11 @@ const HomeContent: FC = () => {
   const [chatMode, setChatMode] = useState<ChatMode>("execution");
   const [skillPickerOpen, setSkillPickerOpen] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
-  const [knowledgePickerOpen, setKnowledgePickerOpen] = useState(false);
-  const [knowledgeRetryRevision, setKnowledgeRetryRevision] = useState(0);
+  const [isSavingModel, setIsSavingModel] = useState(false);
+  const [modelSettingsRevision, setModelSettingsRevision] = useState(0);
+  const rememberedModelControls = useRef(
+    new Map<string, typeof workbenchState.config.generation_config>()
+  );
   const [creationAgentsByThread, setCreationAgentsByThread] = useState<
     Record<string, CreatedAgentResult>
   >({});
@@ -161,16 +168,11 @@ const HomeContent: FC = () => {
   const [recoverableCreationThreads, setRecoverableCreationThreads] = useState<
     ReadonlySet<string>
   >(new Set());
+  const modelSavePending = useRef(false);
   const skillDraftRef = useRef(initialSkillCreationDraft);
-  const skillTargets = useRef<Record<string, number>>({});
   const [skillDraft, setSkillDraft] = useState(initialSkillCreationDraft);
   const [savedSkillName, setSavedSkillName] = useState<string | null>(null);
   const creationReturnRef = useRef<string | null>(null);
-  const agentCreationConfirmation = useRef<{
-    threadId: string;
-    messageId: number;
-    query: string;
-  } | null>(null);
   const [localThreadSnapshots, setLocalThreadSnapshots] = useState(
     new Map<
       string,
@@ -185,7 +187,6 @@ const HomeContent: FC = () => {
     >()
   );
   const resumedConversationIdsRef = useRef(new Set<number>());
-  const standaloneCreatorIds = useRef(new Set<number>());
   const [knowledgeCache, setKnowledgeCache] = useState(
     new Map<
       string,
@@ -374,16 +375,6 @@ const HomeContent: FC = () => {
   const numericConversationId = Number(activeConversationId);
   const isPersistedConversation =
     Number.isInteger(numericConversationId) && numericConversationId > 0;
-  const composerDraft = useWorkbenchComposerDraft({
-    runtime,
-    identity: user ? JSON.stringify([user.tenantId, user.id]) : undefined,
-    threadId: activeThreadId,
-    conversationId: isPersistedConversation ? activeConversationId : undefined,
-    enabled: ready && workbenchState.config.mode === "generic_chat" && !workbenchState.resolving,
-    isRunning: isThreadRunning,
-    mode: chatMode,
-    setMode: setChatMode,
-  });
   const localSnapshot =
     activeThreadId && !isPersistedConversation
       ? localThreadSnapshots.get(activeThreadId)
@@ -418,36 +409,9 @@ const HomeContent: FC = () => {
   const genericAgentVersion = workbenchBootstrap?.generic_agent?.version_no;
   const [knowledgeCapabilities, setKnowledgeCapabilities] =
     useConversationScopedState<KnowledgeCapabilities | null>(
-      JSON.stringify([
-        user?.tenantId,
-        user?.id,
-        genericAgentId,
-        genericAgentVersion,
-      ]),
+      JSON.stringify([genericAgentId, genericAgentVersion]),
       null
     );
-
-  const [knowledgeSettled, setKnowledgeSettled] = useConversationScopedState(
-    JSON.stringify([
-      user?.tenantId,
-      user?.id,
-      genericAgentId,
-      genericAgentVersion,
-    ]),
-    false
-  );
-  const onKnowledgeOpenChange = useCallback(
-    (open: boolean) => {
-      setKnowledgePickerOpen(open);
-      if (open && !knowledgeCapabilities) setKnowledgeSettled(false);
-    },
-    [knowledgeCapabilities, setKnowledgeSettled]
-  );
-
-  const onKnowledgeRetry = useCallback(() => {
-    setKnowledgeSettled(false);
-    setKnowledgeRetryRevision((revision) => revision + 1);
-  }, [setKnowledgeSettled]);
 
   const [restoredLocalSnapshot, setRestoredLocalSnapshot] =
     useState(localSnapshot);
@@ -471,20 +435,6 @@ const HomeContent: FC = () => {
       setSavedSkillName(null);
     }
   }, []);
-
-  // Read files at request time without notifying the runtime for every token.
-  const getSkillDraftSnapshot = useCallback(
-    () => ({
-      ...(buildSkillSavePayload(skillDraftRef.current) ?? {}),
-      files: Object.entries(skillDraftRef.current.files).map(
-        ([path, content]) => ({
-          path,
-          content,
-        })
-      ),
-    }),
-    []
-  );
 
   const nl2AgentSnapshotRefresh = useRef<Promise<void>>(Promise.resolve());
   const handleNl2AgentState = useCallback(
@@ -521,23 +471,17 @@ const HomeContent: FC = () => {
 
   useEffect(() => {
     const agentId = genericAgentId;
-    if (!knowledgePickerOpen || !agentId || knowledgeCapabilities) return;
+    if (!agentId) return;
 
     let cancelled = false;
     const versionNo = genericAgentVersion;
     void conversationService
       .getKnowledgeCapabilities(agentId, versionNo)
       .then((capabilities) => {
-        if (!cancelled) {
-          setKnowledgeCapabilities(capabilities);
-          setKnowledgeSettled(true);
-        }
+        if (!cancelled) setKnowledgeCapabilities(capabilities);
       })
       .catch((error) => {
-        if (!cancelled) {
-          setKnowledgeCapabilities(null);
-          setKnowledgeSettled(true);
-        }
+        if (!cancelled) setKnowledgeCapabilities(null);
         log.error(
           "[HomeContent] Failed to load knowledge capabilities:",
           error
@@ -547,15 +491,7 @@ const HomeContent: FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [
-    knowledgePickerOpen,
-    knowledgeRetryRevision,
-    genericAgentId,
-    genericAgentVersion,
-    knowledgeCapabilities,
-    setKnowledgeCapabilities,
-    setKnowledgeSettled,
-  ]);
+  }, [genericAgentId, genericAgentVersion, setKnowledgeCapabilities]);
 
   useEffect(() => {
     const numericConversationId = Number(activeConversationId);
@@ -600,9 +536,6 @@ const HomeContent: FC = () => {
         if (cancelled) return;
         const restored = await resolveRestoredWorkbench(conversation);
         if (cancelled) return;
-        if (conversation.workbench_config == null)
-          standaloneCreatorIds.current.add(numericConversationId);
-        else standaloneCreatorIds.current.delete(numericConversationId);
         dispatchWorkbench({
           type: "set-skill-names",
           names: restored.skillNames,
@@ -615,18 +548,15 @@ const HomeContent: FC = () => {
         if (!serverConversationIdsRef.current.has(activeThreadId)) {
           const artifacts = restoreCreationHistory(conversation);
           if (restored.config.mode === "skill_create") {
-            if (conversation.target?.type === "skill")
-              skillTargets.current[activeThreadId] = conversation.target.id;
             skillDraftRef.current = artifacts.skillDraft;
             setSkillDraft(artifacts.skillDraft);
             setSavedSkillName(null);
           } else if (
             restored.config.mode === "agent_create" &&
-            conversation.target?.type === "agent" &&
-            Number.isInteger(conversation.target.id) &&
-            conversation.target.id > 0
+            Number.isInteger(Number(conversation.agent_id)) &&
+            Number(conversation.agent_id) > 0
           ) {
-            const agentId = conversation.target.id;
+            const agentId = Number(conversation.agent_id);
             const result = await searchAgentInfo(agentId, undefined, 0);
             if (cancelled) return;
             if (!result.success || !result.data) {
@@ -668,7 +598,7 @@ const HomeContent: FC = () => {
         let restoredPreview =
           readKnowledgeCache(activeThreadId)?.preview ?? null;
         try {
-          restoredPreview ??= await restoreKnowledgeDisplay(restoredScope, false);
+          restoredPreview = await restoreKnowledgeDisplay(restoredScope);
         } catch (error) {
           log.warn("Knowledge display lookup failed", error);
         }
@@ -804,18 +734,6 @@ const HomeContent: FC = () => {
       config: import("@/features/workbench").WorkbenchSessionConfig
     ) => {
       try {
-        if (standaloneCreatorIds.current.has(conversationId)) {
-          // Standalone creator controls are local UI state, not persisted Workbench configuration.
-          dispatchWorkbench({
-            type: "restore",
-            config,
-            version: workbenchState.configVersion,
-          });
-          return {
-            workbench_config: config,
-            workbench_config_version: workbenchState.configVersion,
-          };
-        }
         const result = await conversationService.updateWorkbenchConfig(
           conversationId,
           config,
@@ -940,6 +858,41 @@ const HomeContent: FC = () => {
     setChatMode(mode);
   }, []);
 
+  const handleRemoveWorkbenchSkill = useCallback(
+    async (skillId: number) => {
+      const mounts = workbenchState.config.skill_mounts.filter(
+        (mount) => mount.skill_id !== skillId
+      );
+      const numericConversationId = Number(activeConversationId);
+      if (
+        Number.isInteger(numericConversationId) &&
+        numericConversationId > 0
+      ) {
+        try {
+          await saveWorkbenchConfig(numericConversationId, {
+            ...workbenchState.config,
+            skill_mounts: mounts,
+          });
+        } catch (error) {
+          message.error(
+            error instanceof Error
+              ? error.message
+              : t("workbench.resources.saveFailed")
+          );
+        }
+        return;
+      }
+      dispatchWorkbench({ type: "replace-skills", mounts });
+    },
+    [
+      activeConversationId,
+      saveWorkbenchConfig,
+      t,
+      workbenchState.config,
+      dispatchWorkbench,
+    ]
+  );
+
   const handleReplaceWorkbenchSkills = useCallback(
     async (
       mounts: import("@/features/workbench").WorkbenchSkillMount[],
@@ -976,6 +929,110 @@ const HomeContent: FC = () => {
       t,
     ]
   );
+
+  const handleModelChange = async (modelId: string) => {
+    if (modelSavePending.current) return;
+    const id = Number(modelId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    if (workbenchState.config.model_id === id) return;
+    const scope = `${user?.tenantId ?? ""}:${user?.id ?? ""}:${activeThreadId ?? "new"}`;
+    if (effectiveWorkbenchConfig.model_id != null) {
+      rememberedModelControls.current.set(
+        `${scope}:${effectiveWorkbenchConfig.model_id}`,
+        {
+          deep_thinking:
+            effectiveWorkbenchConfig.generation_config.deep_thinking,
+          thinking_effort:
+            effectiveWorkbenchConfig.generation_config.thinking_effort,
+          reasoning_budget_tokens:
+            effectiveWorkbenchConfig.generation_config.reasoning_budget_tokens,
+          temperature: effectiveWorkbenchConfig.generation_config.temperature,
+          top_p: effectiveWorkbenchConfig.generation_config.top_p,
+        }
+      );
+    }
+    const remembered = rememberedModelControls.current.get(`${scope}:${id}`);
+    const config = selectWorkbenchModel(
+      workbenchState.config,
+      availableLlmModels,
+      id,
+      remembered
+    );
+    const conversationId = Number(activeConversationId);
+    const isExistingConversation =
+      Number.isInteger(conversationId) && conversationId > 0;
+    modelSavePending.current = true;
+    setIsSavingModel(true);
+    try {
+      if (isExistingConversation) {
+        await saveWorkbenchConfig(conversationId, config);
+      } else {
+        dispatchWorkbench({
+          type: "restore",
+          config,
+          version: workbenchState.configVersion,
+        });
+      }
+    } catch (error) {
+      message.error(
+        error instanceof Error
+          ? error.message
+          : t("ui.localization.modelSaveFailed")
+      );
+    } finally {
+      modelSavePending.current = false;
+      setIsSavingModel(false);
+    }
+  };
+
+  const handleThinkingChange = async (
+    patch: Partial<
+      import("@/features/workbench").WorkbenchSessionConfig["generation_config"]
+    >
+  ) => {
+    if (modelSavePending.current) return;
+    const base =
+      patch.deep_thinking === true &&
+      !effectiveWorkbenchConfig.generation_config.deep_thinking &&
+      effectiveWorkbenchConfig.model_id != null
+        ? selectWorkbenchModel(
+            effectiveWorkbenchConfig,
+            availableLlmModels,
+            effectiveWorkbenchConfig.model_id
+          )
+        : effectiveWorkbenchConfig;
+    const config = {
+      ...base,
+      generation_config: {
+        ...base.generation_config,
+        ...patch,
+      },
+    };
+    modelSavePending.current = true;
+    setIsSavingModel(true);
+    try {
+      if (Number(activeConversationId) > 0) {
+        await saveWorkbenchConfig(Number(activeConversationId), config);
+      } else {
+        dispatchWorkbench({
+          type: "restore",
+          config,
+          version: workbenchState.configVersion,
+        });
+      }
+    } catch (error) {
+      message.error(
+        error instanceof Error
+          ? error.message
+          : t("ui.localization.reasoningSaveFailed")
+      );
+      // Discard only the failed numeric edit; never display it as saved intent.
+      setModelSettingsRevision((current) => current + 1);
+    } finally {
+      modelSavePending.current = false;
+      setIsSavingModel(false);
+    }
+  };
 
   const shouldRestoreAgentRef = useRef(true);
   const previousActiveThreadIdRef = useRef(activeThreadId);
@@ -1075,14 +1132,6 @@ const HomeContent: FC = () => {
             runtimeMode: "nl2agent" as const,
             persistCreationHistory: true,
             creationWorkbenchConfig: effectiveWorkbenchConfig,
-            resolveAgentCreationConfirmation: (query: string) => {
-              const confirmation = agentCreationConfirmation.current;
-              return confirmation &&
-                confirmation.threadId === activeThreadId &&
-                confirmation.query.trim() === query.trim()
-                ? confirmation.messageId
-                : undefined;
-            },
             autoCreateAgentDraft: shouldAutoCreateAgentDraft(
               activeConversationId,
               activeThreadId != null &&
@@ -1110,20 +1159,19 @@ const HomeContent: FC = () => {
         : workbenchState.config.mode === "skill_create"
           ? {
               runtimeMode: "nl2skill" as const,
-              creationTarget:
-                activeThreadId && skillTargets.current[activeThreadId]
-                  ? {
-                      type: "skill" as const,
-                      id: skillTargets.current[activeThreadId],
-                    }
-                  : undefined,
               persistCreationHistory: true,
               creationWorkbenchConfig: effectiveWorkbenchConfig,
               complexity: "complicated" as const,
               language: i18n.language?.startsWith("en")
                 ? ("en" as const)
                 : ("zh" as const),
-              getDraftSnapshot: getSkillDraftSnapshot,
+              modelId: effectiveWorkbenchConfig.model_id,
+              draftSnapshot: {
+                ...(buildSkillSavePayload(skillDraftRef.current) ?? {}),
+                files: Object.entries(skillDraftRef.current.files).map(
+                  ([path, content]) => ({ path, content })
+                ),
+              },
               onNl2SkillEvent: handleNl2SkillEvent,
             }
           : {}),
@@ -1131,7 +1179,6 @@ const HomeContent: FC = () => {
         ? {
             workbenchConfig: effectiveWorkbenchConfig,
             workbenchConfigVersion: workbenchState.configVersion,
-            onMessageAccepted: composerDraft.acknowledge,
           }
         : {}),
       ...(activeThreadId
@@ -1156,13 +1203,12 @@ const HomeContent: FC = () => {
     activeConversationId,
     activeThreadId,
     chatMode,
-    composerDraft.acknowledge,
     handleNl2AgentState,
     handleNl2SkillEvent,
     resetNl2AgentFlow,
     i18n.language,
     user?.email,
-    getSkillDraftSnapshot,
+    skillDraft,
     knowledgeScope,
     runtimeMetadata,
     runtimeMetadataDirty,
@@ -1226,29 +1272,6 @@ const HomeContent: FC = () => {
     return () => setServerConversationIdState(null);
   }, [serverConversationIdsRef, activeThreadId]);
 
-  const cacheCurrentThread = useCallback(() => {
-    const currentId = runtime.threads.getState().mainThreadId;
-    if (!currentId) return;
-    const snapshot = {
-      state: structuredClone(workbenchState),
-      skillDraft: structuredClone(skillDraftRef.current),
-      savedSkillName,
-      selectedAgent,
-      scope: knowledgeScope,
-      preview: knowledgePreview,
-    };
-    setLocalThreadSnapshots((snapshots) =>
-      new Map(snapshots).set(currentId, snapshot)
-    );
-  }, [
-    runtime,
-    workbenchState,
-    savedSkillName,
-    selectedAgent,
-    knowledgeScope,
-    knowledgePreview,
-  ]);
-
   const handlePrepareNewConversation = useCallback(() => {
     // Do not restore the agent from the thread that is being left.
     shouldRestoreAgentRef.current = false;
@@ -1256,38 +1279,17 @@ const HomeContent: FC = () => {
   }, [onBack]);
 
   const handleNewConversation = useCallback(async () => {
-    try {
-      cacheCurrentThread();
-      await startWorkbenchConversation(runtime, () => {
-        handlePrepareNewConversation();
-        creationReturnRef.current = null;
-        skillDraftRef.current = initialSkillCreationDraft;
-        setSkillDraft(initialSkillCreationDraft);
-        setSavedSkillName(null);
-        resetNl2AgentFlow(null);
-      });
-      // Include the conversation just persisted by its first send.
-      await runtime.threads.reload();
-    } catch (error) {
-      message.error(
-        error instanceof Error
-          ? error.message
-          : t("ui.localization.conversationCreateFailed")
-      );
-    }
-  }, [
-    cacheCurrentThread,
-    handlePrepareNewConversation,
-    runtime,
-    resetNl2AgentFlow,
-    t,
-  ]);
+    handlePrepareNewConversation();
+    await runtime.threads.switchToNewThread();
+    // Re-fetch the conversation list: the thread the user just left only
+    // became a server-side conversation when its first message was sent, and
+    // without a reload it would disappear from the sidebar until a manual
+    // page refresh (the newchat page already reloads at this point).
+    await runtime.threads.reload();
+  }, [handlePrepareNewConversation, runtime]);
 
   const applyAgentMounts = useCallback(
-    async (
-      mounts: import("@/features/workbench").WorkbenchAgentMount[],
-      chosenAgent?: Agent
-    ) => {
+    async (mounts: import("@/features/workbench").WorkbenchAgentMount[]) => {
       const nextConfig = {
         ...workbenchState.config,
         mode: deriveConversationMode(mounts),
@@ -1305,9 +1307,7 @@ const HomeContent: FC = () => {
       }
       const first = mounts[0];
       const agent =
-        first &&
-        (agents.find((item) => Number(item.id) === first.agent_id) ??
-          (Number(chosenAgent?.id) === first.agent_id ? chosenAgent : null));
+        first && agents.find((item) => Number(item.id) === first.agent_id);
       onRestoreAgent(
         agent ? { ...agent, current_version_no: first.version_no } : null
       );
@@ -1331,10 +1331,9 @@ const HomeContent: FC = () => {
           agent.current_version_no
         );
         await changeAgentTopology(runtime, () =>
-          applyAgentMounts(
-            [{ agent_id: preview.agent_id, version_no: preview.version_no }],
-            agent
-          )
+          applyAgentMounts([
+            { agent_id: preview.agent_id, version_no: preview.version_no },
+          ])
         );
       } catch (error) {
         message.error(
@@ -1351,6 +1350,20 @@ const HomeContent: FC = () => {
     workbenchState,
     workbenchBootstrap ?? undefined
   );
+  const removeMountedAgent = async (agentId: number) => {
+    const mounts = workbenchState.config.agent_mounts.filter(
+      (mount) => mount.agent_id !== agentId
+    );
+    try {
+      await changeAgentTopology(runtime, () => applyAgentMounts(mounts));
+    } catch (error) {
+      message.error(
+        error instanceof Error
+          ? error.message
+          : t("ui.localization.agentRemoveFailed")
+      );
+    }
+  };
   const isCreating =
     workbenchState.config.mode === "skill_create" ||
     workbenchState.config.mode === "agent_create";
@@ -1371,7 +1384,19 @@ const HomeContent: FC = () => {
       }
       if (mode === workbenchState.config.mode) return true;
       const currentId = runtime.threads.getState().mainThreadId;
-      cacheCurrentThread();
+      if (currentId) {
+        const snapshot = {
+          state: structuredClone(workbenchState),
+          skillDraft: structuredClone(skillDraftRef.current),
+          savedSkillName,
+          selectedAgent,
+          scope: knowledgeScope,
+          preview: knowledgePreview,
+        };
+        setLocalThreadSnapshots((snapshots) =>
+          new Map(snapshots).set(currentId, snapshot)
+        );
+      }
       if (mode === "generic_chat" && creationReturnRef.current) {
         const returnId = creationReturnRef.current;
         await returnFromCreation(runtime, returnId, () => {
@@ -1413,40 +1438,13 @@ const HomeContent: FC = () => {
     }
   };
 
-  const creationConfirmation = useCreationModeConfirmation({
-    runtime,
-    mode: workbenchState.config.mode,
-    conversationId: activeConversationId,
-    canCreateAgent: hasPermission("agent:create"),
-    canCreateSkill: hasPermission("skill:create"),
-    changeMode: changeCreationMode,
-    onSaved: (id) => conversationDetails.invalidate(id),
-    onAgentCreationConfirmed: (messageId, query) => {
-      const threadId = runtime.threads.getState().mainThreadId;
-      if (threadId)
-        agentCreationConfirmation.current = { threadId, messageId, query };
-    },
-  });
-
   const handleSaveSkill = async (
     payload: NonNullable<ReturnType<typeof buildSkillSavePayload>>
   ) => {
-    const thread = activeThreadId;
-    const previous = thread ? skillTargets.current[thread] : undefined;
-    const result = previous
-      ? await updateSkillById(previous, payload)
-      : await createSkill(payload);
+    const result = await createSkill(payload);
     if (!result.success) {
       message.error(result.message || t("ui.localization.skillSaveFailed"));
       return;
-    }
-    const id = Number(result.data?.skill_id ?? previous);
-    if (thread && id > 0) {
-      skillTargets.current[thread] = id;
-      await conversationService.bindTarget(Number(activeConversationId), {
-        type: "skill",
-        id,
-      });
     }
     setSavedSkillName(payload.name);
     message.success(t("ui.localization.skillSaved"));
@@ -1505,17 +1503,63 @@ const HomeContent: FC = () => {
               }
               selectedAgent={null}
               modelSelectionScope="tenant"
-              selectedModelId={defaultLlmModelConfig?.id?.toString()}
               fallbackAgentName={t(
                 "workbench.genericAgentName",
                 "智能体工作台"
               )}
               landingContent={<WorkbenchGreeting />}
+              selectedModelId={effectiveWorkbenchConfig.model_id?.toString()}
+              deepThinking={
+                effectiveWorkbenchConfig.generation_config.deep_thinking
+              }
+              onDeepThinkingChange={(enabled) =>
+                void handleThinkingChange({ deep_thinking: enabled })
+              }
+              thinkingEffort={
+                effectiveWorkbenchConfig.generation_config.thinking_effort
+              }
+              onThinkingEffortChange={(effort) =>
+                void handleThinkingChange({ thinking_effort: effort })
+              }
               showModelSelector={true}
+              reasoningBudgetTokens={
+                effectiveWorkbenchConfig.generation_config
+                  .reasoning_budget_tokens ?? 0
+              }
+              onReasoningBudgetTokensChange={(budget) =>
+                void handleThinkingChange({
+                  reasoning_budget_tokens: budget,
+                  thinking_effort: "auto",
+                })
+              }
+              modelParameterSettings={{
+                scopeKey: `${user?.tenantId ?? ""}:${user?.id ?? ""}:${activeThreadId ?? "new"}:${effectiveWorkbenchConfig.model_id ?? "default"}:${modelSettingsRevision}`,
+                value: {
+                  temperature:
+                    effectiveWorkbenchConfig.generation_config.temperature ??
+                    undefined,
+                  top_p:
+                    effectiveWorkbenchConfig.generation_config.top_p ??
+                    undefined,
+                },
+                defaultValue: DEFAULT_MODEL_PARAMETER_VALUES,
+                disabled: isThreadRunning || isSavingModel,
+                onChange: (value) =>
+                  void handleThinkingChange({
+                    temperature: value.temperature,
+                    top_p: value.top_p,
+                  }),
+              }}
+              onModelChange={(id) => void handleModelChange(id)}
               onAgentSelected={handleAgentSelectedFromLanding}
               chatMode={chatMode}
               onChatModeChange={handleChatModeChange}
-              inputTools={{ attachments: true, dictationConfigured: isDictationConfigured }}
+              composerTools={
+                <>
+                  <ComposerAttachment />
+                  <ComposerDictation configured={isDictationConfigured} />
+                </>
+              }
               knowledgeScope={isCreating ? null : knowledgeScope}
               knowledgePreview={isCreating ? null : knowledgePreview}
               knowledgeCapabilities={isCreating ? null : knowledgeCapabilities}
@@ -1525,9 +1569,8 @@ const HomeContent: FC = () => {
               runtimeMetadata={runtimeMetadata}
               onRuntimeMetadataChange={handleRuntimeMetadataChange}
               readOnly={
-                isLoadingModels ||
-                isLoadingWorkbenchBootstrap ||
                 !workbenchSendability.canSend ||
+                isSavingModel ||
                 (workbenchState.config.mode === "agent_create" &&
                   isAgentCreationAwaitingDraft(
                     activeThread?.remoteId,
@@ -1541,10 +1584,12 @@ const HomeContent: FC = () => {
                   nl2AgentComposerDisabled)
               }
               readOnlyReason={
-                isLoadingModels || isLoadingWorkbenchBootstrap
-                  ? t("common.loading")
-                  : !isCreating && llmModels.length === 0
-                    ? t("ui.localization.noModels")
+                isSavingModel
+                  ? t("ui.localization.savingModel")
+                  : !isCreating && effectiveWorkbenchConfig.model_id == null
+                    ? isLoadingModels
+                      ? t("ui.localization.loadingModels")
+                      : t("ui.localization.noModels")
                     : workbenchSendability.reason
               }
               skillFiles={
@@ -1560,50 +1605,43 @@ const HomeContent: FC = () => {
                 isCreating
                   ? undefined
                   : {
-                      agents: workbenchState.config.agent_mounts.map(({ agent_id }) => {
-                        const agent =
-                          agents.find(({ id }) => Number(id) === agent_id) ??
-                          (Number(selectedAgent?.id) === agent_id ? selectedAgent : null);
-                        return {
-                          id: agent_id,
-                          name: agent?.display_name || agent?.name || `#${agent_id}`,
-                        };
-                      }),
-                      skills: workbenchState.config.skill_mounts.map(
-                        ({ skill_id }) => ({
-                          id: skill_id,
-                          name: workbenchState.skillNames[skill_id] || `#${skill_id}`,
-                        })
+                      agentName:
+                        selectedAgent?.display_name || selectedAgent?.name,
+                      agents: workbenchState.config.agent_mounts.map(
+                        (mount) => {
+                          const agent = agents.find(
+                            (item) => Number(item.id) === mount.agent_id
+                          );
+                          return {
+                            id: mount.agent_id,
+                            name:
+                              agent?.display_name ||
+                              agent?.name ||
+                              `#${mount.agent_id}`,
+                            remove: () =>
+                              void removeMountedAgent(mount.agent_id),
+                          };
+                        }
                       ),
                       onSelectAgent: () => setAgentPickerOpen(true),
-                      onRemoveAgent: (id) =>
-                        changeAgentTopology(runtime, () =>
-                          applyAgentMounts(
-                            workbenchState.config.agent_mounts.filter(
-                              ({ agent_id }) => agent_id !== id
-                            )
-                          )
-                        ),
-                      onRemoveSkill: (id) =>
-                        handleReplaceWorkbenchSkills(
-                          workbenchState.config.skill_mounts.filter(
-                            ({ skill_id }) => skill_id !== id
-                          ),
-                          []
-                        ),
+                      onRemoveAgent: () =>
+                        void changeAgentTopology(runtime, () =>
+                          applyAgentMounts([])
+                        ).catch((error) => message.error(error.message)),
+                      skills: workbenchState.config.skill_mounts.map(
+                        (mount) => ({
+                          id: mount.skill_id,
+                          name:
+                            workbenchState.skillNames[mount.skill_id] ||
+                            `#${mount.skill_id}`,
+                        })
+                      ),
                     }
               }
+              onRemoveWorkbenchSkill={handleRemoveWorkbenchSkill}
               onOpenWorkbenchSkillPicker={() => setSkillPickerOpen(true)}
               workbenchPresentation={{
                 mode: workbenchState.config.mode,
-                allowsSessionKnowledge: !isCreating,
-                onKnowledgeOpenChange,
-                onKnowledgeRetry,
-                knowledgePending: knowledgePickerOpen && !knowledgeSettled,
-                knowledgeUnavailable:
-                  knowledgePickerOpen &&
-                  knowledgeSettled &&
-                  !knowledgeCapabilities,
                 onExitCreation: () => void changeCreationMode("generic_chat"),
                 actions: (
                   <CreationActions
@@ -1612,7 +1650,6 @@ const HomeContent: FC = () => {
                     mode={workbenchState.config.mode}
                     onExit={() => void changeCreationMode("generic_chat")}
                     disabled={isThreadRunning}
-                    draftAgentId={creationAgent?.agentId}
                     onSelect={(mode) => void changeCreationMode(mode)}
                   />
                 ),
@@ -1629,7 +1666,7 @@ const HomeContent: FC = () => {
           <AgentPicker
             disabled={isThreadRunning}
             open={agentPickerOpen}
-            identity={JSON.stringify([user?.tenantId, user?.id])}
+            agents={agents}
             selectedId={selectedAgent?.id}
             selectedIds={workbenchState.config.agent_mounts.map((mount) =>
               String(mount.agent_id)
@@ -1680,8 +1717,6 @@ const HomeContent: FC = () => {
   );
 
   return (
-    <CreationModeConfirmationContext.Provider value={creationConfirmation}>
-      <WorkbenchConversationLayout ready>{content}</WorkbenchConversationLayout>
-    </CreationModeConfirmationContext.Provider>
+    <WorkbenchConversationLayout ready>{content}</WorkbenchConversationLayout>
   );
 };

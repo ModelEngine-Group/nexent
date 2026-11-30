@@ -1,8 +1,44 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from test.common.contract_stubs import install_shared_contract_stub
-from test.common.contract_stubs import install_business_constant_stubs
 from test.backend.management.import_patching import set_import_attribute
-from contracts.errors.exceptions import AppException, AgentRunException, LimitExceededError, MCPConnectionError, MCPNameIllegal, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError, MemoryPreparationException, NoInviteCodeException, IncorrectInviteCodeException, OfficeConversionException, UnsupportedFileTypeException, FileTooLargeException, UserRegistrationException, TimeoutException, SignatureValidationError, UnauthorizedError, TokenExpiredError, ValidationError, NotFoundException, MEConnectionException, VoiceServiceException, VoiceConfigException, STTConnectionException, TTSConnectionException, ToolExecutionException, MCPContainerError, DuplicateError, DataMateConnectionError, SkillDuplicateError, SkillException, OAuthProviderError, OAuthLinkError, TaskNotFoundError, UnsupportedOperationError
+from backend.consts.exceptions import (
+    AppException,
+    AgentRunException,
+    LimitExceededError,
+    MCPConnectionError,
+    MCPNameIllegal,
+    McpNotFoundError,
+    McpValidationError,
+    McpNameConflictError,
+    McpPortConflictError,
+    MemoryPreparationException,
+    NoInviteCodeException,
+    IncorrectInviteCodeException,
+    OfficeConversionException,
+    UnsupportedFileTypeException,
+    FileTooLargeException,
+    UserRegistrationException,
+    TimeoutException,
+    SignatureValidationError,
+    UnauthorizedError,
+    TokenExpiredError,
+    ValidationError,
+    NotFoundException,
+    MEConnectionException,
+    VoiceServiceException,
+    VoiceConfigException,
+    STTConnectionException,
+    TTSConnectionException,
+    ToolExecutionException,
+    MCPContainerError,
+    DuplicateError,
+    DataMateConnectionError,
+    SkillDuplicateError,
+    SkillException,
+    OAuthProviderError,
+    OAuthLinkError,
+    TaskNotFoundError,
+    UnsupportedOperationError,
+)
 import time
 import sys
 import os
@@ -17,22 +53,13 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(_REPO_ROOT))
 sys.path.insert(0, str(_REPO_ROOT / "sdk"))
 
-# Import the real ORM models BEFORE the sqlalchemy stub below.  pytest imports
-# every test module into a single process, so stubbing ``sqlalchemy`` here would
-# otherwise poison any later ``import management.db.models`` (other test files,
-# e.g. test_local_account_cli.py, need the real UserTenant/TenantConfig).
-try:
-    import management.db.models  # noqa: F401
-except Exception:  # pragma: no cover - only when optional runtime deps are absent
-    pass
-
 # Patch environment variables before any imports that might use them
 # Environment variables are now configured in conftest.py
 
 # ---------------------------------------------------------------------------
 # Pre-mock heavy dependencies BEFORE importing the module under test.
 # This avoids side-effects such as Minio/S3 network calls that are triggered
-# during import time of infrastructure.rdb.client when auth_utils is imported.
+# during import time of database.client when auth_utils is imported.
 # ---------------------------------------------------------------------------
 
 # Stub `nexent.storage.*` modules early so unittest.mock.patch does not import the real
@@ -59,12 +86,11 @@ sys.modules["nexent.storage"] = _nexent_storage_mod
 sys.modules["nexent.storage.storage_client_factory"] = _nexent_storage_factory_mod
 sys.modules["nexent.storage.minio_config"] = _nexent_minio_config_mod
 
-# Stub `infrastructure.rdb.client` early so patch() can resolve the target even when
+# Stub `backend.database.client` early so patch() can resolve the target even when
 # backend/ and backend/database/ are namespace packages (no __init__.py).
 _backend_mod = sys.modules.get("backend") or types.ModuleType("backend")
-_backend_mod.__path__ = [str(Path(__file__).resolve().parents[3] / "backend")]
 _backend_database_mod = types.ModuleType("backend.database")
-_backend_database_client_mod = types.ModuleType("infrastructure.rdb.client")
+_backend_database_client_mod = types.ModuleType("backend.database.client")
 _backend_database_client_mod.MinioClient = MagicMock()
 
 _backend_mod.database = _backend_database_mod
@@ -72,9 +98,7 @@ _backend_database_mod.client = _backend_database_client_mod
 
 sys.modules["backend"] = _backend_mod
 sys.modules["backend.database"] = _backend_database_mod
-sys.modules["infrastructure.rdb.client"] = _backend_database_client_mod
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules["backend.database.client"] = _backend_database_client_mod
 
 # Patch storage factory and MinIO config validation to avoid errors during initialization
 # These patches must be started before any imports that use MinioClient
@@ -82,10 +106,7 @@ storage_client_mock = MagicMock()
 minio_client_mock = MagicMock()
 patch('nexent.storage.storage_client_factory.create_storage_client_from_config', return_value=storage_client_mock).start()
 patch('nexent.storage.minio_config.MinIOStorageConfig.validate', lambda self: None).start()
-object_storage_stub = types.ModuleType("infrastructure.object_storage.client")
-object_storage_stub.MinioClient = MagicMock(return_value=minio_client_mock)
-object_storage_stub.minio_client = minio_client_mock
-sys.modules[object_storage_stub.__name__] = object_storage_stub
+patch('backend.database.client.MinioClient', return_value=minio_client_mock).start()
 
 # Stub out the database package hierarchy expected by auth_utils
 sys.modules['database'] = MagicMock()
@@ -94,9 +115,9 @@ sys.modules['database'] = MagicMock()
 mock_minio_class = MagicMock()
 mock_minio_class.return_value = MagicMock()
 
-# Provide a lightweight module for infrastructure.rdb.client with the attributes used
+# Provide a lightweight module for database.client with the attributes used
 # by auth_utils so that any direct attribute access works as expected.
-db_client_stub = types.ModuleType("infrastructure.rdb.client")
+db_client_stub = types.ModuleType("database.client")
 db_client_stub.MinioClient = mock_minio_class
 db_client_stub.get_db_session = MagicMock()
 db_client_stub.as_dict = MagicMock()
@@ -106,32 +127,22 @@ mock_minio_instance = MagicMock()
 db_client_stub.minio_client = mock_minio_instance
 db_client_stub.db_client = MagicMock()
 
-sys.modules['infrastructure.rdb.client'] = db_client_stub
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules['database.client'] = db_client_stub
 
-# Stub management.db.identity.user_tenant to avoid real DB interactions
-sys.modules['management.db.identity.user_tenant'] = MagicMock(
+# Stub database.user_tenant_db to avoid real DB interactions
+sys.modules['database.user_tenant_db'] = MagicMock(
     get_user_tenant_by_user_id=MagicMock(return_value=None))
 
-# Stub management.db.identity.token to avoid real DB interactions (used by auth_utils)
-sys.modules['management.db.identity.token'] = MagicMock(
+# Stub database.token_db to avoid real DB interactions (used by auth_utils)
+sys.modules['database.token_db'] = MagicMock(
     get_token_by_access_key=MagicMock(return_value=None))
 
-# NOTE: ``management.db.models`` must NOT be stubbed at module scope — pytest
-# imports every test module during collection, so a global sys.modules entry
-# here leaks into unrelated test files (e.g. test_local_account_cli.py fails
-# with "cannot import name 'UserTenant'").  The tests that need a fake
-# TenantConfig patch it locally via monkeypatch.setitem instead.
-
-# Mock contracts.constants.environment but provide real LANGUAGE values for tests.
+# Mock consts.const but provide real LANGUAGE values for tests.
 # We must keep the real ``UnauthorizedError``/``SignatureValidationError``/
 # ``LimitExceededError`` classes on the mock so tests that catch them can
 # still match; we also expose ``AppException`` and other exception classes
 # used by sibling test files so that imports like
-# ``from contracts.errors.exceptions import AppException`` succeed later in the
+# ``from consts.exceptions import AppException`` succeed later in the
 # pytest run. ``run_all_test.py`` runs every test file in a separate
 # pytest process, so this mock is only visible inside this test file.
 consts_const_mock = MagicMock()
@@ -139,13 +150,12 @@ consts_const_mock.LANGUAGE = {"ZH": "zh", "EN": "en"}
 consts_const_mock.DEFAULT_USER_ID = "user_id"
 consts_const_mock.DEFAULT_TENANT_ID = "tenant_id"
 consts_const_mock.IS_SPEED_MODE = False
-sys.modules['contracts.constants.environment'] = consts_const_mock
-install_business_constant_stubs(consts_const_mock)
+sys.modules['consts.const'] = consts_const_mock
 
 # Mock exceptions module with real exception classes. All known exception
-# classes from ``contracts.errors.exceptions`` are imported above and re-
+# classes from ``backend.consts.exceptions`` are imported above and re-
 # exported on the mock below, so any code (in this file or in modules it
-# imports) that does ``from contracts.errors.exceptions import SomeException`` still
+# imports) that does ``from consts.exceptions import SomeException`` still
 # gets a real class rather than a MagicMock. ``run_all_test.py`` runs
 # every test file in a separate pytest process, so this mock only affects
 # this file's own session.
@@ -190,11 +200,11 @@ for _exc_name in (
     "UnsupportedOperationError",
 ):
     setattr(consts_exceptions_mock, _exc_name, locals()[_exc_name])
-install_shared_contract_stub(consts_exceptions_mock, 'exceptions')
+sys.modules['consts.exceptions'] = consts_exceptions_mock
 sys.modules['nexent'] = MagicMock()
 sys.modules['nexent.core'] = MagicMock()
 sys.modules['nexent.core.agents'] = MagicMock()
-sys.modules['nexent.core.agents.contracts.config'] = MagicMock()
+sys.modules['nexent.core.agents.agent_model'] = MagicMock()
 
 sys.modules['boto3'] = MagicMock()
 sys.modules['psycopg2'] = MagicMock()
@@ -207,19 +217,12 @@ sys.modules['botocore.exceptions'] = MagicMock()
 sys.modules['sqlalchemy'] = MagicMock()
 sys.modules['sqlalchemy.orm'] = MagicMock()
 
-# Isolate newly explicit account and CAS persistence boundaries.
-sys.modules['management.db.identity.account'] = MagicMock()
-sys.modules['management.db.identity.cas_session'] = MagicMock()
-
 # Now import the module under test
-import management.services.permission.identity.session as au
-import management.services.permission.identity.northbound as nb_auth
+from management.services.permission.identity import authentication_helpers as au
 
 # Ensure exceptions in module under test are real exception classes, not mocks
 au.UnauthorizedError = UnauthorizedError
 au.SignatureValidationError = SignatureValidationError
-nb_auth.SignatureValidationError = SignatureValidationError
-nb_auth.UnauthorizedError = UnauthorizedError
 
 # Ensure constants in module under test are real values, not mocks
 au.LANGUAGE = {"ZH": "zh", "EN": "en"}
@@ -245,7 +248,7 @@ def test_validate_timestamp_window(monkeypatch):
 
 
 def test_extract_aksk_headers_success():
-    access_key, ts, sig = nb_auth.extract_aksk_headers({
+    access_key, ts, sig = au.extract_aksk_headers({
         "X-Access-Key": "ak",
         "X-Timestamp": "123",
         "X-Signature": "sig",
@@ -255,27 +258,27 @@ def test_extract_aksk_headers_success():
 
 def test_extract_aksk_headers_missing():
     with pytest.raises(UnauthorizedError):
-        nb_auth.extract_aksk_headers({})
+        au.extract_aksk_headers({})
 
 
 def test_verify_aksk_signature_success(monkeypatch):
     # Arrange matching ak and computed signature
-    set_import_attribute(monkeypatch, nb_auth, "get_aksk_config", lambda tenant_id: ("ak", "sk"))
+    set_import_attribute(monkeypatch, au, "get_aksk_config", lambda tenant_id: ("ak", "sk"))
     ts = str(int(time.time()))
-    expected = nb_auth.calculate_hmac_signature("sk", "ak", ts, "body")
-    ok = nb_auth.verify_aksk_signature("ak", ts, expected, "body")
+    expected = au.calculate_hmac_signature("sk", "ak", ts, "body")
+    ok = au.verify_aksk_signature("ak", ts, expected, "body")
     assert ok is True
 
 
 def test_verify_aksk_signature_invalid(monkeypatch):
-    set_import_attribute(monkeypatch, nb_auth, "get_aksk_config", lambda tenant_id: ("ak", "sk"))
+    set_import_attribute(monkeypatch, au, "get_aksk_config", lambda tenant_id: ("ak", "sk"))
     ts = str(int(time.time()))
-    assert nb_auth.verify_aksk_signature("wrong", ts, "sig", "") is False
+    assert au.verify_aksk_signature("wrong", ts, "sig", "") is False
 
 
 def test_validate_aksk_authentication(monkeypatch):
-    set_import_attribute(monkeypatch, nb_auth, "verify_aksk_signature", lambda a, b, c, d: True)
-    ok = nb_auth.validate_aksk_authentication({
+    set_import_attribute(monkeypatch, au, "verify_aksk_signature", lambda a, b, c, d: True)
+    ok = au.validate_aksk_authentication({
         "X-Access-Key": "ak",
         "X-Timestamp": str(int(time.time())),
         "X-Signature": "sig",
@@ -284,9 +287,9 @@ def test_validate_aksk_authentication(monkeypatch):
 
 
 def test_validate_aksk_authentication_invalid(monkeypatch):
-    set_import_attribute(monkeypatch, nb_auth, "verify_aksk_signature", lambda a, b, c, d: False)
+    set_import_attribute(monkeypatch, au, "verify_aksk_signature", lambda a, b, c, d: False)
     with pytest.raises(SignatureValidationError):
-        nb_auth.validate_aksk_authentication({
+        au.validate_aksk_authentication({
             "X-Access-Key": "ak",
             "X-Timestamp": str(int(time.time())),
             "X-Signature": "sig",
@@ -295,17 +298,18 @@ def test_validate_aksk_authentication_invalid(monkeypatch):
 
 def test_generate_test_jwt_and_get_expiry_seconds(monkeypatch):
     token = au.generate_test_jwt("user-1", expires_in=1234)
-    # Verify the configured lifetime without a debug override.
+    # ensure not in speed mode and no DEBUG_JWT_EXPIRE_SECONDS was set for this test
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
     set_import_attribute(monkeypatch, au, "DEBUG_JWT_EXPIRE_SECONDS", 0)
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     seconds = au.get_jwt_expiry_seconds(token)
     assert seconds == 1234
 
 
 def test_generate_session_jwt_uses_runtime_configured_expiry(monkeypatch):
     set_import_attribute(monkeypatch, au, "JWT_EXPIRY_SECONDS", 5432)
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
-    set_import_attribute(monkeypatch, au, "JWT_ISSUER", "http://localhost:54321")
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_URL", "http://localhost:54321")
 
     token = au.generate_session_jwt("user-1")
     claims = au.jwt.decode(
@@ -319,7 +323,7 @@ def test_generate_session_jwt_uses_runtime_configured_expiry(monkeypatch):
 
 
 def test_internal_runtime_jwt_round_trip(monkeypatch):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
 
     token = au.generate_internal_runtime_jwt("user-1", "tenant-1")
 
@@ -330,7 +334,7 @@ def test_internal_runtime_jwt_round_trip(monkeypatch):
 
 
 def test_internal_runtime_jwt_rejects_expired_token(monkeypatch):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     token = au.generate_internal_runtime_jwt(
         "user-1",
         "tenant-1",
@@ -342,7 +346,7 @@ def test_internal_runtime_jwt_rejects_expired_token(monkeypatch):
 
 
 def test_internal_runtime_jwt_rejects_wrong_scope(monkeypatch):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     now = int(time.time())
     token = au.jwt.encode(
         {
@@ -374,7 +378,7 @@ def test_internal_runtime_jwt_rejects_wrong_issuer_or_audience(
     claim_name,
     claim_value,
 ):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     now = int(time.time())
     claims = {
         "sub": "user-1",
@@ -397,7 +401,7 @@ def test_internal_runtime_jwt_rejects_wrong_issuer_or_audience(
 
 
 def test_internal_runtime_jwt_rejects_tampered_signature(monkeypatch):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     now = int(time.time())
     token = au.jwt.encode(
         {
@@ -418,8 +422,8 @@ def test_internal_runtime_jwt_rejects_tampered_signature(monkeypatch):
 
 
 def test_internal_runtime_jwt_rejects_regular_session_token(monkeypatch):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
-    set_import_attribute(monkeypatch, au, "JWT_ISSUER", "http://localhost:54321")
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_URL", "http://localhost:54321")
     set_import_attribute(monkeypatch, au, "JWT_EXPIRY_SECONDS", 3600)
     token = au.generate_session_jwt("user-1")
 
@@ -428,7 +432,7 @@ def test_internal_runtime_jwt_rejects_regular_session_token(monkeypatch):
 
 
 def test_internal_runtime_jwt_requires_configured_secret(monkeypatch):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", "")
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", "")
 
     with pytest.raises(ValueError, match="not configured"):
         au.generate_internal_runtime_jwt("user-1", "tenant-1")
@@ -448,7 +452,7 @@ def test_internal_runtime_jwt_requires_user_and_tenant(
     user_id,
     tenant_id,
 ):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
 
     with pytest.raises(ValueError, match="user_id and tenant_id are required"):
         au.generate_internal_runtime_jwt(user_id, tenant_id)
@@ -459,7 +463,7 @@ def test_verify_internal_runtime_jwt_requires_authorization(
     monkeypatch,
     authorization,
 ):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
 
     with pytest.raises(UnauthorizedError, match="No authorization header provided"):
         au.verify_internal_runtime_jwt(authorization)
@@ -480,7 +484,7 @@ def test_verify_internal_runtime_jwt_requires_string_identities(
     claim_value,
     expected_message,
 ):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     now = int(time.time())
     claims = {
         "sub": "user-1",
@@ -512,8 +516,9 @@ def test_get_jwt_expiry_seconds_rejects_forged_far_future_token(monkeypatch):
         algorithm="HS256",
     )
 
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
     set_import_attribute(monkeypatch, au, "DEBUG_JWT_EXPIRE_SECONDS", 0)
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     set_import_attribute(monkeypatch, au, "JWT_EXPIRY_SECONDS", 5432)
 
     seconds = au.get_jwt_expiry_seconds(forged_token)
@@ -522,6 +527,7 @@ def test_get_jwt_expiry_seconds_rejects_forged_far_future_token(monkeypatch):
 
 
 def test_get_jwt_expiry_seconds_uses_debug_override(monkeypatch):
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
     set_import_attribute(monkeypatch, au, "DEBUG_JWT_EXPIRE_SECONDS", 77)
 
     assert au.get_jwt_expiry_seconds("Bearer ignored-token") == 77
@@ -540,15 +546,16 @@ def test_get_jwt_expiry_seconds_rejects_non_positive_lifetime(monkeypatch):
         algorithm="HS256",
     )
 
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
     set_import_attribute(monkeypatch, au, "DEBUG_JWT_EXPIRE_SECONDS", 0)
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     set_import_attribute(monkeypatch, au, "JWT_EXPIRY_SECONDS", 5432)
 
     assert au.get_jwt_expiry_seconds(token) == 5432
 
 
 def test_decode_jwt_token_for_expiry_requires_secret(monkeypatch):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", "")
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", "")
 
     with pytest.raises(UnauthorizedError, match="JWT verification is not configured"):
         au._decode_jwt_token_for_expiry("any-token")
@@ -556,31 +563,34 @@ def test_decode_jwt_token_for_expiry_requires_secret(monkeypatch):
 
 def test_calculate_expires_at_uses_verified_token_lifetime(monkeypatch):
     token = au.generate_test_jwt("user-1", expires_in=120)
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
     set_import_attribute(monkeypatch, au, "DEBUG_JWT_EXPIRE_SECONDS", 0)
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
 
     expires_at = au.calculate_expires_at(token)
 
     assert int(time.time()) + 60 <= expires_at <= int(time.time()) + 180
 
 
-def test_expiry_does_not_restore_retired_unbounded_sessions(monkeypatch):
-    set_import_attribute(monkeypatch, au, "JWT_EXPIRY_SECONDS", 120)
-    set_import_attribute(monkeypatch, au, "DEBUG_JWT_EXPIRE_SECONDS", 0)
-    expires = au.calculate_expires_at("irrelevant")
-    assert int(time.time()) + 60 <= expires <= int(time.time()) + 180
+def test_calculate_expires_at_speed_mode(monkeypatch):
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", True)
+    exp = au.calculate_expires_at("irrelevant")
+    # far future (> 1 year)
+    assert exp > int(time.time()) + 3600 * 24 * 365
 
 
 def test_extract_user_id_from_jwt_token(monkeypatch):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     token = au.generate_test_jwt("user-xyz", expires_in=3600)
     uid = au._extract_user_id_from_jwt_token("Bearer " + token)
     assert uid == "user-xyz"
 
 
 def test_extract_user_id_no_jwt_secret_raises(monkeypatch):
-    """Test that missing JWT_SECRET raises UnauthorizedError"""
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", "")
+    """Test that missing SUPABASE_JWT_SECRET raises UnauthorizedError"""
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", "")
     token = au.generate_test_jwt("user-xyz", expires_in=3600)
 
     with pytest.raises(UnauthorizedError, match="JWT verification is not configured"):
@@ -589,7 +599,8 @@ def test_extract_user_id_no_jwt_secret_raises(monkeypatch):
 
 def test_extract_user_id_invalid_signature_raises(monkeypatch):
     """Test that token signed with wrong secret raises UnauthorizedError"""
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", "wrong-secret")
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", "wrong-secret")
     token = au.generate_test_jwt("user-xyz", expires_in=3600)
 
     with pytest.raises(UnauthorizedError, match="Invalid or expired"):
@@ -598,7 +609,8 @@ def test_extract_user_id_invalid_signature_raises(monkeypatch):
 
 def test_extract_user_id_expired_token_raises(monkeypatch):
     """Test that expired token raises UnauthorizedError (ExpiredSignatureError path)"""
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     # Token expired 1 hour ago
     token = au.generate_test_jwt("user-xyz", expires_in=-3600)
 
@@ -608,7 +620,8 @@ def test_extract_user_id_expired_token_raises(monkeypatch):
 
 def test_extract_user_id_malformed_token_raises(monkeypatch):
     """Test that malformed JWT raises UnauthorizedError (InvalidTokenError path)"""
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
 
     with pytest.raises(UnauthorizedError, match="Invalid or expired"):
         au._extract_user_id_from_jwt_token("Bearer invalid.jwt.here")
@@ -616,7 +629,7 @@ def test_extract_user_id_malformed_token_raises(monkeypatch):
 
 def test_extract_user_id_unauthorized_error_re_raised(monkeypatch):
     """Test that UnauthorizedError from inner code is re-raised without wrapping"""
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", "any-secret")
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", "any-secret")
 
     def mock_decode_raises_unauthorized(*args, **kwargs):
         raise UnauthorizedError("Inner auth error")
@@ -630,7 +643,7 @@ def test_extract_user_id_unauthorized_error_re_raised(monkeypatch):
 
 def test_extract_user_id_generic_exception_raises(monkeypatch):
     """Test that generic Exception during decode raises UnauthorizedError"""
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
 
     def mock_decode_raises_value_error(*args, **kwargs):
         raise ValueError("Unexpected decode error")
@@ -642,27 +655,32 @@ def test_extract_user_id_generic_exception_raises(monkeypatch):
         au._extract_user_id_from_jwt_token("Bearer any-token")
 
 
-def test_missing_credentials_have_no_default_identity(monkeypatch):
-    with pytest.raises(UnauthorizedError):
-        au.get_current_user_id(None)
+def test_get_current_user_id_speed_mode(monkeypatch):
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", True)
+    uid, tid = au.get_current_user_id("Bearer anything")
+    assert uid == au.DEFAULT_USER_ID and tid == au.DEFAULT_TENANT_ID
 
 
 def test_get_current_user_id_with_mapping(monkeypatch):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     token = au.generate_test_jwt("user-a", 1000)
     # user->tenant mapping
     set_import_attribute(monkeypatch, au, "get_user_tenant_by_user_id",
-                        lambda u: {"tenant_id": "tenant-a", "roles": ["USER"]})
+                        lambda u: {"tenant_id": "tenant-a"})
     uid, tid = au.get_current_user_id(token)
     assert uid == "user-a" and tid == "tenant-a"
 
 
 def test_get_current_user_id_rejects_revoked_cas_session(monkeypatch):
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
-    set_import_attribute(monkeypatch, au, "JWT_ISSUER", "http://localhost:54321")
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "SUPABASE_URL", "http://localhost:54321")
     set_import_attribute(monkeypatch, au, "get_user_tenant_by_user_id",
-                        lambda u: {"tenant_id": "tenant-a", "roles": ["USER"]})
-    set_import_attribute(monkeypatch, au, "is_cas_session_active", lambda _: False)
+                        lambda u: {"tenant_id": "tenant-a"})
+    sys.modules["database.cas_session_db"] = MagicMock(
+        is_cas_session_active=MagicMock(return_value=False)
+    )
 
     token = au.generate_session_jwt("user-a", 1000, session_id="cas-session-1")
 
@@ -678,20 +696,78 @@ def test_get_user_language_from_cookie():
     assert au.get_user_language(None) == "zh"
 
 
+def test_get_supabase_client_success(monkeypatch):
+    """Test successful Supabase client creation"""
+    mock_client = MagicMock()
+    set_import_attribute(monkeypatch, au, "create_client", lambda url, key, options=None: mock_client)
+    set_import_attribute(monkeypatch, au, "SUPABASE_URL", "https://test.supabase.co")
+    set_import_attribute(monkeypatch, au, "SUPABASE_KEY", "test_key")
+
+    result = au.get_supabase_client()
+    assert result == mock_client
 
 
+def test_get_supabase_client_failure(monkeypatch):
+    """Test Supabase client creation failure"""
+    def mock_create_client(url, key, options=None):
+        raise Exception("Connection failed")
+
+    set_import_attribute(monkeypatch, au, "create_client", mock_create_client)
+    set_import_attribute(monkeypatch, au, "SUPABASE_URL", "https://test.supabase.co")
+    set_import_attribute(monkeypatch, au, "SUPABASE_KEY", "test_key")
+
+    result = au.get_supabase_client()
+    assert result is None
 
 
+def test_get_supabase_admin_client_success(monkeypatch):
+    """Test successful Supabase admin client creation using SERVICE_ROLE_KEY"""
+    mock_client = MagicMock()
+    set_import_attribute(monkeypatch, au, "create_client", lambda url, key, options=None: mock_client)
+    set_import_attribute(monkeypatch, au, "SUPABASE_URL", "https://test.supabase.co")
+    set_import_attribute(monkeypatch, au, "SERVICE_ROLE_KEY", "svc_key")
+
+    result = au.get_supabase_admin_client()
+    assert result == mock_client
 
 
+def test_get_supabase_admin_client_failure(monkeypatch):
+    """Test Supabase admin client creation failure"""
+    def mock_create_client(url, key, options=None):
+        raise Exception("Connection failed")
+
+    set_import_attribute(monkeypatch, au, "create_client", mock_create_client)
+    set_import_attribute(monkeypatch, au, "SUPABASE_URL", "https://test.supabase.co")
+    set_import_attribute(monkeypatch, au, "SERVICE_ROLE_KEY", "svc_key")
+
+    result = au.get_supabase_admin_client()
+    assert result is None
 
 
+def test_delete_supabase_user_returns_false_for_empty_id():
+    assert au.delete_supabase_user("") is False
 
 
+def test_delete_supabase_user_returns_false_without_admin_client(monkeypatch):
+    set_import_attribute(monkeypatch, au, "get_supabase_admin_client", lambda: None)
+
+    assert au.delete_supabase_user("user-1") is False
 
 
+def test_delete_supabase_user_deletes_user(monkeypatch):
+    admin_client = MagicMock()
+    set_import_attribute(monkeypatch, au, "get_supabase_admin_client", lambda: admin_client)
+
+    assert au.delete_supabase_user("user-1") is True
+    admin_client.auth.admin.delete_user.assert_called_once_with("user-1")
 
 
+def test_delete_supabase_user_returns_false_when_delete_fails(monkeypatch):
+    admin_client = MagicMock()
+    admin_client.auth.admin.delete_user.side_effect = RuntimeError("delete failed")
+    set_import_attribute(monkeypatch, au, "get_supabase_admin_client", lambda: admin_client)
+
+    assert au.delete_supabase_user("user-1") is False
 
 
 def test_validate_aksk_authentication_unexpected_error(monkeypatch):
@@ -699,11 +775,11 @@ def test_validate_aksk_authentication_unexpected_error(monkeypatch):
     def mock_verify_aksk_signature(*args):
         raise Exception("Unexpected error")
 
-    set_import_attribute(monkeypatch, nb_auth, "verify_aksk_signature",
+    set_import_attribute(monkeypatch, au, "verify_aksk_signature",
                         mock_verify_aksk_signature)
 
     with pytest.raises(UnauthorizedError, match="Authentication failed"):
-        nb_auth.validate_aksk_authentication({
+        au.validate_aksk_authentication({
             "X-Access-Key": "ak",
             "X-Timestamp": str(int(time.time())),
             "X-Signature": "sig",
@@ -712,6 +788,7 @@ def test_validate_aksk_authentication_unexpected_error(monkeypatch):
 
 def test_get_jwt_expiry_seconds_exception(monkeypatch):
     """Test JWT expiry seconds calculation with exception"""
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
     set_import_attribute(monkeypatch, au, "DEBUG_JWT_EXPIRE_SECONDS", 0)
 
     # Mock jwt.decode to raise exception
@@ -726,18 +803,20 @@ def test_get_jwt_expiry_seconds_exception(monkeypatch):
 
 def test_get_current_user_id_no_tenant_mapping(monkeypatch):
     """Test get_current_user_id when no tenant mapping found"""
-    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
+    set_import_attribute(monkeypatch, au, "SUPABASE_JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     token = au.generate_test_jwt("user-a", 1000)
 
     # Mock get_user_tenant_by_user_id to return None
     set_import_attribute(monkeypatch, au, "get_user_tenant_by_user_id", lambda u: None)
 
-    with pytest.raises(UnauthorizedError, match="No active tenant relationship"):
-        au.get_current_user_id(token)
+    uid, tid = au.get_current_user_id(token)
+    assert uid == "user-a" and tid == au.DEFAULT_TENANT_ID
 
 
 def test_get_current_user_id_exception(monkeypatch):
     """Test get_current_user_id with exception"""
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
 
     # Mock _extract_user_id_from_jwt_token to raise exception
     set_import_attribute(monkeypatch, au, "_extract_user_id_from_jwt_token",
@@ -762,9 +841,9 @@ class TestValidateBearerToken:
             "user_id": "user123",
             "delete_flag": "N"
         }
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: mock_token_info)
+        set_import_attribute(monkeypatch, au, "get_token_by_access_key", lambda key: mock_token_info)
 
-        is_valid, token_info = nb_auth.validate_bearer_token("Bearer nexent-abc123")
+        is_valid, token_info = au.validate_bearer_token("Bearer nexent-abc123")
 
         assert is_valid is True
         assert token_info is not None
@@ -778,39 +857,39 @@ class TestValidateBearerToken:
             "user_id": "user123",
             "delete_flag": "N"
         }
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: mock_token_info)
+        set_import_attribute(monkeypatch, au, "get_token_by_access_key", lambda key: mock_token_info)
 
-        is_valid, token_info = nb_auth.validate_bearer_token("nexent-abc123")
+        is_valid, token_info = au.validate_bearer_token("nexent-abc123")
 
         assert is_valid is True
         assert token_info is not None
 
     def test_validate_bearer_token_empty_authorization(self):
         """Test Bearer token validation with empty authorization header."""
-        is_valid, token_info = nb_auth.validate_bearer_token(None)
+        is_valid, token_info = au.validate_bearer_token(None)
 
         assert is_valid is False
         assert token_info is None
 
     def test_validate_bearer_token_empty_string(self):
         """Test Bearer token validation with empty string."""
-        is_valid, token_info = nb_auth.validate_bearer_token("")
+        is_valid, token_info = au.validate_bearer_token("")
 
         assert is_valid is False
         assert token_info is None
 
     def test_validate_bearer_token_empty_token(self):
         """Test Bearer token validation with 'Bearer ' only."""
-        is_valid, token_info = nb_auth.validate_bearer_token("Bearer ")
+        is_valid, token_info = au.validate_bearer_token("Bearer ")
 
         assert is_valid is False
         assert token_info is None
 
     def test_validate_bearer_token_invalid_token(self, monkeypatch):
         """Test Bearer token validation with non-existent token."""
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: None)
+        set_import_attribute(monkeypatch, au, "get_token_by_access_key", lambda key: None)
 
-        is_valid, token_info = nb_auth.validate_bearer_token("Bearer nexent-nonexistent")
+        is_valid, token_info = au.validate_bearer_token("Bearer nexent-nonexistent")
 
         assert is_valid is False
         assert token_info is None
@@ -823,9 +902,9 @@ class TestValidateBearerToken:
             "user_id": "user123",
             "delete_flag": "Y"
         }
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: mock_token_info)
+        set_import_attribute(monkeypatch, au, "get_token_by_access_key", lambda key: mock_token_info)
 
-        is_valid, token_info = nb_auth.validate_bearer_token("Bearer nexent-deleted")
+        is_valid, token_info = au.validate_bearer_token("Bearer nexent-deleted")
 
         assert is_valid is False
         assert token_info is None
@@ -835,9 +914,9 @@ class TestValidateBearerToken:
         def mock_get_token_raises(key):
             raise Exception("Database error")
 
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", mock_get_token_raises)
+        set_import_attribute(monkeypatch, au, "get_token_by_access_key", mock_get_token_raises)
 
-        is_valid, token_info = nb_auth.validate_bearer_token("Bearer nexent-error")
+        is_valid, token_info = au.validate_bearer_token("Bearer nexent-error")
 
         assert is_valid is False
         assert token_info is None
@@ -854,12 +933,12 @@ class TestGetUserAndTenantByAccessKey:
             "user_id": "user123",
             "delete_flag": "N"
         }
-        mock_user_tenant = {"tenant_id": "tenant456", "roles": ["USER"]}
+        mock_user_tenant = {"tenant_id": "tenant456"}
 
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: mock_token_info)
-        set_import_attribute(monkeypatch, nb_auth, "get_user_tenant_by_user_id", lambda uid: mock_user_tenant)
+        set_import_attribute(monkeypatch, au, "get_token_by_access_key", lambda key: mock_token_info)
+        set_import_attribute(monkeypatch, au, "get_user_tenant_by_user_id", lambda uid: mock_user_tenant)
 
-        result = nb_auth.get_user_and_tenant_by_access_key("nexent-abc123")
+        result = au.get_user_and_tenant_by_access_key("nexent-abc123")
 
         assert result["user_id"] == "user123"
         assert result["tenant_id"] == "tenant456"
@@ -874,11 +953,11 @@ class TestGetUserAndTenantByAccessKey:
             "delete_flag": "N"
         }
 
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: mock_token_info)
-        set_import_attribute(monkeypatch, nb_auth, "get_user_tenant_by_user_id", lambda uid: None)
+        set_import_attribute(monkeypatch, au, "get_token_by_access_key", lambda key: mock_token_info)
+        set_import_attribute(monkeypatch, au, "get_user_tenant_by_user_id", lambda uid: None)
 
-        with pytest.raises(nb_auth.UnauthorizedError, match="No active tenant relationship"):
-            nb_auth.get_user_and_tenant_by_access_key("nexent-abc123")
+        with pytest.raises(au.UnauthorizedError, match="No active tenant relationship"):
+            au.get_user_and_tenant_by_access_key("nexent-abc123")
 
     def test_get_user_and_tenant_empty_tenant_id_raises(self, monkeypatch):
         """Test that UnauthorizedError is raised when tenant_id is empty."""
@@ -890,28 +969,28 @@ class TestGetUserAndTenantByAccessKey:
         }
         mock_user_tenant = {"tenant_id": ""}
 
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: mock_token_info)
-        set_import_attribute(monkeypatch, nb_auth, "get_user_tenant_by_user_id", lambda uid: mock_user_tenant)
+        set_import_attribute(monkeypatch, au, "get_token_by_access_key", lambda key: mock_token_info)
+        set_import_attribute(monkeypatch, au, "get_user_tenant_by_user_id", lambda uid: mock_user_tenant)
 
-        with pytest.raises(nb_auth.UnauthorizedError, match="No active tenant relationship"):
-            nb_auth.get_user_and_tenant_by_access_key("nexent-abc123")
+        with pytest.raises(au.UnauthorizedError, match="No active tenant relationship"):
+            au.get_user_and_tenant_by_access_key("nexent-abc123")
 
     def test_get_user_and_tenant_empty_access_key(self):
         """Test with empty access key."""
         with pytest.raises(UnauthorizedError, match="Invalid access key"):
-            nb_auth.get_user_and_tenant_by_access_key("")
+            au.get_user_and_tenant_by_access_key("")
 
     def test_get_user_and_tenant_none_access_key(self):
         """Test with None access key."""
         with pytest.raises(UnauthorizedError, match="Invalid access key"):
-            nb_auth.get_user_and_tenant_by_access_key(None)
+            au.get_user_and_tenant_by_access_key(None)
 
     def test_get_user_and_tenant_token_not_found(self, monkeypatch):
         """Test when token is not found."""
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: None)
+        set_import_attribute(monkeypatch, au, "get_token_by_access_key", lambda key: None)
 
         with pytest.raises(UnauthorizedError, match="Invalid or inactive access key"):
-            nb_auth.get_user_and_tenant_by_access_key("nexent-nonexistent")
+            au.get_user_and_tenant_by_access_key("nexent-nonexistent")
 
     def test_get_user_and_tenant_deleted_token(self, monkeypatch):
         """Test when token is deleted."""
@@ -921,10 +1000,10 @@ class TestGetUserAndTenantByAccessKey:
             "user_id": "user123",
             "delete_flag": "Y"
         }
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: mock_token_info)
+        set_import_attribute(monkeypatch, au, "get_token_by_access_key", lambda key: mock_token_info)
 
         with pytest.raises(UnauthorizedError, match="Invalid or inactive access key"):
-            nb_auth.get_user_and_tenant_by_access_key("nexent-deleted")
+            au.get_user_and_tenant_by_access_key("nexent-deleted")
 
     def test_get_user_and_tenant_no_user_id(self, monkeypatch):
         """Test when token has no user_id."""
@@ -934,10 +1013,10 @@ class TestGetUserAndTenantByAccessKey:
             "user_id": None,
             "delete_flag": "N"
         }
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: mock_token_info)
+        set_import_attribute(monkeypatch, au, "get_token_by_access_key", lambda key: mock_token_info)
 
         with pytest.raises(UnauthorizedError, match="No user associated with this access key"):
-            nb_auth.get_user_and_tenant_by_access_key("nexent-abc123")
+            au.get_user_and_tenant_by_access_key("nexent-abc123")
 
 
 class TestResolveTenantIdFromUserTenantRecord:
@@ -955,72 +1034,16 @@ class TestResolveTenantIdFromUserTenantRecord:
         record = {"tenant_id": "", "user_role": "ASSET_OWNER"}
         assert au.resolve_tenant_id_from_user_tenant_record(record) == au.ASSET_OWNER_TENANT_ID
 
-    def test_empty_tenant_db_has_real_tenant_uses_it(self, monkeypatch):
-        """Runtime guard: when DB has a real tenant it wins over DEFAULT_TENANT_ID."""
-        set_import_attribute(monkeypatch, au, "_lookup_first_active_tenant",
-                            lambda: "real-tenant-from-db")
-        record = {"tenant_id": None, "user_role": "USER", "user_id": "suadmin"}
-        assert au.resolve_tenant_id_from_user_tenant_record(record) == "real-tenant-from-db"
-
-    def test_empty_tenant_db_lookup_falls_back_to_default(self, monkeypatch):
-        """When DB lookup returns None (no real tenant yet) we land on DEFAULT_TENANT_ID."""
-        set_import_attribute(monkeypatch, au, "_lookup_first_active_tenant",
-                            lambda: None)
+    def test_empty_tenant_other_role_falls_back_to_default(self):
         record = {"tenant_id": None, "user_role": "USER"}
         assert au.resolve_tenant_id_from_user_tenant_record(record) == au.DEFAULT_TENANT_ID
 
 
-class TestLookupFirstActiveTenant:
-    """Tests for _lookup_first_active_tenant — DB-side runtime guard."""
-
-    def setup_method(self):
-        au.DEFAULT_TENANT_ID = "tenant_id"
-        au.ASSET_OWNER_TENANT_ID = "asset_owner_tenant_id"
-
-    def test_returns_first_real_tenant_from_db(self, monkeypatch):
-        """Happy path: session.execute returns a real tenant_id that filters pass."""
-        session = MagicMock()
-        result = MagicMock()
-        result.scalar_one_or_none.return_value = "fe7f7c1e-e113-4976-8a48-773b1304b00b"
-        session.execute.return_value = result
-
-        ctx_mgr = MagicMock()
-        ctx_mgr.__enter__.return_value = session
-        get_db_session = MagicMock(return_value=ctx_mgr)
-
-        # _lookup_first_active_tenant imports get_db_session lazily from
-        # infrastructure.rdb.client — patch that module attribute before the
-        # lazy import fires.
-        import infrastructure.rdb.client as _dbc
-        monkeypatch.setattr(_dbc, "get_db_session", get_db_session)
-
-        tid = au._lookup_first_active_tenant()
-        assert tid == "fe7f7c1e-e113-4976-8a48-773b1304b00b"
-
-    def test_db_lookup_exception_returns_none(self, monkeypatch):
-        """try/except swallow any DB failure and return None so caller can fallback."""
-        import infrastructure.rdb.client as _dbc
-        monkeypatch.setattr(
-            _dbc, "get_db_session",
-            MagicMock(side_effect=RuntimeError("db down")),
-        )
-
-        assert au._lookup_first_active_tenant() is None
-
-
 class TestGetCurrentUserContext:
-    def test_trusted_gateway_preserves_all_roles_without_querying_membership(self, monkeypatch):
-        monkeypatch.setattr(au, "_gateway_identity", lambda *args: {
-            "user_id": "user-1", "tenant_id": "tenant-1", "roles": ["DEV", "OPS"],
-        })
-        def forbidden(uid):
-            raise AssertionError("Trusted identity was queried again")
-        monkeypatch.setattr(au, "get_user_tenant_by_user_id", forbidden)
-        assert au.get_current_user_context(None) == ("user-1", "tenant-1", ("DEV", "OPS"))
-
     """Tests for authenticated tenant and role resolution."""
 
     def test_returns_normalized_role_and_tenant(self, monkeypatch):
+        set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
         set_import_attribute(monkeypatch, au, "get_current_user_id", lambda authorization: ("user-1", "tenant-fallback"))
         set_import_attribute(monkeypatch,
             au,
@@ -1028,22 +1051,24 @@ class TestGetCurrentUserContext:
             lambda user_id: {"tenant_id": "tenant-1", "user_role": "admin"},
         )
 
-        assert au.get_current_user_context("Bearer token") == ("user-1", "tenant-1", ("ADMIN",))
+        assert au.get_current_user_context("Bearer token") == ("user-1", "tenant-1", "ADMIN")
 
     def test_rejects_user_without_tenant_record(self, monkeypatch):
+        set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
         set_import_attribute(monkeypatch, au, "get_current_user_id", lambda authorization: ("user-1", "tenant-fallback"))
         set_import_attribute(monkeypatch, au, "get_user_tenant_by_user_id", lambda user_id: None)
 
         with pytest.raises(UnauthorizedError, match="relationship not found"):
             au.get_current_user_context("Bearer token")
 
-    def test_retired_role_is_not_an_authenticated_context(self, monkeypatch):
-        set_import_attribute(monkeypatch, au, "get_current_user_id", lambda authorization: ("retired", "tenant"))
-        set_import_attribute(monkeypatch, au, "get_user_tenant_by_user_id", lambda uid: {"tenant_id": "tenant", "roles": ["SPEED"]})
-        with pytest.raises(UnauthorizedError, match="roles"):
-            au.get_current_user_context("Bearer token")
+    def test_speed_mode_does_not_require_tenant_record(self, monkeypatch):
+        set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", True)
+        set_import_attribute(monkeypatch, au, "get_current_user_id", lambda authorization: ("speed-user", "speed-tenant"))
+
+        assert au.get_current_user_context(None) == ("speed-user", "speed-tenant", "SPEED")
 
     def test_rejects_user_without_role(self, monkeypatch):
+        set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
         set_import_attribute(monkeypatch, au, "get_current_user_id", lambda authorization: ("user-1", "tenant-1"))
         set_import_attribute(monkeypatch,
             au,
@@ -1061,12 +1086,12 @@ def test_validate_timestamp_rejects_non_numeric_value():
 
 def test_verify_aksk_signature_returns_false_when_configuration_fails(monkeypatch):
     set_import_attribute(monkeypatch,
-        nb_auth,
+        au,
         "get_aksk_config",
         lambda tenant_id: (_ for _ in ()).throw(RuntimeError("not configured")),
     )
 
-    assert nb_auth.verify_aksk_signature("ak", "1", "signature", "body") is False
+    assert au.verify_aksk_signature("ak", "1", "signature", "body") is False
 
 
 def test_extract_session_id_from_authorization_handles_valid_and_invalid_tokens():
@@ -1078,6 +1103,7 @@ def test_extract_session_id_from_authorization_handles_valid_and_invalid_tokens(
 
 
 def test_get_current_user_id_rejects_blank_and_subjectless_tokens(monkeypatch):
+    set_import_attribute(monkeypatch, au, "IS_SPEED_MODE", False)
 
     with pytest.raises(UnauthorizedError, match="No authorization header provided"):
         au.get_current_user_id("   ")
@@ -1106,14 +1132,14 @@ def test_get_current_user_info_combines_authentication_and_language(monkeypatch)
 def test_get_aksk_config_raises_token_expired():
     """The get_aksk_config stub raises TokenExpiredError when not configured."""
     with pytest.raises(TokenExpiredError, match="not configured"):
-        nb_auth.get_aksk_config("tenant-1")
+        au.get_aksk_config("tenant-1")
 
 
 def test_validate_aksk_authentication_invalid_timestamp(monkeypatch):
     """Expired AK/SK timestamps raise TokenExpiredError."""
     old = int(time.time()) - (au.TIMESTAMP_VALIDITY_WINDOW + 10)
     with pytest.raises(TokenExpiredError, match="Invalid or expired timestamp"):
-        nb_auth.validate_aksk_authentication({
+        au.validate_aksk_authentication({
             "X-Access-Key": "ak",
             "X-Timestamp": str(old),
             "X-Signature": "sig",
@@ -1125,21 +1151,10 @@ def test_validate_aksk_authentication_unexpected_error(monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("boom")
 
-    set_import_attribute(monkeypatch, nb_auth, "validate_timestamp", boom)
+    set_import_attribute(monkeypatch, au, "validate_timestamp", boom)
     with pytest.raises(TokenExpiredError, match="Authentication failed"):
-        nb_auth.validate_aksk_authentication({
+        au.validate_aksk_authentication({
             "X-Access-Key": "ak",
             "X-Timestamp": str(int(time.time())),
             "X-Signature": "sig",
         }, "body")
-
-
-@pytest.fixture(autouse=True)
-def active_local_account(monkeypatch):
-    # These units exercise the explicitly disabled-boundary session adapter.
-    monkeypatch.setattr("gateway.identity.downstream.enabled", lambda: False)
-    # Credential/account-state integration is proved separately by native auth tests.
-    monkeypatch.setattr(au, "JWT_ISSUER", "nexent")
-    from management.services.permission.identity import northbound as northbound_auth
-    monkeypatch.setattr(northbound_auth, "require_active_account", lambda uid: {})
-    monkeypatch.setattr(au, "require_active_account", lambda user_id: {"user_id": user_id, "token_version": 0})

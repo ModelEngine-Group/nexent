@@ -1,30 +1,15 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import os
 import sys
-
-from test.common.contract_stubs import (
-    install_business_constant_stubs,
-    install_shared_contract_stub,
-)
-
+import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../.."))
 
-from unittest.mock import MagicMock
-
 import pytest
-
-
-@pytest.fixture(autouse=True)
-def _default_system_configuration(monkeypatch):
-    from management.db.identity import user_tenant
-    from test.backend.configuration.helpers import system_config_snapshot
-
-    monkeypatch.setattr(user_tenant, "get_config_snapshot", lambda: system_config_snapshot())
+from unittest.mock import MagicMock
 
 # First mock the consts module to avoid ModuleNotFoundError
 consts_mock = MagicMock()
 consts_mock.const = MagicMock()
-# Set constants needed in contracts.constants.environment
+# Set constants needed in consts.const
 consts_mock.const.MINIO_ENDPOINT = "http://localhost:9000"
 consts_mock.const.MINIO_ACCESS_KEY = "test_access_key"
 consts_mock.const.MINIO_SECRET_KEY = "test_secret_key"
@@ -39,8 +24,7 @@ consts_mock.const.DEFAULT_TENANT_ID = "default_tenant"
 
 # Add the mocked consts module to sys.modules
 sys.modules['consts'] = consts_mock
-sys.modules['contracts.constants.environment'] = consts_mock.const
-install_business_constant_stubs(consts_mock.const)
+sys.modules['consts.const'] = consts_mock.const
 
 # Mock utils module
 utils_mock = MagicMock()
@@ -52,8 +36,8 @@ utils_mock.str_utils.convert_list_to_string = MagicMock(
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
-sys.modules['management.utils.serialization'] = utils_mock.str_utils
+sys.modules['management.services.permission.identity.authentication_helpers'] = utils_mock.auth_utils
+sys.modules['management.db.serialization'] = utils_mock.str_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -70,29 +54,19 @@ client_mock.as_dict = MagicMock()
 client_mock.filter_property = MagicMock()
 
 # Add the mocked client module to sys.modules
-sys.modules['infrastructure.rdb.client'] = client_mock
-from test.common.database_stubs import install_serialization_stub
-
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-from test.common.database_stubs import install_serialization_stub
-
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-sys.modules['infrastructure.rdb.client'] = client_mock
-from test.common.database_stubs import install_serialization_stub
-
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules['database.client'] = client_mock
+sys.modules['backend.database.client'] = client_mock
 
 # Mock db_models module
 db_models_mock = MagicMock()
 db_models_mock.UserTenant = MagicMock()
-sys.modules['management.db.models'] = db_models_mock
-sys.modules['management.db.identity.models'] = db_models_mock
-sys.modules['infrastructure.rdb.account_record'] = db_models_mock
+sys.modules['database.db_models'] = db_models_mock
+sys.modules['backend.database.db_models'] = db_models_mock
 
 # Mock exceptions module
 exceptions_mock = MagicMock()
-install_shared_contract_stub(exceptions_mock, 'exceptions')
-install_shared_contract_stub(exceptions_mock, 'exceptions')
+sys.modules['consts.exceptions'] = exceptions_mock
+sys.modules['backend.consts.exceptions'] = exceptions_mock
 
 # Mock SQLAlchemy exception for testing
 class MockSQLAlchemyError(Exception):
@@ -105,23 +79,19 @@ sqlalchemy_mock.exc.SQLAlchemyError = MockSQLAlchemyError
 sys.modules['sqlalchemy'] = sqlalchemy_mock
 sys.modules['sqlalchemy.exc'] = sqlalchemy_mock.exc
 
-# Trajectory persistence is a collaborator of tenant membership writes.
-sys.modules['infrastructure.rdb.trajectory.repository'] = MagicMock()
-
 # Now import the functions to be tested
-from management.db.identity.user_tenant import (
-    get_all_tenant_ids,
+from backend.database.user_tenant_db import (
     get_user_email_map,
-    get_user_tenant_by_email,
     get_user_tenant_by_user_id,
-    get_user_tenant_in_tenant,
-    get_users_by_tenant_id,
+    get_all_tenant_ids,
     insert_user_tenant,
+    get_users_by_tenant_id,
+    update_user_tenant_role,
     soft_delete_user_tenant_by_user_id,
     soft_delete_users_by_tenant_id,
-    update_user_tenant_role,
+    get_user_tenant_in_tenant,
+    get_user_tenant_by_email,
 )
-
 
 class MockUserTenant:
     def __init__(self, user_id="test_user_id", user_email="test@example.com", user_role="USER"):
@@ -146,13 +116,6 @@ class MockUserTenant:
             "update_time": "2024-01-01 00:00:00"
         }
 
-@pytest.fixture(autouse=True)
-def account_profile_writer(monkeypatch):
-    writer = MagicMock()
-    monkeypatch.setattr("management.db.identity.user_tenant.set_account_profile", writer)
-    return writer
-
-
 @pytest.fixture
 def mock_session():
     """Create mock database session"""
@@ -175,8 +138,8 @@ def test_get_user_tenant_by_user_id_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.membership.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.membership.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
     result = get_user_tenant_by_user_id("test_user_id")
 
@@ -206,7 +169,7 @@ def test_get_user_email_map_returns_only_non_empty_emails(monkeypatch, mock_sess
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
     assert get_user_email_map(["user-1", "user-1", "user-2", "user-3"]) == {
         "user-1": "editor@example.com"
@@ -226,7 +189,7 @@ def test_get_user_tenant_by_user_id_not_found(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.membership.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
     result = get_user_tenant_by_user_id("nonexistent_user_id")
 
@@ -242,7 +205,7 @@ def test_get_user_tenant_by_user_id_database_error(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.membership.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
     # Should raise SQLAlchemyError
     with pytest.raises(SQLAlchemyError):
@@ -256,8 +219,8 @@ def test_insert_user_tenant_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.UserTenant", lambda **kwargs: MagicMock())
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.UserTenant", lambda **kwargs: MagicMock())
 
     # Should not raise any exception
     insert_user_tenant("test_user_id", "test_tenant_id")
@@ -274,8 +237,8 @@ def test_insert_user_tenant_failure(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.UserTenant", lambda **kwargs: MagicMock())
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.UserTenant", lambda **kwargs: MagicMock())
 
     # Should raise SQLAlchemyError
     with pytest.raises(SQLAlchemyError):
@@ -289,12 +252,12 @@ def test_insert_user_tenant_with_empty_user_id(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
     # Mock UserTenant constructor to capture the arguments
     mock_user_tenant_instance = MagicMock()
     mock_user_tenant_constructor = MagicMock(return_value=mock_user_tenant_instance)
-    monkeypatch.setattr("management.db.identity.user_tenant.UserTenant", mock_user_tenant_constructor)
+    monkeypatch.setattr("backend.database.user_tenant_db.UserTenant", mock_user_tenant_constructor)
 
     # Should not raise any exception
     insert_user_tenant("", "test_tenant_id")
@@ -303,6 +266,8 @@ def test_insert_user_tenant_with_empty_user_id(monkeypatch, mock_session):
     mock_user_tenant_constructor.assert_called_once_with(
         user_id="",
         tenant_id="test_tenant_id",
+        user_role="USER",
+        user_email=None,
         created_by="",
         updated_by=""
     )
@@ -317,12 +282,12 @@ def test_insert_user_tenant_with_empty_tenant_id(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
     # Mock UserTenant constructor to capture the arguments
     mock_user_tenant_instance = MagicMock()
     mock_user_tenant_constructor = MagicMock(return_value=mock_user_tenant_instance)
-    monkeypatch.setattr("management.db.identity.user_tenant.UserTenant", mock_user_tenant_constructor)
+    monkeypatch.setattr("backend.database.user_tenant_db.UserTenant", mock_user_tenant_constructor)
 
     # Should not raise any exception
     insert_user_tenant("test_user_id", "")
@@ -331,6 +296,8 @@ def test_insert_user_tenant_with_empty_tenant_id(monkeypatch, mock_session):
     mock_user_tenant_constructor.assert_called_once_with(
         user_id="test_user_id",
         tenant_id="",
+        user_role="USER",
+        user_email=None,
         created_by="test_user_id",
         updated_by="test_user_id"
     )
@@ -360,10 +327,9 @@ def test_user_tenant_lifecycle(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.membership.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.UserTenant", mock_user_tenant_class)
-    monkeypatch.setattr("management.db.identity.membership.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.UserTenant", mock_user_tenant_class)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
     # 1. Insert user tenant relationship - should not raise exception
     insert_user_tenant("test_user_id", "test_tenant_id")
@@ -391,7 +357,7 @@ def test_get_user_tenant_by_user_id_with_deleted_record(monkeypatch, mock_sessio
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.membership.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
     result = get_user_tenant_by_user_id("deleted_user_id")
 
@@ -410,7 +376,7 @@ def test_get_all_tenant_ids_empty_database(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
     result = get_all_tenant_ids()
 
@@ -433,7 +399,7 @@ def test_get_all_tenant_ids_with_existing_tenants(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
     result = get_all_tenant_ids()
 
@@ -459,14 +425,8 @@ def test_soft_delete_user_tenant_by_user_id_success(monkeypatch, mock_session):
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+        "backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
-    actor = {"user_id": "actor1", "tenant_id": "a", "roles": ["ADMIN"]}
-    target = {"user_id": "user123", "tenant_id": "a", "roles": ["DEV"]}
-    monkeypatch.setattr("management.db.identity.user_tenant.get_user_tenant_by_user_id", lambda uid: actor if uid == "actor1" else target)
-    monkeypatch.setattr("management.db.identity.user_tenant.lock_tenants", MagicMock())
-    monkeypatch.setattr("management.db.identity.user_tenant.locked_members", lambda session, ids: {"actor1": actor, "user123": target})
-    monkeypatch.setattr("management.db.identity.user_tenant.check_admin_removal", MagicMock())
     ok = soft_delete_user_tenant_by_user_id("user123", "actor1")
     assert ok is True
     mock_query.filter.assert_called_once()
@@ -484,14 +444,10 @@ def test_soft_delete_user_tenant_by_user_id_no_rows(monkeypatch, mock_session):
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+        "backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
-    lookup = MagicMock(return_value=None)
-    monkeypatch.setattr("management.db.identity.user_tenant.get_user_tenant_by_user_id", lookup)
     ok = soft_delete_user_tenant_by_user_id("none", "test_user")
     assert ok is False
-    lookup.assert_called_once_with("none")
-    mock_ctx.__enter__.assert_not_called()
 
 
 def test_get_users_by_tenant_id_success_with_pagination(monkeypatch, mock_session):
@@ -535,8 +491,8 @@ def test_get_users_by_tenant_id_success_with_pagination(monkeypatch, mock_sessio
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
     result = get_users_by_tenant_id("test_tenant", page=2, page_size=10, sort_by="created_at", sort_order="desc")
 
@@ -575,11 +531,11 @@ def test_get_users_by_tenant_id_with_search_roles_and_groups(monkeypatch, mock_s
     context = MagicMock()
     context.__enter__.return_value = session
     context.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: context)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: context)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
     result = get_users_by_tenant_id(
-        "test_tenant", 1, 10, search=" alice ", roles=["ADMIN", "SU"], group_ids=[3]
+        "test_tenant", 1, 10, search=" alice ", roles=["ADMIN"], group_ids=[3]
     )
 
     assert result["total"] == 1
@@ -626,8 +582,8 @@ def test_get_users_by_tenant_id_success_without_pagination(monkeypatch, mock_ses
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
     result = get_users_by_tenant_id("test_tenant", page=None, page_size=None)
 
@@ -679,8 +635,8 @@ def test_get_users_by_tenant_id_with_asc_sort(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
     result = get_users_by_tenant_id("test_tenant", page=1, page_size=10, sort_by="created_at", sort_order="asc")
 
@@ -725,8 +681,8 @@ def test_get_users_by_tenant_id_with_only_page_none(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
     result = get_users_by_tenant_id("test_tenant", page=None, page_size=10)
 
@@ -771,8 +727,8 @@ def test_get_users_by_tenant_id_with_only_page_size_none(monkeypatch, mock_sessi
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
     result = get_users_by_tenant_id("test_tenant", page=1, page_size=None)
 
@@ -816,8 +772,8 @@ def test_get_users_by_tenant_id_empty_result(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
     result = get_users_by_tenant_id("empty_tenant", page=1, page_size=20)
 
@@ -825,24 +781,62 @@ def test_get_users_by_tenant_id_empty_result(monkeypatch, mock_session):
     assert result["users"] == []
 
 
-def test_update_user_tenant_role_success(monkeypatch):
-    replace = MagicMock(return_value=({"tenant_id": "tenant"}, ("USER",), ("ADMIN",)))
-    monkeypatch.setattr("management.db.identity.user_tenant.replace_member_roles", replace)
-    monkeypatch.setattr("management.db.identity.user_tenant.get_user_tenant_by_user_id", lambda uid: {"roles": ["ADMIN"]})
-    assert update_user_tenant_role("user123", "ADMIN", "updater456")
-    replace.assert_called_once_with("updater456", "user123", "ADMIN", legacy=True)
+def test_update_user_tenant_role_success(monkeypatch, mock_session):
+    """Test successfully updating user tenant role"""
+    session, query = mock_session
+
+    # Mock update query
+    mock_update_query = MagicMock()
+    mock_update_query.update.return_value = 1  # 1 row affected
+    query.filter.return_value = mock_update_query
+
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    mock_ctx.__exit__.return_value = None
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+
+    result = update_user_tenant_role("user123", "ADMIN", "updater456")
+
+    assert result is True
+    # Verify the update was called with correct parameters
+    mock_update_query.update.assert_called_once_with({
+        "user_role": "ADMIN",
+        "updated_by": "updater456",
+        "update_time": "NOW()"
+    })
 
 
-def test_update_user_tenant_role_no_user_found(monkeypatch):
-    replace = MagicMock(side_effect=ValueError("User not found"))
-    monkeypatch.setattr("management.db.identity.user_tenant.replace_member_roles", replace)
-    with pytest.raises(ValueError, match="not found"):
-        update_user_tenant_role("missing", "ADMIN", "updater456")
+def test_update_user_tenant_role_no_user_found(monkeypatch, mock_session):
+    """Test updating user tenant role when user not found"""
+    session, query = mock_session
+
+    # Mock update query returning 0 (no rows affected)
+    mock_update_query = MagicMock()
+    mock_update_query.update.return_value = 0  # No rows affected
+    query.filter.return_value = mock_update_query
+
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    mock_ctx.__exit__.return_value = None
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+
+    result = update_user_tenant_role("nonexistent_user", "ADMIN", "updater456")
+
+    assert result is False
 
 
-def test_update_user_tenant_role_database_error(monkeypatch):
-    failure = MagicMock(side_effect=MockSQLAlchemyError("Database connection failed"))
-    monkeypatch.setattr("management.db.identity.user_tenant.replace_member_roles", failure)
+def test_update_user_tenant_role_database_error(monkeypatch, mock_session):
+    """Test database error handling for update_user_tenant_role"""
+    session, query = mock_session
+
+    # Mock query.filter to raise an error
+    query.filter.side_effect = MockSQLAlchemyError("Database connection failed")
+
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    mock_ctx.__exit__.return_value = None
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+
     with pytest.raises(MockSQLAlchemyError, match="Database connection failed"):
         update_user_tenant_role("user123", "ADMIN", "updater456")
 
@@ -860,7 +854,7 @@ def test_soft_delete_users_by_tenant_id_success(monkeypatch, mock_session):
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+        "backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
     ok = soft_delete_users_by_tenant_id("tenant123", "admin_user")
     assert ok is True
@@ -879,7 +873,7 @@ def test_soft_delete_users_by_tenant_id_no_users(monkeypatch, mock_session):
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+        "backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
     ok = soft_delete_users_by_tenant_id("empty_tenant", "admin_user")
     assert ok is False  # Returns False when no users were deleted
@@ -896,41 +890,15 @@ def test_soft_delete_users_by_tenant_id_database_error(monkeypatch, mock_session
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+        "backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
     with pytest.raises(MockSQLAlchemyError, match="Database connection failed"):
         soft_delete_users_by_tenant_id("tenant123", "admin_user")
 
 
-def test_soft_delete_users_by_tenant_id_excludes_special_identities(monkeypatch, mock_session):
-    """A tenant-wide sweep must never reach platform-scoped SU/ASSET_OWNER accounts."""
-    from contracts.roles import SPECIAL_ROLES
-
-    session, _ = mock_session
-    mock_query = MagicMock()
-    mock_query.filter.return_value.update.return_value = 2
-    session.query.return_value = mock_query
-
-    account_model = MagicMock()
-    tenant_model = MagicMock()
-    monkeypatch.setattr("management.db.identity.user_tenant.UserAccount", account_model)
-    monkeypatch.setattr("management.db.identity.user_tenant.UserTenant", tenant_model)
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-
-    assert soft_delete_users_by_tenant_id("tenant123", "admin_user") is True
-
-    account_model.user_roles.overlap.assert_called_once_with(sorted(SPECIAL_ROLES))
-    tenant_model.user_id.notin_.assert_called_once()
-
-
 def test_user_limit_rejects_new_user(monkeypatch):
     """A tenant cannot exceed its hard user limit."""
-    from management.db.identity import user_tenant as module
+    import backend.database.user_tenant_db as module
 
     class ResourceLimitError(Exception):
         pass
@@ -940,9 +908,7 @@ def test_user_limit_rejects_new_user(monkeypatch):
     session = MagicMock()
     session.query.return_value = query
     monkeypatch.setattr(module, "TenantResourceLimitError", ResourceLimitError)
-    from test.backend.configuration.helpers import system_config_snapshot
-
-    monkeypatch.setattr(module, "get_config_snapshot", lambda: system_config_snapshot(MAX_USERS_PER_TENANT=1))
+    monkeypatch.setattr(module, "_USER_LIMIT", 1)
 
     with pytest.raises(ResourceLimitError, match="user limit"):
         module._validate_user_tenant_limit(session, "tenant-1", "USER")
@@ -950,18 +916,14 @@ def test_user_limit_rejects_new_user(monkeypatch):
 
 def test_admin_and_super_admin_limits_reject_role_promotion(monkeypatch):
     """Administrator limits are enforced independently of the user limit."""
-    from management.db.identity import user_tenant as module
+    import backend.database.user_tenant_db as module
 
     class ResourceLimitError(Exception):
         pass
 
     monkeypatch.setattr(module, "TenantResourceLimitError", ResourceLimitError)
-    snapshot = MagicMock()
-    snapshot.get.side_effect = lambda key: {
-        "MAX_USERS_PER_TENANT": 10000,
-        "MAX_ADMINS_PER_TENANT": 1,
-    }[key]
-    monkeypatch.setattr(module, "get_config_snapshot", lambda: snapshot)
+    monkeypatch.setattr(module, "_ADMIN_LIMIT", 1)
+    monkeypatch.setattr(module, "_SUPER_ADMIN_LIMIT", 1)
 
     admin_session = MagicMock()
     admin_user_count = MagicMock()
@@ -978,20 +940,15 @@ def test_admin_and_super_admin_limits_reject_role_promotion(monkeypatch):
     su_role_count = MagicMock()
     su_role_count.filter.return_value.count.return_value = 1
     su_session.query.side_effect = [su_user_count, su_role_count]
-    monkeypatch.setattr(module, "MAX_SUPER_ADMIN_COUNT", 1)
     with pytest.raises(ResourceLimitError, match="Super administrator limit"):
         module._validate_user_tenant_limit(su_session, "tenant-1", "SU")
-    assert all(
-        call.args[0] != "MAX_SUPER_ADMIN_COUNT"
-        for call in snapshot.get.call_args_list
-    )
 
 
 @pytest.mark.parametrize("current_count, should_reject", [(0, False), (1, True), (2, True)])
-@pytest.mark.parametrize("role, config_key", [("USER", "MAX_USERS_PER_TENANT"), ("ADMIN", "MAX_ADMINS_PER_TENANT"), ("SU", "MAX_SUPER_ADMIN_COUNT")])
-def test_user_role_limit_boundaries(monkeypatch, current_count, should_reject, role, config_key):
+@pytest.mark.parametrize("role, limit_name", [("USER", "_USER_LIMIT"), ("ADMIN", "_ADMIN_LIMIT"), ("SU", "_SUPER_ADMIN_LIMIT")])
+def test_user_role_limit_boundaries(monkeypatch, current_count, should_reject, role, limit_name):
     """All user-role limits allow below cap and reject at or above cap."""
-    from management.db.identity import user_tenant as module
+    import backend.database.user_tenant_db as module
 
     class ResourceLimitError(Exception):
         pass
@@ -1001,17 +958,7 @@ def test_user_role_limit_boundaries(monkeypatch, current_count, should_reject, r
     query.filter.return_value.count.return_value = current_count
     session.query.return_value = query
     monkeypatch.setattr(module, "TenantResourceLimitError", ResourceLimitError)
-    from test.backend.configuration.helpers import system_config_snapshot
-
-    if config_key == "MAX_SUPER_ADMIN_COUNT":
-        monkeypatch.setattr(module, "MAX_SUPER_ADMIN_COUNT", 1)
-        monkeypatch.setattr(module, "get_config_snapshot", system_config_snapshot)
-    else:
-        monkeypatch.setattr(
-            module,
-            "get_config_snapshot",
-            lambda: system_config_snapshot(**{config_key: 1}),
-        )
+    monkeypatch.setattr(module, limit_name, 1)
 
     if should_reject:
         with pytest.raises(ResourceLimitError):
@@ -1048,10 +995,10 @@ def test_get_user_tenant_in_tenant_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
-    from management.db.identity.user_tenant import get_user_tenant_in_tenant
+    from backend.database.user_tenant_db import get_user_tenant_in_tenant
     result = get_user_tenant_in_tenant("test_user_id", "test_tenant_id")
 
     assert result is not None
@@ -1072,9 +1019,9 @@ def test_get_user_tenant_in_tenant_not_found(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
-    from management.db.identity.user_tenant import get_user_tenant_in_tenant
+    from backend.database.user_tenant_db import get_user_tenant_in_tenant
     result = get_user_tenant_in_tenant("nonexistent_user", "test_tenant_id")
 
     assert result is None
@@ -1102,10 +1049,10 @@ def test_get_user_tenant_by_email_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
-    from management.db.identity.user_tenant import get_user_tenant_by_email
+    from backend.database.user_tenant_db import get_user_tenant_by_email
     result = get_user_tenant_by_email("TEST@example.com", "test_tenant_id")
 
     assert result is not None
@@ -1126,10 +1073,10 @@ def test_get_user_tenant_by_email_not_found(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
-    from management.db.identity.user_tenant import get_user_tenant_by_email
+    from backend.database.user_tenant_db import get_user_tenant_by_email
     result = get_user_tenant_by_email("nonexistent@example.com", "test_tenant_id")
 
     assert result is None
@@ -1153,31 +1100,31 @@ def test_get_user_tenant_by_email_duplicate_raises_error(monkeypatch, mock_sessi
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
-    from management.db.identity.user_tenant import get_user_tenant_by_email
+    from backend.database.user_tenant_db import get_user_tenant_by_email
     with pytest.raises(ValueError, match="Multiple active users match"):
         get_user_tenant_by_email("test@example.com", "test_tenant_id")
 
 
 def test_get_user_tenant_by_email_empty_string_returns_none(monkeypatch, mock_session):
     """Test that empty email string returns None without database query."""
-    from management.db.identity.user_tenant import get_user_tenant_by_email
+    from backend.database.user_tenant_db import get_user_tenant_by_email
     result = get_user_tenant_by_email("", "test_tenant_id")
     assert result is None
 
 
 def test_get_user_tenant_by_email_none_returns_none(monkeypatch, mock_session):
     """Test that None email returns None without database query."""
-    from management.db.identity.user_tenant import get_user_tenant_by_email
+    from backend.database.user_tenant_db import get_user_tenant_by_email
     result = get_user_tenant_by_email(None, "test_tenant_id")
     assert result is None
 
 
 def test_get_user_tenant_by_email_whitespace_only_returns_none(monkeypatch, mock_session):
     """Test that whitespace-only email returns None without database query."""
-    from management.db.identity.user_tenant import get_user_tenant_by_email
+    from backend.database.user_tenant_db import get_user_tenant_by_email
     result = get_user_tenant_by_email("   ", "test_tenant_id")
     assert result is None
 
@@ -1190,7 +1137,7 @@ def test_insert_user_tenant_with_created_by(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
     mock_user_tenant_instance = MagicMock()
     mock_user_tenant_instance.__dict__ = {
@@ -1202,10 +1149,10 @@ def test_insert_user_tenant_with_created_by(monkeypatch, mock_session):
         "updated_by": "admin_user",
     }
     mock_user_tenant_constructor = MagicMock(return_value=mock_user_tenant_instance)
-    monkeypatch.setattr("management.db.identity.user_tenant.UserTenant", mock_user_tenant_constructor)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.UserTenant", mock_user_tenant_constructor)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
-    from management.db.identity.user_tenant import insert_user_tenant
+    from backend.database.user_tenant_db import insert_user_tenant
     result = insert_user_tenant("new_user", "test_tenant", created_by="admin_user", user_email="new@example.com")
 
     assert result is not None
@@ -1223,7 +1170,7 @@ def test_insert_user_tenant_returns_dict(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
 
     mock_user_tenant_instance = MagicMock()
     mock_user_tenant_instance.__dict__ = {
@@ -1235,10 +1182,10 @@ def test_insert_user_tenant_returns_dict(monkeypatch, mock_session):
         "updated_by": "test_user",
     }
     mock_user_tenant_constructor = MagicMock(return_value=mock_user_tenant_instance)
-    monkeypatch.setattr("management.db.identity.user_tenant.UserTenant", mock_user_tenant_constructor)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.UserTenant", mock_user_tenant_constructor)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
-    from management.db.identity.user_tenant import insert_user_tenant
+    from backend.database.user_tenant_db import insert_user_tenant
     result = insert_user_tenant("test_user", "test_tenant", user_email="test@example.com")
 
     assert isinstance(result, dict)
@@ -1284,10 +1231,10 @@ def test_get_users_by_tenant_id_with_email_required_false(monkeypatch, mock_sess
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
-    from management.db.identity.user_tenant import get_users_by_tenant_id
+    from backend.database.user_tenant_db import get_users_by_tenant_id
     result = get_users_by_tenant_id("test_tenant", page=1, page_size=10, email_required=False)
 
     assert result["total"] == 2
@@ -1331,10 +1278,10 @@ def test_get_users_by_tenant_id_with_email_required_true(monkeypatch, mock_sessi
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.user_tenant.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.user_tenant_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.user_tenant_db.as_dict", lambda obj: obj.__dict__)
 
-    from management.db.identity.user_tenant import get_users_by_tenant_id
+    from backend.database.user_tenant_db import get_users_by_tenant_id
     result = get_users_by_tenant_id("test_tenant", page=1, page_size=10, email_required=True)
 
     assert result["total"] == 1

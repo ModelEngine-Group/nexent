@@ -1,5 +1,3 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 """Unit tests for ModelEngineProvider module.
 
 Tests cover model fetching, type mapping, and error handling.
@@ -11,7 +9,7 @@ from pytest_mock import MockFixture
 
 import aiohttp
 
-from runtime.model.providers.modelengine_provider import (
+from management.services.model.providers.modelengine_provider import (
     ModelEngineProvider,
     MODEL_ENGINE_NORTH_PREFIX,
     get_model_engine_raw_url,
@@ -20,30 +18,6 @@ from runtime.model.providers.modelengine_provider import (
 
 class TestModelEngineProvider:
     """Tests for ModelEngineProvider class."""
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("verify", [True, False])
-    async def test_shared_http_settings_with_header_auth(self, mocker, verify):
-        """AC-FIX-04/05: dedicated discovery honors shared HTTP controls too."""
-        response = AsyncMock(status=200)
-        response.json.return_value = {"data": []}
-        get_context = MagicMock()
-        get_context.__aenter__.return_value = response
-        session = MagicMock()
-        session.get.return_value = get_context
-        context = MagicMock()
-        context.__aenter__.return_value = session
-        client = mocker.patch("runtime.model.providers.modelengine_provider.aiohttp.ClientSession", return_value=context)
-        connector = mocker.patch("runtime.model.providers.modelengine_provider.aiohttp.TCPConnector")
-        await ModelEngineProvider().get_models({
-            "base_url": "https://test.example.com",
-            "http_headers": {"x-gateway-auth": "test-header"},
-            "ssl_verify": verify,
-            "timeout_seconds": 7,
-        })
-        connector.assert_called_once_with(ssl=verify)
-        assert client.call_args.kwargs["timeout"].total == 7
-        assert session.get.call_args.kwargs["headers"] == {"x-gateway-auth": "test-header"}
 
     @pytest.mark.asyncio
     async def test_get_models_success_with_all_types(self, mocker: MockFixture):
@@ -77,7 +51,7 @@ class TestModelEngineProvider:
         mock_session_cm.__aexit__ = AsyncMock(return_value=None)
 
         mocker.patch(
-            "runtime.model.providers.modelengine_provider.aiohttp.ClientSession",
+            "management.services.model.providers.modelengine_provider.aiohttp.ClientSession",
             return_value=mock_session_cm
         )
 
@@ -129,7 +103,7 @@ class TestModelEngineProvider:
         mock_session_cm.__aexit__ = AsyncMock(return_value=None)
 
         mocker.patch(
-            "runtime.model.providers.modelengine_provider.aiohttp.ClientSession",
+            "management.services.model.providers.modelengine_provider.aiohttp.ClientSession",
             return_value=mock_session_cm
         )
 
@@ -174,7 +148,7 @@ class TestModelEngineProvider:
         mock_session_cm.__aexit__ = AsyncMock(return_value=None)
 
         mocker.patch(
-            "runtime.model.providers.modelengine_provider.aiohttp.ClientSession",
+            "management.services.model.providers.modelengine_provider.aiohttp.ClientSession",
             return_value=mock_session_cm
         )
 
@@ -213,7 +187,7 @@ class TestModelEngineProvider:
         mock_session_cm.__aexit__ = AsyncMock(return_value=None)
 
         mocker.patch(
-            "runtime.model.providers.modelengine_provider.aiohttp.ClientSession",
+            "management.services.model.providers.modelengine_provider.aiohttp.ClientSession",
             return_value=mock_session_cm
         )
 
@@ -274,7 +248,7 @@ class TestModelEngineProvider:
         mock_session_cm.__aexit__ = AsyncMock(return_value=None)
 
         mocker.patch(
-            "runtime.model.providers.modelengine_provider.aiohttp.ClientSession",
+            "management.services.model.providers.modelengine_provider.aiohttp.ClientSession",
             return_value=mock_session_cm
         )
 
@@ -311,7 +285,7 @@ class TestModelEngineProvider:
         mock_session_cm.__aexit__ = AsyncMock(return_value=None)
 
         mocker.patch(
-            "runtime.model.providers.modelengine_provider.aiohttp.ClientSession",
+            "management.services.model.providers.modelengine_provider.aiohttp.ClientSession",
             return_value=mock_session_cm
         )
 
@@ -337,7 +311,7 @@ class TestModelEngineProvider:
         mock_session_cm.__aexit__ = AsyncMock(return_value=None)
 
         mocker.patch(
-            "runtime.model.providers.modelengine_provider.aiohttp.ClientSession",
+            "management.services.model.providers.modelengine_provider.aiohttp.ClientSession",
             return_value=mock_session_cm
         )
 
@@ -385,7 +359,7 @@ class TestModelEngineProvider:
         mock_session_cm.__aexit__ = AsyncMock(return_value=None)
 
         mocker.patch(
-            "runtime.model.providers.modelengine_provider.aiohttp.ClientSession",
+            "management.services.model.providers.modelengine_provider.aiohttp.ClientSession",
             return_value=mock_session_cm
         )
 
@@ -437,7 +411,7 @@ class TestModelEngineProvider:
         mock_session_cm.__aexit__ = AsyncMock(return_value=None)
 
         mocker.patch(
-            "runtime.model.providers.modelengine_provider.aiohttp.ClientSession",
+            "management.services.model.providers.modelengine_provider.aiohttp.ClientSession",
             return_value=mock_session_cm
         )
 
@@ -480,7 +454,7 @@ class TestModelEngineProvider:
         mock_session_cm.__aexit__ = AsyncMock(return_value=None)
 
         mocker.patch(
-            "runtime.model.providers.modelengine_provider.aiohttp.ClientSession",
+            "management.services.model.providers.modelengine_provider.aiohttp.ClientSession",
             return_value=mock_session_cm
         )
 

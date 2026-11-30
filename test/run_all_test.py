@@ -1,6 +1,4 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import importlib.util
-from io import StringIO
 import logging
 import os
 import re
@@ -31,17 +29,17 @@ def check_required_packages() -> None:
     missing_packages = [package for module, package in required.items() if not _has_module(module)]
     if missing_packages:
         logger.error("Missing required packages: %s", ", ".join(missing_packages))
-        logger.error("Please install them using: uv pip install %s", " ".join(missing_packages))
+        logger.error("Please install them using: pip install %s", " ".join(missing_packages))
         sys.exit(1)
     logger.info("All required packages are available")
 
 
 def _worker_count(total_files: int) -> int:
-    raw_workers = os.environ.get("NEXENT_PYTEST_WORKERS", "").strip().lower()
-    if not raw_workers:
-        return max(1, min(os.cpu_count() or 1, total_files))
-    if raw_workers in {"0", "false", "none", "off"}:
+    raw_workers = os.environ.get("NEXENT_PYTEST_WORKERS", "auto").strip().lower()
+    if raw_workers in {"", "0", "false", "none", "off"}:
         return 1
+    if raw_workers == "auto":
+        return max(1, min(os.cpu_count() or 1, total_files))
     try:
         return max(1, min(int(raw_workers), total_files))
     except ValueError:
@@ -165,39 +163,39 @@ def _run_test_file(
 
 
 def _parse_test_counts(result: dict) -> dict[str, int]:
-    counts = {"total": 0, "passed": 0, "failed": 0, "skipped": 0}
+    counts = {"total": 0, "passed": 0, "failed": 0}
     summary_lines = [
         line.strip()
         for line in result["stdout"].splitlines()
-        if " in " in line and any(word in line for word in (" passed", " failed", " error", " skipped"))
+        if " in " in line and any(word in line for word in (" passed", " failed", " error", " errors"))
     ]
     if summary_lines:
         summary = summary_lines[-1]
-        for key in ("passed", "failed", "skipped"):
+        for key in ("passed", "failed"):
             match = re.search(rf"(\d+)\s+{key}\b", summary)
             if match:
                 counts[key] = int(match.group(1))
         error_match = re.search(r"(\d+)\s+errors?\b", summary)
         if error_match:
             counts["failed"] += int(error_match.group(1))
-        counts["total"] = counts["passed"] + counts["failed"] + counts["skipped"]
+        counts["total"] = counts["passed"] + counts["failed"]
 
     if result["returncode"] != 0 and counts["failed"] == 0:
         counts["failed"] = 1
-        counts["total"] = counts["passed"] + counts["failed"] + counts["skipped"]
+        counts["total"] = max(counts["total"], 1)
     return counts
 
 
 def _print_file_result(result: dict) -> None:
     summary = "execution failed"
     for line in reversed(result["stdout"].splitlines()):
-        if " in " in line and any(word in line for word in (" passed", " failed", " error", " skipped")):
+        if " passed" in line and " in " in line:
+            summary = line.strip()
+            break
+        if (" failed" in line or " error" in line or " errors" in line) and " in " in line:
             summary = line.strip()
             break
     status = "PASS" if result["returncode"] == 0 else "FAIL"
-    counts = _parse_test_counts(result)
-    if result["returncode"] == 0 and counts["skipped"] and not counts["passed"]:
-        status = "SKIP"
     logger.info("%-60s %s | %s", result["file"], status, summary)
 
 
@@ -205,29 +203,23 @@ def _print_test_summary(results: list[dict]) -> None:
     total_tests = 0
     passed_tests = 0
     failed_tests = 0
-    skipped_tests = 0
 
     logger.info("\n%s", "=" * 60)
     logger.info("Test Summary")
     logger.info("=" * 60)
     for result in sorted(results, key=lambda item: item["file"]):
         status = "PASSED" if result["returncode"] == 0 else "FAILED"
-        counts = _parse_test_counts(result)
-        if result["returncode"] == 0 and counts["skipped"] and not counts["passed"]:
-            status = "SKIPPED"
         logger.info("%s - %s", status, result["file"])
+        counts = _parse_test_counts(result)
         total_tests += counts["total"]
         passed_tests += counts["passed"]
         failed_tests += counts["failed"]
-        skipped_tests += counts["skipped"]
 
-    executed_tests = passed_tests + failed_tests
-    pass_rate = (passed_tests / executed_tests * 100) if executed_tests else 0
+    pass_rate = (passed_tests / total_tests * 100) if total_tests else 0
     logger.info("\nTest Results:")
     logger.info("  Total Tests: %s", total_tests)
     logger.info("  Passed: %s", passed_tests)
     logger.info("  Failed: %s", failed_tests)
-    logger.info("  Skipped: %s", skipped_tests)
     logger.info("  Pass Rate: %.1f%%", pass_rate)
 
 
@@ -320,8 +312,11 @@ def _report_coverage(current_dir: Path) -> bool:
             config_file=str(cov_config) if cov_config.exists() else True,
         )
         cov.load()
-        total_coverage = cov.report(show_missing=False, file=StringIO())
+        total_coverage = cov.report(show_missing=True)
         logger.info("\nTotal Coverage: %.1f%%", total_coverage)
+        html_dir = current_dir / "coverage_html"
+        cov.html_report(directory=str(html_dir))
+        logger.info("\nHTML coverage report generated in: %s", html_dir)
         xml_file = current_dir / "coverage.xml"
         cov.xml_report(outfile=str(xml_file))
         logger.info("XML coverage report generated: %s", xml_file)

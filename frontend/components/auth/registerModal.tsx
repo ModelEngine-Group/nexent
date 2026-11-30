@@ -1,5 +1,3 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -495,7 +493,7 @@ export function RegisterModal() {
       centered
       forceRender
     >
-      <div className="relative bg-white p-4 rounded-lg">
+      <div className="relative bg-white p-4 rounded-2xl">
         <Form
           id="register-form"
           form={form}

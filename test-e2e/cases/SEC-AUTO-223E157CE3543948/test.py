@@ -8,7 +8,7 @@ import types
 
 import pytest
 
-import contracts.constants.environment as const
+import consts.const as const
 from management.services.agent.policy import build_sandbox_policy, get_sandbox_minio_client
 
 

@@ -20,7 +20,7 @@ resources:
 
 config:
   skipProxy: "true"
-  pythonPath: "/opt:/opt/backend"
+  pythonPath: "/opt/backend"
   dockerEnvironment: "false"
 
 service:

@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"use client";
 
-import { hasRole } from "@/lib/roles";
+"use client";
 
 import React, { useState, useEffect } from "react";
 import {
@@ -126,12 +125,13 @@ export default function UserProfileComp() {
   const [passwordForm] = Form.useForm();
 
   // Check if user is admin or super admin (cannot delete account)
-  const isAdminOrSuperAdmin = hasRole(user, "ADMIN") || hasRole(user, "SU");
+  const isAdminOrSuperAdmin =
+    user?.role === USER_ROLES.ADMIN || user?.role === USER_ROLES.SU;
   const isCasUser = user?.authProvider === "cas";
   const getRoleDisplayName = (role: string) => {
     switch (role) {
-      case USER_ROLES.OPS:
-        return t("user.role.ops");
+      case USER_ROLES.SPEED:
+        return t("auth.speed");
       case USER_ROLES.SU:
         return t("auth.su");
       case USER_ROLES.ADMIN:
@@ -323,9 +323,7 @@ export default function UserProfileComp() {
                     {t("profile.role") || "Role"}
                   </span>
                   <span className="text-gray-900 dark:text-gray-100 text-sm font-medium">
-                    {(user?.roles ?? [user?.role || "USER"])
-                      .map(getRoleDisplayName)
-                      .join(" / ")}
+                    {getRoleDisplayName(user?.role || "user")}
                   </span>
                 </div>
                 <div className="px-6 py-3 flex items-center justify-between">

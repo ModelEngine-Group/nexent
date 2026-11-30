@@ -3,12 +3,18 @@
 import asyncio
 from contextlib import AsyncExitStack
 
-from infrastructure.system_configuration.runtime import get_config_snapshot
-from contracts.errors.exceptions import MCPConnectionError, McpNotFoundError, McpValidationError
-from management.db.mcp.remote import get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url, get_mcp_record_by_id_and_tenant, get_mcp_ssl_verify_by_name_and_url, update_mcp_record_status_by_id, update_mcp_status_by_name_and_url
+from consts.const import MCP_REQUEST_TIMEOUT_SECONDS
+from consts.exceptions import MCPConnectionError, McpNotFoundError, McpValidationError
+from database.remote_mcp_db import (
+    get_mcp_authorization_token_by_name_and_url,
+    get_mcp_custom_headers_by_name_and_url,
+    get_mcp_record_by_id_and_tenant,
+    update_mcp_record_status_by_id,
+    update_mcp_status_by_name_and_url,
+)
 from fastmcp import Client
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
-from backend.http.client import create_httpx_client, create_verified_httpx_client
+from infrastructure.http.client import create_httpx_client
 from management.services.mcp.common import (
     logger,
 )
@@ -70,7 +76,6 @@ async def mcp_server_health(
     remote_mcp_server: str,
     authorization_token: str | None = None,
     custom_headers: dict | None = None,
-    ssl_verify: bool = True,
 ) -> bool:
     """Check if an MCP server is healthy and reachable via MCP protocol.
 
@@ -84,7 +89,7 @@ async def mcp_server_health(
     if custom_headers:
         headers.update(custom_headers)
 
-    tool_names = await _mcp_protocol_health_check(url_stripped, headers, ssl_verify=ssl_verify)
+    tool_names = await _mcp_protocol_health_check(url_stripped, headers)
     if not tool_names:
         raise MCPConnectionError(
             "MCP server is unreachable or does not support MCP protocol"
@@ -92,44 +97,37 @@ async def mcp_server_health(
     return True
 
 
-def _select_mcp_httpx_client_factory(ssl_verify: bool):
-    """Pick the httpx client factory matching the record's TLS verification flag."""
-    return create_verified_httpx_client if ssl_verify else create_httpx_client
-
-
-async def _mcp_protocol_health_check(url_stripped: str, headers: dict, ssl_verify: bool = True) -> list[str]:
+async def _mcp_protocol_health_check(url_stripped: str, headers: dict) -> list[str]:
     """Try to establish an MCP protocol-level connection and return tool names.
 
     Returns a list of tool names on success, or an empty list on failure.
     """
-    httpx_client_factory = _select_mcp_httpx_client_factory(ssl_verify)
     try:
         if url_stripped.endswith("/sse"):
             transport = SSETransport(
                 url=url_stripped,
                 headers=headers,
-                httpx_client_factory=httpx_client_factory,
+                httpx_client_factory=create_httpx_client,
             )
         elif url_stripped.endswith("/mcp"):
             transport = StreamableHttpTransport(
                 url=url_stripped,
                 headers=headers,
-                httpx_client_factory=httpx_client_factory,
+                httpx_client_factory=create_httpx_client,
             )
         else:
             transport = StreamableHttpTransport(
                 url=url_stripped,
                 headers=headers,
-                httpx_client_factory=httpx_client_factory,
+                httpx_client_factory=create_httpx_client,
             )
 
         async def list_mcp_tools() -> list:
-            connection_timeout = get_config_snapshot().get("MCP_REQUEST_TIMEOUT_SECONDS")
             client = Client(transport=transport)
             async with AsyncExitStack() as stack:
                 await asyncio.wait_for(
                     stack.enter_async_context(client),
-                    timeout=connection_timeout,
+                    timeout=MCP_REQUEST_TIMEOUT_SECONDS,
                 )
                 # Verify the server can actually serve tools.
                 # This exercises API key validation and end-to-end connectivity,
@@ -143,7 +141,7 @@ async def _mcp_protocol_health_check(url_stripped: str, headers: dict, ssl_verif
         raise MCPConnectionError(_format_mcp_connection_error(e))
 
 
-async def _mcp_protocol_connect(url_stripped: str, headers: dict, ssl_verify: bool = True) -> bool:
+async def _mcp_protocol_connect(url_stripped: str, headers: dict) -> bool:
     """Lightweight MCP connectivity check: establish an MCP initialize handshake only.
 
     Uses fastmcp.Client in an async context manager. The ``async with client:``
@@ -153,34 +151,32 @@ async def _mcp_protocol_connect(url_stripped: str, headers: dict, ssl_verify: bo
     This is significantly faster than _mcp_protocol_health_check() which
     additionally calls list_tools().
     """
-    httpx_client_factory = _select_mcp_httpx_client_factory(ssl_verify)
     try:
         if url_stripped.endswith("/sse"):
             transport = SSETransport(
                 url=url_stripped,
                 headers=headers,
-                httpx_client_factory=httpx_client_factory,
+                httpx_client_factory=create_httpx_client,
             )
         elif url_stripped.endswith("/mcp"):
             transport = StreamableHttpTransport(
                 url=url_stripped,
                 headers=headers,
-                httpx_client_factory=httpx_client_factory,
+                httpx_client_factory=create_httpx_client,
             )
         else:
             transport = StreamableHttpTransport(
                 url=url_stripped,
                 headers=headers,
-                httpx_client_factory=httpx_client_factory,
+                httpx_client_factory=create_httpx_client,
             )
 
         async def connect_client() -> bool:
-            connection_timeout = get_config_snapshot().get("MCP_REQUEST_TIMEOUT_SECONDS")
             client = Client(transport=transport)
             async with AsyncExitStack() as stack:
                 await asyncio.wait_for(
                     stack.enter_async_context(client),
-                    timeout=connection_timeout,
+                    timeout=MCP_REQUEST_TIMEOUT_SECONDS,
                 )
                 return client.is_connected()
 
@@ -194,7 +190,6 @@ async def test_mcp_connection(
     server_url: str,
     authorization_token: str | None = None,
     custom_headers: dict | None = None,
-    ssl_verify: bool = True,
 ) -> bool:
     """Test connectivity to an MCP server using a lightweight initialize handshake.
 
@@ -209,7 +204,7 @@ async def test_mcp_connection(
     if custom_headers:
         headers.update(custom_headers)
 
-    return await _mcp_protocol_connect(url_stripped, headers, ssl_verify=ssl_verify)
+    return await _mcp_protocol_connect(url_stripped, headers)
 
 
 async def check_mcp_health_and_update_db(
@@ -232,16 +227,12 @@ async def check_mcp_health_and_update_db(
     custom_headers = get_mcp_custom_headers_by_name_and_url(
         mcp_name=service_name, mcp_server=mcp_url, tenant_id=tenant_id
     )
-    ssl_verify = get_mcp_ssl_verify_by_name_and_url(
-        mcp_name=service_name, mcp_server=mcp_url, tenant_id=tenant_id
-    )
 
     try:
         status = await mcp_server_health(
             remote_mcp_server=mcp_url,
             authorization_token=authorization_token,
             custom_headers=custom_headers,
-            ssl_verify=ssl_verify,
         )
     except BaseException:
         status = False
@@ -262,7 +253,6 @@ async def check_mcp_service_health(
     tenant_id: str,
     user_id: str,
     mcp_id: int,
-    persist_status: bool = True,
 ) -> str:
     """Check MCP service health by ID.
 
@@ -292,53 +282,47 @@ async def check_mcp_service_health(
     # as healthy (consistent with the enable/disable path).
     config_json = record.get("config_json")
     if isinstance(config_json, dict) and "openapi" in config_json:
-        if persist_status:
-            update_mcp_record_status_by_id(
-                mcp_id=mcp_id,
-                tenant_id=tenant_id,
-                user_id=user_id,
-                status=True,
-            )
+        update_mcp_record_status_by_id(
+            mcp_id=mcp_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            status=True,
+        )
         return "healthy"
 
     authorization_token = record.get("authorization_token")
     custom_headers = record.get("custom_headers")
-    ssl_verify = record.get("ssl_verify", True)
 
     try:
         status = await mcp_server_health(
             remote_mcp_server=server_url,
             authorization_token=authorization_token,
             custom_headers=custom_headers,
-            ssl_verify=ssl_verify,
         )
     except MCPConnectionError:
-        if persist_status:
-            update_mcp_record_status_by_id(
-                mcp_id=mcp_id,
-                tenant_id=tenant_id,
-                user_id=user_id,
-                status=False,
-            )
-        raise
-    except Exception as exc:
-        logger.error(f"MCP health check failed: {exc}")
-        if persist_status:
-            update_mcp_record_status_by_id(
-                mcp_id=mcp_id,
-                tenant_id=tenant_id,
-                user_id=user_id,
-                status=False,
-            )
-        raise MCPConnectionError(str(exc) or "MCP connection failed")
-
-    if persist_status:
         update_mcp_record_status_by_id(
             mcp_id=mcp_id,
             tenant_id=tenant_id,
             user_id=user_id,
-            status=status,
+            status=False,
         )
+        raise
+    except Exception as exc:
+        logger.error(f"MCP health check failed: {exc}")
+        update_mcp_record_status_by_id(
+            mcp_id=mcp_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            status=False,
+        )
+        raise MCPConnectionError(str(exc) or "MCP connection failed")
+
+    update_mcp_record_status_by_id(
+        mcp_id=mcp_id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        status=status,
+    )
 
     if not status:
         raise MCPConnectionError("MCP connection failed")

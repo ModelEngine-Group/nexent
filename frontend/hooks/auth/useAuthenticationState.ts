@@ -1,10 +1,10 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { App } from "antd";
 
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useQueryClient } from "@tanstack/react-query";
 import { authService } from "@/services/authService";
 import { casService } from "@/services/casService";
@@ -12,7 +12,6 @@ import { forcedLoginService } from "@/services/forcedLoginService";
 import {
   getSessionFromStorage,
   removeSessionFromStorage,
-  getSessionScope,
   checkSessionValid,
   getTokenExpiresAt,
 } from "@/lib/session";
@@ -33,6 +32,7 @@ import log from "@/lib/logger";
 export function useAuthenticationState(): AuthenticationStateReturn {
   const { t } = useTranslation("common");
   const { message } = App.useApp();
+  const { isSpeedMode } = useDeployment();
   const queryClient = useQueryClient();
 
   // Authentication state
@@ -43,12 +43,25 @@ export function useAuthenticationState(): AuthenticationStateReturn {
   const [authServiceUnavailable, setAuthServiceUnavailable] =
     useState<boolean>(false);
 
+  // Speed mode: skip authentication checks, consider user as authenticated
   useEffect(() => {
-    const storedSession = checkSessionValid() ? getSessionFromStorage() : null;
-    setSession(storedSession);
-    setIsAuthenticated(!!storedSession);
+    if (isSpeedMode) {
+      // In speed mode, user is considered authenticated without session
+      setIsAuthenticated(true);
+    } else {
+      if (checkSessionValid()) {
+        const storedSession = getSessionFromStorage();
+        if (storedSession) {
+          setSession(storedSession);
+        }
+        setIsAuthenticated(true);
+      } else {
+        setSession(null);
+        setIsAuthenticated(false);
+      }
+    }
     setIsAuthChecking(false);
-  }, []);
+  }, [isSpeedMode]);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -57,7 +70,7 @@ export function useAuthenticationState(): AuthenticationStateReturn {
   }, [isAuthenticated]);
 
   useEffect(() => {
-    if (isAuthChecking || isAuthenticated) return;
+    if (isSpeedMode || isAuthChecking || isAuthenticated) return;
     if (typeof window === "undefined") return;
 
     const pathname = window.location.pathname;
@@ -68,10 +81,10 @@ export function useAuthenticationState(): AuthenticationStateReturn {
     forcedLoginService.redirectIfNeeded(
       buildAuthenticationReturnPath(pathname, window.location.search)
     );
-  }, [isAuthChecking, isAuthenticated]);
+  }, [isSpeedMode, isAuthChecking, isAuthenticated]);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (isSpeedMode || !isAuthenticated) return;
 
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let cancelled = false;
@@ -100,7 +113,7 @@ export function useAuthenticationState(): AuthenticationStateReturn {
       cancelled = true;
       if (timeoutId) clearTimeout(timeoutId);
     };
-  }, [isAuthenticated, session?.expires_at]);
+  }, [isAuthenticated, session?.expires_at, isSpeedMode]);
 
   const clearLocalSession = useCallback(() => {
     removeSessionFromStorage();
@@ -206,7 +219,6 @@ export function useAuthenticationState(): AuthenticationStateReturn {
   // Logout method
   const logout = useCallback(async (options: { silent?: boolean } = {}) => {
     const { silent = false } = options;
-    const scope = getSessionScope();
 
     try {
       setIsLoading(true);
@@ -216,7 +228,6 @@ export function useAuthenticationState(): AuthenticationStateReturn {
         await authService.signOut();
       }
 
-      if (getSessionScope() !== scope) return;
       // Clear local session
       removeSessionFromStorage();
       setSession(null);
@@ -231,7 +242,6 @@ export function useAuthenticationState(): AuthenticationStateReturn {
       authEventUtils.emitLogout();
     } catch (error: any) {
       log.error("Logout failed:", error?.message || error);
-      if (getSessionScope() !== scope) return;
       // Even if API call fails, clear local session
       removeSessionFromStorage();
       setSession(null);

@@ -52,7 +52,7 @@ def _inspect_deployment(container):
 def configured_product_elasticsearch():
     """Use the deployed ES from pytest's host without copying a key to disk."""
     from elasticsearch import Elasticsearch
-    import contracts.constants.environment as product_constants
+    from consts import const as product_constants
     from management.services.knowledge_base import common
 
     host = os.environ.get('NEXENT_TEST_ELASTICSEARCH_URL', '').strip()
@@ -130,15 +130,8 @@ class FailingProjectionCore:
 
 
 def create_local_knowledge_base(identity):
-    from management.db.knowledge_base.repository import create_knowledge_record
+    from database.knowledge_db import create_knowledge_record
     from management.services.knowledge_base.common import get_vector_db_core
-
-    # The in-process repository call enforces knowledge limits through
-    # get_config_snapshot(), which requires the process-local configuration
-    # runtime. This pytest process never starts it, so load the one-shot
-    # database snapshot (no Redis) before the first insert.
-    from infrastructure.system_configuration.runtime import load_system_configuration
-    load_system_configuration()
 
     run_id = uuid.uuid4().hex
     record = create_knowledge_record({
@@ -184,7 +177,7 @@ def query_projection_chunk(resource_id):
 
 
 def cleanup_knowledge_base(index_name):
-    from management.db.knowledge_base.repository import delete_knowledge_record
+    from database.knowledge_db import delete_knowledge_record
     from management.services.knowledge_base.common import get_vector_db_core
 
     try:
@@ -349,7 +342,7 @@ async def _exercise_document_tag_projection_state_machine(identity: TestIdentity
         )
         assert aidp_matched == []
 
-        from management.db.tag.repository import TagManagementDB
+        from database.tag_management_db import TagManagementDB
 
         failed_document_id = uuid.uuid4().hex + '.txt'
         failed_resource_id = encode_document_resource_id(
@@ -381,7 +374,7 @@ async def _exercise_document_tag_projection_state_machine(identity: TestIdentity
         observed_backoff = failed_status['next_attempt_at'] - failed_status['last_attempt_at']
         assert abs(observed_backoff.total_seconds() - expected_backoff.total_seconds()) < 5
 
-        from management.db.tag import projection as document_tag_projection_db
+        from database import document_tag_projection_db
         from management.services.knowledge_base.tag_projection import retry_pending_document_projections
 
         state = document_tag_projection_db.get_projection_state(

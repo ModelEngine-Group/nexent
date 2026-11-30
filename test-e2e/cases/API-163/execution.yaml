@@ -4,9 +4,9 @@ implementations:
 - framework: pytest
   file: test.py
   selector: API-163
-notes: Isolated readiness fixtures and read-only Gateway probes use no shared test assets.
+notes: V5 source binding migrated; runtime parity is not yet certified.
 preparation:
   families: []
-  anchors: false
+  anchors: true
   special_assets: false
   d4_groups: []

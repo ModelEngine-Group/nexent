@@ -955,7 +955,14 @@ export default function KnowledgeSelectorDrawer({
                           justifyContent: "center",
                         }}
                       >
-                        <ConfigProvider>
+                        <ConfigProvider
+                          theme={{
+                            token: {
+                              colorPrimary:
+                                canSelect || isSelected ? "#1677ff" : "#90caf9",
+                            },
+                          }}
+                        >
                           <Checkbox
                             checked={isSelected}
                             disabled={!canSelect && !isSelected}

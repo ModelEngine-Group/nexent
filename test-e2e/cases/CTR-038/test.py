@@ -1,5 +1,3 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 """Agent Card refresh timeout preserves credentials and selection, then recovers."""
 import time
 import pytest
@@ -13,19 +11,18 @@ async def test_authenticated_refresh_timeout(tenant_a_admin):
     async with mock_asset() as mock:
         auth = await mock.auth_fixture('idkey', 'appkey')
         async with discovered_agent(tenant_a_admin, mock, 'CTR-038', profile='idkey', auth=auth,
-                                    timeout=30) as (api, agent_id, nonce):
+                                    timeout=1050) as (api, agent_id, nonce):
             path = f'/a2a/client/agents/{agent_id}'
             assert_status(await api.put(path + '/security-credentials', json={
                 'security_credentials': auth['security_credentials'], 'selected_security_requirement_index': 0,
             }), 200)
-            async with mock.fault('retry-timeout'):
+            async with mock.fault('invocation-timeout'):
                 start = time.monotonic()
                 failed = await api.post(path + '/refresh')
                 elapsed = time.monotonic() - start
-            wire = [row for row in await mock.observations(nonce)
-                    if row['method'] == 'GET' and row['scenario'] == 'retry-timeout']
+            wire = [row for row in await mock.observations(nonce) if row['scenario'] == 'invocation-timeout']
             assert len(wire) == 3 and all(row['authenticated'] for row in wire)
-            assert 9 <= elapsed < 24
+            assert 850 <= elapsed < 1040
             detail = await api.get(path)
             assert_status(detail, 200)
             saved = detail.json()['data']

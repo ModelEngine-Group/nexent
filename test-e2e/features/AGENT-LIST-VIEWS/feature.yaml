@@ -54,20 +54,14 @@ feature:
     description: The Agent list page heading uses the existing localized Agent Configuration
       label in every supported locale.
   - rule_id: AGENT-LIST-RULE-010
-    description: Clicking a card opens configuration. Its more menu omits Configure and Publish, ordering
-      Listing and Evaluation before existing actions. Publication is handled inside the editor. Listing requires an editable
-      published version without a current-version repository record; Evaluation requires
-      a published version and preselects that Agent. Repository cards retain review operations
-      but no longer expose listing applications or evaluation. Existing API and permissions remain unchanged.
+    description: Card Configure and Publish actions are available from the existing more menu;
+      Publish remains disabled for read-only Agents, and existing menu actions remain available.
   - rule_id: AGENT-LIST-RULE-011
     description: A card footer places its creation/update date at the left edge and online status
       at the right edge while preserving metadata source and label semantics.
   - rule_id: AGENT-LIST-RULE-012
     description: The Agent list does not show creator/import category tabs while its data source
       cannot reliably distinguish Agents by import provenance.
-  - rule_id: AGENT-LIST-RULE-013
-    description: An empty Agent list keeps file import available alongside creation.
-      The Agent Repository also exposes the same import wizard to users with access to Agent configuration.
   required_test_stages:
   - D1
   - D4
@@ -76,5 +70,4 @@ feature:
     - AGENT-LIST-REQ-001
     - AGENT-LIST-REQ-002
     - AGENT-LIST-REQ-003
-    - AGENT-EMPTY-LIST-IMPORT-20261126
     spec_path: ../nexent-doc/docs/Developing/agt-agent-list-views/proposal.md

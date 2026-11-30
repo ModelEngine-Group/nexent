@@ -1,13 +1,11 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 """Role-based access control backed by role_permission_t."""
 
 import logging
 import threading
 from typing import Dict, Optional, Set
 
-from contracts.roles import normalize_roles, roles_from_record
-from management.db.identity.role_permission import get_all_role_permissions
+from database.role_permission_db import get_all_role_permissions
+
 
 logger = logging.getLogger(__name__)
 
@@ -54,26 +52,20 @@ def _ensure_loaded() -> None:
         init_rbac()
 
 
-def has_permission(role, permission: str) -> bool:
+def has_permission(role: Optional[str], permission: str) -> bool:
     """Return whether the normalized role has the lower-case permission string."""
-    try:
-        roles = normalize_roles(role, allow_empty=True)
-    except ValueError:
-        return False
+    normalized_role = (role or "").upper()
     normalized_permission = (permission or "").lower()
-    if not roles or not normalized_permission:
+    if not normalized_role or not normalized_permission:
         return False
     _ensure_loaded()
     with _PERMISSION_LOCK:
-        return any(normalized_permission in _ROLE_PERMISSIONS.get(item, set()) for item in roles)
+        return normalized_permission in _ROLE_PERMISSIONS.get(normalized_role, set())
 
 
-def get_role_permissions(role) -> Set[str]:
+def get_role_permissions(role: Optional[str]) -> Set[str]:
     """Return the cached permission set for a role."""
-    try:
-        roles = normalize_roles(role, allow_empty=True)
-    except ValueError:
-        return set()
+    normalized_role = (role or "").upper()
     _ensure_loaded()
     with _PERMISSION_LOCK:
-        return set().union(*(_ROLE_PERMISSIONS.get(item, set()) for item in roles))
+        return set(_ROLE_PERMISSIONS.get(normalized_role, set()))

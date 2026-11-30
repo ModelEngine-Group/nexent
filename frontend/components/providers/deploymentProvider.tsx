@@ -1,4 +1,3 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
 import {
@@ -6,15 +5,13 @@ import {
   useContext,
   useState,
   useEffect,
-  type ReactNode,
+  ReactNode,
 } from "react";
 import { API_ENDPOINTS, fetchWithErrorHandling } from "@/services/api";
 import { APP_VERSION } from "@/const/constants";
 import log from "@/lib/logger";
-import { useAuthenticationContext } from "./AuthenticationProvider";
 
 interface DeploymentContextType {
-  agentCore: "smolagents" | "jiuwen";
   isSpeedMode: boolean;
   isDeploymentReady: boolean;
   appVersion: string;
@@ -26,7 +23,6 @@ interface DeploymentContextType {
 }
 
 const DeploymentContext = createContext<DeploymentContextType>({
-  agentCore: "smolagents",
   isSpeedMode: false,
   isDeploymentReady: false,
   appVersion: APP_VERSION,
@@ -38,7 +34,6 @@ const DeploymentContext = createContext<DeploymentContextType>({
 });
 
 interface DeploymentVersionResponse {
-  agent_core?: "smolagents" | "jiuwen";
   deployment_version: string;
   app_version: string;
   enable_aidp_knowledge?: boolean;
@@ -48,55 +43,50 @@ interface DeploymentVersionResponse {
 }
 
 export function DeploymentProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated, isAuthChecking } = useAuthenticationContext();
-  const [deployment, setDeployment] =
-    useState<DeploymentVersionResponse | null>();
-
-  if (!isAuthenticated && deployment !== undefined) {
-    setDeployment(undefined);
-  }
+  const [isSpeedMode, setIsSpeedMode] = useState(false);
+  const [isDeploymentReady, setIsDeploymentReady] = useState(false);
+  const [appVersion, setAppVersion] = useState(APP_VERSION);
+  const [deploymentVersion, setDeploymentVersion] = useState("");
+  const [enableAidpKnowledge, setEnableAidpKnowledge] = useState(false);
+  const [enableAgentWorkbench, setEnableAgentWorkbench] = useState(false);
+  const [hideHomePage, setHideHomePage] = useState(false);
 
   useEffect(() => {
-    if (isAuthChecking || !isAuthenticated) return;
-
-    const controller = new AbortController();
     const fetchDeploymentInfo = async () => {
       try {
         const response = await fetchWithErrorHandling(
-          API_ENDPOINTS.tenantConfig.deploymentVersion,
-          { signal: controller.signal }
+          API_ENDPOINTS.tenantConfig.deploymentVersion
         );
         const data: DeploymentVersionResponse = await response.json();
-        if (!controller.signal.aborted) {
-          setDeployment(data);
+        setDeploymentVersion(data.deployment_version);
+        setIsSpeedMode(data.deployment_version === "speed");
+        setEnableAidpKnowledge(data.enable_aidp_knowledge ?? false);
+        setEnableAgentWorkbench(data.enable_agent_workbench ?? false);
+        setHideHomePage(data.hide_home_page ?? false);
+        if (data.app_version) {
+          setAppVersion(data.app_version);
         }
       } catch (error) {
-        if (!controller.signal.aborted) {
-          log.error("Failed to fetch deployment info:", error);
-          setDeployment(null);
-        }
+        log.error("Failed to fetch deployment info:", error);
+        setIsSpeedMode(false);
+      } finally {
+        setIsDeploymentReady(true);
       }
     };
 
-    void fetchDeploymentInfo();
-    return () => controller.abort();
-  }, [isAuthChecking, isAuthenticated]);
-
-  const isDeploymentReady =
-    !isAuthChecking && (!isAuthenticated || deployment !== undefined);
-  const enableAidpKnowledge = deployment?.enable_aidp_knowledge ?? false;
+    fetchDeploymentInfo();
+  }, []);
 
   return (
     <DeploymentContext.Provider
       value={{
-        agentCore: deployment?.agent_core ?? "smolagents",
-        isSpeedMode: false,
+        isSpeedMode,
         isDeploymentReady,
-        appVersion: deployment?.app_version || APP_VERSION,
-        deploymentVersion: deployment?.deployment_version ?? "",
+        appVersion,
+        deploymentVersion,
         enableAidpKnowledge,
-        enableAgentWorkbench: deployment?.enable_agent_workbench ?? false,
-        hideHomePage: deployment?.hide_home_page ?? false,
+        enableAgentWorkbench,
+        hideHomePage,
         aidpEnabled: enableAidpKnowledge,
       }}
     >

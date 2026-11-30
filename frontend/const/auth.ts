@@ -1,11 +1,10 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 // Status codes for authentication
 export enum USER_ROLES {
   SU = "SU",
   ADMIN = "ADMIN",
   DEV = "DEV",
   USER = "USER",
-  OPS = "OPS",
+  SPEED = "SPEED",
   ASSET_OWNER = "ASSET_OWNER",
 }
 
@@ -31,7 +30,6 @@ export const STATUS_CODES = {
 
 // Local storage keys (user info only — tokens are in HttpOnly cookies)
 export const STORAGE_KEYS = {
-  REFRESH_ATTEMPT: "nexent_session_refresh_attempt",
   SESSION: "session",
   USER_INFO: "user_info",
 };
@@ -41,8 +39,6 @@ export const COOKIE_NAMES = {
   ACCESS_TOKEN: "nexent_access_token",
   REFRESH_TOKEN: "nexent_refresh_token",
   EXPIRES_AT: "nexent_token_expires_at",
-  SCOPE: "nexent_session_scope",
-  SIGNED_OUT: "nexent_signed_out",
   OAUTH_PENDING: "nexent_oauth_pending",
 } as const;
 

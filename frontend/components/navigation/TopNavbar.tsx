@@ -1,4 +1,3 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
 import { Button, Tooltip } from "antd";
@@ -34,9 +33,9 @@ export function TopNavbar() {
   const [monitoringStatus, setMonitoringStatus] =
     useState<MonitoringStatus | null>(null);
   const { config } = useGlobalConfigStore();
-  const shouldFetchMonitoringStatus = !!user;
+  const shouldFetchMonitoringStatus = isSpeedMode || !!user;
   const canViewMonitoring = canViewMonitoringDashboard(
-    user?.roles ?? user?.role,
+    user?.role,
     isSpeedMode,
     monitoringStatus?.dashboard_allowed_roles
   );

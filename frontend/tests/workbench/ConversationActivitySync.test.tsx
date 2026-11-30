@@ -1,96 +1,86 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { PropsWithChildren } from "react";
 import { renderToString } from "react-dom/server";
 import { useConversationActivitySync } from "@/hooks/chat/useConversationActivitySync";
 import { conversationService } from "@/services/conversationService";
 
 const state = vi.hoisted(() => ({
+  items: [] as Array<{
+    id: string;
+    remoteId: string;
+    title: string;
+    custom: { lastMessageAt: string };
+  }>,
   busy: false,
   reload: vi.fn<() => Promise<void>>(),
   runEnd: undefined as undefined | (() => void),
 }));
 vi.mock("@assistant-ui/react", () => ({
-  useAui: () => runtime,
+  useAui: () => client,
   useAuiEvent: (_event: unknown, callback: () => void) => {
     state.runEnd = callback;
   },
   useAuiState: (selector: (value: unknown) => unknown) =>
     selector({ threads: { isLoading: state.busy, isLoadingMore: false } }),
 }));
-const runtime = {
+const client = {
   threads: () => ({
     reload: state.reload,
     getState: () => ({
-      isLoading: state.busy,
-      isLoadingMore: false,
-      threadItems: [],
-      threadIds: [],
+      threadItems: state.items,
+      threadIds: state.items.map((item) => item.id),
     }),
   }),
 };
+const data = {
+  items: [
+    {
+      conversation_id: 1,
+      conversation_title: "History",
+      create_time: 1,
+      update_time: 1,
+      last_activity_time: 10,
+    },
+  ],
+  metadata: { total: 1, today: 1, last_7_days: 0, older: 0 },
+  next_cursor: null,
+};
 const clients: QueryClient[] = [];
-let visible: DocumentVisibilityState;
-let online: boolean;
-beforeEach(() => {
-  visible = "visible";
-  online = true;
-  state.busy = false;
-  state.reload.mockReset().mockResolvedValue();
-  vi.spyOn(document, "visibilityState", "get").mockImplementation(
-    () => visible
-  );
-  vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
-  vi.spyOn(conversationService, "getList").mockResolvedValue({
-    items: [],
-    metadata: { total: 0, today: 0, last_7_days: 0, older: 0 },
-    next_cursor: null,
-  });
-  vi.useFakeTimers();
-});
 afterEach(() => {
-  cleanup();
-  clients.splice(0).forEach((c) => c.clear());
-  vi.useRealTimers();
+  clients.splice(0).forEach((value) => value.clear());
+  state.busy = false;
 });
-interface Props {
-  scope: string | null;
-  type: "workbench" | "agent_chat";
-  serverConversationIds?: ReadonlyMap<string, string>;
-  generatedTitles?: ReadonlyMap<string, string>;
-}
-function setup(props: Partial<Props> = {}) {
-  const client = new QueryClient({
+function setup() {
+  const query = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
-  clients.push(client);
+  clients.push(query);
+  state.reload.mockReset().mockImplementation(async () => {
+    state.items = data.items.map((row) => ({
+      id: String(row.conversation_id),
+      remoteId: String(row.conversation_id),
+      title: row.conversation_title,
+      custom: { lastMessageAt: new Date(row.last_activity_time).toISOString() },
+    }));
+  });
   return renderHook(
-    ({ scope, type, ...changes }: Props) =>
-      useConversationActivitySync(scope, type, changes),
+    ({ scope }: { scope: string | null }) =>
+      useConversationActivitySync(scope, "workbench"),
     {
-      initialProps: { scope: "owner", type: "workbench", ...props } as Props,
+      initialProps: { scope: "owner" as string | null },
       wrapper: ({ children }: PropsWithChildren) => (
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        <QueryClientProvider client={query}>{children}</QueryClientProvider>
       ),
     }
   );
 }
-async function advance(ms = 100) {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-  });
-}
-function foreground() {
-  window.dispatchEvent(new Event("focus"));
-  window.dispatchEvent(new Event("online"));
-  document.dispatchEvent(new Event("visibilitychange"));
-}
 
 it("can render without browser globals during server rendering", () => {
-  const client = new QueryClient();
+  const query = new QueryClient();
   function Probe() {
     useConversationActivitySync("owner", "workbench");
     return null;
@@ -99,197 +89,107 @@ it("can render without browser globals during server rendering", () => {
   try {
     expect(() =>
       renderToString(
-        <QueryClientProvider client={client}>
+        <QueryClientProvider client={query}>
           <Probe />
         </QueryClientProvider>
       )
     ).not.toThrow();
   } finally {
     vi.unstubAllGlobals();
-    client.clear();
+    query.clear();
   }
 });
 
-it("adds no duplicate initial list read and makes no periodic request while idle for sixty seconds", async () => {
+it("refreshes only changed metadata and refetches immediately after a local run", async () => {
+  state.items = [];
+  const get = vi.spyOn(conversationService, "getList").mockResolvedValue(data);
   setup();
-  await advance(60_000);
-  expect(conversationService.getList).not.toHaveBeenCalled();
+  await waitFor(() => expect(state.reload).toHaveBeenCalledTimes(1));
+  act(() => state.runEnd?.());
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  expect(state.reload).toHaveBeenCalledTimes(1);
+});
+
+it("does not reload an already-current list on mount or after remount", async () => {
+  state.items = [
+    {
+      id: "1",
+      remoteId: "1",
+      title: "History",
+      custom: { lastMessageAt: new Date(10).toISOString() },
+    },
+  ];
+  const get = vi.spyOn(conversationService, "getList").mockResolvedValue(data);
+  const first = setup();
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+  expect(state.reload).not.toHaveBeenCalled();
+  first.unmount();
+  setup();
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   expect(state.reload).not.toHaveBeenCalled();
 });
 
-it("coalesces terminal run events and reloads the runtime without a duplicate first-page probe", async () => {
-  setup();
-  act(() => {
-    state.runEnd?.();
-    state.runEnd?.();
+it("does not load the global conversation page for Agent-chat history", () => {
+  const get = vi.spyOn(conversationService, "getList");
+  const query = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(1);
-  expect(conversationService.getList).not.toHaveBeenCalled();
-  await advance(60_000);
-  expect(state.reload).toHaveBeenCalledTimes(1);
-});
+  clients.push(query);
+  renderHook(() => useConversationActivitySync("owner", "agent_chat"), {
+    wrapper: ({ children }: PropsWithChildren) => (
+      <QueryClientProvider client={query}>{children}</QueryClientProvider>
+    ),
+  });
 
-it("coalesces focus, visibility and reconnect and ignores ordinary pointer interactions", async () => {
-  setup();
-  act(foreground);
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(1);
-  act(() => {
-    document.dispatchEvent(new Event("pointerdown"));
-    document.dispatchEvent(new Event("focusin"));
-  });
-  await advance(60_000);
-  expect(state.reload).toHaveBeenCalledTimes(1);
-});
-
-it("observes first persisted identity and a late saved title while ignoring identical map contents", async () => {
-  const props: Props = { scope: "owner", type: "workbench" };
-  const { rerender } = setup(props);
-  rerender({ ...props, serverConversationIds: new Map([["local", "42"]]) });
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(1);
-  rerender({ ...props, serverConversationIds: new Map([["local", "42"]]) });
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(1);
-  rerender({
-    ...props,
-    serverConversationIds: new Map([["local", "42"]]),
-    generatedTitles: new Map([["local", "Saved late title"]]),
-  });
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(2);
-});
-
-it("does not treat an unpersisted draft mapping as a saved history", async () => {
-  const { rerender } = setup();
-  rerender({
-    scope: "owner",
-    type: "workbench",
-    serverConversationIds: new Map([["local", "workbench-draft:local"]]),
-  });
-  await advance();
+  act(() => state.runEnd?.());
+  expect(get).not.toHaveBeenCalled();
   expect(state.reload).not.toHaveBeenCalled();
 });
 
-it("keeps one trailing operation refresh but ignores duplicate foreground events during a pending read", async () => {
-  let finish!: () => void;
-  state.reload.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      })
+it("coalesces focus/reconnect while a request is pending and stops after unmount", async () => {
+  let resolve!: (value: typeof data) => void;
+  const get = vi.spyOn(conversationService, "getList").mockReturnValue(
+    new Promise((done) => {
+      resolve = done;
+    })
   );
-  setup();
-  act(foreground);
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(1);
-  act(foreground);
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(1);
+  const view = setup();
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
   act(() => {
-    state.runEnd?.();
-    state.runEnd?.();
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("online"));
   });
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(1);
-  await act(async () => finish());
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(2);
-});
-
-it("waits for an existing pagination load instead of dropping the event", async () => {
-  state.busy = true;
-  const { rerender } = setup();
-  act(() => state.runEnd?.());
-  await advance();
-  expect(state.reload).not.toHaveBeenCalled();
-  state.busy = false;
-  rerender({ scope: "owner", type: "workbench" });
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(1);
-});
-
-it("keeps hidden or offline changes pending until foreground and network recovery", async () => {
-  setup();
-  visible = "hidden";
-  act(() => {
-    state.runEnd?.();
-    foreground();
-  });
-  await advance();
-  expect(state.reload).not.toHaveBeenCalled();
-  visible = "visible";
-  online = false;
-  act(foreground);
-  await advance();
-  expect(state.reload).not.toHaveBeenCalled();
-  online = true;
-  act(foreground);
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(1);
-});
-
-it("does not refresh anonymous or Agent-chat scopes", async () => {
-  const { rerender } = setup({ scope: null });
-  act(() => {
-    state.runEnd?.();
-    foreground();
-  });
-  await advance();
-  rerender({ scope: "owner", type: "agent_chat" });
-  act(() => {
-    state.runEnd?.();
-    foreground();
-  });
-  await advance();
+  expect(get).toHaveBeenCalledTimes(1);
+  view.unmount();
+  await act(async () => resolve(data));
   expect(state.reload).not.toHaveBeenCalled();
 });
 
-it("discards queued work when the identity changes or the sidebar unmounts", async () => {
-  const { rerender, unmount } = setup();
-  act(() => state.runEnd?.());
-  rerender({ scope: "other-tenant", type: "workbench" });
-  await advance();
-  expect(state.reload).not.toHaveBeenCalled();
-  act(() => state.runEnd?.());
-  unmount();
-  await advance();
-  act(foreground);
-  await advance();
-  expect(state.reload).not.toHaveBeenCalled();
-});
-
-it("does not schedule another identity's pending changes when an old request settles", async () => {
-  let finish!: () => void;
-  state.reload.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      })
+it("does not fetch for an anonymous scope or a hidden document", async () => {
+  let visibility: DocumentVisibilityState = "hidden";
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(
+    () => visibility
   );
-  const { rerender } = setup();
-  act(() => state.runEnd?.());
-  await advance();
-  act(() => state.runEnd?.());
-  rerender({ scope: "other-tenant", type: "workbench" });
-  await act(async () => finish());
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(1);
-  act(foreground);
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(2);
+  const get = vi.spyOn(conversationService, "getList").mockResolvedValue(data);
+  const view = setup();
+  expect(get).not.toHaveBeenCalled();
+  view.rerender({ scope: null });
+  visibility = "visible";
+  act(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(get).not.toHaveBeenCalled();
+  view.rerender({ scope: "owner" });
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
 });
 
-it("does not retry a failed reload until another event", async () => {
-  state.reload.mockRejectedValueOnce(new Error("History unavailable"));
+it("retains the confirmed list on fetch failure and recovers on focus", async () => {
+  state.items = [];
+  const get = vi
+    .spyOn(conversationService, "getList")
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValue(data);
   setup();
-  act(() => state.runEnd?.());
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(1);
-  await advance(60_000);
-  expect(state.reload).toHaveBeenCalledTimes(1);
-  act(foreground);
-  await advance();
-  expect(state.reload).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+  expect(state.reload).not.toHaveBeenCalled();
+  act(() => window.dispatchEvent(new Event("focus")));
+  await waitFor(() => expect(state.reload).toHaveBeenCalledTimes(1));
 });

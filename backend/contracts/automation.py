@@ -1,12 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
-from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
-from contracts.constants.constants import LANGUAGE
 from nexent.scheduler import ScheduleMode, ScheduleRuleType
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -175,6 +172,11 @@ class AutomationResponse(BaseModel):
     data: Any = None
 
 
+from dataclasses import dataclass
+
+from consts.const import LANGUAGE
+
+
 @dataclass(frozen=True)
 class AutomationPromptContext:
     """Data required to generate stable task content at creation time."""
@@ -195,7 +197,6 @@ class AutomationTaskContent:
 @dataclass(frozen=True)
 class AutomationIntentContext:
     tenant_id: str
-    user_id: str
     message: str
     timezone: str = "Asia/Shanghai"
     model_id: Optional[int] = None

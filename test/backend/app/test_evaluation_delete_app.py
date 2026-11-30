@@ -30,7 +30,7 @@ _STUB_SYMBOLS = {
         "create_agent_evaluation_run_impl", "delete_agent_evaluation_run_impl",
         "generate_analysis_report_impl", "get_agent_evaluation_run_impl",
         "get_evaluation_stats_impl", "list_agent_evaluation_cases_impl",
-        "list_agent_evaluations_by_agent_impl", "run_evaluation_trial_in_worker",
+        "list_agent_evaluations_by_agent_impl", "trial_run_evaluator_impl",
     ),
     "management.services.evaluation.reporting.report": ("generate_agent_evaluation_report_impl",),
     "management.services.evaluation.sets": (
@@ -41,12 +41,12 @@ _STUB_SYMBOLS = {
         "get_evaluation_set_impl", "list_evaluation_set_cases_impl", "list_evaluation_sets_impl",
         "update_evaluation_set_case_impl",
     ),
-    "management.db.evaluation.runs": ("update_annotation_schema_ids",),
-    "management.services.permission.identity.session": ("get_current_user_id", "get_current_user_info", "generate_internal_runtime_jwt"),
+    "database.agent_evaluation_db": ("update_annotation_schema_ids",),
+    "management.services.permission.identity.authentication_helpers": ("get_current_user_id", "get_current_user_info", "generate_internal_runtime_jwt"),
     "management.services.evaluation.spreadsheet": (
         "build_evaluation_set_excel_template_bytes", "parse_evaluation_cases_from_excel",
     ),
-    "management.thread_management": ("config_thread_manager",),
+    "infrastructure.concurrency": ("config_thread_manager",),
 }
 for _module_name, _symbols in _STUB_SYMBOLS.items():
     _module = types.ModuleType(_module_name)
@@ -75,7 +75,7 @@ for _module_name, _symbols in _STUB_SYMBOLS.items():
 _PATCH_TARGETS = [
     "management.services.evaluation.runs.delete_agent_evaluation_run_impl",
     "management.services.evaluation.sets.delete_evaluation_set_impl",
-    "management.services.permission.identity.session.get_current_user_id",
+    "management.services.permission.identity.authentication_helpers.get_current_user_id",
     "management.services.evaluation.runs.create_agent_evaluation_run_impl",
     "management.services.evaluation.reporting.report.generate_agent_evaluation_report_impl",
     "management.services.evaluation.runs.get_agent_evaluation_run_impl",
@@ -86,7 +86,7 @@ _PATCH_TARGETS = [
     "management.services.evaluation.sets.get_evaluation_set_impl",
     "management.services.evaluation.sets.list_evaluation_set_cases_impl",
     "management.services.evaluation.sets.list_evaluation_sets_impl",
-    "management.services.permission.identity.session.get_current_user_info",
+    "management.services.permission.identity.authentication_helpers.get_current_user_info",
 ]
 
 
@@ -96,11 +96,11 @@ def _build_app():
     # ``AppException`` raised by endpoints is translated to a JSON HTTP
     # response (matching production behaviour) instead of propagating out
     # of ``TestClient`` as a raw exception.
-    from runtime.api.exception_handler import ExceptionHandlerMiddleware
+    from middleware.exception_handler import ExceptionHandlerMiddleware
 
     app.add_middleware(ExceptionHandlerMiddleware)
-    from management.api.evaluation.agent_evaluation import router as eval_router
-    from management.api.evaluation.evaluation_set import router as set_router
+    from apps.agent_evaluation_app import router as eval_router
+    from apps.evaluation_set_app import router as set_router
 
     app.include_router(eval_router)
     app.include_router(set_router)
@@ -133,8 +133,8 @@ class TestEvaluationDeleteEndpoints(unittest.TestCase):
         # this the module's ``delete_*_impl`` symbol is still bound to the
         # real function in the imported apps modules' namespaces, and
         # patches appear to be ignored.
-        from management.services.evaluation import runs as _svc_a
-        from management.services.evaluation import sets as _svc_b
+        import management.services.evaluation.runs as _svc_a
+        import management.services.evaluation.sets as _svc_b
 
         assert _svc_a.delete_agent_evaluation_run_impl is _DELETE_EVAL_MOCK
         assert _svc_b.delete_evaluation_set_impl is _DELETE_SET_MOCK
@@ -151,8 +151,8 @@ class TestEvaluationDeleteEndpoints(unittest.TestCase):
         # Clear any cached apps modules so the fresh import below re-binds
         # the ``*_impl`` symbols to the (already patched) mock objects.
         for mod in [
-            "management.api.evaluation.agent_evaluation",
-            "management.api.evaluation.evaluation_set",
+            "apps.agent_evaluation_app",
+            "apps.evaluation_set_app",
         ]:
             sys.modules.pop(mod, None)
 
@@ -178,13 +178,13 @@ class TestEvaluationDeleteEndpoints(unittest.TestCase):
     # ------------------------------------------------------------------
     @staticmethod
     def _exc(error_code, message):
-        from contracts.errors.exceptions import AppException
+        from consts.exceptions import AppException
 
         return AppException(error_code, message)
 
     @staticmethod
     def _code(name):
-        from contracts.errors.codes import ErrorCode
+        from consts.error_code import ErrorCode
 
         return getattr(ErrorCode, name)
 

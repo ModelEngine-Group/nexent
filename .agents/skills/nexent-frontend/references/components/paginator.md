@@ -12,8 +12,8 @@ Default font Tailwind CSS:
 text-[#191919] text-[14px] ![letter-spacing:0px]
 ```
 
-Use the native component with the central theme:
+Use the reusable component:
 
 ```tsx
-import { Pagination } from "antd";
+import { StandardPaginator } from "@/components/common/StandardPaginator";
 ```

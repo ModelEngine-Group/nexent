@@ -1,5 +1,4 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import { hasRole } from "@/lib/roles";
 
 import React, {
   useCallback,
@@ -20,8 +19,6 @@ import {
   Spin,
   Tag,
   Tooltip,
-  Input,
-  Pagination,
 } from "antd";
 import {
   SyncOutlined,
@@ -58,7 +55,10 @@ import knowledgeBaseService from "@/services/knowledgeBaseService";
 import { formatDateOrFallback } from "@/lib/date";
 import { formatFileSize } from "@/lib/utils";
 import { getKnowledgeBaseQuotaDisplay } from "@/lib/knowledgeBaseQuota";
-
+import { USER_ROLES } from "@/const/auth";
+import { StandardButton } from "@/components/common/StandardButton";
+import { StandardInput } from "@/components/common/StandardInput";
+import { StandardPaginator } from "@/components/common/StandardPaginator";
 import log from "@/lib/logger";
 import type { KBQuotaStatus, QuotaUsageResponse } from "@/types/quota";
 
@@ -288,7 +288,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
   const { user } = useAuthorizationContext();
   const { isReady: permissionsReady, can } = usePermission();
   const tenantId = user?.tenantId || null;
-  const showPersonalCapacity = hasRole(user, "USER");
+  const showPersonalCapacity = user?.role === USER_ROLES.USER;
   const quotaMap = useMemo(() => {
     const map = new Map<string, KBQuotaStatus>();
     quotaUsage?.breakdown?.forEach((quota) => {
@@ -662,7 +662,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
         className="mb-3 mt-3 flex shrink-0 flex-wrap items-center justify-between gap-3"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
-          <Input
+          <StandardInput
             placeholder={t("knowledgeBase.search.placeholder")}
             prefix={<Search className="size-4 text-[#777777]" />}
             value={effectiveSearchKeyword}
@@ -769,7 +769,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
               </div>
             }
           >
-            <Button
+            <StandardButton
               className="!h-8"
               aria-label={t("knowledgeBase.filter.button")}
               aria-pressed={
@@ -778,7 +778,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                 tagPredicates.length > 0
               }
               icon={<FilterOutlined />}
-              type={
+              variant={
                 effectiveSelectedSources.length > 0 ||
                 effectiveSelectedModels.length > 0 ||
                 tagPredicates.length > 0
@@ -796,25 +796,28 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                     tagPredicates.length}
                 </span>
               )}
-            </Button>
+            </StandardButton>
           </Popover>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button
+          <StandardButton
             onClick={onSync}
             loading={syncLoading}
             icon={<SyncOutlined />}
           >
             {t("knowledgeBase.button.sync")}
-          </Button>
+          </StandardButton>
           {showDataMateConfig && (
-            <Button onClick={onDataMateConfig} icon={<SettingOutlined />}>
+            <StandardButton
+              onClick={onDataMateConfig}
+              icon={<SettingOutlined />}
+            >
               {t("knowledgeBase.button.dataMateConfig")}
-            </Button>
+            </StandardButton>
           )}
-          <Button type="primary" onClick={onCreateNew}>
+          <StandardButton variant="primary" onClick={onCreateNew}>
             {t("knowledgeBase.card.create")}
-          </Button>
+          </StandardButton>
         </div>
       </div>
       <div className="min-h-0 max-h-[calc(100%-160px)] flex-none overflow-y-auto overflow-x-hidden px-px pb-3 pt-px">
@@ -826,14 +829,14 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
             <p className="text-sm text-gray-500">
               {error || t("knowledgeBase.error.fetchListRetry")}
             </p>
-            <Button
+            <StandardButton
               onClick={() => {
                 onRetry?.();
                 setTagRetry((value) => value + 1);
               }}
             >
               {t("repository.common.retry")}
-            </Button>
+            </StandardButton>
           </div>
         ) : loading ? (
           <div className="flex min-h-40 items-center justify-center">
@@ -1129,7 +1132,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
             className="!h-8 !w-[116px]"
             disabled={loading}
           />
-          <Pagination
+          <StandardPaginator
             current={currentPage}
             pageSize={pageSize}
             total={filteredTotal}
@@ -1150,7 +1153,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
             className="!h-8 !w-12"
             disabled={loading}
           />
-          <Button
+          <StandardButton
             disabled={loading || jumpPage === null}
             className="!px-2"
             onClick={() => {
@@ -1161,7 +1164,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
             }}
           >
             {t("agentConfig.list.jump")}
-          </Button>
+          </StandardButton>
         </div>
       </div>
 

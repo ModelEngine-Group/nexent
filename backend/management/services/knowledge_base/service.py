@@ -18,9 +18,15 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from contracts.constants.constants import LANGUAGE
-from contracts.knowledge import ChunkCreateRequest, ChunkUpdateRequest
-from management.db.knowledge_base.repository import get_knowledge_record, update_knowledge_record, update_last_summary_time
+from consts.const import (
+    LANGUAGE,
+)
+from consts.model import ChunkCreateRequest, ChunkUpdateRequest
+from database.knowledge_db import (
+    get_knowledge_record,
+    update_knowledge_record,
+    update_last_summary_time,
+)
 from fastapi import Body, Depends, Path, Query
 from fastapi.responses import StreamingResponse
 from management.services.knowledge_base.common import (
@@ -156,7 +162,6 @@ class ElasticSearchService(KnowledgeBaseDocumentDeletionService):
                     cluster_max_words=150,
                     model_id=model_id,
                     tenant_id=tenant_id,
-                    user_id=user_id,
                 )
 
                 # Step 4: Merge into final summary

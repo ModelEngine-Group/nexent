@@ -1,5 +1,3 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -89,14 +87,14 @@ export default function ShareConversationPage() {
       .then((data) => setPayload(data))
       .catch((err) => {
         if (controller.signal.aborted) return;
-        setError(err?.message || t("chatInterface.shareLoadFailed"));
+        setError(err?.message || "Failed to load share");
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
 
     return () => controller.abort();
-  }, [shareId, t]);
+  }, [shareId]);
 
   const title =
     payload?.snapshot?.conversation_title ||

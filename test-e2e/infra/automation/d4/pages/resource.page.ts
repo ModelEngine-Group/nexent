@@ -1,5 +1,3 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 import { expect, Locator, Page } from "playwright/test";
 import { appPath } from "../runner/runtime-config";
 
@@ -20,45 +18,7 @@ export class ResourcePage {
     return this.page.getByText(name, { exact: true }).first();
   }
 
-  /**
-   * The tenant sidebar renders a paginated window; walk it when the target
-   * tenant is not on the current page. Scoped to the sidebar container via a
-   * tenant row ancestor so the detail tab panels' own pagination controls are
-   * never clicked.
-   */
-  private async revealTenantInList(name: string): Promise<void> {
-    const row = this.page.locator("div.group.p-2").first();
-    if (!(await row.isVisible().catch(() => false))) return;
-    const sidebar = row.locator(
-      "xpath=ancestor::div[.//ul[contains(@class,'ant-pagination')]][1]"
-    );
-    const next = sidebar.locator(
-      ".ant-pagination-next:not(.ant-pagination-disabled) button"
-    );
-    const active = sidebar.locator(".ant-pagination-item-active");
-    const seen = new Set<string>();
-    for (let index = 0; index < 100; index += 1) {
-      if (await this.tenant(name).isVisible().catch(() => false)) return;
-      if (!(await next.count()) || !(await next.isEnabled())) break;
-      const current = (await active.innerText().catch(() => "")).trim();
-      if (current && seen.has(current)) {
-        throw new Error("tenant list pagination did not advance");
-      }
-      if (current) seen.add(current);
-      await next.click();
-      if (current) {
-        await expect(active).not.toHaveText(current, { timeout: 10000 });
-      } else {
-        await this.page.waitForLoadState("networkidle").catch(() => undefined);
-      }
-    }
-    if (!(await this.tenant(name).isVisible().catch(() => false))) {
-      throw new Error(`tenant ${name} not found after walking the tenant list pagination`);
-    }
-  }
-
   async selectTenant(name: string): Promise<void> {
-    await this.revealTenantInList(name);
     await expect(this.tenant(name)).toBeVisible();
     await this.tenant(name).click();
     await expect(this.page.getByRole("heading", { name, exact: true })).toBeVisible();
@@ -109,7 +69,6 @@ export class ResourcePage {
   }
 
   async deleteTenant(name: string): Promise<void> {
-    await this.revealTenantInList(name);
     const row = this.tenant(name).locator("xpath=ancestor::div[contains(concat(' ',normalize-space(@class),' '),' group ')][1]");
     await row.hover();
     await row.getByRole("button").last().click();

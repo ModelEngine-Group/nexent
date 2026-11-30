@@ -1,5 +1,3 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 from __future__ import annotations
 
 import random
@@ -9,9 +7,15 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select, text, update
 
-from management.db.automation.repository import claim_due_tasks, create_run, create_task, recover_orphaned_runs, release_all_task_locks
-from infrastructure.rdb.client import get_db_session
-from management.db.models import AgentAutomationRun, AgentAutomationTask
+from database.agent_automation_db import (
+    claim_due_tasks,
+    create_run,
+    create_task,
+    recover_orphaned_runs,
+    release_all_task_locks,
+)
+from database.client import get_db_session
+from database.db_models import AgentAutomationRun, AgentAutomationTask
 
 
 def _utcnow():

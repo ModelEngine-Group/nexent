@@ -260,7 +260,7 @@ class TestBuildEndpointUrl:
     def test_uses_json_rpc_agent_card_url_as_complete_endpoint(self):
         """Test JSON-RPC calls preserve the exact Agent Card endpoint."""
         from management.services.agent.a2a.catalog import A2AClientService
-        from contracts.constants.constants import PROTOCOL_JSONRPC
+        from database.a2a_agent_db import PROTOCOL_JSONRPC
 
         service = A2AClientService()
 
@@ -275,7 +275,7 @@ class TestBuildEndpointUrl:
     def test_build_http_json_streaming_url(self):
         """Test building HTTP+JSON streaming endpoint URL."""
         from management.services.agent.a2a.catalog import A2AClientService
-        from contracts.constants.constants import PROTOCOL_HTTP_JSON
+        from database.a2a_agent_db import PROTOCOL_HTTP_JSON
 
         service = A2AClientService()
 
@@ -290,7 +290,7 @@ class TestBuildEndpointUrl:
     def test_build_http_json_non_streaming_url(self):
         """Test building HTTP+JSON non-streaming endpoint URL."""
         from management.services.agent.a2a.catalog import A2AClientService
-        from contracts.constants.constants import PROTOCOL_HTTP_JSON
+        from database.a2a_agent_db import PROTOCOL_HTTP_JSON
 
         service = A2AClientService()
 
@@ -305,7 +305,7 @@ class TestBuildEndpointUrl:
     def test_does_not_duplicate_path(self):
         """Test URL path is not duplicated."""
         from management.services.agent.a2a.catalog import A2AClientService
-        from contracts.constants.constants import PROTOCOL_HTTP_JSON
+        from database.a2a_agent_db import PROTOCOL_HTTP_JSON
 
         service = A2AClientService()
 
@@ -322,7 +322,7 @@ class TestBuildEndpointUrl:
     def test_handles_url_without_trailing_slash(self):
         """Test handles URL without trailing slash."""
         from management.services.agent.a2a.catalog import A2AClientService
-        from contracts.constants.constants import PROTOCOL_JSONRPC
+        from database.a2a_agent_db import PROTOCOL_JSONRPC
 
         service = A2AClientService()
 
@@ -341,7 +341,7 @@ class TestGetProtocolPath:
     def test_http_json_streaming(self):
         """Test HTTP+JSON streaming path."""
         from management.services.agent.a2a.catalog import A2AClientService
-        from contracts.constants.constants import PROTOCOL_HTTP_JSON
+        from database.a2a_agent_db import PROTOCOL_HTTP_JSON
 
         service = A2AClientService()
 
@@ -351,7 +351,7 @@ class TestGetProtocolPath:
     def test_http_json_non_streaming(self):
         """Test HTTP+JSON non-streaming path."""
         from management.services.agent.a2a.catalog import A2AClientService
-        from contracts.constants.constants import PROTOCOL_HTTP_JSON
+        from database.a2a_agent_db import PROTOCOL_HTTP_JSON
 
         service = A2AClientService()
 
@@ -361,7 +361,7 @@ class TestGetProtocolPath:
     def test_json_rpc_has_no_operation_suffix(self):
         """Test JSON-RPC Agent Card URLs do not receive a path suffix."""
         from management.services.agent.a2a.catalog import A2AClientService
-        from contracts.constants.constants import PROTOCOL_JSONRPC
+        from database.a2a_agent_db import PROTOCOL_JSONRPC
 
         service = A2AClientService()
 
@@ -1040,7 +1040,7 @@ class TestDiscoverSingleFromNacos:
         mock_nacos_module = MagicMock()
         mock_nacos_module.NacosClient.return_value = mock_client
 
-        with patch.dict(sys.modules, {"management.services.agent.a2a.nacos": mock_nacos_module}):
+        with patch.dict(sys.modules, {"infrastructure.discovery.nacos": mock_nacos_module}):
             with patch("management.services.agent.a2a.catalog.A2AHttpClient") as MockClient:
                 mock_http = MockClient.return_value.__aenter__.return_value
                 mock_http.get_json = AsyncMock(return_value=mock_card)
@@ -1085,7 +1085,7 @@ class TestDiscoverSingleFromNacos:
         mock_nacos_module = MagicMock()
         mock_nacos_module.NacosClient.return_value = mock_client
 
-        with patch.dict(sys.modules, {"management.services.agent.a2a.nacos": mock_nacos_module}):
+        with patch.dict(sys.modules, {"infrastructure.discovery.nacos": mock_nacos_module}):
             result = await service._discover_single_from_nacos(
                 nacos_config=mock_nacos_config,
                 agent_name="test-agent",
@@ -1478,7 +1478,7 @@ class TestCallAgent:
             A2AClientService,
             AgentCallError
         )
-        from contracts.constants.constants import PROTOCOL_JSONRPC
+        from database.a2a_agent_db import PROTOCOL_JSONRPC
 
         service = A2AClientService()
 
@@ -1517,7 +1517,7 @@ class TestCallAgent:
     async def test_builds_http_json_payload(self):
         """Test builds HTTP+JSON payload for non-JSONRPC protocol."""
         from management.services.agent.a2a.catalog import A2AClientService
-        from contracts.constants.constants import PROTOCOL_HTTP_JSON
+        from database.a2a_agent_db import PROTOCOL_HTTP_JSON
 
         service = A2AClientService()
 
@@ -1554,7 +1554,7 @@ class TestCallAgent:
             A2AClientService,
             AgentCallError
         )
-        from contracts.constants.constants import PROTOCOL_JSONRPC
+        from database.a2a_agent_db import PROTOCOL_JSONRPC
 
         service = A2AClientService()
 
@@ -1595,7 +1595,7 @@ class TestCallAgent:
     async def test_raises_authentication_error_on_unauthorized_response(self):
         """Test unauthorized responses explain that configured credentials failed."""
         from management.services.agent.a2a.catalog import A2AClientService, AgentCallError
-        from management.services.agent.a2a.http_client import A2AHttpStatusError
+        from infrastructure.http.a2a import A2AHttpStatusError
 
         service = A2AClientService()
         mock_agent = {
@@ -1827,7 +1827,7 @@ class TestCallAgentStreaming:
     async def test_builds_json_rpc_payload_for_streaming(self):
         """Test builds JSON-RPC payload for streaming call."""
         from management.services.agent.a2a.catalog import A2AClientService
-        from contracts.constants.constants import PROTOCOL_JSONRPC
+        from database.a2a_agent_db import PROTOCOL_JSONRPC
 
         service = A2AClientService()
 
@@ -1866,7 +1866,7 @@ class TestCallAgentStreaming:
     async def test_builds_http_json_payload_for_streaming(self):
         """Test builds HTTP+JSON payload for streaming with HTTP+JSON protocol."""
         from management.services.agent.a2a.catalog import A2AClientService
-        from contracts.constants.constants import PROTOCOL_HTTP_JSON
+        from database.a2a_agent_db import PROTOCOL_HTTP_JSON
 
         service = A2AClientService()
 
@@ -1983,7 +1983,7 @@ class TestCallAgentStreaming:
     async def test_builds_streaming_url_with_message_stream_path(self):
         """Test builds streaming URL with /message:stream path."""
         from management.services.agent.a2a.catalog import A2AClientService
-        from contracts.constants.constants import PROTOCOL_HTTP_JSON
+        from database.a2a_agent_db import PROTOCOL_HTTP_JSON
 
         service = A2AClientService()
 
@@ -2199,7 +2199,7 @@ class TestDiscoverSingleFromNacosDetailed:
         mock_nacos_module = MagicMock()
         mock_nacos_module.NacosClient.return_value = mock_client
 
-        with patch.dict(sys.modules, {"management.services.agent.a2a.nacos": mock_nacos_module}):
+        with patch.dict(sys.modules, {"infrastructure.discovery.nacos": mock_nacos_module}):
             result = await service._discover_single_from_nacos(
                 nacos_config=mock_nacos_config,
                 agent_name="test-agent",
@@ -2243,7 +2243,7 @@ class TestDiscoverSingleFromNacosDetailed:
         mock_nacos_module = MagicMock()
         mock_nacos_module.NacosClient.return_value = mock_client
 
-        with patch.dict(sys.modules, {"management.services.agent.a2a.nacos": mock_nacos_module}):
+        with patch.dict(sys.modules, {"infrastructure.discovery.nacos": mock_nacos_module}):
             with patch("management.services.agent.a2a.catalog.A2AHttpClient") as MockClient:
                 mock_http = MockClient.return_value.__aenter__.return_value
                 mock_http.get_json = AsyncMock(return_value=mock_card)
@@ -2291,7 +2291,7 @@ class TestDiscoverSingleFromNacosDetailed:
         mock_nacos_module = MagicMock()
         mock_nacos_module.NacosClient.return_value = mock_client
 
-        with patch.dict(sys.modules, {"management.services.agent.a2a.nacos": mock_nacos_module}):
+        with patch.dict(sys.modules, {"infrastructure.discovery.nacos": mock_nacos_module}):
             with patch("management.services.agent.a2a.catalog.A2AHttpClient") as MockClient:
                 mock_http = MockClient.return_value.__aenter__.return_value
                 mock_http.get_json = AsyncMock(return_value=mock_card)
@@ -2392,7 +2392,7 @@ class TestCallAgentProtocolVariants:
     async def test_builds_http_json_non_streaming_url_without_duplicate(self):
         """Test HTTP+JSON non-streaming URL doesn't duplicate path."""
         from management.services.agent.a2a.catalog import A2AClientService
-        from contracts.constants.constants import PROTOCOL_HTTP_JSON
+        from database.a2a_agent_db import PROTOCOL_HTTP_JSON
 
         service = A2AClientService()
 

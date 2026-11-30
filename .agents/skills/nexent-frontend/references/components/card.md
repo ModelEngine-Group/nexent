@@ -14,15 +14,15 @@
 Tailwind CSS:
 
 ```text
-bg-[#fff] border-0 rounded-lg
+bg-[#fff] border-0 rounded-[8px]
 ```
 
-Use `rounded-lg` as the default radius and allow a caller-provided class to adjust it. Use Ant Design `Card` for the card behavior.
+Use `rounded-[8px]` as the default radius and allow a caller-provided class to adjust it. Use Ant Design `Card` for the card behavior.
 
-Use the native component with the central theme:
+Use the reusable component:
 
 ```tsx
-import { Card } from "antd";
+import { StandardCard } from "@/components/common/StandardCard";
 ```
 
 ## Agent repository tag row

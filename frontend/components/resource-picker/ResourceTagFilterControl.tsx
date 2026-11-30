@@ -7,22 +7,11 @@ import { useTranslation } from "react-i18next";
 import TagFilterPopover from "@/components/tag/TagFilterPopover";
 import type { useResourceTagFilter } from "@/hooks/useResourceTagFilter";
 
-type ResourceTagFilterState = ReturnType<typeof useResourceTagFilter>;
-
 export function ResourceTagFilterControl({
   filter,
   onChange,
 }: {
-  filter: Pick<
-    ResourceTagFilterState,
-    | "definitions"
-    | "predicates"
-    | "setPredicates"
-    | "loading"
-    | "error"
-    | "retry"
-  > &
-    Partial<Pick<ResourceTagFilterState, "filtering">>;
+  filter: ReturnType<typeof useResourceTagFilter>;
   onChange: () => void;
 }) {
   const { t } = useTranslation("common");

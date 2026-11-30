@@ -2,14 +2,12 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock, Mock
+import sys
+import types
 
 import pytest
 
-from management.services.agent import nl2agent as nl2agent_service
-from management.services.mcp import service as mcp_service
-from management.services.skill import service as skill_service
-from management.services.tool import configuration as tool_configuration
+from services import nl2agent_service as nl2agent_service
 
 CASE_ID = "UT-BE-AUTO-696FDBCE6806523B"
 _NORMAL_TOOL = "some_normal_tool"
@@ -24,7 +22,7 @@ def _make_tool(tool_id: int, name: str, source: str) -> dict:
         "is_available": True,
         "description": "",
         "description_zh": "",
-        "usage": "fixture-mcp" if source == "mcp" else None,
+        "usage": None,
         "params": [],
         "inputs": "{}",
         "labels": [],
@@ -40,11 +38,25 @@ class _FakeSkillService:
 
 
 def _install_catalog_dependencies(monkeypatch, tools: list) -> None:
-    monkeypatch.setattr(tool_configuration, "list_all_tools", AsyncMock(return_value=tools))
-    monkeypatch.setattr(skill_service, "SkillService", _FakeSkillService)
-    monkeypatch.setattr(mcp_service, "list_visible_mcp_records", Mock(return_value=(
-        [{"mcp_name": "fixture-mcp", "enabled": True}], None,
-    )))
+    tcs_name = "management.services.tool.configuration"
+    existing_tcs = sys.modules.get(tcs_name)
+
+    async def _fake_list_all_tools(tenant_id=None, labels=None):
+        return tools
+
+    if existing_tcs is None:
+        fake_tcs = types.ModuleType(tcs_name)
+        fake_tcs.list_all_tools = _fake_list_all_tools
+        monkeypatch.setitem(sys.modules, tcs_name, fake_tcs)
+    else:
+        monkeypatch.setattr(existing_tcs, "list_all_tools", _fake_list_all_tools)
+
+    for package in ("management", "management.services", "management.services.skill"):
+        monkeypatch.setitem(sys.modules, package, types.ModuleType(package))
+    service_name = "management.services.skill.service"
+    fake_service = types.ModuleType(service_name)
+    fake_service.SkillService = _FakeSkillService
+    monkeypatch.setitem(sys.modules, service_name, fake_service)
 
 
 @pytest.mark.case_id("UT-BE-AUTO-696FDBCE6806523B")

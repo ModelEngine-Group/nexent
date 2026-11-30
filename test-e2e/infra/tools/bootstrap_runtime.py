@@ -1,4 +1,3 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Standard-library-only bootstrap for a fresh developer or Ubuntu machine."""
 import argparse
 import json
@@ -11,23 +10,10 @@ from suite_runtime import BatchLock, logged
 
 
 def bootstrap_commands(repo):
-    backend = repo / "backend"
-    backend_sync = ["uv", "sync"]
-    if (backend / "uv.lock").is_file():
-        backend_sync.append("--locked")
-    backend_sync.extend(["--extra", "test", "--extra", "data-process"])
-    frontend = repo / "frontend"
-    frontend_commands = []
-    # The product lock remains machine-local; never refresh an existing graph silently.
-    if not (frontend / "package-lock.json").is_file():
-        frontend_commands.append((["npm", "install", "--package-lock-only", "--ignore-scripts",
-                                   "--legacy-peer-deps"], frontend))
-    frontend_commands.append((["npm", "ci", "--legacy-peer-deps"], frontend))
     return [
-        (backend_sync, backend),
+        (["uv", "sync", "--frozen", "--extra", "test", "--extra", "data-process"], repo / "backend"),
         (["uv", "pip", "install", "--python", "{runtime_python}", "--editable", str(repo / "sdk")], repo),
-        *frontend_commands,
-        (["node", str(repo / "frontend/node_modules/playwright/cli.js"), "install", "chromium"], repo),
+        (["npm", "ci"], repo / "frontend"),
         (["npm", "ci"], repo / "test-e2e/infra/automation/d1/frontend"),
         (["node", "ensure-product-react.mjs"], repo / "test-e2e/infra/automation/d1/frontend"),
         (["npm", "ci"], repo / "test-e2e/infra/automation/d4"),

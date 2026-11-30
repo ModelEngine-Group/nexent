@@ -1,5 +1,4 @@
 #!/bin/bash
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 # Ensure the script is executed with bash (required for arrays and [[ ]])
 if [ -z "$BASH_VERSION" ]; then
@@ -13,7 +12,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-CONST_FILE="$PROJECT_ROOT/backend/contracts/constants/environment.py"
+CONST_FILE="$PROJECT_ROOT/backend/consts/const.py"
 DEPLOY_OPTIONS_FILE="$SCRIPT_DIR/deploy.options"
 DEPLOYMENT_COMMON="$DEPLOY_ROOT/common/common.sh"
 VERSION_HELPER="$DEPLOY_ROOT/common/version.sh"
@@ -46,10 +45,8 @@ ENABLE_TERMINAL_SAVED="N"
 TERMINAL_MOUNT_DIR_SAVED="${TERMINAL_MOUNT_DIR:-}"
 APP_VERSION=""
 
-DOCKER_DEPLOY_CALLER_DIR="$(pwd -P)"
 cd "$SCRIPT_DIR"
 
-deployment_start_log "$PROJECT_ROOT" "$@" || exit 1
 deployment_source_root_env "$PROJECT_ROOT" "$PROJECT_ROOT/docker" || exit 1
 
 # Parse arg
@@ -565,11 +562,72 @@ generate_minio_ak_sk() {
   echo "   ✅ MinIO keys generated successfully"
 }
 
+generate_jwt() {
+  # Function to generate JWT token
+  local role=$1
+  local secret=$JWT_SECRET
+  local now=$(date +%s)
+  local exp=$((now + 157680000))
 
-generate_auth_keys() {
+  local header='{"alg":"HS256","typ":"JWT"}'
+  local header_base64=$(echo -n "$header" | base64 | tr -d '\n=' | tr '/+' '_-')
+
+  local payload="{\"role\":\"$role\",\"iss\":\"supabase\",\"iat\":$now,\"exp\":$exp}"
+  local payload_base64=$(echo -n "$payload" | base64 | tr -d '\n=' | tr '/+' '_-')
+
+  local signature=$(echo -n "$header_base64.$payload_base64" | openssl dgst -sha256 -hmac "$secret" -binary | base64 | tr -d '\n=' | tr '/+' '_-')
+
+  echo "$header_base64.$payload_base64.$signature"
+}
+
+generate_supabase_keys() {
+  if [ "$DEPLOYMENT_VERSION" != "full" ]; then
+    return 0
+  fi
+
+  echo "🔑 Checking Supabase keys..."
+
+  if [ "${DEPLOYMENT_ROTATE_SECRETS:-false}" != "true" ] \
+    && [ -n "${JWT_SECRET:-}" ] \
+    && [ -n "${SECRET_KEY_BASE:-}" ] \
+    && [ -n "${VAULT_ENC_KEY:-}" ] \
+    && [ -n "${SUPABASE_KEY:-}" ] \
+    && [ -n "${SERVICE_ROLE_KEY:-}" ]; then
+    echo "   Supabase secrets unchanged; reusing deploy/env/.env values"
+    return 0
+  fi
+
   if [ "${DEPLOYMENT_ROTATE_SECRETS:-false}" = "true" ] || [ -z "${JWT_SECRET:-}" ]; then
-    export JWT_SECRET="$(openssl rand -base64 32 | tr -d '[:space:]')"
+    export JWT_SECRET=$(openssl rand -base64 32 | tr -d '[:space:]')
     update_env_var "JWT_SECRET" "$JWT_SECRET"
+  fi
+  if [ "${DEPLOYMENT_ROTATE_SECRETS:-false}" = "true" ] || [ -z "${SECRET_KEY_BASE:-}" ]; then
+    export SECRET_KEY_BASE=$(openssl rand -base64 64 | tr -d '[:space:]')
+    update_env_var "SECRET_KEY_BASE" "$SECRET_KEY_BASE"
+  fi
+  if [ "${DEPLOYMENT_ROTATE_SECRETS:-false}" = "true" ] || [ -z "${VAULT_ENC_KEY:-}" ]; then
+    export VAULT_ENC_KEY=$(openssl rand -base64 32 | tr -d '[:space:]')
+    update_env_var "VAULT_ENC_KEY" "$VAULT_ENC_KEY"
+  fi
+
+  if [ "${DEPLOYMENT_ROTATE_SECRETS:-false}" = "true" ] || [ -z "${SUPABASE_KEY:-}" ]; then
+    SUPABASE_KEY=$(generate_jwt "anon")
+    export SUPABASE_KEY
+    update_env_var "SUPABASE_KEY" "$SUPABASE_KEY"
+  fi
+  if [ "${DEPLOYMENT_ROTATE_SECRETS:-false}" = "true" ] || [ -z "${SERVICE_ROLE_KEY:-}" ]; then
+    SERVICE_ROLE_KEY=$(generate_jwt "service_role")
+    export SERVICE_ROLE_KEY
+    update_env_var "SERVICE_ROLE_KEY" "$SERVICE_ROLE_KEY"
+  fi
+
+  set -a
+  source "$ROOT_ENV_FILE"
+  set +a
+  if [ "${DEPLOYMENT_ROTATE_SECRETS:-false}" = "true" ]; then
+    echo "   ✅ Supabase secrets rotated"
+  else
+    echo "   ✅ Missing Supabase secrets generated"
   fi
 }
 
@@ -601,14 +659,14 @@ generate_elasticsearch_api_key() {
   fi
 
   # Generate API key
-  deployment_run_logged printf '%s\n' 'Generating ELASTICSEARCH_API_KEY...'
+  echo "🔑 Generating ELASTICSEARCH_API_KEY..."
   API_KEY_JSON=$(docker exec nexent-elasticsearch curl -s -u "elastic:${ELASTIC_PASSWORD:-nexent@2025}" "http://localhost:9200/_security/api_key" -H "Content-Type: application/json" -d '{"name":"my_api_key","role_descriptors":{"my_role":{"cluster":["all"],"index":[{"names":["*"],"privileges":["all"]}]}}}')
 
   # Extract API key and add to .env
   ELASTICSEARCH_API_KEY=$(echo "$API_KEY_JSON" | grep -o '"encoded":"[^"]*"' | awk -F'"' '{print $4}')
+  echo "✅ ELASTICSEARCH_API_KEY Generated: $ELASTICSEARCH_API_KEY"
   if [ -n "$ELASTICSEARCH_API_KEY" ]; then
     update_env_var "ELASTICSEARCH_API_KEY" "$ELASTICSEARCH_API_KEY"
-    deployment_log "Elasticsearch API key saved to deploy/env/.env."
   fi
 }
 
@@ -629,7 +687,7 @@ generate_env_for_infrastructure() {
   # Export DEPLOYMENT_VERSION to ensure generate_env.sh can access it
   export DEPLOYMENT_VERSION
 
-  if DEPLOYMENT_ROOT_ENV="$ROOT_ENV_FILE" deployment_run_logged bash "$SCRIPT_DIR/generate_env.sh"; then
+  if DEPLOYMENT_ROOT_ENV="$ROOT_ENV_FILE" bash "$SCRIPT_DIR/generate_env.sh"; then
       echo "   ✅ deploy/env/.env updated successfully for infrastructure mode!"
       if [ -f "$ROOT_ENV_FILE" ]; then
           set -a
@@ -654,7 +712,7 @@ get_compose_version() {
   # Function to get the version of docker compose
   if command -v docker &> /dev/null; then
       version_output=$(docker compose version 2>/dev/null)
-      if [[ $version_output =~ v?([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+      if [[ $version_output =~ v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
           echo "v2 ${BASH_REMATCH[1]}"
           return 0
       fi
@@ -683,6 +741,12 @@ docker_monitoring_active_services() {
     phoenix)
       printf '%s\n' phoenix
       ;;
+    grafana)
+      printf '%s\n' tempo grafana
+      ;;
+    zipkin)
+      printf '%s\n' zipkin
+      ;;
     langfuse)
       printf '%s\n' langfuse-worker langfuse-web langfuse-clickhouse langfuse-minio langfuse-redis langfuse-postgres
       ;;
@@ -692,6 +756,9 @@ docker_monitoring_active_services() {
 docker_monitoring_profile_services() {
   printf '%s\n' \
     phoenix \
+    tempo \
+    grafana \
+    zipkin \
     langfuse-worker \
     langfuse-web \
     langfuse-clickhouse \
@@ -704,6 +771,9 @@ docker_monitoring_container_names() {
   printf '%s\n' \
     nexent-otel-collector \
     nexent-phoenix \
+    nexent-tempo \
+    nexent-grafana \
+    nexent-zipkin \
     nexent-langfuse-worker \
     nexent-langfuse-web \
     nexent-langfuse-clickhouse \
@@ -727,20 +797,20 @@ docker_monitoring_containers_exist() {
 }
 
 stop_monitoring_services() {
-  local all_profile_args=(--profile phoenix --profile langfuse)
+  local all_profile_args=(--profile phoenix --profile grafana --profile zipkin --profile langfuse)
 
   [ -f "$COMPOSE_DIR/docker-compose-monitoring.yml" ] || return 0
   docker_monitoring_containers_exist || return 0
 
   echo "🔭 Stopping monitoring services..."
-  if ! deployment_run_compose --env-file "$ROOT_ENV_FILE" --env-file "$MONITORING_ENV_FILE" "${all_profile_args[@]}" -f "$COMPOSE_DIR/docker-compose-monitoring.yml" down --remove-orphans; then
+  if ! ${docker_compose_command} --env-file "$ROOT_ENV_FILE" --env-file "$MONITORING_ENV_FILE" "${all_profile_args[@]}" -f "$COMPOSE_DIR/docker-compose-monitoring.yml" down --remove-orphans; then
     echo "   ❌ ERROR Failed to stop monitoring services"
     return 1
   fi
 }
 
 cleanup_stale_monitoring_services() {
-  local all_profile_args=(--profile phoenix --profile langfuse)
+  local all_profile_args=(--profile phoenix --profile grafana --profile zipkin --profile langfuse)
   local active_services
   local service
   local stale_services=()
@@ -756,8 +826,8 @@ cleanup_stale_monitoring_services() {
   [ "${#stale_services[@]}" -gt 0 ] || return 0
 
   echo "   🧹 Removing stale monitoring provider services..."
-  deployment_run_compose --env-file "$ROOT_ENV_FILE" --env-file "$MONITORING_ENV_FILE" "${all_profile_args[@]}" -f "$COMPOSE_DIR/docker-compose-monitoring.yml" stop "${stale_services[@]}" || true
-  if ! deployment_run_compose --env-file "$ROOT_ENV_FILE" --env-file "$MONITORING_ENV_FILE" "${all_profile_args[@]}" -f "$COMPOSE_DIR/docker-compose-monitoring.yml" rm -f "${stale_services[@]}"; then
+  ${docker_compose_command} --env-file "$ROOT_ENV_FILE" --env-file "$MONITORING_ENV_FILE" "${all_profile_args[@]}" -f "$COMPOSE_DIR/docker-compose-monitoring.yml" stop "${stale_services[@]}" >/dev/null 2>&1 || true
+  if ! ${docker_compose_command} --env-file "$ROOT_ENV_FILE" --env-file "$MONITORING_ENV_FILE" "${all_profile_args[@]}" -f "$COMPOSE_DIR/docker-compose-monitoring.yml" rm -f "${stale_services[@]}"; then
     echo "   ❌ ERROR Failed to remove stale monitoring services"
     return 1
   fi
@@ -788,7 +858,7 @@ pull_mcp_image() {
     echo "   💡 Skipping pull, using existing image"
   else
     echo "   📥 MCP image not found locally, pulling..."
-    if deployment_run_visible docker pull "${MCP_IMAGE_NAME}"; then
+    if docker pull "${MCP_IMAGE_NAME}"; then
       echo "   ✅ MCP image pulled successfully"
       echo "   💡 The image will be available when you need to start MCP services"
     else
@@ -829,7 +899,7 @@ pull_sandbox_image() {
     echo "   💡 Skipping pull, using existing image"
   else
     echo "   📥 Sandbox image not found locally, pulling..."
-    if deployment_run_visible docker pull "${SANDBOX_IMAGE_NAME}"; then
+    if docker pull "${SANDBOX_IMAGE_NAME}"; then
       echo "   ✅ Sandbox image pulled successfully"
       echo "   💡 The image will be available when agent sandbox runs are executed"
     else
@@ -861,7 +931,7 @@ reconcile_sandbox_container() {
   else
     echo "🔄 Sandbox mode or image changed; recreating the fixed Sandbox container (workspace volume is preserved)..."
   fi
-  deployment_run_visible docker rm -f "$container_name" || {
+  docker rm -f "$container_name" >/dev/null || {
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
       echo "❌ 无法移除旧的固定沙箱容器：$container_name"
     else
@@ -959,9 +1029,9 @@ update_env_var() {
   local value="$2"
   deployment_update_env_var_file "$ROOT_ENV_FILE" "$key" "$value"
   if [ "${DEPLOYMENT_LAST_ENV_WRITE_CHANGED:-false}" = "true" ]; then
-    deployment_run_logged printf '.env updated: %s\n' "$key"
+    echo "   📝 .env updated: $key"
   else
-    deployment_run_logged printf '.env unchanged: %s\n' "$key"
+    echo "   ↺ .env unchanged: $key"
   fi
 }
 
@@ -1085,14 +1155,6 @@ update_sql_files_checksum() {
   echo "   SQL files checksum: $NEXENT_SQL_FILES_CHECKSUM"
 }
 
-prepare_agent_workspace() {
-  local workspace="$ROOT_DIR/agent-workspace"
-  mkdir -p -- "$workspace" || return 1
-
-  # The sandbox user needs to traverse the bind root to reach its run directory.
-  [ -n "$(find -H "$workspace" -maxdepth 0 -perm -111 -print)" ] || chmod a+x -- "$workspace"
-}
-
 prepare_directory_and_data() {
   # Initialize the sql script permission
   chmod 644 "$SQL_DIR/init.sql"
@@ -1103,18 +1165,23 @@ prepare_directory_and_data() {
   create_dir_with_permission "$ROOT_DIR/minio/data" 775
   create_dir_with_permission "$ROOT_DIR/redis" 775
   create_dir_with_permission "$ROOT_DIR/memory-provider-plugins" 775
-  prepare_agent_workspace || return 1
   prepare_project_config_dir || return 1
   migrate_legacy_project_config || return 1
 
   cp -rn "$DOCKER_ASSETS_DIR/volumes" "$ROOT_DIR"
-  chmod -R 775 "$ROOT_DIR/volumes"
+  chmod -R 775 $ROOT_DIR/volumes
   echo "   📁 Directory $ROOT_DIR/volumes has been created and permissions set to 775."
 
+  mkdir -p "$ROOT_DIR/volumes/db/data" "$ROOT_DIR/volumes/db/init"
+  if [ -f "$SQL_DIR/supabase/init/data.sql" ]; then
+    cp -f "$SQL_DIR/supabase/init/data.sql" "$ROOT_DIR/volumes/db/init/data.sql"
+  fi
+  chmod -R 775 "$ROOT_DIR/volumes/db"
+  echo "   Supabase data directory initialized; SQL files are mounted from $SQL_DIR/supabase."
 
-  # Copy maintenance scripts for container access
+  # Copy sync_user_supabase2pg.py to ROOT_DIR for container access
   cp -rn "$DOCKER_ASSETS_DIR/scripts" "$ROOT_DIR"
-  chmod 644 "$ROOT_DIR/scripts/"*.py
+  chmod 644 "$ROOT_DIR/scripts/sync_user_supabase2pg.py"
   echo "   📁 update scripts copied to $ROOT_DIR"
 
   # Create nexent user workspace directory
@@ -1140,156 +1207,13 @@ prepare_directory_and_data() {
   echo ""
 }
 
-retire_legacy_northbound_container() {
-  # Remove only this project's old service; preserve images and volumes.
-  local legacy_identity
-  legacy_identity="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}/{{ index .Config.Labels "com.docker.compose.service" }}' nexent-northbound 2>/dev/null)" || return 0
-  if [ "$legacy_identity" != "nexent/nexent-northbound" ]; then
-    echo "ERROR: nexent-northbound is not the expected legacy Compose service; inspect it before upgrading."
-    return 1
-  fi
-  deployment_run_visible docker update --restart=no nexent-northbound || return 1
-  deployment_run_visible docker stop --time 30 nexent-northbound || return 1
-  deployment_run_visible docker rm nexent-northbound || return 1
-}
-
-prepare_core_service_deployment() {
-  local service image
-  local prepared_images=" "
-  if ! deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" config --quiet; then
-    echo "Error: invalid Compose configuration; existing business services remain running." >&2
-    return 1
-  fi
-
-  for service in "$@"; do
-    case "$service" in
-      nexent-config|nexent-mcp) image="${NEXENT_MANAGEMENT_IMAGE:-}" ;;
-      nexent-runtime) image="${NEXENT_RUNTIME_IMAGE:-}" ;;
-      nexent-ops) image="${NEXENT_OPS_IMAGE:-}" ;;
-      nexent-gateway) image="${NEXENT_GATEWAY_IMAGE:-}" ;;
-      nexent-web) image="${NEXENT_WEB_IMAGE:-}" ;;
-      nexent-data-process) image="${NEXENT_DATA_PROCESS_IMAGE:-}" ;;
-      *) image="${NEXENT_IMAGE:-}" ;;
-    esac
-    if [ -z "$image" ]; then
-      echo "Error: no image configured for $service." >&2
-      return 1
-    fi
-    case "$prepared_images" in *" $image "*) continue ;; esac
-    if ! docker image inspect "$image" >/dev/null 2>&1; then
-      if [ "${DEPLOYMENT_IMAGE_SOURCE:-}" = "local-latest" ]; then
-        echo "Error: local image $image is missing; build it before deploying." >&2
-        return 1
-      fi
-      deployment_run_visible docker pull "$image" || return 1
-    fi
-    prepared_images="$prepared_images$image "
-  done
-
-  case " $* " in
-    *" nexent-config "*)
-      # Override the SQL entrypoint: this preflight must not modify the database.
-      if ! MSYS2_ARG_CONV_EXCL="${MSYS2_ARG_CONV_EXCL:+$MSYS2_ARG_CONV_EXCL;}/opt/" \
-        deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" \
-        run --rm --no-deps --workdir /opt/backend --entrypoint sh nexent-config \
-        -c 'test -r management/services/agent/system_initialize.py && test -r management/services/agent/system_release.py'; then
-        echo "Error: the backend image cannot initialize/publish Workbench; rebuild the image before deploying." >&2
-        return 1
-      fi
-      ;;
-  esac
-}
-
-stop_legacy_workbench_writers() {
-  local matches container_id capability state
-  local writers=()
-  # Before shared Workbench, Config created tenant drafts from Agent and tenant requests.
-  matches="$(docker ps -q \
-    --filter "label=com.docker.compose.project=nexent" \
-    --filter "label=com.docker.compose.service=nexent-config")" || return 1
-  while IFS= read -r container_id; do
-    [ -n "$container_id" ] || continue
-    if ! capability="$(docker exec "$container_id" sh -c '
-      if [ -r /opt/backend/management/services/agent/system_initialize.py ] &&
-         [ -r /opt/backend/management/services/agent/system_release.py ]; then
-        printf shared
-      else
-        printf legacy
-      fi')"; then
-      echo "Error: could not inspect the running Config service; migration will not run." >&2
-      return 1
-    fi
-    case "$capability" in
-      shared) ;;
-      legacy) writers+=("$container_id") ;;
-      *) echo "Error: unexpected Config capability; migration will not run." >&2; return 1 ;;
-    esac
-  done <<< "$matches"
-  [ "${#writers[@]}" -gt 0 ] || return 0
-
-  # Use the planned Config service's connection settings without its migration entrypoint.
-  if ! state="$(
-    ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" \
-      run --rm --no-deps -T --entrypoint sh nexent-config -ec '
-        PGPASSWORD="${NEXENT_POSTGRES_PASSWORD:-${POSTGRES_PASSWORD:-}}" PGCONNECT_TIMEOUT=5 \
-          exec psql -XqAt -v ON_ERROR_STOP=1 -h "${POSTGRES_HOST:-nexent-postgresql}" \
-            -p "${POSTGRES_PORT:-5432}" -U "${POSTGRES_USER:-root}" -d "${POSTGRES_DB:-nexent}"
-      ' < "$SCRIPT_DIR/../sql/tools/check_shared_workbench.sql"
-  )"; then
-    echo "Error: could not check shared Workbench migration state." >&2
-    return 1
-  fi
-  case "$state" in
-    complete) return 0 ;;
-    pending) ;;
-    *) echo "Error: unexpected shared Workbench migration state." >&2; return 1 ;;
-  esac
-  echo "Stopping legacy Config writers for the pending shared Workbench migration..."
-  if ! deployment_run_visible docker stop --time 60 "${writers[@]}"; then
-    echo "Error: legacy Config writers could not be stopped; migration will not run." >&2
-    return 1
-  fi
-}
-
-publish_shared_workbench() {
-  # The config image entrypoint applies SQL before either Python command runs.
-  case " $DEPLOYMENT_SELECTED_DOCKER_SERVICES " in
-    *" nexent-config "*) ;;
-    *) return 0 ;;
-  esac
-
-  deployment_log "Applying database migrations and publishing shared Workbench..."
-  # Keep the attached container's SQL and Python output in the deployment log.
-  # Keep container paths literal in Git Bash while retaining host-path conversion.
-  if ! MSYS2_ARG_CONV_EXCL="${MSYS2_ARG_CONV_EXCL:+$MSYS2_ARG_CONV_EXCL;}/opt/" \
-    deployment_run_logged ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" \
-    run --rm --no-deps --workdir /opt/backend -T \
-    --env NEXENT_SQL_SKIP_IF_CURRENT=false \
-    --entrypoint /opt/nexent/scripts/start-backend.sh nexent-config \
-    sh -c 'python -m management.services.agent.system_initialize && python -m management.services.agent.system_release'; then
-    deployment_error "Shared Workbench initialization or publication failed."
-    return 1
-  fi
-}
-
-migrate_legacy_index_gateway() {
-  if ! deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application ||
-      ! deployment_csv_contains "$DEPLOYMENT_COMPONENTS" data-process; then
-    return 0
-  fi
-
-  if [ "$(deployment_get_env_var_file "$ROOT_ENV_FILE" ELASTICSEARCH_SERVICE)" = "http://nexent-config:5010/api" ]; then
-    deployment_update_env_var_file "$ROOT_ENV_FILE" ELASTICSEARCH_SERVICE "http://nexent-gateway:5013/api"
-  fi
-}
-
 deploy_core_services() {
   # Function to deploy core services
   local core_services=()
   local service
   for service in $DEPLOYMENT_SELECTED_DOCKER_SERVICES; do
     case "$service" in
-      nexent-config|nexent-runtime|nexent-mcp|nexent-gateway|nexent-web|nexent-data-process|nexent-ops)
+      nexent-config|nexent-runtime|nexent-mcp|nexent-northbound|nexent-web|nexent-data-process)
         core_services+=("$service")
         ;;
     esac
@@ -1300,22 +1224,8 @@ deploy_core_services() {
     return 0
   fi
 
-  prepare_core_service_deployment "${core_services[@]}" || return 1
-  case " ${core_services[*]} " in
-    *" nexent-config "*) stop_legacy_workbench_writers || return 1 ;;
-  esac
-  publish_shared_workbench || return 1
-
-  deployment_log "Starting core services: ${core_services[*]}"
-  if [[ " ${core_services[*]} " == *" nexent-gateway "* ]]; then
-    # Validate required secrets and the full composition before retiring a live entry.
-    if ! deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" config --quiet; then
-      echo "ERROR: Invalid Gateway deployment configuration; the legacy container was left unchanged."
-      return 1
-    fi
-    retire_legacy_northbound_container || return 1
-  fi
-  if ! deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" up -d "${core_services[@]}"; then
+  echo "👀 Starting core services: ${core_services[*]}"
+  if ! ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" up -d "${core_services[@]}"; then
     echo "   ❌ ERROR Failed to start core services"
     return 1
   fi
@@ -1328,7 +1238,7 @@ deploy_https_nginx() {
     # previously enabled deployment does not keep the proxy running.
     if ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent --profile https -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" ps -q nexent-nginx 2>/dev/null | grep -q .; then
       echo "Stopping Nginx HTTPS reverse proxy (HTTPS disabled)..."
-      if ! deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent --profile https -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" rm -sf nexent-nginx; then
+      if ! ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent --profile https -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" rm -sf nexent-nginx 2>/dev/null; then
         docker rm -f nexent-nginx 2>/dev/null || true
       fi
     fi
@@ -1338,8 +1248,8 @@ deploy_https_nginx() {
 
   deployment_https_prepare || return 1
 
-  deployment_log "Starting Nginx HTTPS reverse proxy..."
-  if ! deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent --profile https -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" up -d nexent-nginx; then
+  echo "🔒 Starting Nginx HTTPS reverse proxy (nexent-nginx)..."
+  if ! ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent --profile https -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" up -d nexent-nginx; then
     echo "   ❌ ERROR Failed to start nexent-nginx"
     return 1
   fi
@@ -1353,13 +1263,13 @@ stop_unselected_data_process_service() {
   [ -f "$compose_file" ] || return 0
 
   echo "data-process is not selected; stopping existing Docker container if present..."
-  deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent -f "$compose_file" stop nexent-data-process || true
-  deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent -f "$compose_file" rm -f nexent-data-process || true
+  ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent -f "$compose_file" stop nexent-data-process >/dev/null 2>&1 || true
+  ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent -f "$compose_file" rm -f nexent-data-process >/dev/null 2>&1 || true
 }
 
 deploy_infrastructure() {
   # Start infrastructure services (basic services only)
-  deployment_log "Starting infrastructure services..."
+  echo "🔧 Starting infrastructure services..."
   INFRA_SERVICES=""
 
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "infrastructure"; then
@@ -1373,7 +1283,7 @@ deploy_infrastructure() {
   fi
 
   if [ -n "$INFRA_SERVICES" ]; then
-    if ! deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" up -d $INFRA_SERVICES; then
+    if ! ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" up -d $INFRA_SERVICES; then
       echo "   ❌ ERROR Failed to start infrastructure services"
       return 1
     fi
@@ -1385,6 +1295,26 @@ deploy_infrastructure() {
     echo "🔧 Terminal tool container (openssh-server) is now available for AI agents"
   fi
 
+  # Deploy Supabase services based on selected components
+  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "supabase"; then
+      echo ""
+      echo "🔧 Starting Supabase services..."
+      # Check if the supabase compose file exists
+      if [ ! -f "$COMPOSE_DIR/docker-compose-supabase${COMPOSE_FILE_SUFFIX}" ]; then
+          echo "   ❌ ERROR Supabase compose file not found: $COMPOSE_DIR/docker-compose-supabase${COMPOSE_FILE_SUFFIX}"
+          return 1
+      fi
+
+      # Start Supabase services
+      if ! $docker_compose_command --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose-supabase${COMPOSE_FILE_SUFFIX}" up -d; then
+          echo "   ❌ ERROR Failed to start supabase services"
+          return 1
+      fi
+
+      echo "   ✅ Supabase services started successfully"
+  else
+      echo "   🚧 Skipping Supabase services..."
+  fi
 
   echo "   ✅ Infrastructure services started successfully"
 }
@@ -1407,57 +1337,42 @@ deploy_monitoring() {
 
   local profile_args=()
   case "$DEPLOYMENT_MONITORING_PROVIDER" in
-    phoenix|langfuse)
+    phoenix|grafana|zipkin|langfuse)
       profile_args+=(--profile "$DEPLOYMENT_MONITORING_PROVIDER")
       ;;
   esac
 
-  deployment_log "Starting monitoring services..."
+  echo "🔭 Starting monitoring services..."
   cleanup_stale_monitoring_services || return 1
-  if ! deployment_run_compose --env-file "$ROOT_ENV_FILE" --env-file "$MONITORING_ENV_FILE" "${profile_args[@]}" -f "$COMPOSE_DIR/docker-compose-monitoring.yml" up -d; then
+  if ! ${docker_compose_command} --env-file "$ROOT_ENV_FILE" --env-file "$MONITORING_ENV_FILE" "${profile_args[@]}" -f "$COMPOSE_DIR/docker-compose-monitoring.yml" up -d; then
     echo "   ❌ ERROR Failed to start monitoring services"
     return 1
   fi
 }
 
-resolve_docker_root_dir() {
-  local path="$1" base_dir="$2"
-  [ -n "$path" ] || return 1
-  [ "$path" != "-" ] || path="./-"
-  (
-    unset CDPATH
-    cd -- "$base_dir" && mkdir -p -- "$path" && cd -P -- "$path" || exit 1
-    if is_windows_env; then
-      pwd -W
-    else
-      pwd -P
-    fi
-  )
-}
-
 configure_root_dir_from_env() {
-  local root_dir root_dir_base="$DOCKER_DEPLOY_CALLER_DIR"
   if [ -n "$ROOT_DIR_PARAM" ]; then
-    root_dir="$ROOT_DIR_PARAM"
-    echo "   📁 Using ROOT_DIR from parameter: $root_dir"
-  elif root_dir="$(deployment_get_env_var_file "$ROOT_ENV_FILE" ROOT_DIR)"; then
-    # Preserve the host location of bind mounts from an existing relative value.
-    root_dir_base="$COMPOSE_DIR"
-    echo "   📁 Use existing ROOT_DIR path: $root_dir"
+    ROOT_DIR="$ROOT_DIR_PARAM"
+    echo "   📁 Using ROOT_DIR from parameter: $ROOT_DIR"
+    update_env_var "ROOT_DIR" "$ROOT_DIR"
+    persist_log_dir
+  elif grep -q "^ROOT_DIR=" "$ROOT_ENV_FILE"; then
+    ROOT_DIR="$(grep "^ROOT_DIR=" "$ROOT_ENV_FILE" | cut -d'=' -f2 | sed 's/^"//;s/"$//')"
+    echo "   📁 Use existing ROOT_DIR path: $ROOT_DIR"
+    persist_log_dir
   else
     local default_root_dir="$HOME/nexent-data"
     if deployment_should_prompt_root_dir && [ -t 0 ]; then
       local user_root_dir
-      IFS= read -r -p "   📁 Enter ROOT_DIR path (default: $default_root_dir): " user_root_dir
-      root_dir="${user_root_dir:-$default_root_dir}"
+      read -p "   📁 Enter ROOT_DIR path (default: $default_root_dir): " user_root_dir
+      ROOT_DIR="${user_root_dir:-$default_root_dir}"
     else
-      root_dir="$default_root_dir"
+      ROOT_DIR="$default_root_dir"
     fi
+    update_env_var "ROOT_DIR" "$ROOT_DIR"
+    persist_log_dir
   fi
-  ROOT_DIR="$(resolve_docker_root_dir "$root_dir" "$root_dir_base")" || return 1
-  update_env_var "ROOT_DIR" "$ROOT_DIR" || return 1
-  persist_log_dir || return 1
-  prepare_log_dir_on_host || return 1
+  prepare_log_dir_on_host
   export ROOT_DIR
   echo ""
   echo "--------------------------------"
@@ -1467,7 +1382,11 @@ configure_root_dir_from_env() {
 apply_deployment_common_config() {
   deployment_prepare_config "${ORIGINAL_ARGS[@]}" || return 1
 
-  export DEPLOYMENT_VERSION="${DEPLOYMENT_VERSION:-full}"
+  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "supabase"; then
+    export DEPLOYMENT_VERSION="full"
+  else
+    export DEPLOYMENT_VERSION="speed"
+  fi
   update_env_var "DEPLOYMENT_VERSION" "$DEPLOYMENT_VERSION"
 
   if [ "$DEPLOYMENT_PORT_POLICY" = "production" ]; then
@@ -1566,16 +1485,17 @@ wait_for_elasticsearch_healthy() {
   local retries=0
   local max_retries=${1:-60}  # Default 10 minutes, can be overridden
   while ! ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" ps nexent-elasticsearch | grep -q "healthy" && [ $retries -lt $max_retries ]; do
-      deployment_run_logged printf 'Waiting for Elasticsearch (attempt %s/%s)\n' "$((retries + 1))" "$max_retries"
+      echo "⏳ Waiting for Elasticsearch to become healthy... (attempt $((retries + 1))/$max_retries)"
       sleep 10
       retries=$((retries + 1))
   done
 
   if [ $retries -eq $max_retries ]; then
-      deployment_warn "Elasticsearch did not become healthy within the expected time."
+      echo "   ⚠️  Warning: Elasticsearch did not become healthy within expected time"
+      echo "     You may need to check the container logs and try again"
       return 0
   else
-      deployment_run_logged printf '%s\n' 'Elasticsearch is healthy.'
+      echo "   ✅ Elasticsearch is now healthy!"
       return 0
   fi
 }
@@ -1686,7 +1606,43 @@ select_terminal_tool() {
 }
 
 check_super_admin_user_exists() {
-  deployment_run_logged docker exec nexent-config python -m management.cli.account bootstrap-su --check >/dev/null
+  # Check if super admin user exists in Supabase
+  local email="${1:-suadmin@nexent.com}"
+  local curl_container="nexent-config"
+
+  # Determine which container to use for curl command
+  if [ "$DEPLOYMENT_MODE" = "infrastructure" ] || ! docker ps | grep -q "nexent-config"; then
+    if docker ps | grep -q "supabase-db-mini"; then
+      curl_container="supabase-db-mini"
+    else
+      echo "   ⚠️  Warning: Cannot check user existence - no suitable container available"
+      return 2  # Unknown status
+    fi
+  fi
+
+  # Try to query Supabase auth.users table directly (most reliable)
+  if [ "$DEPLOYMENT_VERSION" = "full" ] && docker ps | grep -q "supabase-db-mini"; then
+    local user_exists
+    user_exists=$(docker exec supabase-db-mini psql -U postgres -d "$SUPABASE_POSTGRES_DB" -t -c "SELECT COUNT(*) FROM auth.users WHERE email = '${email}';" 2>/dev/null | tr -d '[:space:]')
+    if [ "$user_exists" = "1" ]; then
+      return 0  # User exists
+    elif [ "$user_exists" = "0" ]; then
+      return 1  # User does not exist
+    fi
+  fi
+
+  # Fallback: Try to sign in with a dummy password to check if user exists
+  # This is less reliable but works when database access is not available
+  local test_response
+  test_response=$(docker exec "$curl_container" bash -c "curl -s -X POST http://kong:8000/auth/v1/token?grant_type=password -H \"apikey: ${SUPABASE_KEY}\" -H \"Content-Type: application/json\" -d '{\"email\":\"${email}\",\"password\":\"dummy_password_check\"}'" 2>/dev/null)
+
+  if echo "$test_response" | grep -q '"error_code":"invalid_credentials"'; then
+    return 0  # User exists (wrong password means user exists)
+  elif echo "$test_response" | grep -q '"error_code":"email_not_confirmed"'; then
+    return 0  # User exists
+  else
+    return 1  # User likely does not exist
+  fi
 }
 
 prompt_super_admin_password() {
@@ -1758,9 +1714,11 @@ create_default_super_admin_user() {
   chmod +x "$script_path"
 
   # Export the database configuration before either the create or repair path.
+  export SUPABASE_KEY
   export POSTGRES_USER
   export POSTGRES_DB
   export DEPLOYMENT_VERSION
+  export SUPABASE_POSTGRES_DB
   export DEPLOYMENT_MODE
 
   # Check if super admin user already exists
@@ -1777,11 +1735,10 @@ create_default_super_admin_user() {
       return 0
     fi
     return 1
-  elif [ $check_result -eq 3 ]; then
+  elif [ $check_result -eq 1 ]; then
     echo "   ℹ️  Super admin user (${email}) does not exist. Proceeding with creation..."
   else
-    echo "   Super administrator check failed. Inspect the command output above before retrying."
-    return 1
+    echo "   ⚠️  Warning: Could not determine if user exists. Proceeding with creation..."
   fi
 
   local password
@@ -1845,16 +1802,16 @@ main_deploy() {
   APP_VERSION="$(get_app_version)"
   if [ -z "$APP_VERSION" ]; then
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      echo "❌ 获取应用版本失败，请检查 VERSION 或 backend/contracts/constants/environment.py"
+      echo "❌ 获取应用版本失败，请检查 VERSION 或 backend/consts/const.py"
     else
-      echo "❌ Failed to get app version, please check VERSION or backend/contracts/constants/environment.py"
+      echo "❌ Failed to get app version, please check VERSION or backend/consts/const.py"
     fi
     exit 1
   fi
   if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-    deployment_log "应用版本：$APP_VERSION"
+    echo "🌐 应用版本：$APP_VERSION"
   else
-    deployment_log "Application version: $APP_VERSION"
+    echo "🌐 App version: $APP_VERSION"
   fi
 
   # Select deployment components, port policy, image source, and Sandbox mode via shared config.
@@ -1884,23 +1841,44 @@ main_deploy() {
   # Set NEXENT_MCP_DOCKER_IMAGE in .env file
   if [ -n "${NEXENT_MCP_DOCKER_IMAGE:-}" ]; then
     update_env_var "NEXENT_MCP_DOCKER_IMAGE" "${NEXENT_MCP_DOCKER_IMAGE}"
+    if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
+      echo "🔧 NEXENT_MCP_DOCKER_IMAGE 已设置为：${NEXENT_MCP_DOCKER_IMAGE}"
+    else
+      echo "🔧 NEXENT_MCP_DOCKER_IMAGE set to: ${NEXENT_MCP_DOCKER_IMAGE}"
+    fi
   else
-    deployment_run_logged printf '%s\n' 'NEXENT_MCP_DOCKER_IMAGE is unset. Using the default image.'
+    if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
+      echo "⚠️  环境中未找到 NEXENT_MCP_DOCKER_IMAGE，将使用代码默认值"
+    else
+      echo "⚠️  NEXENT_MCP_DOCKER_IMAGE not found in environment, will use default from code"
+    fi
   fi
 
   # Set NEXENT_SANDBOX_DOCKER_IMAGE in .env file
   if [ -n "${NEXENT_SANDBOX_IMAGE:-}" ]; then
     update_env_var "NEXENT_SANDBOX_DOCKER_IMAGE" "${NEXENT_SANDBOX_IMAGE}"
+    if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
+      echo "🔧 NEXENT_SANDBOX_DOCKER_IMAGE 已设置为：${NEXENT_SANDBOX_IMAGE}"
+    else
+      echo "🔧 NEXENT_SANDBOX_DOCKER_IMAGE set to: ${NEXENT_SANDBOX_IMAGE}"
+    fi
   else
-    deployment_run_logged printf '%s\n' 'NEXENT_SANDBOX_IMAGE is unset. Using the default image.'
+    if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
+      echo "⚠️  环境中未找到 NEXENT_SANDBOX_IMAGE，将使用代码默认值"
+    else
+      echo "⚠️  NEXENT_SANDBOX_IMAGE not found in environment, will use default from code"
+    fi
   fi
 
   update_env_var "NEXENT_SANDBOX_DEFAULT_LEVEL" "${NEXENT_SANDBOX_DEFAULT_LEVEL}"
-  deployment_run_logged printf 'Sandbox execution level: %s\n' "$NEXENT_SANDBOX_DEFAULT_LEVEL"
+  if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
+    echo "🔧 沙箱模式已设置为：${DEPLOYMENT_SANDBOX_MODE}（执行级别：${NEXENT_SANDBOX_DEFAULT_LEVEL}）"
+  else
+    echo "🔧 Sandbox mode set to: ${DEPLOYMENT_SANDBOX_MODE} (execution level: ${NEXENT_SANDBOX_DEFAULT_LEVEL})"
+  fi
 
   # Add permission
-  deployment_log "Preparing deployment directories and data..."
-  deployment_run_logged prepare_directory_and_data || {
+  prepare_directory_and_data || {
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
       echo "❌ 权限设置失败"
     else
@@ -1926,12 +1904,12 @@ main_deploy() {
   }
 
 
-  # Generate JWT signing key
-  generate_auth_keys || {
+  # Generate Supabase secrets
+  generate_supabase_keys || {
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      echo "❌ JWT signing key 生成失败"
+      echo "❌ Supabase secrets 生成失败"
     else
-      echo "❌ JWT signing key generation failed"
+      echo "❌ Supabase secrets generation failed"
     fi
     exit 1
   }
@@ -1960,7 +1938,6 @@ main_deploy() {
   stop_unselected_data_process_service
 
   # Generate Elasticsearch API key
-  deployment_log "Checking Elasticsearch and its API key..."
   generate_elasticsearch_api_key || {
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
       echo "❌ Elasticsearch API key 生成失败"
@@ -1985,17 +1962,25 @@ main_deploy() {
       exit 1
     }
 
-    # Bootstrap requires the application image and its completed migrations.
-    # Infrastructure-only deployments provision identities when the app is deployed.
-
+    # Create default super admin user (only for full version)
+    if [ "$DEPLOYMENT_VERSION" = "full" ]; then
+      create_default_super_admin_user || {
+        if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
+          echo "❌ 默认超级管理员创建失败"
+        else
+          echo "❌ Default super admin user creation failed"
+        fi
+        exit 1
+      }
+    fi
 
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      deployment_log "基础设施部署完成。"
+      echo "🎉 基础设施部署完成！"
       echo "     现在可以使用 dev containers 手动启动核心服务"
       echo "     环境变量文件：$ROOT_ENV_FILE"
       echo "💡 在项目根目录执行 'source deploy/env/.env' 可加载环境变量"
     else
-      deployment_log "Infrastructure deployment completed successfully."
+      echo "🎉 Infrastructure deployment completed successfully!"
       echo "     You can now start the core services manually using dev containers"
       echo "     Environment file available at: $ROOT_ENV_FILE"
       echo "💡 Use 'source deploy/env/.env' from the project root to load environment variables"
@@ -2012,12 +1997,6 @@ main_deploy() {
     return 0
   fi
 
-  # Complete historical import before application startup can create its marker table.
-  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
-    deployment_log "Checking for historical accounts to migrate..."
-    deployment_run_logged deployment_upgrade_local_accounts docker || exit 1
-  fi
-
   # Configure HTTPS state before core services start so nexent-web is created
   # with the right port mapping on the first run (avoids a recreate cycle).
   deploy_https_nginx || {
@@ -2028,9 +2007,6 @@ main_deploy() {
     fi
     exit 1
   }
-
-  # Migrate the previous full-stack indexing endpoint before starting the worker.
-  migrate_legacy_index_gateway || exit 1
 
   # Start core services
   deploy_core_services || {
@@ -2052,10 +2028,8 @@ main_deploy() {
   echo "--------------------------------"
   echo ""
 
-
   # Create default super admin user
   if [ "$DEPLOYMENT_VERSION" = "full" ]; then
-    deployment_log "Initializing the super administrator..."
     create_default_super_admin_user || {
       if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
         echo "❌ 默认超级管理员创建失败"
@@ -2076,9 +2050,11 @@ main_deploy() {
   pull_sandbox_image
 
   if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-    deployment_log "部署完成。应用地址：http://localhost:${NEXENT_WEB_PORT:-3000}"
+    echo "🎉  部署完成！"
+    echo "🌐  现在可以访问应用：http://localhost:${NEXENT_WEB_PORT:-3000}"
   else
-    deployment_log "Deployment completed. Application URL: http://localhost:${NEXENT_WEB_PORT:-3000}"
+    echo "🎉  Deployment completed successfully!"
+    echo "🌐  You can now access the application at http://localhost:${NEXENT_WEB_PORT:-3000}"
   fi
 }
 

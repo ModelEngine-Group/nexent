@@ -295,31 +295,22 @@ const ToolFallbackImpl = ({
   argsText,
   result,
   status,
-  isError,
   searchContent,
 }: ToolCallMessagePartProps & {
   searchContent?: ToolSearchSource[];
 }) => {
-  const displayStatus: ToolCallMessagePartStatus | undefined = isError
-    ? {
-        type: "incomplete",
-        reason: "error",
-        error: typeof result === "string" ? result : "Tool execution failed",
-      }
-    : status;
   const isCancelled =
-    displayStatus?.type === "incomplete" &&
-    displayStatus.reason === "cancelled";
+    status?.type === "incomplete" && status.reason === "cancelled";
 
   return (
     <ToolFallbackRoot>
-      <ToolFallbackTrigger toolName={toolName} status={displayStatus} />
+      <ToolFallbackTrigger toolName={toolName} status={status} />
       {!isCancelled && (
         <ToolFallbackContent>
           <ToolFallbackArgs argsText={argsText} />
           <ToolFallbackResult result={result} />
           <ToolFallbackSearchContent searchContent={searchContent} />
-          <ToolFallbackError status={displayStatus} />
+          <ToolFallbackError status={status} />
         </ToolFallbackContent>
       )}
     </ToolFallbackRoot>

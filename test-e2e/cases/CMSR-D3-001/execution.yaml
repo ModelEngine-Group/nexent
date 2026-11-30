@@ -9,10 +9,8 @@ implementations:
   file: test.py
   selector: CMSR-D3-001
   profiles: [mock]
-required_mock_services:
-- model-provider
 preparation:
   families: []
-  anchors: false
+  anchors: true
   special_assets: false
   d4_groups: []

@@ -88,24 +88,21 @@ it("missing or foreign pins cannot fail ordinary history or hide later rows", as
   expect(localStorage.getItem(pinKey)).toBe('["42","43"]');
 });
 
-it("leaves Agent-chat history to grouped loading even when a legacy pin scope is supplied", async () => {
+it("Agent chat retains its original list behavior even when a pin scope is supplied", async () => {
   localStorage.setItem(pinKey, '["42"]');
-  const list = vi.spyOn(conversationService, "getList");
+  vi.spyOn(conversationService, "getList").mockResolvedValue({
+    items: [listed],
+    metadata,
+  });
   const pins = vi.spyOn(conversationService, "getWorkbenchPins");
   const detail = vi.spyOn(conversationService, "getById");
-  const loadPins = vi.fn();
-  const adapter = createConversationThreadListAdapter(
+  const response = await createConversationThreadListAdapter(
     "agent_chat",
-    pinKey,
-    loadPins
-  );
-  expect(await adapter.list({})).toEqual({ threads: [] });
-  expect(await adapter.list({ after: "20" })).toEqual({ threads: [] });
-  expect(list).not.toHaveBeenCalled();
+    pinKey
+  ).list({});
+  expect(response.threads.map((item) => item.remoteId)).toEqual(["1"]);
   expect(detail).not.toHaveBeenCalled();
   expect(pins).not.toHaveBeenCalled();
-  expect(loadPins).not.toHaveBeenCalled();
-  expect(localStorage.getItem(pinKey)).toBe('["42"]');
 });
 
 it("unsent Workbench drafts have distinct local identities without backend creation", async () => {
@@ -119,18 +116,10 @@ it("unsent Workbench drafts have distinct local identities without backend creat
   expect(requests).not.toHaveBeenCalled();
 });
 
-it("ordinary Agent drafts have distinct local identities without backend creation", async () => {
-  const requests = vi.spyOn(globalThis, "fetch");
-  const adapter = createConversationThreadListAdapter("agent_chat");
-  expect(await adapter.initialize("draft-a")).toEqual({
-    remoteId: "agent-draft:draft-a",
-    externalId: "",
-  });
-  expect(await adapter.initialize("draft-b")).toEqual({
-    remoteId: "agent-draft:draft-b",
-    externalId: "",
-  });
-  expect(requests).not.toHaveBeenCalled();
+it("ordinary Agent conversation initialization retains its existing contract", async () => {
+  expect(
+    await createConversationThreadListAdapter("agent_chat").initialize("draft")
+  ).toEqual({ remoteId: "", externalId: "" });
 });
 
 it("uses an injected refreshed pin snapshot when reloading history and deduplicates the next page", async () => {
@@ -145,11 +134,13 @@ it("uses an injected refreshed pin snapshot when reloading history and deduplica
       metadata,
     });
   const network = vi.spyOn(conversationService, "getWorkbenchPins");
-  const load = vi.fn().mockResolvedValue({
-    items: [
-      { ...listed, conversation_id: 42, pinned_at: new Date().toISOString() },
-    ],
-  });
+  const load = vi
+    .fn()
+    .mockResolvedValue({
+      items: [
+        { ...listed, conversation_id: 42, pinned_at: new Date().toISOString() },
+      ],
+    });
   const adapter = createConversationThreadListAdapter(
     "workbench",
     pinKey,

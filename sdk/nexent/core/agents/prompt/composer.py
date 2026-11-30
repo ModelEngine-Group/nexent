@@ -11,10 +11,7 @@ from ...prompts import load_prompt
 from ..context.models import ContextItemInput, ContextItemType
 from .bundle import AgentPromptBundle, _thaw
 from .knowledge import render_knowledge_base_summaries, render_knowledge_scope_resources
-from .policies import with_common_behavior
 
-
-EXECUTOR_CONTEXT_IDS = frozenset({"system:sandbox_workspace_guidance", "system:restricted_python_execution"})
 
 _RENDERER = Environment(undefined=StrictUndefined, autoescape=False)
 
@@ -85,27 +82,6 @@ class AgentPromptComposer:
             })
         )
         return self.render_system_section("restricted_python_execution", authorized_imports=imports)
-
-    def executor_context_item(
-        self, *, sandbox_workspace_enabled: bool, restricted_python_authorized_imports: List[str] | None = None,
-    ) -> ContextItemInput | None:
-        if sandbox_workspace_enabled:
-            section = "sandbox_workspace_guidance"
-            text = self.render_system_section(section)
-            priority = 99
-        elif restricted_python_authorized_imports is not None:
-            section = "restricted_python_execution"
-            text = self.render_restricted_python_execution(restricted_python_authorized_imports)
-            priority = 25
-        else:
-            return None
-        if not text:
-            return None
-        return ContextItemInput(
-            id=f"system:{section}", type=ContextItemType.SYSTEM, content={"text": text},
-            source=(f"agent_prompt:{section}",), priority=priority,
-            metadata={"authority": "platform", "layout_order": 32},
-        )
 
     def render_human_interaction(self, *, preserves_executor: bool) -> HumanInteractionPrompts:
         policy = load_prompt(self.bundle.language, "agent/human_interaction")
@@ -179,12 +155,13 @@ class AgentPromptComposer:
                 100, 0, "platform",
             )
 
-        executor_context = self.executor_context_item(
-            sandbox_workspace_enabled=sandbox_workspace_enabled,
-            restricted_python_authorized_imports=restricted_python_authorized_imports,
-        )
-        if sandbox_workspace_enabled and executor_context is not None:
-            inputs.append(executor_context)
+        if sandbox_workspace_enabled:
+            add_system(
+                "sandbox_workspace_guidance",
+                composer.render_system_section("sandbox_workspace_guidance"),
+                99, 32,
+                "platform",
+            )
 
         if enable_memory_tool_policy:
             policy = load_prompt(language, "agent/memory_tool_policy")["policy"]
@@ -273,8 +250,7 @@ class AgentPromptComposer:
         if include_tools and tools:
             for name, tool in tools.items():
                 tool_name = getattr(tool, "name", name) if not isinstance(tool, dict) else tool.get("name", name)
-                is_proposal_tool = "create_scheduled_task_proposal" in (name, tool_name)
-                if is_proposal_tool and not enable_automation_tool_policy:
+                if name == "create_scheduled_task_proposal" or tool_name == "create_scheduled_task_proposal":
                     continue
                 payload = {
                     "name": name,
@@ -362,14 +338,19 @@ class AgentPromptComposer:
                         "authority": "agent",
                     },
                 ))
-        if not sandbox_workspace_enabled and executor_context is not None:
-            inputs.append(executor_context)
+        if not sandbox_workspace_enabled and restricted_python_authorized_imports is not None:
+            add_system(
+                "restricted_python_execution",
+                composer.render_restricted_python_execution(restricted_python_authorized_imports),
+                25, 32,
+                "platform",
+            )
         code_norms = (
             composer.render_system_section("outline_constraints") + "\n"
             + composer.render_system_section("code_norms")
         )
         add_system("code_norms", code_norms, 20, 31, "platform")
-        return with_common_behavior(inputs, language)
+        return inputs
 
     def compatibility_templates(self) -> dict[str, Any]:
         """Provide mutable legacy SDK templates without mutating the bundle."""

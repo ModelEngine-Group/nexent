@@ -1,9 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Unit tests for management.db.agent.catalog."""
+"""Unit tests for backend.database.agent_repository_db."""
 
-from test.common.contract_stubs import install_shared_contract_stub
-from test.common.contract_stubs import install_business_constant_stubs
 import sys
 from datetime import datetime
 from unittest.mock import MagicMock
@@ -19,8 +17,7 @@ consts_mock.const = MagicMock()
 consts_mock.const.CAN_EDIT_ALL_USER_ROLES = frozenset({"admin"})
 consts_mock.const.PERMISSION_EDIT = "edit"
 sys.modules["consts"] = consts_mock
-sys.modules["contracts.constants.environment"] = consts_mock.const
-install_business_constant_stubs(consts_mock.const)
+sys.modules["consts.const"] = consts_mock.const
 
 agent_repository_consts = MagicMock()
 agent_repository_consts.STATUS_NOT_SHARED = "not_shared"
@@ -30,7 +27,7 @@ agent_repository_consts.STATUS_SHARED = "shared"
 agent_repository_consts.OWNERSHIP_ALL = "all"
 agent_repository_consts.OWNERSHIP_CREATED = "created"
 agent_repository_consts.OWNERSHIP_OTHERS = "others"
-install_shared_contract_stub(agent_repository_consts, 'agent_repository')
+sys.modules["consts.agent_repository"] = agent_repository_consts
 
 boto3_mock = MagicMock()
 sys.modules["boto3"] = boto3_mock
@@ -39,21 +36,13 @@ client_mock = MagicMock()
 client_mock.get_db_session = MagicMock()
 client_mock.as_dict = MagicMock()
 client_mock.filter_property = MagicMock()
-sys.modules["infrastructure.rdb.client"] = client_mock
-sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-sys.modules["infrastructure.rdb.client"] = client_mock
-sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules["database.client"] = client_mock
+sys.modules["backend.database.client"] = client_mock
 
 group_db_mock = MagicMock()
 group_db_mock.query_group_ids_by_user = MagicMock(return_value=[])
-sys.modules["management.db.identity.group"] = group_db_mock
-sys.modules["management.db.identity.group"] = group_db_mock
+sys.modules["database.group_db"] = group_db_mock
+sys.modules["backend.database.group_db"] = group_db_mock
 
 
 class _AgentRepositoryModel:
@@ -115,11 +104,25 @@ db_models_mock = MagicMock()
 db_models_mock.AgentRepository = _AgentRepositoryModel
 db_models_mock.AgentInfo = _AgentInfoModel
 db_models_mock.AgentVersion = _AgentVersionModel
-sys.modules["management.db.models"] = db_models_mock
-sys.modules["management.db.models"] = db_models_mock
+sys.modules["database.db_models"] = db_models_mock
+sys.modules["backend.database.db_models"] = db_models_mock
 
-from management.db.agent import catalog as repo_db
-from management.db.agent.catalog import fetch_draft_agent_mine_metadata, get_agent_repository_by_agent_id, get_agent_repository_by_id, increment_agent_repository_downloads, insert_agent_repository_record, list_agent_repository_by_agent_ids, list_agent_repository_by_publisher, list_agent_repository_summaries, reset_agent_repository_status, sum_agent_repository_downloads_by_agent_ids, update_agent_repository_by_id, update_agent_repository_status_by_id, upsert_agent_repository_record
+from backend.database import agent_repository_db as repo_db  # noqa: E402
+from backend.database.agent_repository_db import (  # noqa: E402
+    fetch_draft_agent_mine_metadata,
+    get_agent_repository_by_agent_id,
+    get_agent_repository_by_id,
+    increment_agent_repository_downloads,
+    insert_agent_repository_record,
+    list_agent_repository_by_agent_ids,
+    list_agent_repository_by_publisher,
+    list_agent_repository_summaries,
+    reset_agent_repository_status,
+    sum_agent_repository_downloads_by_agent_ids,
+    update_agent_repository_by_id,
+    update_agent_repository_status_by_id,
+    upsert_agent_repository_record,
+)
 
 STATUS_NOT_SHARED = "not_shared"
 
@@ -162,7 +165,6 @@ class MockSummaryRow:
         defaults = {
             "agent_repository_id": 1,
             "agent_id": 10,
-            "version_no": 1,
             "author": "author",
             "submitted_by": None,
             "name": "test-agent",
@@ -509,12 +511,10 @@ def test_list_agent_repository_summaries_returns_expected_shape(monkeypatch, moc
     assert len(result) == 1
     assert result[0]["agent_repository_id"] == 2
     assert result[0]["agent_id"] == 20
-    assert result[0]["version_no"] == 1
     assert result[0]["create_time"] == datetime(2024, 1, 1)
     assert set(result[0].keys()) == {
         "agent_repository_id",
         "agent_id",
-        "version_no",
         "author",
         "submitted_by",
         "name",

@@ -6,7 +6,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Pencil,
-  CircleAlert,
   Trash2,
   ShieldCheck,
   Search,
@@ -82,8 +81,8 @@ const STATUS_LABEL_KEYS: Record<string, string> = {
 };
 
 const STATUS_FALLBACK_LABELS: Record<string, string> = {
-  available: "已连通",
-  unavailable: "连接失败",
+  available: "可用",
+  unavailable: "不可用",
   detecting: "检测中",
   not_detected: "未检测",
 };
@@ -437,18 +436,10 @@ function ModelRow({
             {statusLabel}
           </span>
         ) : (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span
-                tabIndex={0}
-                className="flex items-center gap-1.5 text-xs text-muted-foreground"
-              >
-                <span className={`size-2 rounded-full ${dotCls}`} />
-                {statusLabel}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>{t("model.status.lastCheckHint")}</TooltipContent>
-          </Tooltip>
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className={`size-2 rounded-full ${dotCls}`} />
+            {statusLabel}
+          </span>
         )}
       </div>
 
@@ -466,24 +457,10 @@ function ModelRow({
         </RowAction>
         <Can permission="model:update">
           <RowAction
-            label={
-              model.migrationStatus === "failed" ||
-              model.migrationReviewRequired
-                ? `${t("common.edit")} · ${t(model.migrationStatus === "failed" ? "modelMigration.failed" : "modelMigration.pending")}`
-                : t("common.edit", { defaultValue: "编辑" })
-            }
+            label={t("common.edit", { defaultValue: "编辑" })}
             onClick={onEdit}
           >
-            <span className="relative inline-flex">
-              <Pencil className="size-4" />
-              {(model.migrationStatus === "failed" ||
-                model.migrationReviewRequired) && (
-                <CircleAlert
-                  aria-hidden="true"
-                  className="absolute -right-1 -top-1 !size-2.5 fill-background text-destructive"
-                />
-              )}
-            </span>
+            <Pencil className="size-4" />
           </RowAction>
         </Can>
         <Can permission="model:delete">

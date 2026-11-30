@@ -3,10 +3,11 @@
 "use client";
 
 import { Fragment, useId, useMemo, useRef, type ReactNode } from "react";
-import { Button, Drawer, Input, Select } from "antd";
-import { Check, ChevronDown, RefreshCw, Search, X } from "lucide-react";
+import { Drawer, Input, Select } from "antd";
+import { Check, ChevronDown, RefreshCw, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { StandardCloseButton } from "@/components/common/StandardCloseButton";
 import { cn } from "@/lib/utils";
 import type {
   ResourcePickerTab,
@@ -213,7 +214,7 @@ export function ListHeader({
             onClick={onRefresh}
             disabled={refreshDisabled || refreshLoading}
             aria-busy={refreshLoading}
-            className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[var(--color-brand)] enabled:hover:text-[var(--color-brand-hover)] enabled:active:text-[var(--color-brand-active)] disabled:cursor-not-allowed disabled:text-[var(--color-text-disabled)]"
+            className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[#2673E5]"
           >
             <RefreshCw
               size={14}
@@ -318,9 +319,7 @@ export function ResourceTabs({
             onClick={() => onChange?.(tab.key)}
             className={cn(
               "cursor-pointer border-0 bg-transparent p-0 text-[14px] leading-[20px]",
-              activeKey === tab.key
-                ? "text-[var(--color-brand)]"
-                : "text-[var(--color-text-secondary)] hover:text-[var(--color-brand-hover)]"
+              activeKey === tab.key ? "text-[#2D5BB3]" : "text-[#737373]"
             )}
           >
             {tab.label}
@@ -586,7 +585,6 @@ export function ResourceDrawer({
 }: ResourceDrawerProps) {
   const { t } = useTranslation("common");
   const titleId = useId();
-  const confirmLabel = confirmText ?? t("resourcePicker.confirm", "确认");
   const handleClose = () => {
     if (!confirmLoading) onClose();
   };
@@ -600,7 +598,7 @@ export function ResourceDrawer({
       classNames={{ body: bodyClassName }}
       onClose={handleClose}
       closable={false}
-      mask={{ closable: true }}
+      mask={{ closable: false }}
       styles={{
         body: {
           padding: 24,
@@ -625,12 +623,8 @@ export function ResourceDrawer({
         >
           {title}
         </span>
-        <Button
-          type="text"
-          size="small"
-          aria-label={t("resourcePicker.close", "关闭")}
-          icon={<X size={14} />}
-          disabled={confirmLoading}
+        <StandardCloseButton
+          ariaLabel={t("resourcePicker.close", "关闭")}
           onClick={handleClose}
         />
       </div>
@@ -729,28 +723,30 @@ export function ResourceDrawer({
       </fieldset>
       <div
         data-picker-part="footer"
-        className="flex h-8 shrink-0 items-center justify-end gap-4"
+        className="flex shrink-0 justify-end gap-3"
       >
         {footerLeading && <div className="mr-auto">{footerLeading}</div>}
-        <Button
-          autoInsertSpace={false}
+        <button
+          type="button"
           onClick={handleClose}
           disabled={confirmLoading}
+          className="h-8 min-w-[89px] shrink-0 cursor-pointer whitespace-nowrap rounded-[2px] border border-[#C9C9C9] bg-white px-4 text-[14px] leading-[22px] text-[#191919]"
         >
           {closeText ?? t("resourcePicker.close", "关闭")}
-        </Button>
+        </button>
         {showConfirm && (
-          <Button
-            type="primary"
-            autoInsertSpace={false}
+          <button
+            type="button"
             onClick={onConfirm}
             disabled={disabled || confirmDisabled || confirmLoading}
-            loading={confirmLoading}
-            aria-label={confirmLabel}
             aria-busy={confirmLoading}
+            className="inline-flex h-8 min-w-[89px] shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[2px] border-0 bg-[#1476FF] px-4 text-[14px] leading-[22px] text-white"
           >
-            {confirmLabel}
-          </Button>
+            {confirmLoading && (
+              <RefreshCw aria-hidden size={14} className="animate-spin" />
+            )}
+            {confirmText ?? t("resourcePicker.confirm", "确认")}
+          </button>
         )}
       </div>
     </Drawer>

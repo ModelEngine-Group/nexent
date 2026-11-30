@@ -3,9 +3,10 @@
 
 import pytest
 
-from contracts.errors.exceptions import AgentNotFoundError, ForbiddenError
+from test.backend.services import test_agent_service as legacy
+from consts.exceptions import AgentNotFoundError, ForbiddenError
 from management.services.agent import authorization as service
-from contracts.errors.exceptions import AgentDraftEditError
+from consts.exceptions import AgentDraftEditError
 
 
 @pytest.mark.parametrize("code, error", [

@@ -4,8 +4,8 @@
 
 import pytest
 
-from contracts import agent as model
-from management.db.models import AgentInfo, TableBase
+from consts import model
+from database.db_models import AgentInfo, TableBase
 from management.services.agent import naming, prompt
 
 
@@ -42,17 +42,14 @@ def test_missing_default_resource_is_reported(mocker):
 
 @pytest.mark.parametrize("language", ["zh", "en"])
 @pytest.mark.parametrize("field", ["name", "display_name"])
-@pytest.mark.asyncio
-async def test_naming_renders_default_resources_without_private_lookup(mocker, language, field):
-    llm = mocker.patch.object(naming, "invoke_chat_prompt", return_value="fresh_name")
+def test_naming_renders_default_resources_without_private_lookup(mocker, language, field):
+    llm = mocker.patch.object(naming, "call_llm_for_system_prompt", return_value="fresh_name")
 
-    assert await naming.regenerate_agent_value(
+    assert naming.regenerate_agent_value(
         field, "old_name", ["old_name"], "Find deployment documentation", 1, "tenant",
-        language=language, agents_cache=[], user_id="actor",
+        language=language, agents_cache=[],
     ) == "fresh_name"
     request = llm.call_args.kwargs
-    assert request["user_id"] == "actor"
-    assert request["tenant_id"] == "tenant"
     assert request["system_prompt"].strip()
     assert "old_name" in request["user_prompt"]
     assert "Find deployment documentation" in request["user_prompt"]

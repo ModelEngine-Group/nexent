@@ -1,6 +1,4 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
-"""Unit tests for ``management.db.evaluation.runs``.
+"""Unit tests for ``backend.database.agent_evaluation_db``.
 
 Tests cover the persisted CRUD paths used by the agent evaluation feature:
 ``create_agent_evaluation`` (including the optional judge-model name lookup),
@@ -35,9 +33,9 @@ def session_factory():
 
     Returns ``(session, get_db_session_mock)`` where ``session`` is a MagicMock
     that captures attribute queries and ``get_db_session_mock`` is the mock
-    installed into ``management.db.evaluation.runs``.
+    installed into ``backend.database.agent_evaluation_db``.
     """
-    from management.db.evaluation import runs as agent_evaluation_db
+    from backend.database import agent_evaluation_db
 
     session = MagicMock(name="session")
     cm = MagicMock()
@@ -85,7 +83,7 @@ def _make_query_chain(session, results):
 
 class TestCreateAgentEvaluation:
     def test_creates_record_without_judge_model(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         # Two ``.scalar()`` calls: the evaluation_set name and (when
@@ -121,7 +119,7 @@ class TestCreateAgentEvaluation:
         assert session.flush.called
 
     def test_with_judge_model_resolves_display_name(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
 
@@ -154,7 +152,7 @@ class TestUpdateAgentEvaluationStatus:
         return q
 
     def test_updates_with_extra_fields(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         q = self._wire_chain(session)
@@ -180,7 +178,7 @@ class TestUpdateAgentEvaluationStatus:
         assert updates["progress_done"] == 3
 
     def test_minimal_update(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         q = self._wire_chain(session)
@@ -199,27 +197,6 @@ class TestUpdateAgentEvaluationStatus:
         assert "score_overall" not in updates
         assert "progress_done" not in updates
 
-    def test_terminal_write_checks_expected_status_in_caller_transaction(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
-
-        session, get_db_session = session_factory
-        query = self._wire_chain(session)
-        agent_evaluation_db.update_agent_evaluation_status(
-            agent_evaluation_id=7, tenant_id="tenant", status="COMPLETED", updated_by="actor",
-            expected_status="RUNNING", db_session=session,
-        )
-
-        get_db_session.assert_called_once_with(session)
-        identities, state = [entry.args for entry in query.filter.call_args_list]
-        assert {condition.left.key: condition.right.value for condition in identities} == {
-            "agent_evaluation_id": 7, "tenant_id": "tenant",
-        }
-        assert {condition.left.key: condition.right.value for condition in state} == {
-            "status": "RUNNING", "delete_flag": "N",
-        }
-        query.update.assert_called_once_with({"status": "COMPLETED", "updated_by": "actor"}, synchronize_session=False)
-        session.commit.assert_not_called()
-
 
 # ---------------------------------------------------------------------------
 # claim_agent_evaluation_run
@@ -234,7 +211,7 @@ class TestClaimAgentEvaluationRun:
         return query
 
     def test_claims_pending_run(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         query = self._wire_chain(session, 1)
@@ -245,28 +222,16 @@ class TestClaimAgentEvaluationRun:
             "status": "RUNNING",
             "updated_by": "u1",
         }
-        session.commit.assert_not_called()
+        session.commit.assert_called_once_with()
 
     def test_returns_false_when_run_was_claimed(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         self._wire_chain(session, 0)
 
         assert agent_evaluation_db.claim_agent_evaluation_run(7, "t1") is False
-        session.commit.assert_not_called()
-
-    def test_claim_uses_transaction_owned_by_the_caller(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
-
-        session, open_session = session_factory
-        query = self._wire_chain(session, 1)
-
-        assert agent_evaluation_db.claim_agent_evaluation_run(7, "t1", "u1", db_session=session)
-        open_session.assert_called_once_with(session)
-        filters = [str(condition) for condition in query.filter.call_args.args]
-        assert any("delete_flag" in condition for condition in filters)
-        session.commit.assert_not_called()
+        session.commit.assert_called_once_with()
 
 
 # ---------------------------------------------------------------------------
@@ -275,8 +240,8 @@ class TestClaimAgentEvaluationRun:
 
 class TestGetAgentEvaluation:
     def test_raises_value_error_when_not_found(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
-        from contracts.errors.exceptions import AppException
+        from backend.database import agent_evaluation_db
+        from consts.exceptions import AppException
 
         session, _ = session_factory
         # Force ``.first()`` to return None for the primary lookup.
@@ -295,7 +260,7 @@ class TestGetAgentEvaluation:
             )
 
     def test_returns_dict_with_name_resolutions(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
 
@@ -339,7 +304,7 @@ class TestGetAgentEvaluation:
         assert result["evaluation_set_name"] == "MySet"
 
     def test_agent_falls_back_to_programmatic_name(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         rec = MagicMock(name="AgentEvaluation")
@@ -375,7 +340,7 @@ class TestGetAgentEvaluation:
         assert result["judge_model_name"] is None
 
     def test_no_agent_found(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         rec = MagicMock(name="AgentEvaluation")
@@ -408,7 +373,7 @@ class TestGetAgentEvaluation:
         assert result["agent_name"] == ""
 
     def test_judge_model_falls_back_to_repo_name(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         rec = MagicMock(name="AgentEvaluation")
@@ -449,7 +414,7 @@ class TestGetAgentEvaluation:
 
 class TestListAgentEvaluationsByAgent:
     def test_returns_results_with_fail_count(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         r1 = MagicMock(name="r1")
@@ -461,8 +426,8 @@ class TestListAgentEvaluationsByAgent:
         r2.pass_count = 0
         r2.fail_count = 5
         rows = [
-            (r1, "Set1", "GPT-4", "Agent One"),
-            (r2, "Set2", "Claude", "Agent Two"),
+            (r1, "Set1", "GPT-4"),
+            (r2, "Set2", "Claude"),
         ]
         _make_query_chain(session, rows)
 
@@ -482,14 +447,14 @@ class TestListAgentEvaluationsByAgent:
         assert any(getattr(condition.operator, "__name__", "") == "in_op" for condition in filters)
 
     def test_handles_none_counts(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         r1 = MagicMock(name="r1")
         r1.progress_total = None
         r1.pass_count = None
         r1.fail_count = None
-        rows = [(r1, "Set1", "GPT-4", None)]
+        rows = [(r1, "Set1", "GPT-4")]
         _make_query_chain(session, rows)
         monkeypatch.setattr(agent_evaluation_db, "as_dict",
                             lambda _r: {"agent_evaluation_id": 1})
@@ -510,7 +475,7 @@ class TestListAgentEvaluationsByAgent:
 
 class TestCreateAgentEvaluationCases:
     def test_inserts_each_case_and_returns_count(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
 
@@ -535,7 +500,7 @@ class TestCreateAgentEvaluationCases:
 
 class TestUpdateAgentEvaluationCaseResult:
     def test_pass_status_trims_heavy_fields(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
 
@@ -573,7 +538,7 @@ class TestUpdateAgentEvaluationCaseResult:
         assert "label" not in updates
 
     def test_score_one_with_no_pass_status_also_trims(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         q = MagicMock(name="q")
@@ -601,7 +566,7 @@ class TestUpdateAgentEvaluationCaseResult:
         assert "label" not in updates
 
     def test_failure_keeps_heavy_fields(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         q = MagicMock(name="q")
@@ -629,7 +594,7 @@ class TestUpdateAgentEvaluationCaseResult:
 
     def test_zero_rows_only_logs_warning(self, session_factory):
         """rows == 0 must not raise; it only emits a warning log."""
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         q = MagicMock(name="q")
@@ -651,7 +616,7 @@ class TestUpdateAgentEvaluationCaseResult:
 
 class TestListCases:
     def test_returns_dict_list(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         rows = [MagicMock(name="r1"), MagicMock(name="r2")]
@@ -683,8 +648,8 @@ class TestListCases:
 
 class TestGetAgentEvaluationCase:
     def test_raises_when_not_found(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
-        from contracts.errors.exceptions import AppException
+        from backend.database import agent_evaluation_db
+        from consts.exceptions import AppException
 
         session, _ = session_factory
 
@@ -725,7 +690,7 @@ def _wire_hard_delete(session, all_results, n_queries):
 
 class TestHardDeleteAgentEvaluation:
     def test_cascades_cases_and_annotations(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         # 1) case-id SELECT → 2) annotations by case_id → 3) annotations by
@@ -746,7 +711,7 @@ class TestHardDeleteAgentEvaluation:
         session.commit.assert_called_once_with()
 
     def test_no_cases_skips_case_annotation_delete(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         # 1) case-id SELECT returns nothing (case_id branch skipped entirely) →
@@ -773,7 +738,7 @@ class TestHardDeleteAgentEvaluation:
 
 class TestUpdateAnalysisReport:
     def test_updates_and_commits(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         q = MagicMock(name="q")
@@ -795,7 +760,7 @@ class TestUpdateAnalysisReport:
 
 class TestApplyAnnotationFilters:
     def test_ignores_missing_or_mismatched_lists(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         base = MagicMock(name="base")
@@ -813,7 +778,7 @@ class TestApplyAnnotationFilters:
         assert pairs == 0
 
     def test_applies_pairs_including_empty_value(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         base = MagicMock(name="base")
@@ -836,7 +801,7 @@ class TestApplyAnnotationFilters:
 
 class TestApplyCaseSorting:
     def test_desc_score_sort(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         q = MagicMock(name="q")
@@ -846,7 +811,7 @@ class TestApplyCaseSorting:
         assert q.order_by.called
 
     def test_asc_score_sort(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         q = MagicMock(name="q")
@@ -856,7 +821,7 @@ class TestApplyCaseSorting:
         assert q.order_by.called
 
     def test_default_session_preserving_sort(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         q = MagicMock(name="q")
@@ -888,7 +853,7 @@ def _query_cases(session, rows):
 
 class TestListCasesFilters:
     def test_pass_filter_and_single_session_filter(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         _query_cases(session, [MagicMock(name="r1")])
@@ -903,7 +868,7 @@ class TestListCasesFilters:
         assert len(result["items"]) == 1
 
     def test_specific_session_filter(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         _query_cases(session, [])
@@ -916,7 +881,7 @@ class TestListCasesFilters:
         assert result["total"] == 0
 
     def test_annotation_pairs_filter(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         _query_cases(session, [MagicMock(name="r1")])
@@ -930,7 +895,7 @@ class TestListCasesFilters:
         assert result["total"] == 1
 
     def test_score_sort_by(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         _query_cases(session, [MagicMock(name="r1")])
@@ -950,7 +915,7 @@ class TestListCasesFilters:
 
 class TestGetEvaluationCaseScores:
     def test_returns_pass_score_reason(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         r1 = MagicMock(name="r1")
@@ -974,7 +939,7 @@ class TestGetEvaluationCaseScores:
 
 class TestGetAgentEvaluationCaseSuccess:
     def test_returns_dict(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         rec = MagicMock(name="rec")
@@ -992,7 +957,7 @@ class TestGetAgentEvaluationCaseSuccess:
 
 class TestUpdateAnnotationSchemaIds:
     def test_deletes_removed_schema_data(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         queries = [MagicMock(name=f"q{i}") for i in range(3)]
@@ -1012,7 +977,7 @@ class TestUpdateAnnotationSchemaIds:
         session.commit.assert_called_once()
 
     def test_no_removals_skips_delete(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         queries = [MagicMock(name=f"q{i}") for i in range(2)]
@@ -1036,7 +1001,7 @@ class TestUpdateAnnotationSchemaIds:
 
 class TestCountRuns:
     def test_count_active_runs_using_schema(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         q = MagicMock(name="q")
@@ -1048,7 +1013,7 @@ class TestCountRuns:
         assert n == 2
 
     def test_count_active_runs_with_lock(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         q = MagicMock(name="q")
@@ -1061,7 +1026,7 @@ class TestCountRuns:
         assert session.execute.called
 
     def test_count_total_runs(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         q = MagicMock(name="q")
@@ -1079,7 +1044,7 @@ class TestCountRuns:
 
 class TestCleanupAgedEvaluations:
     def test_deletes_aged_runs_and_virtual_sets(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         # q0: aged SELECT → [(eid1, set1, {no_set_mode}), (eid2, set2, None)]
@@ -1100,19 +1065,17 @@ class TestCleanupAgedEvaluations:
 
         hard_delete = MagicMock()
         monkeypatch.setattr(
-            "management.db.evaluation.sets.hard_delete_evaluation_set", hard_delete,
+            "database.evaluation_set_db.hard_delete_evaluation_set", hard_delete,
         )
 
         deleted = agent_evaluation_db.cleanup_aged_evaluations("t1", retention_days=30)
         assert deleted == 2
-        _, _, terminal_status = queries[0].filter.call_args.args
-        assert terminal_status.right.value == ["COMPLETED", "FAILED"]
         hard_delete.assert_called_once_with(10, "t1")
         session.commit.assert_called_once()
 
     def test_virtual_set_delete_failure_is_swallowed(self, session_factory, monkeypatch):
         """A failing cascade hard_delete of a virtual set must not abort cleanup."""
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         queries = [MagicMock(name=f"q{i}") for i in range(6)]
@@ -1127,7 +1090,7 @@ class TestCleanupAgedEvaluations:
             raise RuntimeError("db down")
 
         monkeypatch.setattr(
-            "management.db.evaluation.sets.hard_delete_evaluation_set", _boom,
+            "database.evaluation_set_db.hard_delete_evaluation_set", _boom,
         )
 
         deleted = agent_evaluation_db.cleanup_aged_evaluations("t1", retention_days=30)
@@ -1137,7 +1100,7 @@ class TestCleanupAgedEvaluations:
 
 class TestReapStaleRuns:
     def test_reaps_stale_runs(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         queries = [MagicMock(name=f"q{i}") for i in range(3)]
@@ -1151,15 +1114,10 @@ class TestReapStaleRuns:
         assert n == 2
         assert queries[1].update.called
         assert queries[2].update.called
-        tenant, status, stale_before, deleted = queries[0].filter.call_args.args
-        assert tenant.right.value == "t1"
-        assert status.right.value == "RUNNING"
-        assert stale_before.left.name == "update_time"
-        assert deleted.right.value == "N"
-        session.commit.assert_not_called()
+        session.commit.assert_called_once()
 
     def test_no_stale_runs(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         queries = [MagicMock(name="q")]
@@ -1173,7 +1131,7 @@ class TestReapStaleRuns:
 
 class TestStartupRecovery:
     def test_lists_only_tenants_with_running_work(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         query = MagicMock(name="query")
@@ -1191,7 +1149,7 @@ class TestStartupRecovery:
     def test_fails_interrupted_no_set_runs_and_their_pending_cases(
         self, session_factory
     ):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         queries = [MagicMock(name=f"q{i}") for i in range(3)]
@@ -1211,7 +1169,7 @@ class TestStartupRecovery:
         session.commit.assert_called_once_with()
 
     def test_pending_recovery_is_noop_when_there_are_no_runs(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         query = MagicMock(name="query")
@@ -1223,7 +1181,7 @@ class TestStartupRecovery:
         query.update.assert_not_called()
 
     def test_lists_dispatchable_pending_runs(self, session_factory, mocker):
-        from management.db.evaluation import runs as agent_evaluation_db
+        from backend.database import agent_evaluation_db
 
         session, _ = session_factory
         query = MagicMock(name="query")

@@ -41,18 +41,15 @@ def _profile(version: str = "2026-01") -> SimpleNamespace:
 @STAGE
 @pytest.mark.case_id("UT-BE-006")
 def test_auth_helpers_trust_only_validated_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
-    import management.services.permission.identity.session as auth_utils
-    import management.services.permission.identity.northbound as northbound_auth
+    from management.services.permission.identity import authentication_helpers as auth_utils
 
-    # Account persistence is an external boundary of this credential-helper case.
-    monkeypatch.setattr(northbound_auth, "require_active_account", lambda user_id: {"user_id": user_id})
-    monkeypatch.setattr(northbound_auth, "get_token_by_access_key", lambda key: None)
-    assert northbound_auth.validate_bearer_token("Bearer unsigned.payload.claims") == (False, None)
+    monkeypatch.setattr(auth_utils, "get_token_by_access_key", lambda key: None)
+    assert auth_utils.validate_bearer_token("Bearer unsigned.payload.claims") == (False, None)
     monkeypatch.setattr(
-        northbound_auth,
+        auth_utils,
         "get_token_by_access_key",
         lambda key: {"user_id": "u1", "delete_flag": "N"} if key == "verified" else None,
     )
-    valid, info = northbound_auth.validate_bearer_token("Bearer verified")
+    valid, info = auth_utils.validate_bearer_token("Bearer verified")
     assert valid is True and info and info["user_id"] == "u1"
     assert auth_utils.resolve_tenant_id_from_user_tenant_record({"tenant_id": "t1"}) == "t1"

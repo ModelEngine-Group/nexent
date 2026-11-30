@@ -1,5 +1,3 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 import os
 import sys
 
@@ -19,7 +17,7 @@ from management.services.model.capacity import (
     pick_provider_from_base_url,
     suggest_capacity,
 )
-from management.services.model import capacity as suggestion_module
+import management.services.model.capacity as suggestion_module
 
 
 class Profile:
@@ -112,8 +110,7 @@ def test_suggest_capacity_catalog_fuzzy_unique_final_segment():
     assert result.canonical_model_name == "Pro/moonshotai/Kimi-K2.6"
 
 
-def test_suggest_capacity_rejects_ambiguous_providerless_model(monkeypatch):
-    monkeypatch.setattr(suggestion_module, "_LITELLM_CACHE", {})
+def test_suggest_capacity_rejects_ambiguous_providerless_model():
     result = suggest_capacity(
         model_name="qwen-plus",
         base_url="http://localhost:8000/v1",
@@ -411,11 +408,16 @@ def test_fuzzy_catalog_match_returns_none_for_unrelated_name():
 
 @pytest.fixture(scope="module")
 def _pydantic_models():
-    """Lazy-load Pydantic models from contracts.agent, skipping the entire
+    """Lazy-load Pydantic models from consts.model, skipping the entire
     test group when the SDK import chain is unavailable (e.g. missing
     smolagents/mem0 in the test environment)."""
     try:
-        from contracts.model import CapacityCoverageBareModel, CapacityCoverageResponse, CapacitySuggestionRequestFields as CapacitySuggestionFields, ModelCapacitySuggestionResponse
+        from consts.model import (
+            CapacityCoverageBareModel,
+            CapacityCoverageResponse,
+            CapacitySuggestionFields,
+            ModelCapacitySuggestionResponse,
+        )
         return {
             "CapacitySuggestionFields": CapacitySuggestionFields,
             "ModelCapacitySuggestionResponse": ModelCapacitySuggestionResponse,
@@ -423,7 +425,7 @@ def _pydantic_models():
             "CapacityCoverageResponse": CapacityCoverageResponse,
         }
     except (ImportError, ModuleNotFoundError):
-        pytest.skip("contracts.agent import chain unavailable (missing SDK deps)")
+        pytest.skip("consts.model import chain unavailable (missing SDK deps)")
 
 
 def test_capacity_suggestion_fields_model_dump_shape(_pydantic_models):

@@ -1,14 +1,8 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
-import {
-  isGuideDismissed,
-  setGuideDismissed,
-  sharedGuideKey,
-  LEGACY_GUIDE_PREFIX,
-} from "@/lib/guidePreferences";
+const completedInMemory = new Set<string>();
+const GUIDE_VERSION = "v1";
 
 export function agentCreationGuideKey(tenantId: string, userId: string) {
-  return `${LEGACY_GUIDE_PREFIX}${encodeURIComponent(tenantId)}/${encodeURIComponent(userId)}`;
+  return `nexent.agent.creation-guide.${GUIDE_VERSION}/${encodeURIComponent(tenantId)}/${encodeURIComponent(userId)}`;
 }
 
 export function canStartAgentCreationGuide({
@@ -28,9 +22,20 @@ export function canStartAgentCreationGuide({
 }
 
 export function hasCompletedAgentCreationGuide(key: string) {
-  return isGuideDismissed(sharedGuideKey(key), "agent-creation", key);
+  try {
+    return (
+      completedInMemory.has(key) || window.localStorage.getItem(key) === "1"
+    );
+  } catch {
+    return completedInMemory.has(key);
+  }
 }
 
 export function completeAgentCreationGuide(key: string) {
-  setGuideDismissed(sharedGuideKey(key), "agent-creation", true);
+  completedInMemory.add(key);
+  try {
+    window.localStorage.setItem(key, "1");
+  } catch {
+    // A denied browser preference must not prevent editing the draft.
+  }
 }

@@ -2,14 +2,20 @@
 
 from typing import Any, Dict, List, Optional
 
-from contracts.authentication import AuthenticatedIdentity
-from contracts.constants.constants import STATUS_SHARED
-from contracts.constants.constants import SYSTEM_TENANT_ID
-from contracts.agent import AgentRepositorySnapshot
-from contracts.knowledge import KnowledgeBaseResolution
-from contracts.skill import SkillResolution
-from management.db.agent.repository import delete_agent_by_id
-from management.db.agent.catalog import get_agent_repository_by_id, increment_agent_repository_downloads, list_agent_repository_summaries, soft_delete_agent_repository_record
+from consts.agent_repository import STATUS_SHARED
+from consts.const import SYSTEM_TENANT_ID
+from consts.model import (
+    AgentRepositorySnapshot,
+    KnowledgeBaseResolution,
+    SkillResolution,
+)
+from database.agent_db import delete_agent_by_id
+from database.agent_repository_db import (
+    get_agent_repository_by_id,
+    increment_agent_repository_downloads,
+    list_agent_repository_summaries,
+    soft_delete_agent_repository_record,
+)
 from management.services.agent.service import (
     import_agent_impl,
     import_agent_with_skills_impl,
@@ -165,19 +171,18 @@ async def import_agent_from_repository_impl(
         raise ValueError("Repository listing has no agent snapshot")
 
     snapshot = AgentRepositorySnapshot.model_validate(agent_info_json)
-    identity = AuthenticatedIdentity(user_id or "repository-import", tenant_id)
     if snapshot.skills:
         result = await import_agent_with_skills_impl(
             snapshot,
             snapshot.skills,
-            identity,
+            authorization,
             skill_resolutions=skill_resolutions,
             resolve_name_conflicts=True,
         )
     else:
         result = await import_agent_impl(
             snapshot,
-            identity,
+            authorization,
             resolve_name_conflicts=True,
         )
 
@@ -215,7 +220,7 @@ def delete_official_agent_impl(
     import os
     import shutil
 
-    from contracts.constants.environment import OFFICIAL_AGENTS_PATH
+    from consts.const import OFFICIAL_AGENTS_PATH
 
     record = get_agent_repository_by_id(agent_repository_id, SYSTEM_TENANT_ID)
     if not record:
