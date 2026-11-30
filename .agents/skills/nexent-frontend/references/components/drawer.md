@@ -30,7 +30,9 @@ shadow-[-2px_0_12px_0_rgba(0,0,0,0.08)]
 
 The reusable component exposes a `width` prop for an adjusted width. The Ant Design `Drawer` width property controls the panel width.
 
-Use `mask={{ closable: false }}` so clicking the background does not close the drawer.
+Drawer masks block dismissal by default. The shared resource picker uses
+`mask={{ closable: true }}` to dismiss through the same close handler as the close icon.
+The handler keeps the drawer open while confirmation is in progress.
 
 ## Header
 
@@ -147,8 +149,10 @@ Button container Tailwind CSS:
 flex h-8 w-full shrink-0 flex-nowrap items-center justify-end gap-4
 ```
 
-Use the reusable component:
+Use the native component with the central theme:
 
 ```tsx
-import { StandardDrawer } from "@/components/common/StandardDrawer";
+import { Drawer } from "antd";
 ```
+
+The unused StandardDrawer was removed. Use native Drawer for current needs; introduce shared composition only when a real caller needs a common interaction contract.

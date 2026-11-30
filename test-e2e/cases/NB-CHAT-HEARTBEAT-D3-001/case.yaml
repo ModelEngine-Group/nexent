@@ -1,0 +1,62 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: NB-CHAT-HEARTBEAT-D3-001
+  feature_id: F-146
+  business_rule_ids: [F-146-RULE-04]
+  title: Northbound SSE remains readable through Gateway during a silent run
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify that the public Gateway forwards idle comments before a client
+    read deadline while the Management event source remains silent.
+  preconditions:
+  - Local loopback sockets and Python backend dependencies are available.
+  test_data:
+    variants: [new_conversation, existing_conversation, cursor_replay]
+    profile: mock
+    silence: A gated AgentOS event source with a test-shortened heartbeat interval.
+  steps:
+  - order: 1
+    action: Open a northbound chat start or replay over Gateway and keep the AgentOS
+      event source blocked before the next complete event.
+    expected: HTTP 200 with SSE, buffering disabled, and two comment-only frames
+      before individual read deadlines while the event source is still blocked.
+  - order: 2
+    action: Release the event source and read to the end of the same response.
+    expected: The original data and cursor arrive exactly once, then the stream ends
+      without another heartbeat.
+  - order: 3
+    action: Open a second stream, read its first comment while the event source is
+      blocked, and close the HTTP client response.
+    expected: The blocked Management subscription finalizes without a stop or restart
+      of the associated run.
+  expected_results:
+  - All three variants keep the Gateway stream active with complete SSE comments.
+  - One original event and cursor are delivered in order and the response completes.
+  - Client disconnect releases the request-owned event reader.
+  forbidden_side_effects:
+  - Do not attach a data field or event ID to a heartbeat or change the business event.
+  - Do not recreate or stop the run to keep the connection open or release a subscriber.
+  integration_boundary:
+  - Actual Gateway and Management northbound route over loopback HTTP with real AgentOS
+    public event presentation and a controlled AgentOS source. Runtime execution,
+    persistence and northbound credentials are outside this mock transport boundary.
+  observations:
+  - HTTP status and buffering header, raw SSE bytes, upstream read and close signals,
+    and run start and replay call counts.
+  cleanup:
+  - Close the HTTP client and case-owned Gateway and Management servers and sockets.
+  acceptance:
+  - id: AC-HEARTBEAT
+    description: Idle comments reach the HTTP client before a read deadline in both modes.
+    steps: [1, 2]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1, 2]
+  - id: AC-DETACH
+    description: A disconnect during silence releases the subscription.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [2]

@@ -8,7 +8,9 @@ from typing import Any, Dict, Optional
 
 from nexent.core.concurrency import run_blocking
 
-from consts.const import LANGUAGE, MESSAGE_ROLE, MODEL_CONFIG_MAPPING
+from contracts.constants.constants import LANGUAGE
+from contracts.constants.constants import MESSAGE_ROLE
+from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 
 logger = logging.getLogger("agent_automation.prompt_generator")
@@ -67,6 +69,12 @@ from contracts.automation import AutomationTaskContent
 def detect_instruction_language(instruction: str) -> str:
     """Select the prompt language from the extracted business action."""
     return LANGUAGE["ZH"] if re.search(r"[\u3400-\u9fff]", instruction) else LANGUAGE["EN"]
+
+
+PROPOSAL_CONFIRMATION_QUESTIONS = {
+    "zh": "定时任务草稿已生成。请核对任务和执行时间。要创建这个定时任务吗？可以回复「好」「可以」，或点击「创建任务」。",
+    "en": "The scheduled-task draft is ready. Review the task and schedule. Create this task? Reply “yes” or use the Create task button.",
+}
 
 
 def _normalize_model_output(content: str, fallback: str, max_length: int, source: str = "") -> str:

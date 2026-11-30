@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Unit tests for ``backend.apps.agent_evaluation_app``."""
+"""Unit tests for ``management.api.evaluation.agent_evaluation``."""
 
 import sys
 import types
@@ -95,24 +95,28 @@ for _name in (
     "management.services.evaluation.reporting.report",
     "management.services.agent.runtime_client",
     "database",
-    "database.agent_evaluation_db",
+    "management.db.evaluation.runs",
     "utils",
-    "management.services.permission.identity.authentication_helpers",
+    "management.services.permission.identity.session",
 ):
     _register_package(_name)
 sys.modules["management.services.evaluation.runs"] = MagicMock(name="agent_eval_svc")
 sys.modules["management.services.evaluation.reporting.report"] = MagicMock(name="report_svc")
 sys.modules["management.services.agent.runtime_client"] = MagicMock(name="runtime_proxy_svc")
-sys.modules["database.agent_evaluation_db"] = MagicMock(name="agent_eval_db")
-sys.modules["management.services.permission.identity.authentication_helpers"] = MagicMock(name="auth_utils")
+sys.modules["management.db.evaluation.runs"] = MagicMock(name="agent_eval_db")
+# The module is stubbed wholesale, so name the helper ``_safe_extract_language``
+# imports lazily; an unset attribute would make monkeypatch.setattr fail.
+_auth_utils_mock = MagicMock(name="auth_utils")
+_auth_utils_mock.parse_language_from_request = MagicMock(return_value="zh")
+sys.modules["management.services.permission.identity.session"] = _auth_utils_mock
 
 # Load the target module via spec so its ``from X import Y`` lookups hit the
 # stubs above.
 import importlib.util
 
 _spec = importlib.util.spec_from_file_location(
-    "backend.apps.agent_evaluation_app",
-    str(_BACKEND_DIR / "apps" / "agent_evaluation_app.py"),
+    "management.api.evaluation.agent_evaluation",
+    str(_BACKEND_DIR / 'management' / 'api' / 'evaluation' / 'agent_evaluation.py'),
 )
 agent_evaluation_app = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = agent_evaluation_app
@@ -137,13 +141,13 @@ def _app_module_state():
 
 
 def _exc(error_code, message):
-    from consts.exceptions import AppException
+    from contracts.errors.exceptions import AppException
 
     return AppException(error_code, message)
 
 
 def _code(name):
-    from consts.error_code import ErrorCode
+    from contracts.errors.codes import ErrorCode
 
     return getattr(ErrorCode, name)
 
@@ -152,7 +156,7 @@ def _code(name):
 def client():
     """Build a FastAPI TestClient with the agent-evaluation router mounted."""
     from fastapi import FastAPI
-    from middleware.exception_handler import ExceptionHandlerMiddleware
+    from runtime.api.exception_handler import ExceptionHandlerMiddleware
 
     app = FastAPI()
     app.add_middleware(ExceptionHandlerMiddleware)
@@ -164,7 +168,11 @@ def client():
 
 def _mock_impls(**overrides):
     """Replace the imported service/auth names on the app module with mocks."""
+    async def run_blocking(_label, fn, *, lane, owner, **kwargs):
+        return fn(**kwargs)
+
     defaults = {
+        "run_blocking": run_blocking,
         "get_current_user_id": MagicMock(return_value=("u1", "t1")),
         "get_current_user_info": MagicMock(return_value=("u1", "t1", "zh")),
         "create_agent_evaluation_run_impl": MagicMock(
@@ -182,7 +190,7 @@ def _mock_impls(**overrides):
             return_value={"items": [], "total": 0}
         ),
         "list_agent_evaluations_by_agent_impl": MagicMock(return_value=[{"id": 1}]),
-        "forward_agent_evaluation_trial_run": AsyncMock(return_value={"result": "ok"}),
+        "run_evaluation_trial_in_worker": MagicMock(return_value={"result": "ok"}),
         "generate_agent_evaluation_report_impl": MagicMock(
             return_value=(b"%PDF-1.4 fake", 0)
         ),
@@ -224,7 +232,7 @@ class TestCreateEvaluation:
         assert app.create_agent_evaluation_run_impl.call_args.kwargs["query_count"] == 5
 
     def test_401_on_unauthorized(self, client):
-        from consts.exceptions import UnauthorizedError
+        from contracts.errors.exceptions import UnauthorizedError
 
         _mock_impls(get_current_user_info=MagicMock(side_effect=UnauthorizedError()))
         response = client.post(
@@ -304,7 +312,7 @@ class TestListEvaluations:
         assert response.status_code == 500
 
     def test_401_on_unauthorized(self, client):
-        from consts.exceptions import UnauthorizedError
+        from contracts.errors.exceptions import UnauthorizedError
 
         _mock_impls(get_current_user_id=MagicMock(side_effect=UnauthorizedError()))
         response = client.get("/agent-evaluations?agent_ids=%5B1%5D")
@@ -351,7 +359,7 @@ class TestGetEvaluation:
         assert response.status_code == 500
 
     def test_401_on_unauthorized(self, client):
-        from consts.exceptions import UnauthorizedError
+        from contracts.errors.exceptions import UnauthorizedError
 
         _mock_impls(get_current_user_id=MagicMock(side_effect=UnauthorizedError()))
         response = client.get("/agent-evaluations/1")
@@ -384,7 +392,7 @@ class TestListCases:
         assert response.status_code == 500
 
     def test_401_on_unauthorized(self, client):
-        from consts.exceptions import UnauthorizedError
+        from contracts.errors.exceptions import UnauthorizedError
 
         _mock_impls(get_current_user_id=MagicMock(side_effect=UnauthorizedError()))
         response = client.get("/agent-evaluations/1/cases")
@@ -418,7 +426,7 @@ class TestStats:
         assert response.status_code == 500
 
     def test_401_on_unauthorized(self, client):
-        from consts.exceptions import UnauthorizedError
+        from contracts.errors.exceptions import UnauthorizedError
 
         _mock_impls(get_current_user_id=MagicMock(side_effect=UnauthorizedError()))
         response = client.get("/agent-evaluations/1/stats")
@@ -458,7 +466,7 @@ class TestDownloadReport:
         assert response.status_code == 500
 
     def test_401_on_unauthorized(self, client):
-        from consts.exceptions import UnauthorizedError
+        from contracts.errors.exceptions import UnauthorizedError
 
         _mock_impls(
             get_current_user_info=MagicMock(side_effect=UnauthorizedError())
@@ -507,7 +515,7 @@ class TestAnalyze:
         assert response.status_code == 500
 
     def test_401_on_unauthorized(self, client):
-        from consts.exceptions import UnauthorizedError
+        from contracts.errors.exceptions import UnauthorizedError
 
         _mock_impls(get_current_user_id=MagicMock(side_effect=UnauthorizedError()))
         response = client.post("/agent-evaluations/1/analyze")
@@ -539,7 +547,7 @@ class TestUpdateAnnotationSchemas:
         assert response.status_code == 500
 
     def test_401_on_unauthorized(self, client):
-        from consts.exceptions import UnauthorizedError
+        from contracts.errors.exceptions import UnauthorizedError
 
         _mock_impls(get_current_user_id=MagicMock(side_effect=UnauthorizedError()))
         response = client.put(
@@ -585,7 +593,7 @@ class TestDeleteEvaluation:
         assert response.status_code == 500
 
     def test_401_on_unauthorized(self, client):
-        from consts.exceptions import UnauthorizedError
+        from contracts.errors.exceptions import UnauthorizedError
 
         _mock_impls(get_current_user_id=MagicMock(side_effect=UnauthorizedError()))
         response = client.delete("/agent-evaluations/1")
@@ -620,10 +628,10 @@ class TestTrialRun:
         )
         assert response.status_code == 200
         assert response.json()["data"] == {"result": "ok"}
-        assert app.forward_agent_evaluation_trial_run.call_args.kwargs["query"] == "hello"
+        assert app.run_evaluation_trial_in_worker.call_args.kwargs["query"] == "hello"
 
     def test_401_on_unauthorized(self, client):
-        from consts.exceptions import UnauthorizedError
+        from contracts.errors.exceptions import UnauthorizedError
 
         _mock_impls(get_current_user_id=MagicMock(side_effect=UnauthorizedError()))
         response = client.post(
@@ -634,7 +642,7 @@ class TestTrialRun:
 
     def test_500_on_exception(self, client):
         _mock_impls(
-            forward_agent_evaluation_trial_run=AsyncMock(side_effect=RuntimeError("boom"))
+            run_evaluation_trial_in_worker=MagicMock(side_effect=RuntimeError("boom"))
         )
         response = client.post(
             "/agent-evaluations/trial-run",
@@ -644,7 +652,7 @@ class TestTrialRun:
 
     def test_app_exception_propagates(self, client):
         _mock_impls(
-            forward_agent_evaluation_trial_run=AsyncMock(
+            run_evaluation_trial_in_worker=MagicMock(
                 side_effect=_exc(_code("COMMON_RESOURCE_NOT_FOUND"), "missing")
             )
         )
@@ -653,6 +661,25 @@ class TestTrialRun:
             json={"agent_id": 1, "query": "q", "judge_model_id": 2},
         )
         assert response.status_code == 404
+
+    def test_runtime_upstream_error_is_forwarded(self, client):
+        from contracts.errors.exceptions import RuntimeUpstreamError
+
+        _mock_impls(
+            run_evaluation_trial_in_worker=MagicMock(
+                side_effect=RuntimeUpstreamError(
+                    status_code=400,
+                    content=b'{"code":"160209","message":"At least one published evaluator is required.","details":null}',
+                    headers={"content-type": "application/json"},
+                )
+            )
+        )
+        response = client.post(
+            "/agent-evaluations/trial-run",
+            json={"agent_id": 1, "query": "q", "judge_model_id": 2},
+        )
+        assert response.status_code == 400
+        assert response.json()["code"] == "160209"
 
 
 # ---------------------------------------------------------------------------
@@ -691,7 +718,7 @@ class TestSafeExtractors:
     def test_language_from_request(self, monkeypatch):
         request = MagicMock()
         monkeypatch.setattr(
-            sys.modules["management.services.permission.identity.authentication_helpers"],
+            sys.modules["management.services.permission.identity.session"],
             "parse_language_from_request",
             MagicMock(return_value="en"),
         )
@@ -700,7 +727,7 @@ class TestSafeExtractors:
     def test_language_fallback_on_error(self, monkeypatch):
         request = MagicMock()
         monkeypatch.setattr(
-            sys.modules["management.services.permission.identity.authentication_helpers"],
+            sys.modules["management.services.permission.identity.session"],
             "parse_language_from_request",
             MagicMock(side_effect=RuntimeError("boom")),
         )

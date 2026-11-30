@@ -10,11 +10,8 @@ import time
 from datetime import datetime, timedelta
 from typing import Optional
 
-from consts.scheduler import (
-    FREQUENCY_MAP,
-    SCHEDULER_CHECK_INTERVAL_SECONDS,
-)
-from database.knowledge_db import get_knowledge_bases_for_auto_summary
+from contracts.constants.constants import FREQUENCY_MAP, SCHEDULER_CHECK_INTERVAL_SECONDS
+from management.db.knowledge_base.repository import get_knowledge_bases_for_auto_summary
 from management.services.knowledge_base.service import ElasticSearchService, get_vector_db_core
 from management.services.configuration.tenant.settings import tenant_config_manager
 
@@ -35,7 +32,10 @@ def _parse_last_summary_time(last_summary_time) -> Optional[datetime]:
         return last_summary_time.replace(tzinfo=None)
     if isinstance(last_summary_time, str):
         try:
-            return datetime.fromisoformat(last_summary_time)
+            # ``as_dict`` appends a fake "Z" to naive local timestamps; strip
+            # the resulting tzinfo instead of converting, so wall-clock time
+            # stays comparable with datetime.now().
+            return datetime.fromisoformat(last_summary_time).replace(tzinfo=None)
         except (ValueError, TypeError):
             return None
     return None
@@ -126,6 +126,7 @@ def _run_auto_summary_for_kb(index_name: str, tenant_id: str):
             cluster_max_words=150,
             model_id=model_id,
             tenant_id=tenant_id,
+            user_id="auto_scheduler",
         )
         final_summary = merge_cluster_summaries(cluster_summaries)
 

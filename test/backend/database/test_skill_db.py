@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Unit tests for backend.database.skill_db module."""
+"""Unit tests for management.db.skill.repository module."""
+from test.common.contract_stubs import install_shared_contract_stub
+from test.common.contract_stubs import install_business_constant_stubs, install_business_contract_stubs
 import sys
 import os
 import types
@@ -16,12 +18,12 @@ from datetime import datetime
 @pytest.fixture(autouse=True)
 def _default_to_ordinary_agent(monkeypatch):
     """Isolate the Agent collaborator without importing its database graph."""
-    import backend.database as database_package
+    from management.db import agent as agent_package
 
-    agent_db_mock = types.ModuleType("backend.database.agent_db")
+    agent_db_mock = types.ModuleType("management.db.agent.repository")
     agent_db_mock.is_system_agent = MagicMock(return_value=False)
-    monkeypatch.setitem(sys.modules, "backend.database.agent_db", agent_db_mock)
-    monkeypatch.setattr(database_package, "agent_db", agent_db_mock, raising=False)
+    monkeypatch.setitem(sys.modules, "management.db.agent.repository", agent_db_mock)
+    monkeypatch.setattr(agent_package, "repository", agent_db_mock, raising=False)
 
 boto3_mock = MagicMock()
 sys.modules['boto3'] = boto3_mock
@@ -41,15 +43,16 @@ consts_mock.const.POSTGRES_PORT = 5432
 consts_mock.const.DEFAULT_TENANT_ID = "default_tenant"
 consts_mock.const.MAX_SKILLS_PER_TENANT = 1000
 sys.modules['consts'] = consts_mock
-sys.modules['consts.const'] = consts_mock.const
-sys.modules['consts.model'] = MagicMock()
+sys.modules['contracts.constants.environment'] = consts_mock.const
+install_business_constant_stubs(consts_mock.const)
+install_business_contract_stubs(MagicMock())
 
-error_code_mock = types.ModuleType('consts.error_code')
+error_code_mock = types.ModuleType('contracts.errors.codes')
 error_code_mock.ErrorCode = types.SimpleNamespace(
     TENANT_RESOURCE_EXCEEDED="120104",
     FILE_TOO_LARGE="000403",
 )
-exceptions_mock = types.ModuleType('consts.exceptions')
+exceptions_mock = types.ModuleType('contracts.errors.exceptions')
 
 class AppException(Exception):
     def __init__(self, _error_code=None, message=None, details=None):
@@ -63,8 +66,8 @@ class TenantResourceLimitError(AppException):
 
 exceptions_mock.AppException = AppException
 exceptions_mock.TenantResourceLimitError = TenantResourceLimitError
-sys.modules['consts.error_code'] = error_code_mock
-sys.modules['consts.exceptions'] = exceptions_mock
+install_shared_contract_stub(error_code_mock, 'error_code')
+install_shared_contract_stub(exceptions_mock, 'exceptions')
 
 client_mock = MagicMock()
 client_mock.MinioClient = MagicMock()
@@ -73,59 +76,51 @@ client_mock.db_client = MagicMock()
 client_mock.get_db_session = MagicMock()
 client_mock.as_dict = MagicMock()
 client_mock.filter_property = MagicMock()
-sys.modules['database.client'] = client_mock
-sys.modules['backend.database.client'] = client_mock
+sys.modules['infrastructure.rdb.client'] = client_mock
+sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
+from test.common.database_stubs import install_serialization_stub
+install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+from test.common.database_stubs import install_serialization_stub
+install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules['infrastructure.rdb.client'] = client_mock
+sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
+from test.common.database_stubs import install_serialization_stub
+install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 
 db_models_mock = MagicMock()
-sys.modules['database.db_models'] = db_models_mock
-sys.modules['backend.database.db_models'] = db_models_mock
+sys.modules['management.db.models'] = db_models_mock
+sys.modules['management.db.models'] = db_models_mock
 
 utils_skill_params_mock = MagicMock()
 utils_skill_params_mock.strip_params_comments_for_db = lambda x: x
-utils_str_utils_mock = types.ModuleType('management.db.serialization')
+utils_str_utils_mock = types.ModuleType('management.utils.serialization')
 utils_str_utils_mock.convert_list_to_string = lambda items: "" if items is None else ",".join(str(item) for item in items)
 utils_str_utils_mock.convert_string_to_list = (
     lambda items: [] if not items else [int(item.strip()) for item in items.split(",") if item.strip().isdigit()]
 )
 sys.modules['utils'] = MagicMock()
-sys.modules['management.services.permission.identity.authentication_helpers'] = MagicMock()
+sys.modules['management.services.permission.identity.session'] = MagicMock()
 sys.modules['management.services.skill.params'] = utils_skill_params_mock
-sys.modules['management.db.serialization'] = utils_str_utils_mock
+sys.modules['management.utils.serialization'] = utils_str_utils_mock
 sys.modules['backend.utils'] = MagicMock()
-sys.modules['backend.management.services.skill.params'] = utils_skill_params_mock
-sys.modules['management.db.serialization'] = utils_str_utils_mock
+sys.modules['management.services.skill.params'] = utils_skill_params_mock
+sys.modules['management.utils.serialization'] = utils_str_utils_mock
 
-from backend.database.skill_db import (
-    _params_value_for_db,
-    _build_skill_update_values,
-    _replace_skill_tool_relations,
-    create_or_update_skill_by_skill_info,
-    query_skill_instances_by_agent_id,
-    query_enabled_skill_instances,
-    query_skill_instance_by_id,
-    search_skills_for_agent,
-    delete_skills_by_agent_id,
-    delete_skill_instances_by_skill_id,
-    delete_skill_instances_by_tenant,
-    list_skill_permission_summaries,
-    list_skills,
-    get_skill_by_name,
-    get_skill_by_id,
-    get_skill_by_id_global,
-    create_skill,
-    update_skill,
-    update_skill_by_id,
-    delete_skill,
-    get_tool_names_by_ids,
-    get_tool_ids_by_names,
-    get_tool_names_by_skill_name,
-    get_skill_with_tool_names,
-    list_global_official_skills,
-    check_skill_list_initialized,
-    upsert_scanned_skills,
-    _get_tool_ids,
-    _to_dict,
-)
+from management.db.skill.repository import _params_value_for_db, _build_skill_update_values, _replace_skill_tool_relations, create_or_update_skill_by_skill_info, query_skill_instances_by_agent_id, query_enabled_skill_instances, query_skill_instance_by_id, search_skills_for_agent, delete_skills_by_agent_id, delete_skill_instances_by_skill_id, delete_skill_instances_by_tenant, list_skill_permission_summaries, list_skills, get_skill_by_name, get_skill_by_id, get_skill_by_id_global, create_skill, update_skill, update_skill_by_id, delete_skill, get_tool_names_by_ids, get_tool_ids_by_names, get_tool_names_by_skill_name, get_skill_with_tool_names, list_global_official_skills, check_skill_list_initialized, upsert_scanned_skills, _get_tool_ids, _to_dict
+
+
+def _system_config_snapshot(**changes):
+    from test.backend.configuration.helpers import system_config_snapshot
+
+    return system_config_snapshot(**changes)
+
+
+@pytest.fixture(autouse=True)
+def _default_system_configuration(monkeypatch):
+    monkeypatch.setattr(
+        "management.db.skill.repository.get_config_snapshot",
+        _system_config_snapshot,
+    )
 
 
 class MockSkillInstance:
@@ -211,7 +206,7 @@ class TestParamsValueForDb:
     def test_params_value_for_db_dict_with_comments(self, monkeypatch):
         """Test stripping _comment keys from dict."""
         monkeypatch.setattr(
-            "backend.database.skill_db.strip_params_comments_for_db",
+            "management.db.skill.repository.strip_params_comments_for_db",
             lambda x: {k: v for k, v in x.items() if k != '_comment'} if isinstance(x, dict) else x
         )
         input_data = {"key1": "value1", "_comment": "This is a comment"}
@@ -222,7 +217,7 @@ class TestParamsValueForDb:
     def test_params_value_for_db_nested_structure(self, monkeypatch):
         """Test handling nested dict structures."""
         monkeypatch.setattr(
-            "backend.database.skill_db.strip_params_comments_for_db",
+            "management.db.skill.repository.strip_params_comments_for_db",
             lambda x: x
         )
         input_data = {
@@ -231,6 +226,17 @@ class TestParamsValueForDb:
         }
         result = _params_value_for_db(input_data)
         assert "outer" in result
+
+
+@pytest.fixture(autouse=True)
+def isolated_denylist_policy(monkeypatch):
+    """Keep the database unit's stubbed ORM independent of the policy service."""
+    from management.db.skill import repository
+    from management.services.configuration import resource_denylist
+
+    monkeypatch.setattr(repository, "select", lambda *args: MagicMock())
+    monkeypatch.setattr(repository, "or_", lambda *args: MagicMock())
+    monkeypatch.setattr(resource_denylist, "require_skill_allowed", MagicMock())
 
 
 # ===== create_or_update_skill_by_skill_info Tests =====
@@ -259,9 +265,9 @@ class TestCreateOrUpdateSkillBySkillInfo:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -294,13 +300,13 @@ class TestCreateOrUpdateSkillBySkillInfo:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
         monkeypatch.setattr(
-            "backend.database.skill_db.filter_property",
+            "management.db.skill.repository.filter_property",
             lambda data, model: data
         )
 
@@ -320,7 +326,7 @@ class TestCreateOrUpdateSkillBySkillInfo:
                     setattr(self, key, value)
 
         monkeypatch.setattr(
-            "backend.database.skill_db.SkillInstance",
+            "management.db.skill.repository.SkillInstance",
             MockSkillInstanceClass
         )
         session.add = MagicMock()
@@ -355,9 +361,9 @@ class TestCreateOrUpdateSkillBySkillInfo:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -384,9 +390,9 @@ class TestCreateOrUpdateSkillBySkillInfo:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -421,9 +427,9 @@ class TestCreateOrUpdateSkillBySkillInfo:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -456,9 +462,9 @@ class TestCreateOrUpdateSkillBySkillInfo:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -497,9 +503,9 @@ class TestQuerySkillInstancesByAgentId:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -523,9 +529,9 @@ class TestQuerySkillInstancesByAgentId:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -548,9 +554,9 @@ class TestQuerySkillInstancesByAgentId:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -583,9 +589,9 @@ class TestQueryEnabledSkillInstances:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -608,9 +614,9 @@ class TestQueryEnabledSkillInstances:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -637,9 +643,9 @@ class TestQueryEnabledSkillInstances:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -673,9 +679,9 @@ class TestQuerySkillInstanceById:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -699,7 +705,7 @@ class TestQuerySkillInstanceById:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = query_skill_instance_by_id(10, 999, 'tenant1')
 
@@ -725,9 +731,9 @@ class TestQuerySkillInstanceById:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -761,9 +767,9 @@ class TestSearchSkillsForAgent:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -786,9 +792,9 @@ class TestSearchSkillsForAgent:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -814,9 +820,9 @@ class TestSearchSkillsForAgent:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -842,9 +848,9 @@ class TestSearchSkillsForAgent:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.as_dict",
+            "management.db.skill.repository.as_dict",
             lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
         )
 
@@ -871,7 +877,7 @@ class TestDeleteSkillsByAgentId:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         delete_skills_by_agent_id(1, 'tenant1', 'user1')
 
@@ -891,7 +897,7 @@ class TestDeleteSkillsByAgentId:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         delete_skills_by_agent_id(1, 'tenant1', 'user1', version_no=5)
 
@@ -910,7 +916,7 @@ class TestDeleteSkillsByAgentId:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         delete_skills_by_agent_id(1, 'tenant1', 'deleter_user')
 
@@ -921,7 +927,8 @@ class TestDeleteSkillsByAgentId:
     def test_delete_rejects_system_agent(self, monkeypatch):
         """UT-BE-SAL-012."""
         monkeypatch.setattr(
-            "backend.database.agent_db.is_system_agent",
+            sys.modules["management.db.agent.repository"],
+            "is_system_agent",
             lambda *_args, **_kwargs: True,
         )
 
@@ -947,7 +954,7 @@ class TestDeleteSkillInstancesBySkillId:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         delete_skill_instances_by_skill_id(5, 'user1')
 
@@ -966,7 +973,7 @@ class TestDeleteSkillInstancesBySkillId:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         delete_skill_instances_by_skill_id(5, 'skill_deleter')
 
@@ -987,7 +994,7 @@ class TestDeleteSkillInstancesBySkillId:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         delete_skill_instances_by_skill_id(999, 'user1')
 
@@ -1155,10 +1162,10 @@ class TestListSkills:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._get_tool_ids",
-            lambda s, skill_id: [1, 2] if skill_id == 1 else []
+            "management.db.skill.repository._get_tool_ids_by_skill_ids",
+            lambda s, skill_ids: {1: [1, 2], 2: []}
         )
 
         result = list_skills('tenant1')
@@ -1186,7 +1193,7 @@ class TestListSkills:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = list_skills('tenant1')
 
@@ -1210,7 +1217,7 @@ class TestListSkillPermissionSummaries:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session",
+            "management.db.skill.repository.get_db_session",
             lambda: mock_ctx,
         )
 
@@ -1245,9 +1252,9 @@ class TestGetSkillByName:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._get_tool_ids",
+            "management.db.skill.repository._get_tool_ids",
             lambda s, skill_id: [1, 2]
         )
 
@@ -1272,7 +1279,7 @@ class TestGetSkillByName:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = get_skill_by_name('nonexistent', 'tenant1')
 
@@ -1300,9 +1307,9 @@ class TestGetSkillById:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._get_tool_ids",
+            "management.db.skill.repository._get_tool_ids",
             lambda s, skill_id: [3]
         )
 
@@ -1326,7 +1333,7 @@ class TestGetSkillById:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = get_skill_by_id(999, 'tenant1')
 
@@ -1342,13 +1349,16 @@ class TestCreateSkill:
         """Creating a Skill at the tenant quota returns structured limit details."""
         session, query = mock_session
         query.filter.return_value.count.return_value = 1
-        monkeypatch.setattr("backend.database.skill_db.MAX_SKILLS_PER_TENANT", 1)
+        monkeypatch.setattr(
+            "management.db.skill.repository.get_config_snapshot",
+            lambda: _system_config_snapshot(MAX_SKILLS_PER_TENANT=1),
+        )
 
         mock_ctx = MagicMock()
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         with pytest.raises(AppException) as exc_info:
             create_skill({"name": "blocked"}, "tenant1")
@@ -1366,9 +1376,9 @@ class TestCreateSkill:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._params_value_for_db",
+            "management.db.skill.repository._params_value_for_db",
             lambda x: x
         )
 
@@ -1393,7 +1403,7 @@ class TestCreateSkill:
                     setattr(self, key, value)
 
         monkeypatch.setattr(
-            "backend.database.skill_db.SkillInfo",
+            "management.db.skill.repository.SkillInfo",
             MockSkillInfoClass
         )
         session.add = MagicMock()
@@ -1423,7 +1433,7 @@ class TestCreateSkill:
         mock_ctx = MagicMock()
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr("backend.database.skill_db.get_db_session", lambda: mock_ctx)
+        monkeypatch.setattr("management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         created = []
 
@@ -1436,7 +1446,7 @@ class TestCreateSkill:
                 for key, value in kwargs.items():
                     setattr(self, key, value)
 
-        monkeypatch.setattr("backend.database.skill_db.SkillInfo", MockSkillInfoClass)
+        monkeypatch.setattr("management.db.skill.repository.SkillInfo", MockSkillInfoClass)
         session.add = lambda value: created.append(value)
         session.flush = MagicMock()
         session.commit = MagicMock()
@@ -1453,9 +1463,9 @@ class TestCreateSkill:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._params_value_for_db",
+            "management.db.skill.repository._params_value_for_db",
             lambda x: x
         )
 
@@ -1492,11 +1502,11 @@ class TestCreateSkill:
                     setattr(self, key, value)
 
         monkeypatch.setattr(
-            "backend.database.skill_db.SkillInfo",
+            "management.db.skill.repository.SkillInfo",
             MockSkillInfoClass
         )
         monkeypatch.setattr(
-            "backend.database.skill_db.SkillToolRelation",
+            "management.db.skill.repository.SkillToolRelation",
             MockSkillToolRelationClass
         )
         session.add = MagicMock()
@@ -1540,7 +1550,7 @@ class TestUpdateSkill:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         with pytest.raises(ValueError, match="Skill not found"):
             update_skill('nonexistent', {}, 'tenant1')
@@ -1580,17 +1590,17 @@ class TestUpdateSkill:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._params_value_for_db",
+            "management.db.skill.repository._params_value_for_db",
             lambda x: x
         )
         monkeypatch.setattr(
-            "backend.database.skill_db._get_tool_ids",
+            "management.db.skill.repository._get_tool_ids",
             lambda s, skill_id: []
         )
         monkeypatch.setattr(
-            "backend.database.skill_db.sa_update",
+            "management.db.skill.repository.sa_update",
             lambda x: MagicMock()
         )
         session.execute = MagicMock()
@@ -1643,13 +1653,13 @@ class TestUpdateSkill:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._get_tool_ids",
+            "management.db.skill.repository._get_tool_ids",
             lambda s, skill_id: [1, 2]
         )
         monkeypatch.setattr(
-            "backend.database.skill_db.sa_update",
+            "management.db.skill.repository.sa_update",
             lambda x: MagicMock()
         )
         session.execute = MagicMock()
@@ -1665,7 +1675,7 @@ class TestUpdateSkill:
                     setattr(self, key, value)
 
         monkeypatch.setattr(
-            "backend.database.skill_db.SkillToolRelation",
+            "management.db.skill.repository.SkillToolRelation",
             MockSkillToolRelationClass
         )
 
@@ -1702,9 +1712,9 @@ class TestUpdateSkill:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db.sa_update",
+            "management.db.skill.repository.sa_update",
             lambda x: MagicMock()
         )
         session.execute = MagicMock()
@@ -1751,17 +1761,17 @@ class TestUpdateSkill:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._params_value_for_db",
+            "management.db.skill.repository._params_value_for_db",
             lambda x: x
         )
         monkeypatch.setattr(
-            "backend.database.skill_db._get_tool_ids",
+            "management.db.skill.repository._get_tool_ids",
             lambda s, skill_id: []
         )
         monkeypatch.setattr(
-            "backend.database.skill_db.sa_update",
+            "management.db.skill.repository.sa_update",
             lambda x: MagicMock()
         )
         session.execute = MagicMock()
@@ -1812,13 +1822,13 @@ class TestUpdateSkill:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._get_tool_ids",
+            "management.db.skill.repository._get_tool_ids",
             lambda s, skill_id: []
         )
         monkeypatch.setattr(
-            "backend.database.skill_db.sa_update",
+            "management.db.skill.repository.sa_update",
             lambda x: MagicMock()
         )
         session.execute = MagicMock()
@@ -1850,7 +1860,7 @@ class TestDeleteSkill:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = delete_skill('nonexistent', 'tenant1')
 
@@ -1876,7 +1886,7 @@ class TestDeleteSkill:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         session.commit = MagicMock()
 
         result = delete_skill('to_delete', 'tenant1', updated_by='deleter1')
@@ -1905,7 +1915,7 @@ class TestDeleteSkill:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         session.commit = MagicMock()
 
         result = delete_skill('to_delete', 'tenant1')
@@ -1926,7 +1936,7 @@ class TestDeleteSkill:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = delete_skill('already_deleted_skill', 'tenant1')
 
@@ -1979,7 +1989,7 @@ class TestGetToolIdsByNames:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = get_tool_ids_by_names([], 'tenant1')
 
@@ -2004,7 +2014,7 @@ class TestGetToolIdsByNames:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = get_tool_ids_by_names(['tool_a', 'tool_b'], 'tenant1')
 
@@ -2030,7 +2040,7 @@ class TestGetToolNamesBySkillName:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = get_tool_names_by_skill_name('nonexistent', 'tenant1')
 
@@ -2052,13 +2062,13 @@ class TestGetToolNamesBySkillName:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._get_tool_ids",
+            "management.db.skill.repository._get_tool_ids",
             lambda s, skill_id: [1, 2]
         )
         monkeypatch.setattr(
-            "backend.database.skill_db.get_tool_names_by_ids",
+            "management.db.skill.repository.get_tool_names_by_ids",
             lambda s, ids: ['tool_a', 'tool_b']
         )
 
@@ -2086,7 +2096,7 @@ class TestGetSkillWithToolNames:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = get_skill_with_tool_names('nonexistent', 'tenant1')
 
@@ -2108,13 +2118,13 @@ class TestGetSkillWithToolNames:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._get_tool_ids",
+            "management.db.skill.repository._get_tool_ids",
             lambda s, skill_id: [1, 2]
         )
         monkeypatch.setattr(
-            "backend.database.skill_db.get_tool_names_by_ids",
+            "management.db.skill.repository.get_tool_names_by_ids",
             lambda s, ids: ['tool_a', 'tool_b']
         )
 
@@ -2145,7 +2155,7 @@ class TestDeleteSkillInstancesByTenant:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         session.commit = MagicMock()
 
         result = delete_skill_instances_by_tenant('tenant1', 'user1')
@@ -2166,7 +2176,7 @@ class TestDeleteSkillInstancesByTenant:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         session.commit = MagicMock()
 
         result = delete_skill_instances_by_tenant('nonexistent_tenant', 'user1')
@@ -2195,9 +2205,9 @@ class TestGetSkillByIdGlobal:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._get_tool_ids",
+            "management.db.skill.repository._get_tool_ids",
             lambda s, skill_id: [3]
         )
 
@@ -2220,7 +2230,7 @@ class TestGetSkillByIdGlobal:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = get_skill_by_id_global(999)
 
@@ -2249,7 +2259,7 @@ class TestListGlobalOfficialSkills:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = list_global_official_skills()
 
@@ -2271,7 +2281,7 @@ class TestListGlobalOfficialSkills:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = list_global_official_skills()
 
@@ -2297,7 +2307,7 @@ class TestCheckSkillListInitialized:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = check_skill_list_initialized('tenant1')
 
@@ -2317,7 +2327,7 @@ class TestCheckSkillListInitialized:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
 
         result = check_skill_list_initialized('tenant1')
 
@@ -2343,9 +2353,9 @@ class TestUpsertScannedSkills:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._params_value_for_db",
+            "management.db.skill.repository._params_value_for_db",
             lambda x: x
         )
         session.add = MagicMock()
@@ -2385,9 +2395,9 @@ class TestUpsertScannedSkills:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._params_value_for_db",
+            "management.db.skill.repository._params_value_for_db",
             lambda x: x
         )
 
@@ -2420,9 +2430,9 @@ class TestUpsertScannedSkills:
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
-            "backend.database.skill_db.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
         monkeypatch.setattr(
-            "backend.database.skill_db._params_value_for_db",
+            "management.db.skill.repository._params_value_for_db",
             lambda x: x
         )
         session.add = MagicMock()
@@ -2494,7 +2504,7 @@ class TestReplaceSkillToolRelations:
                     setattr(self, key, value)
 
         monkeypatch.setattr(
-            "backend.database.skill_db.SkillToolRelation",
+            "management.db.skill.repository.SkillToolRelation",
             MockSkillToolRelationClass,
         )
         mock_delete = MagicMock()
@@ -2533,7 +2543,7 @@ class TestUpdateSkillById:
         mock_ctx = MagicMock()
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr("backend.database.skill_db.get_db_session", lambda: mock_ctx)
+        monkeypatch.setattr("management.db.skill.repository.get_db_session", lambda: mock_ctx)
         with pytest.raises(ValueError, match="Skill not found"):
             update_skill_by_id(999, {"description": "new"}, "tenant1")
 
@@ -2556,9 +2566,9 @@ class TestUpdateSkillById:
         mock_ctx = MagicMock()
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr("backend.database.skill_db.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr("backend.database.skill_db._get_tool_ids", lambda s, sid: [])
-        monkeypatch.setattr("backend.database.skill_db.sa_update", lambda x: MagicMock())
+        monkeypatch.setattr("management.db.skill.repository.get_db_session", lambda: mock_ctx)
+        monkeypatch.setattr("management.db.skill.repository._get_tool_ids", lambda s, sid: [])
+        monkeypatch.setattr("management.db.skill.repository.sa_update", lambda x: MagicMock())
         session.execute = MagicMock()
         session.commit = MagicMock()
         result = update_skill_by_id(1, {"description": "new desc"}, "tenant1")
@@ -2582,8 +2592,8 @@ class TestUpdateSkillById:
         mock_ctx = MagicMock()
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr("backend.database.skill_db.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr("backend.database.skill_db.sa_update", lambda x: MagicMock())
+        monkeypatch.setattr("management.db.skill.repository.get_db_session", lambda: mock_ctx)
+        monkeypatch.setattr("management.db.skill.repository.sa_update", lambda x: MagicMock())
         with pytest.raises(ValueError, match="already exists"):
             update_skill_by_id(1, {"name": "new_name"}, "tenant1")
 
@@ -2598,7 +2608,7 @@ class TestUpdateSkillById:
         mock_ctx = MagicMock()
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr("backend.database.skill_db.get_db_session", lambda: mock_ctx)
+        monkeypatch.setattr("management.db.skill.repository.get_db_session", lambda: mock_ctx)
         with pytest.raises(ValueError, match="Skill name is required"):
             update_skill_by_id(1, {"name": ""}, "tenant1")
 
@@ -2621,10 +2631,10 @@ class TestUpdateSkillById:
         mock_ctx = MagicMock()
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr("backend.database.skill_db.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr("backend.database.skill_db._get_tool_ids", lambda s, sid: [1, 2])
-        monkeypatch.setattr("backend.database.skill_db.sa_update", lambda x: MagicMock())
-        monkeypatch.setattr("backend.database.skill_db._replace_skill_tool_relations", MagicMock())
+        monkeypatch.setattr("management.db.skill.repository.get_db_session", lambda: mock_ctx)
+        monkeypatch.setattr("management.db.skill.repository._get_tool_ids", lambda s, sid: [1, 2])
+        monkeypatch.setattr("management.db.skill.repository.sa_update", lambda x: MagicMock())
+        monkeypatch.setattr("management.db.skill.repository._replace_skill_tool_relations", MagicMock())
         session.execute = MagicMock()
         session.commit = MagicMock()
         result = update_skill_by_id(1, {"tool_ids": [1, 2]}, "tenant1")
@@ -2648,8 +2658,8 @@ class TestUpdateSkillById:
         mock_ctx = MagicMock()
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr("backend.database.skill_db.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr("backend.database.skill_db.sa_update", lambda x: MagicMock())
+        monkeypatch.setattr("management.db.skill.repository.get_db_session", lambda: mock_ctx)
+        monkeypatch.setattr("management.db.skill.repository.sa_update", lambda x: MagicMock())
         session.execute = MagicMock()
         session.commit = MagicMock()
         with pytest.raises(ValueError, match="Skill not found after update"):
@@ -2674,9 +2684,9 @@ class TestUpdateSkillById:
         mock_ctx = MagicMock()
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr("backend.database.skill_db.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr("backend.database.skill_db._get_tool_ids", lambda s, sid: [])
-        monkeypatch.setattr("backend.database.skill_db.sa_update", lambda x: MagicMock())
+        monkeypatch.setattr("management.db.skill.repository.get_db_session", lambda: mock_ctx)
+        monkeypatch.setattr("management.db.skill.repository._get_tool_ids", lambda s, sid: [])
+        monkeypatch.setattr("management.db.skill.repository.sa_update", lambda x: MagicMock())
         session.execute = MagicMock()
         session.commit = MagicMock()
         result = update_skill_by_id(1, {"name": "same_name"}, "tenant1")

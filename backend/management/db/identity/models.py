@@ -1,0 +1,174 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+from sqlalchemy import (
+    TIMESTAMP,
+    Column,
+    Index,
+    Integer,
+    Sequence,
+    String,
+    UniqueConstraint,
+)
+
+
+from sqlalchemy.dialects.postgresql import ARRAY
+
+from management.db.base import SCHEMA, SimpleTableBase, TableBase
+from infrastructure.rdb.account_record import (
+    TenantGroupUser as TenantGroupUser,
+    UserAccount as UserAccount,
+    UserTenant as UserTenant,
+    TenantGroupInfo as TenantGroupInfo,
+)
+# The usage ledger backs northbound accounting from every exposing service,
+# so the model lives in the shared storage adapter layer. Re-exported here so
+# the existing management call sites keep working.
+from infrastructure.rdb.token_usage import UserTokenUsageLog as UserTokenUsageLog
+
+
+class PartnerMappingId(TableBase):
+    """
+    External-Internal ID mapping table for partners
+    """
+    __tablename__ = "partner_mapping_id_t"
+    __table_args__ = {"schema": SCHEMA}
+
+    mapping_id = Column(Integer, Sequence("partner_mapping_id_t_mapping_id_seq",
+                        schema=SCHEMA), primary_key=True, nullable=False, doc="ID")
+    external_id = Column(
+        String(100), doc="The external id given by the outer partner")
+    internal_id = Column(
+        Integer, doc="The internal id of the other database table")
+    mapping_type = Column(String(
+        30), doc="Type of the external - internal mapping, value set: CONVERSATION")
+    tenant_id = Column(String(100), doc="Tenant ID")
+    user_id = Column(String(100), doc="User ID")
+
+
+class TenantInvitationCode(TableBase):
+    """
+    Tenant invitation code information table
+    """
+    __tablename__ = "tenant_invitation_code_t"
+    __table_args__ = {"schema": SCHEMA}
+
+    invitation_id = Column(Integer, Sequence("tenant_invitation_code_t_invitation_id_seq", schema=SCHEMA),
+                           primary_key=True, nullable=False, doc="Invitation ID, primary key")
+    tenant_id = Column(String(100), nullable=False,
+                       doc="Tenant ID, foreign key")
+    invitation_code = Column(String(100), nullable=False,
+                             unique=True, doc="Invitation code")
+    roles = Column(ARRAY(String(30)), nullable=False,
+                   comment="Immutable built-in roles granted when this invitation is consumed")
+    group_ids = Column(String, doc="Associated group IDs list")
+    capacity = Column(Integer, nullable=False, default=1,
+                      doc="Invitation code capacity")
+    expiry_date = Column(TIMESTAMP(timezone=False),
+                         doc="Invitation code expiry date")
+    status = Column(String(30), nullable=False,
+                    doc="Invitation code status: IN_USE, EXPIRE, DISABLE, RUN_OUT")
+    code_type = Column(String(30), nullable=False,
+                       doc="Invitation code type: ADMIN_INVITE, DEV_INVITE, USER_INVITE")
+
+
+class TenantInvitationRecord(TableBase):
+    """
+    Tenant invitation record table
+    """
+    __tablename__ = "tenant_invitation_record_t"
+    __table_args__ = {"schema": SCHEMA}
+
+    invitation_record_id = Column(Integer, Sequence("tenant_invitation_record_t_invitation_record_id_seq", schema=SCHEMA),
+                                  primary_key=True, nullable=False, doc="Invitation record ID, primary key")
+    invitation_id = Column(Integer, nullable=False,
+                           doc="Invitation ID, foreign key")
+    user_id = Column(String(100), nullable=False, doc="User ID")
+
+
+class RolePermission(SimpleTableBase):
+    """
+    Role permission configuration table
+    Note: This table does not have audit fields (create_time, update_time, etc.)
+    """
+    __tablename__ = "role_permission_t"
+    __table_args__ = {"schema": SCHEMA}
+
+    role_permission_id = Column(Integer, Sequence("role_permission_t_role_permission_id_seq", schema=SCHEMA),
+                                primary_key=True, nullable=False, doc="Role permission ID, primary key")
+    user_role = Column(String(30), nullable=False,
+                       doc="User role: SU, ADMIN, DEV, USER")
+    permission_category = Column(String(30), doc="Permission category")
+    permission_type = Column(String(30), doc="Permission type")
+    permission_subtype = Column(String(30), doc="Permission subtype")
+
+
+class UserTokenInfo(TableBase):
+    """
+    User token (AK/SK) information table
+    """
+    __tablename__ = "user_token_info_t"
+    __table_args__ = (
+        Index("ux_user_token_access_key", "access_key", unique=True),
+        Index("ix_user_token_user_active", "user_id", "delete_flag"),
+        {"schema": SCHEMA},
+    )
+
+    token_id = Column(Integer, Sequence("user_token_info_t_token_id_seq", schema=SCHEMA),
+                      primary_key=True, nullable=False, doc="Token ID, unique primary key")
+    access_key = Column(String(100), nullable=False, doc="Access Key (AK)")
+    user_id = Column(String(100), nullable=False,
+                     doc="User ID who owns this token")
+
+
+class UserOAuthAccount(TableBase):
+    __tablename__ = "user_oauth_account_t"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_user_id",
+                         name="uq_oauth_provider_user"),
+        {"schema": SCHEMA},
+    )
+
+    oauth_account_id = Column(
+        Integer,
+        Sequence("user_oauth_account_t_oauth_account_id_seq", schema=SCHEMA),
+        primary_key=True,
+        nullable=False,
+        doc="OAuth account ID, primary key",
+    )
+    user_id = Column(String(100), nullable=False, doc="Platform user UUID")
+    provider = Column(
+        String(30), nullable=False, doc="OAuth provider name: github, wechat, gde, link_app"
+    )
+    provider_user_id = Column(
+        String(200), nullable=False, doc="User ID from the OAuth provider"
+    )
+    provider_email = Column(
+        String(255), doc="Email address from the OAuth provider")
+    provider_username = Column(
+        String(200), doc="Display name from the OAuth provider")
+    tenant_id = Column(String(100), doc="Tenant ID at time of linking")
+
+
+class UserCasSession(TableBase):
+    __tablename__ = "user_cas_session_t"
+    __table_args__ = (
+        Index("ix_user_cas_session_session_id", "session_id"),
+        Index("ix_user_cas_session_user_id", "user_id"),
+        Index("ix_user_cas_session_cas_user_id", "cas_user_id"),
+        {"schema": SCHEMA},
+    )
+
+    cas_session_id = Column(
+        Integer,
+        Sequence("user_cas_session_t_cas_session_id_seq", schema=SCHEMA),
+        primary_key=True,
+        nullable=False,
+        doc="CAS session record ID",
+    )
+    session_id = Column(String(100), nullable=False, unique=True, doc="JWT session ID")
+    user_id = Column(String(100), nullable=False, doc="Platform user UUID")
+    cas_user_id = Column(String(200), nullable=False, doc="User ID from CAS")
+    cas_session_index = Column(String(500), doc="CAS SessionIndex or service ticket")
+    status = Column(String(30), nullable=False, default="active", doc="active/revoked")
+    expires_at = Column(TIMESTAMP(timezone=False), nullable=False, doc="Session expiration time")
+    revoked_at = Column(TIMESTAMP(timezone=False), doc="Revocation time")

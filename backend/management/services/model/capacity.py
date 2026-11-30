@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
 import re
@@ -5,20 +7,11 @@ import threading
 import time
 from typing import Any, Dict, Mapping, Optional
 
-from consts.const import (
-    CAPACITY_SUGGESTION_ENABLED,
-    CAPACITY_VISIBILITY_ENABLED,
-    NEXENT_LITELLM_JSON,
-)
-from contracts.model import (
-    CapabilityProfileLike,
-    CapacitySuggestionConfidence,
-    CapacitySuggestionFields,
-    CapacitySuggestionMatchKind,
-    CapacitySuggestionResult,
-    ProfileKey,
-)
-from database.model_management_db import get_model_records
+from contracts.constants.environment import CAPACITY_SUGGESTION_ENABLED, CAPACITY_VISIBILITY_ENABLED, NEXENT_LITELLM_JSON
+from contracts.model import CapabilityProfileLike, CapacitySuggestionConfidence, CapacitySuggestionFields, CapacitySuggestionMatchKind, CapacitySuggestionResult, ProfileKey
+from infrastructure.model_provider import pick_provider_from_base_url
+from management.db.model.repository import get_model_records
+from management.db.model.repository import get_capacity_model_records
 from management.services.model.names import add_repo_to_name
 
 logger = logging.getLogger(__name__)
@@ -89,39 +82,7 @@ def _record_suggestion_request(
             pass
 
 
-# Substring patterns matched against the lower-cased base_url. Order matters:
-# `in` returns the first hit, so place more-specific patterns before broader
-# ones (e.g. `dashscope` before `aliyuncs`). Patterns mirror frontend
-# PROVIDER_HINTS in `frontend/const/modelConfig.ts` so backend provider-by-URL
-# detection stays consistent with the icon the user sees in the UI.
-HOST_PROVIDER_PATTERNS = (
-    ("open/router", "modelengine"),
-    ("dashscope", "dashscope"),
-    ("aliyuncs", "dashscope"),
-    ("siliconflow", "silicon"),
-    ("silicon", "silicon"),
-    ("modelengine", "modelengine"),
-    ("openai", "openai"),
-    ("deepseek", "deepseek"),
-    ("jina", "jina"),
-    ("tokenpony", "tokenpony"),
-    ("bytedance", "volcengine"),
-)
-
 SUPPORTED_SUGGESTION_MODEL_TYPES = {"llm", "vlm", "vlm2", "vlm3", "vlm4"}
-
-
-def pick_provider_from_base_url(base_url: Optional[str]) -> Optional[str]:
-    # Match the entire lower-cased base_url, mirroring the frontend
-    # detectProviderFromUrl helper. Substring `in` check, first hit wins.
-    if not base_url:
-        return None
-
-    lowered = base_url.lower()
-    for pattern, provider in HOST_PROVIDER_PATTERNS:
-        if pattern in lowered:
-            return provider
-    return None
 
 
 def _normalize_provider(provider: Optional[str]) -> Optional[str]:
@@ -266,7 +227,7 @@ def pick_provider(
 
 
 def _get_default_catalog() -> Mapping[ProfileKey, CapabilityProfileLike]:
-    from consts.capability_profiles import CATALOG
+    from management.services.model.catalog import CATALOG
 
     return CATALOG
 
@@ -575,7 +536,7 @@ except Exception:  # pragma: no cover - OTel is optional at runtime
 # failure (no monitoring impact); only the log line is deduped, so a global
 # catalog bug surfaces once per (model_id, error_type) instead of flooding
 # logs on every endpoint call. Same pattern as
-# `_warn_missing_capacity_once` in `backend/agents/create_agent_info.py`.
+# `_warn_missing_capacity_once` in `backend/management/services/model/run_budget.py`.
 _CAPACITY_SUGGESTION_ERROR_EMITTED: set = set()
 _CAPACITY_SUGGESTION_ERROR_LOCK = threading.Lock()
 
@@ -697,7 +658,7 @@ def get_capacity_coverage(tenant_id: str) -> Dict[str, Any]:
             "bare_models": [],
         }
 
-    records = get_model_records(None, tenant_id)
+    records = get_capacity_model_records(CAPACITY_COVERAGE_MODEL_TYPES, tenant_id)
     scoped_records = [
         model
         for model in records

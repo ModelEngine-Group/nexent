@@ -3,9 +3,11 @@
 import os
 import uuid
 
+import httpx
 import pytest
 
-from shared.http import assert_status, client
+from shared.ext_knowledge import runner_url
+from shared.http import assert_status, client, response_message
 from shared.factories.ownership import register_owned_http
 from shared.asset_registry import mark_asset_state
 from shared.aidp import create_payload
@@ -143,6 +145,36 @@ async def test_aidp_kb_list_count_intersection_pagination(tenant_a_admin, tenant
         assert_status(far, 200)
         assert far.json()['value'] == []
         assert far.json()['has_more'] is False
+
+        # Upstream outage and recovery over an uncached operation: the list and
+        # detail paths are served from the product catalog cache, so the outage
+        # is proven on a throwaway knowledge base delete instead.
+        outage_kb = await _create_private_kb(admin, _kb_name('aidp-kb-outage'))
+        try:
+            async with httpx.AsyncClient(timeout=15) as mock:
+                scheduled = await mock.post(
+                    runner_url('_mock/fail-next'),
+                    json={'service': 'aidp', 'count': 5, 'status': 503},
+                )
+            assert_status(scheduled, 200)
+            async with client('config', token=admin.access_token) as api:
+                failed = await api.delete(f'{_AIDP}/knowledge-bases/{outage_kb}')
+            assert failed.status_code in (500, 502, 503), failed.text
+            assert response_message(failed).strip(), (
+                'an AIDP outage must surface a readable message'
+            )
+        finally:
+            async with httpx.AsyncClient(timeout=15) as mock:
+                reset = await mock.post(
+                    runner_url('_mock/fail-reset'), json={'service': 'aidp'}
+                )
+            assert_status(reset, 200)
+        async with client('config', token=admin.access_token) as api:
+            recovered = await api.delete(f'{_AIDP}/knowledge-bases/{outage_kb}')
+        assert_status(recovered, 200)
+        async with client('config', token=admin.access_token) as api:
+            recovered = await api.get(f'{_AIDP}/knowledge-bases/{admin_kb}')
+        assert_status(recovered, 200)
     finally:
         await _delete_kb(admin, admin_kb)
         await _delete_kb(user, user_kb)

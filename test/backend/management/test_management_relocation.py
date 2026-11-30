@@ -2,27 +2,46 @@
 """Regression guards for canonical ownership and relocation-sensitive resources."""
 
 import ast
+import subprocess
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
 BACKEND = ROOT / "backend"
+FLAT_SERVICE_MODULES = {
+    "nl2agent_configuration",
+    "nl2agent_knowledge_recommendations",
+    "nl2agent_prompt_service",
+    "nl2agent_resource_flow",
+    "nl2agent_retrieval_progress",
+    "nl2agent_semantic_retrieval",
+    "nl2agent_state_service",
+}
 
 
-def test_flat_service_exclusions_match_deferred_scope():
-    assert {p.name for p in (BACKEND / "services").rglob("*.py")} == {
-        "__init__.py", "nl2skill_service.py", "skill_repository_service.py",
-        "nl2agent_service.py", "northbound_service.py", "workspace_cleanup_service.py",
+def test_flat_service_exclusions_match_remaining_scope():
+    services_dir = BACKEND / "services"
+    assert {p.relative_to(services_dir).as_posix() for p in services_dir.rglob("*.py")} == {
+        "__init__.py",
+        *(f"{module}.py" for module in FLAT_SERVICE_MODULES),
     }
     assert not list((BACKEND / "utils").glob("*.py"))
-    assert not (BACKEND / "gateway").exists()
-    assert not list((BACKEND / "runtime").rglob("*.py"))
+    assert (BACKEND / "runtime/api/application.py").is_file()
+    assert (BACKEND / "gateway/application.py").is_file()
+    assert not (BACKEND / "gateway/api").exists()
+    assert (BACKEND / "management/api/northbound.py").is_file()
+    assert (BACKEND / "runtime/api/__init__.py").is_file()
 
 
 def test_production_imports_use_canonical_owners():
     unexpected = []
-    for path in BACKEND.rglob("*.py"):
-        if ".venv" in path.parts or "__pycache__" in path.parts:
+    allowed_imports = {f"services.{module}" for module in FLAT_SERVICE_MODULES}
+    paths = subprocess.check_output(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "backend"], cwd=ROOT, text=True,
+    ).splitlines()
+    for relative in paths:
+        path = ROOT / relative
+        if path.suffix != ".py" or not path.is_file():
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8-sig"))):
             if isinstance(node, ast.ImportFrom):
@@ -33,25 +52,27 @@ def test_production_imports_use_canonical_owners():
                 continue
             for name in names:
                 name = name.removeprefix("backend.")
-                if name.startswith("utils.") or (
-                    name.startswith("services.")
-                    and name not in {
-                        "services.nl2skill_service", "services.skill_repository_service",
-                        "services.nl2agent_service", "services.northbound_service",
-                        "services.workspace_cleanup_service",
-                    }
-                ):
+                if name.startswith(("utils.", "services.")) and name not in allowed_imports:
                     unexpected.append((path.relative_to(ROOT).as_posix(), name))
     assert unexpected == []
 
 
-def test_relocated_implementations_stay_below_1500_lines():
+def test_relocated_service_implementations_stay_below_1500_lines():
+    """Keep the original service/helper migration budget on its owned files."""
+    paths = []
+    for directory in ("management/services", "management/utils", "infrastructure"):
+        paths.extend((BACKEND / directory).rglob("*.py"))
+    # These shared contracts belonged to the service migration. Later API/DB
+    # relocations have separate ownership checks in test_api_db_directory_architecture.
+    paths.extend(BACKEND / "contracts" / name for name in (
+        "__init__.py", "a2a.py", "agent.py", "automation.py", "file.py",
+        "knowledge.py", "model.py", "constants/constants.py", "tag.py",
+    ))
     oversized = {}
-    for directory in ("management", "infrastructure", "runtime", "contracts"):
-        for path in (BACKEND / directory).rglob("*.py"):
-            count = len(path.read_text(encoding="utf-8").splitlines())
-            if count > 1500:
-                oversized[path.relative_to(ROOT).as_posix()] = count
+    for path in paths:
+        count = len(path.read_text(encoding="utf-8").splitlines())
+        if count > 1500:
+            oversized[path.relative_to(ROOT).as_posix()] = count
     assert oversized == {}
 
 

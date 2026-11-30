@@ -1,0 +1,186 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import asyncio
+import logging
+import time
+from contextlib import asynccontextmanager
+
+from backend.http.server.app_factory import create_app
+from runtime.agentos.memory import create_memory_store_router
+from runtime.agentos.middleware import AgentOSMiddleware
+from runtime.agentos.model import create_model_router
+from runtime.agentos.model_administration import create_model_administration_router
+from runtime.agentos.prepared_run import create_prepared_run_router
+from runtime.agentos.resume import create_run_lifecycle_router
+from runtime.model.service import ModelService
+from runtime.recovery import recover_streaming_runs, watch_executions
+from infrastructure.rdb.model_records import fail_detecting_models_on_startup, get_model_by_model_id
+from infrastructure.model_adapter import get_adapter_from_config
+from runtime.agentos.debug import stop_agentos_debug
+from runtime.agentos.ephemeral import create_ephemeral_run_router
+from runtime.agentos.evaluation import create_evaluation_router
+from runtime.api.voice.streaming import voice_runtime_router as voice_router
+from contracts.constants.environment import (
+    NEXENT_RECOVERY_MODE, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+)
+from runtime.api.exception_handler import ExceptionHandlerMiddleware
+from runtime.api.sandbox import router as sandbox_router
+from infrastructure.system_configuration.runtime import (
+    start_system_configuration,
+    stop_system_configuration,
+)
+from nexent.core.concurrency import (
+    ManagedTaskSpec,
+    ManagedThreadSpec,
+    ManagerState,
+    clear_default_thread_manager,
+    set_default_thread_manager,
+)
+from runtime.trajectory import configure_runtime_trajectory
+from runtime.thread_management import runtime_thread_manager, shutdown_agent_stream_tasks
+from runtime.identity import uses_distributed_runtime
+from runtime.sandbox_runtime import configure_runtime_coordination
+from infrastructure.redis.run_state import runtime_state_service
+
+logger = logging.getLogger("runtime_app")
+
+
+async def recover_runtime_state():
+    from runtime.workspace_cleanup import cleanup_orphaned_agent_workspaces
+
+    await runtime_thread_manager.run(
+        "control-io",
+        ManagedTaskSpec(
+            task_name="recover-runtime-tasks",
+            owner="runtime.api.application",
+        ),
+        recover_streaming_runs,
+    )
+    cleanup_orphaned_agent_workspaces()
+
+
+@asynccontextmanager
+async def runtime_lifespan(_app):
+    if runtime_thread_manager.state is ManagerState.CREATED:
+        runtime_thread_manager.start()
+    set_default_thread_manager(runtime_thread_manager)
+    runtime_state_service.set_thread_manager(runtime_thread_manager)
+
+    async def run_configuration_io(fn):
+        return await runtime_thread_manager.run(
+            "control-io",
+            ManagedTaskSpec(
+                task_name="system-configuration-refresh",
+                owner="infrastructure.system_configuration.runtime",
+            ),
+            fn,
+        )
+
+    try:
+        configuration_runtime = await start_system_configuration(run_configuration_io)
+        if _app is not None:
+            _app.state.configuration_runtime = configuration_runtime
+        if local_trajectory_processor is not None:
+            from infrastructure.trace.trajectory_runtime import conversation_deleted
+
+            local_trajectory_processor.deleted_conversation_check = conversation_deleted
+            local_trajectory_processor.start(
+                runtime_thread_manager,
+                ManagedThreadSpec(
+                    task_name="trajectory-file-writer",
+                    owner="infrastructure.trace.trajectory_runtime",
+                    close_hook=local_trajectory_processor.request_stop,
+                ),
+            )
+        if NEXENT_RECOVERY_MODE == "startup":
+            await runtime_thread_manager.run(
+                "control-io",
+                ManagedTaskSpec(task_name="recover-model-connectivity", owner="runtime"),
+                fail_detecting_models_on_startup,
+            )
+            if not uses_distributed_runtime():
+                await recover_runtime_state()
+        await runtime_thread_manager.run(
+            "control-io",
+            ManagedTaskSpec(task_name="sandbox-owner-startup", owner="runtime"),
+            configure_runtime_coordination,
+            runtime_thread_manager,
+            getattr(_app, "state", None),
+        )
+        reconciler = asyncio.create_task(watch_executions(runtime_thread_manager))
+        try:
+            yield
+        finally:
+            reconciler.cancel()
+            await asyncio.gather(reconciler, return_exceptions=True)
+    finally:
+        shutdown_deadline = time.monotonic() + RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
+
+        try:
+            pending_stream_tasks = await shutdown_agent_stream_tasks(timeout=max(0, shutdown_deadline - time.monotonic()))
+            if pending_stream_tasks:
+                logger.warning(
+                    "Agent stream tasks exceeded shutdown grace pending=%s",
+                    pending_stream_tasks,
+                )
+        finally:
+            try:
+                from nexent.core.agents.sandbox.execution import SandboxPoolManager
+
+                sandbox_pool = SandboxPoolManager._instance
+                if sandbox_pool is not None:
+                    await runtime_thread_manager.run(
+                        "control-io",
+                        ManagedTaskSpec(task_name="sandbox-pool-shutdown", owner="runtime"),
+                        sandbox_pool.shutdown,
+                        logger,
+                    )
+            finally:
+                try:
+                    if local_trajectory_processor is not None:
+                        local_trajectory_processor.request_stop()
+                        await runtime_thread_manager.run(
+                            "control-io",
+                            ManagedTaskSpec("trajectory-file-shutdown", "runtime.api.application"),
+                            local_trajectory_processor.shutdown,
+                        )
+                finally:
+                    try:
+                        await stop_system_configuration()
+                    finally:
+                        try:
+                            await runtime_thread_manager.shutdown(timeout=max(0, shutdown_deadline - time.monotonic()))
+                        finally:
+                            clear_default_thread_manager(runtime_thread_manager)
+
+
+local_trajectory_processor = configure_runtime_trajectory()
+
+app = create_app(
+    title="Nexent Runtime API",
+    description="Runtime APIs",
+    lifespan=runtime_lifespan,
+    gateway_identity_audience="runtime",
+)
+if hasattr(app, "state"):
+    app.state.thread_manager = runtime_thread_manager
+
+
+@app.get("/internal/thread-capacity", include_in_schema=False)
+async def thread_capacity():
+    """Return the Runtime process-local thread capacity snapshot."""
+    return runtime_thread_manager.snapshot()
+
+
+app.add_middleware(ExceptionHandlerMiddleware)
+app.add_middleware(AgentOSMiddleware)
+
+app.include_router(create_model_router(ModelService(get_model_by_model_id, get_adapter_from_config)))
+app.include_router(create_memory_store_router())
+app.include_router(create_model_administration_router())
+app.include_router(create_evaluation_router())
+app.include_router(create_run_lifecycle_router())
+app.include_router(create_prepared_run_router())
+app.include_router(create_ephemeral_run_router())
+app.include_router(voice_router)
+app.include_router(sandbox_router)

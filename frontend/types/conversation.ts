@@ -1,9 +1,21 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+export interface ConversationTarget {
+  type: "agent" | "skill";
+  id: number;
+}
+
+export interface CreatorHistoryPage {
+  items: ConversationListItem[];
+  total: number;
+}
+
 export interface ConversationListItem {
   conversation_id: number;
   conversation_title: string;
   agent_id?: number | null;
+  target?: ConversationTarget | null;
+  agent_system_key?: string | null;
   create_time: number;
   update_time: number;
   last_activity_time?: number;
@@ -83,6 +95,13 @@ export interface ConversationListPage {
 }
 
 export interface ApiMessageItem {
+  answer_phase?: "delta" | "complete";
+  step_id?: string;
+  reclassify_step?: boolean;
+  is_error?: boolean;
+  error_code?: string;
+  request_id?: string | null;
+  provider_call_id?: string;
   type: string;
   content: string;
   unit_index?: number;
@@ -100,8 +119,15 @@ export interface ApiMessageItem {
   depth?: number;
 }
 
+export interface ApiMessageAnnotation {
+  quoted_text: string;
+  comment?: string | null;
+  source_excerpt?: string | null;
+}
+
 export interface ApiMessage {
   clarification_response?: unknown;
+  annotations?: ApiMessageAnnotation[];
   status?: "pending" | "streaming" | "completed" | "failed" | "stopped";
   role: "user" | "assistant";
   message: ApiMessageItem[] | string;
@@ -143,6 +169,8 @@ export interface ApiConversationDetail {
   conversation_id: number | string;
   conversation_title?: string;
   agent_id?: number | null;
+  target?: ConversationTarget | null;
+  agent_system_key?: string | null;
   chat_mode?: "planning" | "execution";
   knowledge_scope?:
     import("./knowledgeScope").ConversationKnowledgeScope | null;

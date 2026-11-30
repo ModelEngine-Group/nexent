@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: REPOSITORY-DAILY-FIXTURES-20261130
+  change_type: test-fix
+  title: Repair NL2Agent and Agent Core formal test fixtures
+  description: Restore controlled browser authorization, exercise current creator callbacks, and report missing disposable NL2Agent services as dependencies.
+  affected_features:
+    existing: [AGENT-CORE-CONFIG, F-045, V5-REL-AUTO-D8CA17756DF9BC52]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+    - AGENT-CORE-GLOBAL-D3-001
+    - NL2A-COMPLETION-D3-001
+    - NL2A-CONFIG-D3-001
+    - NL2A-COVERAGE-D3-001
+    - NL2A-INPUT-D3-001
+    - NL2A-PROMPT-D4-001
+    - NL2A-RESOURCE-D1-001
+    - NL2A-WORKFLOW-D4-001
+    - REL-AUTO-D8CA17756DF9BC52
+    - UT-BE-AUTO-696FDBCE6806523B
+    retired: []
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: Only formal tests, fixtures, and machine-local configuration examples change.
+  notes: >-
+    Browser mutations are intercepted in owned contexts. Creator fixtures own
+    their listeners and workers. Runtime tests use disposable storage and
+    clean their owned schema, Redis keys, or Elasticsearch indices.
+    The cancellation test uses a real request model and an owned response generator.

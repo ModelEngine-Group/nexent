@@ -23,6 +23,7 @@ import {
   Modal,
   Spin,
   Tooltip,
+  Pagination,
 } from "antd";
 const { TextArea } = Input;
 import {
@@ -87,7 +88,7 @@ import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentMo
 import TagChips from "@/components/tag/TagChips";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import TagFilterControls from "@/components/tag/TagFilterControls";
-import { StandardPaginator } from "@/components/common/StandardPaginator";
+
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import { tagManagementApi } from "@/services/tagManagementService";
 import { useDocumentContext } from "../../contexts/DocumentContext";
@@ -384,13 +385,17 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     ]);
 
     // Sort documents by create_time (latest first)
-    const sortedDocuments = [...documents].sort((a, b) => {
-      const aTime = new Date(a.create_time).getTime();
-      const bTime = new Date(b.create_time).getTime();
-      const safeA = Number.isNaN(aTime) ? 0 : aTime;
-      const safeB = Number.isNaN(bTime) ? 0 : bTime;
-      return safeB - safeA;
-    });
+    const sortedDocuments = React.useMemo(
+      () =>
+        [...documents].sort((a, b) => {
+          const aTime = new Date(a.create_time).getTime();
+          const bTime = new Date(b.create_time).getTime();
+          const safeA = Number.isNaN(aTime) ? 0 : aTime;
+          const safeB = Number.isNaN(bTime) ? 0 : bTime;
+          return safeB - safeA;
+        }),
+      [documents]
+    );
 
     // Get file icon
     const getFileIcon = (type: string): string => {
@@ -1097,7 +1102,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                 <DocumentChunk
                   knowledgeBaseName={knowledgeBaseName}
                   knowledgeBaseId={knowledgeBaseId || knowledgeBaseName}
-                  documents={documents}
+                  documents={sortedDocuments}
                   getFileIcon={getFileIcon}
                   onChunkCountChange={onChunkCountChange}
                   permission={permission}
@@ -1767,7 +1772,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                       }}
                       className="!h-8 !w-[116px]"
                     />
-                    <StandardPaginator
+                    <Pagination
                       current={currentDocumentPage}
                       pageSize={documentPageSize}
                       total={filteredDocumentCount}

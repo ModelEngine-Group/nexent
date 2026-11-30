@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Unit tests for ``backend.apps.evaluation_set_app``."""
+"""Unit tests for ``management.api.evaluation.evaluation_set``."""
 
 import io
 import json
@@ -82,7 +82,7 @@ for _name in (
     "nexent",
     "nexent.core",
     "nexent.core.agents",
-    "nexent.core.agents.agent_model",
+    "nexent.core.agents.contracts.config",
     "nexent.core.utils",
     "nexent.memory",
     "nexent.monitor",
@@ -106,14 +106,6 @@ if _utils_pkg is None or not getattr(_utils_pkg, "__path__", None):
     _utils_pkg.__path__ = [str(_BACKEND_DIR / "utils")]
     sys.modules["utils"] = _utils_pkg
 
-# adapters package.
-_adapters_pkg = sys.modules.get("adapters")
-if _adapters_pkg is None or not getattr(_adapters_pkg, "__path__", None):
-    _adapters_pkg = types.ModuleType("adapters")
-    _adapters_pkg.__path__ = [str(_BACKEND_DIR / "adapters")]
-    sys.modules["adapters"] = _adapters_pkg
-
-
 # ---------------------------------------------------------------------------
 # Helpers — build the same ``AppException`` the service layer raises.
 # Service code never raises bare ``ValueError``; it always raises
@@ -121,13 +113,13 @@ if _adapters_pkg is None or not getattr(_adapters_pkg, "__path__", None):
 # class keeps these tests faithful to production behaviour.
 # ---------------------------------------------------------------------------
 def _exc(error_code, message):
-    from consts.exceptions import AppException
+    from contracts.errors.exceptions import AppException
 
     return AppException(error_code, message)
 
 
 def _code(name):
-    from consts.error_code import ErrorCode
+    from contracts.errors.codes import ErrorCode
 
     return getattr(ErrorCode, name)
 
@@ -142,9 +134,9 @@ def client():
     of ``TestClient`` as a raw exception.
     """
     from fastapi import FastAPI
-    from middleware.exception_handler import ExceptionHandlerMiddleware
+    from runtime.api.exception_handler import ExceptionHandlerMiddleware
 
-    from backend.apps.evaluation_set_app import router
+    from management.api.evaluation.evaluation_set import router
 
     app = FastAPI()
     app.add_middleware(ExceptionHandlerMiddleware)
@@ -161,7 +153,7 @@ def _mock_service_impl(service_module, **impl_overrides):
         create_evaluation_set_from_cases, ...,
     )``, so the names live on the app module itself.
     """
-    from backend.apps import evaluation_set_app
+    from management.api.evaluation import evaluation_set as evaluation_set_app
 
     # Default mocks for each public service function.
     defaults = {
@@ -273,6 +265,18 @@ class TestCreateEvaluationSet:
             json={"name": "set"},
         )
         assert response.status_code == 500
+
+
+@pytest.fixture(autouse=True)
+def _default_system_configuration(mocker):
+    from management.api.evaluation import evaluation_set
+    from test.backend.configuration.helpers import system_config_snapshot
+
+    mocker.patch.object(
+        evaluation_set,
+        "get_config_snapshot",
+        return_value=system_config_snapshot(),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -393,8 +397,13 @@ class TestUploadEvaluationSet:
     def test_upload_rejects_oversized_file_before_parsing(self, client, mocker):
         evaluation_set_app = _mock_service_impl(None)
         _mock_auth(evaluation_set_app)
-        mocker.patch.object(evaluation_set_app, "MAX_EVALUATION_SET_FILE_SIZE_MB", 1)
-        mocker.patch.object(evaluation_set_app, "MAX_EVALUATION_SET_FILE_SIZE_BYTES", 3)
+        from test.backend.configuration.helpers import system_config_snapshot
+
+        mocker.patch.object(
+            evaluation_set_app,
+            "get_config_snapshot",
+            return_value=system_config_snapshot(MAX_EVALUATION_SET_FILE_SIZE_MB=1),
+        )
         evaluation_set_app.parse_evaluation_cases_from_excel = MagicMock(
             side_effect=AssertionError("oversized files must be rejected before parsing")
         )
@@ -402,7 +411,7 @@ class TestUploadEvaluationSet:
         response = client.post(
             "/evaluation-sets/upload",
             data={"name": "test"},
-            files=[("files", ("set.xlsx", b"1234", "application/octet-stream"))],
+            files=[("files", ("set.xlsx", b"x" * (1024 * 1024 + 1), "application/octet-stream"))],
         )
 
         assert response.status_code == 413, response.text
@@ -412,8 +421,8 @@ class TestUploadEvaluationSet:
             "resource": "evaluation_set_file",
             "filename": "set.xlsx",
             "limit_mb": 1,
-            "limit_bytes": 3,
-            "actual_bytes": 4,
+            "limit_bytes": 1024 * 1024,
+            "actual_bytes": 1024 * 1024 + 1,
         }
         evaluation_set_app.parse_evaluation_cases_from_excel.assert_not_called()
 
@@ -564,7 +573,7 @@ class TestCreateValidation:
         evaluation_set_app.create_empty_evaluation_set.assert_not_called()
 
     def test_401_on_unauthorized(self, client):
-        from consts.exceptions import UnauthorizedError
+        from contracts.errors.exceptions import UnauthorizedError
 
         evaluation_set_app = _mock_service_impl(None)
         evaluation_set_app.get_current_user_id = MagicMock(
@@ -588,9 +597,9 @@ class TestUploadErrorPaths:
         # the AppException propagates).
         import asyncio
 
-        from consts.exceptions import AppException
+        from contracts.errors.exceptions import AppException
 
-        from backend.apps.evaluation_set_app import upload_evaluation_set_api
+        from management.api.evaluation.evaluation_set import upload_evaluation_set_api
 
         evaluation_set_app = _mock_service_impl(None)
         _mock_auth(evaluation_set_app)
@@ -905,7 +914,7 @@ class TestAppExceptionPropagation:
 
 
 def _app_mod():
-    from backend.apps import evaluation_set_app
+    from management.api.evaluation import evaluation_set as evaluation_set_app
 
     return evaluation_set_app
 
@@ -1055,7 +1064,7 @@ class TestGenerateCasesAsync:
         # The generate endpoint has no dedicated UnauthorizedError handler, so
         # the legacy UnauthorizedError falls through to the generic handler and
         # is wrapped as SYSTEM_INTERNAL_ERROR (500).
-        from consts.exceptions import UnauthorizedError
+        from contracts.errors.exceptions import UnauthorizedError
 
         evaluation_set_app = _mock_service_impl(None)
         evaluation_set_app.get_current_user_id = MagicMock(
