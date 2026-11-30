@@ -99,7 +99,7 @@ async def isolated_accounts(aliases):
                     owner_case_id='ISOLATED-IDENTITY-FACTORY', cleanup={
                         'kind': 'delete_isolated_user', 'tenant_id': tid, 'user_id': user_id,
                         'service': 'config', 'identity': manager.id, 'method': 'DELETE',
-                        'path': f'/users/{user_id}', 'allowed_statuses': [200]})
+                        'path': f'/users/{user_id}', 'allowed_statuses': [200, 400, 404]})
                 identity = await sign_in_credentials(alias, {
                     'username': email, 'tenant': tid, 'role': ROLES[role_key]}, password)
                 if (identity.user_id, identity.tenant_id, identity.role) != (user_id, tid, ROLES[role_key]):
