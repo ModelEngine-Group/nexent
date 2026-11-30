@@ -2,6 +2,7 @@
 
 """Creation confirmation validates intent and owned scope before persistence."""
 
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -94,3 +95,22 @@ def test_storage_failures_propagate_without_retry_or_false_receipt(persistence, 
         save.assert_not_called()
     else:
         save.assert_called_once()
+
+
+@pytest.mark.parametrize(("mode", "owned", "expected"), [
+    ("agent_create", True, True),
+    ("skill_create", True, False),
+    ("continue_chat", True, False),
+    ("agent_create", False, False),
+    ("malformed", True, False),
+])
+def test_agent_creation_requires_an_owned_persisted_confirmation(persistence, mocker, mode, owned, expected):
+    lookup, _ = persistence
+    lookup.return_value = {"conversation_id": 42} if owned else None
+    saved = response(mode).model_dump_json() if mode != "malformed" else "{}"
+    read = mocker.patch.object(service, "read_creation_response",
+                               return_value=SimpleNamespace(conversation_id=42, unit_content=saved))
+
+    assert service.has_agent_creation_confirmation(20, "owner", "tenant") is expected
+    read.assert_called_once_with(20, "owner")
+    lookup.assert_called_once_with(42, user_id="owner", tenant_id="tenant")

@@ -90,6 +90,7 @@ function setup() {
     canCreateSkill: true,
     changeMode,
     onSaved: vi.fn(),
+    onAgentCreationConfirmed: vi.fn(),
   };
   const view = renderHook((props) => useCreationModeConfirmation(props), {
     initialProps: options,
@@ -127,6 +128,10 @@ it("persists before changing mode, appends without generation and carries the AI
     response.form.questions[0].creation_request
   );
   expect(test.setText.mock.calls[0][0]).toContain(test.request.originalRequest);
+  expect(test.options.onAgentCreationConfirmed).toHaveBeenCalledExactlyOnceWith(
+    20,
+    test.setText.mock.calls[0][0]
+  );
   expect(
     vi.mocked(confirmWorkbenchCreationMode).mock.invocationCallOrder[0]
   ).toBeLessThan(test.changeMode.mock.invocationCallOrder[0]);
