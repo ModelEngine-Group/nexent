@@ -337,11 +337,19 @@ def update_tenant_info(tenant_id: str, tenant_name: str, updated_by: Optional[st
         Dict[str, Any]: Updated tenant information
 
     Raises:
+        NotFoundException: When the tenant identity row does not exist
         ValidationError: When tenant name is invalid or update fails
     """
     # Validate tenant name
     if not tenant_name or not tenant_name.strip():
         raise ValidationError("Tenant name cannot be empty")
+
+    # A missing identity row means the tenant does not exist (or was deleted).
+    # Reject before any write: without this guard the TENANT_NAME row below
+    # was inserted first and only the trailing read raised 404, leaving a
+    # name-only ghost row that resurrected the deleted tenant in listings.
+    if not tenant_exists(tenant_id):
+        raise NotFoundException(f"Tenant {tenant_id} does not exist")
 
     # Check if tenant name already exists (exclude current tenant)
     if check_tenant_name_exists(tenant_name.strip(), exclude_tenant_id=tenant_id):
