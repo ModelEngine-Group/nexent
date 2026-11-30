@@ -6,7 +6,7 @@ files:
   basic_text: assets/documents/basic.txt
   image: assets/images/vlm-marker.png
 audio:
-  stt_wav: assets/audio/stt-16k-mono.pcm
+  stt_wav: assets/audio/stt_zh_number_16k.pcm
   stt_expected: assets/expected/stt_expected.json
 video: {}
 images: {}

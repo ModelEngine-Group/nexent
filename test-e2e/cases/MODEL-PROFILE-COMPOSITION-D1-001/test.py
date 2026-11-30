@@ -294,7 +294,10 @@ api_binding = {{ path = "/temperature", transform_ref = "identity_v1", transform
         change_rule(root, path, lambda text: text + addition)
         current = load_profile_catalog(root)
         policy = compose(current)
-        assert policy.capabilities["context"]["output_limit"] == output
+        # An exact upstream fact replaces less-specific experience. The exact
+        # combination supplement can replace the fact from its own layer.
+        expected_output = output if owner == "combination" else source_output
+        assert policy.capabilities["context"]["output_limit"] == expected_output
         assert policy.parameter_values["temperature"] == temperature
         output_changes = [item for item in policy.overrides if item["path"] == "/context/output_limit"]
         assert output_changes[-1]["source"] == path

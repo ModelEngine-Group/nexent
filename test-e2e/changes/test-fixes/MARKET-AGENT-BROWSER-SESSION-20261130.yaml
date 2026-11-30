@@ -1,0 +1,21 @@
+schema_version: '1.0'
+change:
+  change_id: MARKET-AGENT-BROWSER-SESSION-20261130
+  change_type: test-fix
+  title: Read Agent listing data from the authenticated browser session
+  description: Use same-origin browser fetch for the market journey's tag and Agent API reads and owned Agent cleanup.
+  affected_features:
+    existing: [V5-PW-MARKET-AGENT-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [PW-MARKET-AGENT-01]
+    retired: []
+  notes: >-
+    The Agent repository domain owns this journey. The current listing menu
+    opened, but Playwright's request client received HTTP 401 when reading
+    tags. The test now reads through the actual browser session and preserves
+    its Agent ownership, review, visibility, import, and deferred cleanup checks.

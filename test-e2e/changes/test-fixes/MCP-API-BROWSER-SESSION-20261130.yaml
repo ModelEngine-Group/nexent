@@ -1,0 +1,23 @@
+schema_version: '1.0'
+change:
+  change_id: MCP-API-BROWSER-SESSION-20261130
+  change_type: test-fix
+  title: Keep API-to-MCP journey requests in the authenticated browser session
+  description: Use same-origin browser requests for MCP lookup, Agent tool persistence checks and cleanup.
+  affected_features:
+    existing: [V5-PW-MCP-API-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [PW-MCP-API-01]
+    retired: []
+  notes: >-
+    The MCP domain owns this journey. The product created the converted MCP,
+    but the Playwright HTTP client received 401 for MCP list while the logged-in
+    page received 200 on the same route. The browser helper reuses that session
+    for tool lookup, binding readback and cleanup. The existing controlled API,
+    run-owned MCP registration, tool selection and provider call remain part
+    of the test.

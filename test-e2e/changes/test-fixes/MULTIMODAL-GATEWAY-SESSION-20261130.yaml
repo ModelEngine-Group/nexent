@@ -1,0 +1,23 @@
+schema_version: '1.0'
+change:
+  change_id: MULTIMODAL-GATEWAY-SESSION-20261130
+  change_type: test-fix
+  title: Authenticate voice and image integration scenarios at the Gateway
+  description: Forward the existing tenant user session when opening STT and TTS WebSockets and when requesting JSON and streamed images.
+  affected_features:
+    existing: [F-038, F-039, F-041]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CTR-012, CTR-013, CTR-014, CTR-015, CTR-016, CTR-017]
+    retired: []
+  notes: >-
+    The model management domain owns these cases. Gateway session requirements
+    caused four anonymous WebSocket handshakes to return 403 and two anonymous
+    image requests to return 401 before the handlers ran. The existing D3 cases
+    reuse their prepared tenant user and retain their provider, audio and HTTP
+    fixture requirements. The scenarios close WebSockets and scoped HTTP
+    clients and create no product resources. Product code is unchanged.
