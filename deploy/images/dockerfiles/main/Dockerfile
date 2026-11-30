@@ -87,7 +87,7 @@ RUN --mount=type=cache,id=nexent-main-apt-cache-${TARGETARCH},target=/var/cache/
     --mount=type=cache,id=nexent-main-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         bind9-dnsutils btop file iproute2 jq less lsof nano netcat-openbsd \
-        postgresql-client procps psmisc redis-tools strace tcpdump
+        postgresql-client procps psmisc redis-tools strace tcpdump vim wget
 
 # Create SSH key directory for Terminal tool
 RUN mkdir -p /opt/ssh-keys

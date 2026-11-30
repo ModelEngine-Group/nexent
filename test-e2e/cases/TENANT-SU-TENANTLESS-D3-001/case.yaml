@@ -1,0 +1,79 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: TENANT-SU-TENANTLESS-D3-001
+  feature_id: F-017
+  business_rule_ids:
+  - F-017-RULE-02
+  title: 超管不属于任何业务租户，删除租户不影响其登录
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: >-
+    通过真实 Management HTTP 与 PostgreSQL 运行时证明：平台超管的成员关系不落在任何业务租户，
+    因此不出现在租户用户列表中，也不会被租户删除级联选中；删除一个租户后超管仍可登录。
+  preconditions:
+  - Nexent 本地测试全栈已启动，health check 通过；Management 与 PostgreSQL 为真实运行时，非 Mock。
+  - 设置 NEXENT_TEST_HOME，目录不位于 Nexent Git 仓库内；${NEXENT_TEST_HOME}/config/users.yaml 与 secrets.env 可用。
+  - super_admin 锚点身份可登录，且已应用 v2.9.0_merged_migrations.sql 的 v2.9.1_001_su_tenantless_membership 段（存量局点成员关系已置空）。
+  - 至少存在一个活跃真实租户，供超管的租户上下文解析回落。
+  - >-
+    若局点曾被 v2.9.0_013 段把超管绑到真实租户并退役其空租户行，需先由运维手动恢复该成员关系；
+    迁移本身不做反删除，会跳过这类局点。此时超管账号仍受两道守卫保护，但本用例会失败。
+  steps:
+  - order: 1
+    action: 以 super_admin 登录，记录其 user_id 与解析出的租户 R。
+    expected: 登录成功；R 为真实业务租户 ID，不等于空串、tenant_id 或 asset_owner_tenant_id。
+  - order: 2
+    action: 以 SU 身份调用 POST /users/list 查询租户 R 的成员。
+    expected: >-
+      返回 200，且成员列表中不包含超管的 user_id——超管的成员关系不属于该租户，
+      对外不体现为租户成员。
+  - order: 3
+    action: 以 SU 身份新建一个本次用例独占的临时租户 T，并查询 T 的成员列表。
+    expected: 创建返回 201；T 的成员列表同样不包含超管 user_id。
+  - order: 4
+    action: 删除临时租户 T。
+    expected: 返回 200，响应体报告该 tenant_id 删除成功。
+  - order: 5
+    action: 丢弃旧 token，用同一凭据重新走 POST /user/signin 与 GET /user/current_user_info。
+    expected: 重新登录返回 200；user_id 与步骤 1 一致；仍解析到一个真实活跃租户。
+  expected_results:
+  - 超管不出现在其解析租户的成员列表中，也不出现在新建租户的成员列表中。
+  - 删除租户返回成功，且该租户从平台租户列表消失。
+  - 超管账号在删除后仍可用：重新登录成功，身份不变。
+  - 用例只删除自己创建的临时租户，不触碰任何既有租户。
+  forbidden_side_effects:
+  - 不得删除或软删 super_admin 账号，不得清空其密码或禁用其密码登录。
+  - 不得删除本次用例创建的临时租户以外的任何租户。
+  - 报告、日志与证据文件中不得出现明文密码、token 或 API Key。
+  test_data:
+    profile: real
+    identity: super_admin
+  integration_boundary:
+  - LOCAL_REAL_RUNTIME：真实 Management HTTP 路由、真实 PostgreSQL 身份与租户表、真实登录凭据校验；不替换任何内部协作。
+  observations:
+  - 租户成员列表中的 user_id 集合与超管 user_id 的比对结果。
+  - 临时租户创建与删除的状态码。
+  - 重新登录的状态码与解析出的 tenant_id（不记录 token 值）。
+  cleanup:
+  - 删除本次用例创建的临时租户；失败路径也必须尝试删除，避免遗留。
+  - 仅保留脱敏后的状态码、租户 ID 与断言摘要作为证据，落盘在 RESULT_DIR，不写入 Git。
+  acceptance:
+  - id: AC-01
+    description: 超管不作为任何业务租户的成员对外体现。
+    steps: [1, 2, 3]
+    expected_results: [1]
+    forbidden_side_effects: []
+  - id: AC-02
+    description: 删除租户后超管仍可登录且身份不变。
+    steps: [4, 5]
+    expected_results: [2, 3]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: 级联只作用于本次创建的临时租户，证据不泄露凭据。
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [2, 3]

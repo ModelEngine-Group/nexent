@@ -221,6 +221,8 @@ Parameter merge rules:
 
 ### Streaming Response
 
+During a live run or cursor replay, 30 seconds without an event triggers an SSE comment (`: keep-alive`). Clients can skip lines that begin with `:`. Comments leave the last event ID unchanged.
+
 The API returns Server-Sent Events (SSE) stream, returning Agent responses in chunks:
 
 ```text

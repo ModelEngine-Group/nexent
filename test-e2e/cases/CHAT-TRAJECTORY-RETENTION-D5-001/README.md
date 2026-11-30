@@ -36,8 +36,10 @@
 
 `test_pg_confirmed_deletion_queues_and_retries_while_periodic_cleanup_is_disabled` 让受管线程查询真实 PostgreSQL 的会话状态。会话标记删除前保留归档，提交删除后提交至维护队列，另一个进程释放文件锁后重试。每项使用独占数据库，线程和锁持有进程退出后删除临时资源。
 
-`test_pg_delete_http_commits_before_archive_cleanup_handoff` 通过 Management 单个和批量删除接口验证事务提交后才交接归档清理。批量请求包含另一租户会话。检查会话、聊天记录和执行摘要的软删除状态，等待文件锁释放后的清理回执。
+`test_pg_delete_http_rolls_back_on_database_failure_and_hands_off_after_commit` 在独占数据库中用临时约束拒绝消息更新。Management 的单个和批量删除接口返回失败后，检查会话、消息和执行摘要回滚，归档与清单不变，清理队列未收到交接。解除约束后重试，验证提交后交接以及锁释放后的文件清理。批量请求中的另一租户会话和归档保持。
+
+`test_pg_worker_restart_recovers_a_committed_delete_when_cleanup_queue_is_full` 暂缓一个真实数据库核验，让有界队列达到容量。在 PostgreSQL 提交会话删除后确认队列拒绝新请求、归档保持。新受管线程在禁用定期过期清理的配置下启动，通过巡检找到未交接的已删除会话并持久化文件删除结果。
 
 ## 尚缺的完整验收断言
 
-AC-02/03 的附件生命周期、删除事务失败、队列满和重启补偿待验证。AC-04 的最近 Agent 分组、聊天定位与旧游标，以及 AC-06 的真实 PostgreSQL 跨用户多批清理仍依赖完整 HTTP 验收。QUERY-D2 保留固定截止、100 文件 HTTP 批次及正文读取中途权限变化断言。跨宿主共享卷语义由 DEPLOYMENT-D5 验证。
+AC-02/03 的真实附件生命周期待验证。AC-04 的最近 Agent 分组、聊天定位与旧游标，以及 AC-06 将清理与跨块正文读取、文件部分失败结合的多批 HTTP 验收仍待验证。ISOLATION-D5 覆盖真实 PostgreSQL 的跨用户、跨 Agent 多批清理及固定截止，QUERY-D2 保留正文读取中途权限变化断言。跨宿主共享卷语义由 DEPLOYMENT-D5 验证。

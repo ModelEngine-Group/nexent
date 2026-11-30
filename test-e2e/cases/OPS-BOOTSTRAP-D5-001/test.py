@@ -16,6 +16,17 @@ import pytest
 import yaml
 
 
+ISOLATED_OPS_ENV = {
+    'PYTHON_DOTENV_DISABLED': '1',
+    'GATEWAY_AUTH_ENABLED': 'false',
+    'NEXENT_SQL_STARTUP_MODE': 'off',
+    'OPS_MONITORING_ENABLED': 'false',
+    'MONITORING_PROVIDER': 'otlp',
+    'LOCAL_FILE_MONITORING_ENABLED': 'false',
+    'TRAJECTORY_READ_ENABLED': 'false',
+}
+
+
 @pytest.mark.case_id('OPS-BOOTSTRAP-D5-001')
 @pytest.mark.stage('D5')
 @pytest.mark.rel
@@ -45,10 +56,11 @@ def test_ops_deployed_start_and_restart(tmp_path, deployment):
         port = listener.getsockname()[1]
     environment = {key: value for key, value in os.environ.items()
                    if key.upper() in {'PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'HOME'}}
+    environment.update(ISOLATED_OPS_ENV)
     environment.update(
         PYTHONPATH=os.pathsep.join((str(repo), str(repo / 'backend'), str(repo / 'sdk'))),
-        PYTHON_DOTENV_DISABLED='1', GATEWAY_AUTH_ENABLED='false', OPS_PORT=str(port),
-        NEXENT_SQL_STARTUP_MODE='off', OPS_MONITORING_ENABLED='false', LOG_DIR=str(tmp_path / 'logs'),
+        OPS_PORT=str(port),
+        LOG_DIR=str(tmp_path / 'logs'),
     )
     actual = [bash, str(repo / 'deploy/common/start-ops.sh'), sys.executable, *command[2:]]
     opener = build_opener(ProxyHandler({}))
@@ -99,9 +111,12 @@ def test_ops_isolated_start_and_restart(tmp_path):
             'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'HOME',
         }
     }
+    environment.update(ISOLATED_OPS_ENV)
     environment.update(
         PYTHONPATH=os.pathsep.join((str(backend.parent), str(backend), str(backend.parent / 'sdk'))),
-        PYTHON_DOTENV_DISABLED='1', OPS_MONITORING_ENABLED='false', GATEWAY_AUTH_ENABLED='false', OPS_PORT=str(port), LOG_LEVEL='info', LOG_DIR=str(tmp_path / 'persistent-logs'),
+        OPS_PORT=str(port),
+        LOG_LEVEL='info',
+        LOG_DIR=str(tmp_path / 'persistent-logs'),
     )
     # Audit the real launcher rather than substituting its application or clients.
     bootstrap = '''
@@ -117,9 +132,15 @@ class BusinessImportGuard(importlib.abc.MetaPathFinder):
             'management', 'management.db', 'management.utils',
             'management.utils.exception_handlers', 'management.utils.request_context',
             'management.utils.account_passwords',
+            'management.utils.serialization',
             'management.configuration',
             'management.api', 'management.api.permission',
             'management.api.permission.ops_access', 'management.services.permission.ops_access',
+            'management.services.configuration', 'management.services.configuration.resource_denylist',
+        }
+        allowed_redis_imports = {
+            'infrastructure.redis', 'infrastructure.redis.run_state',
+            'infrastructure.redis.stream_replay',
         }
         allowed_shared_import = (
             fullname in allowed_base_imports
@@ -133,10 +154,14 @@ class BusinessImportGuard(importlib.abc.MetaPathFinder):
             'management', 'runtime', 'nexent', 'elasticsearch', 'minio', 'supabase',
         }:
             raise RuntimeError('Forbidden business import: ' + fullname)
-        if fullname.startswith('infrastructure.') and not fullname.startswith((
-            'infrastructure.rdb', 'infrastructure.system_configuration', 'infrastructure.trace',
-            'infrastructure.skill_execution',
-        )):
+        if (
+            fullname.startswith('infrastructure.')
+            and fullname not in allowed_redis_imports
+            and not fullname.startswith((
+                'infrastructure.rdb', 'infrastructure.system_configuration', 'infrastructure.trace',
+                'infrastructure.skill_execution',
+            ))
+        ):
             raise RuntimeError('Forbidden business import: ' + fullname)
 
 def audit(event, args):
@@ -190,6 +215,7 @@ runpy.run_module('backend.http.ops_service', run_name='__main__')
                     assert schema['info']['title'] == 'Nexent Operations API'
                     assert set(schema['paths']) == {
                         '/system_configurations', '/system_configurations/recommendations',
+                        '/system_configurations/resource_denylist',
                         '/ops/authorization', '/ops/resources', '/ops/scope',
                         '/trajectory/imports', '/trajectory/imports/{import_id}',
                     }

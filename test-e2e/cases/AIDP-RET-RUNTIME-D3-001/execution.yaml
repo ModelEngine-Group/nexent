@@ -1,0 +1,22 @@
+schema_version: '1.0'
+case_id: AIDP-RET-RUNTIME-D3-001
+required_mock_services:
+- knowledge-provider
+implementations:
+- framework: pytest
+  file: test.py
+  selector: AIDP-RET-RUNTIME-D3-001
+notes: >-
+  Proves the runtime retrieval policy boundary against the controlled AIDP
+  provider: a stored legacy conversation retrieval_config is inert, instance
+  fixed values govern execution, a managed northbound tool_params override
+  applies only to that run, an invalid override fails before provider HTTP,
+  and a second independent instance keeps its own configuration.
+acceptance_bindings:
+  AC-01:
+  - test_runtime_legacy_policy_is_inert_and_managed_override_is_run_scoped
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
