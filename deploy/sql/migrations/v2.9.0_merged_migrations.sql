@@ -1889,27 +1889,3 @@ COMMENT ON COLUMN nexent.user_local_session_t.create_time IS 'UTC time when the 
 COMMENT ON COLUMN nexent.user_local_session_t.updated_by IS 'Actor that most recently rotated or revoked the session.';
 COMMENT ON COLUMN nexent.user_local_session_t.update_time IS 'UTC time when the session was last updated.';
 COMMENT ON COLUMN nexent.user_local_session_t.delete_flag IS 'Soft-delete marker, N for current rows and Y for deleted rows.';
-
--- Inline migration: purge ghost tenant name rows
--- (no separate source file; appended to this bundle so the already-packaged
--- migration path delivers it without a Dockerfile change)
---
--- One-time cleanup for the deleted-tenant read-backfill defect: soft-delete
--- active TENANT_NAME rows whose tenant has no live TENANT_ID identity row.
--- Such name-only rows made deleted tenants reappear in listings and let
--- other consumers keep counting them. NOT EXISTS (instead of NOT IN) keeps
--- NULL tenant_ids from vacating the predicate. Idempotent: re-running
--- affects 0 rows.
-UPDATE nexent.tenant_config_t AS t
-    SET delete_flag = 'Y',
-        updated_by = 'system',
-        update_time = NOW()
-    WHERE t.config_key = 'TENANT_NAME'
-      AND t.delete_flag = 'N'
-      AND NOT EXISTS (
-          SELECT 1
-            FROM nexent.tenant_config_t AS c
-           WHERE c.tenant_id = t.tenant_id
-             AND c.config_key = 'TENANT_ID'
-             AND c.delete_flag = 'N'
-      );

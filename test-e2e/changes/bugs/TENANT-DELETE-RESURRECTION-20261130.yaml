@@ -21,9 +21,9 @@ change:
     Reads never write. GET, PUT and DELETE on a deleted or never-existing tenant answer
     404 for super administrators. The SU tenant list and quota counting exclude ids
     without a live TENANT_ID identity row through one batched query. Delete maps Runtime
-    timeout/unavailability to 504/503 instead of a misleading 400. Historical name-only
-    ghost rows are purged once by the migration section appended to
-    v2.9.0_merged_migrations.sql and opportunistically by the delete 404 branch.
+    timeout/unavailability to 504/503 instead of a misleading 400. A name-only ghost row
+    is cleared only when a super administrator explicitly issues DELETE for that id (the
+    404 branch soft-deletes the stale row); no deployment-time rewrite of stored data.
   escaped_stage: production
   coverage_gap:
     type: no_gap
@@ -68,9 +68,9 @@ change:
     ops dashboard were filed as environment issues from the earlier attribution and should
     be re-read against this root cause. Nine cascade tests swallowed by a misplaced
     module-level test in test_tenant_service.py were restored to collection in the same PR.
-    The ghost-purge UPDATE is appended to v2.9.0_merged_migrations.sql (no new loose file)
-    so the already-packaged migration path delivers it; environments that applied that
-    bundle will replay it once and cascade-replay v2.9.0_019 (both idempotent) - release
-    side should confirm accepting the checksum change. Execution evidence for the
+    The one-time ghost-purge SQL migration was dropped as a risky rewrite of existing data:
+    no migration in this change touches stored rows, and historical ghost rows are cleaned
+    only through the delete 404 entry path when a super administrator explicitly deletes
+    the ghost id. Execution evidence for the
     strengthened API-024 selector must come from a Daily run against a stack built from
     this change; static validation is not execution proof.
