@@ -25,7 +25,9 @@ def _agent_with_responses(contents, *, strict, monkeypatch):
     monkeypatch.setattr(
         core_agent_module,
         "ChatMessage",
-        lambda role, content: SimpleNamespace(role=role, content=content),
+        lambda role, content, token_usage=None: SimpleNamespace(
+            role=role, content=content, token_usage=token_usage,
+        ),
     )
     monkeypatch.setattr(
         core_agent_module, "ActionStep", lambda **kwargs: SimpleNamespace(**kwargs)
