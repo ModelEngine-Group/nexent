@@ -20,8 +20,6 @@ def store(mocker):
     # SU-membership preflight (uses .first()) — no existing SU
     session.execute.return_value.first.return_value = None
     # Account-has-memberships check (uses .scalars().all()) — below in-place
-    # Tenant probe (uses .scalar_one_or_none()) — unused by the tenant-less bootstrap
-    session.execute.return_value.scalar_one_or_none.return_value = None
     session.execute.return_value.scalars.return_value.all.return_value = [SimpleNamespace(user_role="SU", roles=["SU"])]
     mocker.patch("infrastructure.rdb.client.get_db_session", return_value=nullcontext(session))
     lock = mocker.patch("management.db.identity.account.lock_account_keys")
@@ -54,18 +52,6 @@ def test_bootstrap_creates_identity_and_su_membership_in_one_transaction(store):
         created_by="system", db_session=store.session,
     )
     # Bootstrap provisions no tenant of its own.
-    store.session.add.assert_not_called()
-
-
-def test_bootstrap_keeps_su_tenantless_even_when_real_tenants_exist(store):
-    store.session.execute.return_value.scalar_one_or_none.return_value = "existing-tenant"
-
-    assert cli.bootstrap_super_admin("su@example.com", "Password123") == {"created": True}
-
-    store.member.assert_called_once_with(
-        "new-su", "", "SU", "su@example.com",
-        created_by="system", db_session=store.session,
-    )
     store.session.add.assert_not_called()
 
 

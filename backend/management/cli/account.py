@@ -4,7 +4,6 @@
 import argparse
 import json
 import sys
-import uuid
 
 from contracts.errors.exceptions import AccountConflictError
 from infrastructure.system_configuration.runtime import load_system_configuration
