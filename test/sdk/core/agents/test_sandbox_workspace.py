@@ -2,6 +2,7 @@
 import io
 import json
 import logging
+import sys
 import tarfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
@@ -100,6 +101,7 @@ def test_deployment_bind_mount_uses_docker_host_source(tmp_path, mocker, scope, 
     manager._build_docker_executor(config, logging.getLogger('test'))
 
     kwargs = build.call_args.args[2]
+    assert kwargs['log_config'] == {'Type': 'json-file', 'Config': {'max-size': '10m', 'max-file': '3'}}
     mount, = kwargs['mounts']
     assert mount['Source'] == str(docker_source)
     assert mount['Target'] == ('/mnt/work' if workspace_mode == 'bind' else str(runtime_root))
@@ -361,10 +363,15 @@ def test_allowed_creation_failure_keeps_local_fallback(mocker, scope):
 
 
 @pytest.mark.parametrize('strict', [False, True])
-def test_missing_docker_dependency_respects_failure_policy(mocker, strict):
+@pytest.mark.parametrize('dependency', ['executor', 'docker_logging'])
+def test_missing_docker_dependency_respects_failure_policy(mocker, monkeypatch, strict, dependency):
     manager = object.__new__(sandbox.SandboxPoolManager)
     config = sandbox.SandboxConfig(level=sandbox.SandboxLevel.DOCKER, failure_policy='error' if strict else 'local')
-    mocker.patch('smolagents.remote_executors.DockerExecutor', None)
+    if dependency == 'executor':
+        mocker.patch('smolagents.remote_executors.DockerExecutor', None)
+    else:
+        mocker.patch('smolagents.remote_executors.DockerExecutor', Mock())
+        monkeypatch.setitem(sys.modules, 'nexent.utils.docker_logging', None)
     local = mocker.patch.object(sandbox, '_make_local_executor', return_value=SimpleNamespace())
     mocker.patch.object(sandbox, '_wrap_executor', side_effect=lambda executor, *_: executor)
     logger = logging.getLogger('test')
