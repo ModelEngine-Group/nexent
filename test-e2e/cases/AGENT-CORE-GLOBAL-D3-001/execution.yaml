@@ -3,16 +3,19 @@ case_id: AGENT-CORE-GLOBAL-D3-001
 implementations:
 - framework: pytest
   file: test_runtime.py
-  selector: test_global_core_real_protocol
+  selector: test_global_
   profiles:
   - mock
 acceptance_bindings:
   AC-01:
   - test_global_core_real_protocol
-  - test_global_creator_card_completes_at_interactive_boundary
+  - test_global_creator_stdout_cannot_open_an_interactive_card
   - test_global_creator_native_mcp_card_and_history
 preparation:
   families: []
   anchors: false
   special_assets: false
   d4_groups: []
+notes: >-
+  Self-contained ModelService and signed callback listeners, managed workers, and
+  disposable history storage are scoped to the case and released after execution.

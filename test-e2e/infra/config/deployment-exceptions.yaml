@@ -1,6 +1,9 @@
 # Only deployment-sensitive exceptions belong here; ordinary Cases are unchanged.
 schema_version: 1
 profiles:
+  a2a-retry-timeout:
+    environment:
+      A2A_AGENT_INVOCATION_TIMEOUT_SECONDS: '3'
   modelengine:
     environment:
       MODEL_ENGINE_ENABLED: 'true'
@@ -20,6 +23,8 @@ profiles:
       NEXENT_TOOL_FASTPATH_ENABLED: 'true'
       NEXENT_TOOL_FASTPATH_ALLOWED_TOOLS: ReadSkillConfigTool
 cases:
+  CTR-038: a2a-retry-timeout
+  CTR-043: a2a-retry-timeout
   CTR-047: modelengine
   PW-KB-AIDP-01: aidp
   API-AUTO-0210A73052FA9CE0: aidp

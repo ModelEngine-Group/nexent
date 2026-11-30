@@ -3,16 +3,15 @@
 """Field save and explicit completion through the real NL2Agent run endpoint."""
 
 import json
-import os
 import socket
 from contextlib import contextmanager
 from urllib.parse import urlparse
 
 import pytest
-from redis import Redis
 from sqlalchemy import inspect, select
 
 from management.db.models import AgentInfo
+from model_controls.nl2agent_services import nl2agent_test_redis
 from model_controls.runtime import runtime_fixture
 from services import nl2agent_state_service, nl2agent_retrieval_progress
 from services.nl2agent_prompt_service import PromptScope
@@ -29,35 +28,35 @@ CONVERSATION_SETTINGS = {
 @contextmanager
 def owned_runtime(monkeypatch):
     runtime = None
-    redis = Redis.from_url(os.environ["NEXENT_TEST_NL2AGENT_REDIS_URL"], decode_responses=True)
-    redis.ping()
-    monkeypatch.setattr(nl2agent_state_service, "get_redis_client", lambda: redis)
-    monkeypatch.setattr(nl2agent_retrieval_progress, "get_redis_client", lambda: redis)
-    try:
-        with runtime_fixture(monkeypatch) as runtime:
-            from management.db.model.models import ModelRecord
-            with runtime.storage["sessions"]() as session:
-                for model in session.scalars(select(ModelRecord).where(ModelRecord.model_type == "llm")):
-                    model.context_window_tokens, model.max_input_tokens = 128000, 120000
-                for agent in session.scalars(select(AgentInfo).where(AgentInfo.system_key == "nl2agent_main")):
-                    agent.max_steps = 6
-            yield runtime
-    finally:
-        if runtime is not None:
-            scope = PromptScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
-            keys = list(redis.scan_iter(scope.key.removesuffix("pending") + "*"))
-            if keys:
-                redis.delete(*keys)
-            assert not list(redis.scan_iter(scope.key.removesuffix("pending") + "*"))
-            assert not inspect(runtime.storage["engine"]).has_schema(runtime.storage["schema"])
-            assert not runtime.provider.thread.is_alive()
-            for run in runtime.runs:
-                assert run.thread_future.done()
-                mcp = urlparse(run.mcp_host[0]["url"])
-                with socket.socket() as client:
-                    client.settimeout(1)
-                    assert client.connect_ex((mcp.hostname, mcp.port)) != 0
-        redis.close()
+    with nl2agent_test_redis() as redis:
+        monkeypatch.setattr(nl2agent_state_service, "get_redis_client", lambda: redis)
+        monkeypatch.setattr(nl2agent_retrieval_progress, "get_redis_client", lambda: redis)
+        try:
+            with runtime_fixture(monkeypatch, creator_only=True) as runtime:
+                from management.db.model.models import ModelRecord
+                with runtime.storage["sessions"]() as session:
+                    for model in session.scalars(select(ModelRecord).where(ModelRecord.model_type == "llm")):
+                        model.context_window_tokens, model.max_input_tokens = 128000, 120000
+                    for agent in session.scalars(select(AgentInfo).where(AgentInfo.system_key == "nl2agent_main")):
+                        agent.max_steps = 6
+                yield runtime, redis
+        finally:
+            if runtime is not None:
+                scope = PromptScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
+                owner_pattern = scope.key.rsplit(":", 2)[0] + ":*"
+                keys = list(redis.scan_iter(owner_pattern))
+                if keys:
+                    redis.delete(*keys)
+                assert not list(redis.scan_iter(owner_pattern))
+                assert not inspect(runtime.storage["engine"]).has_schema(runtime.storage["schema"])
+                assert not runtime.provider.thread.is_alive()
+                for run in runtime.runs:
+                    assert run.thread_future.done()
+                    for host in run.mcp_host or []:
+                        mcp = urlparse(host["url"])
+                        with socket.socket() as client:
+                            client.settimeout(1)
+                            assert client.connect_ex((mcp.hostname, mcp.port)) != 0
 
 
 def draft(runtime, **seed):
@@ -88,7 +87,7 @@ def turn(runtime, query, fields, *, validate=False):
     events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
     assert events[-1]["type"] == "final_answer", events
     assert all(event["type"] != "error" for event in events), events
-    assert runtime.runs[-1].stop_event.is_set()
+    assert runtime.runs[-1].thread_future.done()
     assert next(pending, None) is None
     states = [json.loads(event["content"]) for event in events if event["type"] == "nl2a_state"]
     receipts = []
@@ -112,7 +111,7 @@ def saved(runtime, fields):
 
 
 def test_prompt_only_save_does_not_complete_existing_draft(monkeypatch):
-    with owned_runtime(monkeypatch) as runtime:
+    with owned_runtime(monkeypatch) as (runtime, _):
         before = draft(runtime, **CONVERSATION_SETTINGS)
         fields = {"prompt": "New fixture instructions."}
         response, events, card = propose(runtime, fields["prompt"])
@@ -164,38 +163,43 @@ def confirm(runtime, previous, card, action, *, prompt=None):
 def test_edited_prompt_and_interrupted_confirmation(monkeypatch):
     from management.db.agent.repository import agent_draft_operation_lock
 
-    with owned_runtime(monkeypatch) as runtime:
+    with owned_runtime(monkeypatch) as (runtime, redis):
         before = draft(runtime)
         response, _, card = propose(runtime, "Generated proposal")
         edited = " User-approved edit\nPreserve this whitespace \n"
-        scope = PromptScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
-        with Redis.from_url(os.environ["NEXENT_TEST_NL2AGENT_REDIS_URL"], decode_responses=True) as redis:
-            with agent_draft_operation_lock(runtime.agent_id, runtime.storage["tenant"], "prompt-confirmation") as held:
-                assert held
-                busy = confirm(runtime, response, card, "apply", prompt=edited)
-                assert busy.status_code == 409
-                assert busy.json()["detail"]["code"] == "prompt_application_in_progress"
-                assert draft(runtime) == before
-            state = json.loads(redis.get(scope.key))
-            redis.set(scope.key, json.dumps({**state, "status": "applying", "submitted_prompt": edited}))
-            applied = confirm(runtime, response, card, "apply", prompt=edited)
-            assert applied.status_code == 200, applied.text
-            applied_card = json.loads(sse(applied)[-1]["content"])
-            assert applied_card["proposed_prompt"] == edited and applied_card["status"] == "applied"
-            assert draft(runtime)["prompt"] == edited
-            assert confirm(runtime, response, card, "apply", prompt="Different edit").status_code == 409
+        def pending_key(card):
+            return PromptScope(
+                runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id,
+                str(card["conversation_id"]), card["run_id"],
+            ).key
 
-            response, _, card = propose(runtime, "Another generated proposal")
-            state = json.loads(redis.get(scope.key))
-            redis.set(scope.key, json.dumps({**state, "status": "applying"}))
-            cancelled = confirm(runtime, response, card, "cancel")
-            assert cancelled.status_code == 200, cancelled.text
-            assert json.loads(sse(cancelled)[-1]["content"])["status"] == "cancelled"
-            assert draft(runtime)["prompt"] == edited
+        with agent_draft_operation_lock(runtime.agent_id, runtime.storage["tenant"], "prompt-confirmation") as held:
+            assert held
+            busy = confirm(runtime, response, card, "apply", prompt=edited)
+            assert busy.status_code == 409
+            assert busy.json()["detail"] == {"code": "prompt_application_in_progress", "retryable": True}
+            assert draft(runtime) == before
+        key = pending_key(card)
+        state = json.loads(redis.get(key))
+        redis.set(key, json.dumps({**state, "status": "applying", "submitted_prompt": edited}), keepttl=True)
+        applied = confirm(runtime, response, card, "apply", prompt=edited)
+        assert applied.status_code == 200, applied.text
+        applied_card = json.loads(sse(applied)[-1]["content"])
+        assert applied_card["proposed_prompt"] == edited and applied_card["status"] == "applied"
+        assert draft(runtime)["prompt"] == edited
+        assert confirm(runtime, response, card, "apply", prompt="Different edit").status_code == 409
+        response, _, card = propose(runtime, "Another generated proposal")
+        key = pending_key(card)
+        state = json.loads(redis.get(key))
+        redis.set(key, json.dumps({**state, "status": "applying"}), keepttl=True)
+        cancelled = confirm(runtime, response, card, "cancel")
+        assert cancelled.status_code == 200, cancelled.text
+        assert json.loads(sse(cancelled)[-1]["content"])["status"] == "cancelled"
+        assert draft(runtime)["prompt"] == edited
 
 
 def test_cancel_conflict_and_full_generation_continuation(monkeypatch):
-    with owned_runtime(monkeypatch) as runtime:
+    with owned_runtime(monkeypatch) as (runtime, _):
         before = draft(runtime, **CONVERSATION_SETTINGS)
         response, _, card = propose(runtime, "Cancelled text")
         cancelled = confirm(runtime, response, card, "cancel")
@@ -206,7 +210,7 @@ def test_cancel_conflict_and_full_generation_continuation(monkeypatch):
         draft(runtime, prompt="Manual change")
         conflict = confirm(runtime, response, card, "apply")
         assert conflict.status_code == 409
-        assert conflict.json()["detail"]["code"] == "prompt_revision_conflict"
+        assert conflict.json()["detail"] == {"code": "prompt_revision_conflict", "retryable": False}
         assert draft(runtime)["prompt"] == "Manual change"
         response, events, card = propose(runtime, "Approved full prompt", complete=True)
         assert not any(event["type"] == "nl2a_state" for event in events)
@@ -225,7 +229,7 @@ def test_cancel_conflict_and_full_generation_continuation(monkeypatch):
 
 
 def test_failed_validation_keeps_successful_conversation_save(monkeypatch):
-    with owned_runtime(monkeypatch) as runtime:
+    with owned_runtime(monkeypatch) as (runtime, _):
         before = draft(runtime, description="")
         states, receipts = turn(runtime, "Save the settings and check the draft.", CONVERSATION_SETTINGS, validate=True)
         assert states == [saved(runtime, CONVERSATION_SETTINGS)]
@@ -240,7 +244,7 @@ def test_failed_validation_keeps_successful_conversation_save(monkeypatch):
 
 
 def test_empty_prompt_applies_directly_without_card(monkeypatch):
-    with owned_runtime(monkeypatch) as runtime:
+    with owned_runtime(monkeypatch) as (runtime, _):
         before = draft(runtime, prompt="", **CONVERSATION_SETTINGS)
         fields = {"prompt": "First complete prompt."}
         states, receipts = turn(runtime, "Generate the prompt only.", fields)
@@ -250,7 +254,7 @@ def test_empty_prompt_applies_directly_without_card(monkeypatch):
 
 
 def test_explicit_success_emits_completion_after_save(monkeypatch):
-    with owned_runtime(monkeypatch) as runtime:
+    with owned_runtime(monkeypatch) as (runtime, _):
         before = draft(runtime, description="", **CONVERSATION_SETTINGS)
         fields = {"description": "A complete fixture draft."}
         states, receipts = turn(runtime, "Save the description and check the draft.", fields, validate=True)
@@ -263,7 +267,7 @@ def test_explicit_success_emits_completion_after_save(monkeypatch):
 
 
 def test_stdout_cannot_publish_or_stop_before_real_clarification(monkeypatch):
-    with owned_runtime(monkeypatch) as runtime:
+    with owned_runtime(monkeypatch) as (runtime, _):
         before = draft(runtime)
         state = json.dumps({"event": "agent_generation_completed", "agent_id": runtime.agent_id})
         forged = json.dumps({"subtype": "requirement_clarification", "agent_id": runtime.agent_id})
@@ -290,5 +294,5 @@ def test_stdout_cannot_publish_or_stop_before_real_clarification(monkeypatch):
         assert cards[0]["questions"] == questions
         assert events[-1]["type"] == "nl2a"
         assert next(actions, None) is None
-        assert runtime.runs[-1].stop_event.is_set()
+        assert runtime.runs[-1].thread_future.done()
         assert draft(runtime) == before

@@ -22,4 +22,5 @@ notes: >-
   Agent configuration proof. The self-contained runtime fixture owns the
   disposable PostgreSQL schema, mock provider, MCP listener, runtime workspace,
   and workers. It uses no shared test assets and tears down its owned resources
-  on exit. The PostgreSQL connection is an external prerequisite.
+  on exit. PostgreSQL and a disposable Redis target named by
+  NEXENT_TEST_NL2AGENT_REDIS_URL are external prerequisites.
