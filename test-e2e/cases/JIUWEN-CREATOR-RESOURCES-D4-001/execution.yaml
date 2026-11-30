@@ -8,6 +8,7 @@ implementations:
 timeout_seconds: 900
 acceptance_bindings:
   AC-01: [JIUWEN-CREATOR-RESOURCES-D4-001]
+# The case prepares its own session and cleans up only its marked conversation and draft.
 preparation:
   families: []
   anchors: false
