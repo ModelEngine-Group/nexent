@@ -7,7 +7,7 @@ Database operations for user tenant relationship management
 import logging
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import exists, func, or_, text
+from sqlalchemy import exists, func, or_, select, text
 
 from contracts.constants.constants import DEFAULT_TENANT_ID
 from contracts.constants.environment import MAX_SUPER_ADMIN_COUNT
@@ -15,6 +15,7 @@ from infrastructure.rdb import account_access
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.exceptions import RoleAssignmentConflict, TenantResourceLimitError
 from contracts.roles import (
+    SPECIAL_ROLES,
     has_any_role,
     normalize_roles,
     primary_role,
@@ -32,6 +33,7 @@ from management.db.identity.roles import replace_member_roles
 from management.db.identity.models import (
     TenantGroupInfo,
     TenantGroupUser,
+    UserAccount,
     UserOAuthAccount,
     UserTenant,
 )
@@ -430,7 +432,10 @@ def soft_delete_user_tenant_by_user_id(user_id: str, deleted_by: str) -> bool:
 
 def soft_delete_users_by_tenant_id(tenant_id: str, deleted_by: str) -> bool:
     """
-    Soft delete all user tenant relationships for a tenant
+    Soft delete ordinary user tenant relationships for a tenant.
+
+    Special identities (SU, ASSET_OWNER) are platform-scoped and survive the
+    tenants that host them, so they are never swept by a tenant-wide delete.
 
     Args:
         tenant_id (str): Tenant ID to delete all users from
@@ -440,11 +445,58 @@ def soft_delete_users_by_tenant_id(tenant_id: str, deleted_by: str) -> bool:
         bool: True if any records were deleted
     """
     with get_db_session() as session:
+        # Match on the account array directly: UserTenant.roles projects NULL
+        # once an account is soft-deleted, which would silently drop rows here.
+        special_accounts = select(UserAccount.user_id).where(
+            UserAccount.user_roles.overlap(sorted(SPECIAL_ROLES))
+        )
         result = (
             session.query(UserTenant)
-            .filter(UserTenant.tenant_id == tenant_id, UserTenant.delete_flag == "N")
-            .update({"delete_flag": "Y", "updated_by": deleted_by, "update_time": "NOW()"})
+            .filter(
+                UserTenant.tenant_id == tenant_id,
+                UserTenant.delete_flag == "N",
+                UserTenant.user_id.notin_(special_accounts),
+            )
+            .update(
+                {"delete_flag": "Y", "updated_by": deleted_by, "update_time": "NOW()"},
+                synchronize_session=False,
+            )
         )
 
         logger.info(f"Soft deleted {result} user-tenant relationships for tenant {tenant_id}")
         return result > 0
+
+
+def relocate_membership(user_id: str, from_tenant_id: str, to_tenant_id: str, actor: str) -> bool:
+    """Move an existing membership to another tenant, preserving the account.
+
+    Creation quotas are deliberately not re-checked: this moves an identity
+    that already exists rather than adding one, so the platform-wide SU limit
+    would otherwise reject the move while the source membership is still active.
+    """
+    with get_db_session() as session:
+        lock_tenants(session, [from_tenant_id, to_tenant_id])
+        session.query(UserTenant).filter(
+            UserTenant.user_id == user_id,
+            UserTenant.tenant_id == from_tenant_id,
+            UserTenant.delete_flag == "N",
+        ).update(
+            {"delete_flag": "Y", "updated_by": actor, "update_time": "NOW()"},
+            synchronize_session=False,
+        )
+        # (user_id, tenant_id) is unique, so a previous membership in the target
+        # tenant must be revived instead of inserted.
+        existing = session.query(UserTenant).filter(
+            UserTenant.user_id == user_id,
+            UserTenant.tenant_id == to_tenant_id,
+        ).first()
+        if existing:
+            existing.delete_flag = "N"
+            existing.updated_by = actor
+        else:
+            session.add(
+                UserTenant(user_id=user_id, tenant_id=to_tenant_id, created_by=actor, updated_by=actor)
+            )
+        session.flush()
+        logger.info(f"Relocated membership of {user_id} from {from_tenant_id} to {to_tenant_id}")
+        return True

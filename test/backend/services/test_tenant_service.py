@@ -1037,6 +1037,77 @@ class TestDeleteTenant:
             assert result is True
             assert mock_remove_invitation.call_count == 2
 
+    def _stub_empty_resources(self, mocker, p):
+        mocker.patch(p + "get_single_config_info", return_value={"tenant_config_id": 1, "config_value": "Test Tenant"})
+        mocker.patch(p + "deactivate_tenant_models")
+        mocker.patch(p + "query_groups_by_tenant", return_value={"data": []})
+        mocker.patch(p + "get_knowledge_info_by_tenant_id", return_value=[])
+        mocker.patch(p + "query_all_agent_info_by_tenant_id", return_value=[])
+        mocker.patch(p + "get_mcp_records_by_tenant", return_value=[])
+        mocker.patch(p + "query_invitations_by_tenant", return_value=[])
+        mocker.patch(p + "get_all_configs_by_tenant_id", return_value=[])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("role", ["SU", "ASSET_OWNER"])
+    async def test_delete_tenant_relocates_special_identity_instead_of_deleting_it(self, mocker, role):
+        """Regression: deleting a hosting tenant used to disable the platform SU account."""
+        p = "management.services.permission.identity.tenants."
+        self._stub_empty_resources(mocker, p)
+        mocker.patch(p + "get_users_by_tenant_id", return_value={"users": [
+            {"user_id": "special-1", "roles": [role]},
+            {"user_id": "member-1", "roles": ["USER"]},
+        ], "total": 2})
+        mocker.patch(p + "get_all_tenant_ids", return_value=["dying-tenant", "surviving-tenant"])
+        relocate = mocker.patch(p + "relocate_membership")
+        create = mocker.patch(p + "create_tenant")
+        cleanup = mocker.patch(p + "user_service.delete_user_and_cleanup")
+
+        assert await delete_tenant("dying-tenant", "admin_user") is True
+
+        relocate.assert_called_once_with("special-1", "dying-tenant", "surviving-tenant", "admin_user")
+        create.assert_not_called()
+        assert [call.args[0] for call in cleanup.await_args_list] == ["member-1"]
+
+    @pytest.mark.asyncio
+    async def test_delete_tenant_provisions_home_when_deleting_the_last_tenant(self, mocker):
+        p = "management.services.permission.identity.tenants."
+        self._stub_empty_resources(mocker, p)
+        mocker.patch(p + "get_users_by_tenant_id", return_value={
+            "users": [{"user_id": "su-1", "roles": ["SU"]}], "total": 1})
+        mocker.patch(p + "get_all_tenant_ids", return_value=["dying-tenant"])
+        # The dying tenant still owns the "Default Tenant" name at this point.
+        mocker.patch(p + "check_tenant_name_exists", return_value=True)
+        create = mocker.patch(p + "create_tenant", return_value={"tenant_id": "fresh-tenant"})
+        relocate = mocker.patch(p + "relocate_membership")
+        cleanup = mocker.patch(p + "user_service.delete_user_and_cleanup")
+        bulk = mocker.patch(p + "soft_delete_users_by_tenant_id")
+
+        assert await delete_tenant("dying-tenant", "admin_user") is True
+
+        create.assert_called_once()
+        assert create.call_args.args[0].startswith("Default Tenant ")
+        relocate.assert_called_once_with("su-1", "dying-tenant", "fresh-tenant", "admin_user")
+        cleanup.assert_not_awaited()
+        bulk.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_delete_tenant_still_sweeps_ordinary_members(self, mocker):
+        p = "management.services.permission.identity.tenants."
+        self._stub_empty_resources(mocker, p)
+        mocker.patch(p + "get_users_by_tenant_id", return_value={"users": [
+            {"user_id": "member-1", "roles": ["ADMIN"]},
+            {"user_id": "member-2", "roles": ["USER"]},
+        ], "total": 2})
+        relocate = mocker.patch(p + "relocate_membership")
+        bulk = mocker.patch(p + "soft_delete_users_by_tenant_id", return_value=True)
+        cleanup = mocker.patch(p + "user_service.delete_user_and_cleanup")
+
+        assert await delete_tenant("dying-tenant", "admin_user") is True
+
+        relocate.assert_not_called()
+        bulk.assert_called_once_with("dying-tenant", "admin_user")
+        assert sorted(call.args[0] for call in cleanup.await_args_list) == ["member-1", "member-2"]
+
 
 class TestCheckTenantNameExists:
     """Test cases for check_tenant_name_exists function"""

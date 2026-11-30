@@ -34,7 +34,7 @@ from contracts.errors.exceptions import (
     UserRegistrationException,
     ValidationError,
 )
-from contracts.roles import has_any_role
+from contracts.roles import SPECIAL_ROLES, has_any_role, roles_from_record
 from management.db.agent.repository import (
     delete_agent_by_id,
     delete_agent_relationship,
@@ -56,6 +56,7 @@ from management.db.identity.invitation import (
 )
 from management.db.identity.user_tenant import (
     get_users_by_tenant_id,
+    relocate_membership,
     soft_delete_users_by_tenant_id,
 )
 from management.db.knowledge_base.repository import (
@@ -452,12 +453,37 @@ async def _delete_skills_for_tenant(tenant_id: str, actor: str) -> None:
                     f"Failed to delete tenant skill root directory {tenant_skill_root}: {str(e)}")
 
 
+def _rehome_tenant_id(excluded_tenant_id: str) -> Optional[str]:
+    """Pick an active real tenant able to host identities that outlive this one."""
+    for candidate in get_all_tenant_ids():
+        if candidate == excluded_tenant_id or not _is_displayable_tenant_id(candidate):
+            continue
+        if get_single_config_info(candidate, TENANT_NAME):
+            return candidate
+    return None
+
+
+def _rehome_special_identities(users: List[Dict[str, Any]], tenant_id: str, actor: Optional[str]) -> None:
+    """Move SU/ASSET_OWNER memberships out of a tenant before it is destroyed."""
+    target = _rehome_tenant_id(tenant_id)
+    if not target:
+        name = "Default Tenant"
+        # The tenant being deleted still owns its name at this point.
+        if check_tenant_name_exists(name):
+            name = f"{name} {uuid.uuid4().hex[:8]}"
+        target = create_tenant(name, created_by=actor)["tenant_id"]
+    for user in users:
+        relocate_membership(user["user_id"], tenant_id, target, actor or "system")
+    logger.info(f"Relocated {len(users)} special identities from {tenant_id} to {target}")
+
+
 async def delete_tenant(tenant_id: str, deleted_by: Optional[str] = None) -> bool:
     """
     Delete tenant and all associated resources
 
     This performs cascade deletion of:
-    - All users in the tenant (soft delete)
+    - All ordinary users in the tenant (soft delete); SU and ASSET_OWNER
+      accounts are preserved and relocated to another tenant
     - All groups in the tenant
     - All models in the tenant
     - All knowledge bases in the tenant
@@ -490,13 +516,19 @@ async def delete_tenant(tenant_id: str, deleted_by: Optional[str] = None) -> boo
         # Stop before the local cascade if Runtime cannot confirm model cleanup.
         await deactivate_tenant_models(deleted_by or "system", tenant_id)
 
-        # 1. Deactivate all users in the tenant (full cleanup including local identity disablement)
+        # 1. Deactivate ordinary users; special identities are relocated instead.
         logger.info(f"Deactivating users for tenant {tenant_id}")
         users_result = get_users_by_tenant_id(
             tenant_id, page=1, page_size=10000, email_required=False)
         users = users_result.get("users", [])
+        special_users = [u for u in users if has_any_role(roles_from_record(u), SPECIAL_ROLES)]
+        ordinary_users = [u for u in users if not has_any_role(roles_from_record(u), SPECIAL_ROLES)]
 
-        if users:
+        # Relocate before the cascade so no later step can reach these accounts.
+        if special_users:
+            _rehome_special_identities(special_users, tenant_id, deleted_by)
+
+        if ordinary_users:
             soft_delete_users_by_tenant_id(tenant_id, deleted_by)
             async def delete_single_user(user: Dict[str, Any]) -> None:
                 user_id = user.get("user_id")
@@ -510,7 +542,7 @@ async def delete_tenant(tenant_id: str, deleted_by: Optional[str] = None) -> boo
                             f"Failed to deactivate user {user_id}: {str(e)}")
 
             # Concurrently delete all users
-            await asyncio.gather(*[delete_single_user(user) for user in users])
+            await asyncio.gather(*[delete_single_user(user) for user in ordinary_users])
 
         # 2. Delete all groups in the tenant
         logger.info(f"Deleting groups for tenant {tenant_id}")

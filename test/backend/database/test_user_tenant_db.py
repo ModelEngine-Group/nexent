@@ -117,6 +117,7 @@ from management.db.identity.user_tenant import (
     get_user_tenant_in_tenant,
     get_users_by_tenant_id,
     insert_user_tenant,
+    relocate_membership,
     soft_delete_user_tenant_by_user_id,
     soft_delete_users_by_tenant_id,
     update_user_tenant_role,
@@ -900,6 +901,83 @@ def test_soft_delete_users_by_tenant_id_database_error(monkeypatch, mock_session
 
     with pytest.raises(MockSQLAlchemyError, match="Database connection failed"):
         soft_delete_users_by_tenant_id("tenant123", "admin_user")
+
+
+def test_soft_delete_users_by_tenant_id_excludes_special_identities(monkeypatch, mock_session):
+    """A tenant-wide sweep must never reach platform-scoped SU/ASSET_OWNER accounts."""
+    from contracts.roles import SPECIAL_ROLES
+
+    session, _ = mock_session
+    mock_query = MagicMock()
+    mock_query.filter.return_value.update.return_value = 2
+    session.query.return_value = mock_query
+
+    account_model = MagicMock()
+    tenant_model = MagicMock()
+    monkeypatch.setattr("management.db.identity.user_tenant.UserAccount", account_model)
+    monkeypatch.setattr("management.db.identity.user_tenant.UserTenant", tenant_model)
+
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    mock_ctx.__exit__.return_value = None
+    monkeypatch.setattr(
+        "management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+
+    assert soft_delete_users_by_tenant_id("tenant123", "admin_user") is True
+
+    account_model.user_roles.overlap.assert_called_once_with(sorted(SPECIAL_ROLES))
+    tenant_model.user_id.notin_.assert_called_once()
+
+
+def _relocate_session(monkeypatch, mock_session, existing):
+    session, query = mock_session
+    query.filter.return_value.first.return_value = existing
+    query.filter.return_value.update.return_value = 1
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    mock_ctx.__exit__.return_value = None
+    monkeypatch.setattr(
+        "management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+    return session, query
+
+
+def test_relocate_membership_revives_existing_target_row(monkeypatch, mock_session):
+    """(user_id, tenant_id) is unique, so a prior membership must be revived, not inserted."""
+    existing = MockUserTenant()
+    existing.delete_flag = "Y"
+    session, query = _relocate_session(monkeypatch, mock_session, existing)
+
+    assert relocate_membership("su-1", "old-tenant", "new-tenant", "admin") is True
+    assert existing.delete_flag == "N"
+    assert existing.updated_by == "admin"
+    session.add.assert_not_called()
+    query.filter.return_value.update.assert_called_once()
+    session.flush.assert_called_once()
+
+
+def test_relocate_membership_inserts_when_target_absent(monkeypatch, mock_session):
+    session, _ = _relocate_session(monkeypatch, mock_session, None)
+    constructor = MagicMock()
+    monkeypatch.setattr("management.db.identity.user_tenant.UserTenant", constructor)
+
+    assert relocate_membership("su-1", "old-tenant", "new-tenant", "admin") is True
+    constructor.assert_called_once_with(
+        user_id="su-1", tenant_id="new-tenant", created_by="admin", updated_by="admin"
+    )
+    session.add.assert_called_once()
+
+
+def test_relocate_membership_locks_both_tenants(monkeypatch, mock_session):
+    session, _ = _relocate_session(monkeypatch, mock_session, None)
+
+    relocate_membership("su-1", "old-tenant", "new-tenant", "admin")
+    locked = [
+        call.args[1]["key"]
+        for call in session.execute.call_args_list
+        if len(call.args) > 1 and "key" in call.args[1]
+    ]
+    assert any("old-tenant" in key for key in locked)
+    assert any("new-tenant" in key for key in locked)
 
 
 def test_user_limit_rejects_new_user(monkeypatch):
