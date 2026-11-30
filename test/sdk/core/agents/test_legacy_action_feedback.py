@@ -37,19 +37,25 @@ def test_mixed_code_and_final_executes_as_a_nonfinal_action(monkeypatch):
 
 def test_shell_syntax_gets_python_feedback_before_execution(monkeypatch):
     output = '<code>import sys\nsys.executable -m pip install python-docx</code>'
-    agent, _, _ = _agent_with_responses([output], strict=False, monkeypatch=monkeypatch)
+    summary = "The Python action was invalid and did not execute."
+    agent, _, _ = _agent_with_responses([output, summary], strict=False, monkeypatch=monkeypatch)
     agent.clarification_tool_name = "ask_user"
-    list(agent._run_stream("task", max_steps=1))
+    outputs = list(agent._run_stream("task", max_steps=1))
     agent.python_executor.assert_not_called()
     assert "Invalid Python action" in str(agent.memory.steps[0].error)
     assert "subprocess.run" in str(agent.memory.steps[0].error)
+    assert outputs[-1].output == summary
 
 
 def test_valid_action_still_executes_with_optional_clarification(monkeypatch):
-    agent, _, _ = _agent_with_responses(['<code>print("done")</code>'], strict=False, monkeypatch=monkeypatch)
+    summary = "Python printed done."
+    agent, _, _ = _agent_with_responses(
+        ['<code>print("done")</code>', summary], strict=False, monkeypatch=monkeypatch,
+    )
     agent.clarification_tool_name = "ask_user"
-    list(agent._run_stream("task", max_steps=1))
-    agent.python_executor.assert_called_once()
+    outputs = list(agent._run_stream("task", max_steps=1))
+    agent.python_executor.assert_called_once_with('print("done")')
+    assert outputs[-1].output == summary
 
 
 def test_final_answer_may_contain_nonexecutable_markdown_code(monkeypatch):

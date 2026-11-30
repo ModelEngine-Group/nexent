@@ -11,8 +11,8 @@
     "title": "Authenticated AIDP configuration API persistence and rejection",
     "type": "CONTRACT",
     "priority": "P1",
-    "status": "blocked",
-    "automation": "manual",
+    "status": "active",
+    "automation": "automated",
     "objective": "Authenticated AIDP configuration API persistence and rejection",
     "preconditions": [
       "SDK/frontend dependencies available; use isolated run-owned resources.",

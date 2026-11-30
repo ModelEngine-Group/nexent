@@ -5,9 +5,12 @@ import hashlib
 import json
 import logging
 import time
+from contextlib import aclosing
+from http import HTTPStatus
 from os.path import basename
 from typing import Any, Dict, List, Literal, Optional
 
+from anyio import CancelScope
 from fastapi import UploadFile
 from fastapi.responses import StreamingResponse
 from nexent.core.concurrency import ManagedTaskSpec
@@ -51,6 +54,9 @@ from management.db.file.attachment import get_file_url, get_file_size_from_minio
 from nexent.multi_modal.utils import parse_s3_url
 
 logger = logging.getLogger("northbound_service")
+
+_SSE_HEARTBEAT_INTERVAL_SECONDS = 30.0
+_SSE_HEARTBEAT = b": keep-alive\n\n"
 
 
 # Runtime metadata validation reason -> northbound API error code.
@@ -248,22 +254,17 @@ def _normalize_northbound_attachments(
 
 
 # -----------------------------
-# In-memory idempotency and rate limit placeholders
+# In-memory idempotency placeholders
 # -----------------------------
+# The per-tenant rate limiter moved to the shared Web layer
+# (``backend/http/server/northbound.py``) so the ops ``/nb`` mirror consumes
+# the same budget; re-exported below for the existing call sites.
 _IDEMPOTENCY_RUNNING: Dict[str, float] = {}
 _IDEMPOTENCY_LOCK = asyncio.Lock()
-
-_RATE_STATE: Dict[str, Dict[str, int]] = {}
-_RATE_LOCK = asyncio.Lock()
 
 
 def _now_seconds() -> float:
     return time.time()
-
-
-def _minute_bucket(ts: Optional[float] = None) -> str:
-    t = int((ts or _now_seconds()) // 60)
-    return str(t)
 
 
 async def idempotency_start(key: str, ttl_seconds: Optional[int] = None) -> None:
@@ -306,34 +307,31 @@ async def _release_idempotency_after_delay(key: str, seconds: int = 3) -> None:
     await idempotency_end(key)
 
 
+# The rate limiter core lives in the shared Web layer (backend/http/server/
+# northbound.py); the ops /nb mirror calls it with the shared defaults. This
+# module keeps a thin call that feeds the core with its own long-standing
+# patchable state — the module-level runtime_state_service and rate
+# constants — so this service's callers and tests keep the exact surface
+# they had before the core moved. The in-memory state objects are the shared
+# singletons: clearing them here resets the shared core too.
+from backend.http.server.northbound import (  # noqa: F401 - shared singletons
+    _RATE_LOCK,
+    _RATE_STATE,
+    _minute_bucket,
+)
+from backend.http.server.northbound import (
+    check_and_consume_rate_limit as _shared_check_and_consume_rate_limit,
+)
+
+
 async def check_and_consume_rate_limit(tenant_id: str) -> None:
-    if not NORTHBOUND_RATE_LIMIT_ENABLED:
-        return
-
-    if runtime_state_service.enabled:
-        try:
-            await runtime_state_service.consume_rate_limit_async(
-                tenant_id=tenant_id,
-                limit_per_minute=NORTHBOUND_RATE_LIMIT_PER_MINUTE,
-            )
-            return
-        except ValueError:
-            raise LimitExceededError("Query rate exceeded limit. Please try again later")
-        except Exception:
-            logger.exception("Northbound rate limit Redis operation failed")
-            raise LimitExceededError("Rate limit service is unavailable. Please try again later.")
-
-    bucket = _minute_bucket()
-    async with _RATE_LOCK:
-        state = _RATE_STATE.setdefault(tenant_id, {})
-        count = state.get(bucket, 0)
-        if count >= NORTHBOUND_RATE_LIMIT_PER_MINUTE:
-            raise LimitExceededError("Query rate exceeded limit. Please try again later")
-        state[bucket] = count + 1
-        # cleanup old buckets, keep only current
-        for b in list(state.keys()):
-            if b != bucket:
-                state.pop(b, None)
+    """Consume one request from the tenant's per-minute budget (shared core)."""
+    await _shared_check_and_consume_rate_limit(
+        tenant_id,
+        runtime_state_service=runtime_state_service,
+        enabled=NORTHBOUND_RATE_LIMIT_ENABLED,
+        limit_per_minute=NORTHBOUND_RATE_LIMIT_PER_MINUTE,
+    )
 
 
 def _build_idempotency_key(*parts: Any) -> str:
@@ -360,6 +358,45 @@ def _build_title_update_idempotency_key(tenant_id: str, conversation_id: int, ti
 # -----------------------------
 # Agent resolver
 # -----------------------------
+
+
+async def _with_sse_heartbeat(source):
+    """Send SSE comments while waiting for complete public event chunks."""
+    events = aiter(source)
+    pending = None
+    try:
+        while True:
+            if pending is None:
+                pending = asyncio.ensure_future(anext(events))
+            # A timeout leaves the same upstream read pending.
+            await asyncio.wait((pending,), timeout=_SSE_HEARTBEAT_INTERVAL_SECONDS)
+            if not pending.done():
+                yield _SSE_HEARTBEAT
+                continue
+            chunk = pending.result()
+            pending = None
+            yield chunk
+    except StopAsyncIteration:
+        return
+    finally:
+        with CancelScope(shield=True):
+            if pending is not None:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+            close = getattr(events, "aclose", None)
+            if close is not None:
+                await close()
+
+
+def _finish_chat_response(response: StreamingResponse, request_id: str, conversation_id: int) -> StreamingResponse:
+    response.headers["X-Request-Id"] = request_id
+    response.headers["conversation_id"] = str(conversation_id)
+    response.headers["X-Accel-Buffering"] = "no"
+    media_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if response.status_code == HTTPStatus.OK and media_type == "text/event-stream":
+        del response.headers["content-length"]
+        response.body_iterator = _with_sse_heartbeat(response.body_iterator)
+    return response
 
 
 async def start_streaming_chat(
@@ -473,22 +510,18 @@ async def start_streaming_chat(
         except Exception as e:
             logger.warning(f"Failed to log token usage: {str(e)}")
 
-    # Attach northbound response headers used by streaming clients and proxies.
-    response.headers["X-Request-Id"] = ctx.request_id
-    response.headers["conversation_id"] = str(conversation_id)
-    response.headers["X-Accel-Buffering"] = "no"
-
     if new_conversation_data is not None and response.status_code < 400:
         original_body_iterator = response.body_iterator
 
         async def body_iterator_with_conversation_created():
             yield ("data: " + json.dumps({"type": "conversation_created", "content": {"conversation_id": conversation_id}}, ensure_ascii=False) + "\n\n").encode("utf-8")
-            async for chunk in original_body_iterator:
-                yield chunk
+            async with aclosing(original_body_iterator) as events:
+                async for chunk in events:
+                    yield chunk
 
         response.body_iterator = body_iterator_with_conversation_created()
 
-    return response
+    return _finish_chat_response(response, ctx.request_id, conversation_id)
 
 
 async def resume_streaming_chat(ctx: NorthboundContext, conversation_id: int | None, replay_cursor: str):
@@ -499,10 +532,7 @@ async def resume_streaming_chat(ctx: NorthboundContext, conversation_id: int | N
     )
     await check_and_consume_rate_limit(ctx.tenant_id)
     response = await forward_conversation_resume(cursor, ctx.user_id, ctx.tenant_id)
-    response.headers["X-Request-Id"] = ctx.request_id
-    response.headers["conversation_id"] = str(conversation_id)
-    response.headers["X-Accel-Buffering"] = "no"
-    return response
+    return _finish_chat_response(response, ctx.request_id, conversation_id)
 
 
 async def stop_chat(ctx: NorthboundContext, conversation_id: int, meta_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:

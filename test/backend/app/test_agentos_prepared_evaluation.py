@@ -387,7 +387,7 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
 @pytest.mark.parametrize(("change", "status"), [
     ("remote", None), ("local", None), ("revoked", 404), ("disabled", 404), ("rotated", 409), ("params", 409),
     ("override", None), ("override_rotated", 409), ("override_params", 409), ("unknown_override", None),
-    ("wire_unknown_override", 422),
+    ("wire_unknown_override", 422), ("ssl_verify_off", None),
 ])
 @pytest.mark.asyncio
 async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mocker, change, status):
@@ -466,6 +466,10 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
         tool_row["instance_params"] = {"private_param": "changed"}
     elif change == "override_params":
         tool_row["instance_params"]["limit"] = 10
+    elif change == "ssl_verify_off":
+        # Disabling verification after snapshot export must not change the
+        # pinned revision; the flag takes effect without re-binding.
+        server["ssl_verify"] = False
     reader = mocker.patch("runtime.agentos.prepared_mcp.read_bound_mcp_tools",
                           return_value=[] if change == "revoked" else [tool_row])
     mocker.patch("runtime.agentos.prepared_mcp.read_mcp_execution_servers", return_value=[server])
@@ -487,14 +491,30 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
             assert callable(host["httpx_client_factory"])
         else:
             assert host["headers"] == {"Authorization": "remote-token", "X-Key": "remote-key"}
+            if change == "ssl_verify_off":
+                assert callable(host["httpx_client_factory"])
+            else:
+                # Enabled verification keeps the SDK default verified client.
+                assert "httpx_client_factory" not in host
         assert info.user_context["user_id"] == "user-a"
         assert info.user_context["tenant_id"] == "tenant-a"
         assert info.user_context["user_groups"] == ["Support"]
     reader.assert_called_once_with(7, 2, "tenant-a", ["lookup"])
 
 
-@pytest.mark.parametrize("level", ["local", "docker"])
-def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(mocker, tmp_path, level):
+@pytest.mark.parametrize(
+    ("level", "scope", "workspace_mode", "has_deployment_source", "storage"),
+    [
+        ("local", "system", "legacy", True, None),
+        ("docker", "system", "legacy", False, "volume"),
+        ("docker", "system", "legacy", True, "bind"),
+        ("docker", "session", "legacy", True, None),
+        ("docker", "session", "bind", True, "bind"),
+    ],
+)
+def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
+    mocker, tmp_path, level, scope, workspace_mode, has_deployment_source, storage
+):
     from contracts.constants import environment
     from infrastructure.agent_model_config import create_model_config_from_record
     from management.services.agent.preparation.evaluation_snapshot import export_snapshot
@@ -515,9 +535,12 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(moc
     mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=record)
     mocker.patch("runtime.agentos.prepared_evaluation.AGENT_WORKSPACE_ROOT", str(tmp_path))
     mocker.patch.object(environment, "NEXENT_SANDBOX_DEFAULT_LEVEL", level)
-    mocker.patch.object(environment, "NEXENT_SANDBOX_DEFAULT_SCOPE", "system")
-    mocker.patch.object(environment, "NEXENT_SANDBOX_WORKSPACE_MODE", "legacy")
+    mocker.patch.object(environment, "NEXENT_SANDBOX_DEFAULT_SCOPE", scope)
+    mocker.patch.object(environment, "NEXENT_SANDBOX_WORKSPACE_MODE", workspace_mode)
+    mocker.patch.object(environment, "NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT", "/mnt/nexent/workdir")
     mocker.patch.object(environment, "NEXENT_SANDBOX_WORKSPACE_VOLUME", "runtime-managed-volume")
+    docker_workspace_source = "/srv/nexent-data/agent-workspace" if has_deployment_source else ""
+    mocker.patch.object(environment, "NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE", docker_workspace_source)
     mocker.patch.object(environment, "NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS", True)
     client = mocker.patch("runtime.adapters.nexent.factory.get_sandbox_minio_client")
 
@@ -532,7 +555,13 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(moc
     hint, = hints
     if level == "docker":
         assert info.sandbox_config.level.value == "docker"
-        assert info.sandbox_config.extra_kwargs["workspace_volume_name"] == "runtime-managed-volume"
+        assert info.sandbox_config.scope.value == scope
+        assert info.sandbox_config.workspace_mode == workspace_mode
+        assert info.sandbox_config.docker_workspace_source == (docker_workspace_source if storage == "bind" else None)
+        assert info.sandbox_config.extra_kwargs.get("shared_workspace", False) is (storage is not None)
+        volume_name = "runtime-managed-volume" if storage == "volume" else None
+        assert info.sandbox_config.extra_kwargs.get("workspace_volume_name") == volume_name
+        assert info.sandbox_config.extra_kwargs["workspace_root"] == str(tmp_path.resolve())
         assert info.sandbox_config.extra_kwargs["workspace_path"] == info.workspace_path
         assert info.sandbox_config.output_dir.endswith("outputs")
         assert info.minio_client is client.return_value

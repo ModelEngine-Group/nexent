@@ -28,6 +28,14 @@ vi.mock("@/services/configService", () => ({
   configService: { fetchRuntimeFrontendConfig: mocks.config },
 }));
 vi.mock("@/lib/clipboard", () => ({ copyToClipboard: mocks.copy }));
+const basePathMock = vi.hoisted(() => ({ value: "" }));
+vi.mock("@/lib/basePath", () => ({
+  get BASE_PATH() {
+    return basePathMock.value;
+  },
+  withBasePath: (path: string) => path,
+  withoutBasePath: (path: string) => path,
+}));
 const row = (id: string, role: "user" | "assistant") => ({
   id,
   role,
@@ -57,6 +65,7 @@ const deferred = <T,>() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  basePathMock.value = "";
   useConversationShareRequest.getState().setRequest(null);
   mocks.createShare.mockResolvedValue({ share_id: "public-token" });
   mocks.config.mockResolvedValue({
@@ -275,4 +284,25 @@ it("rejects an absent answer and an unsaved conversation", async () => {
   await act(() => unsaved.result.current.enterShareMode());
   expect(unsaved.result.current.isShareMode).toBe(false);
   expect(mocks.createShare).not.toHaveBeenCalled();
+});
+
+it("falls back to the current origin when no share base is configured", async () => {
+  mocks.config.mockResolvedValue({});
+  const { result } = renderHook(() => useConversationShare(options));
+  await act(() => result.current.enterShareMode());
+  await act(() => result.current.createShare());
+  expect(mocks.copy).toHaveBeenCalledWith(
+    `${window.location.origin}/en/share/public-token`
+  );
+});
+
+it("includes the deployment base path in the origin fallback", async () => {
+  basePathMock.value = "/nexent";
+  mocks.config.mockResolvedValue({});
+  const { result } = renderHook(() => useConversationShare(options));
+  await act(() => result.current.enterShareMode());
+  await act(() => result.current.createShare());
+  expect(mocks.copy).toHaveBeenCalledWith(
+    `${window.location.origin}/nexent/en/share/public-token`
+  );
 });

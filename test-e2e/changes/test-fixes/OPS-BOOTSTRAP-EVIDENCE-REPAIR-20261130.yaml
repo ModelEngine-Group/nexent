@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-BOOTSTRAP-EVIDENCE-REPAIR-20261130
+  change_type: test-fix
+  title: Align Ops bootstrap evidence with current deployment and startup
+  description: >-
+    Render the root Helm chart with generated values for the independent Ops
+    mode and verify its current launcher. Start the D5 subprocesses with
+    trajectory and monitoring disabled, and check the declared shared
+    configuration and Redis imports without permitting business services or
+    outbound connections.
+  affected_features:
+    existing: []
+    added: []
+    modified: [OPS-BOOTSTRAP]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [OPS-BOOTSTRAP-D1-001, OPS-BOOTSTRAP-D5-001]
+    retired: []
+  notes: >-
+    Deployment owns both Cases. The D1 proof uses temporary Helm values and a
+    controlled Compose and Kubernetes boundary. The traditional Ops chart
+    tests already verify trajectory mounts for the capture/read flag matrix.
+    The D5 proof creates its own loopback server processes and log directories
+    and reaps its processes in finally blocks. Its preparation has no shared
+    resource families.

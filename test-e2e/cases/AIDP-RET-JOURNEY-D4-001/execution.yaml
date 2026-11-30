@@ -1,0 +1,25 @@
+schema_version: '1.0'
+case_id: AIDP-RET-JOURNEY-D4-001
+required_mock_services:
+- knowledge-provider
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: AIDP-RET-JOURNEY-D4-001
+notes: >-
+  Agent knowledge settings own the seven retrieval methods, fixed candidates,
+  reranking and numeric draft recovery. Ordinary chat knowledge selection has
+  no retrieval editor, invalid drafts block confirmation, cancel preserves
+  stored values, and English labels resolve against the controlled AIDP mock.
+acceptance_bindings:
+  AC-01:
+  - AIDP-RET-JOURNEY-D4-001
+  AC-02:
+  - AIDP-RET-JOURNEY-D4-001
+preparation:
+  families: []
+  anchors: true
+  special_assets: false
+  d4_groups:
+  - llm_agent
+  - aidp_knowledge

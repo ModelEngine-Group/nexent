@@ -1585,8 +1585,9 @@ $$;
 -- This migration moves every active placeholder membership to the first real
 -- tenant and provisions one when the database has none. Users that already hold
 -- a membership of the real tenant keep it and their placeholder row is retired.
--- ASSET_OWNER identities and retired (system) accounts are left untouched:
--- they resolve to the virtual asset_owner_tenant_id or are not real logins.
+-- ASSET_OWNER and SU identities and retired (system) accounts are left
+-- untouched: they resolve to a virtual tenant, are not real logins, or are
+-- platform-scoped and must stay out of reach of a tenant-delete cascade.
 --
 -- Safe to re-run: the guard returns when no placeholder membership is left.
 
@@ -1655,7 +1656,8 @@ BEGIN
             FROM nexent.user_account_t AS account
             WHERE account.user_id = placeholder.user_id
               AND (account.delete_flag = 'Y'
-                   OR 'ASSET_OWNER' = ANY (account.user_roles))
+                   OR 'ASSET_OWNER' = ANY (account.user_roles)
+                   OR 'SU' = ANY (account.user_roles))
       )
     ON CONFLICT (user_id, tenant_id) DO UPDATE
     SET delete_flag = 'N',
@@ -1833,3 +1835,86 @@ ALTER TABLE nexent.sys_configuration_t ADD CONSTRAINT ck_sys_configuration_value
 
 COMMENT ON COLUMN nexent.sys_configuration_t.configuration_value IS
     'Validated configuration value, including structured resource denylist settings';
+
+
+-- Source migration: v2.9.0_002_mcp_ssl_verify.sql
+-- Source SHA-256: 8cb8171684f8028c82ee50dbeb543bbeb81de772c772863cd022c09ec9a9f397
+
+ALTER TABLE nexent.mcp_record_t
+    ADD COLUMN IF NOT EXISTS ssl_verify BOOLEAN NOT NULL DEFAULT TRUE;
+COMMENT ON COLUMN nexent.mcp_record_t.ssl_verify IS
+    'Verify remote MCP server TLS certificate for discovery, health checks and agent invocation';
+
+-- Source migration: v2.9.0_019_local_session_renewal.sql
+-- Source SHA-256: 53b595417b1b9782e42dbabee23e44807220496a3f362cf201d69537e3a86b3e
+
+CREATE TABLE IF NOT EXISTS nexent.user_local_session_t (
+    session_id varchar(100) PRIMARY KEY,
+    user_id varchar(100) NOT NULL,
+    refresh_digest char(64) NOT NULL,
+    idle_expires_at timestamp NOT NULL,
+    absolute_expires_at timestamp NOT NULL,
+    revoked_at timestamp,
+    previous_refresh_digest char(64),
+    previous_access_digest char(64),
+    request_id varchar(64),
+    retry_until timestamp,
+    rotation_nonce varchar(64),
+    access_issued_at timestamp,
+    access_expires_at timestamp,
+    created_by varchar(100) NOT NULL,
+    create_time timestamp NOT NULL,
+    updated_by varchar(100) NOT NULL,
+    update_time timestamp NOT NULL,
+    delete_flag varchar(1) NOT NULL DEFAULT 'N'
+);
+
+CREATE INDEX IF NOT EXISTS ix_user_local_session_idle_expiry
+    ON nexent.user_local_session_t (idle_expires_at);
+
+COMMENT ON TABLE nexent.user_local_session_t IS 'Credential state for renewable local account sessions.';
+COMMENT ON COLUMN nexent.user_local_session_t.session_id IS 'Identifier signed into the session access JWT.';
+COMMENT ON COLUMN nexent.user_local_session_t.user_id IS 'Account that owns this login session.';
+COMMENT ON COLUMN nexent.user_local_session_t.refresh_digest IS 'SHA-256 digest of the current refresh token.';
+COMMENT ON COLUMN nexent.user_local_session_t.idle_expires_at IS 'UTC time when the session expires without renewal.';
+COMMENT ON COLUMN nexent.user_local_session_t.absolute_expires_at IS 'Latest allowed session expiration time in UTC.';
+COMMENT ON COLUMN nexent.user_local_session_t.revoked_at IS 'UTC revocation time, null while unrevoked.';
+COMMENT ON COLUMN nexent.user_local_session_t.previous_refresh_digest IS 'Digest of the refresh token from the preceding rotation.';
+COMMENT ON COLUMN nexent.user_local_session_t.previous_access_digest IS 'Digest of the access JWT used in the preceding rotation.';
+COMMENT ON COLUMN nexent.user_local_session_t.request_id IS 'Optional retry identifier for the preceding rotation.';
+COMMENT ON COLUMN nexent.user_local_session_t.retry_until IS 'UTC time when the rotation retry window ends.';
+COMMENT ON COLUMN nexent.user_local_session_t.rotation_nonce IS 'Random value for reconstructing the last rotation result.';
+COMMENT ON COLUMN nexent.user_local_session_t.access_issued_at IS 'Original UTC JWT issue time used to reconstruct the last rotation result.';
+COMMENT ON COLUMN nexent.user_local_session_t.access_expires_at IS 'Original UTC JWT expiration used to reconstruct the last rotation result.';
+COMMENT ON COLUMN nexent.user_local_session_t.created_by IS 'Actor that created the session.';
+COMMENT ON COLUMN nexent.user_local_session_t.create_time IS 'UTC time when the session was inserted.';
+COMMENT ON COLUMN nexent.user_local_session_t.updated_by IS 'Actor that most recently rotated or revoked the session.';
+COMMENT ON COLUMN nexent.user_local_session_t.update_time IS 'UTC time when the session was last updated.';
+COMMENT ON COLUMN nexent.user_local_session_t.delete_flag IS 'Soft-delete marker, N for current rows and Y for deleted rows.';
+
+-- Source migration: v2.9.1_001_su_tenantless_membership.sql
+-- Source SHA-256: 1fba77315e075afd4ad5ab78654067593d03253dc73e4e4810d4e0e67e11c720
+
+-- An empty tenant_id keeps the platform SU out of every tenant-scoped statement,
+-- so no tenant-delete cascade can select it. Accounts that already own a
+-- tenant-less row are skipped: (user_id, tenant_id) is unique across soft-deleted
+-- rows, so re-pointing them in place would collide. Those need a one-time manual
+-- membership repair.
+
+UPDATE nexent.user_tenant_t AS bound
+SET tenant_id = '',
+    updated_by = 'su-tenantless-migration',
+    update_time = CURRENT_TIMESTAMP
+WHERE bound.delete_flag = 'N'
+  AND bound.tenant_id <> ''
+  AND EXISTS (
+      SELECT 1 FROM nexent.user_account_t AS account
+      WHERE account.user_id = bound.user_id
+        AND account.delete_flag = 'N'
+        AND account.user_roles && ARRAY['SU', 'ASSET_OWNER']::VARCHAR(30)[]
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM nexent.user_tenant_t AS tenantless
+      WHERE tenantless.user_id = bound.user_id
+        AND tenantless.tenant_id = ''
+  );

@@ -2,7 +2,12 @@
 """Acceptance tests for the closed CodeAgent output protocol."""
 
 import pytest
-from nexent.core.agents.cores.smolagents.output_protocol import ExecutableAction, ExplicitFinalAnswer, ModelOutputProtocolError, NonterminalThought, ProtocolErrorReason, classify_model_output, has_meaningful_visible_content
+from nexent.core.agents.cores.smolagents.output_protocol import ExecutableAction, ExplicitFinalAnswer, ModelOutputProtocolError, NonterminalThought, ProtocolErrorReason, classify_model_output, extract_max_step_summary, has_meaningful_visible_content
+
+
+@pytest.mark.parametrize("output", [None, {"text": "Not a model text response"}])
+def test_max_step_summary_rejects_non_text_output(output):
+    assert extract_max_step_summary(output) == ""
 
 
 @pytest.mark.parametrize(

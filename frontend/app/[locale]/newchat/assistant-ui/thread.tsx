@@ -33,6 +33,7 @@ import { Reasoning, GroupReasoningTrigger } from "../ui/reasoning";
 import { ExecutionCodeBlock } from "../ui/execution-code-block";
 import { SubAgentContainer } from "../ui/subagent";
 import { TooltipIconButton } from "../ui/tooltip-icon-button";
+import { ReadAloudButton, ReadAloudProvider } from "./read-aloud";
 import { Composer, type ChatMode, type ComposerInputTools } from "./composer";
 import { AgentWelcome } from "@/components/agent/agent-welcome";
 import { TextSuggestion } from "@/components/agent/agent-suggestion";
@@ -235,6 +236,7 @@ export interface ThreadProps {
   welcomeSuggestions?: readonly WelcomeSuggestion[];
   welcomeContent?: ReactNode;
   conversationId?: number;
+  modelPreferenceConversationId?: number;
   newChatDesign?: boolean;
   onBack?: () => void;
   selectedModelId?: string;
@@ -296,6 +298,7 @@ export const Thread: FC<ThreadProps> = ({
   welcomeSuggestions,
   welcomeContent,
   conversationId,
+  modelPreferenceConversationId = conversationId,
   newChatDesign = false,
   onBack,
   selectedModelId,
@@ -349,7 +352,7 @@ export const Thread: FC<ThreadProps> = ({
     `${user?.tenantId ?? ""}:${user?.id ?? ""}:${agent.id}:${modelThreadKey}`,
     selectedModelId,
     onModelChange ? (selectedModelId ?? "") : undefined,
-    conversationId
+    modelPreferenceConversationId
   );
   const effectiveSelectedModelId = onModelChange
     ? (selectedModelId ?? "")
@@ -611,6 +614,7 @@ export const Thread: FC<ThreadProps> = ({
               displayName={displayName}
               conversationTitle={conversationTitle}
               conversationId={conversationId}
+              modelPreferenceConversationId={modelPreferenceConversationId}
               newChatDesign={newChatDesign}
               isRunning={isRunning}
               isShareMode={isShareMode}
@@ -719,6 +723,7 @@ interface ThreadViewProps {
   displayName: string;
   conversationTitle: string;
   conversationId?: number;
+  modelPreferenceConversationId?: number;
   newChatDesign?: boolean;
   isRunning: boolean;
   isShareMode: boolean;
@@ -780,6 +785,7 @@ const ThreadView: FC<ThreadViewProps> = ({
   displayName,
   conversationTitle,
   conversationId,
+  modelPreferenceConversationId,
   newChatDesign = false,
   isRunning,
   isShareMode,
@@ -1103,7 +1109,7 @@ const ThreadView: FC<ThreadViewProps> = ({
                 emptyFooterContent
               ))}
             <Composer
-              conversationId={conversationId}
+              conversationId={modelPreferenceConversationId}
               inputTools={inputTools}
               knowledgeAgent={
                 onKnowledgeScopeChange &&
@@ -1299,6 +1305,7 @@ export const ThreadMessages: FC<{
   onSkillFileSelect,
 }) => {
   const { t } = useTranslation();
+  const readAloudThreadId = useAuiState((s) => s.threads.mainThreadId);
   const messages = useAuiState((s) => s.thread.messages);
   const shareMessageGroups = useMemo(() => {
     const groups: {
@@ -1388,7 +1395,13 @@ export const ThreadMessages: FC<{
 
   return (
     <ThreadMessageRenderProvider {...renderState}>
-      <ThreadPrimitive.Messages components={messageComponents} />
+      {readOnly ? (
+        <ThreadPrimitive.Messages components={messageComponents} />
+      ) : (
+        <ReadAloudProvider key={readAloudThreadId}>
+          <ThreadPrimitive.Messages components={messageComponents} />
+        </ReadAloudProvider>
+      )}
     </ThreadMessageRenderProvider>
   );
 };
@@ -2086,6 +2099,7 @@ const AssistantActionBar: FC = () => {
             </AuiIf>
           </TooltipIconButton>
         </ActionBarPrimitive.Copy>
+        <ReadAloudButton />
         <TooltipIconButton
           tooltip={t("chat.thread.refresh")}
           onClick={reloadMessage}

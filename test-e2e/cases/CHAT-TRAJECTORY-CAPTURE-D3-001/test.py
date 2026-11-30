@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from secrets import token_hex
 from typing import ClassVar
 
 import pytest
@@ -681,7 +682,9 @@ def test_capture_backend_bootstrap_reconciles_pg_and_archive(tmp_path, monkeypat
     from infrastructure.rdb.account_record import UserAccount, UserTenant
     from infrastructure.rdb.base import TableBase
     from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
+    from infrastructure.rdb.tenant_config_record import TenantConfig
     from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
+    from management.db.agent.models import AgentInfo
     from shared.factories.scratch_database import isolated_schema_database
     from shared.postgres import postgres_target, postgres_url
 
@@ -704,13 +707,17 @@ def test_capture_backend_bootstrap_reconciles_pg_and_archive(tmp_path, monkeypat
             with engine.begin() as connection:
                 connection.exec_driver_sql('CREATE SCHEMA IF NOT EXISTS nexent')
                 TableBase.metadata.create_all(connection, tables=[model.__table__ for model in (
-                    UserAccount, UserTenant, ConversationRecord, ConversationMessage,
+                    UserAccount, UserTenant, ConversationRecord, ConversationMessage, AgentInfo, TenantConfig,
                     TrajectoryExecution, TrajectoryStatistics,
                 )])
                 connection.execute(insert(UserAccount).values(
                     user_id='owner', user_email='owner@example.test', user_roles=['USER'], delete_flag='N',
                 ))
                 connection.execute(insert(UserTenant).values(user_id='owner', tenant_id='tenant', delete_flag='N'))
+                connection.execute(insert(UserAccount).values(
+                    user_id='admin', user_email='admin@example.test', user_roles=['OPS'], delete_flag='N',
+                ))
+                connection.execute(insert(UserTenant).values(user_id='admin', tenant_id='tenant', delete_flag='N'))
                 conversation_id = connection.scalar(insert(ConversationRecord).values(
                     conversation_title='Controlled capture', created_by='owner', agent_id=7, delete_flag='N',
                 ).returning(ConversationRecord.conversation_id))
@@ -753,6 +760,21 @@ def test_capture_backend_bootstrap_reconciles_pg_and_archive(tmp_path, monkeypat
             assert b'archived-failed-partial' in raw and b'committed-answer' in raw
             assistant_id = report['assistant_message_id']
             assert assistant_id > source_id
+            reader_env = {**environment,
+                          'GATEWAY_AUTH_ENABLED': 'true', 'GATEWAY_SIGNING_SECRET': token_hex(32),
+                          'OPS_MONITORING_ENABLED': 'false', 'TRAJECTORY_READ_ENABLED': 'true',
+                          'LOCAL_FILE_MONITORING_ENABLED': 'false', 'TRAJECTORY_CLEANUP_ENABLED': 'false',
+                          'REDIS_BACKEND_URL': 'redis://trajectory-fixture.invalid/0'}
+            reader = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name('postgres_reader.py')), '--conversation',
+                 str(conversation_id), '--trajectory', run['trajectory_id']],
+                cwd=repository, env=reader_env, capture_output=True, text=True, timeout=45, check=False,
+            )
+            assert reader.returncode == 0, reader.stderr[-3000:]
+            assert json.loads(reader.stdout.splitlines()[-1]) == {
+                'source_message_id': str(source_id), 'answer_message_id': str(assistant_id), 'active_workers': 0,
+            }
+            assert path.read_bytes() == raw
             with engine.connect() as connection:
                 assert set(inspect(connection).get_table_names(schema='nexent')) == table_names
                 assert set(inspect(connection).get_sequence_names(schema='nexent')) == sequence_names
@@ -825,7 +847,7 @@ def test_capture_creator_entrypoints_bind_saved_identity_and_cold_read(runtime, 
     }
     monkeypatch.setattr(creator_run, 'prepare_creator_model', lambda *_: model_scope)
     monkeypatch.setattr(skill_creation, 'prepare_creator_model', lambda *_: model_scope)
-    monkeypatch.setattr(creator_run, '_build_verified_bound_resources_context',
+    monkeypatch.setattr(creator_run, 'build_verified_bound_resources_context',
                         AsyncMock(return_value=SimpleNamespace(content={'text': 'Verified bindings'})))
     opened, closed = Mock(), Mock()
     monkeypatch.setattr(creator_run, 'open_nl2agent_tool_grant', opened)
