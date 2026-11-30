@@ -325,6 +325,11 @@ services:
     restart: always
     networks:
       - nexent
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   nexent-minio:
     image: ${MINIO_IMAGE}

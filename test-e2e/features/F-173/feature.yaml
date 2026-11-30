@@ -22,6 +22,8 @@ feature:
       remains unchanged.
   - rule_id: F-173-RULE-05
     description: Docker uninstall deletes host data directories only after its Docker teardown and requested resource cleanup succeed.
+  - rule_id: F-173-RULE-06
+    description: Docker Compose services have explicit json-file log rotation and retain three files including the active log. Redis and each monitoring service rotate at 10 MB.
   required_test_stages: []
   source:
     notes: Migrated from V5 01_代码功能清单 without changing the functional description.
