@@ -9,6 +9,7 @@ import type { ThreadMessage } from "@assistant-ui/react";
 import { conversationService } from "@/services/conversationService";
 import { configService } from "@/services/configService";
 import { copyToClipboard } from "@/lib/clipboard";
+import { BASE_PATH } from "@/lib/basePath";
 import { useConversationShareRequest } from "@/stores/conversationShare";
 import { collapseRefreshUserMessages } from "../adapter/history-branching";
 
@@ -194,11 +195,13 @@ export function useConversationShare({
         .fetchRuntimeFrontendConfig()
         .catch((): { shareBaseUrl?: string } => ({}));
       if (generation.current !== version) return;
-      const baseUrl = (
+      const configuredShareBaseUrl =
         runtimeConfig.shareBaseUrl ||
         process.env.NEXT_PUBLIC_SHARE_BASE_URL ||
-        window.location.origin
-      ).replace(/\/$/, "");
+        "";
+      const baseUrl = (
+        configuredShareBaseUrl || `${window.location.origin}${BASE_PATH}`
+      ).replace(/\/+$/, "");
       const locale = i18n.resolvedLanguage || i18n.language || "zh";
       const shareUrl = `${baseUrl}/${locale}/share/${result.share_id}`;
       try {
