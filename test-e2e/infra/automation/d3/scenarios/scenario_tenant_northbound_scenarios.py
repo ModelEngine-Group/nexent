@@ -66,10 +66,20 @@ async def _tenant_delete(identity, valid: bool, super_admin=None) -> None:
         deleted = await api.delete(f"/tenants/{tenant_id}")
         fetched = await api.get(f"/tenants/{tenant_id}")
         second_delete = await api.delete(f"/tenants/{tenant_id}")
+        # Strengthened resurrection guards: a read of a never-existing id must
+        # stay 404, and neither a read nor a rename may bring the deleted
+        # tenant back with a backfilled name row.
+        missing_read = await api.get(f"/tenants/{uuid4()}")
+        renamed = await api.put(
+            f"/tenants/{tenant_id}",
+            json={"tenant_name": f"d3-delete-reborn-{uuid4().hex[:8]}"},
+        )
     assert_status(deleted, 200)
     mark_asset_state('owned_tenants', tenant_id, 'DELETED')
     assert_status(fetched, (403, 404))
     assert_status(second_delete, (403, 404))
+    assert_status(missing_read, 404)
+    assert_status(renamed, 404)
 
 
 def _find_conversation_id(value) -> int | None:

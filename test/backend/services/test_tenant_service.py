@@ -601,37 +601,30 @@ class TestUpdateTenantInfo:
             assert result["tenant_name"] == new_tenant_name
 
     def test_update_tenant_info_tenant_not_found(self, service_mocks):
-        """Test update_tenant_info when tenant doesn't exist - should auto-create config"""
+        """A missing identity row must fail before any write.
+
+        Regression for the deleted-tenant rename path: without the identity
+        precondition, update_tenant_info inserted the TENANT_NAME row first
+        and only the trailing read raised 404, leaving a ghost row behind.
+        """
         # Setup
         tenant_id = "nonexistent_tenant"
         new_tenant_name = "Updated Name"
         user_id = "updater_user"
 
-        # Mock get_single_config_info to return empty dict on first call (TENANT_NAME not found),
-        # then return the newly created config after auto-creation
-        service_mocks['get_single_config_info'].side_effect = [
-            {},  # First check - not found
-            {"config_value": new_tenant_name, "tenant_config_id": 1}  # After auto-create
-        ]
-        service_mocks['insert_config'].return_value = True
+        # No live TENANT_ID identity row: the tenant was never created or
+        # was already deleted.
+        service_mocks['tenant_exists'].return_value = False
 
-        # Mock get_tenant_info to return updated info
-        with patch('management.services.permission.identity.tenants.get_tenant_info') as mock_get_tenant_info:
-            mock_get_tenant_info.return_value = {
-                "tenant_id": tenant_id,
-                "tenant_name": new_tenant_name,
-                "default_group_id": "group-123"
-            }
+        # Execute & Assert: reject before any write so a deleted tenant
+        # cannot be renamed (and resurrected) through the update path.
+        with pytest.raises(NotFoundException, match="does not exist"):
+            update_tenant_info(tenant_id, new_tenant_name, user_id)
 
-            # Execute - should NOT raise NotFoundException, instead auto-create config
-            result = update_tenant_info(tenant_id, new_tenant_name, user_id)
-
-            # Assert - update should succeed by auto-creating the config
-            assert result["tenant_id"] == tenant_id
-            assert result["tenant_name"] == new_tenant_name
-
-            # Verify insert_config was called to create the missing config
-            service_mocks['insert_config'].assert_called_once()
+        # No name row may be inserted or updated for the missing tenant.
+        service_mocks['get_single_config_info'].assert_not_called()
+        service_mocks['insert_config'].assert_not_called()
+        service_mocks['update_config_by_tenant_config_id'].assert_not_called()
 
     def test_update_tenant_info_empty_name(self, service_mocks):
         """Test update_tenant_info with empty name"""
@@ -827,28 +820,6 @@ class TestDeleteTenant:
 
             mock_get_config.assert_called_once()
             mock_delete_config.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_delete_skills_for_tenant_listing_failure_isolated():
-    """A skill listing failure only skips per-skill cleanup; nothing is raised.
-
-    Regression for the review finding: after the missing `await` was fixed,
-    an unguarded list_skills() failure could abort the whole cascade and
-    leave a partially deleted tenant behind.
-    """
-    tenant_id = "test_tenant"
-
-    with patch('management.services.permission.identity.tenants.skill_db') as mock_skill_db, \
-            patch('management.services.permission.identity.tenants.CONTAINER_SKILLS_PATH', ""):
-        mock_skill_db.list_skills.side_effect = Exception("skill listing failed")
-
-        # Must not raise; the failure only skips per-skill soft-deletion.
-        await _delete_skills_for_tenant(tenant_id, "system")
-
-        mock_skill_db.delete_skill_instances_by_tenant.assert_called_once_with(
-            tenant_id, "system")
-        mock_skill_db.delete_skill.assert_not_called()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("runtime_error", [
@@ -1304,3 +1275,25 @@ class TestCheckTenantNameExists:
 
             # Assert
             assert result is False
+
+
+@pytest.mark.asyncio
+async def test_delete_skills_for_tenant_listing_failure_isolated():
+    """A skill listing failure only skips per-skill cleanup; nothing is raised.
+
+    Regression for the review finding: after the missing `await` was fixed,
+    an unguarded list_skills() failure could abort the whole cascade and
+    leave a partially deleted tenant behind.
+    """
+    tenant_id = "test_tenant"
+
+    with patch('management.services.permission.identity.tenants.skill_db') as mock_skill_db, \
+            patch('management.services.permission.identity.tenants.CONTAINER_SKILLS_PATH', ""):
+        mock_skill_db.list_skills.side_effect = Exception("skill listing failed")
+
+        # Must not raise; the failure only skips per-skill soft-deletion.
+        await _delete_skills_for_tenant(tenant_id, "system")
+
+        mock_skill_db.delete_skill_instances_by_tenant.assert_called_once_with(
+            tenant_id, "system")
+        mock_skill_db.delete_skill.assert_not_called()
