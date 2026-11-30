@@ -95,6 +95,7 @@ def verify_helm_component(repo, bash, tmp_path):
 set -e
 source "$1/deploy/common/common.sh"
 DEPLOYMENT_COMPONENTS="$2"
+DEPLOYMENT_ROOT_ENV="${3%/*}/.env"
 DEPLOYMENT_PORT_POLICY=production
 DEPLOYMENT_IMAGE_SOURCE=general
 DEPLOYMENT_APP_VERSION=latest
@@ -102,16 +103,22 @@ deployment_apply_image_source
 NEXENT_OPS_IMAGE=example.invalid/custom/ops:ops-check
 OPS_PORT=15016
 LOG_LEVEL=DEBUG
-deployment_render_helm_chart_values
+MONITORING_PROVIDER=otlp
+LOCAL_FILE_MONITORING_ENABLED=false
+TRAJECTORY_READ_ENABLED=false
+deployment_render_helm_values "$3"
 '''
     for component in ('application', 'infrastructure'):
         result = subprocess.run(
-            [bash, '--noprofile', '--norc', '-c', script, 'ops-render', repo.as_posix(), component],
+            [bash, '--noprofile', '--norc', '-c', script, 'ops-render', repo.as_posix(),
+             component, values_path.as_posix()],
             capture_output=True, text=True, encoding='utf-8', timeout=30,
         )
         assert result.returncode == 0, result.stderr
-        values = yaml.safe_load(result.stdout)
-        values['global'] = {'namespace': 'ops-proof', 'rolloutChecksums': {'opsImage': 'image-rev-1'}}
+        values = yaml.safe_load(values_path.read_text(encoding='utf-8'))
+        values['global'].update(namespace='ops-proof', rolloutChecksums={'opsImage': 'image-rev-1'})
+        assert values['global']['monitoring']['localFileEnabled'] is False
+        assert values['global']['monitoring']['trajectoryReadEnabled'] == 'false'
         values.setdefault('nexent-common', {}).setdefault('secrets', {})['jwtSecret'] = 'controlled-fixture'
         values_path.write_text(yaml.safe_dump(values), encoding='utf-8')
         rendered = subprocess.run(
@@ -138,7 +145,7 @@ deployment_render_helm_chart_values
         assert len(spec['containers']) == 1
         container = spec['containers'][0]
         assert container['image'] == 'example.invalid/custom/ops:ops-check'
-        assert container['command'] == ['/opt/nexent/scripts/start-backend.sh', 'python', '-m', 'backend.http.ops_service']
+        assert container['command'] == ['/opt/nexent/scripts/start-ops.sh', 'python', '-m', 'backend.http.ops_service']
         assert not container.get('envFrom')
         assert container['volumeMounts'] == [{'name': 'ops-logs', 'mountPath': '/mnt/nexent-data/logs'}]
         assert next(env for env in container['env'] if env['name'] == 'POD_NAME')['valueFrom']['fieldRef']['fieldPath'] == 'metadata.name'
@@ -152,7 +159,8 @@ deployment_render_helm_chart_values
             assert next(env for env in container['env'] if env['name'] == name)['valueFrom']['secretKeyRef'] == {
                 'name': 'nexent-env', 'key': name, 'optional': True,
             }
-        for name in ('POSTGRES_HOST', 'POSTGRES_USER', 'POSTGRES_DB', 'POSTGRES_PORT', 'JWT_ISSUER'):
+        for name in ('POSTGRES_HOST', 'POSTGRES_USER', 'POSTGRES_DB', 'POSTGRES_PORT', 'JWT_ISSUER',
+                     'MONITORING_PROVIDER', 'LOCAL_FILE_MONITORING_ENABLED', 'TRAJECTORY_READ_ENABLED'):
             assert next(env for env in container['env'] if env['name'] == name)['valueFrom']['configMapKeyRef'] == {
                 'name': 'nexent-config', 'key': name,
             }
