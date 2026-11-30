@@ -38,7 +38,7 @@ case:
       时 is_multimodal=False；model_id=None、记录为 None 或 DB 抛异常时断言返回默认 ModelDescriptor（display_name=''、is_multimodal=False）。
     expected: create_embedding_model 按 model_type 选择正确 modality/slot 并透传 model_factory；非法 model_type 抛 ValueError。
   - order: 5
-    action: _build_model_config / create_embedding_model：断言 embedding 与 multi_embedding 分别映射 (embedding,embedding)/(multi_embedding,multiEmbedding)；model_factory
+    action: create_embedding_model：断言 embedding 与 multi_embedding 分别映射 (embedding,embedding)/(multi_embedding,multiEmbedding)；model_factory
       存在时透传到 config 且 build_adapter_fresh 收到该 factory；model_type='llm' 等非法值抛 ValueError 且消息含该 model_type 与 model_name。
     expected: get_embedding_model_by_id 非 embedding 或缺失返回 (None, None)，无伪成功。
   - order: 6

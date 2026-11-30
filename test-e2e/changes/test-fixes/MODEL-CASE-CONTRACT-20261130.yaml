@@ -1,0 +1,23 @@
+schema_version: '1.0'
+change:
+  change_id: MODEL-CASE-CONTRACT-20261130
+  change_type: test-fix
+  title: Align model editing, recovery and resolver Cases with their current contracts
+  description: Locate the edit action on migrated model rows, assert interrupted-probe recovery to not_detected, and verify adapter configuration through the resolver entry point.
+  affected_features:
+    existing: [V5-PW-MODEL-01, F-036]
+    added: []
+    modified: [V5-REL-AUTO-D7FD61217390A8EE]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [PW-MODEL-01, REL-AUTO-D7FD61217390A8EE, UT-BE-AUTO-51D1EA0883A79983]
+    retired: []
+  notes: >-
+    The browser journey retains its model and agent preparation and cleanup.
+    Recovery requires an isolated test database because the deployed recovery
+    function updates all active detecting records. The script removes its own
+    seed records in a finally block and checks the update count, state and
+    timestamp changes, preserved records, idempotence and log output.
+    The resolver Case captures adapter arguments both with and without a factory.

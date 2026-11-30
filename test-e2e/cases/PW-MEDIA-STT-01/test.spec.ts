@@ -74,8 +74,10 @@ journey("PW-MEDIA-STT-01", async (context) => {
         await page.getByRole("button", { name: "发送", exact: true }).click();
         const response = await run;
         const headers = await response.allHeaders();
-        conversationId = Number(headers.conversation_id || response.request().postDataJSON()?.conversation_id);
+        const sent = response.request().postDataJSON();
+        conversationId = Number(headers.conversation_id || sent?.conversation_id);
         expect(Number.isInteger(conversationId) && conversationId > 0).toBe(true);
+        expect(sent?.query?.trim()).toBe(transcript.trim());
         await chat.waitForCompletion();
         return "transcribed text was sent and Chat completed with its server conversation id captured for cleanup";
       },
@@ -83,7 +85,7 @@ journey("PW-MEDIA-STT-01", async (context) => {
     ],
     assertions: [
       async () => { expect(transcript).toMatch(/Nex[ea]nt/i); return "the configured real STT produced the required content within the declared CER tolerance"; },
-      async () => { await chat.expectComposerText(/\S/); return "transcription entered the ordinary send path"; },
+      async () => { await expect(chat.userMessages().last()).toContainText(transcript.trim()); return "the sent user message contains the transcript"; },
       async () => { await expect(page.locator("button:has(svg.lucide-mic)")).toBeEnabled(); return "voice connection terminated and Composer is not hung"; },
     ],
   });

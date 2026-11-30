@@ -88,7 +88,7 @@ def test_shared_model_embedding_rerank_resolver(monkeypatch, caplog):
     d_err = resolver.get_model_descriptor(13, 't')
     assert (d_err.display_name, d_err.is_multimodal) == ('', False)
 
-    # create_embedding_model and _build_model_config
+    # create_embedding_model
     adapter_calls = []
     monkeypatch.setattr(
         resolver,
@@ -103,6 +103,7 @@ def test_shared_model_embedding_rerank_resolver(monkeypatch, caplog):
         {'model_name': 'e', 'model_type': 'embedding'}
     ) == ('adapter', 'embedding', 'embedding')
     assert adapter_calls[-1][1:] == ('embedding', 'embedding', None)
+    assert 'model_factory' not in adapter_calls[-1][0]
 
     adapter_calls.clear()
     resolver.create_embedding_model({'model_name': 'me', 'model_type': 'multi_embedding'})
@@ -119,11 +120,6 @@ def test_shared_model_embedding_rerank_resolver(monkeypatch, caplog):
         resolver.create_embedding_model({'model_name': 'vlm-model', 'model_type': 'llm'})
     assert 'llm' in str(excinfo.value)
     assert 'vlm-model' in str(excinfo.value)
-
-    assert resolver._build_model_config(
-        {'model_name': 'b', 'model_factory': 'X'}
-    )['model_factory'] == 'X'
-    assert 'model_factory' not in resolver._build_model_config({'model_name': 'b2'})
 
     # get_embedding_model_by_id
     emb_store = {
