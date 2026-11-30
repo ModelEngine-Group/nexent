@@ -29,6 +29,9 @@ BUSINESS = {
     RUNTIME, "nexent-mcp", "nexent-data-process",
 }
 AUTOSCALERS = {"horizontalpodautoscalers.autoscaling", "scaledobjects.keda.sh", "scaledjobs.keda.sh"}
+SSH_KEYS_CLAIM = "nexent-ssh-keys"
+SSH_KEYS_APPS = {"nexent-config", RUNTIME, "nexent-mcp"}
+SSH_KEYS_INIT_CONTAINERS = {"wait-for-management", "sandbox-workspace-permissions"}
 pytestmark = [pytest.mark.case_id(CASE_ID), pytest.mark.stage("D5"), pytest.mark.p0, pytest.mark.deploy]
 
 
@@ -107,6 +110,33 @@ def assert_paused(state):
     assert not state["pods"] and not any(state["counts"].values())
 
 
+def ssh_keys_mount_receipt(pod, app):
+    spec = pod["spec"]
+    identity = pod["metadata"]["name"]
+    main, = (container for container in spec["containers"] if container["name"] == app)
+    init = [container for container in spec.get("initContainers", [])
+            if container["name"] in SSH_KEYS_INIT_CONTAINERS]
+    if app in {RUNTIME, "nexent-mcp"}:
+        assert any(container["name"] == "wait-for-management" for container in init), identity
+    volumes = {volume["name"]: volume for volume in spec["volumes"]}
+    containers = []
+    for container in [main, *init]:
+        mount, = (entry for entry in container.get("volumeMounts", []) if entry["mountPath"] == "/opt/ssh-keys")
+        assert mount.get("readOnly") is True, (identity, container["name"], mount)
+        assert volumes[mount["name"]].get("persistentVolumeClaim", {}).get("claimName") == SSH_KEYS_CLAIM
+        containers.append(container["name"])
+    return {"pod": identity, "claim": SSH_KEYS_CLAIM, "containers": containers}
+
+
+def ssh_keys_workload_receipts(cluster):
+    receipts = {}
+    for app in sorted(SSH_KEYS_APPS):
+        pods = cluster.resources("pods", "-l", f"app={app}")["items"]
+        assert pods, app
+        receipts[app] = [ssh_keys_mount_receipt(pod, app) for pod in pods]
+    return receipts
+
+
 def install_gate(directory, tool, script):
     wrapper = directory / tool
     shutil.copyfile(Path(__file__).with_name(script), wrapper)
@@ -121,9 +151,17 @@ def write_decision(directory, name, decision):
 
 def test_offline_replica_sequence(isolated_release):
     cluster, script = isolated_release
-    assert cluster.deploy(script, initial=True).returncode == 0
+    assert cluster.deploy(script, 1, initial=True).returncode == 0
     previous = observe_release(cluster)
     assert_ready(cluster, previous, 1)
+    claims = {claim["metadata"]["name"]: claim for claim in cluster.resources("pvc")["items"]}
+    for name in ("nexent-postgresql", "nexent-elasticsearch", "nexent-redis", "nexent-minio",
+                 "nexent-workspace", "nexent-skills", "nexent-logs", "nexent-trajectory", "nexent-memory-plugins",
+                 SSH_KEYS_CLAIM):
+        assert claims[name]["status"]["phase"] == "Bound"
+        assert claims[name]["spec"]["storageClassName"] == cluster.profile.storage_class
+        assert claims[name]["spec"]["volumeName"] != f"{name}-pv"
+    initial_ssh_keys_mounts = ssh_keys_workload_receipts(cluster)
     pod, = cluster.runtime_pods()
     identity = cluster.seed_runtime_identities(pod)["owner"]
     cluster.create_runtime_model(pod, mode="admission")
@@ -158,7 +196,9 @@ def test_offline_replica_sequence(isolated_release):
         history = conversation_history(gateway, sign_in(gateway, identity), conversation)
     calls = cluster.runtime_model_control("probe")["calls_by_tag"]
     receipts = []
+    log_dir = script.parents[2] / "logs/deploy"
     for count in (3, 2, 1):
+        previous_logs = set(log_dir.glob("deploy-*"))
         with TemporaryDirectory(prefix="idle-activation-", dir=cluster.scratch) as temporary:
             gate = Path(temporary)
             install_gate(gate, "helm", "hold-activation.sh")
@@ -171,10 +211,17 @@ def test_offline_replica_sequence(isolated_release):
                     paused = observe_release(cluster)
                     assert_paused(paused)
                     bootstrap = cluster.bootstrap_image_receipts()
+                    bootstrap_ssh_keys = [ssh_keys_mount_receipt(cluster.resources("pod", item["pod"]), "nexent-config")
+                                          for item in bootstrap]
+                    deployment_log, = set(log_dir.glob("deploy-*")) - previous_logs
+                    assert "[sql-migrations] apply __init.sql" in deployment_log.read_text(encoding="utf-8")
                     decision = "allow"
                 finally:
                     write_decision(gate, "decision", decision)
-                assert deployment.result().returncode == 0
+                deployed = deployment.result()
+                assert deployed.returncode == 0, deployed.stderr
+                assert deployment_log.name in deployed.stdout
+                assert "[sql-migrations] apply __init.sql" not in deployed.stdout + deployed.stderr
         ready = observe_release(cluster)
         assert_ready(cluster, ready, count)
         assert not (previous["pods"].keys() & ready["pods"].keys())
@@ -182,9 +229,12 @@ def test_offline_replica_sequence(isolated_release):
         with owner_client(cluster) as gateway:
             assert conversation_history(gateway, sign_in(gateway, identity), conversation) == history
         assert cluster.runtime_model_control("probe")["calls_by_tag"] == calls
-        receipts.append({"paused": paused, "bootstrap": bootstrap, "ready": ready})
+        receipts.append({"paused": paused, "bootstrap": bootstrap, "ready": ready,
+                         "ssh_keys": {"bootstrap": bootstrap_ssh_keys, "workloads": ssh_keys_workload_receipts(cluster)}})
         previous = ready
-    write_case_evidence("runtime-idle-offline-sequence", {"deployments": receipts, "committed_run": before})
+    write_case_evidence("runtime-idle-offline-sequence", {
+        "deployments": receipts, "committed_run": before, "initial_ssh_keys_mounts": initial_ssh_keys_mounts,
+    })
 
 
 def terminate_deployment_lock(cluster):
@@ -201,10 +251,40 @@ def terminate_deployment_lock(cluster):
     return int(pid)
 
 
+def test_dynamic_pvc_uninstall_retains_then_deletes_claims(isolated_release):
+    cluster, script = isolated_release
+    assert cluster.deploy(script, 1, initial=True).returncode == 0
+
+    def dynamic_claims():
+        return {claim["metadata"]["name"]: claim["metadata"]["uid"] for claim in cluster.resources("pvc")["items"]
+                if claim["metadata"].get("labels", {}).get("nexent.io/persistence-mode") == "dynamic"}
+
+    def uninstall(*args):
+        cluster.require_owned_namespace()
+        result = subprocess.run(
+            ["bash", str(script.with_name("uninstall.sh")), "--namespace", NAMESPACE, *args],
+            env=cluster._command_env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            check=False, timeout=3 * cluster.profile.wait_seconds,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        cluster.require_owned_namespace()
+
+    original = dynamic_claims()
+    assert {"nexent-workspace", "nexent-postgresql", SSH_KEYS_CLAIM} <= original.keys()
+    uninstall("--remove-namespace")
+    wait_for(lambda: not cluster.resources("deployments")["items"], cluster.profile.wait_seconds,
+             "Deployments remain after uninstall")
+    assert dynamic_claims() == original
+
+    uninstall("--delete-pvc", "true", "--keep-namespace")
+    wait_for(lambda: not dynamic_claims(), cluster.profile.wait_seconds, "Dynamic PVCs remain after explicit cleanup")
+    write_case_evidence("runtime-dynamic-pvc-cleanup", {"preserved": sorted(original), "explicit_delete_completed": True})
+
+
 @pytest.mark.parametrize("fault", ("bootstrap-failed", "lock-lost"))
 def test_activation_waits_for_bootstrap_and_deploy_lock(isolated_release, fault):
     cluster, script = isolated_release
-    assert cluster.deploy(script, initial=True).returncode == 0
+    assert cluster.deploy(script, 1, initial=True).returncode == 0
     initial = observe_release(cluster)
     assert_ready(cluster, initial, 1)
     with TemporaryDirectory(prefix="bootstrap-result-", dir=cluster.scratch) as temporary:
@@ -239,7 +319,7 @@ def test_activation_waits_for_bootstrap_and_deploy_lock(isolated_release, fault)
 
 def test_unfinished_bootstrap_job_does_not_pause_the_running_release(isolated_release):
     cluster, script = isolated_release
-    assert cluster.deploy(script, initial=True).returncode == 0
+    assert cluster.deploy(script, 1, initial=True).returncode == 0
     before = observe_release(cluster)
     assert_ready(cluster, before, 1)
     pod, = cluster.runtime_pods()

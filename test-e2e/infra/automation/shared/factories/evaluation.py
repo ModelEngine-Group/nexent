@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Extracted asset operations; scenario assertions remain in the test modules."""
 from __future__ import annotations
 from shared.http import assert_status, client
@@ -33,6 +35,54 @@ async def _delete_set(identity, set_id: int) -> None:
     mark_asset_state('owned_evaluation_sets',str(set_id),'DELETED')
 
 
+EVALUATION_EVALUATOR_NAME = 'local-eval-evaluator'
+
+
+async def ensure_published_code_evaluator(identity, *, owner: str) -> int:
+    """Provide the published code evaluator required by #4337 run execution.
+
+    Published evaluators cannot be deleted, so the factory reuses one stable
+    custom evaluator per tenant: it is looked up by exact name and only
+    created and published when absent. The registry entry is retained without
+    cleanup for the same reason.
+    """
+    from shared.asset_registry import register_asset
+
+    async with client('config', token=identity.access_token) as api:
+        listing = await api.get('/evaluators', params={
+            'source': 'custom', 'evaluator_type': 'code', 'page_size': 200})
+        assert_status(listing, 200)
+        rows = _data(listing)
+        if isinstance(rows, dict):
+            rows = rows.get('data') or rows.get('evaluators') or []
+        for row in rows or []:
+            if (str(row.get('name') or '') == EVALUATION_EVALUATOR_NAME
+                    and str(row.get('status') or '').upper() == 'PUBLISHED'):
+                evaluator_id = int(row['evaluator_id'])
+                register_asset('evaluation', 'published_evaluator_id', evaluator_id,
+                               owner_case_id=owner)
+                return evaluator_id
+        created = await api.post('/evaluators', json={
+            'name': EVALUATION_EVALUATOR_NAME,
+            'description': 'Retained deterministic evaluator for prepared runs',
+            'evaluator_type': 'code',
+            'code': (
+                "def evaluate(query, expected, actual, runtime_events, **kwargs):\n"
+                "    return {'score': 1.0, 'reason': 'ok'}"
+            ),
+            'score_range_min': 0, 'score_range_max': 1, 'pass_threshold': 0.8,
+            'input_fields': [{'name': 'output', 'required': True}],
+        })
+        assert_status(created, 200)
+        evaluator_id = int((_data(created) or {}).get('evaluator_id')
+                           or (_data(created) or {}).get('id'))
+        published = await api.post(f'/evaluators/{evaluator_id}/publish')
+        assert_status(published, 200)
+    register_asset('evaluation', 'published_evaluator_id', evaluator_id,
+                   owner_case_id=owner)
+    return evaluator_id
+
+
 async def prepare_completed_run(identity, *, owner='LOCAL-EVALUATION-PREP', case_count=1,
                                 section='evaluation', key='completed_run_id') -> int:
     """Create an isolated completed run, not execute AGT-059 as a prerequisite.
@@ -43,7 +93,7 @@ async def prepare_completed_run(identity, *, owner='LOCAL-EVALUATION-PREP', case
     from .agent import _draft_agent
     from .readiness import wait_ready
     from d3.assets import model_id
-    from shared.asset_registry import register_asset, mark_asset_state
+    from shared.asset_registry import AssetDependencyError, register_asset, mark_asset_state
 
     if not isinstance(case_count, int) or not 1 <= case_count <= 200:
         raise ValueError('Isolated evaluation preparation supports 1..200 cases')
@@ -68,9 +118,13 @@ async def prepare_completed_run(identity, *, owner='LOCAL-EVALUATION-PREP', case
                     'label': {'answer': marker},
                 })
                 assert_status(seeded, 200)
+            # Since #4337 a run executes only with at least one published
+            # evaluator; reuse the retained one.
+            evaluator_id = await ensure_published_code_evaluator(identity, owner=owner)
             created = await api.post('/agent-evaluations', json={
                 'agent_id': agent_id, 'judge_model_id': await model_id('llm', identity),
                 'evaluation_set_id': set_id, 'agent_version_no': 0,
+                'evaluator_ids': [evaluator_id],
             })
         if created.status_code != 200:
             await register_partial_runs(identity, agent_id, set_id, owner=owner)
@@ -88,6 +142,22 @@ async def prepare_completed_run(identity, *, owner='LOCAL-EVALUATION-PREP', case
             await wait_ready(read, ready={'COMPLETED', 'SUCCEEDED', 'SUCCESS'},
                              failed={'FAILED', 'CANCELED', 'CANCELLED'},
                              section=section, key=key)
+        except AssetDependencyError as exc:
+            # Surface the backend-persisted failure reason so blocked consumers
+            # show the producer root cause, not just the terminal state.
+            detail = 'isolated evaluation did not become ready'
+            try:
+                _, body = await read()
+                message = str((body or {}).get('error_message') or '').strip()
+                if message:
+                    detail = f'{detail}: {message}'
+            except Exception:
+                pass
+            mark_asset_state(section, key, 'FAILED', detail=detail)
+            raise AssetDependencyError(exc.section, exc.key,
+                                       consumer_case_id=exc.consumer_case_id,
+                                       dependency_case_id=exc.dependency_case_id,
+                                       detail=f'{exc.detail}; {detail}') from exc
         except Exception:
             mark_asset_state(section, key, 'FAILED',
                              detail='isolated evaluation did not become ready')

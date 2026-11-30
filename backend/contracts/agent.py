@@ -312,6 +312,7 @@ class NL2AgentRunRequest(NL2ModelControlsRequest):
     conversation_id: Optional[int] = Field(default=None, gt=0)
     retry_user_message_id: Optional[int] = Field(default=None, gt=0)
     retry_message_index: Optional[int] = Field(default=None, ge=0)
+    creation_confirmation_message_id: Optional[int] = Field(default=None, gt=0)
     persist_history: bool = True
     workbench_config: Optional[Dict[str, Any]] = None
 

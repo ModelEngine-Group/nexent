@@ -23,8 +23,11 @@ Cascading re-apply:
   an inconsistent state. The cascade is one-way: once tripped, it stays
   tripped until the end of the deployment. A subsequent deployment with no
   changed files starts with a clean cascade flag.
-- `deploy/sql/init.sql` runs unconditionally on every startup and does not
-  participate in the cascade. Keep its statements idempotent.
+- Deployment bootstrap runs `deploy/sql/init.sql` before the version migrations.
+  Config startup checks the recorded checksums for the init file and all version
+  migrations under the migration lock. When they are current, Config skips the
+  entire SQL plan. Otherwise it runs init and the applicable version migrations.
+  The init file does not participate in the cascade. Keep its statements idempotent.
 
 Keep migration SQL idempotent because changing an existing file causes it to run
 again. Use patterns such as `CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD
@@ -50,9 +53,17 @@ safe to re-run.
 Newer migrations remain separate until their minor-version history is
 consolidated.
 
-For the v2.9.0 release, the resource denylist migration is embedded at the end of
-`v2.9.0_merged_migrations.sql`, after the runtime replica section and the system
-configuration table definition. It has no separate migration file.
+For the v2.9.0 release, the resource denylist section in
+`v2.9.0_merged_migrations.sql` follows the runtime replica and system configuration
+table definitions. The local session table and its audit fields are created
+together after the MCP SSL section. The application writes UTC values to the
+session timestamp columns.
+
+The remote MCP per-server TLS verification switch (`ssl_verify` on
+`nexent.mcp_record_t`) is embedded in
+`v2.9.0_merged_migrations.sql`, after the resource denylist section. It has no
+separate migration file; environments that already applied the pre-fold bundle
+replay the idempotent sections once.
 
 The trajectory execution summaries, statistics snapshots, historical
 conversation placeholders, and OPS/SU menu grants are consolidated as the

@@ -1,7 +1,7 @@
 {{- $global := default dict .Values.global }}
 {{- $shared := default dict $global.sharedStorage }}
-{{- $mode := default "local" $shared.mode }}
-{{- $storageClassName := default "" $shared.storageClassName }}
+{{- $mode := default "dynamic" $shared.mode }}
+{{- $storageClassName := default (ternary "nexent-local" "" (eq $mode "local")) $shared.storageClassName }}
 {{- $accessModes := default (list "ReadWriteMany") $shared.accessModes }}
 {{- $workspace := default dict $shared.workspace }}
 {{- $workspaceSize := default "10Gi" $workspace.size }}
@@ -34,8 +34,15 @@ kind: PersistentVolumeClaim
 metadata:
   name: nexent-workspace
   namespace: {{ .Values.global.namespace }}
+  {{- if eq $mode "dynamic" }}
+  labels:
+    nexent.io/persistence-mode: dynamic
+  {{- end }}
   annotations:
     "helm.sh/hook-weight": "-3"
+    {{- if eq $mode "dynamic" }}
+    helm.sh/resource-policy: keep
+    {{- end }}
 spec:
   accessModes:
 {{ toYaml $accessModes | indent 4 }}
@@ -81,8 +88,15 @@ kind: PersistentVolumeClaim
 metadata:
   name: nexent-skills
   namespace: {{ .Values.global.namespace }}
+  {{- if eq $mode "dynamic" }}
+  labels:
+    nexent.io/persistence-mode: dynamic
+  {{- end }}
   annotations:
     "helm.sh/hook-weight": "-3"
+    {{- if eq $mode "dynamic" }}
+    helm.sh/resource-policy: keep
+    {{- end }}
 spec:
   accessModes:
 {{ toYaml $accessModes | indent 4 }}
@@ -128,8 +142,15 @@ kind: PersistentVolumeClaim
 metadata:
   name: nexent-logs
   namespace: {{ .Values.global.namespace }}
+  {{- if eq $mode "dynamic" }}
+  labels:
+    nexent.io/persistence-mode: dynamic
+  {{- end }}
   annotations:
     "helm.sh/hook-weight": "-3"
+    {{- if eq $mode "dynamic" }}
+    helm.sh/resource-policy: keep
+    {{- end }}
 spec:
   accessModes:
 {{ toYaml $accessModes | indent 4 }}
@@ -176,8 +197,15 @@ kind: PersistentVolumeClaim
 metadata:
   name: nexent-trajectory
   namespace: {{ .Values.global.namespace }}
+  {{- if eq $mode "dynamic" }}
+  labels:
+    nexent.io/persistence-mode: dynamic
+  {{- end }}
   annotations:
     "helm.sh/hook-weight": "-3"
+    {{- if eq $mode "dynamic" }}
+    helm.sh/resource-policy: keep
+    {{- end }}
 spec:
   accessModes:
 {{ toYaml $accessModes | indent 4 }}
@@ -224,8 +252,15 @@ kind: PersistentVolumeClaim
 metadata:
   name: nexent-memory-plugins
   namespace: {{ .Values.global.namespace }}
+  {{- if eq $mode "dynamic" }}
+  labels:
+    nexent.io/persistence-mode: dynamic
+  {{- end }}
   annotations:
     "helm.sh/hook-weight": "-3"
+    {{- if eq $mode "dynamic" }}
+    helm.sh/resource-policy: keep
+    {{- end }}
 spec:
   accessModes:
 {{ toYaml $accessModes | indent 4 }}
@@ -271,8 +306,15 @@ kind: PersistentVolumeClaim
 metadata:
   name: nexent-project-config
   namespace: {{ .Values.global.namespace }}
+  {{- if eq $mode "dynamic" }}
+  labels:
+    nexent.io/persistence-mode: dynamic
+  {{- end }}
   annotations:
     "helm.sh/hook-weight": "-3"
+    {{- if eq $mode "dynamic" }}
+    helm.sh/resource-policy: keep
+    {{- end }}
 spec:
   accessModes:
 {{ toYaml $accessModes | indent 4 }}
@@ -281,6 +323,59 @@ spec:
       storage: {{ $projectConfigSize }}
   {{- if eq $mode "local" }}
   volumeName: nexent-project-config-pv
+  {{- end }}
+  {{- if $storageClassName }}
+  storageClassName: {{ $storageClassName | quote }}
+  {{- end }}
+{{- end }}
+{{- if and (ne $mode "existing") (dig "deploymentComponents" "application" true $global) }}
+{{- $sshKeys := default dict $shared.sshKeys }}
+{{- $sshKeysSize := default "1Gi" $sshKeys.size }}
+{{- if eq $mode "local" }}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: nexent-ssh-keys-pv
+  labels:
+    type: hostpath
+    app: nexent-ssh-keys
+  annotations:
+    "helm.sh/hook-weight": "-3"
+spec:
+  storageClassName: {{ $storageClassName | quote }}
+  capacity:
+    storage: {{ $sshKeysSize }}
+  accessModes:
+{{ toYaml $accessModes | indent 4 }}
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: {{ default "/var/lib/nexent-data/nexent-ssh-keys" $sshKeys.localPath | quote }}
+    type: DirectoryOrCreate
+{{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nexent-ssh-keys
+  namespace: {{ .Values.global.namespace }}
+  {{- if eq $mode "dynamic" }}
+  labels:
+    nexent.io/persistence-mode: dynamic
+  {{- end }}
+  annotations:
+    "helm.sh/hook-weight": "-3"
+    {{- if eq $mode "dynamic" }}
+    helm.sh/resource-policy: keep
+    {{- end }}
+spec:
+  accessModes:
+{{ toYaml $accessModes | indent 4 }}
+  resources:
+    requests:
+      storage: {{ $sshKeysSize }}
+  {{- if eq $mode "local" }}
+  volumeName: nexent-ssh-keys-pv
   {{- end }}
   {{- if $storageClassName }}
   storageClassName: {{ $storageClassName | quote }}
