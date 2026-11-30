@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { expect, Page, type Download, type Locator, type Response } from "playwright/test";
-import { browserApi } from "../runner/browser-api";
 import { appPath } from "../runner/runtime-config";
 
 export class AgentPage {
@@ -384,9 +383,9 @@ export class AgentPage {
     await dialog.getByRole("textbox").first().fill(toolName);
     let expectedToolId: number | undefined;
     if (serviceName) {
-      const response = await browserApi(this.page, "/api/tool/list");
-      expect(response.status, "tool list lookup").toBe(200);
-      const payload = response.data;
+      const response = await this.page.request.get("/api/tool/list");
+      expect(response.ok()).toBe(true);
+      const payload = await response.json();
       const tools = Array.isArray(payload) ? payload : payload.data || payload.tools || [];
       const owned = tools.filter((tool: any) => tool.source === "mcp" &&
         tool.usage === serviceName && [tool.origin_name, tool.name].includes(toolName));
@@ -404,9 +403,9 @@ export class AgentPage {
     await expect(dialog).toBeHidden();
     if (expectedToolId !== undefined) {
       const agentId = Number(new URL(this.page.url()).pathname.split("/").at(-1));
-      const persisted = await browserApi(this.page, "/api/agent/search_info", "POST", { agent_id: agentId, version_no: 0 });
-      expect(persisted.status, "Agent tool readback").toBe(200);
-      const payload = persisted.data;
+      const persisted = await this.page.request.post("/api/agent/search_info", { data: { agent_id: agentId, version_no: 0 } });
+      expect(persisted.ok()).toBe(true);
+      const payload = await persisted.json();
       expect((payload.data || payload).tools.some((tool: any) => Number(tool.tool_id || tool.id) === expectedToolId)).toBe(true);
     }
     if (serviceName) {
@@ -812,7 +811,7 @@ export class AgentPage {
   }
 
   async delete(agentId: number): Promise<void> {
-    const response = await browserApi(this.page, "/api/agent", "DELETE", { agent_id: agentId });
-    if (!response.ok && response.status !== 404) throw new Error(`Agent cleanup returned HTTP ${response.status}`);
+    const response = await this.page.request.delete("/api/agent", { data: { agent_id: agentId } });
+    if (!response.ok() && response.status() !== 404) throw new Error(`agent cleanup returned ${response.status()}`);
   }
 }

@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { expect, type Locator, type Page } from "playwright/test";
-import { browserApi } from "../runner/browser-api";
 import { appPath } from "../runner/runtime-config";
 
 export class McpPage {
@@ -31,9 +30,9 @@ export class McpPage {
   }
 
   async findId(name: string): Promise<number | null> {
-    const response = await browserApi(this.page, "/api/mcp/list");
-    if (!response.ok) throw new Error(`MCP list returned HTTP ${response.status}`);
-    const body = response.data;
+    const response = await this.page.request.get("/api/mcp/list");
+    if (!response.ok()) throw new Error(`MCP list returned ${response.status()}`);
+    const body = await response.json();
     const rows = body.remote_mcp_server_list || body.data || [];
     const matches = rows.filter((row: any) => (row.remote_mcp_server_name || row.name) === name);
     if (matches.length === 0) return null;

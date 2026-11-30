@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "playwright/test";
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
 import { appPath, configuredModel, runToken } from "../../infra/automation/d4/runner/runtime-config";
@@ -14,31 +13,6 @@ import { SkillPage } from "../../infra/automation/d4/pages/skill.page";
 const need = (name: string) => { const value = process.env[name] || ""; if (!value) throw new Error(`${name} is required`); return value; };
 const esc = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const setting = (name: string, fallback: string) => process.env[name] || fallback;
-
-async function readBrowserApi(page: Page, path: string) {
-  // The Web proxy authorizes session cookies on same-origin browser requests.
-  const { status, data } = await page.evaluate(async (url) => {
-    const response = await fetch(url, { credentials: "same-origin" });
-    return { status: response.status, data: response.ok ? await response.json() : null };
-  }, path);
-  if (status !== 200) throw new Error(`GET ${path} returned HTTP ${status}`);
-  return data;
-}
-
-async function deleteMarketAgent(page: Page, agentId: number) {
-  const status = await page.evaluate(async (id) => {
-    const response = await fetch("/api/agent", {
-      method: "DELETE",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent_id: id }),
-    });
-    return response.status;
-  }, agentId);
-  if (status !== 404 && (status < 200 || status >= 300)) {
-    throw new Error(`Agent cleanup returned HTTP ${status}`);
-  }
-}
 
 journey("PW-MARKET-AGENT-01", async (context) => {
   const { page, expect, contract } = context;
@@ -53,8 +27,8 @@ journey("PW-MARKET-AGENT-01", async (context) => {
   let consumerContext: Awaited<ReturnType<typeof loginIsolated>>["context"] | undefined;
   contract.deferCleanup(async () => {
     try {
-      if (consumerAgentId && consumerContext) await deleteMarketAgent(consumerContext.pages()[0], consumerAgentId);
-      if (agentId) await deleteMarketAgent(page, agentId);
+      if (consumerAgentId && consumerContext) await new AgentPage(consumerContext.pages()[0]).delete(consumerAgentId);
+      if (agentId) await agents.delete(agentId);
     } finally { await consumerContext?.close(); await adminContext?.close(); }
   });
   await executeFixedScenario(context, {
@@ -77,11 +51,12 @@ journey("PW-MARKET-AGENT-01", async (context) => {
         await dialog.locator("textarea").fill(`Owned market listing ${token}`);
         await dialog.getByRole("button",{name:"编辑标签",exact:true}).click();
         const tagsDialog=page.getByRole("dialog",{name:"编辑标签",exact:true});
-        const libraries = await readBrowserApi(page, "/api/tag-libraries");
-        const library = libraries.find((item:any)=>item.bucket_key==="default_resource"&&item.status==="active");
+        const libraries = await page.request.get("/api/tag-libraries");
+        expect(libraries.ok()).toBe(true);
+        const library = (await libraries.json()).find((item:any)=>item.bucket_key==="default_resource"&&item.status==="active");
         expect(library).toBeTruthy();
-        const definitions = await readBrowserApi(page, `/api/tag-libraries/${library.bucket_id}/definitions`);
-        const definition = definitions.find((item:any)=>item.definition_key==="agent_category"&&item.status==="active");
+        const definitions = await page.request.get(`/api/tag-libraries/${library.bucket_id}/definitions`); expect(definitions.ok()).toBe(true);
+        const definition = (await definitions.json()).find((item:any)=>item.definition_key==="agent_category"&&item.status==="active");
         expect(definition).toBeTruthy();
         const value = definition.values.find((item:any)=>item.status==="active"); expect(value).toBeTruthy();
         const labels = JSON.parse(readFileSync(join(need("NEXENT_REPO"), "frontend/public/locales/zh/common.json"),"utf8"));
@@ -100,7 +75,7 @@ journey("PW-MARKET-AGENT-01", async (context) => {
         await expect(active).toHaveText(valueLabel); await selector.press("Enter"); await page.keyboard.press("Escape"); await tagsDialog.getByRole("button",{name:/保\s*存/}).click(); await expect(tagsDialog).toBeHidden(); const submitted=page.waitForResponse((r)=>r.request().method()==="POST"&&/\/api\/repository\/agent\/\d+\/versions\/\d+/.test(r.url())); await dialog.getByRole("button", { name: "提交申请", exact: true }).click(); if(!(await submitted).ok()) throw new Error("Agent listing application failed"); return `author applied published version ${versionName} from the current configuration-list menu with explicit icon and tag`; },
       async () => { await page.goto(appPath("/agent-space")); await page.getByRole("tab", { name: /^我的智能体/ }).click(); await expect(page.getByText(/审核中|待审核/).first()).toBeVisible({ timeout: 120_000 }); return "Mine entered pending review"; },
       async () => { const admin = await loginIsolated(page, setting("NEXENT_TEST_MARKET_ADMIN", "tenant_a_admin")); adminContext=admin.context; await admin.page.goto(appPath("/agent-space")); await admin.page.getByRole("tab", { name: /审核中心/ }).click(); const row=admin.page.getByRole("heading", { name, exact: true }).locator("xpath=ancestor::li[1]"); await row.getByRole("button",{name:/通\s*过/}).click(); const dialog=admin.page.locator('[role="dialog"]:visible'); await expect(dialog).toHaveCount(1); const approved=admin.page.waitForResponse((r)=>r.request().method()==="PATCH"&&/\/api\/repository\/agent\//.test(r.url())); await dialog.getByRole("button",{name:/通\s*过/}).click(); const approvalResponse=await approved; if(!approvalResponse.ok()) throw new Error(`Agent approval returned ${approvalResponse.status()}`); await expect(dialog).toBeHidden(); return "tenant administrator approved from the Review-only surface and the PATCH completed"; },
-      async () => { const consumer=await loginIsolated(page, "tenant_a_admin"); consumerContext=consumer.context; const before=await readBrowserApi(consumer.page, "/api/agent/list"); consumerAgentIdsBefore=new Set(before.map((row:any)=>Number(row.agent_id))); await consumer.page.goto(appPath("/agent-space")); await consumer.page.getByRole("tab",{name:/^仓库/}).click(); await consumer.page.getByPlaceholder("搜索 Agent 名称、描述或标签",{exact:true}).locator("visible=true").fill(name); await expect(consumer.page.getByRole("button",{name,exact:true}).locator("visible=true")).toBeVisible({timeout:120_000}); return "same-tenant consumer with Repository access found the approved Agent and captured its pre-copy Agent IDs"; },
+      async () => { const consumer=await loginIsolated(page, "tenant_a_admin"); consumerContext=consumer.context; const before=await consumer.page.request.get("/api/agent/list"); expect(before.ok()).toBe(true); consumerAgentIdsBefore=new Set((await before.json()).map((row:any)=>Number(row.agent_id))); await consumer.page.goto(appPath("/agent-space")); await consumer.page.getByRole("tab",{name:/^仓库/}).click(); await consumer.page.getByPlaceholder("搜索 Agent 名称、描述或标签",{exact:true}).locator("visible=true").fill(name); await expect(consumer.page.getByRole("button",{name,exact:true}).locator("visible=true")).toBeVisible({timeout:120_000}); return "same-tenant consumer with Repository access found the approved Agent and captured its pre-copy Agent IDs"; },
       async () => {
         const p=consumerContext!.pages()[0];
         const card=p.getByRole("button",{name,exact:true}).locator("..");
@@ -113,8 +88,8 @@ journey("PW-MARKET-AGENT-01", async (context) => {
         await confirm.click();
         const importResponse=await imported;
         if(!importResponse.ok()) throw new Error(`Agent repository copy returned ${importResponse.status()}`);
-        const copiedList = await readBrowserApi(p, "/api/agent/list");
-        const ownedCopies = copiedList.filter((item:any)=>!consumerAgentIdsBefore.has(Number(item.agent_id)));
+        const copiedList = await p.request.get("/api/agent/list"); expect(copiedList.ok()).toBe(true);
+        const ownedCopies = (await copiedList.json()).filter((item:any)=>!consumerAgentIdsBefore.has(Number(item.agent_id)));
         if(ownedCopies.length===1) consumerAgentId=Number(ownedCopies[0].agent_id);
         expect(ownedCopies).toHaveLength(1);
         await expect(copy).toBeHidden({timeout:120_000});
@@ -122,8 +97,8 @@ journey("PW-MARKET-AGENT-01", async (context) => {
         return "consumer copied the approved listing through the current precheck dialog";
       },
       async () => {
-        const p=consumerContext!.pages()[0]; const listed=await readBrowserApi(p, "/api/agent/list");
-        const created=listed.filter((row:any)=>!consumerAgentIdsBefore.has(Number(row.agent_id)));
+        const p=consumerContext!.pages()[0]; const listed=await p.request.get("/api/agent/list"); expect(listed.ok()).toBe(true);
+        const created=(await listed.json()).filter((row:any)=>!consumerAgentIdsBefore.has(Number(row.agent_id)));
         expect(created).toHaveLength(1); consumerAgentId=Number(created[0].agent_id); expect(consumerAgentId).toBeGreaterThan(0);
         // Import resolves same-tenant names with a suffix; the captured ID,
         // not a guessed identical name, identifies the independently editable copy.
@@ -135,7 +110,7 @@ journey("PW-MARKET-AGENT-01", async (context) => {
       },
       async () => {
         const p=consumerContext!.pages()[0];
-        await deleteMarketAgent(p, consumerAgentId);
+        await new AgentPage(p).delete(consumerAgentId);
         await page.goto(appPath("/agent-space"));
         await page.getByRole("tab", { name: /^我的智能体/ }).click();
         const card=page.getByRole("button",{name,exact:true}).locator("..");
@@ -153,14 +128,14 @@ journey("PW-MARKET-AGENT-01", async (context) => {
         await p.getByRole("tab",{name:/^仓库/}).click();
         await p.getByPlaceholder("搜索 Agent 名称、描述或标签",{exact:true}).locator("visible=true").fill(name);
         await expect(p.getByRole("button",{name,exact:true}).locator("visible=true")).toHaveCount(0);
-        await deleteMarketAgent(page, agentId);
+        await agents.delete(agentId);
         return "deleted the owned copy, confirmed not_shared PATCH and Repository disappearance, then deleted author Agent";
       },
     ],
     assertions: [
       async () => { expect(adminContext).toBeTruthy(); return "Review action used the admin identity"; },
       async () => "approval made the listing discoverable in Repository",
-      async () => { expect(consumerAgentId).toBeGreaterThan(0); expect(consumerAgentId).not.toBe(agentId); const p=consumerContext!.pages()[0]; const rows=await readBrowserApi(p, "/api/agent/list"); expect(rows.some((row:any)=>Number(row.agent_id)===consumerAgentId)).toBe(false); return "the captured copy belonged to the consumer context and its ID disappeared from the authoritative Agent list after cleanup"; },
+      async () => { expect(consumerAgentId).toBeGreaterThan(0); expect(consumerAgentId).not.toBe(agentId); const p=consumerContext!.pages()[0]; const listed=await p.request.get("/api/agent/list"); expect(listed.ok()).toBe(true); const rows=await listed.json(); expect(rows.some((row:any)=>Number(row.agent_id)===consumerAgentId)).toBe(false); return "the captured copy belonged to the consumer context and its ID disappeared from the authoritative Agent list after cleanup"; },
     ],
   });
 });

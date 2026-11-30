@@ -1,11 +1,10 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { existsSync, readFileSync } from "node:fs";
-import { browserApi } from "../../infra/automation/d4/runner/browser-api";
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
 import { configuredModel, runToken } from "../../infra/automation/d4/runner/runtime-config";
-import { loginCurrent } from "../../infra/automation/d4/runner/sessions";
+import { loginCurrent, loginIsolated } from "../../infra/automation/d4/runner/sessions";
 import { registerReadyAsset } from "../../infra/automation/d4/runner/assets";
 import { McpPage } from "../../infra/automation/d4/pages/mcp.page";
 import { AgentPage } from "../../infra/automation/d4/pages/agent.page";
@@ -30,8 +29,8 @@ journey("PW-MCP-API-01", async (context) => {
     if (!creationAttempted) return;
     const id = await mcp.findId(name);
     if (id !== null) {
-      const response = await browserApi(page, `/api/mcp/${id}`, "DELETE");
-      if (![200, 404].includes(response.status)) throw new Error(`MCP cleanup returned HTTP ${response.status}`);
+      const response = await page.request.delete(`/api/mcp/${id}`);
+      if (![200, 404].includes(response.status())) throw new Error(`MCP cleanup returned ${response.status()}`);
     }
   });
   contract.deferCleanup(async () => { if (agentId) await agents.delete(agentId); });
@@ -46,9 +45,9 @@ journey("PW-MCP-API-01", async (context) => {
       async () => { await expect(mcp.card(name)).toBeVisible({ timeout: 300000 }); const mcpId = await mcp.resolveId(name); registerReadyAsset("mcp", "d4_api_cleanup_id", String(mcpId), "PW-MCP-API-01", { service: "config", identity: "tenant_a_admin", method: "DELETE", path: `/mcp/${mcpId}`, allowed_statuses: [200, 404] }); return `API conversion/creation completed as service id=${mcpId} with batch cleanup registered`; },
       async () => { await mcp.health(name); await mcp.openTools(name, "get_api_test_code"); return "health passed and converted Tool is visible"; },
       async () => {
-        const listed = await browserApi(page, "/api/tool/list");
-        expect(listed.status, "converted tool list").toBe(200);
-        const payload = listed.data;
+        const listed = await page.request.get("/api/tool/list");
+        expect(listed.ok()).toBe(true);
+        const payload = await listed.json();
         const tools = Array.isArray(payload) ? payload : payload.data || payload.tools || [];
         // OpenAPI tools use the shared outer-apis category and a mounted name.
         // Resolve the current service's actual name instead of inventing it.
