@@ -19,7 +19,6 @@ class ChatCompletionTimeoutError extends Error {
 export class ChatPage {
   private lastServerConversationId?: number;
   private stoppedConversationId?: number;
-  private lastRunResponse?: Response;
 
   constructor(readonly page: Page) {}
 
@@ -183,7 +182,6 @@ export class ChatPage {
       error.name = "ProductFailure";
       throw error;
     }
-    this.lastRunResponse = response;
     const headers = await response.allHeaders();
     let rawConversationId = headers["conversation_id"];
     if (!rawConversationId) {
@@ -251,35 +249,31 @@ export class ChatPage {
   }
 
   async waitForCompletion(timeout = 300_000): Promise<void> {
-    // Wait for the SSE response body to end, not just for an early completion
-    // badge: a new conversation can expose the stop-less placeholder before
-    // the final answer has rendered.
+    // Completion is proven by the rendered terminal state plus the persisted
+    // assistant status. The browser-visible SSE body can stay open behind the
+    // frontend proxy after the terminal event, so transport EOF is not a
+    // reliable completion signal; a stop-less placeholder never shows the
+    // completion badge that the first check requires.
     const deadline = performance.now() + timeout;
     const remaining = (phase: string): number => {
       const ms = Math.ceil(deadline - performance.now());
       if (ms <= 0) throw new ChatCompletionTimeoutError(phase, timeout);
       return ms;
     };
-    const run = this.lastRunResponse;
-    if (run) {
-      const phase = "SSE response completion (/api/agent/run)";
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const expires = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new ChatCompletionTimeoutError(phase, timeout)), remaining(phase));
-        });
-        const failure = await Promise.race([run.finished(), expires]);
-        if (failure) throw new Error(`agent run stream failed: ${failure.message}`);
-      } finally {
-        clearTimeout(timer);
-      }
-    }
     const uiTimeout = () => remaining("UI completion");
     const last = this.assistantMessages().last();
     await expect(last).toContainText(/已完成|Completed|失败|Error/i, { timeout: uiTimeout() });
     await expect(this.page.locator("button:has(svg.lucide-square)")).toHaveCount(0, { timeout: uiTimeout() });
     await expect.poll(async () => (await last.innerText()).trim(), { timeout: uiTimeout() })
       .not.toMatch(/Thinking\.\.\.|思考中/);
+    await expect.poll(async () => {
+      const { ok, status, payload } = await this.readConversation(this.currentConversationId());
+      if (!ok) return `history_unavailable_${status}`;
+      const history = payload.data?.[0];
+      if (history?.streaming_message?.status === "streaming") return "streaming";
+      const assistant = history?.message?.filter((item: any) => item.role === "assistant").at(-1);
+      return assistant?.status || "missing";
+    }, { timeout: uiTimeout(), intervals: [500, 1000, 2000] }).toMatch(/^(stopped|completed|failed)$/);
   }
 
   async sendAndWait(prompt: string, timeout = 300_000): Promise<Locator> {
