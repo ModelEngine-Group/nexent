@@ -847,7 +847,7 @@ def test_capture_creator_entrypoints_bind_saved_identity_and_cold_read(runtime, 
     }
     monkeypatch.setattr(creator_run, 'prepare_creator_model', lambda *_: model_scope)
     monkeypatch.setattr(skill_creation, 'prepare_creator_model', lambda *_: model_scope)
-    monkeypatch.setattr(creator_run, '_build_verified_bound_resources_context',
+    monkeypatch.setattr(creator_run, 'build_verified_bound_resources_context',
                         AsyncMock(return_value=SimpleNamespace(content={'text': 'Verified bindings'})))
     opened, closed = Mock(), Mock()
     monkeypatch.setattr(creator_run, 'open_nl2agent_tool_grant', opened)
