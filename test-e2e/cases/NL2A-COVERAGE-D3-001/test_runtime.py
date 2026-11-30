@@ -3,7 +3,6 @@
 """Exercise versioned resource cards and completion through the real creator runtime."""
 
 import json
-import os
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,12 +13,12 @@ from unittest.mock import AsyncMock, Mock
 from urllib.parse import urlparse
 
 import pytest
-from redis import Redis
 from sqlalchemy import inspect, select
 
 from management.db.models import AgentInfo
 from management.db.tool.models import ToolInstance
 from management.services.mcp import service as mcp_service
+from model_controls.nl2agent_services import nl2agent_test_redis
 from model_controls.runtime import runtime_fixture
 from management.services.agent import nl2agent as nl2agent_service
 from services import nl2agent_state_service
@@ -473,17 +472,11 @@ def action(card, name, **result):
 
 @contextmanager
 def owned_runtime(monkeypatch):
-    from infrastructure.system_configuration import runtime as configuration
-
-    config = configuration.SystemConfigurationRuntime(loader=AsyncMock(return_value={}))
-    config.store_snapshot(configuration.DEFAULT_CATALOG.defaults)
-    monkeypatch.setattr(configuration, "_process_runtime", config)
     loader = nl2agent_service._load_installed_resource_catalog
     if isinstance(loader, AsyncMock) and isinstance(loader.return_value, list):
         for item in loader.return_value:
             item.setdefault("config", [])
-    with Redis.from_url(os.environ["NEXENT_TEST_NL2AGENT_REDIS_URL"], decode_responses=True) as redis:
-        redis.ping()
+    with nl2agent_test_redis() as redis:
         monkeypatch.setattr(nl2agent_state_service, "get_redis_client", lambda: redis)
         from services import nl2agent_retrieval_progress, nl2agent_semantic_retrieval
         monkeypatch.setattr(nl2agent_retrieval_progress, "get_redis_client", lambda: redis)

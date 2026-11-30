@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import inspect, select
 
 from management.db.models import AgentInfo
+from model_controls.nl2agent_evidence import tool_receipt
 from model_controls.runtime import runtime_fixture
 from management.services.agent import nl2agent as nl2agent_service
 
@@ -41,16 +42,13 @@ def search(runtime, requirements):
     events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
     assert events[-1]["type"] == "final_answer"
     assert not any(event["type"] in {"error", "nl2a_state"} for event in events)
-    assert runtime.runs[-1].stop_event.is_set()
+    assert runtime.runs[-1].thread_future.done()
     assert next(actions, None) is None
     receipts = []
     for event in events:
         if event["type"] == "execution_logs":
-            try:
-                receipt = json.loads(event["content"])
-            except (TypeError, ValueError):
-                continue
-            if isinstance(receipt, dict) and receipt.get("status") in {"success", "error"}:
+            receipt = tool_receipt(event["content"])
+            if receipt is not None:
                 receipts.append(receipt)
     assert len(receipts) == 2, events
     return receipts
@@ -60,7 +58,7 @@ def search(runtime, requirements):
 def owned_runtime(monkeypatch):
     runtime = None
     try:
-        with runtime_fixture(monkeypatch) as runtime:
+        with runtime_fixture(monkeypatch, creator_only=True) as runtime:
             yield runtime
     finally:
         if runtime is not None:
@@ -68,10 +66,11 @@ def owned_runtime(monkeypatch):
             assert not runtime.provider.thread.is_alive()
             for run in runtime.runs:
                 assert run.thread_future.done()
-                mcp = urlparse(run.mcp_host[0]["url"])
-                with socket.socket() as client:
-                    client.settimeout(1)
-                    assert client.connect_ex((mcp.hostname, mcp.port)) != 0
+                for host in run.mcp_host or []:
+                    mcp = urlparse(host["url"])
+                    with socket.socket() as client:
+                        client.settimeout(1)
+                        assert client.connect_ex((mcp.hostname, mcp.port)) != 0
 
 
 def test_search_reports_limit_and_accepts_complete_batch(monkeypatch):
@@ -111,8 +110,7 @@ def test_search_reports_limit_and_accepts_complete_batch(monkeypatch):
 
 def test_search_reads_later_repository_pages_and_rejects_stalled_cursor(monkeypatch):
     from management.services.repository.mcp import service as mcp_repository
-    from management.services.skill import transfer
-    from services import skill_repository_service
+    from management.services.skill import skill_repository, transfer
 
     page_calls = []
     cursor_calls = []
@@ -128,8 +126,8 @@ def test_search_reads_later_repository_pages_and_rejects_stalled_cursor(monkeypa
             "pagination": {"total_pages": 4},
         }
 
-    async def mcp_page(*, tenant_id, user_id, cursor, limit):
-        assert tenant_id and user_id and limit == 100
+    async def mcp_page(*, tenant_id, user_id, cursor, limit, strict_permissions):
+        assert tenant_id and user_id and limit == 100 and strict_permissions
         cursor_calls.append(cursor)
         start = int(cursor or "0")
         ids = range(start + 1, min(start + 101, 302))
@@ -143,7 +141,7 @@ def test_search_reads_later_repository_pages_and_rejects_stalled_cursor(monkeypa
 
     monkeypatch.setattr(nl2agent_service, "_load_installed_resource_catalog", AsyncMock(return_value=[]))
     monkeypatch.setattr(transfer, "get_official_skills_with_status", lambda **kwargs: [])
-    monkeypatch.setattr(skill_repository_service, "list_skill_repository_listings_impl", skill_page)
+    monkeypatch.setattr(skill_repository, "list_skill_repository_listings_impl", skill_page)
     monkeypatch.setattr(mcp_repository, "list_community_mcp_services", mcp_page)
     requirements = [
         {"requirement_id": "rain", "query": "rain-sensor", "resource_name_hint": "rain-sensor"},

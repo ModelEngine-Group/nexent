@@ -155,7 +155,7 @@ journey("NL2A-WORKFLOW-D4-001", async ({ page, contract, expect }) => {
               roles: ["DEV"],
               user_email: "fixture@nexent.test",
               permissions: ["agent:create", "skill:create"],
-              accessibleRoutes: ["/agents", "/workbench", "/newchat"],
+              accessiblePages: ["/agents", "/workbench", "/newchat"],
             },
           },
         }),
