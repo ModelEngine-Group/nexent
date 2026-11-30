@@ -786,11 +786,23 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
         .at(-1)
         ?.searchParams.get("view"),
     ).toBe("conversation");
+    const firstRead = state.reads.length;
     await open();
     await expect(
       page.locator(".trajectory-viewer-title .trajectory-round-label"),
     ).toHaveText("2 轮");
-    // This compact fixture puts the end sentinel in view for automatic advance.
+    const timeline = page.locator(".trajectory-timeline");
+    await expect
+      .poll(async () => {
+        // A loaded segment can move the sentinel below the current scroll area.
+        await timeline.evaluate((element) =>
+          element.scrollTo(0, element.scrollHeight),
+        );
+        return state.reads
+          .slice(firstRead)
+          .some((url) => url.searchParams.get("cursor") === "second-round");
+      })
+      .toBe(true);
     await expect(
       page.getByRole("treeitem", { name: /重试成功/ }),
     ).toBeVisible();
