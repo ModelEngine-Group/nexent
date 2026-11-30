@@ -1,0 +1,82 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: TENANT-SU-PRESERVE-D3-001
+  feature_id: F-017
+  business_rule_ids:
+  - F-017-RULE-02
+  title: 删除承载超管的租户后超管仍可登录并迁移到其他真实租户
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: >-
+    通过真实 Management HTTP 与 PostgreSQL 运行时证明：删除 SU 所在的业务租户不会禁用该
+    平台账号；SU 重新登录成功，成员关系落到另一活跃真实租户，其余租户数据不受影响。
+  preconditions:
+  - Nexent 本地测试全栈已启动，health check 通过；Management 与 PostgreSQL 为真实运行时，非 Mock。
+  - 设置 NEXENT_TEST_HOME，目录不位于 Nexent Git 仓库内；${NEXENT_TEST_HOME}/config/users.yaml 与 secrets.env 可用。
+  - super_admin 锚点身份可登录，且其 tenant_id 是真实业务租户（非空串、非 tenant_id / asset_owner_tenant_id 哨兵）。
+  - >-
+    破坏性前提：本用例永久删除 SU 当前所在的宿主租户及其级联业务数据，产品未提供租户迁移或
+    租户恢复 API，删除不可回滚。仅可在可重置/可重新播种的一次性环境执行；执行前确认该租户
+    不含需要保留的数据。共享 Daily 环境执行前必须获得环境所有者授权。
+  - 平台仅允许一个 SU（MAX_SUPER_ADMIN_COUNT=1），因此无法改用一次性超管账号替代。
+  steps:
+  - order: 1
+    action: 以 super_admin 登录，记录其 user_id 与宿主租户 T0，并通过 POST /tenants/tenant-list 记录当次可见的真实租户集合。
+    expected: 登录成功；T0 为真实业务租户 ID，不等于空串、tenant_id 或 asset_owner_tenant_id。
+  - order: 2
+    action: 以 SU 身份调用 DELETE /tenants/{T0}，触发真实级联删除。
+    expected: 返回 200，响应体报告该 tenant_id 删除成功。
+  - order: 3
+    action: 丢弃旧 token，用同一凭据重新走 POST /user/signin 与 GET /user/current_user_info。
+    expected: 重新登录返回 200 且签发给定账号的新 token；账号未被禁用，不出现 401。
+  - order: 4
+    action: 读取重新登录后的 tenant_id，并以新 token 调用 POST /tenants/tenant-list。
+    expected: >-
+      新的 tenant_id 非空、不等于 T0、且不是哨兵值；该租户出现在 SU 可见的租户列表中，
+      证明超管落在一个仍然活跃的真实租户而非空壳上下文。
+  - order: 5
+    action: 将删除后的租户集合与步骤 1 记录的集合逐项比对。
+    expected: 除 T0 外其余租户全部仍在列表中；T0 不再出现；未发生跨租户误删。
+  expected_results:
+  - 删除承载 SU 的租户返回成功，且该租户从平台租户列表消失。
+  - SU 账号在删除后仍可用：重新登录成功并签发新 token，不返回 401。
+  - SU 的成员关系迁移到另一个活跃真实租户，不为空且不是哨兵值。
+  - 除被删租户外，其余租户及其数据不受影响。
+  forbidden_side_effects:
+  - 不得清空 SU 的 password_hash、置 password_login_enabled 为 false 或将账号 delete_flag 置为 Y。
+  - 不得删除或软删 T0 以外的任何租户。
+  - 报告、日志与证据文件中不得出现明文密码、token 或 API Key。
+  test_data:
+    profile: real
+    identity: super_admin
+  integration_boundary:
+  - LOCAL_REAL_RUNTIME：真实 Management HTTP 路由、真实 PostgreSQL 身份与租户表、真实登录凭据校验；不替换任何内部协作。
+  observations:
+  - 删除请求的状态码与响应租户 ID。
+  - 重新登录的状态码、新签发 token 的存在性（不记录 token 值）与解析出的 tenant_id。
+  - 删除前后的真实租户 ID 集合差异。
+  cleanup:
+  - >-
+    T0 的删除即被测行为本身，不可撤销也无法恢复；用例不创建其他租户或用户，无额外资源需要释放。
+    执行后 SU 位于迁移目标租户，环境需按破坏性前提重新播种才能回到初始拓扑。
+  - 仅保留脱敏后的状态码、租户 ID 集合与断言摘要作为证据，落盘在 RESULT_DIR，不写入 Git。
+  acceptance:
+  - id: AC-01
+    description: 删除承载 SU 的租户后，SU 重新登录仍然成功，账号未被级联禁用。
+    steps: [1, 2, 3]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: SU 的成员关系迁移到另一个活跃真实租户，而不是空租户上下文。
+    steps: [4]
+    expected_results: [3]
+    forbidden_side_effects: []
+  - id: AC-03
+    description: 级联仅作用于目标租户，其余租户不被误删，且证据不泄露凭据。
+    steps: [5]
+    expected_results: [4]
+    forbidden_side_effects: [2, 3]
