@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import io
 import json
 import logging
+import tarfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -142,6 +144,44 @@ def test_deployment_bind_workspace_skips_archive_transfer(tmp_path, mocker):
     grant.assert_called_once_with(container, tmp_path)
     container.put_archive.assert_not_called()
     container.get_archive.assert_not_called()
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("transfer_succeeds", [True, False])
+def test_sandbox_archive_pull_reports_transfer_failure_only_in_strict_mode(tmp_path, mocker, caplog,
+                                                                        strict, transfer_succeeds):
+    if tmp_path.drive:
+        pytest.skip("Docker archive transfer is only used on POSIX workspaces")
+    workspace = tmp_path / "run"
+    workspace.mkdir()
+    data = b"generated output"
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as tar:
+        entry = tarfile.TarInfo("run/result.txt")
+        entry.size = len(data)
+        tar.addfile(entry, io.BytesIO(data))
+    container = Mock()
+    container.get_archive.return_value = iter([archive.getvalue()]), {}
+    if not transfer_succeeds:
+        container.get_archive.side_effect = OSError("workspace transfer interrupted")
+    resources = WorkspaceResources()
+    resources.workspace_path = str(workspace)
+    resources.sandbox_config = sandbox.SandboxConfig(level=sandbox.SandboxLevel.DOCKER)
+    mocker.patch.object(resources, "_sandbox_containers", return_value=[container])
+
+    if strict and not transfer_succeeds:
+        with pytest.raises(OSError, match="workspace transfer interrupted"):
+            resources._pull_file_workspace_from_sandbox(strict=strict)
+    else:
+        resources._pull_file_workspace_from_sandbox(strict=strict)
+
+    container.get_archive.assert_called_once_with(str(workspace))
+    output = workspace / "result.txt"
+    if transfer_succeeds:
+        assert output.read_bytes() == data
+    else:
+        assert not output.exists()
+    assert ("Failed to copy sandbox workspace back to host" in caplog.text) is (not strict and not transfer_succeeds)
 
 
 @pytest.mark.parametrize(

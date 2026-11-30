@@ -88,6 +88,13 @@ def test_mcp_read_only_hint_and_normalized_remote_identity():
     assert not writes.conflicts(ResourceAccess("remote", remote_endpoint("https://other.invalid/api/mcp"), True))
 
 
+def test_mcp_cannot_parallelize_an_unrecognized_endpoint():
+    client = SimpleNamespace(server_url="ftp://fixture.invalid/mcp")
+    card = McpToolCard(name="lookup", server_name="fixture", properties={"mcp_read_only": True})
+
+    assert _ObservedMCPTool(client, card, None, None).parallel_access is None
+
+
 @pytest.mark.asyncio
 async def test_native_scheduler_orders_aliases_recomputes_targets_and_retains_ids(tmp_path):
     manager = _CollaborationAbilityManager("test")
@@ -117,6 +124,8 @@ async def test_native_scheduler_orders_aliases_recomputes_targets_and_retains_id
     assert trace.index(("b", "start", True)) < trace.index(("a", "finish", True))
     assert trace[4:] == [(name, event, False) for name in "cdef" for event in ("start", "finish")]
     assert not is_parallel_dispatch("a")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("already_running", [False, True])
 async def test_file_timeout_does_not_release_conflicts_while_worker_is_active(mocker, already_running):

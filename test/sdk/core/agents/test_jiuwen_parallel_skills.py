@@ -1,8 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Only verified native calls can enter the isolated parallel Skill workspace path."""
+"""Verify dispatch, private workspaces, and artifact ownership for parallel Skills."""
 
+import json
 import shlex
+from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -21,8 +23,9 @@ from nexent.core.agents.resources.provider import AgentResources
 from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.concurrency.cancellation import RunTerminated
-from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
+from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool, SkillScriptExecutionError
 from nexent.core.utils.observer import MessageObserver
+from nexent.skills.skill_manager import SkillNotFoundError, SkillScriptNotFoundError
 
 
 @pytest.fixture
@@ -120,6 +123,20 @@ def test_run_snapshot_does_not_copy_staged_skills_or_caches(tmp_path):
     }
 
 
+def test_run_snapshot_rejects_symbolic_links(tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside the run", encoding="utf-8")
+    workspace = tmp_path / "run"
+    workspace.mkdir()
+    try:
+        (workspace / "link.txt").symlink_to(outside)
+    except OSError as error:
+        pytest.skip(f"Symbolic links are unavailable: {error}")
+
+    with pytest.raises(ValueError, match="require regular files and directories"):
+        list(_workspace_files(workspace))
+
+
 def test_script_arguments_point_at_the_isolated_snapshot_when_using_absolute_run_paths():
     result = _script_params(
         '--input "/mnt/run/inputs/with spaces.txt" --output=/mnt/run/outputs/report.txt --base /mnt/run --other /mnt/run-2',
@@ -129,42 +146,163 @@ def test_script_arguments_point_at_the_isolated_snapshot_when_using_absolute_run
         "--input", "/mnt/isolated/inputs/with spaces.txt",
         "--output=/mnt/isolated/outputs/report.txt", "--base", "/mnt/isolated", "--other", "/mnt/run-2",
     ]
+    assert _script_params("", "/mnt/run", "/mnt/isolated") == ""
 
 
-def test_cancelled_parallel_skill_does_not_upload_and_removes_its_workspace(tmp_path, mocker):
+@pytest.fixture(params=["legacy", "bind"])
+def script_workspace(tmp_path, mocker, request):
     parent = (tmp_path / "parent").resolve()
     (parent / "outputs").mkdir(parents=True)
     (parent / "outputs" / "same.txt").write_text("kept", encoding="utf-8")
-    config = SandboxConfig(level=SandboxLevel.DOCKER, extra_kwargs={
-        "shared_workspace": True, "workspace_volume_name": "fixture",
-    })
+    (parent / "inputs").mkdir()
+    (parent / "inputs" / "source.txt").write_text("original input", encoding="utf-8")
+    config = SandboxConfig(
+        level=SandboxLevel.DOCKER, workspace_mode=request.param, container_workspace_root="/sandbox/workspaces",
+        extra_kwargs={"shared_workspace": True, "workspace_volume_name": "fixture", "workspace_root": str(tmp_path)},
+    )
     resources = AgentResources(
         MessageObserver(), [], Event(), sandbox_config=config, workspace_path=str(parent), user_id="fixture",
     )
-    storage = Mock()
-    script = ToolConfig(name="run_skill_script", source="builtin", class_name="RunSkillScriptTool",
-                        params={"authorized_skill_names": ["sample"]})
+    uploads = {}
+
+    def store(stream, key):
+        uploads[key] = stream.read()
+        return True, key
+
+    storage = Mock(default_bucket="fixture")
+    storage.upload_fileobj.side_effect = store
+    script = ToolConfig(
+        name="run_skill_script", source="builtin", class_name="RunSkillScriptTool",
+        params={"authorized_skill_names": ["sample"], "publish_file_artifacts": True},
+    )
     upload = ToolConfig(name="upload_to_s3", source="builtin", class_name="UploadToS3Tool",
                         metadata={"minio_client": storage})
-    scope = RunCancellationScope()
-
-    def finish_process(*, working_directory, **_kwargs):
-        from pathlib import Path
-
-        (Path(working_directory) / "outputs" / "same.txt").write_text("discarded", encoding="utf-8")
-        scope.cancel()
-        return "process returned"
-
-    runner = Mock(side_effect=finish_process)
+    runner = Mock()
     mocker.patch("nexent.core.agents.cores.jiuwen.parallel_skills.SandboxSkillScriptRunner", return_value=runner)
-    mocker.patch.object(RunSkillScriptTool, "_get_skill_manager")
+    manager = mocker.patch.object(RunSkillScriptTool, "_get_skill_manager").return_value
     container = Mock()
     container.exec_run.return_value.exit_code = 0
     container.exec_run.return_value.output = b"1000\n"
     parallel = ParallelSkillScripts(resources, SimpleNamespace(container=container), script, upload)
-    with pytest.raises(RunTerminated, match="cancelled"):
+    return parent, parallel, runner, manager, uploads
+
+
+@pytest.mark.parametrize("source", ["skill", "workspace"])
+def test_parallel_skill_uploads_only_changed_outputs_from_its_private_snapshot(script_workspace, source):
+    parent, parallel, runner, manager, uploads = script_workspace
+    manager.load_skill.return_value = {"script_outputs": {"script.py": {
+        "kind": "file",
+        "mime_types": ["text/plain"],
+    }}}
+    scope = RunCancellationScope()
+    workspaces = []
+
+    def finish_process(*, working_directory, params, **_kwargs):
+        workspace = Path(working_directory)
+        workspaces.append(workspace)
+        assert workspace != parent
+        script_root = script_path_in_sandbox(parallel, workspace)
+        assert shlex.split(params) == ["--input", str(script_root / "inputs" / "source.txt")]
+        assert (workspace / "inputs" / "source.txt").read_text(encoding="utf-8") == "original input"
+        (workspace / "inputs" / "source.txt").write_text("private change", encoding="utf-8")
+        unchanged = workspace / "outputs" / "same.txt"
+        assert unchanged.read_text(encoding="utf-8") == "kept"
+        changed = workspace / "outputs" / "report.txt"
+        changed.write_text("private result", encoding="utf-8")
+        (workspace / "outputs" / "log.txt").write_text("run log", encoding="utf-8")
+        if source == "workspace":
+            return "script completed"
+        return json.dumps({"status": "success", "artifacts": [
+            {"kind": "file", "absolute_path": str(script_root / "outputs" / path.name), "file_name": filename,
+             "mime_type": "text/plain", "file_size_bytes": path.stat().st_size}
+            for path, filename in [(changed, "published.txt"), (unchanged, "untouched.txt")]
+        ]})
+
+    runner.side_effect = finish_process
+    params = shlex.join(["--input", str(script_path_in_sandbox(parallel, parent) / "inputs" / "source.txt")])
+    result = json.loads(parallel(
+        scope, skill_name="sample", script_path="script.py", source=source, params=params,
+    ))
+
+    report_name = "published.txt" if source == "skill" else "report.txt"
+    prefix = f"workspace/fixture/{workspaces[0].name}/outputs/"
+    assert uploads == {prefix + report_name: b"private result", prefix + "log.txt": b"run log"}
+    assert {artifact["name"]: artifact["object_name"] for artifact in result["artifacts"]} == {
+        report_name: prefix + report_name,
+        "log.txt": prefix + "log.txt",
+    }
+    assert "absolute_path" not in json.dumps(result)
+    runner.cleanup.assert_called_once()
+    assert list(parent.parent.iterdir()) == [parent]
+    assert (parent / "inputs" / "source.txt").read_text(encoding="utf-8") == "original input"
+    assert (parent / "outputs" / "same.txt").read_text(encoding="utf-8") == "kept"
+
+
+def script_path_in_sandbox(parallel, workspace):
+    mapping = parallel.resources.sandbox_config.bind_workspace()
+    return mapping.to_container(workspace) if mapping is not None else workspace
+
+
+def test_parallel_skill_without_new_outputs_returns_the_script_result(script_workspace):
+    parent, parallel, runner, _, uploads = script_workspace
+    runner.return_value = "no new files"
+
+    result = parallel(RunCancellationScope(), skill_name="sample", script_path="script.py", source="workspace")
+
+    assert result == "no new files"
+    assert uploads == {}
+    runner.cleanup.assert_called_once()
+    assert list(parent.parent.iterdir()) == [parent]
+
+
+@pytest.mark.parametrize("outcome", ["cancelled", "failed"])
+def test_unsuccessful_parallel_skill_does_not_upload_and_removes_its_workspace(script_workspace, outcome):
+    parent, parallel, runner, _, uploads = script_workspace
+    scope = RunCancellationScope()
+
+    def finish_process(*, working_directory, **_kwargs):
+        (Path(working_directory) / "outputs" / "same.txt").write_text("discarded", encoding="utf-8")
+        if outcome == "cancelled":
+            scope.cancel()
+            return "process returned"
+        return json.dumps({"error": "process exited unsuccessfully"})
+
+    runner.side_effect = finish_process
+    error_type = RunTerminated if outcome == "cancelled" else SkillScriptExecutionError
+    with pytest.raises(error_type, match="cancelled|process exited unsuccessfully"):
         parallel(scope, skill_name="sample", script_path="script.py", source="workspace")
-    storage.upload_fileobj.assert_not_called()
+    assert uploads == {}
     runner.cleanup.assert_called_once()
     assert list(parent.parent.iterdir()) == [parent]
     assert (parent / "outputs" / "same.txt").read_text(encoding="utf-8") == "kept"
+
+
+def test_cancelled_parallel_skill_does_not_start_the_script(script_workspace):
+    parent, parallel, runner, _, uploads = script_workspace
+    scope = RunCancellationScope()
+    scope.cancel()
+
+    with pytest.raises(RunTerminated, match="cancelled"):
+        parallel(scope, skill_name="sample", script_path="script.py", source="workspace")
+
+    runner.assert_not_called()
+    runner.cleanup.assert_called_once()
+    assert uploads == {}
+    assert list(parent.parent.iterdir()) == [parent]
+
+
+@pytest.mark.parametrize("failure", [
+    SkillNotFoundError, SkillScriptNotFoundError, FileNotFoundError, TimeoutError, RuntimeError,
+])
+def test_parallel_skill_propagates_runner_errors_without_publishing(script_workspace, failure):
+    parent, parallel, runner, _, uploads = script_workspace
+    error = failure("runner error")
+    runner.side_effect = error
+
+    with pytest.raises(failure) as raised:
+        parallel(RunCancellationScope(), skill_name="sample", script_path="script.py", source="workspace")
+
+    assert raised.value is error
+    assert uploads == {}
+    runner.cleanup.assert_called_once()
+    assert list(parent.parent.iterdir()) == [parent]

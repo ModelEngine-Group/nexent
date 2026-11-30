@@ -244,6 +244,29 @@ def test_parallel_child_cleanup_releases_only_safe_outputs(adapter, mocker, mode
     assert adapter.manager.cancel.call_args.args == ("owned",)
 
 
+@pytest.mark.parametrize("operation,message", [
+    ("workspace", "Workspace still has an active operation"),
+    ("skill", "Sandbox still has an active operation"),
+])
+def test_shutdown_retains_owned_resources_when_parallel_operation_cannot_stop(adapter, operation, message):
+    adapter.native_agent.ability_manager.list.return_value = []
+    adapter.resources = Mock()
+    execution = SimpleNamespace(execution_id="still-running", future=Future())
+    adapter._tool_executions = [execution]
+    if operation == "workspace":
+        adapter._interrupted_workspace_executions.add(execution.execution_id)
+    else:
+        adapter._isolated_skill_executions.add(execution.execution_id)
+    adapter.manager.cancel.return_value.stuck = True
+
+    with pytest.raises(RuntimeError, match=message):
+        adapter._close_resources()
+
+    assert adapter.manager.cancel.call_args.args == (execution.execution_id,)
+    assert adapter.manager.cancel.call_args.kwargs["mark_stuck_on_timeout"] is True
+    adapter.resources.close.assert_not_called()
+
+
 @pytest.mark.parametrize("ending", ["answer", "missing_terminal", "boundary", "cancel", "cancel_at_boundary"])
 def test_run_converts_terminal_and_cancellation_outcomes_without_fabricated_answers(adapter, mocker, ending):
     loop = Mock()
