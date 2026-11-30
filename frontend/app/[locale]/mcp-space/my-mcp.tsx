@@ -32,7 +32,6 @@ import type { TagResourcePredicate } from "@/types/tagManagement";
 import {
   FILTER_ALL,
   McpDeploymentType,
-  McpHealthStatus,
   McpServiceStatus,
   MCP_TOOLS_QUERY_KEYS,
   McpTransportType,
@@ -115,20 +114,6 @@ export function MyMcp({
   const items = useMemo<MineMcpCardItem[]>(() => {
     return getDeduplicatedMineItems(localList.services, myPublished.items);
   }, [localList.services, myPublished.items]);
-
-  // Prefer the live check result; otherwise fall back to the persisted health
-  // status so a service verified as reachable does not show "unchecked" after
-  // a reload.
-  const resolveConnectionStatus = (
-    item: MineMcpCardItem
-  ): McpConnectionStatus => {
-    const live = connectionStatuses[getMineItemKey(item)];
-    if (live) return live;
-    return item.kind === "local" &&
-      item.service.healthStatus === McpHealthStatus.HEALTHY
-      ? "success"
-      : "unchecked";
-  };
 
   const onlineServiceByCommunityId = useMemo(() => {
     const services = new Map<number, CommunityMcpCard>();
@@ -680,7 +665,7 @@ export function MyMcp({
                   }
                   onHealthCheck={handleHealthCheck}
                   healthChecking={refreshingMineKey === getMineItemKey(item)}
-                  connectionStatus={resolveConnectionStatus(item)}
+                  connectionStatus={connectionStatuses[key] ?? "unchecked"}
                   tagRefreshKey={
                     item.kind === "local"
                       ? tagRefreshKeys?.[item.service.mcpId]

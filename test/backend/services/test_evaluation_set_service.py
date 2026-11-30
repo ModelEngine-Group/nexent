@@ -3,8 +3,6 @@
 """Unit tests for evaluation_set_service focusing on the new
 delete-with-reference-count behavior."""
 
-from test.common.contract_stubs import install_shared_contract_stub
-from test.common.contract_stubs import install_business_constant_stubs, install_business_contract_stubs
 import sys
 import types
 from pathlib import Path
@@ -94,9 +92,9 @@ class _MockToolConfig:
 
 _agent_model_mock.AgentVerificationConfig = _MockAgentVerificationConfig
 _agent_model_mock.ToolConfig = _MockToolConfig
-sys.modules["nexent.core.agents.contracts.config"] = _agent_model_mock
-sys.modules["nexent.core.agents.context"] = MagicMock()
-sys.modules["nexent.core.agents.orchestration.entry"] = MagicMock()
+sys.modules["nexent.core.agents.agent_model"] = _agent_model_mock
+sys.modules["nexent.core.agents.agent_context"] = MagicMock()
+sys.modules["nexent.core.agents.run_agent"] = MagicMock()
 sys.modules["nexent.core.utils.observer"] = MagicMock()
 sys.modules["nexent.core.utils.common"] = MagicMock()
 sys.modules["nexent.memory.memory_service"] = MagicMock()
@@ -109,13 +107,13 @@ _services_pkg = _register_package("services")
 _services_pkg.__path__ = [str(_BACKEND_DIR / "services")]
 
 _consts_pkg = _register_package("consts")
-_consts_model_module = types.ModuleType("contracts.agent")
+_consts_model_module = types.ModuleType("consts.model")
 _consts_model_module.AgentRequest = MagicMock()
-install_business_contract_stubs(_consts_model_module)
+sys.modules["consts.model"] = _consts_model_module
 _consts_pkg.model = _consts_model_module
 
-# ── contracts.errors.codes stub with all enumerators referenced by service ──
-_consts_error_code_module = types.ModuleType("contracts.errors.codes")
+# ── consts.error_code stub with all enumerators referenced by service ──
+_consts_error_code_module = types.ModuleType("consts.error_code")
 
 
 class _ErrorCode:
@@ -134,17 +132,17 @@ class _ErrorCode:
 
 
 _consts_error_code_module.ErrorCode = _ErrorCode
-install_shared_contract_stub(_consts_error_code_module, 'error_code')
+sys.modules["consts.error_code"] = _consts_error_code_module
 _consts_pkg.error_code = _consts_error_code_module
 
-# ── contracts.constants.constants stub ──
-_consts_limits_module = types.ModuleType("contracts.constants.constants")
+# ── consts.evaluation_limits stub ──
+_consts_limits_module = types.ModuleType("consts.evaluation_limits")
 _consts_limits_module.MAX_CASES_PER_SET = 10000
-install_shared_contract_stub(_consts_limits_module, 'evaluation_limits')
+sys.modules["consts.evaluation_limits"] = _consts_limits_module
 _consts_pkg.evaluation_limits = _consts_limits_module
 
-# ── contracts.constants.constants stub ──
-_consts_status_module = types.ModuleType("contracts.constants.constants")
+# ── consts.evaluation_status stub ──
+_consts_status_module = types.ModuleType("consts.evaluation_status")
 
 
 class _EvalRunStatus:
@@ -156,11 +154,11 @@ class _EvalRunStatus:
 
 
 _consts_status_module.EvalRunStatus = _EvalRunStatus
-install_shared_contract_stub(_consts_status_module, 'evaluation_status')
+sys.modules["consts.evaluation_status"] = _consts_status_module
 _consts_pkg.evaluation_status = _consts_status_module
 
-# ── contracts.errors.exceptions stub (real Exception subclass so try/except works) ──
-_consts_exceptions_module = types.ModuleType("contracts.errors.exceptions")
+# ── consts.exceptions stub (real Exception subclass so try/except works) ──
+_consts_exceptions_module = types.ModuleType("consts.exceptions")
 
 class _AppException(Exception):
     def __init__(self, error_code=None, message=None, details=None, *args, **kwargs):
@@ -171,59 +169,46 @@ class _AppException(Exception):
 
 
 _consts_exceptions_module.AppException = _AppException
-install_shared_contract_stub(_consts_exceptions_module, 'exceptions')
+sys.modules["consts.exceptions"] = _consts_exceptions_module
 _consts_pkg.exceptions = _consts_exceptions_module
 
-# ── contracts.constants.environment stub (env switches + AIDP credentials) ──
-_consts_const_module = types.ModuleType("contracts.constants.environment")
+# ── consts.const stub (env switches + AIDP credentials) ──
+_consts_const_module = types.ModuleType("consts.const")
 _consts_const_module.ENABLE_AIDP_KNOWLEDGE = False
 _consts_const_module.AIDP_SERVER_URL = "http://aidp.example"
 _consts_const_module.AIDP_API_KEY = "test-key"
 _consts_const_module.AIDP_TENANT_ID = "aidp"
-sys.modules["contracts.constants.environment"] = _consts_const_module
-install_business_constant_stubs(_consts_const_module)
+sys.modules["consts.const"] = _consts_const_module
 _consts_pkg.const = _consts_const_module
 
 # Function-body imports used by the AIDP KB helpers.
-# Name the attributes the suite monkeypatches: setattr cannot introduce a new
-# attribute on a bare MagicMock under newer pytest versions.
-_aidp_access_stub = MagicMock()
-_aidp_access_stub.resolve_current_aidp_access = MagicMock()
-sys.modules["ext_components.aidp.services.aidp_access_service"] = _aidp_access_stub
-_aidp_service_stub = MagicMock()
-_aidp_service_stub.fusion_search_impl = MagicMock()
-sys.modules["ext_components.aidp.services.aidp_service"] = _aidp_service_stub
+sys.modules["ext_components.aidp.services.aidp_access_service"] = MagicMock()
+sys.modules["ext_components.aidp.services.aidp_service"] = MagicMock()
 
 _db_pkg = _register_package("database")
 _db_client_module = MagicMock()
-sys.modules["infrastructure.rdb.client"] = _db_client_module
-sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules["database.client"] = _db_client_module
 _db_pkg.client = _db_client_module
 
 _db_models_module = MagicMock()
-sys.modules["management.db.models"] = _db_models_module
+sys.modules["database.db_models"] = _db_models_module
 _db_pkg.db_models = _db_models_module
 
 _agent_version_db_mock = MagicMock()
 _agent_version_db_mock.query_version_list = MagicMock()
-sys.modules["management.db.agent.version"] = _agent_version_db_mock
+sys.modules["database.agent_version_db"] = _agent_version_db_mock
 _db_pkg.agent_version_db = _agent_version_db_mock
 
 _evaluation_set_db_mock = MagicMock()
 _evaluation_set_db_mock.soft_delete_evaluation_set = MagicMock()
 _evaluation_set_db_mock.hard_delete_evaluation_set = MagicMock()
-sys.modules["management.db.evaluation.sets"] = _evaluation_set_db_mock
+sys.modules["database.evaluation_set_db"] = _evaluation_set_db_mock
 _db_pkg.evaluation_set_db = _evaluation_set_db_mock
 
-# ── management.db.knowledge_base.repository stub ──
+# ── database.knowledge_db stub ──
 _knowledge_db_mock = MagicMock()
 _knowledge_db_mock.get_index_name_by_knowledge_name = MagicMock()
-_knowledge_db_mock.get_knowledge_record = MagicMock()
-sys.modules["management.db.knowledge_base.repository"] = _knowledge_db_mock
+sys.modules["database.knowledge_db"] = _knowledge_db_mock
 _db_pkg.knowledge_db = _knowledge_db_mock
 
 # ── utils package + sub-module stubs referenced by evaluation_set_service ──
@@ -239,10 +224,7 @@ _utils_pkg.prompt_template_utils = _utils_prompt_mock
 
 # Function-body imports used by the KB / LLM / export helpers.
 sys.modules["management.services.evaluation.spreadsheet"] = MagicMock()
-_kb_service_stub = MagicMock()
-_kb_service_stub.get_vector_db_core = MagicMock()
-_kb_service_stub.get_embedding_model_by_index_name = MagicMock()
-sys.modules["management.services.knowledge_base.service"] = _kb_service_stub
+sys.modules["management.services.knowledge_base.service"] = MagicMock()
 sys.modules["management.services.agent.profile"] = MagicMock()
 
 
@@ -277,12 +259,7 @@ def service_module(monkeypatch):
     # service module reads at call time.
     db_client_mock = MagicMock()
     db_client_mock.get_db_session = MagicMock(return_value=_SessionCtx())
-    sys.modules["infrastructure.rdb.client"] = db_client_mock
-    sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-    from test.common.database_stubs import install_serialization_stub
-    install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-    from test.common.database_stubs import install_serialization_stub
-    install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+    sys.modules["database.client"] = db_client_mock
     _db_pkg.client = db_client_mock
 
     from management.services.evaluation import sets as evaluation_set_service
@@ -1032,7 +1009,7 @@ class TestPlanSearchQueries:
     def test_returns_empty_without_descriptions(self, service_module, monkeypatch):
         service, _ = service_module
         monkeypatch.setattr(service, "_build_kb_descriptions", MagicMock(return_value=""))
-        assert service._plan_search_queries([{"display_name": "kb1"}], "d", "m", "t1", user_id="actor") == []
+        assert service._plan_search_queries([{"display_name": "kb1"}], "d", "m", "t1") == []
 
     def test_plans_from_llm(self, service_module, monkeypatch):
         service, _ = service_module
@@ -1041,10 +1018,10 @@ class TestPlanSearchQueries:
         )
         monkeypatch.setattr(
             service,
-            "invoke_chat_prompt_in_worker",
+            "call_llm_for_system_prompt",
             MagicMock(return_value='{"queries": ["q1", "q2"]}'),
         )
-        queries = service._plan_search_queries([{"display_name": "kb1"}], "d", "m", "t1", user_id="actor")
+        queries = service._plan_search_queries([{"display_name": "kb1"}], "d", "m", "t1")
         assert queries == ["q1", "q2"]
 
     def test_falls_back_when_llm_fails(self, service_module, monkeypatch):
@@ -1053,10 +1030,10 @@ class TestPlanSearchQueries:
             service, "_build_kb_descriptions", MagicMock(return_value="block")
         )
         monkeypatch.setattr(
-            service, "invoke_chat_prompt_in_worker", MagicMock(side_effect=ValueError("x"))
+            service, "call_llm_for_system_prompt", MagicMock(side_effect=ValueError("x"))
         )
         queries = service._plan_search_queries(
-            [{"display_name": "kb1", "index_name": "i1"}], "d", "m", "t1", user_id="actor"
+            [{"display_name": "kb1", "index_name": "i1"}], "d", "m", "t1"
         )
         assert queries == ["kb1", "overview", "policy", "process", "rule"]
 
@@ -1064,8 +1041,8 @@ class TestPlanSearchQueries:
 class TestExecuteKbSearches:
     def test_returns_empty_when_nothing_to_search(self, service_module, monkeypatch):
         service, _ = service_module
-        assert service._execute_kb_searches([], ["q"], "t1", user_id="actor") == ""
-        assert service._execute_kb_searches([{"display_name": "kb1"}], [], "t1", user_id="actor") == ""
+        assert service._execute_kb_searches([], ["q"], "t1") == ""
+        assert service._execute_kb_searches([{"display_name": "kb1"}], [], "t1") == ""
 
     def test_searches_all_kbs(self, service_module, monkeypatch):
         service, _ = service_module
@@ -1075,13 +1052,13 @@ class TestExecuteKbSearches:
             MagicMock(return_value="es_core"),
         )
         monkeypatch.setattr(
-            service, "_get_kb_embedding_model_id", MagicMock(return_value=7)
+            service, "_get_kb_embedding_model", MagicMock(return_value="model")
         )
         monkeypatch.setattr(
             service, "_search_kb_for_query", MagicMock(return_value=["- hit"])
         )
         text = service._execute_kb_searches(
-            [{"display_name": "kb1", "index_name": "i1"}], ["q1"], "t1", top_k=2, user_id="actor"
+            [{"display_name": "kb1", "index_name": "i1"}], ["q1"], "t1", top_k=2
         )
         assert "### kb1" in text
         assert "- hit" in text
@@ -1093,9 +1070,9 @@ class TestExecuteKbSearches:
             "get_vector_db_core",
             MagicMock(return_value="es_core"),
         )
-        monkeypatch.setattr(service, "_get_kb_embedding_model_id", MagicMock(return_value=None))
+        monkeypatch.setattr(service, "_get_kb_embedding_model", MagicMock(return_value=None))
         text = service._execute_kb_searches(
-            [{"display_name": "kb1", "index_name": "i1"}], ["q1"], "t1", user_id="actor"
+            [{"display_name": "kb1", "index_name": "i1"}], ["q1"], "t1"
         )
         assert text == ""
 
@@ -1104,57 +1081,56 @@ class TestGetKbEmbeddingModel:
     def test_returns_model(self, service_module, monkeypatch):
         service, _ = service_module
         monkeypatch.setattr(
-            service,
-            "get_knowledge_record",
-            MagicMock(return_value={"embedding_model_id": 7}),
+            sys.modules["management.services.knowledge_base.service"],
+            "get_embedding_model_by_index_name",
+            MagicMock(return_value=("m", None, None)),
         )
-        assert service._get_kb_embedding_model_id("t1", {"index_name": "i1"}) == 7
+        assert service._get_kb_embedding_model("t1", {"index_name": "i1"}) == "m"
 
     def test_returns_none_when_model_missing(self, service_module, monkeypatch):
         service, _ = service_module
         monkeypatch.setattr(
-            service,
-            "get_knowledge_record",
-            MagicMock(return_value={}),
+            sys.modules["management.services.knowledge_base.service"],
+            "get_embedding_model_by_index_name",
+            MagicMock(return_value=(None, None, None)),
         )
-        assert service._get_kb_embedding_model_id("t1", {"index_name": "i1"}) is None
+        assert service._get_kb_embedding_model("t1", {"index_name": "i1"}) is None
 
     def test_returns_none_on_error(self, service_module, monkeypatch):
         service, _ = service_module
         monkeypatch.setattr(
-            service,
-            "get_knowledge_record",
+            sys.modules["management.services.knowledge_base.service"],
+            "get_embedding_model_by_index_name",
             MagicMock(side_effect=RuntimeError("x")),
         )
-        assert service._get_kb_embedding_model_id("t1", {"index_name": "i1"}) is None
+        assert service._get_kb_embedding_model("t1", {"index_name": "i1"}) is None
 
 
 class TestSearchKbForQuery:
     def _hit(self, content, score=0.0):
         return {"_source": {"content": content}, "_score": score}
 
-    def test_formats_hits(self, service_module, monkeypatch):
+    def test_formats_hits(self, service_module):
         service, _ = service_module
         es_core = MagicMock()
         es_core.search.return_value = {"hits": {"hits": [self._hit("hello world", 0.5)]}}
-        embed = MagicMock(return_value=[0.1, 0.2])
-        monkeypatch.setattr(service, "embed_query_in_worker", embed)
+        embedding_model = MagicMock()
+        embedding_model.get_embeddings.return_value = [[0.1, 0.2]]
         hits = service._search_kb_for_query(
-            es_core, {"display_name": "kb1", "index_name": "i1"}, "q", 7, 3, user_id="actor", tenant_id="t1"
+            es_core, {"display_name": "kb1", "index_name": "i1"}, "q", embedding_model, 3
         )
         assert len(hits) == 1
         assert "[q]" in hits[0]
         assert "hello world" in hits[0]
-        embed.assert_called_once_with(model_id=7, query="q", user_id="actor", tenant_id="t1")
-        assert es_core.search.call_args.kwargs["query"]["query"]["script_score"]["script"]["params"]["query_vector"] == [0.1, 0.2]
 
-    def test_returns_empty_on_error(self, service_module, monkeypatch):
+    def test_returns_empty_on_error(self, service_module):
         service, _ = service_module
         es_core = MagicMock()
         es_core.search.side_effect = RuntimeError("boom")
-        monkeypatch.setattr(service, "embed_query_in_worker", MagicMock(return_value=[0.1]))
+        embedding_model = MagicMock()
+        embedding_model.get_embeddings.return_value = [[0.1]]
         hits = service._search_kb_for_query(
-            es_core, {"display_name": "kb1", "index_name": "i1"}, "q", 7, 3, user_id="actor", tenant_id="t1"
+            es_core, {"display_name": "kb1", "index_name": "i1"}, "q", embedding_model, 3
         )
         assert hits == []
 
@@ -1649,23 +1625,23 @@ class TestCallLlmAndExtractCases:
         service, _ = service_module
         monkeypatch.setattr(
             service,
-            "invoke_chat_prompt_in_worker",
+            "call_llm_for_system_prompt",
             MagicMock(
                 return_value='[{"inputs": {"query": "q1"}, "label": {"answer": "a1"}}, '
                 '{"inputs": {"query": "q2"}, "label": {"answer": "a2"}}]'
             ),
         )
-        cases = service._call_llm_and_extract_cases("m", "prompt", "t1", user_id="actor")
+        cases = service._call_llm_and_extract_cases("m", "prompt", "t1")
         assert len(cases) == 2
         assert cases[0]["inputs"]["query"] == "q1"
 
     def test_raises_when_no_valid_cases(self, service_module, monkeypatch):
         service, _ = service_module
         monkeypatch.setattr(
-            service, "invoke_chat_prompt_in_worker", MagicMock(return_value="[]")
+            service, "call_llm_for_system_prompt", MagicMock(return_value="[]")
         )
         with pytest.raises(_AppException) as excinfo:
-            service._call_llm_and_extract_cases("m", "prompt", "t1", user_id="actor")
+            service._call_llm_and_extract_cases("m", "prompt", "t1")
         assert (
             excinfo.value.error_code
             == service.ErrorCode.AGENT_EVALUATION_CASE_GENERATION_EMPTY
@@ -1748,7 +1724,7 @@ class TestHandleGenerationFailure:
             def __ge__(self, other):
                 return True
 
-        sys.modules["management.db.models"].EvaluationSetCase.create_time = _CreateTime()
+        sys.modules["database.db_models"].EvaluationSetCase.create_time = _CreateTime()
         monkeypatch.setattr(service, "_update_generation_status", MagicMock())
         session = MagicMock()
         monkeypatch.setattr(service, "get_db_session", lambda: _ctx(session))
@@ -1763,7 +1739,7 @@ class TestHandleGenerationFailure:
             def __ge__(self, other):
                 return True
 
-        sys.modules["management.db.models"].EvaluationSetCase.create_time = _CreateTime()
+        sys.modules["database.db_models"].EvaluationSetCase.create_time = _CreateTime()
         monkeypatch.setattr(service, "_update_generation_status", MagicMock())
         session = MagicMock()
         session.query.return_value.filter.return_value.delete.side_effect = RuntimeError("x")

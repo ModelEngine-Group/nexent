@@ -4,9 +4,7 @@ implementations:
 - framework: pytest
   file: test.py
   selector: API-AUTO-7CBDF5C068165594
-acceptance_bindings:
-  AC-01: [test_runtime_overload_error_contract]
-notes: In-process Management routes use synthetic identities and controlled Runtime errors. The ASGI client is closed after each scenario, and no shared assets are required.
+notes: V5 source binding migrated; runtime parity is not yet certified.
 preparation:
   families: []
   anchors: false

@@ -9,7 +9,7 @@
 ## 1. 环境准备
 
 ```bash
-uv pip install langchain
+pip install langchain
 ```
 
 ---

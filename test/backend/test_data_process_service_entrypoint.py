@@ -2,7 +2,6 @@
 """Unit tests for the Celery-prefork data-process service entrypoint."""
 
 import importlib.util
-import os
 import signal
 import sys
 import types
@@ -29,10 +28,10 @@ def service_module(monkeypatch):
             self.routers.append(router)
 
     fastapi.FastAPI = FakeFastAPI
-    logging_utils = types.ModuleType("backend.http.logging")
+    logging_utils = types.ModuleType("infrastructure.logging")
     logging_utils.configure_logging = MagicMock()
     logging_utils.get_uvicorn_logging_config = MagicMock(return_value={})
-    constants = types.ModuleType("contracts.constants.environment")
+    constants = types.ModuleType("consts.const")
     constants.REDIS_URL = "redis://test:6379/0"
     constants.REDIS_BACKEND_URL = "redis://test:6379/1"
     constants.REDIS_PORT = 6379
@@ -50,15 +49,15 @@ def service_module(monkeypatch):
         "uvicorn": uvicorn,
         "dotenv": dotenv,
         "fastapi": fastapi,
-        "backend.http.logging": logging_utils,
-        "contracts.constants.environment": constants,
+        "infrastructure.logging": logging_utils,
+        "consts.const": constants,
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
 
-    module_name = "backend.http.data_process_service"
+    module_name = "backend.data_process_service"
     spec = importlib.util.spec_from_file_location(
         module_name,
-        Path(__file__).parents[2] / "backend" / "http" / "data_process_service.py",
+        Path(__file__).parents[2] / "backend" / "data_process_service.py",
     )
     module = importlib.util.module_from_spec(spec)
     with patch.object(signal, "signal"):
@@ -102,9 +101,9 @@ def test_parse_arguments_exposes_supported_service_flags(service_module, monkeyp
 
 
 def test_create_app_registers_data_process_router(service_module, monkeypatch):
-    app_module = types.ModuleType("data_process.api.tasks.routes")
+    app_module = types.ModuleType("apps.data_process_app")
     app_module.router = object()
-    monkeypatch.setitem(sys.modules, "data_process.api.tasks.routes", app_module)
+    monkeypatch.setitem(sys.modules, "apps.data_process_app", app_module)
 
     app = service_module.create_app()
 
@@ -141,23 +140,12 @@ def test_start_workers_launches_parser_with_readiness_barrier(service_module, mo
     manager = service_module.ServiceManager({"start_workers": True})
     monkeypatch.setattr(manager, "_build_worker_configs", lambda _cpus: configs)
     monkeypatch.setattr(manager, "_wait_for_parser_ready", lambda: None)
-    launched = []
-
-    def launch_worker(*args, **kwargs):
-        launched.append(kwargs)
-        return FakeProcess()
-
-    monkeypatch.setattr(service_module.subprocess, "Popen", launch_worker)
+    monkeypatch.setattr(service_module.subprocess, "Popen", lambda *args, **kwargs: FakeProcess())
     monkeypatch.setattr(service_module.threading, "Thread", lambda *args, **kwargs: types.SimpleNamespace(start=lambda: None))
     service_module.service_processes["workers"].clear()
 
     assert manager.start_workers() is True
     assert service_module.service_processes["workers"][0]["queue"] == "parse_q"
-    backend_dir = Path(__file__).resolve().parents[2] / "backend"
-    assert [Path(options["cwd"]) for options in launched] == [backend_dir]
-    assert launched[0]["env"]["PYTHONPATH"].split(os.pathsep)[:2] == [
-        str(backend_dir.parent), str(backend_dir),
-    ]
     service_module.service_processes["workers"].clear()
 
 
@@ -254,40 +242,3 @@ def test_main_exits_when_service_dependencies_fail(service_module, monkeypatch):
     with pytest.raises(SystemExit):
         service_module.main()
     assert stopped == [True]
-
-
-def test_missing_redis_client_returns_failure_without_cleanup(service_module, monkeypatch):
-    monkeypatch.setitem(sys.modules, "redis", None)
-    cleanup_service = MagicMock()
-    task_state = types.ModuleType("management.services.knowledge_base.task_state")
-    task_state.get_redis_service = cleanup_service
-    monkeypatch.setitem(sys.modules, task_state.__name__, task_state)
-    logger = MagicMock()
-    monkeypatch.setattr(service_module, "logger", logger)
-
-    manager = service_module.ServiceManager({})
-
-    assert manager.start_redis() is False
-    cleanup_service.assert_not_called()
-    logger.error.assert_called_once()
-    assert "uv pip install redis" in logger.error.call_args.args[0]
-
-
-def test_missing_flower_command_does_not_register_or_monitor_a_process(service_module, monkeypatch):
-    popen = MagicMock(side_effect=FileNotFoundError("launch command unavailable"))
-    thread = MagicMock()
-    sleep = MagicMock()
-    logger = MagicMock()
-    monkeypatch.setattr(service_module.subprocess, "Popen", popen)
-    monkeypatch.setattr(service_module.threading, "Thread", thread)
-    monkeypatch.setattr(service_module.time, "sleep", sleep)
-    monkeypatch.setattr(service_module, "logger", logger)
-    manager = service_module.ServiceManager({})
-
-    assert manager.start_flower() is False
-    popen.assert_called_once()
-    assert popen.call_args.args[0][:3] == [sys.executable, "-m", "celery"]
-    assert service_module.service_processes["flower"] is None
-    thread.assert_not_called()
-    sleep.assert_not_called()
-    assert any("uv pip install flower" in call.args[0] for call in logger.error.call_args_list)

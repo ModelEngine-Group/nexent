@@ -23,7 +23,7 @@ const runtimeMock = {
     getState: vi.fn(),
   },
   thread: {
-    composer: { setRunConfig, getState: () => ({ text: "" }), setText: vi.fn(), subscribe: () => () => {} },
+    composer: { setRunConfig },
     getState: vi.fn(),
   },
 };
@@ -148,9 +148,10 @@ vi.mock("@/hooks/useConfig", () => ({
   useConfig: () => ({ modelConfig: undefined }),
 }));
 
-vi.mock("@/hooks/model/useModelList", () => ({
-  useModelList: () => ({ llmModels: [], availableLlmModels: [], isLoading: false }),
-}));
+vi.mock("@/hooks/model/useModelList", () => {
+  const models = { availableLlmModels: [], isLoading: false };
+  return { useModelList: () => models };
+});
 
 vi.mock("@/services/conversationService", () => ({
   conversationService: {
@@ -259,12 +260,9 @@ describe("workbench new conversation", () => {
 
   it("reloads the conversation list after starting a new conversation", async () => {
     const user = userEvent.setup();
+    const queryClient = new QueryClient();
     render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
+      <QueryClientProvider client={queryClient}>
         <WorkbenchPage />
       </QueryClientProvider>
     );

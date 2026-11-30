@@ -1,5 +1,3 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 """
 Unit tests for Exception Handler Middleware.
 
@@ -20,14 +18,14 @@ if backend_dir not in sys.path:
 import pytest
 from fastapi import Request, HTTPException
 from fastapi.responses import Response
-from runtime.api.exception_handler import (
+from backend.middleware.exception_handler import (
     ExceptionHandlerMiddleware,
     _http_status_to_error_code,
     create_error_response,
     create_success_response,
 )
-from contracts.errors.exceptions import AppException
-from contracts.errors.codes import ErrorCode, ERROR_CODE_HTTP_STATUS
+from consts.exceptions import AppException
+from consts.error_code import ErrorCode, ERROR_CODE_HTTP_STATUS
 from unittest.mock import patch, MagicMock, AsyncMock, Mock
 
 
@@ -64,9 +62,9 @@ for p in critical_patches:
 # Patch MinioClient class to return mock instance when instantiated
 # This prevents real initialization during module import
 patches = [
-    patch('infrastructure.object_storage.client.MinioClient', return_value=minio_mock),
-    patch('infrastructure.object_storage.client.MinioClient', return_value=minio_mock),
-    patch('infrastructure.object_storage.client.minio_client', minio_mock),
+    patch('backend.database.client.MinioClient', return_value=minio_mock),
+    patch('database.client.MinioClient', return_value=minio_mock),
+    patch('backend.database.client.minio_client', minio_mock),
 ]
 
 for p in patches:
@@ -75,10 +73,10 @@ for p in patches:
 # Combine all patches for cleanup
 all_patches = critical_patches + patches
 
-# Now safe to import modules that use infrastructure.rdb.client
+# Now safe to import modules that use database.client
 # After import, we can patch get_db_session if needed
 try:
-    from infrastructure.rdb import client as db_client_module
+    from backend.database import client as db_client_module
     # Patch get_db_session after module is imported
     db_session_patch = patch.object(
         db_client_module, 'get_db_session', return_value=Mock())
@@ -87,7 +85,7 @@ try:
 except ImportError:
     # If import fails, try patching the path directly (may trigger import)
     db_session_patch = patch(
-        'infrastructure.rdb.client.get_db_session', return_value=Mock())
+        'backend.database.client.get_db_session', return_value=Mock())
     db_session_patch.start()
     all_patches.append(db_session_patch)
 
@@ -317,8 +315,7 @@ class TestExceptionHandlerMiddleware:
         assert response.status_code == ERROR_CODE_HTTP_STATUS[ErrorCode.DIFY_AUTH_ERROR]  
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("status_code", [404, 500, 503])
-    async def test_dispatch_http_exception(self, status_code):
+    async def test_dispatch_http_exception(self):
         """Test handling of FastAPI HTTPException."""
         middleware = ExceptionHandlerMiddleware(app=MagicMock())
 
@@ -326,13 +323,12 @@ class TestExceptionHandlerMiddleware:
         mock_request.state = MagicMock()
 
         # Simulate HTTPException being raised
-        http_exception = HTTPException(status_code=status_code, detail="private exception details")
+        http_exception = HTTPException(status_code=404, detail="Not found")
         mock_call_next = AsyncMock(side_effect=http_exception)
 
         response = await middleware.dispatch(mock_request, mock_call_next)
 
-        assert response.status_code == status_code
-        assert b"private exception details" not in response.body
+        assert response.status_code == 404
 
     @pytest.mark.asyncio
     async def test_dispatch_generic_exception(self):

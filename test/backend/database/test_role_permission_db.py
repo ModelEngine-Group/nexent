@@ -1,6 +1,4 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from test.common.contract_stubs import install_shared_contract_stub
-from test.common.contract_stubs import install_business_constant_stubs
 import sys
 import pytest
 from unittest.mock import MagicMock
@@ -8,7 +6,7 @@ from unittest.mock import MagicMock
 # First mock the consts module to avoid ModuleNotFoundError
 consts_mock = MagicMock()
 consts_mock.const = MagicMock()
-# Set required constants in contracts.constants.environment
+# Set required constants in consts.const
 consts_mock.const.MINIO_ENDPOINT = "http://localhost:9000"
 consts_mock.const.MINIO_ACCESS_KEY = "test_access_key"
 consts_mock.const.MINIO_SECRET_KEY = "test_secret_key"
@@ -23,8 +21,7 @@ consts_mock.const.DEFAULT_TENANT_ID = "default_tenant"
 
 # Add the mocked consts module to sys.modules
 sys.modules['consts'] = consts_mock
-sys.modules['contracts.constants.environment'] = consts_mock.const
-install_business_constant_stubs(consts_mock.const)
+sys.modules['consts.const'] = consts_mock.const
 
 # Mock utils module
 utils_mock = MagicMock()
@@ -33,7 +30,7 @@ utils_mock.auth_utils.get_current_user_id_from_token = MagicMock(return_value="t
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
+sys.modules['management.services.permission.identity.authentication_helpers'] = utils_mock.auth_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -50,16 +47,8 @@ client_mock.as_dict = MagicMock()
 client_mock.filter_property = MagicMock()
 
 # Add the mocked client module to sys.modules
-sys.modules['infrastructure.rdb.client'] = client_mock
-sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-sys.modules['infrastructure.rdb.client'] = client_mock
-sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules['database.client'] = client_mock
+sys.modules['backend.database.client'] = client_mock
 
 # Mock db_models module
 db_models_mock = MagicMock()
@@ -80,12 +69,13 @@ class MockRolePermission:
 
 
 # Add the mocked db_models module to sys.modules
-sys.modules['management.db.identity.models'] = db_models_mock
+sys.modules['database.db_models'] = db_models_mock
+sys.modules['backend.database.db_models'] = db_models_mock
 
 # Mock exceptions module
 exceptions_mock = MagicMock()
-install_shared_contract_stub(exceptions_mock, 'exceptions')
-install_shared_contract_stub(exceptions_mock, 'exceptions')
+sys.modules['consts.exceptions'] = exceptions_mock
+sys.modules['backend.consts.exceptions'] = exceptions_mock
 
 # Mock sqlalchemy module
 sqlalchemy_mock = MagicMock()
@@ -101,7 +91,11 @@ sys.modules['sqlalchemy'] = sqlalchemy_mock
 sys.modules['sqlalchemy.exc'] = sqlalchemy_mock.exc
 
 # Now we can safely import the module under test
-from management.db.identity.role_permission import get_all_role_permissions, check_role_permission, get_permissions_by_category
+from backend.database.role_permission_db import (
+    get_all_role_permissions,
+    check_role_permission,
+    get_permissions_by_category
+)
 
 
 @pytest.fixture
@@ -127,8 +121,8 @@ def test_get_all_role_permissions_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.role_permission.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.role_permission.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.role_permission_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.role_permission_db.as_dict", lambda obj: obj.__dict__)
 
     result = get_all_role_permissions()
 
@@ -161,7 +155,7 @@ def test_check_role_permission_true(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.role_permission.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.role_permission_db.get_db_session", lambda: mock_ctx)
 
     result = check_role_permission(
         user_role="USER",
@@ -195,7 +189,7 @@ def test_check_role_permission_false(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.role_permission.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.role_permission_db.get_db_session", lambda: mock_ctx)
 
     result = check_role_permission(
         user_role="USER",
@@ -229,8 +223,8 @@ def test_get_permissions_by_category_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.role_permission.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.role_permission.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.role_permission_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.role_permission_db.as_dict", lambda obj: obj.__dict__)
 
     result = get_permissions_by_category("KNOWLEDGE_BASE")
 
@@ -246,7 +240,7 @@ def test_database_error_handling(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.role_permission.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.role_permission_db.get_db_session", lambda: mock_ctx)
 
     with pytest.raises(MockSQLAlchemyError, match="Database error"):
         get_permissions_by_category("USER")
@@ -271,7 +265,7 @@ def test_check_role_permission_partial_match(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.role_permission.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.role_permission_db.get_db_session", lambda: mock_ctx)
 
     result = check_role_permission(
         user_role="USER",

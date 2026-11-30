@@ -2,23 +2,43 @@
 from datetime import datetime, timedelta, timezone
 import sys
 import types
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy.exc import IntegrityError
 
 from management.services.automation import service as facade_module
-from contracts.errors.exceptions import AutomationCapabilityBindingInvalidError, AutomationCapabilityNotReadyError, AutomationConversationAlreadyBoundError, AutomationNotFoundError, AutomationScheduleInvalidError
+from consts.exceptions import (
+    AutomationCapabilityBindingInvalidError,
+    AutomationCapabilityNotReadyError,
+    AutomationConversationAlreadyBoundError,
+    AutomationNotFoundError,
+    AutomationScheduleInvalidError,
+)
 from management.services.automation.service import AgentAutomationFacade
 from management.services.automation.intent import AutomationIntentContext
-from contracts.automation import AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationProposalConfirmRequest, AutomationProposalStatus, AutomationRunStatus, AutomationTaskCreateRequest, AutomationTaskPatchRequest, CapabilityBinding, CapabilityResolution, CapabilityType, ScheduleMode, ScheduleRuleType, ScheduleTrigger
+from contracts.automation import (
+    AutomationProposalCreateRequest,
+    AutomationProposalPatchRequest,
+    AutomationProposalConfirmRequest,
+    AutomationProposalStatus,
+    AutomationRunStatus,
+    AutomationTaskCreateRequest,
+    AutomationTaskPatchRequest,
+    CapabilityBinding,
+    CapabilityResolution,
+    CapabilityType,
+    ScheduleMode,
+    ScheduleRuleType,
+    ScheduleTrigger,
+)
 from management.services.automation.prompt import AutomationTaskContent
 
 
 @pytest.fixture
 def automation_runner(monkeypatch):
     """Isolate runner calls while testing facade orchestration and failures."""
-    from management.services import automation as automation_package
+    import management.services.automation as automation_package
 
     module = types.ModuleType("management.services.automation.runner")
     module.agent_automation_runner = MagicMock()
@@ -522,6 +542,11 @@ async def test_confirm_proposal_updates_persisted_conversation_card(monkeypatch)
     monkeypatch.setattr(facade_module.agent_automation_db, "get_proposal", lambda *args: proposal)
     monkeypatch.setattr(facade_module, "resolve_agent_capabilities", fake_resolve_agent_capabilities)
     monkeypatch.setattr(
+        facade_module.agent_automation_db,
+        "update_proposal_status",
+        lambda *args: True,
+    )
+    monkeypatch.setattr(
         facade_module.automation_conversation_adapter,
         "update_proposal",
         lambda unit_id, payload, user_id: captured.update({
@@ -532,9 +557,8 @@ async def test_confirm_proposal_updates_persisted_conversation_card(monkeypatch)
 
     service = AgentAutomationFacade()
 
-    async def fake_create_task(request, tenant_id, user_id, *, confirming_proposal):
+    async def fake_create_task(request, tenant_id, user_id):
         captured["create_request"] = request
-        assert confirming_proposal is proposal
         return {"task_id": 99}
 
     monkeypatch.setattr(service, "create_task", fake_create_task)
@@ -583,8 +607,7 @@ async def test_update_proposal_revalidates_and_persists_card(monkeypatch):
         captured["resolved_instruction"] = kwargs["instruction"]
         return CapabilityResolution(executable=True)
 
-    def fake_update_proposal(proposal_id, tenant_id, user_id, proposed_task, capability_resolution, expected_status):
-        assert expected_status == AutomationProposalStatus.PENDING.value
+    def fake_update_proposal(proposal_id, tenant_id, user_id, proposed_task, capability_resolution):
         captured["stored_task"] = proposed_task
         captured["capability_resolution"] = capability_resolution
         return True
@@ -752,44 +775,49 @@ async def test_confirm_proposal_rejects_and_marks_expired_proposal(monkeypatch):
     assert statuses == [AutomationProposalStatus.EXPIRED.value]
 
 
-@pytest.mark.parametrize("prepared", [False, True])
-@pytest.mark.asyncio
-async def test_cancel_run_marks_running_run_canceled(monkeypatch, prepared):
-    operations = []
-    run = {
-        "run_id": 7, "tenant_id": "tenant", "user_id": "user", "task_id": 88,
-        "conversation_id": 99, "runtime_run_id": "a" * 32, "status": AutomationRunStatus.RUNNING.value,
-        "projection_message_index": 3 if prepared else None,
-    }
+def test_cancel_run_marks_running_run_canceled(monkeypatch):
+    stopped = {}
 
-    async def fake_stop(runtime_run_id, conversation_id, user_id, tenant_id):
-        assert (runtime_run_id, conversation_id, user_id, tenant_id) == ("a" * 32, 99, "user", "tenant")
-        operations.append("stop")
+    def fake_stop(conversation_id, user_id):
+        stopped["conversation_id"] = conversation_id
+        stopped["user_id"] = user_id
 
-    def cancel(run_id, tenant_id, user_id, reason):
-        assert (run_id, tenant_id, user_id) == (7, "tenant", "user")
-        operations.append("cancel")
-        return {**run, "status": AutomationRunStatus.CANCELED.value, "error_message": reason}
+    monkeypatch.setattr(
+        facade_module.agent_automation_db,
+        "get_run",
+        lambda run_id, tenant_id, user_id: {
+            "run_id": run_id,
+            "tenant_id": tenant_id,
+            "user_id": user_id,
+            "task_id": 88,
+            "conversation_id": 99,
+            "status": AutomationRunStatus.RUNNING.value,
+        },
+    )
+    monkeypatch.setattr(
+        facade_module.agent_automation_db,
+        "cancel_run",
+        lambda run_id, tenant_id, user_id, reason: {
+            "run_id": run_id,
+            "tenant_id": tenant_id,
+            "user_id": user_id,
+            "status": AutomationRunStatus.CANCELED.value,
+            "error_message": reason,
+        },
+    )
+    monkeypatch.setattr(
+        facade_module.agent_automation_db,
+        "update_task",
+        lambda task_id, tenant_id, user_id, values: {"task_id": task_id, **values},
+    )
 
-    monkeypatch.setattr(facade_module.agent_automation_db, "get_run", lambda *_: run)
-    monkeypatch.setattr(facade_module.agent_automation_db, "cancel_run", cancel)
-    monkeypatch.setattr(facade_module.agent_automation_db, "update_task", lambda *_: operations.append("update"))
-    monkeypatch.setattr("management.services.automation.runner.agent_automation_runner.cancel_runtime_run", fake_stop)
+    service = AgentAutomationFacade()
+    monkeypatch.setattr(service, "_request_conversation_stop", fake_stop)
 
-    from management.services.automation import runner
-    facade = AgentAutomationFacade()
-    monkeypatch.setattr(facade, "get_task", lambda *args: {"task_id": 88})
-
-    def transactional_cancel(active, task):
-        result = cancel(7, "tenant", "user", "Automation run was canceled by user.")
-        operations.append("update")
-        return result, True
-
-    monkeypatch.setattr(runner.agent_automation_runner, "cancel_run_by_user", transactional_cancel)
-    canceled = await facade.cancel_run(7, "tenant", "user")
+    canceled = service.cancel_run(7, "tenant", "user")
 
     assert canceled["status"] == AutomationRunStatus.CANCELED.value
-    assert operations == (["cancel", "stop"] if prepared else ["cancel", "update", "stop"])
+    assert stopped == {"conversation_id": 99, "user_id": "user"}
 
 
 def test_delete_run_soft_deletes_terminal_record_and_refreshes_latest_result(monkeypatch):
@@ -889,12 +917,10 @@ def test_delete_run_rejects_active_record(monkeypatch):
         ),
     ],
 )
-@pytest.mark.parametrize("workbench", [False, True])
 async def test_create_task_requires_and_reuses_bound_conversation(
     monkeypatch,
     schedule_trigger,
     expected_misfire_policy,
-    workbench,
 ):
     created_task = {}
 
@@ -905,11 +931,8 @@ async def test_create_task_requires_and_reuses_bound_conversation(
             agent_snapshot={"agent_id": 3},
         )
 
-    config = {"mode": "generic_chat", "skill_mounts": [{"skill_id": 3, "config_values": {"entry": "value"}}]}
     monkeypatch.setattr(facade_module, "get_conversation", lambda conversation_id, user_id: {
         "conversation_id": conversation_id,
-        "workbench_config": config if workbench else None,
-        "workbench_config_version": 4 if workbench else None,
     })
     monkeypatch.setattr(
         facade_module.agent_automation_db,
@@ -947,31 +970,23 @@ async def test_create_task_requires_and_reuses_bound_conversation(
     assert task["conversation_id"] == 123
     assert task["status"] == "ACTIVE"
     assert created_task["misfire_policy"] == expected_misfire_policy
-    assert task["runtime_snapshot"] == {
+    assert created_task["runtime_snapshot"] == {
         "agent_id": 3,
         "display_name": "Agent #3",
         "model_id": 55,
         "tool_params": {"tools": {"search": {"top_k": 5}}},
         "original_instruction": "总结销售线索变化",
     }
-    key = facade_module.agent_automation_db.WORKBENCH_EXECUTION_KEY
-    if workbench:
-        saved = created_task["runtime_snapshot"][key]
-        assert saved["version"] == 4
-        assert saved["config"]["skill_mounts"] == config["skill_mounts"]
-    else:
-        assert key not in created_task["runtime_snapshot"]
 
 
-@pytest.mark.asyncio
-async def test_conversation_deleted_soft_deletes_task_and_cancels_runs(monkeypatch):
+def test_conversation_deleted_soft_deletes_task_and_cancels_runs(monkeypatch):
     events = []
 
     service = AgentAutomationFacade()
     monkeypatch.setattr(
         service,
         "_cancel_active_runs_for_conversation",
-        AsyncMock(side_effect=lambda conversation_id, user_id, tenant_id, reason: events.append((conversation_id, user_id, reason))),
+        lambda conversation_id, user_id, reason: events.append((conversation_id, user_id, reason)),
     )
     monkeypatch.setattr(
         facade_module.agent_automation_db,
@@ -979,7 +994,7 @@ async def test_conversation_deleted_soft_deletes_task_and_cancels_runs(monkeypat
         lambda conversation_id, user_id: 1,
     )
 
-    deleted_count = await service.on_conversation_deleted(77, "user", "tenant")
+    deleted_count = service.on_conversation_deleted(77, "user")
 
     assert deleted_count == 1
     assert events == [(77, "user", "Conversation was deleted.")]
@@ -1280,7 +1295,7 @@ async def test_patch_task_updates_schedule_runtime_and_capabilities(monkeypatch)
         agent_snapshot={"name": "assistant-v2", "display_name": "助手 V2"},
     )
 
-    monkeypatch.setattr(service, "_get_owned_task", lambda *args: task)
+    monkeypatch.setattr(service, "get_task", lambda *args: task)
 
     async def fake_resolve(*args, **kwargs):
         return resolution
@@ -1348,7 +1363,7 @@ async def test_patch_task_rejects_unready_capabilities_and_lost_update(monkeypat
         "instruction": "old",
         "runtime_snapshot": {},
     }
-    monkeypatch.setattr(service, "_get_owned_task", lambda *args: task)
+    monkeypatch.setattr(service, "get_task", lambda *args: task)
 
     async def unavailable(*args, **kwargs):
         return CapabilityResolution(
@@ -1425,7 +1440,7 @@ async def test_task_management_methods_cover_successful_lifecycle(monkeypatch, a
     monkeypatch.setattr(
         service,
         "_cancel_active_runs_for_conversation",
-        AsyncMock(side_effect=lambda conversation_id, user_id, tenant_id, reason: canceled.append((conversation_id, reason))),
+        lambda conversation_id, user_id, reason: canceled.append((conversation_id, reason)),
     )
     monkeypatch.setattr(facade_module.agent_automation_db, "soft_delete_task", lambda *args: True)
     monkeypatch.setattr(
@@ -1463,7 +1478,7 @@ async def test_task_management_methods_cover_successful_lifecycle(monkeypatch, a
         "page_size": 3,
     }
     assert (await service.run_task_now(1, "tenant", "user"))["trigger_type"] == "MANUAL"
-    assert await service.delete_task(1, "tenant", "user") is True
+    assert service.delete_task(1, "tenant", "user") is True
     assert canceled == [(9, "Automation task was deleted.")]
     assert any(update.get("next_fire_at") for update in updates)
 
@@ -1558,8 +1573,7 @@ async def test_create_task_rejects_invalid_context_capabilities_and_binding(monk
         await service.create_task(request, "tenant", "user")
 
 
-@pytest.mark.asyncio
-async def test_enrichment_and_cancellation_tolerate_optional_failures(monkeypatch, automation_runner):
+def test_enrichment_and_cancellation_tolerate_optional_failures(monkeypatch, automation_runner):
     service = AgentAutomationFacade()
     assert facade_module._enrich_tasks_with_agent_names([], "tenant", "user") == []
     monkeypatch.setattr(
@@ -1582,18 +1596,17 @@ async def test_enrichment_and_cancellation_tolerate_optional_failures(monkeypatc
 
     monkeypatch.setattr(
         "management.services.automation.runner.agent_automation_runner.cancel_for_conversation",
-        AsyncMock(side_effect=RuntimeError("runner unavailable")),
+        lambda *args: (_ for _ in ()).throw(RuntimeError("runner unavailable")),
     )
     monkeypatch.setattr(
         facade_module.agent_automation_db,
         "cancel_runs_by_conversation",
         lambda *args: 0,
     )
-    await service._cancel_active_runs_for_conversation(9, "user", "tenant", "cleanup")
+    service._cancel_active_runs_for_conversation(9, "user", "cleanup")
 
 
-@pytest.mark.asyncio
-async def test_facade_helpers_and_run_deletion_errors_cover_boundary_paths(monkeypatch):
+def test_facade_helpers_and_run_deletion_errors_cover_boundary_paths(monkeypatch):
     service = AgentAutomationFacade()
     assert facade_module._as_utc("2030-01-01T00:00:00Z") == datetime(
         2030,
@@ -1613,7 +1626,7 @@ async def test_facade_helpers_and_run_deletion_errors_cover_boundary_paths(monke
 
     monkeypatch.setattr(facade_module.agent_automation_db, "get_run", lambda *args: None)
     with pytest.raises(AutomationNotFoundError):
-        await service.cancel_run(1, "tenant", "user")
+        service.cancel_run(1, "tenant", "user")
     with pytest.raises(AutomationNotFoundError):
         service.delete_run(1, "tenant", "user")
 
@@ -1624,16 +1637,16 @@ async def test_facade_helpers_and_run_deletion_errors_cover_boundary_paths(monke
         "status": AutomationRunStatus.SUCCEEDED.value,
     }
     monkeypatch.setattr(facade_module.agent_automation_db, "get_run", lambda *args: terminal_run)
-    assert await service.cancel_run(1, "tenant", "user") == terminal_run
+    assert service.cancel_run(1, "tenant", "user") == terminal_run
     monkeypatch.setattr(facade_module.agent_automation_db, "soft_delete_run", lambda *args: None)
     with pytest.raises(AutomationNotFoundError, match="no longer deletable"):
         service.delete_run(1, "tenant", "user")
 
     monkeypatch.setattr(service, "get_task", lambda *args: {"task_id": 2, "conversation_id": 9})
-    monkeypatch.setattr(service, "_cancel_active_runs_for_conversation", AsyncMock())
+    monkeypatch.setattr(service, "_cancel_active_runs_for_conversation", lambda *args: None)
     monkeypatch.setattr(facade_module.agent_automation_db, "soft_delete_task", lambda *args: False)
     with pytest.raises(AutomationNotFoundError):
-        await service.delete_task(2, "tenant", "user")
+        service.delete_task(2, "tenant", "user")
 
 
 @pytest.mark.asyncio

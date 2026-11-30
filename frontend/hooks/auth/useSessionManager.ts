@@ -1,18 +1,12 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
 import { useCallback, useEffect, useRef } from "react";
 
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { casService } from "@/services/casService";
-import {
-  sessionService,
-  withLocalSessionLock,
-} from "@/services/sessionService";
-import { authFlowState } from "@/lib/authFlow";
+import { sessionService } from "@/services/sessionService";
 import {
   getTokenExpiresAt,
-  getSessionScope,
   hasAuthCookies,
   checkSessionValid,
   handleSessionExpired,
@@ -45,20 +39,24 @@ export const isSessionExpiringSoon = (): boolean => {
   return msUntilExpiry > 0 && msUntilExpiry <= TOKEN_REFRESH_BEFORE_EXPIRY_MS;
 };
 
+/**
+ * Refresh session via server.js BFF layer.
+ * refresh_token is sent automatically via HttpOnly cookie.
+ * server.js updates the cookies on success.
+ */
 export const refreshSession = async (): Promise<boolean> => {
-  const expiresAt = getTokenExpiresAt();
-  const scope = getSessionScope();
-  return withLocalSessionLock(async () => {
-    if (
-      authFlowState.isExplicitLogoutInProgress() ||
-      document.hidden ||
-      !isSessionExpiringSoon() ||
-      getTokenExpiresAt() !== expiresAt ||
-      getSessionScope() !== scope
-    )
-      return false;
-    return Boolean(await sessionService.refreshToken());
-  });
+  if (!hasAuthCookies()) {
+    return false;
+  }
+
+  const newSession = await sessionService.refreshToken();
+  if (newSession) {
+    log.info("Session refreshed successfully");
+    return true;
+  }
+
+  log.warn("Session refresh failed");
+  return false;
 };
 
 // ============================================================================
@@ -66,7 +64,7 @@ export const refreshSession = async (): Promise<boolean> => {
 // ============================================================================
 
 export function useSessionManager(user?: User | null) {
-  const { isDeploymentReady } = useDeployment();
+  const { isSpeedMode, isDeploymentReady } = useDeployment();
   const reconcileExpiryRef = useRef<() => void>(() => {});
   const lastHeartbeatAttemptAtRef = useRef(0);
   const heartbeatIntervalMsRef = useRef(getHeartbeatIntervalMs(300));
@@ -81,9 +79,8 @@ export function useSessionManager(user?: User | null) {
   }, [user?.authProvider, user?.id]);
 
   useEffect(() => {
-    if (!isDeploymentReady) return;
+    if (isSpeedMode || !isDeploymentReady) return;
 
-    sessionService.discardPreviousRefreshAttempt();
     if (!hasAuthCookies()) {
       return;
     }
@@ -93,14 +90,14 @@ export function useSessionManager(user?: User | null) {
     }
 
     handleSessionExpired();
-  }, [isDeploymentReady]);
+  }, [isSpeedMode, isDeploymentReady]);
 
   /**
    * Proactive session expiry watcher
    * Triggers session-expired even if user does not make any API request
    */
   useEffect(() => {
-    if (!isDeploymentReady) return;
+    if (isSpeedMode || !isDeploymentReady) return;
 
     let timeoutId: number | null = null;
     let intervalId: number | null = null;
@@ -172,18 +169,18 @@ export function useSessionManager(user?: User | null) {
       reconcileExpiryRef.current = () => {};
       clearTimers();
     };
-  }, [isDeploymentReady]);
+  }, [isSpeedMode, isDeploymentReady]);
 
   /**
-   * Reconcile expiry and send CAS heartbeats on user activity
+   * Setup automatic token refresh on user activity
+   * Refreshes token before expiry to implement sliding expiration
    */
   const setupTokenAutoRefresh = useCallback(() => {
+    if (isSpeedMode) return () => {};
+
     let lastActivityCheckAt = 0;
 
-    let localRefreshInFlight = false;
-    let lastLocalRefreshAttempt = 0;
-
-    const maybeRefreshOnActivity = async (event: Event) => {
+    const maybeRefreshOnActivity = async () => {
       try {
         reconcileExpiryRef.current();
 
@@ -277,20 +274,15 @@ export function useSessionManager(user?: User | null) {
           return;
         }
 
-        if (
-          !["click", "keydown", "touchstart"].includes(event.type) ||
-          !event.isTrusted ||
-          localRefreshInFlight ||
-          !isSessionExpiringSoon() ||
-          now - lastLocalRefreshAttempt < MIN_ACTIVITY_CHECK_INTERVAL_MS
-        )
-          return;
-        localRefreshInFlight = true;
-        lastLocalRefreshAttempt = now;
-        try {
-          if (await refreshSession()) reconcileExpiryRef.current();
-        } finally {
-          localRefreshInFlight = false;
+        if (now - lastActivityCheckAt < MIN_ACTIVITY_CHECK_INTERVAL_MS) return;
+        lastActivityCheckAt = now;
+
+        if (isSessionExpiringSoon()) {
+          const success = await refreshSession();
+
+          if (!success) {
+            log.debug("Token refresh failed, waiting for 401 from backend");
+          }
         }
       } catch (error) {
         log.error("Activity-based refresh check failed:", error);
@@ -306,14 +298,12 @@ export function useSessionManager(user?: User | null) {
     ];
     const windowEvents: (keyof WindowEventMap)[] = ["focus"];
 
-    const handler = (event: Event) => {
-      void maybeRefreshOnActivity(event);
+    const handler = () => {
+      void maybeRefreshOnActivity();
     };
 
-    // Local session activity must reach this listener even when a widget stops bubbling.
-    const capture = user?.authProvider !== "cas";
     documentEvents.forEach((eventName) => {
-      document.addEventListener(eventName, handler, { passive: true, capture });
+      document.addEventListener(eventName, handler, { passive: true });
     });
     windowEvents.forEach((eventName) => {
       window.addEventListener(eventName, handler, { passive: true });
@@ -321,13 +311,13 @@ export function useSessionManager(user?: User | null) {
 
     return () => {
       documentEvents.forEach((eventName) => {
-        document.removeEventListener(eventName, handler, capture);
+        document.removeEventListener(eventName, handler);
       });
       windowEvents.forEach((eventName) => {
         window.removeEventListener(eventName, handler);
       });
     };
-  }, [user?.authProvider, user?.id]);
+  }, [isSpeedMode, user?.authProvider, user?.id]);
 
   useEffect(() => {
     const cleanupAutoRefresh = setupTokenAutoRefresh();

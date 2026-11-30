@@ -1,13 +1,11 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import math
-import threading
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from copy import deepcopy
+import threading
 from typing import Any, Dict
 
 from smolagents.tools import Tool
 
-from ..concurrency import DEFAULT_PARALLEL_TASK_WORKERS, ManagedTaskSpec, get_current_thread_manager
+from ..concurrency import ManagedTaskSpec, get_current_thread_manager
 
 
 class ParallelExecutorTool(Tool):
@@ -49,7 +47,7 @@ class ParallelExecutorTool(Tool):
             ),
         },
         "timeout": {
-            "type": "number",
+            "type": "integer",
             "description": "Per-task timeout in seconds (default 120)",
             "description_zh": "单个任务超时秒数（默认120）",
             "default": 120,
@@ -58,39 +56,37 @@ class ParallelExecutorTool(Tool):
         "max_workers": {
             "type": "integer",
             "description": (
-                f"Maximum number of threads for parallel execution (default {DEFAULT_PARALLEL_TASK_WORKERS}). "
+                "Maximum number of threads for parallel execution (default 4).  "
                 "Set higher when you have many independent tasks."
             ),
-            "description_zh": f"并行执行的最大线程数（默认{DEFAULT_PARALLEL_TASK_WORKERS}）。任务较多时可调高。",
-            "default": DEFAULT_PARALLEL_TASK_WORKERS,
+            "description_zh": "并行执行的最大线程数（默认4）。任务较多时可调高。",
+            "default": 4,
             "nullable": True,
         },
     }
     output_type = "any"
 
     @classmethod
-    def inputs_for_timeout(cls, default_timeout_seconds: float) -> dict:
+    def inputs_for_timeout(cls, default_timeout_seconds: int) -> dict:
         inputs = deepcopy(cls.inputs)
         inputs["timeout"]["default"] = default_timeout_seconds
         inputs["timeout"]["description"] = f"Per-task timeout in seconds (default {default_timeout_seconds})"
         inputs["timeout"]["description_zh"] = f"单个任务超时秒数（默认{default_timeout_seconds}）"
         return inputs
 
-    def __init__(self, default_timeout_seconds: float = 120, *, execution_lane: str = "model-tool-io"):
+    def __init__(self, default_timeout_seconds: int = 120):
         if (
             isinstance(default_timeout_seconds, bool)
-            or not isinstance(default_timeout_seconds, (int, float))
-            or not math.isfinite(default_timeout_seconds)
+            or not isinstance(default_timeout_seconds, int)
             or default_timeout_seconds <= 0
         ):
-            raise ValueError("default_timeout_seconds must be a finite positive number")
+            raise ValueError("default_timeout_seconds must be a positive integer")
         super().__init__()
         self.default_timeout_seconds = default_timeout_seconds
-        self.execution_lane = execution_lane
         self.inputs = self.inputs_for_timeout(default_timeout_seconds)
         self.description_zh = self.description_zh.replace("默认120秒", f"默认{default_timeout_seconds}秒")
 
-    def forward(self, tasks, timeout: float | None = None, max_workers: int = DEFAULT_PARALLEL_TASK_WORKERS):
+    def forward(self, tasks, timeout: int | None = None, max_workers: int = 4):
         """Execute the tasks in parallel.
 
         ``tasks`` is a list where each element is a 2-tuple
@@ -100,9 +96,7 @@ class ParallelExecutorTool(Tool):
         Returns a list (all 2-tuples) or dict (all 3-tuples).
         """
         effective_timeout = self.default_timeout_seconds if timeout is None else timeout
-        if self.execution_lane == "model-tool-io":
-            return _parallel_executor(tasks, timeout=effective_timeout, max_workers=max_workers)
-        return _parallel_executor(tasks, timeout=effective_timeout, max_workers=max_workers, lane=self.execution_lane)
+        return _parallel_executor(tasks, timeout=effective_timeout, max_workers=max_workers)
 
 
 # ---------------------------------------------------------------------------
@@ -136,14 +130,14 @@ def _validate_tasks(tasks):
     return names, has_names
 
 
-def _execute_tasks(tasks, names, timeout, max_workers, *, lane="model-tool-io"):
+def _execute_tasks(tasks, names, timeout, max_workers):
     """Submit tasks to a thread pool and collect results."""
     n = len(tasks)
     results = [None] * n
 
     manager = get_current_thread_manager()
     if manager is None:
-        from nexent.core.agents.orchestration.entry import _get_default_agent_thread_manager
+        from ..agents.run_agent import _get_default_agent_thread_manager
 
         manager = _get_default_agent_thread_manager()
     requested_limit = max(1, int(max_workers))
@@ -167,7 +161,7 @@ def _execute_tasks(tasks, names, timeout, max_workers, *, lane="model-tool-io"):
             results[idx] = f"[{label}] Not callable: {type(func).__name__}"
             continue
         execution = manager.submit(
-            lane,
+            "model-tool-io",
             ManagedTaskSpec(
                 task_name="parallel-tool-call",
                 owner="sdk-agent",
@@ -196,15 +190,11 @@ def _execute_tasks(tasks, names, timeout, max_workers, *, lane="model-tool-io"):
     return results
 
 
-def _parallel_executor(tasks, timeout: float = 120, max_workers: int = DEFAULT_PARALLEL_TASK_WORKERS,
-                       *, lane="model-tool-io"):
+def _parallel_executor(tasks, timeout: int = 120, max_workers: int = 4):
     names, has_names = _validate_tasks(tasks)
     if not tasks:
         return []
-    if lane == "model-tool-io":
-        results = _execute_tasks(tasks, names, timeout, max_workers)
-    else:
-        results = _execute_tasks(tasks, names, timeout, max_workers, lane=lane)
+    results = _execute_tasks(tasks, names, timeout, max_workers)
     if has_names:
         return {names[idx]: results[idx] for idx in range(len(tasks))}
     return results

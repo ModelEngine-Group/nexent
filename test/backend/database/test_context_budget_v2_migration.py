@@ -1,5 +1,3 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 from pathlib import Path
 
 
@@ -50,9 +48,10 @@ def test_context_budget_v2_migration_preserves_trigger_and_derives_target():
 
 
 def test_orm_uses_only_canonical_physical_columns():
-    from infrastructure.rdb.model_monitoring import ModelMonitoringRecord
-
-    columns = ModelMonitoringRecord.__table__.columns.keys()
+    model_source = (ROOT / "backend/database/db_models.py").read_text(encoding="utf-8")
+    model_contract = model_source.split("class ModelMonitoringRecord", 1)[1].split(
+        "class ToolInfo", 1
+    )[0]
 
     for canonical in (
         "effective_input_limit_tokens",
@@ -61,7 +60,7 @@ def test_orm_uses_only_canonical_physical_columns():
         "budget_compaction_target_tokens",
         "budget_schema_version",
     ):
-        assert canonical in columns
+        assert canonical in model_contract
 
     for legacy in (
         "budget_provider_input_limit_tokens",
@@ -69,4 +68,4 @@ def test_orm_uses_only_canonical_physical_columns():
         "budget_soft_input_budget_tokens",
         "budget_hard_input_budget_tokens",
     ):
-        assert legacy not in columns
+        assert legacy not in model_contract

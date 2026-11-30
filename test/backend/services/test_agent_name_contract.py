@@ -7,9 +7,8 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from contracts.agent import AgentInfoRequest, ExportAndImportAgentInfo, ExportAndImportDataFormat
-from contracts.authentication import AuthenticatedIdentity
-from management.services.agent.nl2agent_tools import AgentDraftFields
+from consts.model import AgentInfoRequest, ExportAndImportAgentInfo, ExportAndImportDataFormat
+from tool_collection.mcp.nl2agent_mcp_tools import AgentDraftFields
 
 
 @pytest.mark.parametrize("name", ["agent_one", "中文助手", "a" * 100])
@@ -40,7 +39,7 @@ async def test_import_rejects_invalid_name_before_loading_dependencies(mocker, n
         provide_run_summary=False, enabled=True, tools=[], managed_agents=[],
     )
     bundle = ExportAndImportDataFormat(agent_id=1, agent_info={"1": agent}, mcp_info=[])
-    identity = AuthenticatedIdentity(user_id="owner", tenant_id="tenant", language="en")
+    mocker.patch.object(transfer, "get_current_user_info", return_value=("owner", "tenant", "en"))
     tools = mocker.patch.object(transfer, "query_all_tools")
     writes = mocker.patch.object(transfer, "create_agent")
     skills = mocker.patch.object(transfer.skill_db, "list_skills")
@@ -48,9 +47,9 @@ async def test_import_rejects_invalid_name_before_loading_dependencies(mocker, n
         if entry == "child":
             await transfer.import_agent_by_agent_id(agent, "tenant", "owner")
         elif entry == "with_skills":
-            await transfer.import_agent_with_skills_impl(bundle, [], identity)
+            await transfer.import_agent_with_skills_impl(bundle, [], "token")
         else:
-            await transfer.import_agent_impl(bundle, identity)
+            await transfer.import_agent_impl(bundle, "token")
     tools.assert_not_called()
     writes.assert_not_called()
     skills.assert_not_called()
@@ -81,14 +80,13 @@ def test_duplicate_suffix_keeps_maximum_length_name_valid():
     assert AgentInfoRequest(name=name).name == name
 
 
-@pytest.mark.asyncio
-async def test_regeneration_retries_invalid_model_output(mocker):
+def test_regeneration_retries_invalid_model_output(mocker):
     from management.services.agent import naming
 
     mocker.patch.object(naming, "load_default_generation_prompt", return_value={})
     mocker.patch.object(naming, "compose_name_regeneration", return_value=SimpleNamespace(user="u", system="s"))
-    model = mocker.patch.object(naming, "invoke_chat_prompt", side_effect=["class", "bad-name", "中文助手"])
-    assert await naming.regenerate_agent_value("name", "original", [], "task", 1, "tenant", agents_cache=[], user_id="actor") == "中文助手"
+    model = mocker.patch.object(naming, "call_llm_for_system_prompt", side_effect=["class", "bad-name", "中文助手"])
+    assert naming.regenerate_agent_value("name", "original", [], "task", 1, "tenant", agents_cache=[]) == "中文助手"
     assert model.call_count == 3
 
 
@@ -97,13 +95,13 @@ async def test_regeneration_retries_invalid_model_output(mocker):
 ])
 @pytest.mark.asyncio
 async def test_generation_completion_uses_the_same_identifier_contract(mocker, name, valid):
-    from management.services.agent import nl2agent as service
+    from services import nl2agent_service as service
 
     draft = {
         "name": name, "description": "Ready", "prompt": "Ready", "greeting_message": "Hello",
         "example_questions": ["Help"],
     }
-    mocker.patch.object(service, "require_agent_draft_edit", return_value=draft)
+    mocker.patch.object(service, "_load_verified_nl2agent_state", return_value=(draft, {}))
     if valid:
         assert await service.validate_agent_generation_complete_impl(
             agent_id=1, tenant_id="tenant", user_id="owner",

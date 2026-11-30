@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """
-Tests for management.services.northbound module.
+Tests for services.northbound_service module.
 
 This module tests the northbound-facing service layer functions including:
 - Streaming chat (start/stop)
@@ -8,8 +8,6 @@ This module tests the northbound-facing service layer functions including:
 - Agent info listing
 - Rate limiting and idempotency
 """
-from test.common.contract_stubs import install_shared_contract_stub
-from test.common.contract_stubs import install_business_constant_stubs, install_business_contract_stubs
 import sys
 import os
 import types
@@ -29,18 +27,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../.."))
 class ErrorCode:
     CHAT_METADATA_INVALID = "010106"
     CHAT_METADATA_TOO_LARGE = "010107"
-    CHAT_MCP_HEADER_KEY_FORBIDDEN = "010109"
-    CHAT_MCP_HEADER_VALUE_TOO_LARGE = "010110"
-    CHAT_MCP_HEADER_ROUTE_NOT_FOUND = "010111"
 
 
 class RuntimeMetadataValidationCode(str, Enum):
     INVALID_METADATA_TYPE = "INVALID_METADATA_TYPE"
     METADATA_TOO_LARGE = "METADATA_TOO_LARGE"
-    MCP_HEADER_TYPE_INVALID = "MCP_HEADER_TYPE_INVALID"
-    MCP_HEADER_KEY_FORBIDDEN = "MCP_HEADER_KEY_FORBIDDEN"
-    MCP_HEADER_VALUE_TOO_LARGE = "MCP_HEADER_VALUE_TOO_LARGE"
-    MCP_HEADER_ROUTE_NOT_FOUND = "MCP_HEADER_ROUTE_NOT_FOUND"
 
 
 class AppException(Exception):
@@ -57,7 +48,7 @@ class RuntimeMetadataValidationError(ValueError):
         super().__init__(message)
 
 
-# Mock contracts.errors.exceptions
+# Mock consts.exceptions
 class LimitExceededError(Exception):
     pass
 
@@ -77,7 +68,7 @@ class RuntimeUpstreamError(Exception):
     pass
 
 
-consts_exceptions_mod = types.ModuleType("contracts.errors.exceptions")
+consts_exceptions_mod = types.ModuleType("consts.exceptions")
 consts_exceptions_mod.LimitExceededError = LimitExceededError
 consts_exceptions_mod.UnauthorizedError = UnauthorizedError
 consts_exceptions_mod.ConversationNotFoundError = ConversationNotFoundError
@@ -86,17 +77,17 @@ consts_exceptions_mod.RuntimeServiceUnavailableError = RuntimeServiceUnavailable
 consts_exceptions_mod.RuntimeUpstreamError = RuntimeUpstreamError
 consts_exceptions_mod.AppException = AppException
 consts_exceptions_mod.RuntimeMetadataValidationError = RuntimeMetadataValidationError
-install_shared_contract_stub(consts_exceptions_mod, 'exceptions')
-install_shared_contract_stub(consts_exceptions_mod, 'exceptions')
+sys.modules["consts.exceptions"] = consts_exceptions_mod
+sys.modules["backend.consts.exceptions"] = consts_exceptions_mod
 
-consts_error_code_mod = types.ModuleType("contracts.errors.codes")
+consts_error_code_mod = types.ModuleType("consts.error_code")
 consts_error_code_mod.ErrorCode = ErrorCode
 consts_error_code_mod.RuntimeMetadataValidationCode = RuntimeMetadataValidationCode
-install_shared_contract_stub(consts_error_code_mod, 'error_code')
-install_shared_contract_stub(consts_error_code_mod, 'error_code')
+sys.modules["consts.error_code"] = consts_error_code_mod
+sys.modules["backend.consts.error_code"] = consts_error_code_mod
 
-# Mock contracts.constants.environment
-consts_const_mod = types.ModuleType("contracts.constants.environment")
+# Mock consts.const
+consts_const_mod = types.ModuleType("consts.const")
 consts_const_mod.AIDP_API_KEY = "test-aidp-api-key"
 consts_const_mod.AIDP_SERVER_URL = "https://aidp.example"
 consts_const_mod.ASSET_OWNER_TENANT_ID = "asset-owner-tenant"
@@ -109,8 +100,7 @@ consts_const_mod.RUNTIME_COMPLETED_TTL_SECONDS = 300
 consts_const_mod.NORTHBOUND_IDEMPOTENCY_TTL_SECONDS = 600
 consts_const_mod.NORTHBOUND_RATE_LIMIT_ENABLED = True
 consts_const_mod.NORTHBOUND_RATE_LIMIT_PER_MINUTE = 120
-sys.modules["contracts.constants.environment"] = consts_const_mod
-install_business_constant_stubs(consts_const_mod)
+sys.modules["consts.const"] = consts_const_mod
 
 # Mock consts package
 consts_package = types.ModuleType("consts")
@@ -120,32 +110,24 @@ consts_package.error_code = consts_error_code_mod
 sys.modules["consts"] = consts_package
 
 # Mock database modules
-db_client_mod = types.ModuleType("infrastructure.rdb.client")
+db_client_mod = types.ModuleType("database.client")
 db_client_mod.get_db_session = MagicMock()
 db_client_mod.as_dict = MagicMock()
-sys.modules["infrastructure.rdb.client"] = db_client_mod
-sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-sys.modules["infrastructure.rdb.client"] = db_client_mod
-sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules["database.client"] = db_client_mod
+sys.modules["backend.database.client"] = db_client_mod
 
 db_package = types.ModuleType("database")
 db_package.client = db_client_mod
 sys.modules["database"] = db_package
 
 # Mock token_db
-token_db_mod = types.ModuleType("management.db.identity.token")
+token_db_mod = types.ModuleType("database.token_db")
 token_db_mod.log_token_usage = MagicMock(return_value=1)
 token_db_mod.get_latest_usage_metadata = MagicMock(return_value={"query": "test"})
-sys.modules["management.db.identity.token"] = token_db_mod
+sys.modules["database.token_db"] = token_db_mod
 
 # Mock conversation_db
-conversation_db_mod = types.ModuleType("management.db.conversation.repository")
+conversation_db_mod = types.ModuleType("database.conversation_db")
 conversation_db_mod.get_conversation_list = MagicMock(return_value=[
     {"conversation_id": "1", "title": "Test"}
 ])
@@ -153,19 +135,19 @@ conversation_db_mod.get_conversation_messages = MagicMock(return_value=[
     {"message_role": "user", "message_content": "Hello"}
 ])
 conversation_db_mod.get_source_searches_by_message = MagicMock(return_value=[])
-sys.modules["management.db.conversation.repository"] = conversation_db_mod
+sys.modules["database.conversation_db"] = conversation_db_mod
 
-knowledge_db_mod = types.ModuleType("management.db.knowledge_base.repository")
+knowledge_db_mod = types.ModuleType("database.knowledge_db")
 knowledge_db_mod.get_knowledge_info_by_tenant_id = MagicMock(return_value=[])
-sys.modules["management.db.knowledge_base.repository"] = knowledge_db_mod
+sys.modules["database.knowledge_db"] = knowledge_db_mod
 
 # Mock attachment_db
-attachment_db_mod = types.ModuleType("management.db.file.attachment")
+attachment_db_mod = types.ModuleType("database.attachment_db")
 attachment_db_mod.build_s3_url = MagicMock(return_value="s3://bucket/file")
 attachment_db_mod.get_file_url = MagicMock(return_value={"success": True, "url": "https://proxy.example/file"})
 attachment_db_mod.get_file_size_from_minio = MagicMock(return_value=0)
 attachment_db_mod._build_mcp_presigned_url = MagicMock(side_effect=lambda url: url)
-sys.modules["management.db.file.attachment"] = attachment_db_mod
+sys.modules["database.attachment_db"] = attachment_db_mod
 
 # Mock nexent.multi_modal.utils
 nexent_utils_mod = types.ModuleType("nexent.multi_modal.utils")
@@ -191,38 +173,37 @@ services_package = types.ModuleType("services")
 services_package.__path__ = [str(Path(__file__).resolve().parents[3] / "backend/services")]
 
 # Mock runtime_state_service
-runtime_state_service_mod = types.ModuleType("infrastructure.redis.run_state")
+runtime_state_service_mod = types.ModuleType("management.services.agent.run_state")
 runtime_state_service_mod.runtime_state_service = MagicMock()
 runtime_state_service_mod.runtime_state_service.enabled = False
 runtime_state_service_mod.runtime_state_service.acquire_idempotency_async = AsyncMock(return_value=True)
 runtime_state_service_mod.runtime_state_service.release_idempotency_async = AsyncMock()
 runtime_state_service_mod.runtime_state_service.consume_rate_limit_async = AsyncMock(return_value=1)
-sys.modules["infrastructure.redis.run_state"] = runtime_state_service_mod
+sys.modules["management.services.agent.run_state"] = runtime_state_service_mod
 
 # Mock agent_service
-agent_service_mod = types.ModuleType("management.services.agent.management")
+agent_service_mod = types.ModuleType("management.services.agent.service")
 agent_service_mod.get_agent_by_name_impl = MagicMock(return_value={"agent_id": 1, "latest_version_no": 1})
-sys.modules["management.services.agent.management"] = agent_service_mod
+sys.modules["management.services.agent.service"] = agent_service_mod
 
 # Mock runtime forwarding service
 runtime_proxy_mod = types.ModuleType("management.services.agent.runtime_client")
-runtime_proxy_mod.forward_northbound_run = AsyncMock()
-runtime_proxy_mod.forward_conversation_resume = AsyncMock()
+runtime_proxy_mod.forward_agent_run = AsyncMock()
 runtime_proxy_mod.forward_agent_stop = AsyncMock(return_value={"message": "stopped"})
 sys.modules["management.services.agent.runtime_client"] = runtime_proxy_mod
 
-thread_lifecycle_mod = types.ModuleType("management.thread_management")
-thread_lifecycle_mod.config_thread_manager = MagicMock()
+thread_lifecycle_mod = types.ModuleType("infrastructure.concurrency")
+thread_lifecycle_mod.northbound_thread_manager = MagicMock()
 
 
 async def _run_managed_test_task(_lane, _spec, func, *args, **kwargs):
     return func(*args, **kwargs)
 
 
-thread_lifecycle_mod.config_thread_manager.run = AsyncMock(
+thread_lifecycle_mod.northbound_thread_manager.run = AsyncMock(
     side_effect=_run_managed_test_task
 )
-sys.modules["management.thread_management"] = thread_lifecycle_mod
+sys.modules["infrastructure.concurrency"] = thread_lifecycle_mod
 
 # Mock conversation_management_service
 conv_mgmt_mod = types.ModuleType("management.services.conversation.service")
@@ -283,7 +264,7 @@ services_package.knowledge_scope_service = knowledge_scope_service_mod
 services_package.vectordatabase_service = vectordatabase_service_mod
 sys.modules["services"] = services_package
 
-# Mock contracts.agent - create stub classes
+# Mock consts.model - create stub classes
 class AgentRequestStub:
     def __init__(self, **kwargs):
         for k, v in kwargs.items():
@@ -292,13 +273,13 @@ class AgentRequestStub:
 class ToolParamsRequestStub:
     pass
 
-consts_model_mod = types.ModuleType("contracts.agent")
+consts_model_mod = types.ModuleType("consts.model")
 consts_model_mod.AgentRequest = AgentRequestStub
 consts_model_mod.ToolParamsRequest = ToolParamsRequestStub
-install_business_contract_stubs(consts_model_mod)
+sys.modules["consts.model"] = consts_model_mod
 
 # Now import the module under test
-from management.services import northbound as ns
+from services import northbound_service as ns
 
 
 class MockNorthboundContext:
@@ -325,7 +306,7 @@ def reset_test_isolation():
     agent_version_mod.list_published_agents_impl.return_value = [
         {"agent_id": 1, "name": "test_agent", "description": "Test agent"}
     ]
-    runtime_proxy_mod.forward_northbound_run.reset_mock(side_effect=True)
+    runtime_proxy_mod.forward_agent_run.reset_mock(side_effect=True)
     runtime_proxy_mod.forward_agent_stop.reset_mock(side_effect=True)
     runtime_proxy_mod.forward_agent_stop.return_value = {"message": "stopped"}
     yield
@@ -665,7 +646,7 @@ class TestStartStreamingChat:
             yield b"data: {\"type\": \"final_answer\", \"content\": \"ok\"}\n\n"
 
         mock_response.body_iterator = response_chunks()
-        runtime_proxy_mod.forward_northbound_run.return_value = mock_response
+        runtime_proxy_mod.forward_agent_run.return_value = mock_response
 
         with patch.object(ns, 'check_and_consume_rate_limit', new_callable=AsyncMock), \
                 patch.object(ns, 'idempotency_start', new_callable=AsyncMock), \
@@ -697,7 +678,7 @@ class TestStartStreamingChat:
         mock_response = MagicMock()
         mock_response.headers = {}
         mock_response.status_code = 200
-        runtime_proxy_mod.forward_northbound_run.return_value = mock_response
+        runtime_proxy_mod.forward_agent_run.return_value = mock_response
 
         with patch.object(ns, "check_and_consume_rate_limit", new_callable=AsyncMock), \
                 patch.object(ns, "idempotency_start", new_callable=AsyncMock), \
@@ -721,7 +702,9 @@ class TestStartStreamingChat:
             user_id=ctx.user_id,
             agent_id=99,
         )
-        forwarded_request = runtime_proxy_mod.forward_northbound_run.await_args.args[0]
+        forwarded_request = runtime_proxy_mod.forward_agent_run.call_args.kwargs[
+            "agent_request"
+        ]
         assert forwarded_request.version_no is None
 
     async def test_start_streaming_chat_logs_token_usage(self):
@@ -731,7 +714,7 @@ class TestStartStreamingChat:
         mock_response = MagicMock()
         mock_response.headers = {}
         mock_response.status_code = 200
-        runtime_proxy_mod.forward_northbound_run.return_value = mock_response
+        runtime_proxy_mod.forward_agent_run.return_value = mock_response
 
         with patch.object(ns, 'check_and_consume_rate_limit', new_callable=AsyncMock), \
                 patch.object(ns, 'idempotency_start', new_callable=AsyncMock), \
@@ -771,7 +754,7 @@ class TestStartStreamingChat:
         mock_response = MagicMock()
         mock_response.headers = {}
         mock_response.status_code = 200
-        runtime_proxy_mod.forward_northbound_run.return_value = mock_response
+        runtime_proxy_mod.forward_agent_run.return_value = mock_response
 
         async def mock_get_history(*args, **kwargs):
             return {"data": {"history": []}}
@@ -797,7 +780,7 @@ class TestStartStreamingChat:
         mock_response = MagicMock()
         mock_response.headers = {}
         mock_response.status_code = 200
-        runtime_proxy_mod.forward_northbound_run.return_value = mock_response
+        runtime_proxy_mod.forward_agent_run.return_value = mock_response
 
         async def mock_get_history(*args, **kwargs):
             return {"data": {"history": []}}
@@ -823,7 +806,7 @@ class TestStartStreamingChat:
         mock_response = MagicMock()
         mock_response.headers = {}
         mock_response.status_code = 200
-        runtime_proxy_mod.forward_northbound_run.return_value = mock_response
+        runtime_proxy_mod.forward_agent_run.return_value = mock_response
 
         with patch.object(ns, 'check_and_consume_rate_limit', new_callable=AsyncMock), \
                 patch.object(ns, 'idempotency_start', new_callable=AsyncMock), \
@@ -841,7 +824,9 @@ class TestStartStreamingChat:
             )
 
             mock_norm.assert_called_once()
-            forwarded_request = runtime_proxy_mod.forward_northbound_run.await_args.args[0]
+            forwarded_request = runtime_proxy_mod.forward_agent_run.call_args.kwargs[
+                "agent_request"
+            ]
             assert forwarded_request.minio_files == [{"name": "file.txt"}]
 
     async def test_start_streaming_chat_with_model_id_override(self):
@@ -852,7 +837,7 @@ class TestStartStreamingChat:
         mock_response = MagicMock()
         mock_response.headers = {}
         mock_response.status_code = 200
-        runtime_proxy_mod.forward_northbound_run.return_value = mock_response
+        runtime_proxy_mod.forward_agent_run.return_value = mock_response
 
         async def mock_get_history(*args, **kwargs):
             return {"data": {"history": []}}
@@ -870,11 +855,12 @@ class TestStartStreamingChat:
             )
 
             # Verify run_agent_stream was called with an AgentRequest that has the override model_id
-            agent_request, forwarded_user, forwarded_tenant = runtime_proxy_mod.forward_northbound_run.await_args.args
+            call_kwargs = runtime_proxy_mod.forward_agent_run.call_args.kwargs
+            agent_request = call_kwargs.get("agent_request")
             assert agent_request is not None
             assert getattr(agent_request, "model_id", None) == override_model_id
-            assert forwarded_user == ctx.user_id
-            assert forwarded_tenant == ctx.tenant_id
+            assert call_kwargs["user_id"] == ctx.user_id
+            assert call_kwargs["tenant_id"] == ctx.tenant_id
 
     async def test_start_streaming_chat_model_id_null_uses_agent_default(self):
         """Test that omitting model_id results in None, preserving agent's default model."""
@@ -883,7 +869,7 @@ class TestStartStreamingChat:
         mock_response = MagicMock()
         mock_response.headers = {}
         mock_response.status_code = 200
-        runtime_proxy_mod.forward_northbound_run.return_value = mock_response
+        runtime_proxy_mod.forward_agent_run.return_value = mock_response
 
         async def mock_get_history(*args, **kwargs):
             return {"data": {"history": []}}
@@ -900,7 +886,8 @@ class TestStartStreamingChat:
                 # model_id not provided -> defaults to None
             )
 
-            agent_request, forwarded_user, forwarded_tenant = runtime_proxy_mod.forward_northbound_run.await_args.args
+            call_kwargs = runtime_proxy_mod.forward_agent_run.call_args.kwargs
+            agent_request = call_kwargs.get("agent_request")
             assert agent_request is not None
             assert getattr(agent_request, "model_id", None) is None
 
@@ -912,7 +899,7 @@ class TestStartStreamingChat:
         mock_response = MagicMock()
         mock_response.headers = {}
         mock_response.status_code = 200
-        runtime_proxy_mod.forward_northbound_run.return_value = mock_response
+        runtime_proxy_mod.forward_agent_run.return_value = mock_response
 
         with patch.object(ns, 'check_and_consume_rate_limit', new_callable=AsyncMock), \
                 patch.object(ns, 'idempotency_start', new_callable=AsyncMock), \
@@ -931,7 +918,8 @@ class TestStartStreamingChat:
             )
 
             mock_norm.assert_called_once()
-            agent_request, forwarded_user, forwarded_tenant = runtime_proxy_mod.forward_northbound_run.await_args.args
+            call_kwargs = runtime_proxy_mod.forward_agent_run.call_args.kwargs
+            agent_request = call_kwargs.get("agent_request")
             assert agent_request is not None
             assert getattr(agent_request, "model_id", None) == 99
 
@@ -946,7 +934,7 @@ class TestStartStreamingChat:
         mock_response.headers = {"x-existing": "1"}
         mock_response.media_type = "text/event-stream"
         mock_response.body_iterator = _body_iterator()
-        runtime_proxy_mod.forward_northbound_run.return_value = mock_response
+        runtime_proxy_mod.forward_agent_run.return_value = mock_response
 
         with patch.object(ns, "check_and_consume_rate_limit", new_callable=AsyncMock), \
                 patch.object(ns, "idempotency_start", new_callable=AsyncMock), \
@@ -1604,19 +1592,36 @@ class TestStartStreamingChatErrorHandling:
                 )
 
 
-    async def test_start_streaming_chat_surfaces_agentos_handoff_errors(self):
-        failure = RuntimeError("AgentOS could not persist turn")
-        runtime_proxy_mod.forward_northbound_run.side_effect = failure
-        with (
-            patch.object(ns, "check_and_consume_rate_limit", new_callable=AsyncMock),
-            patch.object(ns, "idempotency_start", new_callable=AsyncMock),
-            patch.object(ns, "_release_idempotency_after_delay", new_callable=AsyncMock),
-            patch.object(ns, "get_conversation_history_internal", new_callable=AsyncMock,
-                         return_value={"data": {"history": []}}),
-        ):
-            with pytest.raises(RuntimeError, match="AgentOS could not persist turn") as error:
-                await ns.start_streaming_chat(MockNorthboundContext(token_id=0), 123, "test_agent", "test query")
-        assert error.value is failure
+    async def test_start_streaming_chat_save_message_error(self):
+        """Test that save_conversation_user error is wrapped properly."""
+        ctx = MockNorthboundContext(token_id=0)
+
+        mock_response = MagicMock()
+        mock_response.headers = {}
+        mock_response.status_code = 200
+        runtime_proxy_mod.forward_agent_run.return_value = mock_response
+
+        async def mock_get_history(*args, **kwargs):
+            return {"data": {"history": []}}
+
+        with patch.object(ns, 'check_and_consume_rate_limit', new_callable=AsyncMock), \
+                patch.object(ns, 'idempotency_start', new_callable=AsyncMock), \
+                patch.object(ns, 'idempotency_end', new_callable=AsyncMock), \
+                patch.object(ns, 'get_conversation_history_internal', side_effect=mock_get_history), \
+                patch.object(
+                    ns.northbound_thread_manager,
+                    'run',
+                    new_callable=AsyncMock,
+                    side_effect=Exception("DB error"),
+                ):
+            with pytest.raises(Exception) as exc_info:
+                await ns.start_streaming_chat(
+                    ctx=ctx,
+                    conversation_id=123,
+                    agent_name="test_agent",
+                    query="test query"
+                )
+            assert "Failed to persist user message" in str(exc_info.value)
 
     async def test_start_streaming_chat_token_logging_failure(self):
         """Test that token logging failure is handled gracefully."""
@@ -1625,7 +1630,7 @@ class TestStartStreamingChatErrorHandling:
         mock_response = MagicMock()
         mock_response.headers = {}
         mock_response.status_code = 200
-        runtime_proxy_mod.forward_northbound_run.return_value = mock_response
+        runtime_proxy_mod.forward_agent_run.return_value = mock_response
         token_db_mod.log_token_usage.side_effect = Exception("Logging failed")
 
         async def mock_get_history(*args, **kwargs):
@@ -1669,7 +1674,10 @@ class TestStartStreamingChatErrorHandling:
                     "agent_id": 42,
                     "latest_version_no": 5
                 }), \
-                patch.object(ns, 'forward_northbound_run', new_callable=AsyncMock, return_value=mock_response) as mock_stream:
+                patch.object(ns, 'save_conversation_user', side_effect=lambda *args: None), \
+                patch.object(ns, 'forward_agent_run', new_callable=AsyncMock, return_value=mock_response) as mock_stream:
+            conv_mgmt_mod.save_conversation_user.reset_mock()
+
             await ns.start_streaming_chat(
                 ctx=ctx,
                 conversation_id=123,
@@ -1678,24 +1686,48 @@ class TestStartStreamingChatErrorHandling:
             )
 
             mock_stream.assert_called_once()
-            request = mock_stream.await_args.args[0]
-            assert request.version_no == 5
-            assert request.agent_id == 42
+            call_kwargs = mock_stream.call_args.kwargs
+            assert call_kwargs["agent_request"].version_no == 5
+            assert call_kwargs["agent_request"].agent_id == 42
 
-    async def test_chat_hands_off_the_owned_turn_to_agentos(self):
-        context = MockNorthboundContext(token_id=0)
-        response = MagicMock(status_code=200, headers={})
-        with (
-            patch.object(ns, "check_and_consume_rate_limit", new_callable=AsyncMock),
-            patch.object(ns, "idempotency_start", new_callable=AsyncMock),
-            patch.object(ns, "_release_idempotency_after_delay", new_callable=AsyncMock),
-            patch.object(ns, "get_conversation_history_internal", new_callable=AsyncMock,
-                         return_value={"data": {"history": []}}),
-            patch.object(ns, "forward_northbound_run", new_callable=AsyncMock, return_value=response) as forward,
-        ):
-            assert await ns.start_streaming_chat(context, 123, "test_agent", "test query") is response
-        request, user, tenant = forward.await_args.args
-        assert (request.conversation_id, request.query, user, tenant) == (123, "test query", context.user_id, context.tenant_id)
+    async def test_tc_tlm_009_start_streaming_chat_uses_managed_control_io(self, mocker):
+        """User persistence must use the northbound control-I/O lane."""
+        ctx = MockNorthboundContext(token_id=0)
+
+        mock_response = MagicMock()
+        mock_response.headers = {}
+        mock_response.status_code = 200
+        runtime_proxy_mod.forward_agent_run.return_value = mock_response
+
+        async def mock_get_history(*args, **kwargs):
+            return {"data": {"history": []}}
+
+        async def mock_managed_run(lane, spec, func, *args, **kwargs):
+            assert lane == "control-io"
+            assert spec.task_name == "northbound-save-user-message"
+            func(*args)
+            return None
+
+        mock_manager = MagicMock()
+        mock_manager.run = AsyncMock(side_effect=mock_managed_run)
+
+        with patch.object(ns, 'check_and_consume_rate_limit', new_callable=AsyncMock), \
+                patch.object(ns, 'idempotency_start', new_callable=AsyncMock), \
+                patch.object(ns, 'idempotency_end', new_callable=AsyncMock), \
+                patch.object(ns, 'get_conversation_history_internal', side_effect=mock_get_history), \
+                patch.object(ns, 'save_conversation_user') as mock_save, \
+                patch.object(ns, 'northbound_thread_manager', mock_manager):
+            mock_save.reset_mock()
+
+            await ns.start_streaming_chat(
+                ctx=ctx,
+                conversation_id=123,
+                agent_name="test_agent",
+                query="test query"
+            )
+
+            assert mock_save.call_count == 1
+            mock_manager.run.assert_awaited_once()
 
     async def test_start_streaming_chat_get_agent_by_name_impl_error_wrapped(self):
         """Test that get_agent_by_name_impl error is wrapped by outer exception handler.
@@ -1739,7 +1771,7 @@ class TestStopChatErrorHandling:
         token_db_mod.log_token_usage.side_effect = Exception("Logging failed")
 
         with patch(
-            "management.services.northbound.forward_agent_stop",
+            "services.northbound_service.forward_agent_stop",
             new_callable=AsyncMock,
             return_value={"message": "stopped"},
         ):
@@ -1873,7 +1905,7 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_parse_s3_url_error(self):
         """Test that parse_s3_url ValueError is converted to ValueError."""
-        with patch("management.services.northbound.parse_s3_url", side_effect=ValueError("Parse error")):
+        with patch("services.northbound_service.parse_s3_url", side_effect=ValueError("Parse error")):
             with pytest.raises(ValueError) as exc_info:
                 ns._normalize_northbound_attachments(
                     ["s3://bucket/file.txt"],
@@ -1884,8 +1916,8 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_permission_error_invalid_url(self):
         """Test that PermissionError with invalid URL is converted to ValueError."""
-        with patch("management.services.northbound.parse_s3_url", return_value=("bucket", "path/file.txt")), \
-                patch("management.services.northbound.validate_urls_access",
+        with patch("services.northbound_service.parse_s3_url", return_value=("bucket", "path/file.txt")), \
+                patch("services.northbound_service.validate_urls_access",
                       side_effect=PermissionError("Invalid S3 URL format: bad")):
             with pytest.raises(ValueError) as exc_info:
                 ns._normalize_northbound_attachments(
@@ -1926,7 +1958,7 @@ class TestNormalizeAttachmentsErrorHandling:
     def test_normalize_attachments_permission_denied(self):
         """Test that a generic PermissionError is re-raised as-is."""
         with patch(
-            "management.services.northbound.validate_urls_access",
+            "services.northbound_service.validate_urls_access",
             side_effect=PermissionError("Access denied: You don't have permission to access this file")
         ):
             with pytest.raises(PermissionError) as exc_info:
@@ -1935,12 +1967,12 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_s3_url_success(self):
         """Test successful normalization of an s3:// URL with assertions on collaborator calls."""
-        with patch("management.services.northbound.validate_urls_access") as mock_validate, \
-                patch("management.services.northbound.get_file_url", return_value={
+        with patch("services.northbound_service.validate_urls_access") as mock_validate, \
+                patch("services.northbound_service.get_file_url", return_value={
                     "success": True,
                     "url": "https://proxy.example/file"
                 }) as mock_get_url, \
-                patch("management.services.northbound.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
+                patch("services.northbound_service.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
             result = ns._normalize_northbound_attachments(
                 ["s3://nexent/attachments/user123/report.pdf"],
                 "user123",
@@ -1968,12 +2000,12 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_no_presigned_url(self):
         """Test that presigned_url is omitted when get_file_url returns no url."""
-        with patch("management.services.northbound.validate_urls_access"), \
-                patch("management.services.northbound.get_file_url", return_value={
+        with patch("services.northbound_service.validate_urls_access"), \
+                patch("services.northbound_service.get_file_url", return_value={
                     "success": True,
                     "url": None
                 }), \
-                patch("management.services.northbound.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
+                patch("services.northbound_service.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
             result = ns._normalize_northbound_attachments(
                 ["s3://nexent/attachments/user123/report.pdf"],
                 "user123",
@@ -1983,8 +2015,8 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_relative_path(self):
         """Test support for attachments/xxx.md relative path format."""
-        with patch("management.services.northbound.validate_urls_access") as mock_validate, \
-                patch("management.services.northbound.get_file_url", return_value={
+        with patch("services.northbound_service.validate_urls_access") as mock_validate, \
+                patch("services.northbound_service.get_file_url", return_value={
                     "success": True,
                     "url": "https://proxy.example/file"
                 }) as mock_get_url:
@@ -2015,8 +2047,8 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_nexent_path(self):
         """Test support for nexent/xxx.md path format."""
-        with patch("management.services.northbound.validate_urls_access") as mock_validate, \
-                patch("management.services.northbound.get_file_url", return_value={
+        with patch("services.northbound_service.validate_urls_access") as mock_validate, \
+                patch("services.northbound_service.get_file_url", return_value={
                     "success": True,
                     "url": "https://proxy.example/file"
                 }) as mock_get_url:
@@ -2047,8 +2079,8 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_absolute_path(self):
         """Test support for /nexent/xxx.md absolute path format."""
-        with patch("management.services.northbound.validate_urls_access") as mock_validate, \
-                patch("management.services.northbound.get_file_url", return_value={
+        with patch("services.northbound_service.validate_urls_access") as mock_validate, \
+                patch("services.northbound_service.get_file_url", return_value={
                     "success": True,
                     "url": "https://proxy.example/file"
                 }) as mock_get_url:
@@ -2159,10 +2191,10 @@ class TestNorthboundFileDescriptorAndUpload:
         mock_file.filename = "report.pdf"
 
         with patch(
-            "management.services.northbound.resolve_minio_upload_folder",
+            "services.northbound_service.resolve_minio_upload_folder",
             return_value="attachments/user123"
         ), patch(
-            "management.services.northbound.upload_to_minio",
+            "services.northbound_service.upload_to_minio",
             AsyncMock(return_value=[{
                 "success": True,
                 "file_name": "report.pdf",
@@ -2209,10 +2241,10 @@ class TestNorthboundFileDescriptorAndUpload:
         mock_file.filename = "report.pdf"
 
         with patch(
-            "management.services.northbound.resolve_minio_upload_folder",
+            "services.northbound_service.resolve_minio_upload_folder",
             return_value="attachments/user123"
         ), patch(
-            "management.services.northbound.upload_to_minio",
+            "services.northbound_service.upload_to_minio",
             AsyncMock(return_value=[{
                 "success": False,
                 "file_name": "report.pdf",
@@ -2238,10 +2270,10 @@ class TestNorthboundFileDescriptorAndUpload:
         mock_file2.filename = "image.png"
 
         with patch(
-            "management.services.northbound.resolve_minio_upload_folder",
+            "services.northbound_service.resolve_minio_upload_folder",
             return_value="attachments/user123"
         ), patch(
-            "management.services.northbound.upload_to_minio",
+            "services.northbound_service.upload_to_minio",
             AsyncMock(return_value=[
                 {
                     "success": True,
@@ -2271,7 +2303,7 @@ async def test_runtime_error_is_not_prefixed_with_conversation_created():
     async def chunks():
         yield b'{"message":"Agent run already active"}'
 
-    runtime_proxy_mod.forward_northbound_run.return_value = StreamingResponse(chunks(), status_code=409)
+    runtime_proxy_mod.forward_agent_run.return_value = StreamingResponse(chunks(), status_code=409)
     with patch.object(ns, "check_and_consume_rate_limit", new_callable=AsyncMock), \
             patch.object(ns, "idempotency_start", new_callable=AsyncMock), \
             patch.object(ns, "get_conversation_history_internal", new_callable=AsyncMock, return_value={"data": {}}):
@@ -2296,7 +2328,7 @@ async def test_inaccessible_chat_rejected_before_persistence(unavailable):
             )
     ns.get_conversation_service.assert_called_once_with(987, "user-1", "tenant-1")
     conv_mgmt_mod.save_conversation_user.assert_not_called()
-    runtime_proxy_mod.forward_northbound_run.assert_not_awaited()
+    runtime_proxy_mod.forward_agent_run.assert_not_awaited()
     idempotency.assert_not_awaited()
 
 

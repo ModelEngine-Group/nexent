@@ -9,9 +9,7 @@ from typing import Any
 
 from rapidfuzz import fuzz
 
-from contracts.constants.constants import MANAGED_KNOWLEDGE_TOOL_NAMES as MANAGED_KNOWLEDGE_NAMES
-
-
+MANAGED_KNOWLEDGE_NAMES = {"knowledge_base_search", "aidp_search"}
 _GENERIC_TERMS = {
     "知识库",
     "知识",
@@ -75,8 +73,8 @@ def load_visible_knowledge(
             and str(row.get("resource_status") or "ACTIVE").upper() == "ACTIVE"
         ]
 
-    from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-    from management.db.knowledge_base.repository import get_knowledge_metadata_by_index_names
+    from consts.const import ASSET_OWNER_TENANT_ID
+    from database.knowledge_db import get_knowledge_metadata_by_index_names
     from management.services.knowledge_base.common import get_vector_db_core
     from management.services.knowledge_base.service import ElasticSearchService
 

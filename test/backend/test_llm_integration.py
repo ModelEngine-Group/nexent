@@ -13,28 +13,20 @@ from unittest.mock import patch, MagicMock
 # Add backend to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'backend'))
 
-# Mock infrastructure.rdb.client and MinioClient before any imports to avoid MinIO initialization
+# Mock database.client and MinioClient before any imports to avoid MinIO initialization
 class _MinioClient:
     pass
 
-if "infrastructure.rdb.client" not in sys.modules:
-    database_client_mod = types.ModuleType("infrastructure.rdb.client")
+if "database.client" not in sys.modules:
+    database_client_mod = types.ModuleType("database.client")
     database_client_mod.MinioClient = _MinioClient
-    sys.modules["infrastructure.rdb.client"] = database_client_mod
-    sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-    from test.common.database_stubs import install_serialization_stub
-    install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-    from test.common.database_stubs import install_serialization_stub
-    install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+    sys.modules["database.client"] = database_client_mod
 
-# Mock infrastructure.rdb.client as well
-if "infrastructure.rdb.client" not in sys.modules:
-    backend_db_client_mod = types.ModuleType("infrastructure.rdb.client")
+# Mock backend.database.client as well
+if "backend.database.client" not in sys.modules:
+    backend_db_client_mod = types.ModuleType("backend.database.client")
     backend_db_client_mod.MinioClient = _MinioClient
-    sys.modules["infrastructure.rdb.client"] = backend_db_client_mod
-    sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-    from test.common.database_stubs import install_serialization_stub
-    install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+    sys.modules["backend.database.client"] = backend_db_client_mod
 
 # Ensure database module exists as a package (needs __path__ attribute)
 if "database" not in sys.modules:
@@ -42,24 +34,23 @@ if "database" not in sys.modules:
     database_mod.__path__ = []  # Make it a package
     sys.modules["database"] = database_mod
 
-# Mock management.db.model.repository module to avoid MinIO initialization
-if "management.db.model.repository" not in sys.modules:
-    model_mgmt_db_mod = types.ModuleType("management.db.model.repository")
+# Mock database.model_management_db module to avoid MinIO initialization
+if "database.model_management_db" not in sys.modules:
+    model_mgmt_db_mod = types.ModuleType("database.model_management_db")
     model_mgmt_db_mod.get_model_by_model_id = MagicMock(return_value=None)
-    sys.modules["management.db.model.repository"] = model_mgmt_db_mod
+    sys.modules["database.model_management_db"] = model_mgmt_db_mod
     setattr(sys.modules["database"], "model_management_db", model_mgmt_db_mod)
 
-# Mock management.db.configuration.tenant to avoid import errors
-if "management.db.configuration.tenant" not in sys.modules:
-    tenant_config_db_mod = types.ModuleType("management.db.configuration.tenant")
+# Mock database.tenant_config_db to avoid import errors
+if "database.tenant_config_db" not in sys.modules:
+    tenant_config_db_mod = types.ModuleType("database.tenant_config_db")
     # Mock all functions that config_utils imports
     tenant_config_db_mod.delete_config_by_tenant_config_id = MagicMock()
     tenant_config_db_mod.get_all_configs_by_tenant_id = MagicMock()
-    tenant_config_db_mod.get_configs_by_tenant_id_and_keys = MagicMock(return_value={})
     tenant_config_db_mod.get_single_config_info = MagicMock()
     tenant_config_db_mod.insert_config = MagicMock()
     tenant_config_db_mod.update_config_by_tenant_config_id_and_data = MagicMock()
-    sys.modules["management.db.configuration.tenant"] = tenant_config_db_mod
+    sys.modules["database.tenant_config_db"] = tenant_config_db_mod
     setattr(sys.modules["database"], "tenant_config_db", tenant_config_db_mod)
 
 from management.services.knowledge_base.summary import summarize_document, summarize_cluster
@@ -87,7 +78,7 @@ class TestLLMIntegration:
         
         # Mock get_model_by_model_id to return None (no config found)
         # Use the already mocked module and just ensure it returns None
-        from management.db.model import repository as model_mgmt_db
+        import database.model_management_db as model_mgmt_db
         model_mgmt_db.get_model_by_model_id = MagicMock(return_value=None)
         
         # Test with model_id and tenant_id but no actual LLM call (will fallback due to missing config)
@@ -125,7 +116,7 @@ class TestLLMIntegration:
         
         # Mock get_model_by_model_id to return None (no config found)
         # Use the already mocked module and just ensure it returns None
-        from management.db.model import repository as model_mgmt_db
+        import database.model_management_db as model_mgmt_db
         model_mgmt_db.get_model_by_model_id = MagicMock(return_value=None)
         
         result = summarize_cluster(

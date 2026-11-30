@@ -23,8 +23,8 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 backend_dir = os.path.abspath(os.path.join(current_dir, "../../../backend"))
 sys.path.append(backend_dir)
 
-from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, QuotaExceededError
+from consts.error_code import ErrorCode
+from consts.exceptions import AppException, QuotaExceededError
 
 # Patch environment variables before any imports that might use them
 # Environment variables are now configured in conftest.py
@@ -41,8 +41,8 @@ minio_mock._ensure_bucket_exists = MagicMock()
 minio_mock.client = MagicMock()
 patch('nexent.storage.storage_client_factory.create_storage_client_from_config', return_value=storage_client_mock).start()
 patch('nexent.storage.minio_config.MinIOStorageConfig.validate', lambda self: None).start()
-patch('infrastructure.object_storage.client.MinioClient', return_value=minio_mock).start()
-patch('infrastructure.object_storage.client.minio_client', minio_mock).start()
+patch('backend.database.client.MinioClient', return_value=minio_mock).start()
+patch('backend.database.client.minio_client', minio_mock).start()
 
 # Stub Elasticsearch service module to avoid initializing real client during import
 services_stub = types.ModuleType('services')
@@ -76,9 +76,6 @@ knowledge_storage_stub.resolve_storage_context = MagicMock(return_value=None)
 knowledge_storage_stub.resolve_storage_object_access = MagicMock(return_value=False)
 knowledge_storage_stub.commit_uploaded_object = MagicMock(return_value={"storage_object_id": 1})
 knowledge_storage_stub.compensate_uploaded_objects = MagicMock()
-knowledge_storage_stub.get_committed_bytes_by_kb = MagicMock(return_value=0)
-knowledge_storage_stub.get_committed_source_bytes_by_paths = MagicMock(return_value=0)
-knowledge_storage_stub.get_tenant_committed_source_bytes = MagicMock(return_value=0)
 sys.modules['management.services.knowledge_base.storage'] = knowledge_storage_stub
 setattr(services_stub, 'knowledge_storage_service', knowledge_storage_stub)
 
@@ -118,14 +115,14 @@ list_files_impl = file_management_service.list_files_impl
 def setup_patches():
     """Setup global patches for the test module"""
     patches = [
-        patch('infrastructure.rdb.client.db_client', MagicMock()),
-        patch('management.db.file.attachment.minio_client', minio_mock),
-        patch('management.db.file.attachment.upload_fileobj', MagicMock()),
-        patch('management.db.file.attachment.get_file_url', MagicMock()),
-        patch('management.db.file.attachment.get_content_type', MagicMock()),
-        patch('management.db.file.attachment.get_file_stream', MagicMock()),
-        patch('management.db.file.attachment.delete_file', MagicMock()),
-        patch('management.db.file.attachment.list_files', MagicMock()),
+        patch('backend.database.client.db_client', MagicMock()),
+        patch('backend.database.attachment_db.minio_client', minio_mock),
+        patch('backend.database.attachment_db.upload_fileobj', MagicMock()),
+        patch('backend.database.attachment_db.get_file_url', MagicMock()),
+        patch('backend.database.attachment_db.get_content_type', MagicMock()),
+        patch('backend.database.attachment_db.get_file_stream', MagicMock()),
+        patch('backend.database.attachment_db.delete_file', MagicMock()),
+        patch('backend.database.attachment_db.list_files', MagicMock()),
         patch_import_context('management.services.file.service.create_file_records',
               side_effect=_stub_create_file_records),
         patch_import_context('management.services.file.service.transition_file_record',
@@ -155,18 +152,6 @@ def reset_knowledge_storage_stub():
     knowledge_storage_stub.resolve_storage_context.reset_mock(
         return_value=True,
         side_effect=True,
-    )
-    knowledge_storage_stub.resolve_storage_context.return_value = None
-
-
-@pytest.fixture(autouse=True)
-def _default_system_configuration(monkeypatch):
-    from test.backend.configuration.helpers import system_config_snapshot
-
-    monkeypatch.setattr(
-        file_management_service,
-        "get_config_snapshot",
-        lambda: system_config_snapshot(),
     )
     knowledge_storage_stub.resolve_storage_context.return_value = None
     knowledge_storage_stub.commit_uploaded_object.reset_mock(
@@ -205,31 +190,19 @@ class TestUploadFilesImpl:
 
         assert await _get_upload_size(fallback_upload) == 3
 
-        from test.backend.configuration.helpers import system_config_snapshot
-
-        monkeypatch.setattr(
-            file_management_service,
-            "get_config_snapshot",
-            lambda: system_config_snapshot(MAX_KNOWLEDGE_FILE_SIZE_MB=2),
-        )
-        oversized_upload = MagicMock(size=2 * 1024 * 1024 + 1, filename="large.pdf")
+        set_import_attribute(monkeypatch, file_management_service, "MAX_KNOWLEDGE_FILE_SIZE_BYTES", 2)
+        oversized_upload = MagicMock(size=3, filename="large.pdf")
         with pytest.raises(AppException) as exc_info:
             await _validate_knowledge_file_sizes([None, oversized_upload])
 
         assert exc_info.value.error_code == ErrorCode.FILE_TOO_LARGE
-        assert exc_info.value.details["limit_bytes"] == 2 * 1024 * 1024
+        assert exc_info.value.details["limit_bytes"] == 2
 
     @pytest.mark.asyncio
     async def test_local_knowledge_upload_validates_size_before_writing(self, monkeypatch):
         """Local knowledge-base uploads reject oversized files before save_upload_file."""
-        from test.backend.configuration.helpers import system_config_snapshot
-
-        monkeypatch.setattr(
-            file_management_service,
-            "get_config_snapshot",
-            lambda: system_config_snapshot(MAX_KNOWLEDGE_FILE_SIZE_MB=1),
-        )
-        oversized_upload = MagicMock(size=1024 * 1024 + 1, filename="large.pdf")
+        set_import_attribute(monkeypatch, file_management_service, "MAX_KNOWLEDGE_FILE_SIZE_BYTES", 1)
+        oversized_upload = MagicMock(size=2, filename="large.pdf")
         save_upload = AsyncMock(return_value=True)
 
         with patch_import_object_context(file_management_service, "save_upload_file", save_upload):
@@ -1173,7 +1146,7 @@ class TestGetFileUrlImpl:
             assert result["success"] is True
             assert result["url"] == "https://example.com/file.txt"
             mock_get_url.assert_called_once_with(
-                object_name="test/file.txt", expires=3600, external=False)
+                object_name="test/file.txt", expires=3600)
 
     @pytest.mark.asyncio
     async def test_get_file_url_impl_failure(self):
@@ -1193,17 +1166,7 @@ class TestGetFileUrlImpl:
             assert "File does not exist or cannot be accessed: File not found" in str(
                 exc_info.value)
             mock_get_url.assert_called_once_with(
-                object_name="nonexistent/file.txt", expires=3600, external=False)
-
-    @pytest.mark.asyncio
-    async def test_get_file_url_impl_forwards_external_opt_in(self):
-        """Partner direct-link callers opt into the external signing authority."""
-        mock_result = {"success": True, "url": "https://files.example.com/file.txt"}
-        with patch_import_context('management.services.file.service.get_file_url', MagicMock(return_value=mock_result)) as mock_get_url:
-            result = await get_file_url_impl(object_name="test/file.txt", expires=3600, external=True)
-            assert result == mock_result
-            mock_get_url.assert_called_once_with(
-                object_name="test/file.txt", expires=3600, external=True)
+                object_name="nonexistent/file.txt", expires=3600)
 
 
 class TestGetFileStreamImpl:
@@ -1265,64 +1228,6 @@ class TestGetFileStreamImpl:
                 object_name="nonexistent/file.txt")
 
 
-class TestGetFileStreamRawImpl:
-    """True-streaming open: managed lane, unbuffered body, typed absence."""
-
-    @staticmethod
-    def _recording_run_blocking(mocker, calls):
-        async def fake_run_blocking(task_name, fn, *args, lane=None, owner=None, **kwargs):
-            calls.append({"task_name": task_name, "lane": lane, "owner": owner, "kwargs": kwargs})
-            return fn(*args, **kwargs)
-
-        return mocker.patch.object(file_management_service, "run_blocking", side_effect=fake_run_blocking)
-
-    @pytest.mark.asyncio
-    async def test_raw_stream_opens_through_managed_control_io_lane(self, mocker):
-        calls = []
-        self._recording_run_blocking(mocker, calls)
-        body = object()
-        mocker.patch.object(file_management_service, "get_file_stream_raw", return_value=body)
-        mocker.patch.object(file_management_service, "get_content_type", return_value="text/plain")
-
-        stream, content_type = await file_management_service.get_file_stream_raw_impl("test/file.txt")
-
-        assert stream is body  # unbuffered: the raw body itself, not a BytesIO copy
-        assert content_type == "text/plain"
-        assert calls == [{
-            "task_name": "open-storage-file-stream",
-            "lane": "control-io",
-            "owner": "config",
-            "kwargs": {"object_name": "test/file.txt"},
-        }]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("size", [None, 0, 7])
-    async def test_raw_stream_absence_probe_distinguishes_missing_from_existing(self, mocker, size):
-        calls = []
-        self._recording_run_blocking(mocker, calls)
-        mocker.patch.object(file_management_service, "get_file_stream_raw", return_value=None)
-        mocker.patch.object(file_management_service, "get_file_size_from_minio_strict", return_value=size)
-
-        with pytest.raises(Exception) as caught:
-            await file_management_service.get_file_stream_raw_impl("workspace/owner/report.txt")
-
-        assert isinstance(caught.value, file_management_service.NotFoundException) == (size is None)
-        assert calls[-1]["task_name"] == "probe-storage-file-size"
-        assert calls[-1]["lane"] == "control-io"
-
-    @pytest.mark.asyncio
-    async def test_raw_stream_preserves_storage_probe_errors(self, mocker):
-        calls = []
-        self._recording_run_blocking(mocker, calls)
-        mocker.patch.object(file_management_service, "get_file_stream_raw", return_value=None)
-        error = PermissionError("storage permission denied")
-        mocker.patch.object(file_management_service, "get_file_size_from_minio_strict", side_effect=error)
-
-        with pytest.raises(PermissionError) as caught:
-            await file_management_service.get_file_stream_raw_impl("workspace/owner/report.txt")
-        assert caught.value is error
-
-
 class TestDeleteFileImpl:
     """Test cases for delete_file_impl function"""
 
@@ -1367,7 +1272,7 @@ class TestDeleteFileImpl:
 
     @pytest.mark.asyncio
     async def test_delete_kb_source_requires_same_tenant_ledger_and_releases_charge(self):
-        ledger_module = types.ModuleType("management.db.knowledge_base.storage_object")
+        ledger_module = types.ModuleType("database.knowledge_storage_object_db")
         ledger_module.get_storage_object = MagicMock(return_value={"storage_object_id": 1})
         storage_module = types.ModuleType("management.services.knowledge_base.storage")
         storage_module.resolve_storage_reference = MagicMock(
@@ -1379,7 +1284,7 @@ class TestDeleteFileImpl:
         storage_module.release_storage_charge = MagicMock(return_value=True)
 
         with patch.dict(sys.modules, {
-            "management.db.knowledge_base.storage_object": ledger_module,
+            "database.knowledge_storage_object_db": ledger_module,
             "management.services.knowledge_base.storage": storage_module,
         }), patch_import_context(
             "management.services.file.service.delete_file",
@@ -1405,7 +1310,7 @@ class TestDeleteFileImpl:
 
     @pytest.mark.asyncio
     async def test_delete_kb_source_denies_missing_or_cross_tenant_ledger(self):
-        ledger_module = types.ModuleType("management.db.knowledge_base.storage_object")
+        ledger_module = types.ModuleType("database.knowledge_storage_object_db")
         ledger_module.get_storage_object = MagicMock(return_value=None)
         storage_module = types.ModuleType("management.services.knowledge_base.storage")
         storage_module.resolve_storage_reference = MagicMock(
@@ -1417,7 +1322,7 @@ class TestDeleteFileImpl:
         storage_module.release_storage_charge = MagicMock()
 
         with patch.dict(sys.modules, {
-            "management.db.knowledge_base.storage_object": ledger_module,
+            "database.knowledge_storage_object_db": ledger_module,
             "management.services.knowledge_base.storage": storage_module,
         }), patch_import_context(
             "management.services.file.service.delete_file",
@@ -1526,7 +1431,7 @@ class TestCheckFileAccess:
 
     def test_check_file_access_asset_owner_write_uses_storage_resolver(self):
         from management.services.file.service import check_file_access
-        from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+        from consts.const import ASSET_OWNER_TENANT_ID
 
         knowledge_storage_stub.resolve_storage_object_access.return_value = True
 
@@ -1545,7 +1450,7 @@ class TestCheckFileAccess:
 
     def test_check_file_access_denies_asset_owner_write_for_wrong_tenant(self):
         from management.services.file.service import check_file_access
-        from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+        from consts.const import ASSET_OWNER_TENANT_ID
 
         assert check_file_access(
             "attachments/asset_owner/user1/doc.pdf",
@@ -1645,7 +1550,7 @@ class TestCheckFileAccess:
     def test_check_file_access_asset_owner_prefix_requires_asset_owner_tenant(self):
         """Asset-owner attachment paths are restricted to the asset-owner tenant."""
         from management.services.file.service import check_file_access
-        from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+        from consts.const import ASSET_OWNER_TENANT_ID
 
         path = "attachments/asset_owner/user1/doc.pdf"
         assert check_file_access(path, "user1", ASSET_OWNER_TENANT_ID) is True
@@ -1657,7 +1562,7 @@ class TestResolveMinioUploadFolder:
 
     def test_asset_owner_tenant_uses_dedicated_prefix(self):
         from management.services.file.service import resolve_minio_upload_folder
-        from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+        from consts.const import ASSET_OWNER_TENANT_ID
 
         result = resolve_minio_upload_folder(
             folder="attachments",
@@ -2740,17 +2645,6 @@ class TestResolvePreviewFile:
             assert total_size == 1024
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("extension", ["html", "htm"])
-    async def test_html_preview_resolves_original_bytes_as_plain_text(self, extension):
-        from management.services.file.service import resolve_preview_file
-
-        object_name = f"attachments/user/report.{extension}"
-        with patch_import_context("management.services.file.service.file_exists", return_value=True), \
-             patch_import_context("management.services.file.service.get_file_size_from_minio", return_value=1024), \
-             patch_import_context("management.services.file.service.get_content_type", return_value="text/html"):
-            assert await resolve_preview_file(object_name) == (object_name, "text/plain", 1024)
-
-    @pytest.mark.asyncio
     async def test_office_cache_hit_returns_pdf_path(self):
         """When a valid cached PDF exists, returns converted PDF path without re-converting."""
         from management.services.file.service import resolve_preview_file
@@ -2793,7 +2687,7 @@ class TestResolvePreviewFile:
     async def test_file_too_large_raises_exception(self):
         """Files exceeding FILE_PREVIEW_SIZE_LIMIT raise FileTooLargeException."""
         from management.services.file.service import resolve_preview_file, FILE_PREVIEW_SIZE_LIMIT
-        from contracts.errors.exceptions import FileTooLargeException
+        from consts.exceptions import FileTooLargeException
 
         oversized = FILE_PREVIEW_SIZE_LIMIT + 1
         with patch_import_context('management.services.file.service.file_exists', return_value=True), \
@@ -2807,7 +2701,7 @@ class TestResolvePreviewFile:
     async def test_unsupported_file_type_raises_exception(self):
         """Unsupported content types raise UnsupportedFileTypeException."""
         from management.services.file.service import resolve_preview_file
-        from contracts.errors.exceptions import UnsupportedFileTypeException
+        from consts.exceptions import UnsupportedFileTypeException
 
         with patch_import_context('management.services.file.service.file_exists', return_value=True), \
              patch_import_context('management.services.file.service.get_file_size_from_minio', return_value=1024), \
@@ -2823,7 +2717,7 @@ class TestResolvePreviewFile:
     async def test_missing_direct_preview_file_raises_not_found(self):
         """Missing direct-preview file should raise NotFoundException instead of resolving as empty."""
         from management.services.file.service import resolve_preview_file
-        from contracts.errors.exceptions import NotFoundException
+        from consts.exceptions import NotFoundException
 
         with patch_import_context('management.services.file.service.file_exists', return_value=False):
             with pytest.raises(NotFoundException) as exc_info:
@@ -2859,7 +2753,7 @@ class TestGetPreviewStream:
     def test_raises_not_found_when_stream_is_none(self):
         """Raises NotFoundException when no-range stream source returns None."""
         from management.services.file.service import get_preview_stream
-        from contracts.errors.exceptions import NotFoundException
+        from consts.exceptions import NotFoundException
 
         with patch_import_context('management.services.file.service.get_file_stream_raw', return_value=None):
             with pytest.raises(NotFoundException) as exc_info:
@@ -2987,7 +2881,7 @@ class TestConvertOfficeToCachedPdf:
     async def test_http_error_re_raises_exception(self):
         """Non-200 HTTP response from data-process raises a sanitized OfficeConversionException."""
         from management.services.file.service import _convert_office_to_cached_pdf
-        from contracts.errors.exceptions import OfficeConversionException
+        from consts.exceptions import OfficeConversionException
 
         mock_response = MagicMock()
         mock_response.status_code = 503
@@ -3018,7 +2912,7 @@ class TestConvertOfficeToCachedPdf:
     async def test_copy_failure_re_raises_and_cleans_up_temp(self):
         """copy_file failure raises a sanitized OfficeConversionException and cleans up temp file."""
         from management.services.file.service import _convert_office_to_cached_pdf
-        from contracts.errors.exceptions import OfficeConversionException
+        from consts.exceptions import OfficeConversionException
 
         mock_response = MagicMock()
         mock_response.status_code = 200
@@ -3052,7 +2946,7 @@ class TestConvertOfficeToCachedPdf:
     async def test_office_conversion_exception_passthrough(self):
         """Existing OfficeConversionException should be re-raised without wrapping."""
         from management.services.file.service import _convert_office_to_cached_pdf
-        from contracts.errors.exceptions import OfficeConversionException
+        from consts.exceptions import OfficeConversionException
 
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(side_effect=OfficeConversionException("upstream conversion failed"))
@@ -3079,7 +2973,7 @@ class TestConvertOfficeToCachedPdf:
     async def test_non_office_exception_is_wrapped(self):
         """Unexpected exceptions should be wrapped as OfficeConversionException with cause."""
         from management.services.file.service import _convert_office_to_cached_pdf
-        from contracts.errors.exceptions import OfficeConversionException
+        from consts.exceptions import OfficeConversionException
 
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(side_effect=RuntimeError("network broken"))
@@ -3107,7 +3001,7 @@ class TestConvertOfficeToCachedPdf:
     async def test_reuses_existing_lock_for_same_object(self):
         """If a lock for object_name already exists, it is reused."""
         import asyncio as _asyncio
-        from management.services.file import service as _svc
+        import management.services.file.service as _svc
         from management.services.file.service import _convert_office_to_cached_pdf
 
         existing_lock = _asyncio.Lock()

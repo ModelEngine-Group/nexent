@@ -23,29 +23,21 @@ db_client_mock.as_dict = MagicMock()
 db_client_mock.filter_property = MagicMock()
 db_client_mock.MinioClient = MagicMock()
 
-sys.modules['infrastructure.rdb.client'] = db_client_mock
-sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-sys.modules['infrastructure.rdb.client'] = db_client_mock
-sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules['database.client'] = db_client_mock
+sys.modules['backend.database.client'] = db_client_mock
 
 # Mock database submodules
-sys.modules['management.db.mcp.market'] = MagicMock()
+sys.modules['database.market_mcp_db'] = MagicMock()
 sys.modules['database.market_review_db'] = MagicMock()
-sys.modules['management.db.mcp.remote'] = MagicMock()
-sys.modules['management.db.models'] = MagicMock()
-sys.modules['management.db.identity.user_tenant'] = MagicMock()
+sys.modules['database.remote_mcp_db'] = MagicMock()
+sys.modules['database.db_models'] = MagicMock()
+sys.modules['database.user_tenant_db'] = MagicMock()
 
-sys.modules['management.db.mcp.market'] = sys.modules['management.db.mcp.market']
+sys.modules['backend.database.market_mcp_db'] = sys.modules['database.market_mcp_db']
 sys.modules['backend.database.market_review_db'] = sys.modules['database.market_review_db']
-sys.modules['management.db.mcp.remote'] = sys.modules['management.db.mcp.remote']
-sys.modules['management.db.models'] = sys.modules['management.db.models']
-sys.modules['management.db.identity.user_tenant'] = sys.modules['management.db.identity.user_tenant']
+sys.modules['backend.database.remote_mcp_db'] = sys.modules['database.remote_mcp_db']
+sys.modules['backend.database.db_models'] = sys.modules['database.db_models']
+sys.modules['backend.database.user_tenant_db'] = sys.modules['database.user_tenant_db']
 
 storage_client_mock = MagicMock()
 minio_mock = MagicMock()
@@ -59,7 +51,7 @@ try:
 except Exception:
     pass
 
-from contracts.errors.exceptions import McpNotFoundError, McpNameConflictError, UnauthorizedError
+from consts.exceptions import McpNotFoundError, McpNameConflictError, UnauthorizedError
 
 from management.services.repository.mcp.service import (
     _to_community_card,
@@ -83,7 +75,7 @@ from management.services.repository.mcp.service import (
 )
 
 # Re-patch exception references in the module
-from management.services.repository.mcp import service as svc_mod
+import management.services.repository.mcp.service as svc_mod
 svc_mod.McpNotFoundError = McpNotFoundError
 svc_mod.McpNameConflictError = McpNameConflictError
 svc_mod.UnauthorizedError = UnauthorizedError
@@ -284,7 +276,7 @@ class TestToCommunityCard(unittest.TestCase):
 
     def test_container_port_included(self):
         """_to_community_card includes containerPort from source MCP record."""
-        with patch('management.db.mcp.remote.get_mcp_record_by_id_and_tenant') as mock_get:
+        with patch('database.remote_mcp_db.get_mcp_record_by_id_and_tenant') as mock_get:
             mock_get.return_value = {
                 "container_port": 8080,
                 "authorization_token": "tok",
@@ -312,10 +304,10 @@ class TestGetMcpReviewAdminScope(unittest.TestCase):
         self.assertEqual(result, "tid")
 
     @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
-    def test_unknown_legacy_role_cannot_grant_platform_scope(self, mock_get):
+    def test_super_admin_returns_none(self, mock_get):
         mock_get.return_value = {"user_role": "SUPER_ADMIN"}
-        with self.assertRaises(ValueError):
-            _get_mcp_review_admin_scope("uid", "tid")
+        result = _get_mcp_review_admin_scope("uid", "tid")
+        self.assertIsNone(result)
 
     @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
     def test_su_returns_none(self, mock_get):

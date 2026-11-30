@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import type { ReasoningEffort } from "@/types/modelConfig";
 import type { ConversationKnowledgeScope } from "@/types/knowledgeScope";
 
 export type WorkbenchMode =
@@ -20,9 +21,17 @@ export interface WorkbenchAgentMount {
 }
 
 export interface WorkbenchSessionConfig {
-  schema_version: 4;
+  schema_version: 3;
   mode: WorkbenchMode;
-  requested_output_tokens?: number;
+  model_id?: number;
+  generation_config: {
+    deep_thinking: boolean;
+    thinking_effort?: ReasoningEffort;
+    reasoning_budget_tokens?: number;
+    temperature?: number;
+    top_p?: number;
+    requested_output_tokens?: number;
+  };
   agent_mounts: WorkbenchAgentMount[];
   skill_mounts: WorkbenchSkillMount[];
   knowledge_scope?: ConversationKnowledgeScope;
@@ -56,20 +65,16 @@ export interface WorkbenchBootstrap {
 }
 
 export interface WorkbenchResourceControls {
-  agents: Array<{ id: number; name: string }>;
+  agentName?: string;
+  agents?: Array<{ id: number; name: string; remove: () => void }>;
   skills: Array<{ id: number; name: string }>;
   onSelectAgent: () => void;
-  onRemoveAgent: (id: number) => Promise<void>;
-  onRemoveSkill: (id: number) => Promise<void>;
+  onRemoveAgent: () => void;
+  creationActions?: import("react").ReactNode;
 }
 
 export interface WorkbenchComposerPresentation {
   mode: WorkbenchMode;
   onExitCreation: () => void;
-  allowsSessionKnowledge?: boolean;
-  onKnowledgeOpenChange?: (open: boolean) => void;
-  onKnowledgeRetry?: () => void;
-  knowledgePending?: boolean;
-  knowledgeUnavailable?: boolean;
   actions: import("react").ReactNode;
 }

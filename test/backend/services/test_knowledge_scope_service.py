@@ -5,9 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts.knowledge import ConversationKnowledgeScopeRequest
-from contracts.tool import ToolParamsRequest
-from contracts.errors.exceptions import ValidationError
+from backend.consts.model import ConversationKnowledgeScopeRequest, ToolParamsRequest
+from consts.exceptions import ValidationError
 from management.services.knowledge_base.scope import (
     ResolvedKnowledgeScope,
     STATIC_SCOPE_PATTERN,
@@ -27,7 +26,7 @@ from management.services.knowledge_base.scope import (
 
 def test_executable_roots_use_runtime_refs_without_agent_repository_reads(mocker):
     """UT-BE-WB-016/UT-BE-WB-023: same-name system nodes retain separate scopes."""
-    from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
+    from nexent.core.agents.agent_model import AgentConfig, ToolConfig
 
     def node(ref, index):
         return AgentConfig(
@@ -66,7 +65,7 @@ def test_executable_roots_use_runtime_refs_without_agent_repository_reads(mocker
 @pytest.mark.parametrize("child_ref", [None, "system:root"])
 def test_executable_knowledge_rejects_ambiguous_runtime_identity(child_ref, mocker):
     """UT-BE-WB-023: invalid executable identity fails before resource access."""
-    from nexent.core.agents.contracts.config import AgentConfig
+    from nexent.core.agents.agent_model import AgentConfig
 
     root = AgentConfig(runtime_ref="system:root", name="root", description="test", model_name="model", tools=[])
     root.worker_agents = [root.model_copy(update={"runtime_ref": child_ref})]
@@ -554,19 +553,3 @@ def test_runtime_resources_only_describe_effective_source():
     assert "本地1" in content
     assert "AIDP 知识库" not in content
     assert "当前会话已禁用" not in content
-
-
-@pytest.mark.parametrize("legacy", [None, {}, {"top_k": 0}, {"top_k": 99}, {"api_key": "unused"}])
-def test_retired_retrieval_config_is_not_part_of_knowledge_scope(legacy):
-    from contracts.agent import WorkbenchSessionConfig
-
-    raw = {"local": {"mode": "override", "knowledge_ids": ["12"]},
-           "aidp": {"mode": "disabled"}, "retrieval_config": legacy}
-    scope = ConversationKnowledgeScopeRequest.model_validate(raw)
-    assert "retrieval_config" not in scope.model_dump(mode="json")
-    assert scope.local.knowledge_ids == ["12"]
-    workbench = WorkbenchSessionConfig.model_validate({"mode": "generic_chat", "knowledge_scope": raw})
-    dumped = workbench.model_dump(mode="json")["knowledge_scope"]
-    assert "retrieval_config" not in dumped
-    assert dumped["local"]["knowledge_ids"] == ["12"]
-    assert raw["retrieval_config"] == legacy

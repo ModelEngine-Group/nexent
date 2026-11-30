@@ -12,16 +12,16 @@ from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Dict, List, Optional
 from uuid import uuid4
 
-from management.db.a2a import repository as a2a_agent_db
-from contracts.constants.constants import PROTOCOL_HTTP_JSON, PROTOCOL_JSONRPC
-from infrastructure.rdb.client import get_db_session
-from contracts.a2a import A2AAgentCard, A2AAgentCapabilities, A2AAgentProvider
-from contracts.constants.environment import NORTHBOUND_EXTERNAL_URL
-from contracts.errors.exceptions import RuntimeUpstreamError
-from contracts.agent import AgentRequest
+from database import a2a_agent_db
+from database.a2a_agent_db import PROTOCOL_HTTP_JSON, PROTOCOL_JSONRPC
+from database.client import get_db_session
+from consts.a2a_models import A2AAgentCard, A2AAgentCapabilities, A2AAgentProvider
+from consts.const import NORTHBOUND_EXTERNAL_URL
+from consts.exceptions import RuntimeUpstreamError
+from consts.model import AgentRequest
 from management.services.agent.a2a.adapter import A2AAgentAdapter, A2AExecutionContext
 from management.services.agent.a2a.validation import validate_a2a_agent_name
-from management.services.agent.runtime_client import forward_a2a_run
+from management.services.agent.runtime_client import forward_agent_run
 
 logger = logging.getLogger(__name__)
 
@@ -287,7 +287,7 @@ class A2AServerService:
         # Update card overrides without changing enabled state
         from datetime import datetime, timezone
         with get_db_session() as session:
-            from management.db.models import A2AServerAgent
+            from database.db_models import A2AServerAgent
             agent = session.query(A2AServerAgent).filter(
                 A2AServerAgent.agent_id == agent_id,
                 A2AServerAgent.tenant_id == tenant_id,
@@ -379,7 +379,7 @@ class A2AServerService:
         if not server_agent.get("is_enabled"):
             raise EndpointNotFoundError(f"Endpoint {endpoint_id} is not enabled")
 
-        from management.db.agent.repository import search_agent_info_by_agent_id
+        from database.agent_db import search_agent_info_by_agent_id
         agent_info = search_agent_info_by_agent_id(
             agent_id=server_agent["agent_id"],
             tenant_id=server_agent["tenant_id"]
@@ -749,7 +749,9 @@ class A2AServerService:
                 metadata=(internal_request.get("metadata")
                           if "metadata" in (parsed_message.get("message") or {}) else None),
             )
-            stream_response = await forward_a2a_run(
+            agent_request.__dict__["_runtime_metadata_entrypoint"] = "a2a"
+
+            stream_response = await forward_agent_run(
                 agent_request=agent_request,
                 user_id=user_id,
                 tenant_id=effective_tenant_id,
@@ -866,7 +868,9 @@ class A2AServerService:
                 metadata=(internal_request.get("metadata")
                           if "metadata" in (parsed_message.get("message") or {}) else None),
             )
-            stream_response = await forward_a2a_run(
+            agent_request.__dict__["_runtime_metadata_entrypoint"] = "a2a"
+
+            stream_response = await forward_agent_run(
                 agent_request=agent_request,
                 user_id=user_id,
                 tenant_id=effective_tenant_id,

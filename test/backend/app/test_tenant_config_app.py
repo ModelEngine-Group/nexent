@@ -1,5 +1,4 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from test.common.contract_stubs import install_business_constant_stubs
 import unittest
 import json
 import os
@@ -17,17 +16,12 @@ database_client_mock = MagicMock()
 database_client_mock.MinioClient = MagicMock()
 database_client_mock.get_db_session = MagicMock()
 database_client_mock.db_client = MagicMock()
-sys.modules['infrastructure.rdb.client'] = database_client_mock
-sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules['database.client'] = database_client_mock
 
 botocore_client_mock = MagicMock()
 sys.modules['botocore.client'] = botocore_client_mock
 
-sys.modules['management.db.configuration.tenant'] = MagicMock()
+sys.modules['database.tenant_config_db'] = MagicMock()
 
 # Create mock functions
 mock_get_current_user_id = MagicMock()
@@ -48,20 +42,18 @@ const_mock.APP_VERSION = 'v1.2.3'
 const_mock.ENABLE_AIDP_KNOWLEDGE = False
 const_mock.ENABLE_AGENT_WORKBENCH = False
 const_mock.HIDE_HOME_PAGE = False
-const_mock.NEXENT_AGENT_CORE = 'jiuwen'
 
 sys.modules['services.tenant_config_service'] = services_mock
-sys.modules['management.services.permission.identity.session'] = auth_mock
-sys.modules['contracts.constants.environment'] = const_mock
-install_business_constant_stubs(const_mock)
+sys.modules['management.services.permission.identity.authentication_helpers'] = auth_mock
+sys.modules['consts.const'] = const_mock
 
 # Now import FastAPI components and the router
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from management.api.configuration.tenant_config import router
+from apps.tenant_config_app import router
 
 # Import the module to directly replace functions
-from management.api.configuration import tenant_config as tenant_app
+import apps.tenant_config_app as tenant_app
 
 class TestTenantConfigApp(unittest.TestCase):
     @classmethod
@@ -138,8 +130,7 @@ class TestTenantConfigApp(unittest.TestCase):
         self.assertIn("enable_aidp_knowledge", data)
         self.assertIs(data["enable_agent_workbench"], False)
         self.assertIs(data["hide_home_page"], False)
-        self.assertEqual(data["agent_core"], "jiuwen")
-        self.assertEqual(len(data.keys()), 7)
+        self.assertEqual(len(data.keys()), 6)
 
 
 if __name__ == '__main__':

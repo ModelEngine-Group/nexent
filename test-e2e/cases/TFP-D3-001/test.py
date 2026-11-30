@@ -1,15 +1,17 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Real API/provider/official-tool/Docker/persistence/storage TFP acceptance."""
 
-from contextlib import ExitStack
+import time
 
 import pytest
+from shared.auth import sign_in
 from shared.case_evidence import write_case_evidence
 from shared.factories.conversation import _create_conversation
 from shared.tool_fastpath_deployed import (
     cleanup_conversation,
     cleanup_fixture,
     control,
+    fixture_config,
     history_units,
     responses_for,
     run_agent,
@@ -19,7 +21,7 @@ from shared.tool_fastpath_deployed import (
     wait_history,
 )
 from shared.tool_fastpath_observation import (
-    capture_sandbox_events,
+    sandbox_events,
     trace_observations,
     verify_sandbox_events,
     verify_warmups,
@@ -30,14 +32,14 @@ pytestmark = [pytest.mark.case_id("TFP-D3-001"), pytest.mark.stage("D3")]
 
 
 async def exercise(promoted, *, fail_after_verification=False):
-    cfg, fixture, identity = await setup("TFP-D3-001")
+    cfg = fixture_config()
+    identity = await sign_in("tenant_a_admin")
+    fixture = await setup("TFP-D3-001")
     conversation = None
     primary = None
     scenario = "failed-assertion" if fail_after_verification else "promoted" if promoted else "cold"
-    event_capture = ExitStack()
-    records = []
+    started = time.time()
     try:
-        event_capture.enter_context(capture_sandbox_events(cfg, records))
         responses = responses_for(cfg, fixture["nonce"], promoted)
         await control(fixture["nonce"], "reset", responses=responses)
         conversation = await _create_conversation(identity, "Owned TFP acceptance " + fixture["nonce"])
@@ -82,7 +84,7 @@ async def exercise(promoted, *, fail_after_verification=False):
             except Exception as error:
                 failures.append(type(error).__name__)
         try:
-            event_capture.close()
+            records = sandbox_events(cfg, started)
             write_case_evidence("tfp-sandbox-events-" + scenario, records)
             verify_sandbox_events(records, promoted)
         except Exception as error:

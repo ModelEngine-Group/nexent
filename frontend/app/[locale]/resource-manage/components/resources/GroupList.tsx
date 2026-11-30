@@ -38,13 +38,7 @@ import {
 import { type User } from "@/services/userService";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 
-export default function GroupList({
-  tenantId,
-  readOnly = false,
-}: {
-  tenantId: string | null;
-  readOnly?: boolean;
-}) {
+export default function GroupList({ tenantId }: { tenantId: string | null }) {
   const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
   const displayName = useUserDisplayName();
@@ -61,9 +55,9 @@ export default function GroupList({
     pageSize,
     keyword
   );
-  // Only the member editor needs the unpaginated tenant user list.
   const { data: userData, refetch: refetchUsers } = useUserList(
-    readOnly ? null : tenantId
+    tenantId
+    // Omit page and pageSize to get all users for member management
   );
 
   // Reset page to 1 when tenantId changes
@@ -320,9 +314,6 @@ export default function GroupList({
     ],
     [t]
   );
-  const visibleColumns = readOnly
-    ? columns.filter((column) => column.key !== "actions")
-    : columns;
 
   const handlePageChange = (newPage: number, newPageSize: number) => {
     setPage(newPage);
@@ -346,17 +337,15 @@ export default function GroupList({
           className="w-48"
         />
         <div className="ml-4">
-          {!readOnly && (
-            <Button type="primary" onClick={openCreate}>
-              + {t("tenantResources.groups.createGroup")}
-            </Button>
-          )}
+          <Button type="primary" onClick={openCreate}>
+            + {t("tenantResources.groups.createGroup")}
+          </Button>
         </div>
       </div>
 
       <Table
         dataSource={groups}
-        columns={visibleColumns}
+        columns={columns}
         rowKey={(r) => String(r.group_id)}
         loading={isLoading}
         pagination={{

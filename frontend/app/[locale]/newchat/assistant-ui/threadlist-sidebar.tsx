@@ -13,8 +13,9 @@ import { getWorkbenchPinStorageKey } from "./thread-pins";
 import { useConversationActivitySync } from "@/hooks/chat/useConversationActivitySync";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useEffect, useRef, useState } from "react";
-import { message, Typography, Input, Button } from "antd";
-
+import { message, Typography } from "antd";
+import { StandardInput } from "@/components/common/StandardInput";
+import { StandardButton } from "@/components/common/StandardButton";
 import { ConversationExpandButton } from "@/components/common/ConversationExpandButton";
 import {
   Sidebar,
@@ -93,8 +94,7 @@ export function ThreadListSidebar({
         : null;
   useConversationActivitySync(
     user ? `${user.id}:${user.tenantId}` : null,
-    newChatDesign ? "agent_chat" : "workbench",
-    { serverConversationIds, generatedTitles }
+    newChatDesign ? "agent_chat" : "workbench"
   );
   const { state, openMobile, toggleSidebar } = useSidebar();
   const { t } = useTranslation();
@@ -377,14 +377,14 @@ export function ThreadListSidebar({
                         />
                       </div>
                       {onNewConversation ? (
-                        <Button
-                          type="default"
+                        <StandardButton
+                          variant="default"
                           className="!bg-white flex !h-9 min-w-0 !w-full items-center justify-center gap-2 !rounded-lg border border-[#d9d9d9] shadow-sm font-medium hover:brightness-95"
                           onClick={onNewConversation}
                         >
                           <SquarePen className="size-4 shrink-0" aria-hidden />
                           {t("workbench.sidebar.newConversation")}
-                        </Button>
+                        </StandardButton>
                       ) : (
                         <ThreadListPrimitive.New
                           className="flex h-8 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border border-border bg-white px-3 text-sm text-[#191919]"
@@ -396,7 +396,7 @@ export function ThreadListSidebar({
                       )}
                       {searchOpen && (
                         <div data-workbench-history-search>
-                          <Input
+                          <StandardInput
                             autoFocus
                             value={legacySearchQuery}
                             onChange={(event) =>
@@ -448,7 +448,7 @@ export function ThreadListSidebar({
                     // Toggled search field mirrors the pill's box (h-9,
                     // rounded-lg) and sits below it so the header reads as
                     // one evenly spaced stack.
-                    <Input
+                    <StandardInput
                       autoFocus
                       className="!h-9 !rounded-lg"
                       value={conversationSearch}

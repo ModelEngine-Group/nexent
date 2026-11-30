@@ -8,10 +8,8 @@ implementations:
   file: test.spec.ts
   selector: CMSR-D4-001
   profiles: [mock]
-required_mock_services:
-- model-provider
 preparation:
   families: []
-  anchors: false
+  anchors: true
   special_assets: false
   d4_groups: []

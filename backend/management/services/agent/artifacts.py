@@ -6,7 +6,11 @@ import json
 import logging
 import os
 
-from management.db.file.attachment import _build_mcp_presigned_url, get_file_url, upload_fileobj
+from database.attachment_db import (
+    _build_mcp_presigned_url,
+    get_file_url,
+    upload_fileobj,
+)
 from management.services.file.service import is_allowed_skill_upload_path
 
 logger = logging.getLogger(__name__)
@@ -64,16 +68,6 @@ def transform_skill_files_to_standard_format(upload_results: list[dict]) -> list
             attachment["presigned_url"] = result["presigned_url"]
         attachments.append(attachment)
     return attachments
-
-
-def is_run_output_object(object_name: str | None, user_id: str, run_id: str) -> bool:
-    """Match a canonical object produced in this signed run's output prefix."""
-    if not isinstance(object_name, str) or "\\" in object_name:
-        return False
-    parts = object_name.split("/")
-    return len(parts) > 4 and parts[:4] == ["workspace", user_id.strip(), run_id, "outputs"] and all(
-        part not in ("", ".", "..") for part in parts
-    )
 
 
 def enrich_file_uploads_with_presigned_urls(

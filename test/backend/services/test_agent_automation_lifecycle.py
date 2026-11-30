@@ -2,14 +2,13 @@
 import os
 import sys
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../backend"))
 
-from contracts.agentos import TrackedBackgroundResult
 from management.services.automation import conversation as adapter_module
 from management.services.automation import service as facade_module
 # Exercise the real automation runner with Agent execution isolated.
@@ -17,15 +16,19 @@ with pytest.MonkeyPatch.context() as import_mocks:
     import_mocks.setitem(sys.modules, "management.services.agent.service", MagicMock())
     from management.services.automation import runner as runner_module
 from management.services.automation.service import AgentAutomationFacade
-from contracts.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, CapabilityResolution, CapabilityBinding, CapabilityType
+from contracts.automation import (
+    AutomationProposalConfirmRequest,
+    AutomationProposalCreateRequest,
+    CapabilityResolution,
+    CapabilityBinding,
+    CapabilityType,
+)
 from management.services.automation.prompt import AutomationTaskContent
 
 
 @pytest.mark.asyncio
 async def test_chat_proposal_confirm_and_manual_run_appends_same_conversation(monkeypatch):
     """Exercise the service lifecycle without sending the schedule command to the Agent."""
-    from test.backend.services.automation_transaction_stub import stub_runner_transactions
-    stub_runner_transactions(monkeypatch, runner_module)
     messages = []
     proposals = {}
     tasks = {}
@@ -116,21 +119,19 @@ async def test_chat_proposal_confirm_and_manual_run_appends_same_conversation(mo
         proposals[proposal_id]["proposed_task"] = proposed_task
         return True
 
+    def fake_update_proposal_status(proposal_id, tenant_id, user_id, status):
+        proposals[proposal_id]["status"] = status
+        return True
+
     def fake_create_task(values, user_id):
         task = {"task_id": 11, **values}
         tasks[11] = task
         return task
 
-    def fake_create_task_from_proposal(values, proposal, user_id):
-        task = fake_create_task(values, user_id)
-        proposal["status"] = "ACCEPTED"
-        proposal["confirmed_task_id"] = task["task_id"]
-        return task
-
     monkeypatch.setattr(facade_module.agent_automation_db, "create_proposal", fake_create_proposal)
     monkeypatch.setattr(facade_module.agent_automation_db, "get_proposal", lambda *args: proposals.get(1))
     monkeypatch.setattr(facade_module.agent_automation_db, "update_proposal_task", fake_update_proposal_task)
-    monkeypatch.setattr(facade_module.agent_automation_db, "create_task_from_proposal", fake_create_task_from_proposal)
+    monkeypatch.setattr(facade_module.agent_automation_db, "update_proposal_status", fake_update_proposal_status)
     monkeypatch.setattr(facade_module.agent_automation_db, "create_task", fake_create_task)
 
     service = AgentAutomationFacade()
@@ -149,7 +150,6 @@ async def test_chat_proposal_confirm_and_manual_run_appends_same_conversation(mo
     assert [message["role"] for message in messages] == ["user", "assistant"]
     assert messages[0]["message"][0]["content"] == "每周五上午9点发一个周报"
     assert messages[1]["message"][0]["type"] == "automation_proposal"
-    assert tasks == {}
 
     task = await service.confirm_proposal(
         proposal["proposal_id"],
@@ -161,9 +161,6 @@ async def test_chat_proposal_confirm_and_manual_run_appends_same_conversation(mo
     assert task["conversation_id"] == 321
     assert task["agent_id"] == 7
     assert len(tasks) == 1
-    monkeypatch.setattr(facade_module.agent_automation_db, "get_task", lambda task_id, *_: tasks.get(task_id))
-    repeated = await service.confirm_proposal(proposal["proposal_id"], AutomationProposalConfirmRequest(), "tenant", "user")
-    assert repeated["task_id"] == task["task_id"]
 
     latest_binding = CapabilityBinding(
         type=CapabilityType.TOOL,
@@ -185,7 +182,7 @@ async def test_chat_proposal_confirm_and_manual_run_appends_same_conversation(mo
             },
         }
 
-    async def fake_run_agent_background(agent_request, run_id, user_id, tenant_id):
+    async def fake_run_agent_background(agent_request, user_id, tenant_id, skip_user_save=False):
         captured["agent_calls"] += 1
         captured["agent_request"] = agent_request
         messages.append({
@@ -194,21 +191,17 @@ async def test_chat_proposal_confirm_and_manual_run_appends_same_conversation(mo
             "role": "assistant",
             "message": [{"type": "final_answer", "content": "本周管理周报"}],
         })
-        return TrackedBackgroundResult(
-            run_id=run_id, conversation_id=agent_request.conversation_id,
-            assistant_message_id=messages[-1]["message_id"], chunks=1,
-        )
+        return {"assistant_message_id": messages[-1]["message_id"]}
 
-    def fake_append_run_prompt(conversation_id, prompt, user_id, tenant_id, *, run_id):
+    def fake_append_run_prompt(conversation_id, prompt, user_id, tenant_id):
         message_id = len(messages) + 1
-        runs[run_id].update(user_message_id=message_id, generated_prompt=prompt)
         messages.append({
             "message_id": message_id,
             "message_idx": len(messages),
             "role": "user",
             "message": [{"type": "string", "content": prompt}],
         })
-        return {"user_message_id": message_id, "assistant_message_index": message_id, "history": []}
+        return {"user_message_id": message_id, "history": []}
 
     def fake_create_run(values, user_id):
         run = {
@@ -219,23 +212,20 @@ async def test_chat_proposal_confirm_and_manual_run_appends_same_conversation(mo
         runs[21] = run
         return run
 
-    def fake_update_run(run_id, values, user_id=None, expected_statuses=None, **kwargs):
+    def fake_update_run(run_id, values, user_id=None, expected_statuses=None):
         run = runs[run_id]
         if expected_statuses and run["status"] not in expected_statuses:
             return None
         run.update(values)
         return run
 
-    def fake_update_task(task_id, tenant_id, user_id, values, **kwargs):
+    def fake_update_task(task_id, tenant_id, user_id, values):
         tasks[task_id].update(values)
         return tasks[task_id]
 
     monkeypatch.setattr(runner_module, "validate_bindings_available", fake_validate_bindings_available)
-    monkeypatch.setattr(runner_module, "get_conversation", lambda *args, **kwargs: {"selected_model_id": 102})
-    monkeypatch.setattr(runner_module, "validate_selected_model", lambda *args: {})
-    monkeypatch.setattr(runner_module, "prepare_conversation_snapshot", AsyncMock(return_value=None))
-    monkeypatch.setattr(runner_module, "forward_tracked_background", fake_run_agent_background)
-    monkeypatch.setattr(runner_module, "forward_active_run", AsyncMock(return_value=None))
+    monkeypatch.setattr(runner_module, "run_agent_background", fake_run_agent_background)
+    monkeypatch.setattr(runner_module, "is_agent_running", lambda *args: False)
     monkeypatch.setattr(
         runner_module.automation_conversation_adapter,
         "append_run_prompt",

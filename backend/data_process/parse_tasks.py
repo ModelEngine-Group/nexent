@@ -20,12 +20,17 @@ from typing import Any
 from celery import Task, chord, group, states
 from celery.exceptions import Ignore
 
-from contracts.constants.environment import DP_FILE_SPLIT_SIZE_MB, DP_PART_PROCESSOR_COUNT, DP_REDIS_CHUNKS_WAIT_TIMEOUT_S, REDIS_BACKEND_URL
-from contracts.errors.ingestion import (
+from consts.const import (
+    DP_FILE_SPLIT_SIZE_MB,
+    DP_PART_PROCESSOR_COUNT,
+    DP_REDIS_CHUNKS_WAIT_TIMEOUT_S,
+    REDIS_BACKEND_URL,
+)
+from infrastructure.ingestion.errors import (
     ClassifiedIngestionException,
     classify_ingestion_exception,
 )
-from infrastructure.trace.knowledge import trace_knowledge_operation
+from infrastructure.observability.knowledge import trace_knowledge_operation
 
 from .app import app
 from .parser_runtime import ensure_parser_runtime, get_parser_runtime
@@ -104,7 +109,7 @@ def cleanup_parser_artifacts(
             )
 
     try:
-        from management.db.file.attachment import delete_file
+        from database.attachment_db import delete_file
     except Exception:
         logger.warning("Unable to import parser object cleanup helper task_id=%s", task_id, exc_info=True)
         return
@@ -141,7 +146,7 @@ def cleanup_failed_parser_parts(
 
 
 def _upload_part(task_id: str, index: int, filename: str, data: bytes) -> dict[str, Any]:
-    from management.db.file.attachment import build_s3_url, upload_fileobj
+    from database.attachment_db import build_s3_url, upload_fileobj
 
     object_name = f"data-process-tmp/{task_id}/parts/{index}"
     result = upload_fileobj(

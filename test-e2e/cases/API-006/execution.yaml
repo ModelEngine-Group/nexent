@@ -4,12 +4,9 @@ implementations:
 - framework: pytest
   file: test.py
   selector: API-006
-notes: Actual FastAPI router and isolated PostgreSQL; Supabase is not required.
+notes: V5 source binding migrated; runtime parity is not yet certified.
 preparation:
   families: []
-  anchors: false
+  anchors: true
   special_assets: false
   d4_groups: []
-acceptance_bindings:
-  AC-01:
-  - test_session_endpoints_reject_unsigned_and_retired_refresh

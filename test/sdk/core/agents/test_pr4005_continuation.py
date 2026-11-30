@@ -1,4 +1,3 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Acceptance tests for request-only format reminders and bare-text continuation."""
 
 import sys
@@ -25,9 +24,7 @@ def _agent_with_responses(contents, *, strict, monkeypatch):
     monkeypatch.setattr(
         core_agent_module,
         "ChatMessage",
-        lambda role, content, token_usage=None: SimpleNamespace(
-            role=role, content=content, token_usage=token_usage,
-        ),
+        lambda role, content: SimpleNamespace(role=role, content=content),
     )
     monkeypatch.setattr(
         core_agent_module, "ActionStep", lambda **kwargs: SimpleNamespace(**kwargs)
@@ -68,8 +65,8 @@ def _agent_with_responses(contents, *, strict, monkeypatch):
             logs="",
         )
     )
-    sandbox_module = ModuleType("nexent.core.agents.sandbox.execution")
-    sandbox_module._execute_with_tool_context = lambda executor, code, *, trace_execution=False: executor(code)
+    sandbox_module = ModuleType(f"{core_agent_module.__package__}.sandbox")
+    sandbox_module._execute_with_tool_context = lambda executor, code: executor(code)
     monkeypatch.setitem(sys.modules, sandbox_module.__name__, sandbox_module)
 
     base = [
@@ -89,6 +86,7 @@ def _agent_with_responses(contents, *, strict, monkeypatch):
         )
 
     agent.context_runtime.prepare_step.side_effect = assemble
+    agent.context_runtime.recover_step.side_effect = assemble
     return agent, responses, base
 
 

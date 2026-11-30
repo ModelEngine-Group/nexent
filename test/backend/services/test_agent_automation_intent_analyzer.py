@@ -3,7 +3,6 @@ import asyncio
 import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -17,7 +16,6 @@ from management.services.automation.intent import (
 
 REFERENCE_TIME = datetime(2026, 7, 13, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
 MODEL_CONFIG = {
-    "model_id": 42,
     "model_name": "test-model",
     "model_repo": "",
     "model_type": "llm",
@@ -26,11 +24,11 @@ MODEL_CONFIG = {
 
 class _StubLLMStrategy(LLMAutomationIntentStrategy):
     def __init__(self, response):
-        super().__init__(MODEL_CONFIG["model_id"], RuleBasedAutomationIntentStrategy())
+        super().__init__(MODEL_CONFIG, RuleBasedAutomationIntentStrategy())
         self.response = response
         self.calls = 0
 
-    async def _generate(self, context):
+    def _generate_sync(self, context):
         self.calls += 1
         if isinstance(self.response, Exception):
             raise self.response
@@ -40,7 +38,6 @@ class _StubLLMStrategy(LLMAutomationIntentStrategy):
 def _context(message: str) -> AutomationIntentContext:
     return AutomationIntentContext(
         tenant_id="tenant",
-        user_id="actor",
         message=message,
         timezone="Asia/Shanghai",
         reference_time=REFERENCE_TIME,
@@ -198,8 +195,8 @@ async def test_llm_analyzer_force_mode_checks_trusted_user_message_without_rule_
     assert result["analysis_source"] == "llm"
 
 
-@pytest.mark.asyncio
-async def test_llm_analyzer_uses_agentos_with_actor_and_sampling(monkeypatch):
+def test_llm_analyzer_generate_sync_invokes_model_as_callable(monkeypatch):
+    """The real _generate_sync must invoke the LLM adapter as a callable (llm([...]))."""
     from types import SimpleNamespace
 
     from management.services.automation.intent import (
@@ -224,8 +221,23 @@ async def test_llm_analyzer_uses_agentos_with_actor_and_sampling(monkeypatch):
         "schedule_error": None,
     }, ensure_ascii=False)
 
-    invoke = AsyncMock(return_value=fake_payload)
-    monkeypatch.setattr("management.services.automation.intent.invoke_chat_prompt", invoke)
+    captured = {}
+
+    class FakeModel:
+        def __init__(self):
+            self.calls = None
+
+        def __call__(self, messages):
+            self.calls = messages
+            return SimpleNamespace(content=fake_payload)
+
+    fake_model = FakeModel()
+
+    def build_fake_model(**kwargs):
+        captured["config"] = kwargs
+        return fake_model
+
+    monkeypatch.setattr("nexent.core.models.OpenAIModel", build_fake_model)
     monkeypatch.setattr(
         "management.services.automation.intent.compose_auxiliary_prompt",
         lambda language, operation, values: SimpleNamespace(
@@ -233,26 +245,24 @@ async def test_llm_analyzer_uses_agentos_with_actor_and_sampling(monkeypatch):
         ),
     )
 
-    strategy = LLMAutomationIntentStrategy(MODEL_CONFIG["model_id"], RuleBasedAutomationIntentStrategy())
+    strategy = LLMAutomationIntentStrategy(MODEL_CONFIG, RuleBasedAutomationIntentStrategy())
     context = AutomationIntentContext(
         tenant_id="tenant",
-        user_id="actor",
         message="每天早上八点查询状态",
         timezone="Asia/Shanghai",
         reference_time=REFERENCE_TIME,
         force_llm=True,
     )
-    result = await strategy.analyze(context)
+    result = asyncio.run(strategy.analyze(context))
 
     assert result["analysis_source"] == "llm"
     assert result["is_automation_intent"] is True
     assert result["schedule_trigger"].cron_expr == "0 8 * * *"
-    invoke.assert_awaited_once()
-    call = invoke.await_args.kwargs
-    assert (call["model_id"], call["user_id"], call["tenant_id"]) == (42, "actor", "tenant")
-    assert call["system_prompt"] == "sys"
-    assert call["user_prompt"].startswith("msg: ")
-    assert call["options"].model_dump() == {"temperature": 0.1, "top_p": 0.9, "max_output_tokens": 700}
+    from nexent.core.utils.observer import MessageObserver
+
+    assert isinstance(captured["config"]["observer"], MessageObserver)
+    assert fake_model.calls[0] == {"role": "system", "content": "sys"}
+    assert fake_model.calls[1]["content"].startswith("msg: ")
 
 
 def test_strategy_factory_prefers_selected_llm_model(monkeypatch):
@@ -268,7 +278,6 @@ def test_strategy_factory_prefers_selected_llm_model(monkeypatch):
     )
     context = AutomationIntentContext(
         tenant_id="tenant",
-        user_id="actor",
         message="每天八点检查状态",
         model_id=42,
     )

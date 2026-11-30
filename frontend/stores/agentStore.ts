@@ -34,7 +34,6 @@ export type AgentDraft = Pick<
   | "provide_run_summary"
   | "allow_chat_metadata"
   | "enable_protocol_repair_retry"
-  | "enable_memory"
   | "enable_context_manager"
   | "is_a2a"
   | "verification_config"
@@ -69,7 +68,6 @@ interface AgentStoreState {
   agentId: number | null;
   currentAgentId: number | null;
   isReadOnly: boolean;
-  promptsHidden: boolean;
   editedAgent: AgentDraft | null;
   savedAgent: AgentDraft | null;
   lastSavedAt: number | null;
@@ -126,7 +124,6 @@ const toDraft = (agent: Agent): AgentDraft => ({
   provide_run_summary: agent.provide_run_summary,
   allow_chat_metadata: agent.allow_chat_metadata ?? false,
   enable_protocol_repair_retry: agent.enable_protocol_repair_retry ?? false,
-  enable_memory: agent.enable_memory ?? true,
   enable_context_manager: agent.enable_context_manager,
   is_a2a: agent.is_a2a,
   verification_config: agent.verification_config,
@@ -296,9 +293,6 @@ const toAgentPayload = (agentId: number, patch: AgentDraftPatch) => ({
   ...(patch.allow_chat_metadata !== undefined
     ? { allow_chat_metadata: patch.allow_chat_metadata }
     : {}),
-  ...(patch.enable_memory !== undefined
-    ? { enable_memory: patch.enable_memory }
-    : {}),
   ...(patch.enable_protocol_repair_retry !== undefined
     ? { enable_protocol_repair_retry: patch.enable_protocol_repair_retry }
     : {}),
@@ -315,7 +309,9 @@ const toAgentPayload = (agentId: number, patch: AgentDraftPatch) => ({
   ...(patch.business_logic_model_id !== undefined
     ? { business_logic_model_id: patch.business_logic_model_id }
     : {}),
-  ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
+  ...(patch.prompt !== undefined
+    ? { prompt: patch.prompt }
+    : {}),
   ...(patch.tools !== undefined
     ? {
         enabled_tool_ids: patch.tools
@@ -579,7 +575,6 @@ export const useAgentStore = create<AgentStoreState>((set) => {
     agentId: null,
     currentAgentId: null,
     isReadOnly: true,
-    promptsHidden: false,
     editedAgent: null,
     savedAgent: null,
     lastSavedAt: null,
@@ -599,7 +594,6 @@ export const useAgentStore = create<AgentStoreState>((set) => {
         agentId,
         currentAgentId: agentId,
         isReadOnly: agent.permission === "READ_ONLY",
-        promptsHidden: agent.prompts_hidden === true,
         editedAgent: cloneDraft(draft),
         savedAgent: cloneDraft(draft),
         lastSavedAt: null,
@@ -702,7 +696,6 @@ export const useAgentStore = create<AgentStoreState>((set) => {
         replaced = true;
         return {
           isReadOnly: agent.permission === "READ_ONLY",
-          promptsHidden: agent.prompts_hidden === true,
           editedAgent: cloneDraft(draft),
           savedAgent: cloneDraft(draft),
           serverSnapshotRevision: state.serverSnapshotRevision + 1,
@@ -732,7 +725,6 @@ export const useAgentStore = create<AgentStoreState>((set) => {
         agentId: null,
         currentAgentId: null,
         isReadOnly: true,
-        promptsHidden: false,
         editedAgent: null,
         savedAgent: null,
         lastSavedAt: null,

@@ -26,10 +26,7 @@ import type { AidpGraphConfig } from "@/ext_components/aidp/shared/types/managem
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { ApiError } from "@/services/api";
 import { useErrorHandler } from "@/hooks/useErrorHandler";
-import {
-  getAidpErrorMessage,
-  isAidpDuplicateError,
-} from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
+import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { useAidpGroupOptions } from "@/ext_components/aidp/shared/hooks/useAidpGroupOptions";
 import {
   useAidpModels,
@@ -318,9 +315,7 @@ const AidpCreateKbPage: React.FC = () => {
         handleSession: false,
       });
       message.error(
-        isAidpDuplicateError(error)
-          ? t("aidpKnowledge.createKbDuplicateName")
-          : getAidpErrorMessage(error, t, t("aidpKnowledge.createKbFailed"))
+        getAidpErrorMessage(error, t, t("aidpKnowledge.createKbFailed"))
       );
     } finally {
       setValidating(false);

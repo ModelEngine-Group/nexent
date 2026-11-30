@@ -13,11 +13,10 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql.dml import Insert, Update
 
-from contracts.errors.exceptions import AppException
-from contracts.agent import AgentRequest
+from consts.exceptions import AppException
+from consts.model import AgentRequest
 from contracts.conversation import MessageSource, decode_activity_cursor, encode_activity_cursor
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from management.db.conversation import repository as db
+from database import conversation_db as db
 
 
 @pytest.fixture
@@ -31,30 +30,12 @@ def session(monkeypatch):
         yield value
 
     monkeypatch.setattr(db, "get_db_session", sessions)
-    from test.backend.configuration.helpers import system_config_snapshot
-
-    monkeypatch.setattr(
-        db,
-        "get_config_snapshot",
-        lambda: system_config_snapshot(MAX_CONVERSATION_TURNS=100),
-    )
+    monkeypatch.setattr(db, "MAX_CONVERSATION_TURNS", 100)
     return value
 
 
 def message(**changes):
     return {"conversation_id": 1, "message_idx": 200, "role": "user", "content": "hello", **changes}
-
-
-def test_ordered_pair_keeps_automation_provenance_and_shared_transaction(session):
-    session.scalar.side_effect = [1, 4]
-    message_id, index = db.append_conversation_user_message(
-        1, "scheduled task", [], "owner", message_source=MessageSource.AUTOMATION
-    )
-    assert (message_id, index) == (123, 6)
-    assert session.scalar.call_count == 2
-    inserts = [call.args[0] for call in session.execute.call_args_list if isinstance(call.args[0], Insert)]
-    assert len(inserts) == 1
-    assert inserts[0].compile().params["message_source"] == "AUTOMATION"
 
 
 def test_ordinary_quota_excludes_automation_and_rejects_before_inserting(session):
@@ -194,18 +175,8 @@ def test_activity_page_uses_time_and_id_boundary_and_last_visible_cursor(session
     limit_parameter = re.search(r"LIMIT %\((\w+)\)s", sql).group(1)
     assert compiled.params[limit_parameter] == 3
     if conversation_type:
-        assert "workbench_config IS NOT NULL" in sql
-        assert "EXISTS (SELECT 1" in sql
-        assert re.search(r"ag_tenant_agent_t.agent_id = [\w.]*conversation_record_t.agent_id", sql)
-        literal_sql = str(session.execute.call_args.args[0].compile(
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True},
-        ))
-        assert "system_key IN ('nl2agent_main', 'nl2skill_main')" in literal_sql
-        assert f"tenant_id = '{ASSET_OWNER_TENANT_ID}'" in literal_sql
-        assert "agent_origin = 'SYSTEM'" in literal_sql
-        assert "version_no = 0" in literal_sql
-        if conversation_type == "agent_chat":
-            assert re.search(r"NOT \([\w.]*workbench_config IS NOT NULL OR \(EXISTS", sql)
+        predicate = "IS NOT NULL" if conversation_type == "workbench" else "IS NULL"
+        assert f"workbench_config {predicate}" in sql
 
 
 def test_exhausted_activity_cursor_retains_scope_counts_without_another_cursor(session):

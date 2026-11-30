@@ -4,29 +4,58 @@ import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import HighFidelityPromptEditModal from "@/app/agents/[agentId]/components/HighFidelityPromptEditModal";
+import { StandardModal } from "@/components/common/StandardModal";
 
-function renderModal(onClose = vi.fn()) {
+function renderModal(onOpenChange = vi.fn()) {
   render(
-    <HighFidelityPromptEditModal
+    <StandardModal
+      open
       title="创建智能体"
-      content=""
-      readOnly={false}
-      onClose={onClose}
-      onChange={vi.fn()}
-    />
+      closeLabel="关闭"
+      cancelText="取消"
+      confirmText="确定"
+      onOpenChange={onOpenChange}
+      onClose={() => undefined}
+    >
+      <input aria-label="名称" />
+    </StandardModal>
   );
-  return onClose;
+  return onOpenChange;
 }
 
-describe("Prompt editor keyboard dismissal (WCAG 2.1.2 / ARIA APG)", () => {
+describe("StandardModal keyboard dismissal (WCAG 2.1.2 / ARIA APG)", () => {
   it("closes on Escape by default", async () => {
-    const onClose = renderModal();
+    const onOpenChange = renderModal();
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toBeInTheDocument();
 
     fireEvent.keyDown(dialog, { key: "Escape", code: "Escape", keyCode: 27 });
 
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("keeps Escape inert only when closeOnEscape is explicitly disabled", async () => {
+    const onOpenChange = vi.fn();
+    render(
+      <StandardModal
+        open
+        title="长表单"
+        closeLabel="关闭"
+        cancelText="取消"
+        confirmText="确定"
+        closeOnEscape={false}
+        onOpenChange={onOpenChange}
+        onClose={() => undefined}
+      >
+        <input aria-label="名称" />
+      </StandardModal>
+    );
+    const dialog = await screen.findByRole("dialog");
+
+    fireEvent.keyDown(dialog, { key: "Escape", code: "Escape", keyCode: 27 });
+
+    // Give React a tick to flush any handler that might have fired.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 });

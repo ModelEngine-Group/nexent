@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import {
   Button,
   Card,
-  Checkbox,
   Form,
   Input,
   InputNumber,
@@ -107,21 +106,18 @@ const createInitialDraft = (): LocalAddMcpDraft => ({
   tags: [],
   groupIds: [],
   ingroupPermission: "READ_ONLY",
-  sslVerify: true,
 });
 
 interface AddMcpServiceLocalSectionProps {
   active: boolean;
   enableUploadImage?: boolean;
-  enableOnCreate?: boolean;
-  onAdded: (name: string, mcpId?: number) => void;
+  onAdded: () => void;
   onSubmittingChange?: (submitting: boolean) => void;
 }
 
 export default function AddMcpServiceLocalSection({
   active,
   enableUploadImage = false,
-  enableOnCreate,
   onAdded,
   onSubmittingChange,
 }: AddMcpServiceLocalSectionProps) {
@@ -144,12 +140,11 @@ export default function AddMcpServiceLocalSection({
   const { data: groupData } = useGroupList(tenantId);
   const groups = groupData?.groups || [];
   const { submit, submitting } = useMcpAddLocal({
-    enableOnCreate,
-    onSuccess: (name, mcpId) => {
+    onSuccess: () => {
       setDraft(createInitialDraft());
       setDeploymentType(McpDeploymentType.REMOTE_LINK);
       form.resetFields();
-      onAdded(name, mcpId);
+      onAdded();
     },
     onContainerStarted: (containerId) => setDeployedContainerId(containerId),
   });
@@ -373,20 +368,6 @@ export default function AddMcpServiceLocalSection({
                           />
                         </Form.Item>
                       </div>
-                      <Form.Item
-                        className="mb-0"
-                        style={{ marginBottom: 0 }}
-                        extra={t("mcpConfig.addServer.sslVerifyHelp")}
-                      >
-                        <Checkbox
-                          checked={draft.sslVerify ?? true}
-                          onChange={(e) =>
-                            patchDraft({ sslVerify: e.target.checked })
-                          }
-                        >
-                          {t("mcpConfig.addServer.sslVerify")}
-                        </Checkbox>
-                      </Form.Item>
                     </>
                   ) : null}
 

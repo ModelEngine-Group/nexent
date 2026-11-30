@@ -1988,7 +1988,9 @@ class KnowledgeBaseService {
   }> {
     try {
       const response = await fetch(
-        API_ENDPOINTS.knowledgeBase.getErrorInfo(kbId, docId, fileId),
+        `${API_ENDPOINTS.knowledgeBase.getErrorInfo(kbId, docId)}${
+          fileId ? `?file_id=${encodeURIComponent(fileId)}` : ""
+        }`,
         {
           headers: getAuthHeaders(),
         }

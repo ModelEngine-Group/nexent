@@ -1,13 +1,11 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"use client";
 
-import { ResourceDenylistPanel } from "@/components/resource-picker/ResourceDenylistPanel";
-import { effectiveRoles, hasRole, roleLabelKey } from "@/lib/roles";
+"use client";
 
 import { UserIdentity } from "@/components/auth/UserIdentity";
 import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
 
-import React, { useState, useEffect, useEffectEvent, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -68,18 +66,18 @@ import TagList from "./resources/TagList";
 import KnowledgeList from "./resources/KnowledgeList";
 import InvitationList from "./resources/InvitationList";
 import AgentList from "./resources/AgentList";
-import TenantMemorySettingsTab from "./resources/TenantMemorySettingsTab";
 import McpList from "./resources/McpList";
 import SkillList from "./resources/SkillList";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-
+import { USER_ROLES } from "@/const/auth";
 import { Can } from "@/components/permission/Can";
 import {
   getPasswordChecks,
   getStrengthLevel,
   validatePassword as validatePasswordUtil,
 } from "@/lib/utils";
+import ProjectConfigTab from "./resources/projectConfig";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 
 // Default page size for pagination
@@ -156,10 +154,6 @@ function TenantList({
     message: string;
   }>({ target: "", message: "" });
 
-  const showSkillLoadError = useEffectEvent(() => {
-    message.error(t("tenantResources.skills.loadFailed"));
-  });
-
   // Fetch official skills when install switch is toggled on
   useEffect(() => {
     if (!installOfficialSkills) return;
@@ -181,7 +175,7 @@ function TenantList({
       })
       .catch(() => {
         if (!cancelled) {
-          showSkillLoadError();
+          message.error("Failed to load official skills");
         }
       })
       .finally(() => {
@@ -254,9 +248,12 @@ function TenantList({
           onSelect("");
         }
       }
-    } catch (error) {
+    } catch (error: any) {
+      const errorMessage =
+        error?.response?.data?.detail || error?.message || "";
       message.error(
         getTenantResourceLimitMessage(error, t) ||
+          errorMessage ||
           t("tenantResources.tenantDeleteFailed")
       );
     } finally {
@@ -457,7 +454,6 @@ function TenantList({
       }
       setModalVisible(false);
     } catch (err: any) {
-      if (err?.errorFields) return;
       const errorMessage = err?.response?.data?.message || err?.message || "";
       const limitMessage = getTenantResourceLimitMessage(err, t);
       const nameConflictMatch = errorMessage.match(
@@ -476,7 +472,9 @@ function TenantList({
         message.error(t("tenantResources.tenants.nameRequired"));
       } else {
         message.error(
-          limitMessage || t("tenantResources.tenantOperationFailed")
+          limitMessage ||
+            errorMessage ||
+            t("tenantResources.tenantOperationFailed")
         );
       }
     }
@@ -1043,9 +1041,7 @@ function TenantList({
                         />
                       </td>
                       <td className="px-3 py-1.5 text-gray-900 dark:text-gray-100 text-sm">
-                        {effectiveRoles(user)
-                          .map((role) => t(roleLabelKey(role)))
-                          .join(" / ") || "-"}
+                        {t(`user.role.${user.role?.toLowerCase()}`) || "-"}
                       </td>
                     </tr>
                   ))}
@@ -1076,9 +1072,18 @@ export default function UserManageComp() {
   const params = useParams();
   const locale = (params as { locale?: string })?.locale || "en";
 
+  const [open, setOpen] = useState(false);
+
+  const showModal = () => {
+    setOpen(true);
+  };
+
+  const hideModal = () => {
+    setOpen(false);
+  };
+
   // Check if user is super admin (speed mode or admin role)
-  const isSuperAdmin = isSpeedMode || hasRole(user, "SU");
-  const readOnly = hasRole(user, "OPS") && !hasRole(user, "ADMIN", "SU");
+  const isSuperAdmin = isSpeedMode || user?.role === USER_ROLES.SU;
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -1199,9 +1204,10 @@ export default function UserManageComp() {
       }
       message.success(t("tenantResources.tenants.updated"));
       setIsEditingTenantName(false);
-    } catch (error) {
+    } catch (error: any) {
       message.error(
         getTenantResourceLimitMessage(error, t) ||
+          error?.message ||
           t("tenantResources.tenantOperationFailed")
       );
     }
@@ -1240,8 +1246,25 @@ export default function UserManageComp() {
             </p>
           </div>
         </div>
+        {isSuperAdmin && (
+          <div className="flex items-center gap-3">
+            <Button type="default" onClick={showModal}>
+              {t("project.config")}
+            </Button>
+            <Modal
+              title={t("project.config")}
+              open={open}
+              onOk={hideModal}
+              onCancel={hideModal}
+              footer={null}
+              width={800}
+              destroyOnHidden
+            >
+              <ProjectConfigTab showPlatformQuota />
+            </Modal>
+          </div>
+        )}
       </div>
-      {readOnly && <Alert type="info" title={t("ops.readOnly")} showIcon />}
       <div className="flex-1 min-h-0 h-full">
         <div className="flex h-full gap-6">
           {isSuperAdmin && (
@@ -1286,11 +1309,7 @@ export default function UserManageComp() {
             <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md shadow-sm h-full flex flex-col gap-4 overflow-hidden p-4 px-8">
               {hasSelectedTenant && (
                 <div className="flex items-center justify-between gap-4">
-                  {readOnly ? (
-                    <h2 className="text-lg font-semibold">
-                      {currentTenantName}
-                    </h2>
-                  ) : isEditingTenantName ? (
+                  {isEditingTenantName ? (
                     <Input
                       ref={tenantNameInputRef}
                       value={editingTenantName}
@@ -1330,30 +1349,30 @@ export default function UserManageComp() {
                           children: (
                             <UserList
                               tenantId={tenantId}
-                              readOnly={readOnly}
                               refreshKey={userListRefreshKey}
                             />
                           ),
                         },
+                        ...(user?.role === USER_ROLES.ADMIN
+                          ? [
+                              {
+                                key: "apiKeys",
+                                label:
+                                  t("tenantResources.tabs.apiKeys") ||
+                                  "API Key",
+                                children: <ApiKeyList tenantId={tenantId} />,
+                              },
+                            ]
+                          : []),
                         {
                           key: "groups",
                           label: t("tenantResources.tabs.groups") || "Groups",
-                          children: (
-                            <GroupList
-                              tenantId={tenantId}
-                              readOnly={readOnly}
-                            />
-                          ),
+                          children: <GroupList tenantId={tenantId} />,
                         },
                         {
                           key: "models",
                           label: t("tenantResources.tabs.models") || "Models",
-                          children: (
-                            <ModelList
-                              tenantId={tenantId}
-                              readOnly={readOnly}
-                            />
-                          ),
+                          children: <ModelList tenantId={tenantId} />,
                         },
                         // When AIDP knowledge is enabled, the knowledge tab is managed
                         // via the unified `/knowledges` entry and must not appear here.
@@ -1364,71 +1383,24 @@ export default function UserManageComp() {
                                 label:
                                   t("tenantResources.tabs.knowledge") ||
                                   "Knowledge Base",
-                                children: (
-                                  <KnowledgeList
-                                    tenantId={tenantId}
-                                    readOnly={readOnly}
-                                  />
-                                ),
+                                children: <KnowledgeList tenantId={tenantId} />,
                               },
                             ]
                           : []),
                         {
                           key: "agents",
                           label: t("tenantResources.tabs.agents") || "Agents",
-                          children: (
-                            <AgentList
-                              tenantId={tenantId}
-                              readOnly={readOnly}
-                            />
-                          ),
+                          children: <AgentList tenantId={tenantId} />,
                         },
-                        ...(tenantId === user?.tenantId &&
-                        hasRole(user, "ADMIN", "SU")
-                          ? [
-                              {
-                                key: "resource-configuration",
-                                label: t("resourceDenylist.configurationTab"),
-                                children: (
-                                  <ResourceDenylistPanel
-                                    key={tenantId}
-                                    scope="tenant"
-                                    tenantId={tenantId}
-                                  />
-                                ),
-                              },
-                            ]
-                          : []),
-                        ...(tenantId === user?.tenantId
-                          ? [
-                              {
-                                key: "memory",
-                                label: t("tenantResources.tabs.memory"),
-                                children: (
-                                  <TenantMemorySettingsTab
-                                    userId={user.id}
-                                    tenantId={tenantId}
-                                  />
-                                ),
-                              },
-                            ]
-                          : []),
                         {
                           key: "mcp",
                           label: t("tenantResources.tabs.mcp") || "MCP",
-                          children: (
-                            <McpList tenantId={tenantId} readOnly={readOnly} />
-                          ),
+                          children: <McpList tenantId={tenantId} />,
                         },
                         {
                           key: "skills",
                           label: "Skills",
-                          children: (
-                            <SkillList
-                              tenantId={tenantId}
-                              readOnly={readOnly}
-                            />
-                          ),
+                          children: <SkillList tenantId={tenantId} />,
                         },
                         {
                           key: "tags",
@@ -1443,30 +1415,10 @@ export default function UserManageComp() {
                           children: (
                             <InvitationList
                               tenantId={tenantId}
-                              readOnly={readOnly}
                               refreshKey={invitationListRefreshKey}
                             />
                           ),
                         },
-                        ...(hasRole(user, "ADMIN", "SU") || readOnly
-                          ? [
-                              {
-                                key: "apiKeys",
-                                label:
-                                  t("tenantResources.tabs.apiKeys") ||
-                                  "API Key",
-                                children: (
-                                  <ApiKeyList
-                                    key={tenantId}
-                                    tenantId={tenantId}
-                                    readOnly={
-                                      readOnly || tenantId !== user?.tenantId
-                                    }
-                                  />
-                                ),
-                              },
-                            ]
-                          : []),
                       ]}
                     />
                   ) : (

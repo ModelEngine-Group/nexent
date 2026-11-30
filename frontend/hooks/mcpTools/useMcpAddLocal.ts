@@ -1,5 +1,3 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 "use client";
 
 import { useState } from "react";
@@ -22,16 +20,15 @@ import { uploadMcpImageStream } from "@/services/mcpService";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 
 interface UseMcpAddLocalParams {
-  onSuccess: (name: string, mcpId?: number) => void;
+  onSuccess: () => void;
   onContainerStarted?: (containerId: string) => void;
-  enableOnCreate?: boolean;
 }
 
 /**
  * Submission mutation for the "Add local MCP" form. The component owns the
  * draft; this hook only cares about the network call + cache invalidation.
  */
-export function useMcpAddLocal({ onSuccess, onContainerStarted, enableOnCreate }: UseMcpAddLocalParams) {
+export function useMcpAddLocal({ onSuccess, onContainerStarted }: UseMcpAddLocalParams) {
   const { message } = App.useApp();
   const { t } = useTranslation("common");
   const queryClient = useQueryClient();
@@ -98,7 +95,6 @@ export function useMcpAddLocal({ onSuccess, onContainerStarted, enableOnCreate }
 
     setSubmitting(true);
     try {
-      let mcpId: number | undefined;
       // Embed creator identity so the "我的" card can display the developer
       const registryJson: Record<string, unknown> = {};
       if (user?.email) {
@@ -133,7 +129,6 @@ export function useMcpAddLocal({ onSuccess, onContainerStarted, enableOnCreate }
         if (!result.success) {
           throw new Error(result.message || t("mcpTools.add.error.imageUploadFailed"));
         }
-        mcpId = result.data?.mcp_id;
       } else if (isContainer) {
         const mcpConfig = parseContainerMcpConfigJson(draft.containerConfigJson);
         if (!mcpConfig) {
@@ -141,7 +136,7 @@ export function useMcpAddLocal({ onSuccess, onContainerStarted, enableOnCreate }
           return false;
         }
 
-        const result = await addContainerMcpToolServiceStream({
+        await addContainerMcpToolServiceStream({
           name: trimmedName,
           description: draft.description ?? "",
           source: McpSource.LOCAL,
@@ -155,9 +150,8 @@ export function useMcpAddLocal({ onSuccess, onContainerStarted, enableOnCreate }
         }, (result) => {
           if (result.container_id) onContainerStarted?.(result.container_id);
         });
-        mcpId = result.mcp_id;
       } else {
-        const result = await addMcpToolService({
+        await addMcpToolService({
           name: trimmedName,
           description: draft.description ?? "",
           source: McpSource.LOCAL,
@@ -166,13 +160,10 @@ export function useMcpAddLocal({ onSuccess, onContainerStarted, enableOnCreate }
           custom_headers: customHeaders,
           config_json: configJson,
           registry_json: registryJson,
-          enabled: enableOnCreate,
           group_ids: draft.groupIds?.join(",") ?? undefined,
           ingroup_permission: draft.ingroupPermission ?? undefined,
           shared_fields: draft.sharedFields ?? undefined,
-          ssl_verify: draft.sslVerify ?? true,
         });
-        mcpId = result.mcpId;
       }
 
       message.success(t("mcpTools.add.success"));
@@ -185,7 +176,7 @@ export function useMcpAddLocal({ onSuccess, onContainerStarted, enableOnCreate }
         t,
         toastKey: "mcp-tools-refresh-tools-add-local",
       });
-      onSuccess(trimmedName, mcpId);
+      onSuccess();
       return true;
     } catch (error) {
       log.error("[useMcpAddLocal] Failed to add service", { error });

@@ -1,48 +1,37 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import contracts.model as _relocated_contracts_model
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from contracts import conversation as model_consts_conversation
-from contracts import identity as model_consts_identity
-from contracts import knowledge as model_consts_knowledge
-from contracts import memory as model_consts_memory
-from contracts import model as model_consts_model
-from contracts import skill as model_consts_skill
-from contracts import tool as model_consts_tool
-from contracts import voice as model_consts_voice
-from contracts.constants import constants as model_consts_model_constants
 import pytest
 from pydantic import ValidationError
 
-from contracts import agent as model_consts
+from backend.consts import model as model_consts
 
 
 def test_model_connect_status_enum_defaults_and_get_value():
-    assert _relocated_contracts_model.ModelConnectStatusEnum.get_default() == "not_detected"
-    assert _relocated_contracts_model.ModelConnectStatusEnum.get_value("") == "not_detected"
-    assert _relocated_contracts_model.ModelConnectStatusEnum.get_value(None) == "not_detected"
-    assert _relocated_contracts_model.ModelConnectStatusEnum.get_value("available") == "available"
+    assert model_consts.ModelConnectStatusEnum.get_default() == "not_detected"
+    assert model_consts.ModelConnectStatusEnum.get_value("") == "not_detected"
+    assert model_consts.ModelConnectStatusEnum.get_value(None) == "not_detected"
+    assert model_consts.ModelConnectStatusEnum.get_value("available") == "available"
 
 
 def test_model_request_and_validation():
     # Basic construction
-    mr = model_consts_model.ModelRequest(model_name="mymodel", model_type="llm")
+    mr = model_consts.ModelRequest(model_name="mymodel", model_type="llm")
     assert mr.model_name == "mymodel"
     assert mr.model_type == "llm"
 
     # Chunk create request requires non-empty content
     with pytest.raises(ValidationError):
-        model_consts_knowledge.ChunkCreateRequest(content="")
+        model_consts.ChunkCreateRequest(content="")
 
     # Valid chunk create
-    req = model_consts_knowledge.ChunkCreateRequest(content="a", title="t", filename="f")
+    req = model_consts.ChunkCreateRequest(content="a", title="t", filename="f")
     assert req.content == "a"
     assert req.title == "t"
     assert req.filename == "f"
 
 
 def test_conversation_knowledge_scope_validates_three_state_contract():
-    scope = model_consts_knowledge.ConversationKnowledgeScopeRequest.model_validate({
+    scope = model_consts.ConversationKnowledgeScopeRequest.model_validate({
         "local": {"mode": "override", "knowledge_ids": [" 12 ", "12", "13"]},
         "aidp": {"mode": "disabled", "kds_ids": []},
     })
@@ -51,17 +40,17 @@ def test_conversation_knowledge_scope_validates_three_state_contract():
     assert scope.aidp.mode == "disabled"
 
     with pytest.raises(ValidationError):
-        model_consts_knowledge.ConversationKnowledgeScopeRequest.model_validate({
+        model_consts.ConversationKnowledgeScopeRequest.model_validate({
             "local": {"mode": "override", "knowledge_ids": []},
         })
 
     with pytest.raises(ValidationError):
-        model_consts_knowledge.ConversationKnowledgeScopeRequest.model_validate({
+        model_consts.ConversationKnowledgeScopeRequest.model_validate({
             "aidp": {"mode": "inherit", "kds_ids": ["unexpected"]},
         })
 
     with pytest.raises(ValidationError):
-        model_consts_knowledge.ConversationKnowledgeScopeRequest.model_validate({
+        model_consts.ConversationKnowledgeScopeRequest.model_validate({
             "aidp": {
                 "mode": "override",
                 "kds_ids": [f"kds-{index}" for index in range(11)],
@@ -70,11 +59,11 @@ def test_conversation_knowledge_scope_validates_three_state_contract():
 
 
 def test_skill_repository_install_request_limits_target_name_to_100_characters():
-    request = model_consts_skill.SkillRepositoryInstallRequest(target_name="x" * 100)
+    request = model_consts.SkillRepositoryInstallRequest(target_name="x" * 100)
     assert len(request.target_name) == 100
 
     with pytest.raises(ValidationError):
-        model_consts_skill.SkillRepositoryInstallRequest(target_name="x" * 101)
+        model_consts.SkillRepositoryInstallRequest(target_name="x" * 101)
 
 
 def test_model_request_threads_w11_capacity_and_accept_fields():
@@ -84,7 +73,7 @@ def test_model_request_threads_w11_capacity_and_accept_fields():
     field set here prevents a silent rename from dropping a column on the
     DB row or breaking the accept counter.
     """
-    fields = set(model_consts_model.ModelRequest.model_fields.keys())
+    fields = set(model_consts.ModelRequest.model_fields.keys())
     required = {
         # W1/W2 capacity columns (persisted)
         "context_window_tokens",
@@ -109,11 +98,11 @@ def test_model_request_threads_w11_capacity_and_accept_fields():
     ("request_type", "required_fields"),
     [
         (
-            model_consts_model.ManageTenantModelCreateRequest,
+            model_consts.ManageTenantModelCreateRequest,
             {"tenant_id", "model_name", "model_type"},
         ),
         (
-            model_consts_model.ManageTenantModelUpdateRequest,
+            model_consts.ManageTenantModelUpdateRequest,
             {"tenant_id", "current_display_name"},
         ),
     ],
@@ -147,30 +136,12 @@ def test_manage_model_requests_preserve_capacity_fields(request_type, required_f
     assert {field: dumped[field] for field in capacity_values} == capacity_values
 
 
-@pytest.mark.parametrize(
-    ("request_type", "required"),
-    [
-        (model_consts_model.ModelProbeRequest, {"model_name": "test", "model_type": "llm"}),
-        (model_consts_model.ManageTenantModelCreateRequest, {"tenant_id": "test", "model_name": "test", "model_type": "llm"}),
-        (model_consts_model.ManageTenantModelUpdateRequest, {"tenant_id": "test", "current_display_name": "Test"}),
-    ],
-)
-def test_legacy_sampling_requests_convert_numeric_strings(request_type, required):
-    request = request_type(**required, temperature="0", top_p="0.995")
-    assert request.temperature == 0.0
-    assert request.top_p == 0.995
-    assert request_type(**required, temperature=None, top_p=None).top_p is None
-    for invalid in ({"top_p": "0"}, {"top_p": True}, {"temperature": "2.1"}, {"temperature": "invalid"}):
-        with pytest.raises(ValidationError):
-            request_type(**required, **invalid)
-
-
 def test_capacity_suggestion_response_has_required_fields():
     """Pin ModelCapacitySuggestionResponse schema so a downstream rename
     (e.g. suggested_provider -> canonical_provider) trips a test instead
     of silently dropping the field from the API contract.
     """
-    fields = set(model_consts_model.ModelCapacitySuggestionResponse.model_fields.keys())
+    fields = set(model_consts.ModelCapacitySuggestionResponse.model_fields.keys())
     required = {
         "suggestions",
         "match_kind",
@@ -190,7 +161,7 @@ def test_capacity_suggestion_response_has_required_fields():
 def test_filter_extra_params_passes_through_custom_object():
     """__custom__ sub-object is preserved regardless of model_type, alongside
     the existing allow-listed keys like enable_thinking."""
-    result = model_consts_model.filter_extra_params(
+    result = model_consts.filter_extra_params(
         "llm",
         {
             "enable_thinking": True,
@@ -211,35 +182,35 @@ def test_filter_extra_params_passes_through_custom_object():
 
 
 def test_filter_extra_params_accepts_reasoning_effort_for_llm_only():
-    assert model_consts_model.filter_extra_params(
+    assert model_consts.filter_extra_params(
         "llm", {"reasoning_effort": "high"}
     ) == {"reasoning_effort": "high"}
-    assert model_consts_model.filter_extra_params(
+    assert model_consts.filter_extra_params(
         "llm", {"reasoning_effort": "unsupported"}
     ) is None
-    assert model_consts_model.filter_extra_params(
+    assert model_consts.filter_extra_params(
         "embedding", {"reasoning_effort": "high"}
     ) is None
 
 
 def test_filter_extra_params_validates_reasoning_switch():
-    assert model_consts_model.filter_extra_params(
+    assert model_consts.filter_extra_params(
         "llm", {"enable_thinking": True, "reasoning_effort": "medium"}
     ) == {"enable_thinking": True, "reasoning_effort": "medium"}
-    assert model_consts_model.filter_extra_params(
+    assert model_consts.filter_extra_params(
         "llm", {"enable_thinking": False, "reasoning_effort": "high"}
     ) == {"enable_thinking": False, "reasoning_effort": "high"}
-    assert model_consts_model.filter_extra_params(
+    assert model_consts.filter_extra_params(
         "llm", {"enable_thinking": "true"}
     ) is None
 
 
 def test_filter_extra_params_validates_reasoning_budget_tokens():
-    assert model_consts_model.filter_extra_params(
+    assert model_consts.filter_extra_params(
         "llm", {"reasoning_budget_tokens": 4096}
     ) == {"reasoning_budget_tokens": 4096}
     for value in (True, 0, -1, "4096"):
-        assert model_consts_model.filter_extra_params(
+        assert model_consts.filter_extra_params(
             "llm", {"reasoning_budget_tokens": value}
         ) is None
 
@@ -247,7 +218,7 @@ def test_filter_extra_params_validates_reasoning_budget_tokens():
 def test_filter_extra_params_passes_through_custom_for_all_types():
     """__custom__ is type-agnostic: it survives for embedding/rerank/vlm too."""
     for model_type in ("embedding", "rerank", "vlm", "stt", "tts"):
-        result = model_consts_model.filter_extra_params(
+        result = model_consts.filter_extra_params(
             model_type,
             {"__custom__": {"k1": "v1", "k2": "0.5"}},
         )
@@ -258,17 +229,17 @@ def test_filter_extra_params_passes_through_custom_for_all_types():
 
 def test_filter_extra_params_drops_invalid_custom_shape():
     """__custom__ must be a dict; non-dict values are dropped entirely."""
-    result = model_consts_model.filter_extra_params("llm", {"__custom__": "not-a-dict"})
+    result = model_consts.filter_extra_params("llm", {"__custom__": "not-a-dict"})
     assert result is None
 
-    result = model_consts_model.filter_extra_params("llm", {"__custom__": ["list", "not", "dict"]})
+    result = model_consts.filter_extra_params("llm", {"__custom__": ["list", "not", "dict"]})
     assert result is None
 
 
 def test_filter_extra_params_drops_invalid_custom_entries():
     """Inside __custom__: non-string keys and non-JSON values are dropped
     individually; valid siblings survive."""
-    result = model_consts_model.filter_extra_params(
+    result = model_consts.filter_extra_params(
         "llm",
         {
             "__custom__": {
@@ -290,7 +261,7 @@ def test_filter_extra_params_drops_invalid_custom_entries():
 def test_filter_extra_params_keeps_custom_alongside_allowed_keys():
     """__custom__ coexists with the type's allow-listed extra_params keys."""
     # LLM allows enable_thinking in extra_params; __custom__ rides alongside.
-    result = model_consts_model.filter_extra_params(
+    result = model_consts.filter_extra_params(
         "llm",
         {"enable_thinking": False, "unknown_key": "dropped", "__custom__": {"x": "1"}},
     )
@@ -299,15 +270,15 @@ def test_filter_extra_params_keeps_custom_alongside_allowed_keys():
 
 def test_filter_extra_params_drops_empty_custom():
     """An empty __custom__ dict (or all-invalid entries) yields no __custom__ key."""
-    assert model_consts_model.filter_extra_params("llm", {"__custom__": {}}) is None
-    assert model_consts_model.filter_extra_params(
+    assert model_consts.filter_extra_params("llm", {"__custom__": {}}) is None
+    assert model_consts.filter_extra_params(
         "llm", {"__custom__": {"bad": {"nested": object()}}}
     ) is None
 
 def test_user_sign_up_request_validation():
     """Test UserSignUpRequest validation rules"""
     # Valid signup request
-    req = model_consts_identity.UserSignUpRequest(
+    req = model_consts.UserSignUpRequest(
         email="test@example.com",
         password="password123",
         invite_code="INVITE123"
@@ -318,7 +289,7 @@ def test_user_sign_up_request_validation():
     assert req.auto_login is True
 
     # Invite code is stripped of whitespace
-    req = model_consts_identity.UserSignUpRequest(
+    req = model_consts.UserSignUpRequest(
         email="test@example.com",
         password="password123",
         invite_code="  CODE123  "
@@ -327,7 +298,7 @@ def test_user_sign_up_request_validation():
 
     # Empty invite code raises
     with pytest.raises(ValidationError):
-        model_consts_identity.UserSignUpRequest(
+        model_consts.UserSignUpRequest(
             email="test@example.com",
             password="password123",
             invite_code="   "
@@ -335,7 +306,7 @@ def test_user_sign_up_request_validation():
 
     # Password min length validation
     with pytest.raises(ValidationError):
-        model_consts_identity.UserSignUpRequest(
+        model_consts.UserSignUpRequest(
             email="test@example.com",
             password="short",
             invite_code="CODE123"
@@ -344,7 +315,7 @@ def test_user_sign_up_request_validation():
 
 def test_update_password_request():
     """Test UpdatePasswordRequest validation"""
-    req = model_consts_identity.UpdatePasswordRequest(
+    req = model_consts.UpdatePasswordRequest(
         old_password="oldpass123",
         new_password="newpassword123"
     )
@@ -353,7 +324,7 @@ def test_update_password_request():
 
     # New password too short
     with pytest.raises(ValidationError):
-        model_consts_identity.UpdatePasswordRequest(
+        model_consts.UpdatePasswordRequest(
             old_password="oldpass123",
             new_password="short"
         )
@@ -362,7 +333,7 @@ def test_update_password_request():
 def test_user_update_request():
     """Test UserUpdateRequest validation"""
     # Valid with role
-    req = model_consts_identity.UserUpdateRequest(
+    req = model_consts.UserUpdateRequest(
         username="newname",
         email="new@example.com",
         role="ADMIN"
@@ -372,17 +343,17 @@ def test_user_update_request():
 
     # Invalid role pattern
     with pytest.raises(ValidationError):
-        model_consts_identity.UserUpdateRequest(role="INVALID_ROLE")
+        model_consts.UserUpdateRequest(role="INVALID_ROLE")
 
     # Optional fields can be None
-    req = model_consts_identity.UserUpdateRequest()
+    req = model_consts.UserUpdateRequest()
     assert req.username is None
     assert req.role is None
 
 
 def test_oauth_complete_request():
     """Test OAuthCompleteRequest"""
-    req = model_consts_identity.OAuthCompleteRequest(
+    req = model_consts.OAuthCompleteRequest(
         password="password123",
         invite_code="CODE123"
     )
@@ -391,7 +362,7 @@ def test_oauth_complete_request():
     assert req.email is None
 
     # With optional email
-    req = model_consts_identity.OAuthCompleteRequest(
+    req = model_consts.OAuthCompleteRequest(
         email="user@example.com",
         password="password123",
         invite_code="CODE123"
@@ -402,7 +373,7 @@ def test_oauth_complete_request():
 def test_model_config_hierarchy():
     """Test ModelConfig, AppConfig, and GlobalConfig hierarchy"""
     # Build a complete config
-    app_config = model_consts_model.AppConfig(
+    app_config = model_consts.AppConfig(
         appName="Legacy App",
         appDescription="Legacy description",
         iconType="icon",
@@ -413,7 +384,7 @@ def test_model_config_hierarchy():
     assert "appDescription" not in app_config.model_dump()
 
     # Single model config
-    single_model = model_consts_model.SingleModelConfig(
+    single_model = model_consts.SingleModelConfig(
         modelName="gpt-4",
         displayName="GPT-4",
         dimension=1536
@@ -422,7 +393,7 @@ def test_model_config_hierarchy():
     assert single_model.dimension == 1536
 
     # STT model config
-    stt_model = model_consts_model.STTModelConfig(
+    stt_model = model_consts.STTModelConfig(
         modelName="whisper",
         displayName="Whisper",
         modelFactory="openai",
@@ -433,7 +404,7 @@ def test_model_config_hierarchy():
     assert stt_model.accessToken == "token123"
 
     # TTS model config
-    tts_model = model_consts_model.TTSModelConfig(
+    tts_model = model_consts.TTSModelConfig(
         modelName="tts-1",
         displayName="TTS-1"
     )
@@ -453,8 +424,8 @@ def test_agent_request_validation():
 
     # With history
     history = [
-        model_consts_conversation.HistoryItem(role="user", content="Hello"),
-        model_consts_conversation.HistoryItem(role="assistant", content="Hi there")
+        model_consts.HistoryItem(role="user", content="Hello"),
+        model_consts.HistoryItem(role="assistant", content="Hi there")
     ]
     req = model_consts.AgentRequest(
         query="Follow up",
@@ -476,9 +447,9 @@ def test_agent_request_validation():
     # With tool_params
     req = model_consts.AgentRequest(
         query="Search",
-        tool_params=model_consts_tool.ToolParamsRequest(
+        tool_params=model_consts.ToolParamsRequest(
             agents={
-                "main": model_consts_tool.AgentToolParamsRequest(
+                "main": model_consts.AgentToolParamsRequest(
                     tools={"search": {"max_results": 10}}
                 )
             }
@@ -491,12 +462,12 @@ def test_agent_request_validation():
 def test_message_unit_and_message_request():
     """Test MessageUnit and MessageRequest"""
     # MessageUnit
-    msg = model_consts_conversation.MessageUnit(type="text", content="Hello world")
+    msg = model_consts.MessageUnit(type="text", content="Hello world")
     assert msg.type == "text"
     assert msg.content == "Hello world"
     assert msg.tool_call_id is None
 
-    msg_with_tool = model_consts_conversation.MessageUnit(
+    msg_with_tool = model_consts.MessageUnit(
         type="tool_call",
         content="Calling search",
         tool_call_id="call_123"
@@ -504,7 +475,7 @@ def test_message_unit_and_message_request():
     assert msg_with_tool.tool_call_id == "call_123"
 
     # MessageRequest
-    msg_req = model_consts_conversation.MessageRequest(
+    msg_req = model_consts.MessageRequest(
         conversation_id=1,
         message_idx=5,
         role="user",
@@ -517,15 +488,15 @@ def test_message_unit_and_message_request():
 def test_conversation_request_response():
     """Test ConversationRequest and ConversationResponse"""
     # Default title is Chinese
-    req = model_consts_conversation.ConversationRequest()
+    req = model_consts.ConversationRequest()
     assert req.title == "新对话"
 
     # Custom title
-    req = model_consts_conversation.ConversationRequest(title="My Chat")
+    req = model_consts.ConversationRequest(title="My Chat")
     assert req.title == "My Chat"
 
     # Response
-    resp = model_consts_conversation.ConversationResponse(
+    resp = model_consts.ConversationResponse(
         code=200,
         message="Success",
         data={"id": 123}
@@ -536,7 +507,7 @@ def test_conversation_request_response():
 
 def test_rename_request():
     """Test RenameRequest"""
-    req = model_consts_conversation.RenameRequest(
+    req = model_consts.RenameRequest(
         conversation_id=42,
         name="New Name"
     )
@@ -550,13 +521,13 @@ def test_batch_task_request():
         {"source": "file1.pdf", "source_type": "minio"},
         {"source": "file2.pdf", "source_type": "minio"}
     ]
-    req = model_consts_knowledge.BatchTaskRequest(sources=sources)
+    req = model_consts.BatchTaskRequest(sources=sources)
     assert len(req.sources) == 2
 
 
 def test_indexing_response():
     """Test IndexingResponse"""
-    resp = model_consts_knowledge.IndexingResponse(
+    resp = model_consts.IndexingResponse(
         success=True,
         message="Indexed successfully",
         total_indexed=100,
@@ -569,7 +540,7 @@ def test_indexing_response():
 def test_chunk_create_update_requests():
     """Test ChunkCreateRequest and ChunkUpdateRequest"""
     # Create request
-    chunk = model_consts_knowledge.ChunkCreateRequest(
+    chunk = model_consts.ChunkCreateRequest(
         content="This is chunk content",
         title="Chunk 1",
         filename="doc.pdf",
@@ -580,7 +551,7 @@ def test_chunk_create_update_requests():
     assert chunk.metadata["source"] == "manual"
 
     # Update request
-    update = model_consts_knowledge.ChunkUpdateRequest(
+    update = model_consts.ChunkUpdateRequest(
         content="Updated content",
         title="Updated Title"
     )
@@ -591,7 +562,7 @@ def test_chunk_create_update_requests():
 def test_hybrid_search_request():
     """Test HybridSearchRequest validation"""
     # Valid request
-    req = model_consts_knowledge.HybridSearchRequest(
+    req = model_consts.HybridSearchRequest(
         query="search term",
         index_names=["index1", "index2"],
         top_k=50,
@@ -604,14 +575,14 @@ def test_hybrid_search_request():
 
     # Empty index_names raises
     with pytest.raises(ValidationError):
-        model_consts_knowledge.HybridSearchRequest(
+        model_consts.HybridSearchRequest(
             query="search",
             index_names=[]
         )
 
     # top_k out of range
     with pytest.raises(ValidationError):
-        model_consts_knowledge.HybridSearchRequest(
+        model_consts.HybridSearchRequest(
             query="search",
             index_names=["index1"],
             top_k=200
@@ -619,7 +590,7 @@ def test_hybrid_search_request():
 
     # weight_accurate out of range
     with pytest.raises(ValidationError):
-        model_consts_knowledge.HybridSearchRequest(
+        model_consts.HybridSearchRequest(
             query="search",
             index_names=["index1"],
             weight_accurate=1.5
@@ -643,7 +614,7 @@ def test_convert_state_request():
 
 def test_process_params():
     """Test ProcessParams model"""
-    params = model_consts_knowledge.ProcessParams(
+    params = model_consts.ProcessParams(
         chunking_strategy="basic",
         source_type="minio",
         index_name="test-index",
@@ -656,9 +627,49 @@ def test_process_params():
 
 
 
+def test_optimize_prompt_section_request():
+    """Test OptimizePromptSectionRequest"""
+    req = model_consts.OptimizePromptSectionRequest(
+        task_description="Improve prompt",
+        agent_id=1,
+        model_id=2,
+        section_type="duty",
+        section_title="System Prompt",
+        current_content="Old content",
+        feedback="Add more details",
+        mode="insert",
+        start_pos=10,
+        end_pos=20
+    )
+    assert req.section_type == "duty"
+    assert req.start_pos == 10
+    assert req.end_pos == 20
+
+
+def test_bad_case_and_optimize_requests():
+    """Test BadCaseItem and OptimizePromptBadCaseRequest"""
+    item = model_consts.BadCaseItem(
+        question="What is 2+2?",
+        answer="5",
+        label="wrong",
+        reason="Incorrect answer"
+    )
+    assert item.label == "wrong"
+
+    req = model_consts.OptimizePromptBadCaseRequest(
+        agent_id=1,
+        model_id=2,
+        current_content="Current prompt",
+        bad_cases=[item],
+        section_type="duty",
+        section_title="Math"
+    )
+    assert len(req.bad_cases) == 1
+
+
 def test_generate_title_request():
     """Test GenerateTitleRequest"""
-    req = model_consts_conversation.GenerateTitleRequest(
+    req = model_consts.GenerateTitleRequest(
         conversation_id=42,
         question="How do I learn Python?",
         model_id=7,
@@ -667,7 +678,7 @@ def test_generate_title_request():
     assert "Python" in req.question
     assert req.model_id == 7
 
-    legacy_req = model_consts_conversation.GenerateTitleRequest(
+    legacy_req = model_consts.GenerateTitleRequest(
         conversation_id=42,
         question="How do I learn Python?",
     )
@@ -678,7 +689,7 @@ def test_generate_title_request():
 def test_generate_title_request_rejects_non_positive_model_id(model_id):
     """GenerateTitleRequest only accepts positive explicit model IDs."""
     with pytest.raises(ValueError):
-        model_consts_conversation.GenerateTitleRequest(
+        model_consts.GenerateTitleRequest(
             conversation_id=42,
             question="How do I learn Python?",
             model_id=model_id,
@@ -704,7 +715,7 @@ def test_agent_info_request():
 
 def test_tool_instance_requests():
     """Test ToolInstanceInfoRequest and ToolInstanceSearchRequest"""
-    tool_inst = model_consts_tool.ToolInstanceInfoRequest(
+    tool_inst = model_consts.ToolInstanceInfoRequest(
         tool_id=1,
         agent_id=2,
         params={"max_results": 5},
@@ -713,7 +724,7 @@ def test_tool_instance_requests():
     assert tool_inst.tool_id == 1
     assert tool_inst.params["max_results"] == 5
 
-    tool_search = model_consts_tool.ToolInstanceSearchRequest(
+    tool_search = model_consts.ToolInstanceSearchRequest(
         tool_id=1,
         agent_id=2
     )
@@ -722,7 +733,7 @@ def test_tool_instance_requests():
 
 def test_skill_instance_info_request():
     """Test SkillInstanceInfoRequest"""
-    req = model_consts_skill.SkillInstanceInfoRequest(
+    req = model_consts.SkillInstanceInfoRequest(
         skill_id=1,
         agent_id=2,
         enabled=True,
@@ -734,15 +745,15 @@ def test_skill_instance_info_request():
 
 def test_tool_source_enum():
     """Test ToolSourceEnum"""
-    assert model_consts_tool.ToolSourceEnum.LOCAL.value == "local"
-    assert model_consts_tool.ToolSourceEnum.MCP.value == "mcp"
-    assert model_consts_tool.ToolSourceEnum.LANGCHAIN.value == "langchain"
-    assert model_consts_tool.ToolSourceEnum.BUILTIN.value == "builtin"
+    assert model_consts.ToolSourceEnum.LOCAL.value == "local"
+    assert model_consts.ToolSourceEnum.MCP.value == "mcp"
+    assert model_consts.ToolSourceEnum.LANGCHAIN.value == "langchain"
+    assert model_consts.ToolSourceEnum.BUILTIN.value == "builtin"
 
 
 def test_tool_info():
     """Test ToolInfo model"""
-    info = model_consts_tool.ToolInfo(
+    info = model_consts.ToolInfo(
         name="search",
         description="Search the web",
         params=[{"name": "query", "type": "string"}],
@@ -761,7 +772,7 @@ def test_tool_info():
 
 def test_change_summary_request():
     """Test ChangeSummaryRequest"""
-    req = model_consts_knowledge.ChangeSummaryRequest(
+    req = model_consts.ChangeSummaryRequest(
         summary_result="The file is about AI"
     )
     assert "AI" in req.summary_result
@@ -769,7 +780,7 @@ def test_change_summary_request():
 
 def test_message_id_request():
     """Test MessageIdRequest"""
-    req = model_consts_conversation.MessageIdRequest(
+    req = model_consts.MessageIdRequest(
         conversation_id=42,
         message_index=5
     )
@@ -779,29 +790,29 @@ def test_message_id_request():
 
 def test_pagination_request():
     """Test PaginationRequest validation"""
-    req = model_consts_identity.PaginationRequest(page=1, page_size=20)
+    req = model_consts.PaginationRequest(page=1, page_size=20)
     assert req.page == 1
     assert req.page_size == 20
 
     # Page must be >= 1
     with pytest.raises(ValidationError):
-        model_consts_identity.PaginationRequest(page=0)
+        model_consts.PaginationRequest(page=0)
 
     # Page_size must be <= 100
     with pytest.raises(ValidationError):
-        model_consts_identity.PaginationRequest(page=1, page_size=150)
+        model_consts.PaginationRequest(page=1, page_size=150)
 
 
 def test_mcp_source_type_enum():
     """Test MCPSourceType enum"""
-    assert model_consts_tool.MCPSourceType.LOCAL.value == "local"
-    assert model_consts_tool.MCPSourceType.MCP_REGISTRY.value == "mcp_registry"
-    assert model_consts_tool.MCPSourceType.COMMUNITY.value == "community"
+    assert model_consts.MCPSourceType.LOCAL.value == "local"
+    assert model_consts.MCPSourceType.MCP_REGISTRY.value == "mcp_registry"
+    assert model_consts.MCPSourceType.COMMUNITY.value == "community"
 
 
 def test_add_mcp_service_request():
     """Test AddMcpServiceRequest with strip validators"""
-    req = model_consts_tool.AddMcpServiceRequest(
+    req = model_consts.AddMcpServiceRequest(
         name="  my-mcp  ",
         server_url="  https://mcp.example.com  ",
         description="  A test MCP  "
@@ -813,7 +824,7 @@ def test_add_mcp_service_request():
 
 def test_update_mcp_service_request():
     """Test UpdateMcpServiceRequest"""
-    req = model_consts_tool.UpdateMcpServiceRequest(
+    req = model_consts.UpdateMcpServiceRequest(
         mcp_id=1,
         name="updated-mcp",
         tags=["tag1", "tag2"],
@@ -825,7 +836,7 @@ def test_update_mcp_service_request():
 
 def test_community_list_request():
     """Test CommunityListRequest"""
-    req = model_consts_tool.CommunityListRequest(
+    req = model_consts.CommunityListRequest(
         search="  search term  ",
         tag="  ai  ",
         transport_type="url",
@@ -838,7 +849,7 @@ def test_community_list_request():
 
 def test_capacity_bare_model():
     """Test CapacityCoverageBareModel"""
-    model = model_consts_model.CapacityCoverageBareModel(
+    model = model_consts.CapacityCoverageBareModel(
         model_id=1,
         model_name="gpt-4",
         model_type="llm",
@@ -851,11 +862,11 @@ def test_capacity_bare_model():
 
 def test_capacity_coverage_response():
     """Test CapacityCoverageResponse"""
-    resp = model_consts_model.CapacityCoverageResponse(
+    resp = model_consts.CapacityCoverageResponse(
         total_llm_vlm=10,
         bare_count=3,
         bare_models=[
-            model_consts_model.CapacityCoverageBareModel(
+            model_consts.CapacityCoverageBareModel(
                 model_id=1,
                 model_name="model1",
                 model_type="llm"
@@ -868,14 +879,14 @@ def test_capacity_coverage_response():
 
 def test_memory_agent_share_mode():
     """Test MemoryAgentShareMode enum"""
-    assert model_consts_memory.MemoryAgentShareMode.default() == model_consts_memory.MemoryAgentShareMode.NEVER
-    assert model_consts_memory.MemoryAgentShareMode.ALWAYS.value == "always"
-    assert model_consts_memory.MemoryAgentShareMode.ASK.value == "ask"
+    assert model_consts.MemoryAgentShareMode.default() == model_consts.MemoryAgentShareMode.NEVER
+    assert model_consts.MemoryAgentShareMode.ALWAYS.value == "always"
+    assert model_consts.MemoryAgentShareMode.ASK.value == "ask"
 
 
 def test_tenant_management_requests():
     """Test TenantCreateRequest and TenantUpdateRequest"""
-    create_req = model_consts_identity.TenantCreateRequest(
+    create_req = model_consts.TenantCreateRequest(
         tenant_name="New Tenant",
         skill_ids=[1, 2, 3],
         locale="zh"
@@ -884,7 +895,7 @@ def test_tenant_management_requests():
     assert len(create_req.skill_ids) == 3
     assert create_req.locale == "zh"
 
-    update_req = model_consts_identity.TenantUpdateRequest(
+    update_req = model_consts.TenantUpdateRequest(
         tenant_name="Updated Tenant"
     )
     assert update_req.tenant_name == "Updated Tenant"
@@ -892,19 +903,19 @@ def test_tenant_management_requests():
 
 def test_group_management_requests():
     """Test GroupCreateRequest, GroupUpdateRequest, GroupListRequest"""
-    create_req = model_consts_identity.GroupCreateRequest(
+    create_req = model_consts.GroupCreateRequest(
         tenant_id="tenant-1",
         group_name="Admins",
         group_description="Admin group"
     )
     assert create_req.tenant_id == "tenant-1"
 
-    update_req = model_consts_identity.GroupUpdateRequest(
+    update_req = model_consts.GroupUpdateRequest(
         group_name="Super Admins"
     )
     assert update_req.group_name == "Super Admins"
 
-    list_req = model_consts_identity.GroupListRequest(
+    list_req = model_consts.GroupListRequest(
         tenant_id="tenant-1",
         page=1,
         page_size=50,
@@ -916,7 +927,7 @@ def test_group_management_requests():
 
 def test_user_list_request():
     """Test UserListRequest"""
-    req = model_consts_identity.UserListRequest(
+    req = model_consts.UserListRequest(
         tenant_id="tenant-1",
         page=2,
         page_size=25
@@ -927,7 +938,7 @@ def test_user_list_request():
 
 def test_invitation_requests():
     """Test invitation-related request models"""
-    create_req = model_consts_identity.InvitationCreateRequest(
+    create_req = model_consts.InvitationCreateRequest(
         tenant_id="tenant-1",
         code_type="ADMIN_INVITE",
         capacity=5,
@@ -936,7 +947,7 @@ def test_invitation_requests():
     assert create_req.code_type == "ADMIN_INVITE"
     assert create_req.capacity == 5
 
-    update_req = model_consts_identity.InvitationUpdateRequest(
+    update_req = model_consts.InvitationUpdateRequest(
         capacity=10,
         expiry_date="2026-06-30"
     )
@@ -994,7 +1005,7 @@ def test_current_version_response():
 
 def test_skill_management_requests():
     """Test SkillCreateRequest and SkillUpdateRequest"""
-    create_req = model_consts_skill.SkillCreateRequest(
+    create_req = model_consts.SkillCreateRequest(
         name="my-skill",
         description="A custom skill",
         content="# SKILL\n\nThis is my skill",
@@ -1004,11 +1015,11 @@ def test_skill_management_requests():
     assert create_req.name == "my-skill"
     assert len(create_req.tool_ids) == 2
 
-    file_data = model_consts_skill.SkillFileData(
+    file_data = model_consts.SkillFileData(
         path="scripts/helper.py",
         content="def help(): pass"
     )
-    update_req = model_consts_skill.SkillUpdateRequest(
+    update_req = model_consts.SkillUpdateRequest(
         name="updated-skill",
         files=[file_data]
     )
@@ -1018,12 +1029,12 @@ def test_skill_management_requests():
 
 def test_skill_repository_requests():
     """Test skill repository request models"""
-    install_req = model_consts_skill.SkillRepositoryInstallRequest(
+    install_req = model_consts.SkillRepositoryInstallRequest(
         target_name="my-installed-skill"
     )
     assert install_req.target_name == "my-installed-skill"
 
-    listing_req = model_consts_skill.SkillRepositoryListingDetailResponse(
+    listing_req = model_consts.SkillRepositoryListingDetailResponse(
         skill_repository_id=1,
         name="shared-skill",
         status="approved",
@@ -1035,7 +1046,7 @@ def test_skill_repository_requests():
 
 def test_manage_tenant_model_requests():
     """Test manage tenant model request models"""
-    list_req = model_consts_model.ManageTenantModelListRequest(
+    list_req = model_consts.ManageTenantModelListRequest(
         tenant_id="tenant-1",
         model_type="llm",
         page=1,
@@ -1044,14 +1055,14 @@ def test_manage_tenant_model_requests():
     assert list_req.tenant_id == "tenant-1"
     assert list_req.model_type == "llm"
 
-    health_req = model_consts_model.ManageTenantModelHealthcheckRequest(
+    health_req = model_consts.ManageTenantModelHealthcheckRequest(
         tenant_id="tenant-1",
         display_name="GPT-4",
         model_type="llm"
     )
     assert health_req.tenant_id == "tenant-1"
 
-    delete_req = model_consts_model.ManageTenantModelDeleteRequest(
+    delete_req = model_consts.ManageTenantModelDeleteRequest(
         tenant_id="tenant-1",
         display_name="Old Model"
     )
@@ -1060,7 +1071,7 @@ def test_manage_tenant_model_requests():
 
 def test_batch_create_models_request():
     """Test BatchCreateModelsRequest"""
-    req = model_consts_model.BatchCreateModelsRequest(
+    req = model_consts.BatchCreateModelsRequest(
         api_key="key123",
         models=[{"name": "model1"}, {"name": "model2"}],
         provider="openai",
@@ -1071,14 +1082,14 @@ def test_batch_create_models_request():
 
 def test_provider_model_requests():
     """Test provider model request models"""
-    list_req = model_consts_model.ManageProviderModelListRequest(
+    list_req = model_consts.ManageProviderModelListRequest(
         tenant_id="tenant-1",
         provider="silicon",
         model_type="llm"
     )
     assert list_req.provider == "silicon"
 
-    create_req = model_consts_model.ManageProviderModelCreateRequest(
+    create_req = model_consts.ManageProviderModelCreateRequest(
         tenant_id="tenant-1",
         provider="openai",
         model_type="llm",
@@ -1099,15 +1110,8 @@ def test_nl2_agent_skill_requests():
     assert nl2_agent.query == "Create a chatbot"
     assert nl2_agent.agent_id == 42
 
-    standalone_agent = model_consts.NL2AgentRunRequest(query="Create a chatbot")
-    assert standalone_agent.agent_id is None
-    assert standalone_agent.target is None
-
-    for invalid_agent_id in (0, -1):
-        with pytest.raises(ValidationError):
-            model_consts.NL2AgentRunRequest(query="Create a chatbot", agent_id=invalid_agent_id)
     with pytest.raises(ValidationError):
-        model_consts.NL2AgentRunRequest(query="")
+        model_consts.NL2AgentRunRequest(query="Create a chatbot")
 
     nl2_skill = model_consts.NL2SkillRunRequest(
         query="Build an automation",
@@ -1150,7 +1154,7 @@ def test_agent_repository_snapshot():
         agent_info={},
         mcp_info=[],
         skills=[
-            model_consts_skill.SkillZipEntry(
+            model_consts.SkillZipEntry(
                 skill_name="my-skill",
                 skill_zip_base64="base64data=="
             )
@@ -1254,7 +1258,7 @@ def test_nl2_skill_run_ignores_retired_complexity_field():
 
 def test_model_api_config():
     """Test ModelApiConfig"""
-    config = model_consts_model.ModelApiConfig(
+    config = model_consts.ModelApiConfig(
         apiKey="secret-key",
         modelUrl="https://api.example.com"
     )
@@ -1263,16 +1267,16 @@ def test_model_api_config():
 
 def test_add_container_mcp_service_request():
     """Test AddContainerMcpServiceRequest"""
-    mcp_config = model_consts_tool.MCPConfigRequest(
+    mcp_config = model_consts.MCPConfigRequest(
         mcpServers={
-            "server1": model_consts_tool.MCPServerConfig(
+            "server1": model_consts.MCPServerConfig(
                 command="npx",
                 args=["-y", "server1"],
                 port=5020
             )
         }
     )
-    req = model_consts_tool.AddContainerMcpServiceRequest(
+    req = model_consts.AddContainerMcpServiceRequest(
         name="container-mcp",
         description="A container MCP",
         port=5020,
@@ -1283,7 +1287,7 @@ def test_add_container_mcp_service_request():
 
 def test_list_mcp_services_query():
     """Test ListMcpServicesQuery with strip validation"""
-    req = model_consts_tool.ListMcpServicesQuery(
+    req = model_consts.ListMcpServicesQuery(
         tag="  ai  "
     )
     assert req.tag == "ai"
@@ -1291,27 +1295,27 @@ def test_list_mcp_services_query():
 
 def test_port_conflict_check_request():
     """Test PortConflictCheckRequest"""
-    req = model_consts_tool.PortConflictCheckRequest(
+    req = model_consts.PortConflictCheckRequest(
         port=8080
     )
     assert req.port == 8080
 
     # Invalid port range
     with pytest.raises(ValidationError):
-        model_consts_tool.PortConflictCheckRequest(port=0)
+        model_consts.PortConflictCheckRequest(port=0)
 
     with pytest.raises(ValidationError):
-        model_consts_tool.PortConflictCheckRequest(port=70000)
+        model_consts.PortConflictCheckRequest(port=70000)
 
 
 def test_community_review_requests():
     """Test community review request models"""
-    review_list = model_consts_tool.CommunityReviewListRequest(
+    review_list = model_consts.CommunityReviewListRequest(
         status="  pending  "
     )
     assert review_list.status == "pending"
 
-    review_action = model_consts_tool.CommunityReviewActionRequest(
+    review_action = model_consts.CommunityReviewActionRequest(
         review_id=1,
         content="  Approved  "
     )
@@ -1320,7 +1324,7 @@ def test_community_review_requests():
 
 def test_group_members_update_request():
     """Test GroupMembersUpdateRequest"""
-    req = model_consts_identity.GroupMembersUpdateRequest(
+    req = model_consts.GroupMembersUpdateRequest(
         user_ids=["user1", "user2", "user3"]
     )
     assert len(req.user_ids) == 3
@@ -1328,24 +1332,24 @@ def test_group_members_update_request():
 
 def test_set_default_group_request():
     """Test SetDefaultGroupRequest"""
-    req = model_consts_identity.SetDefaultGroupRequest(
+    req = model_consts.SetDefaultGroupRequest(
         default_group_id=5
     )
     assert req.default_group_id == 5
 
     # Invalid group_id
     with pytest.raises(ValidationError):
-        model_consts_identity.SetDefaultGroupRequest(default_group_id=0)
+        model_consts.SetDefaultGroupRequest(default_group_id=0)
 
 
 def test_voice_connectivity_models():
     """Test VoiceConnectivityRequest and VoiceConnectivityResponse"""
-    req = model_consts_voice.VoiceConnectivityRequest(
+    req = model_consts.VoiceConnectivityRequest(
         model_type="stt"
     )
     assert req.model_type == "stt"
 
-    resp = model_consts_voice.VoiceConnectivityResponse(
+    resp = model_consts.VoiceConnectivityResponse(
         connected=True,
         model_type="tts",
         message="Service available"
@@ -1355,7 +1359,7 @@ def test_voice_connectivity_models():
 
 def test_tool_validate_request():
     """Test ToolValidateRequest"""
-    req = model_consts_tool.ToolValidateRequest(
+    req = model_consts.ToolValidateRequest(
         name="search",
         source="local",
         usage="search(query)",
@@ -1368,7 +1372,7 @@ def test_tool_validate_request():
 
 def test_update_knowledge_list_request():
     """Test UpdateKnowledgeListRequest"""
-    req = model_consts_knowledge.UpdateKnowledgeListRequest(
+    req = model_consts.UpdateKnowledgeListRequest(
         nexent=["index1", "index2"],
         datamate=["dm-index1"]
     )
@@ -1378,7 +1382,7 @@ def test_update_knowledge_list_request():
 
 def test_mcp_update_request():
     """Test MCPUpdateRequest"""
-    req = model_consts_tool.MCPUpdateRequest(
+    req = model_consts.MCPUpdateRequest(
         current_service_name="old-name",
         current_mcp_url="https://old.example.com",
         new_service_name="new-name",
@@ -1390,7 +1394,7 @@ def test_mcp_update_request():
 
 def test_invitation_list_request():
     """Test InvitationListRequest"""
-    req = model_consts_identity.InvitationListRequest(
+    req = model_consts.InvitationListRequest(
         tenant_id="tenant-1",
         page=2,
         page_size=50
@@ -1401,7 +1405,7 @@ def test_invitation_list_request():
 
 def test_invitation_response():
     """Test InvitationResponse"""
-    resp = model_consts_identity.InvitationResponse(
+    resp = model_consts.InvitationResponse(
         invitation_id=1,
         invitation_code="INV123",
         code_type="ADMIN_INVITE",
@@ -1416,7 +1420,7 @@ def test_invitation_response():
 
 def test_manage_tenant_model_list_response():
     """Test ManageTenantModelListResponse"""
-    resp = model_consts_model.ManageTenantModelListResponse(
+    resp = model_consts.ManageTenantModelListResponse(
         tenant_id="tenant-1",
         tenant_name="Test Tenant",
         models=[{"name": "model1"}, {"name": "model2"}],
@@ -1459,14 +1463,14 @@ def test_agent_repository_listing_detail_response():
 
 def test_community_publish_update_requests():
     """Test CommunityPublishRequest and CommunityUpdateRequest"""
-    publish = model_consts_tool.CommunityPublishRequest(
+    publish = model_consts.CommunityPublishRequest(
         mcp_id=1,
         name="new-mcp",
         tags=["featured"]
     )
     assert publish.mcp_id == 1
 
-    update = model_consts_tool.CommunityUpdateRequest(
+    update = model_consts.CommunityUpdateRequest(
         market_id=1,
         description="Updated description"
     )
@@ -1475,7 +1479,7 @@ def test_community_publish_update_requests():
 
 def test_community_status_update_request():
     """Test CommunityStatusUpdateRequest"""
-    req = model_consts_tool.CommunityStatusUpdateRequest(
+    req = model_consts.CommunityStatusUpdateRequest(
         status="shared",
         content="Approved for community"
     )
@@ -1484,14 +1488,14 @@ def test_community_status_update_request():
 
 def test_delete_mcp_service_request():
     """Test DeleteMcpServiceRequest"""
-    req = model_consts_tool.DeleteMcpServiceRequest(
+    req = model_consts.DeleteMcpServiceRequest(
         mcp_id=42
     )
     assert req.mcp_id == 42
 
 
 def test_reasoning_capability_normalizes_unsupported_profiles():
-    capability = model_consts_model.ReasoningCapability(
+    capability = model_consts.ReasoningCapability(
         status="unsupported",
         levels=["low"],
         default="low",
@@ -1504,7 +1508,7 @@ def test_reasoning_capability_normalizes_unsupported_profiles():
 
 
 def test_reasoning_capability_accepts_toggle_without_effort_levels():
-    capability = model_consts_model.ReasoningCapability(
+    capability = model_consts.ReasoningCapability(
         status="supported",
         control="toggle",
         wire_format="thinking_toggle",
@@ -1515,13 +1519,13 @@ def test_reasoning_capability_accepts_toggle_without_effort_levels():
 
 def test_reasoning_control_validates_effort_and_budget_shapes():
     with pytest.raises(ValidationError):
-        model_consts_model.ReasoningControl(type="effort")
+        model_consts.ReasoningControl(type="effort")
 
     with pytest.raises(ValidationError):
-        model_consts_model.ReasoningControl(type="budget_tokens", min=1024)
+        model_consts.ReasoningControl(type="budget_tokens", min=1024)
 
     with pytest.raises(ValidationError):
-        model_consts_model.ReasoningControl(type="budget_tokens", min=4096, max=1024)
+        model_consts.ReasoningControl(type="budget_tokens", min=4096, max=1024)
 
 
 @pytest.mark.parametrize(
@@ -1541,4 +1545,4 @@ def test_reasoning_control_validates_effort_and_budget_shapes():
 )
 def test_reasoning_capability_rejects_invalid_profiles(payload):
     with pytest.raises(ValidationError):
-        model_consts_model.ReasoningCapability(**payload)
+        model_consts.ReasoningCapability(**payload)

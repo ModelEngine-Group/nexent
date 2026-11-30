@@ -11,7 +11,7 @@ import pytest
 
 from nexent.core.concurrency import ManagedThreadSpec
 
-from management.services.evaluation import maintenance as em
+import management.services.evaluation.maintenance as em
 
 
 _SECRET_RE = re.compile(

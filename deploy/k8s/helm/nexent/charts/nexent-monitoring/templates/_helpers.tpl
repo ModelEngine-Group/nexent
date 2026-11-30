@@ -1,10 +1,7 @@
 {{- define "nexent-monitoring.provider" -}}
 {{- $globalMonitoring := default dict .Values.global.monitoring -}}
 {{- $provider := default .Values.provider $globalMonitoring.provider | default "otlp" | lower -}}
-{{- if not (has $provider (list "otlp" "phoenix" "langfuse" "langsmith")) -}}
-{{- fail "Unsupported monitoring provider" -}}
-{{- end -}}
-{{ $provider }}
+{{- if eq $provider "collector" -}}otlp{{- else -}}{{ $provider }}{{- end -}}
 {{- end -}}
 
 {{- define "nexent-monitoring.collectorConfigFile" -}}
@@ -15,23 +12,37 @@
 {{- if eq $provider "phoenix" -}}otel-collector-phoenix-config.yml
 {{- else if eq $provider "langfuse" -}}otel-collector-langfuse-config.yml
 {{- else if eq $provider "langsmith" -}}otel-collector-langsmith-config.yml
+{{- else if eq $provider "grafana" -}}otel-collector-grafana-config.yml
+{{- else if eq $provider "zipkin" -}}otel-collector-zipkin-config.yml
 {{- else -}}otel-collector-config.yml
 {{- end -}}
 {{- end -}}
 {{- end -}}
 
 {{- define "nexent-monitoring.phoenixEnabled" -}}
-{{- if eq (include "nexent-monitoring.provider" .) "phoenix" -}}true{{- end -}}
+{{- if or .Values.phoenix.enabled (eq (include "nexent-monitoring.provider" .) "phoenix") -}}true{{- end -}}
+{{- end -}}
+
+{{- define "nexent-monitoring.grafanaEnabled" -}}
+{{- if or .Values.grafana.enabled (eq (include "nexent-monitoring.provider" .) "grafana") -}}true{{- end -}}
+{{- end -}}
+
+{{- define "nexent-monitoring.tempoEnabled" -}}
+{{- if or .Values.tempo.enabled .Values.grafana.enabled (eq (include "nexent-monitoring.provider" .) "grafana") -}}true{{- end -}}
+{{- end -}}
+
+{{- define "nexent-monitoring.zipkinEnabled" -}}
+{{- if or .Values.zipkin.enabled (eq (include "nexent-monitoring.provider" .) "zipkin") -}}true{{- end -}}
 {{- end -}}
 
 {{- define "nexent-monitoring.langfuseEnabled" -}}
-{{- if eq (include "nexent-monitoring.provider" .) "langfuse" -}}true{{- end -}}
+{{- if or .Values.langfuse.enabled (eq (include "nexent-monitoring.provider" .) "langfuse") -}}true{{- end -}}
 {{- end -}}
 
 {{- define "nexent-monitoring.claimName" -}}
 {{- $root := .root -}}
 {{- $name := .name -}}
-{{- $mode := default "dynamic" $root.Values.persistence.mode -}}
+{{- $mode := default "local" $root.Values.persistence.mode -}}
 {{- $prefix := default "" $root.Values.persistence.existingClaimPrefix -}}
 {{- if and (eq $mode "existing") $prefix -}}{{ printf "%s-%s" $prefix $name }}{{- else -}}{{ $name }}{{- end -}}
 {{- end -}}
@@ -40,8 +51,8 @@
 {{- $root := .root -}}
 {{- $name := .name -}}
 {{- $size := .size -}}
-{{- $mode := default "dynamic" $root.Values.persistence.mode -}}
-{{- $storageClassName := default (ternary "nexent-local" "" (eq $mode "local")) $root.Values.persistence.storageClassName -}}
+{{- $mode := default "local" $root.Values.persistence.mode -}}
+{{- $storageClassName := default "" $root.Values.persistence.storageClassName -}}
 {{- $localPath := default "/var/lib/nexent-data" $root.Values.persistence.localPath -}}
 {{- $accessModes := default (list "ReadWriteMany") $root.Values.persistence.accessModes -}}
 {{- if and $root.Values.enabled $root.Values.persistence.enabled -}}
@@ -70,12 +81,6 @@ kind: PersistentVolumeClaim
 metadata:
   name: {{ $name }}
   namespace: {{ $root.Values.global.namespace }}
-  {{- if eq $mode "dynamic" }}
-  labels:
-    nexent.io/persistence-mode: dynamic
-  annotations:
-    helm.sh/resource-policy: keep
-  {{- end }}
 spec:
   accessModes:
 {{ toYaml $accessModes | indent 4 }}

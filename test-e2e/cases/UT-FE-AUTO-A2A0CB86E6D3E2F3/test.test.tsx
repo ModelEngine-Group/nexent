@@ -59,7 +59,7 @@ vi.mock('@/stores/agentStore', () => ({
 
 vi.mock('@/hooks/model/useModelList', () => ({
   useModelList: () => ({
-    llmModels: modelList.availableLlmModels,
+    availableLlmModels: modelList.availableLlmModels,
     isSuccess: modelList.isSuccess,
   }),
 }));

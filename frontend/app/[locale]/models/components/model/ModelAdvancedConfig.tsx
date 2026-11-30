@@ -189,12 +189,11 @@ export function ModelAdvancedConfig({
                 <Label className="text-sm">{label}</Label>
                 <SliderStepper
                   compact
-                  samplingField={key}
                   label={label}
                   value={
                     typeof value[key] === "number" ? value[key] : undefined
                   }
-                  fallback={key === "top_p" ? 0.01 : 0}
+                  fallback={1}
                   showFallbackValue={false}
                   min={0}
                   max={key === "temperature" ? 2 : 1}

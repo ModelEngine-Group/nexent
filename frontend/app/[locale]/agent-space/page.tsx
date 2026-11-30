@@ -1,21 +1,19 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
-import { hasRole } from "@/lib/roles";
 
 import { useEffect, useState } from "react";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { ConfigProvider } from "antd";
 import { useTranslation } from "react-i18next";
 import { motion } from "framer-motion";
-import { Button } from "antd";
-import { Bot, FileInput, Inbox, ShieldCheck, User } from "lucide-react";
+import { Bot, Inbox, ShieldCheck, User } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-
+import { USER_ROLES } from "@/const/auth";
 import { useSetupFlow } from "@/hooks/useSetupFlow";
 import { useAgentRepositoryListings } from "@/hooks/agentRepository/useAgentRepositoryListings";
 import { useAgentList } from "@/hooks/agent/useAgentList";
-import { useAgentFileImport } from "@/hooks/agent/useAgentFileImport";
-import AgentImportWizard from "@/components/agent/AgentImportWizard";
 import { AgentSpace } from "./agent-space";
 import { MyAgent } from "./my-agent";
 import { ReviewCenter } from "./review-center";
@@ -26,16 +24,16 @@ enum AgentRepositoryTab {
   REVIEW = "review",
 }
 
+const agentRepositoryTheme = {
+  token: { colorPrimary: "#2563eb", colorInfo: "#3b82f6" },
+};
+
 export default function AgentRepositoryPage() {
   const { t } = useTranslation("common");
   const { pageVariants, pageTransition } = useSetupFlow();
   const searchParams = useSearchParams();
-  const { locale } = useParams<{ locale: string }>();
-  const router = useRouter();
-  const { user, canAccessRoute } = useAuthorizationContext();
-  const { importData, openImport, closeImport } = useAgentFileImport();
-  const canImportAgent = canAccessRoute("/agents");
-  const isAdmin = hasRole(user, "ADMIN");
+  const { user } = useAuthorizationContext();
+  const isAdmin = user?.role === USER_ROLES.ADMIN;
   const [tab, setTab] = useState<AgentRepositoryTab>(() => {
     const backTab = searchParams.get("back_tab");
     if (backTab === "mine") return AgentRepositoryTab.MINE;
@@ -86,7 +84,7 @@ export default function AgentRepositoryPage() {
   const pendingReviewCount = reviewCountData?.pagination?.total ?? 0;
 
   return (
-    <>
+    <ConfigProvider theme={agentRepositoryTheme}>
       <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
         <div className="min-h-0 flex-1 overflow-hidden">
           <motion.div
@@ -112,15 +110,6 @@ export default function AgentRepositoryPage() {
                     </p>
                   </div>
                 </div>
-                {canImportAgent && (
-                  <Button
-                    className="self-start"
-                    icon={<FileInput className="size-4" />}
-                    onClick={openImport}
-                  >
-                    {t("agentConfig.button.import")}
-                  </Button>
-                )}
               </section>
 
               <Tabs
@@ -193,17 +182,6 @@ export default function AgentRepositoryPage() {
           </motion.div>
         </div>
       </div>
-      {importData && (
-        <AgentImportWizard
-          visible
-          initialData={importData}
-          onCancel={closeImport}
-          onImportComplete={(agentId) => {
-            closeImport();
-            router.push(`/${locale}/agents/${agentId}?from=agent-space&tab=mine`);
-          }}
-        />
-      )}
-    </>
+    </ConfigProvider>
   );
 }

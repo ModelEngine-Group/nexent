@@ -208,7 +208,7 @@ export default function EvaluationDetailPage() {
   // { case_id: {schema_id: value} } in local state for O(1) lookups.
   const fetchAnnotations = useCallback(() => {
     if (!id) return;
-    fetch(API_ENDPOINTS.evaluationAnnotations.annotations(id), {
+    fetch(`/api/evaluation-annotations/${id}/annotations`, {
       headers: getAuthHeaders(),
     })
       .then((r) => r.json())
@@ -226,9 +226,7 @@ export default function EvaluationDetailPage() {
   }, [id]);
 
   const fetchSchemas = useCallback(() => {
-    fetch(API_ENDPOINTS.evaluationAnnotations.schemas, {
-      headers: getAuthHeaders(),
-    })
+    fetch("/api/evaluation-annotations/schemas", { headers: getAuthHeaders() })
       .then((r) => r.json())
       .then((d) => setSchemas(d.data || []));
   }, []);
@@ -239,7 +237,7 @@ export default function EvaluationDetailPage() {
   const fetchAnnoStats = useCallback(
     (schemaId: number) => {
       fetch(
-        `${API_ENDPOINTS.evaluationAnnotations.annotationStats(id)}?schema_id=${schemaId}`,
+        `/api/evaluation-annotations/${id}/annotation-stats?schema_id=${schemaId}`,
         { headers: getAuthHeaders() }
       )
         .then((r) => r.json())
@@ -297,7 +295,7 @@ export default function EvaluationDetailPage() {
         [caseId]: { ...(prev[caseId] || {}), [schemaId]: value },
       }));
       try {
-        await fetch(API_ENDPOINTS.evaluationAnnotations.annotations(id), {
+        await fetch(`/api/evaluation-annotations/${id}/annotations`, {
           method: "PUT",
           headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -321,7 +319,7 @@ export default function EvaluationDetailPage() {
 
   const persistSchemaIds = async (ids: number[]) => {
     try {
-      await fetch(API_ENDPOINTS.agentEvaluations.annotationSchemas(id), {
+      await fetch(`/api/agent-evaluations/${id}/annotation-schemas`, {
         method: "PUT",
         headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify({ schema_ids: ids }),
@@ -346,7 +344,7 @@ export default function EvaluationDetailPage() {
       try {
         // Fresh backend count — do not rely on possibly-stale local state.
         const r = await fetch(
-          `${API_ENDPOINTS.evaluationAnnotations.annotationStats(id)}?schema_id=${schemaId}`,
+          `/api/evaluation-annotations/${id}/annotation-stats?schema_id=${schemaId}`,
           { headers: getAuthHeaders() }
         );
         const d = await r.json();
@@ -372,7 +370,7 @@ export default function EvaluationDetailPage() {
         }
         // Cascade-delete all annotation rows for this schema within this run.
         await fetch(
-          `${API_ENDPOINTS.evaluationAnnotations.annotations(id)}?schema_id=${schemaId}`,
+          `/api/evaluation-annotations/${id}/annotations?schema_id=${schemaId}`,
           { method: "DELETE", headers: getAuthHeaders() }
         );
         // Drop this schema from local annotation + stats caches.
@@ -406,9 +404,7 @@ export default function EvaluationDetailPage() {
 
   const fetchStats = useCallback(() => {
     if (!id) return;
-    fetch(API_ENDPOINTS.agentEvaluations.stats(id), {
-      headers: getAuthHeaders(),
-    })
+    fetch(`/api/agent-evaluations/${id}/stats`, { headers: getAuthHeaders() })
       .then((r) => r.json())
       .then((d) => {
         if (d.data) setStats(d.data);
@@ -445,7 +441,7 @@ export default function EvaluationDetailPage() {
       setCaseLoading(true);
       const offset = (page - 1) * size;
       const queryKey = getCaseTotalQueryKey(tab, filters, sessionId);
-      let url = `${API_ENDPOINTS.agentEvaluations.cases(id)}?limit=${size}&offset=${offset}`;
+      let url = `/api/agent-evaluations/${id}/cases?limit=${size}&offset=${offset}`;
       if (sortBy)
         url += `&sort_by=${encodeURIComponent(sortBy)}&sort_order=${sortOrder}`;
       if (tab !== "all") url += `&pass_filter=${tab}`;
@@ -1141,14 +1137,6 @@ export default function EvaluationDetailPage() {
               {run.status}
             </Tag>
           </Flex>
-          {run.status === "FAILED" && run.error_message && (
-            <Text
-              type="danger"
-              style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
-            >
-              {t("agentEvaluation.runFailureReason")}: {run.error_message}
-            </Text>
-          )}
           <Space>
             {run.status === "COMPLETED" && (
               <Button
@@ -1176,7 +1164,7 @@ export default function EvaluationDetailPage() {
                     setAnalyzing(true);
                     try {
                       const r = await fetch(
-                        `${API_ENDPOINTS.agentEvaluations.analyze(run.agent_evaluation_id)}?force=true`,
+                        `/api/agent-evaluations/${run.agent_evaluation_id}/analyze?force=true`,
                         { method: "POST", headers: getAuthHeaders() }
                       );
                       const d = await r.json();

@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
-import { isOperationsOnly, hasRole } from "@/lib/roles";
 
 import {
   useState,
@@ -12,14 +12,13 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, usePathname } from "next/navigation";
 import { User, AuthInfoResponse, AuthorizationContextType } from "@/types/auth";
-
+import { USER_ROLES } from "@/const/auth";
 import { authService } from "@/services/authService";
 import { authEvents, authzEventUtils } from "@/lib/authEvents";
 import { AUTH_EVENTS } from "@/const/auth";
-import { OPS_PAGES } from "@/const/navigationPages";
 import { getEffectiveRoutePath } from "@/lib/auth";
-import { resolveAccessibleRoutes } from "@/lib/navigationPages";
 import log from "@/lib/logger";
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import { checkSessionValid } from "@/lib/session";
 import { useGroupList } from "@/hooks/group/useGroupList";
 
@@ -30,6 +29,7 @@ import { useGroupList } from "@/hooks/group/useGroupList";
 export function useAuthorization(): AuthorizationContextType {
   const router = useRouter();
   const pathname = usePathname();
+  const { isSpeedMode } = useDeployment();
 
   // Authorization state
   const [user, setUser] = useState<User | null>(null);
@@ -54,10 +54,7 @@ export function useAuthorization(): AuthorizationContextType {
       if (
         !result?.user ||
         !Array.isArray(result.user.permissions) ||
-        !Array.isArray(result.user.accessiblePages) ||
-        !result.user.accessiblePages.every(
-          (pageId) => typeof pageId === "string"
-        )
+        !Array.isArray(result.user.accessibleRoutes)
       ) {
         throw new Error("Invalid authorization response");
       }
@@ -81,16 +78,15 @@ export function useAuthorization(): AuthorizationContextType {
       return false;
     }
 
-    const { permissions, accessiblePages, groupIds, ...userInfo } = userData;
-    if (!permissions || !accessiblePages) {
-      log.warn("Missing permissions or accessiblePages", {
+    const { permissions, accessibleRoutes, groupIds, ...userInfo } = userData;
+    if (!permissions || !accessibleRoutes) {
+      log.warn("Missing permissions or accessibleRoutes", {
         hasPermissions: !!permissions,
-        hasAccessiblePages: !!accessiblePages,
+        hasAccessibleRoutes: !!accessibleRoutes,
       });
       return false;
     }
 
-    const accessibleRoutes = resolveAccessibleRoutes(accessiblePages);
     setUser(userInfo as User);
     setGroupIds(groupIds);
     setPermissions(permissions);
@@ -131,6 +127,13 @@ export function useAuthorization(): AuthorizationContextType {
 
   // Initialize authorization on mount
   useEffect(() => {
+    // In speed mode, fetch authorization data immediately
+    if (isSpeedMode) {
+      log.info("Speed mode: fetching authorization info...");
+      fetchAuthzData();
+      return;
+    }
+
     // On page refresh, if there is a valid session in storage,
     // proactively load authorization info so that user/permissions are ready.
     if (checkSessionValid()) {
@@ -139,10 +142,12 @@ export function useAuthorization(): AuthorizationContextType {
       );
       fetchAuthzData();
     }
-  }, [fetchAuthzData]);
+  }, [isSpeedMode, fetchAuthzData]);
 
   // Listen for authentication events
   useEffect(() => {
+    if (isSpeedMode) return;
+
     // Handle login success - fetch authorization data
     const handleLoginSuccess = () => {
       log.info("Login success: fetching authorization info...");
@@ -176,7 +181,7 @@ export function useAuthorization(): AuthorizationContextType {
       cleanupLogout();
       cleanupSessionExpired();
     };
-  }, [fetchAuthzData, clearAuthzData]);
+  }, [isSpeedMode, fetchAuthzData, clearAuthzData]);
 
   // Authz prompt modal control functions
   const openAuthzPromptModal = useCallback(
@@ -192,16 +197,7 @@ export function useAuthorization(): AuthorizationContextType {
   const cleanPath = getEffectiveRoutePath(pathname);
 
   // Share pages are always accessible to any logged-in user (covers /share/...).
-  const isSharePage =
-    !isOperationsOnly(user) && cleanPath.startsWith("/share/");
-
-  // Personal profile is a self-service page available to every signed-in role.
-  const isUserProfilePage = cleanPath === "/users";
-  const isSystemConfigAlias =
-    cleanPath === "/system-config" &&
-    accessibleRoutes.includes(OPS_PAGES.configuration.path);
-  const isSystemConfigRoute =
-    cleanPath === OPS_PAGES.configuration.path || isSystemConfigAlias;
+  const isSharePage = cleanPath.startsWith("/share/");
 
   // Support prefix matching so nested routes such as /evaluation/{id} are
   // covered by /evaluation.
@@ -209,22 +205,13 @@ export function useAuthorization(): AuthorizationContextType {
     (route) => route !== "/" && cleanPath.startsWith(route + "/")
   );
 
-  const hasRouteAccess =
-    cleanPath === "/" ||
+  const hasAccess =
     isSharePage ||
-    isUserProfilePage ||
-    isSystemConfigAlias ||
     accessibleRoutes.includes(cleanPath) ||
     isWithinAccessiblePrefix;
-  const hasAccess =
-    hasRouteAccess && (!isSystemConfigRoute || hasRole(user, "SU"));
 
   // Route guard
   useLayoutEffect(() => {
-    if (isOperationsOnly(user) && cleanPath === "/") {
-      router.replace(OPS_PAGES.dashboard.path);
-      return;
-    }
     if (isSharePage) {
       return;
     }
@@ -243,16 +230,16 @@ export function useAuthorization(): AuthorizationContextType {
         pathname: cleanPath,
         accessibleRoutes,
       });
+      if (user) {
+        openAuthzPromptModal();
+      }
       setTimeout(() => {
-        if (user) {
-          openAuthzPromptModal();
-        }
         router.replace("/");
       }, 0);
       return;
     }
 
-    setTimeout(() => setLastCheckedPath(pathname), 0);
+    setLastCheckedPath(pathname);
   }, [
     pathname,
     isLoading,
@@ -283,35 +270,27 @@ export function useAuthorization(): AuthorizationContextType {
 
   const canAccessRoute = useCallback(
     (route: string): boolean => {
-      if (
-        route === OPS_PAGES.configuration.path ||
-        route === "/system-config"
-      ) {
-        return (
-          accessibleRoutes.includes(OPS_PAGES.configuration.path) &&
-          hasRole(user, "SU")
-        );
-      }
       return accessibleRoutes.includes(route);
     },
-    [accessibleRoutes, user]
+    [accessibleRoutes]
   );
 
   // Internal group list query - fetches all groups for the user's tenant
-  const { data: allGroupsData } = useGroupList(
-    isOperationsOnly(user) ? null : (user?.tenantId ?? null)
-  );
+  const { data: allGroupsData } = useGroupList(user?.tenantId ?? null);
   const allGroupIds = useMemo(
     () => allGroupsData?.groups.map((g) => g.group_id) ?? [],
     [allGroupsData]
   );
 
   const getAccessibleGroupIds = useCallback((): number[] => {
-    const canSelectAllGroups = hasRole(user, "SU") || hasRole(user, "ADMIN");
+    const canSelectAllGroups =
+      user?.role === USER_ROLES.SU ||
+      user?.role === USER_ROLES.ADMIN ||
+      user?.role === USER_ROLES.SPEED;
     return canSelectAllGroups
       ? allGroupIds
       : allGroupIds.filter((id) => groupIds.includes(id));
-  }, [allGroupIds, groupIds, user]);
+  }, [allGroupIds, groupIds, user?.role]);
 
   return {
     user,

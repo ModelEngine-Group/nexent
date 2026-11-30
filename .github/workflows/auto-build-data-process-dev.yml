@@ -10,7 +10,6 @@ on:
     branches: [develop, 'release/**', 'hotfix/**']
     paths:
       - 'backend/**'
-      - 'infrastructure/**'
       - 'sdk/**'
       - 'deploy/images/dockerfiles/data-process/**'
       - 'deploy/common/**'
@@ -20,7 +19,6 @@ on:
     branches: [develop, 'release/**', 'hotfix/**']
     paths:
       - 'backend/**'
-      - 'infrastructure/**'
       - 'sdk/**'
       - 'deploy/images/dockerfiles/data-process/**'
       - 'deploy/common/**'

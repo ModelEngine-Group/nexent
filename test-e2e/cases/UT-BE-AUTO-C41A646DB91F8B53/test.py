@@ -1,4 +1,3 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from __future__ import annotations
 
 import logging
@@ -22,7 +21,7 @@ from ext_components.aidp.services.aidp_permission_service import (
     require_permission,
 )
 
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
+CAN_EDIT_ALL_USER_ROLES = ('SU', 'ADMIN', 'SPEED', 'ASSET_OWNER')
 
 
 def _record(kb_id='kb-1', owner_user_id='owner-1', ingroup_permission=READ_ONLY, group_ids=None):
@@ -67,39 +66,14 @@ def test_resolve_permission_matrix(monkeypatch, caplog):
         assert decision.is_management_role is False
         assert decision.matched_group_ids == ()
 
-    # A plain USER who belongs to an authorized group is read-only on it even
-    # when the group grants EDIT (#4462); management roles keep full EDIT and
-    # callers outside every group are still denied.
     decision = _resolve_permission(
         _record(kb_id=kb_id, owner_user_id=owner, ingroup_permission=READ_ONLY, group_ids=[1, 2]),
         user_id='other-1',
         tenant_id=tenant_id,
         user_role='USER',
         user_groups=[1, 2],
-    )
-    assert decision.permission == READ_ONLY
-    assert decision.is_management_role is False
-    assert decision.matched_group_ids == (1, 2)
-
-    decision = _resolve_permission(
-        _record(kb_id=kb_id, owner_user_id=owner, ingroup_permission=EDIT, group_ids=[1, 2]),
-        user_id='other-1',
-        tenant_id=tenant_id,
-        user_role='USER',
-        user_groups=[1, 2],
-    )
-    assert decision.permission == READ_ONLY
-    assert decision.matched_group_ids == (1, 2)
-
-    decision = _resolve_permission(
-        _record(kb_id=kb_id, owner_user_id=owner, ingroup_permission=READ_ONLY, group_ids=[1, 2]),
-        user_id='other-1',
-        tenant_id=tenant_id,
-        user_role='USER',
-        user_groups=[3, 4],
     )
     assert decision.permission is None
-    assert decision.matched_group_ids == ()
 
     for role in CAN_EDIT_ALL_USER_ROLES:
         decision = _resolve_permission(

@@ -5,7 +5,7 @@ strategy:
 
 images:
   backend:
-    repository: nexent/nexent-runtime
+    repository: nexent/nexent
     tag: latest
     pullPolicy: IfNotPresent
 

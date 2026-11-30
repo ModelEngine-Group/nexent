@@ -25,7 +25,7 @@ VERSION_HELPER="$DEPLOY_ROOT/common/version.sh"
 
 # Constants for deployment options
 K8S_ROOT="$SCRIPT_DIR"
-CONST_FILE="$PROJECT_ROOT/backend/contracts/constants/environment.py"
+CONST_FILE="$PROJECT_ROOT/backend/consts/const.py"
 DEPLOY_OPTIONS_FILE="$SCRIPT_DIR/deploy.options"
 GENERATED_VALUES="$APPLICATION_CHART_DIR/generated-values.yaml"
 GENERATED_RUNTIME_VALUES="$APPLICATION_CHART_DIR/generated-runtime-values.yaml"
@@ -37,6 +37,7 @@ INFRASTRUCTURE_GENERATED_SECRETS_VALUES="$INFRASTRUCTURE_CHART_DIR/generated-sec
 INFRASTRUCTURE_GENERATED_PERSISTENCE_VALUES="$INFRASTRUCTURE_CHART_DIR/generated-persistence-values.yaml"
 ROOT_ENV_FILE="$DEPLOY_ROOT/env/.env"
 SQL_INIT_FILE="$DEPLOY_ROOT/sql/init.sql"
+SUPABASE_SQL_DIR="$DEPLOY_ROOT/sql/supabase"
 OFFICIAL_SKILLS_SOURCE_DIR="$DEPLOY_ROOT/docker/assets/official-skills-zip"
 OFFICIAL_SKILLS_TARGET_DIR="/mnt/nexent/official-skills-zip"
 
@@ -61,14 +62,11 @@ IS_MAINLAND=""
 APP_VERSION=""
 DEPLOYMENT_VERSION=""
 VERSION_CHOICE_SAVED=""
-PERSISTENCE_MODE="dynamic"
+PERSISTENCE_MODE="local"
 STORAGE_CLASS_NAME=""
 LOCAL_PATH="/var/lib/nexent-data"
 LOCAL_NODE_NAME=""
 EXISTING_CLAIM_PREFIX=""
-RUNTIME_REPLICAS="1"
-SAVED_RUNTIME_CHART_REPLICAS=""
-DIRECT_UPGRADE="false"
 K8S_WAIT_TIMEOUT_SECONDS="${NEXENT_K8S_WAIT_TIMEOUT_SECONDS:-600}"
 
 # Parse command line arguments. The optional "apply" command is kept as a deploy alias.
@@ -154,23 +152,6 @@ while [[ $# -gt 0 ]]; do
       K8S_EXISTING_CLAIM_PREFIX_EXPLICIT="true"
       shift 2
       ;;
-    --runtime-replicas)
-      if [ $# -lt 2 ]; then
-        echo "Error: --runtime-replicas requires a replica count." >&2
-        exit 1
-      fi
-      RUNTIME_REPLICAS="$2"
-      K8S_RUNTIME_REPLICAS_EXPLICIT="true"
-      shift 2
-      ;;
-    --direct-upgrade)
-      DIRECT_UPGRADE="true"
-      shift
-      ;;
-    --retry-runtime-maintenance)
-      echo "Error: --retry-runtime-maintenance was removed. Rerun the application deployment during an idle window." >&2
-      exit 1
-      ;;
     --wait-timeout)
       K8S_WAIT_TIMEOUT_SECONDS="$2"
       shift 2
@@ -198,7 +179,6 @@ esac
 
 cd "$SCRIPT_DIR"
 if [ "$COMMAND" != "help" ]; then
-    deployment_start_log "$PROJECT_ROOT" || exit 1
     deployment_source_root_env "$PROJECT_ROOT" "$PROJECT_ROOT/docker" || exit 1
 fi
 
@@ -220,7 +200,11 @@ apply_deployment_common_config() {
 
     deployment_prepare_config "${ORIGINAL_ARGS[@]}" || return 1
 
-    DEPLOYMENT_VERSION="${DEPLOYMENT_VERSION:-full}"
+    if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "supabase"; then
+        DEPLOYMENT_VERSION="full"
+    else
+        DEPLOYMENT_VERSION="speed"
+    fi
 
     APP_VERSION="$DEPLOYMENT_APP_VERSION"
     VERSION_CHOICE_SAVED="$DEPLOYMENT_VERSION"
@@ -237,10 +221,6 @@ apply_deployment_common_config() {
     esac
 
     validate_persistence_mode || return 1
-    if release_scope_includes_nexent && deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
-        resolve_runtime_replicas || return 1
-    fi
-    validate_runtime_replica_options || return 1
     deployment_print_summary k8s
     echo "Helm release scope: $RELEASE_SCOPE"
     case "$RELEASE_SCOPE" in
@@ -329,11 +309,6 @@ render_shared_storage_persistence_values() {
     printf '      size: "1Gi"\n'
     printf '      localPath: "%s/project-config"\n' "$LOCAL_PATH"
     printf '      existingClaim: "%s"\n' "$(persistence_existing_claim "nexent-project-config")"
-    printf '    sshKeys:\n'
-    printf '      localPath: %s\n' "$(yaml_quote "${LOCAL_PATH%/}/nexent-ssh-keys")"
-    if [ "$PERSISTENCE_MODE" = "existing" ]; then
-      printf '      existingClaim: %s\n' "$(yaml_quote "$(persistence_existing_claim "nexent-ssh-keys")")"
-    fi
   } >> "$output_file"
 }
 
@@ -348,72 +323,12 @@ validate_persistence_mode() {
   esac
 }
 
-read_runtime_chart_replicas() (
-    local reader_chart
-    reader_chart=$(mktemp -d) || return 1
-    trap 'rm -rf -- "$reader_chart"' EXIT
-    mkdir "$reader_chart/templates" || return 1
-    printf 'apiVersion: v2\nname: nexent-runtime-values\nversion: 0.1.0\n' > "$reader_chart/Chart.yaml" || return 1
-    cat > "$reader_chart/templates/replicas.yaml" <<'EOF' || return 1
-{{- $runtime := get .Values "nexent-runtime" -}}
-{{- if not (hasKey .Values "nexent-runtime") }}
-replicaCount: unset
-{{- else if not (kindIs "map" $runtime) }}
-replicaCount: invalid
-{{- else if not (hasKey $runtime "replicaCount") }}
-replicaCount: unset
-{{- else }}
-{{- $count := get $runtime "replicaCount" | toJson }}
-replicaCount: {{ ternary $count "invalid" (and (regexMatch "^[1-9][0-9]{0,9}$" $count) (le (int64 $count) 2147483647)) }}
-{{- end }}
-EOF
-    local rendered
-    rendered=$(helm template nexent-runtime-values "$reader_chart" -f "$APPLICATION_CHART_DIR/values.yaml") || return 1
-    sed -n 's/^replicaCount: //p' <<< "$rendered"
-)
-
-resolve_runtime_replicas() {
-    local chart_replicas
-    chart_replicas=$(read_runtime_chart_replicas) || return 1
-    if [ -z "$chart_replicas" ]; then
-        echo "Error: unable to read nexent-runtime.replicaCount from the application chart values.yaml." >&2
-        return 1
-    fi
-    # Keep the previous chart count separate from the effective count saved by the deployment.
-    # Older options predate this field and use the original chart default as their baseline.
-    local previous_chart_replicas="${SAVED_RUNTIME_CHART_REPLICAS:-1}"
-    if [ -z "${K8S_RUNTIME_REPLICAS_EXPLICIT:-}" ] && [ "$chart_replicas" != "unset" ] &&
-        { [ "$chart_replicas" = "invalid" ] || [ "$chart_replicas" != "$previous_chart_replicas" ]; }; then
-        RUNTIME_REPLICAS="$chart_replicas"
-    fi
-    SAVED_RUNTIME_CHART_REPLICAS="$chart_replicas"
-}
-
-validate_runtime_replica_options() {
-    if [[ ! "$RUNTIME_REPLICAS" =~ ^[1-9][0-9]{0,9}$ ]] || [ "$RUNTIME_REPLICAS" -gt 2147483647 ]; then
-        echo "Error: Runtime replica count (--runtime-replicas or nexent-runtime.replicaCount in values.yaml) must be a positive integer no greater than 2147483647." >&2
-        return 1
-    fi
-    if ! release_scope_includes_nexent || ! deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
-        return 0
-    fi
-    if [ "$RUNTIME_REPLICAS" -gt 1 ]; then
-        if [ "$PERSISTENCE_MODE" = "local" ]; then
-            echo "Error: multiple Runtime replicas require dynamic or existing shared RWX storage, not local hostPath." >&2
-            return 1
-        fi
-        if [ "$PERSISTENCE_MODE" = "dynamic" ] && [ "$STORAGE_CLASS_NAME" = "nexent-local" ]; then
-            echo "Error: multiple Runtime replicas in dynamic mode require an RWX StorageClass. The nexent-local class is for static volumes." >&2
-            return 1
-        fi
-    fi
-}
-
 render_persistence_values() {
   validate_persistence_mode || exit 1
 
   echo "# Generated application persistence overrides" > "$GENERATED_PERSISTENCE_VALUES"
   render_shared_storage_persistence_values "$GENERATED_PERSISTENCE_VALUES"
+  render_one_persistence_values "$GENERATED_PERSISTENCE_VALUES" "nexent-supabase-db" "nexent-supabase-db" "10Gi"
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "monitoring"; then
     render_monitoring_persistence_values "$GENERATED_PERSISTENCE_VALUES"
   fi
@@ -465,10 +380,6 @@ render_yaml_literal_file() {
 sql_files_checksum() {
   local payload=""
   local file rel checksum
-  if [ -f "$SQL_INIT_FILE" ]; then
-    checksum="$(deployment_sha256_file "$SQL_INIT_FILE")"
-    payload="init.sql:${checksum}"$'\n'
-  fi
   if [ -d "$DEPLOY_ROOT/sql/migrations" ]; then
     while IFS= read -r file; do
       [ -n "$file" ] || continue
@@ -477,21 +388,32 @@ sql_files_checksum() {
       payload="${payload}${rel}:${checksum}"$'\n'
     done < <(find "$DEPLOY_ROOT/sql/migrations" -maxdepth 1 -type f -name '*.sql' -print | sort -V)
   fi
+  if [ -d "$SUPABASE_SQL_DIR" ]; then
+    while IFS= read -r file; do
+      [ -n "$file" ] || continue
+      rel="${file#"$DEPLOY_ROOT/sql/"}"
+      checksum="$(deployment_sha256_file "$file")"
+      payload="${payload}${rel}:${checksum}"$'\n'
+    done < <(find "$SUPABASE_SQL_DIR" -maxdepth 1 -type f -name '*.sql' -print | sort -V)
+  fi
   deployment_sha256_string "$payload"
 }
 
 render_infrastructure_runtime_values() {
   local output_file="$1"
-  printf '{}\n' > "$output_file"
-}
+  if [ ! -f "$SQL_INIT_FILE" ]; then
+    echo "Error: SQL init file not found: $SQL_INIT_FILE"
+    exit 1
+  fi
 
-effective_northbound_api_server() {
-  local gateway_url="http://nexent-gateway:5013/api"
-  local configured="${NORTHBOUND_API_SERVER:-$gateway_url}"
-  case "$configured" in
-    http://nexent-northbound:5013/api) printf '%s' "$gateway_url" ;;
-    *) printf '%s' "$configured" ;;
-  esac
+  {
+    echo "global:"
+    echo "  rolloutChecksums:"
+    printf '    sql: %s\n' "$(yaml_quote "$(deployment_sha256_file "$SQL_INIT_FILE")")"
+    echo "nexent-infrastructure-common:"
+    echo "  sqlFiles:"
+    render_yaml_literal_file "init" "$SQL_INIT_FILE" 4 6
+  } > "$output_file"
 }
 
 render_k8s_runtime_config_values() {
@@ -505,6 +427,10 @@ render_k8s_runtime_config_values() {
     echo "Error: SQL migrations directory not found: $DEPLOY_ROOT/sql/migrations"
     exit 1
   fi
+  if [ ! -d "$SUPABASE_SQL_DIR" ]; then
+    echo "Error: Supabase SQL directory not found: $SUPABASE_SQL_DIR"
+    exit 1
+  fi
   {
     echo "global:"
     echo "  sqlFileNames:"
@@ -513,24 +439,28 @@ render_k8s_runtime_config_values() {
       [ -n "$file" ] || continue
       printf '      - %s\n' "$(yaml_quote "$(basename "$file")")"
     done < <(find "$DEPLOY_ROOT/sql/migrations" -maxdepth 1 -type f -name '*.sql' -print | sort -V)
+    echo "    supabase:"
+    while IFS= read -r file; do
+      [ -n "$file" ] || continue
+      printf '      - %s\n' "$(yaml_quote "$(basename "$file")")"
+    done < <(find "$SUPABASE_SQL_DIR" -maxdepth 1 -type f -name '*.sql' -print | sort -V)
     echo "nexent-common:"
     echo "  sqlFiles:"
-    render_yaml_literal_file "init" "$SQL_INIT_FILE" 4 6
     echo "    migrations:"
     while IFS= read -r file; do
       [ -n "$file" ] || continue
       render_yaml_literal_file "$(basename "$file")" "$file" 6 8
     done < <(find "$DEPLOY_ROOT/sql/migrations" -maxdepth 1 -type f -name '*.sql' -print | sort -V)
+    echo "    supabase:"
+    while IFS= read -r file; do
+      [ -n "$file" ] || continue
+      render_yaml_literal_file "$(basename "$file")" "$file" 6 8
+    done < <(find "$SUPABASE_SQL_DIR" -maxdepth 1 -type f -name '*.sql' -print | sort -V)
     echo "  config:"
     printf '    timezone: %s\n' "$(yaml_quote "${TZ:-Asia/Shanghai}")"
-    echo "    postgres:"
-    printf '      host: %s\n' "$(yaml_quote "${POSTGRES_HOST:-nexent-postgresql}")"
-    printf '      port: %s\n' "$(yaml_quote "${POSTGRES_PORT:-5432}")"
-    printf '      db: %s\n' "$(yaml_quote "${POSTGRES_DB:-nexent}")"
-    printf '      user: %s\n' "$(yaml_quote "${POSTGRES_USER:-root}")"
     # Web does not load the backend env Secret; keep its Northbound proxy URL.
     echo "    services:"
-    printf '      northboundServer: %s\n' "$(yaml_quote "$(effective_northbound_api_server)")"
+    printf '      northboundServer: %s\n' "$(yaml_quote "$(env_or_default NORTHBOUND_API_SERVER "http://nexent-northbound:5013/api")")"
     # These inputs also supply defaults for runtime state and worker concurrency.
     echo "    redis:"
     printf '      url: %s\n' "$(yaml_quote "$(env_or_default REDIS_URL "redis://nexent-redis:6379/0")")"
@@ -574,10 +504,6 @@ persist_deploy_options() {
     printf '  storageClassName: %s\n' "$(yaml_quote "$STORAGE_CLASS_NAME")"
     printf '  localPath: %s\n' "$(yaml_quote "$LOCAL_PATH")"
     printf '  existingClaimPrefix: %s\n' "$(yaml_quote "$EXISTING_CLAIM_PREFIX")"
-    printf '  runtimeReplicas: %s\n' "$RUNTIME_REPLICAS"
-    if [ -n "$SAVED_RUNTIME_CHART_REPLICAS" ]; then
-      printf '  runtimeChartReplicas: %s\n' "$(yaml_quote "$SAVED_RUNTIME_CHART_REPLICAS")"
-    fi
   } >> "$DEPLOY_OPTIONS_FILE"
 }
 
@@ -619,12 +545,6 @@ apply_loaded_deploy_option() {
       ;;
     EXISTING_CLAIM_PREFIX|existingClaimPrefix)
       [ -n "${K8S_EXISTING_CLAIM_PREFIX_EXPLICIT:-}" ] || EXISTING_CLAIM_PREFIX="$value"
-      ;;
-    RUNTIME_REPLICAS|runtimeReplicas)
-      [ -n "${K8S_RUNTIME_REPLICAS_EXPLICIT:-}" ] || RUNTIME_REPLICAS="$value"
-      ;;
-    runtimeChartReplicas)
-      SAVED_RUNTIME_CHART_REPLICAS="$value"
       ;;
   esac
 }
@@ -701,7 +621,9 @@ choose_image_env() {
 
 # Render image tags into generated Helm values based on loaded environment variables
 update_values_yaml() {
-  deployment_log "Preparing Helm configuration and storage settings..."
+  echo "=========================================="
+  echo "  Rendering generated image values"
+  echo "=========================================="
 
   # Get APP_VERSION if not already set
   if [ -z "$APP_VERSION" ]; then
@@ -712,7 +634,8 @@ update_values_yaml() {
     echo "Failed to determine APP_VERSION from VERSION, using 'latest'"
     APP_VERSION="latest"
   fi
-  deployment_log "Application version: $APP_VERSION"
+  echo "Using APP_VERSION: $APP_VERSION"
+  echo ""
 
   deployment_apply_image_source
   deployment_prepare_monitoring_env k8s || exit 1
@@ -722,10 +645,15 @@ update_values_yaml() {
   render_k8s_runtime_config_values "$GENERATED_RUNTIME_VALUES"
   render_infrastructure_runtime_values "$INFRASTRUCTURE_GENERATED_RUNTIME_VALUES"
   render_persistence_values
-  deployment_run_logged printf 'Generated Helm values: %s\n' \
-      "$GENERATED_VALUES" "$INFRASTRUCTURE_GENERATED_VALUES" \
-      "$GENERATED_RUNTIME_VALUES" "$INFRASTRUCTURE_GENERATED_RUNTIME_VALUES" \
-      "$GENERATED_PERSISTENCE_VALUES" "$INFRASTRUCTURE_GENERATED_PERSISTENCE_VALUES"
+  echo "Generated application Helm values: $GENERATED_VALUES"
+  echo "Generated infrastructure Helm values: $INFRASTRUCTURE_GENERATED_VALUES"
+  echo "Generated application runtime values: $GENERATED_RUNTIME_VALUES"
+  echo "Generated infrastructure runtime values: $INFRASTRUCTURE_GENERATED_RUNTIME_VALUES"
+  echo "Generated application persistence values: $GENERATED_PERSISTENCE_VALUES"
+  echo "Generated infrastructure persistence values: $INFRASTRUCTURE_GENERATED_PERSISTENCE_VALUES"
+  echo ""
+  echo "--------------------------------"
+  echo ""
 }
 
 ensure_namespace() {
@@ -733,320 +661,24 @@ ensure_namespace() {
         echo "Namespace '$NAMESPACE' already exists."
     else
         echo "Creating namespace '$NAMESPACE'..."
-        deployment_run_visible kubectl create namespace "$NAMESPACE"
+        kubectl create namespace "$NAMESPACE"
     fi
 }
 
-helm_application_chart() {
-    local paused="$1" bootstrap_run_id="$2"
-    shift 2
-    helm "$@" "$APPLICATION_RELEASE_NAME" "$APPLICATION_CHART_DIR" \
+helm_upgrade_application_release() {
+    helm upgrade --install "$APPLICATION_RELEASE_NAME" "$APPLICATION_CHART_DIR" \
         --namespace "$NAMESPACE" \
         -f "$GENERATED_VALUES" \
         -f "$GENERATED_RUNTIME_VALUES" \
         -f "$GENERATED_PERSISTENCE_VALUES" \
         -f "$GENERATED_SECRETS_VALUES" \
-        --set global.businessPaused="$paused" \
-        --set-string global.bootstrapRunId="$bootstrap_run_id" \
-        --set nexent-runtime.replicaCount="$RUNTIME_REPLICAS" \
-        --set global.systemBootstrapTimeoutSeconds="$((K8S_WAIT_TIMEOUT_SECONDS * 3))" \
         --set nexent-openssh.enabled="$ENABLE_OPENSSH" \
         --set nexent-common.secrets.ssh.username="$SSH_USERNAME" \
         --set nexent-common.secrets.ssh.password="$SSH_PASSWORD"
 }
 
-helm_upgrade_application_release() {
-    deployment_run_visible helm_application_chart "$1" "$2" upgrade --install
-}
-
-validate_application_release() {
-    local bootstrap_run_id="$1" paused
-    for paused in true false; do
-        helm_application_chart "$paused" "$bootstrap_run_id" template >/dev/null || return 1
-    done
-}
-
-stop_runtime_deploy_lock() {
-    if [ -n "${deployment_db_write:-}" ]; then
-        exec {deployment_db_write}>&-
-    fi
-    if [ -n "${deployment_db_read:-}" ]; then
-        exec {deployment_db_read}<&-
-    fi
-    kill "$deployment_db_pid" 2>/dev/null || true
-    wait "$deployment_db_pid" 2>/dev/null || true
-}
-
-runtime_deploy_db_query() {
-    local result
-    printf '%s\n' "$1" >&"$deployment_db_write" &&
-        IFS= read -r -t "$K8S_WAIT_TIMEOUT_SECONDS" -u "$deployment_db_read" result &&
-        printf '%s\n' "$result"
-}
-
-start_runtime_deploy_lock() {
-    local password
-    password=$(env_or_default NEXENT_POSTGRES_PASSWORD "nexent@4321") || return 1
-    coproc RUNTIME_DEPLOY_DB {
-        exec kubectl exec -i -n "$NAMESPACE" deployment/nexent-postgresql -c postgresql -- \
-            sh -c 'IFS= read -r PGPASSWORD || exit 1; export PGPASSWORD PGCONNECT_TIMEOUT=10; exec "$@"' \
-            runtime-deploy-lock psql -X -qAt -w -v ON_ERROR_STOP=1 \
-            -h "${POSTGRES_HOST:-nexent-postgresql}" -p "${POSTGRES_PORT:-5432}" \
-            -U "${POSTGRES_USER:-root}" -d "${POSTGRES_DB:-nexent}"
-    }
-    deployment_db_pid="${RUNTIME_DEPLOY_DB_PID:-}"
-    [ -n "$deployment_db_pid" ] || return 1
-    trap 'stop_runtime_deploy_lock' EXIT
-    trap 'exit 1' HUP INT TERM
-    trap '' PIPE
-    exec {deployment_db_write}>&"${RUNTIME_DEPLOY_DB[1]}" || return 1
-    exec {deployment_db_read}<&"${RUNTIME_DEPLOY_DB[0]}" || return 1
-
-    [[ "$password" != *$'\n'* ]] && printf '%s\n' "$password" >&"$deployment_db_write" || return 1
-    if ! deployment_db_owner=$(runtime_deploy_db_query "SELECT CASE WHEN pg_try_advisory_lock(hashtextextended('nexent:runtime:deployment', 0)) THEN pg_backend_pid()::text ELSE 'busy' END;"); then
-        echo "Error: could not establish the Runtime deployment lock." >&2
-        return 1
-    fi
-    if ! [[ "$deployment_db_owner" =~ ^[0-9]+$ ]]; then
-        echo "Error: another application deployment holds the Runtime deployment lock." >&2
-        return 1
-    fi
-}
-
-require_runtime_deploy_lock() {
-    local owner
-    if ! owner=$(runtime_deploy_db_query "SELECT pg_backend_pid() WHERE EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted);") ||
-        [ "$owner" != "$deployment_db_owner" ]; then
-        echo "Error: Runtime deployment lock could not be verified." >&2
-        return 1
-    fi
-}
-
-require_previous_deployment_jobs_stopped() {
-    # An older release may still have a maintenance Job writing shared data.
-    local selector="app in (nexent-system-bootstrap,nexent-runtime-maintenance),app.kubernetes.io/instance=$APPLICATION_RELEASE_NAME"
-    local jobs pods name complete failed phase
-    jobs=$(kubectl get jobs -n "$NAMESPACE" -l "$selector" -o \
-        'jsonpath={range .items[*]}{.metadata.name}{":"}{.status.conditions[?(@.type=="Complete")].status}{":"}{.status.conditions[?(@.type=="Failed")].status}{"\n"}{end}') || return 1
-    while IFS=: read -r name complete failed; do
-        if [ -n "$name" ] && [ "$complete" != True ] && [ "$failed" != True ]; then
-            echo "Error: previous deployment Job $NAMESPACE/$name is not terminal." >&2
-            return 1
-        fi
-    done <<< "$jobs"
-
-    pods=$(kubectl get pods -n "$NAMESPACE" -l "$selector" -o \
-        'jsonpath={range .items[*]}{.metadata.name}{":"}{.status.phase}{"\n"}{end}') || return 1
-    while IFS=: read -r name phase; do
-        if [ -n "$name" ] && [ "$phase" != Succeeded ] && [ "$phase" != Failed ]; then
-            echo "Error: previous deployment Pod $NAMESPACE/$name is not terminal." >&2
-            return 1
-        fi
-    done <<< "$pods"
-}
-
-stop_old_business_workloads() {
-    local deployment found pods elapsed state generation observed desired replicas reconciled
-    local business=(nexent-gateway nexent-web nexent-northbound nexent-config nexent-runtime nexent-mcp nexent-data-process)
-    local -A existing=()
-    for deployment in "${business[@]}"; do
-        found=$(kubectl get deployment "$deployment" -n "$NAMESPACE" --ignore-not-found -o name) || return 1
-        [ -z "$found" ] || existing[$deployment]=1
-    done
-    for deployment in "${business[@]}"; do
-        [ -n "${existing[$deployment]:-}" ] || continue
-        deployment_run_visible kubectl scale "deployment/$deployment" -n "$NAMESPACE" --replicas=0 || return 1
-    done
-    for deployment in "${business[@]}"; do
-        elapsed=0
-        while true; do
-            reconciled=true
-            if [ -n "${existing[$deployment]:-}" ]; then
-                state=$(kubectl get deployment "$deployment" -n "$NAMESPACE" -o \
-                    'jsonpath={.metadata.generation}:{.status.observedGeneration}:{.spec.replicas}:{.status.replicas}') || return 1
-                IFS=: read -r generation observed desired replicas <<< "$state"
-                if ! [[ "$generation" =~ ^[1-9][0-9]*$ && "$observed" = "$generation" &&
-                    "$desired" = 0 && "${replicas:-0}" = 0 ]]; then
-                    reconciled=false
-                fi
-            fi
-            if [ "$reconciled" = true ]; then
-                pods=$(kubectl get pods -n "$NAMESPACE" -l "app=$deployment" -o name) || return 1
-                [ -n "$pods" ] || break
-            fi
-            if [ "$elapsed" -ge "$K8S_WAIT_TIMEOUT_SECONDS" ]; then
-                echo "Error: old $deployment Pods did not stop; migration will not run until scale-to-zero is reconciled and no Pods remain." >&2
-                return 1
-            fi
-            sleep 2
-            elapsed=$((elapsed + 2))
-        done
-    done
-}
-
-bootstrap_job_failed() {
-    local job="$1"
-    deployment_run_logged kubectl logs -n "$NAMESPACE" "job/$job" --all-containers=true \
-        --request-timeout="${K8S_WAIT_TIMEOUT_SECONDS}s" >&2 || true
-    deployment_run_visible kubectl delete job "$job" -n "$NAMESPACE" --wait=true --timeout="${K8S_WAIT_TIMEOUT_SECONDS}s" || true
-    deployment_error "Error: system Agent bootstrap failed. Business workloads remain paused."
-    return 1
-}
-
-run_system_agent_bootstrap() {
-    local bootstrap_run_id="$1" replicas="${2:-1}" jobs job pod status elapsed
-    jobs=$(kubectl get jobs -n "$NAMESPACE" \
-        -l "app=nexent-system-bootstrap,app.kubernetes.io/instance=$APPLICATION_RELEASE_NAME,nexent.io/bootstrap-run-id=$bootstrap_run_id" \
-        --sort-by=.metadata.creationTimestamp \
-        -o 'jsonpath={range .items[*]}{.metadata.name}{"\n"}{end}') || return 1
-    job=$(printf '%s\n' "$jobs" | sed -n '$p')
-    if [ -z "$job" ]; then
-        echo "Error: no system Agent bootstrap Job was created." >&2
-        return 1
-    fi
-    elapsed=0
-    while true; do
-        status=$(kubectl get job "$job" -n "$NAMESPACE" -o 'jsonpath={.status.failed}') || { bootstrap_job_failed "$job"; return 1; }
-        if [ "${status:-0}" -gt 0 ] || [ "$elapsed" -ge "$K8S_WAIT_TIMEOUT_SECONDS" ]; then
-            bootstrap_job_failed "$job"
-            return 1
-        fi
-        pod=$(kubectl get pods -n "$NAMESPACE" -l "job-name=$job" \
-            -o 'jsonpath={range .items[?(@.status.containerStatuses[0].ready==true)]}{.metadata.name}{"\n"}{end}') || { bootstrap_job_failed "$job"; return 1; }
-        pod=$(printf '%s\n' "$pod" | sed -n '$p')
-        [ -z "$pod" ] || break
-        sleep 2
-        elapsed=$((elapsed + 2))
-    done
-    if [ "$replicas" -gt 1 ]; then
-        require_runtime_shared_storage || { bootstrap_job_failed "$job"; return 1; }
-    fi
-    deployment_log "Synchronizing official skills and initializing the database and system Agents..."
-    require_runtime_deploy_lock || return 1
-    sync_official_skills_to_workspace "$pod" || { bootstrap_job_failed "$job"; return 1; }
-    require_runtime_deploy_lock || return 1
-    deployment_run_visible kubectl exec -n "$NAMESPACE" "$pod" -c nexent-config -- \
-        sh -c ': > /tmp/nexent-bootstrap-start' || { bootstrap_job_failed "$job"; return 1; }
-    elapsed=0
-    while true; do
-        status=$(kubectl get job "$job" -n "$NAMESPACE" -o 'jsonpath={.status.succeeded}:{.status.failed}') || { bootstrap_job_failed "$job"; return 1; }
-        case "$status" in
-            1:*)
-                if [ -n "${NEXENT_DEPLOY_LOG_FILE:-}" ]; then
-                    deployment_run_logged kubectl logs -n "$NAMESPACE" "job/$job" --all-containers=true \
-                        --request-timeout="${K8S_WAIT_TIMEOUT_SECONDS}s" ||
-                        deployment_warn "Could not collect the completed bootstrap Job logs for $job."
-                fi
-                return 0
-                ;;
-            *:[1-9]*) bootstrap_job_failed "$job"; return 1 ;;
-        esac
-        if [ "$elapsed" -ge "$K8S_WAIT_TIMEOUT_SECONDS" ]; then
-            bootstrap_job_failed "$job"
-            return 1
-        fi
-        sleep 2
-        elapsed=$((elapsed + 2))
-    done
-}
-
-require_runtime_rwx_claim() {
-    local claim="$1" pvc pv volume pvc_modes pv_modes volume_mode phase local_path
-    if ! pvc=$(kubectl get pvc "$claim" -n "$NAMESPACE" -o \
-        'jsonpath={.status.phase}:{.spec.volumeName}:{range .spec.accessModes[*]}{@}{","}{end}:{.spec.volumeMode}'); then
-        echo "Error: cannot inspect shared Runtime claim $NAMESPACE/$claim." >&2
-        return 1
-    fi
-    IFS=: read -r phase volume pvc_modes volume_mode <<< "$pvc"
-    if [ "$phase" != "Bound" ] || [ -z "$volume" ] || [[ ",$pvc_modes" != *,ReadWriteMany,* ]] || \
-        [ "${volume_mode:-Filesystem}" != "Filesystem" ]; then
-        echo "Error: Runtime claim $NAMESPACE/$claim must be Bound with ReadWriteMany access and Filesystem volume mode." >&2
-        return 1
-    fi
-    if ! pv=$(kubectl get pv "$volume" -o \
-        'jsonpath={.status.phase}:{range .spec.accessModes[*]}{@}{","}{end}:{.spec.volumeMode}:{.spec.local.path}'); then
-        echo "Error: cannot inspect volume $volume bound to Runtime claim $NAMESPACE/$claim." >&2
-        return 1
-    fi
-    IFS=: read -r phase pv_modes volume_mode local_path <<< "$pv"
-    if [ "$phase" != "Bound" ] || [[ ",$pv_modes" != *,ReadWriteMany,* ]] || \
-        [ "${volume_mode:-Filesystem}" != "Filesystem" ]; then
-        echo "Error: Runtime volume $volume must be Bound with ReadWriteMany access and Filesystem volume mode." >&2
-        return 1
-    fi
-    if [ -n "$local_path" ]; then
-        echo "Error: Runtime volume $volume uses spec.local. Select a shared RWX volume." >&2
-        return 1
-    fi
-}
-
-require_runtime_shared_storage() {
-    local claim configured_claim
-    for claim in nexent-workspace nexent-skills nexent-logs nexent-memory-plugins nexent-trajectory; do
-        configured_claim="$claim"
-        case "$claim" in
-            nexent-workspace|nexent-skills|nexent-logs)
-                configured_claim=$(persistence_existing_claim "$claim")
-                configured_claim="${configured_claim:-$claim}"
-                ;;
-        esac
-        require_runtime_rwx_claim "$configured_claim" || return 1
-    done
-}
-
-deploy_application_release() {
-    (
-        set -o pipefail
-        local bootstrap_run_id='' deployment_db_read deployment_db_write deployment_db_pid deployment_db_owner
-        if [ "${DIRECT_UPGRADE:-false}" = "true" ] && deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
-            helm_application_chart false "" template >/dev/null || return 1
-            start_runtime_deploy_lock || return 1
-            require_direct_upgrade_target || return 1
-            require_previous_deployment_jobs_stopped || return 1
-            if [ "$RUNTIME_REPLICAS" -gt 1 ]; then
-                require_runtime_shared_storage || return 1
-            fi
-            require_runtime_deploy_lock || return 1
-            deployment_run_visible helm_application_chart false "" upgrade || return 1
-            deployment_log "Waiting for the application workloads..."
-            require_runtime_deploy_lock || return 1
-            wait_for_nexent_ready || return 1
-            require_runtime_deploy_lock || return 1
-            return 0
-        fi
-        if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
-            if ! IFS= read -r bootstrap_run_id < /proc/sys/kernel/random/uuid; then
-                bootstrap_run_id=$(uuidgen | tr '[:upper:]' '[:lower:]') || return 1
-            fi
-        fi
-        validate_application_release "$bootstrap_run_id" || return 1
-        if [ -n "$bootstrap_run_id" ]; then
-            start_runtime_deploy_lock || return 1
-            require_previous_deployment_jobs_stopped || return 1
-            require_runtime_deploy_lock || return 1
-            if [ "$RUNTIME_REPLICAS" -gt 1 ] && [ "$PERSISTENCE_MODE" = "existing" ]; then
-                require_runtime_shared_storage || return 1
-                require_runtime_deploy_lock || return 1
-            fi
-            deployment_log "Stopping old application workloads for bootstrap..."
-            stop_old_business_workloads || return 1
-            require_runtime_deploy_lock || return 1
-            helm_upgrade_application_release true "$bootstrap_run_id" || return 1
-            require_runtime_deploy_lock || return 1
-            run_system_agent_bootstrap "$bootstrap_run_id" "$RUNTIME_REPLICAS" || return 1
-            require_runtime_deploy_lock || return 1
-        fi
-        helm_upgrade_application_release false "" || return 1
-        if [ -n "$bootstrap_run_id" ]; then
-            require_runtime_deploy_lock || return 1
-        fi
-        deployment_log "Waiting for the application workloads..."
-        wait_for_nexent_ready || return 1
-    )
-}
-
 helm_upgrade_infrastructure_release() {
-    deployment_run_visible helm upgrade --install "$INFRASTRUCTURE_RELEASE_NAME" "$INFRASTRUCTURE_CHART_DIR" \
+    helm upgrade --install "$INFRASTRUCTURE_RELEASE_NAME" "$INFRASTRUCTURE_CHART_DIR" \
         --namespace "$NAMESPACE" \
         -f "$INFRASTRUCTURE_GENERATED_VALUES" \
         -f "$INFRASTRUCTURE_GENERATED_RUNTIME_VALUES" \
@@ -1056,7 +688,7 @@ helm_upgrade_infrastructure_release() {
 
 wait_for_deployment_ready() {
     local deployment="$1"
-    deployment_run_visible kubectl rollout status "deployment/${deployment}" -n "$NAMESPACE" --timeout="${K8S_WAIT_TIMEOUT_SECONDS}s"
+    kubectl rollout status "deployment/${deployment}" -n "$NAMESPACE" --timeout="${K8S_WAIT_TIMEOUT_SECONDS}s"
 }
 
 release_scope_includes_infrastructure() {
@@ -1110,24 +742,6 @@ find_ready_config_pod() {
     printf '%s\n' "$ready_pods" | sed -n '$p'
 }
 
-publish_shared_workbench() {
-    # Explicit/manual publication helper; normal deployment uses the bootstrap Job.
-    local config_pod
-    config_pod=$(find_ready_config_pod) || return 1
-    if [ -z "$config_pod" ]; then
-        echo "Error: no Ready nexent-config pod is available for Workbench publication." >&2
-        return 1
-    fi
-
-    # A Ready config pod has completed SQL migrations; use its release environment.
-    echo "Initializing and publishing shared Workbench..."
-    if ! kubectl exec -n "$NAMESPACE" "$config_pod" -c nexent-config -- sh -c \
-        'cd /opt/backend && python -m management.services.agent.system_initialize && python -m management.services.agent.system_release'; then
-        echo "Error: shared Workbench initialization or publication failed." >&2
-        return 1
-    fi
-}
-
 sync_official_skills_to_workspace() {
     local config_pod
     local expected_manifest
@@ -1135,10 +749,7 @@ sync_official_skills_to_workspace() {
     local staging_dir="/mnt/nexent/.official-skills-zip.staging"
     local backup_dir="/mnt/nexent/.official-skills-zip.backup"
 
-    config_pod="${1:-}"
-    if [ -z "$config_pod" ]; then
-        config_pod=$(find_ready_config_pod) || return 1
-    fi
+    config_pod=$(find_ready_config_pod)
     if [ -z "$config_pod" ]; then
         echo "Error: no Ready nexent-config pod is available for official skills synchronization."
         return 1
@@ -1149,7 +760,7 @@ sync_official_skills_to_workspace() {
         return 1
     }
 
-    if ! deployment_run_visible kubectl exec -n "$NAMESPACE" "$config_pod" -- sh -c '
+    if ! kubectl exec -n "$NAMESPACE" "$config_pod" -- sh -c '
         set -e
         staging_dir="$1"
         target_dir="$2"
@@ -1168,14 +779,14 @@ sync_official_skills_to_workspace() {
         return 1
     fi
 
-    if ! deployment_run_visible kubectl cp "$OFFICIAL_SKILLS_SOURCE_DIR/." \
+    if ! kubectl cp "$OFFICIAL_SKILLS_SOURCE_DIR/." \
         "$NAMESPACE/$config_pod:$staging_dir"; then
         kubectl exec -n "$NAMESPACE" "$config_pod" -- rm -rf "$staging_dir" "$backup_dir" >/dev/null 2>&1 || true
         echo "Error: failed to copy official skills to the workspace PVC."
         return 1
     fi
 
-    if ! deployment_run_visible kubectl exec -n "$NAMESPACE" "$config_pod" -- sh -c '
+    if ! kubectl exec -n "$NAMESPACE" "$config_pod" -- sh -c '
         find "$1" -mindepth 1 -maxdepth 1 \( ! -type f -o ! -name "*.zip" \) -exec rm -rf {} +
         chmod 0755 "$1"
         chmod 0644 "$1"/*.zip
@@ -1199,7 +810,7 @@ sync_official_skills_to_workspace() {
         return 1
     fi
 
-    if ! deployment_run_visible kubectl exec -n "$NAMESPACE" "$config_pod" -- sh -c '
+    if ! kubectl exec -n "$NAMESPACE" "$config_pod" -- sh -c '
         set -e
         staging_dir="$1"
         target_dir="$2"
@@ -1228,24 +839,6 @@ sync_official_skills_to_workspace() {
 helm_release_exists() {
     local release_name="$1"
     helm status "$release_name" --namespace "$NAMESPACE" >/dev/null 2>&1
-}
-
-require_direct_upgrade_target() {
-    local state owner owner_namespace replicas
-    if ! helm_release_exists "$APPLICATION_RELEASE_NAME"; then
-        echo "Error: --direct-upgrade requires an existing '$APPLICATION_RELEASE_NAME' Helm release. Use the default deployment for initial setup." >&2
-        return 1
-    fi
-
-    if state=$(kubectl get deployment nexent-config -n "$NAMESPACE" -o \
-        'jsonpath={.metadata.annotations.meta\.helm\.sh/release-name}:{.metadata.annotations.meta\.helm\.sh/release-namespace}:{.spec.replicas}'); then
-        IFS=: read -r owner owner_namespace replicas <<< "$state"
-        if [[ "$owner" = "$APPLICATION_RELEASE_NAME" && "$owner_namespace" = "$NAMESPACE" && "$replicas" =~ ^[1-9][0-9]*$ ]]; then
-            return 0
-        fi
-    fi
-    echo "Error: --direct-upgrade requires an active nexent-config Deployment owned by the '$APPLICATION_RELEASE_NAME' Helm release. Use the default deployment to complete bootstrap." >&2
-    return 1
 }
 
 reject_legacy_single_release() {
@@ -1277,12 +870,12 @@ require_infrastructure_release() {
 wait_for_infrastructure_ready() {
     local deployment
     for deployment in nexent-elasticsearch nexent-postgresql nexent-redis nexent-minio; do
-        deployment_run_logged printf 'Waiting for %s...\n' "$deployment"
+        echo "  Waiting for $deployment..."
         if ! wait_for_deployment_ready "$deployment"; then
-            deployment_error "$deployment did not become ready within ${K8S_WAIT_TIMEOUT_SECONDS}s."
+            echo "Error: $deployment did not become ready within ${K8S_WAIT_TIMEOUT_SECONDS}s."
             return 1
         fi
-        deployment_run_logged printf '%s is ready.\n' "$deployment"
+        echo "  $deployment is ready."
     done
 }
 
@@ -1291,10 +884,13 @@ wait_for_nexent_ready() {
     local deployment
 
     if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
-        deployments="nexent-config nexent-runtime nexent-mcp nexent-gateway nexent-web nexent-ops"
+        deployments="nexent-config nexent-runtime nexent-mcp nexent-northbound nexent-web"
     fi
     if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "data-process"; then
         deployments="$deployments nexent-data-process"
+    fi
+    if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "supabase"; then
+        deployments="$deployments nexent-supabase-kong nexent-supabase-auth nexent-supabase-db"
     fi
     if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "terminal"; then
         deployments="$deployments nexent-openssh"
@@ -1303,17 +899,19 @@ wait_for_nexent_ready() {
         deployments="$deployments nexent-otel-collector"
         case "$DEPLOYMENT_MONITORING_PROVIDER" in
             phoenix) deployments="$deployments nexent-phoenix" ;;
+            grafana) deployments="$deployments nexent-tempo nexent-grafana" ;;
+            zipkin) deployments="$deployments nexent-zipkin" ;;
             langfuse) deployments="$deployments nexent-langfuse-postgres nexent-langfuse-clickhouse nexent-langfuse-minio nexent-langfuse-redis nexent-langfuse-web nexent-langfuse-worker" ;;
         esac
     fi
 
     for deployment in $deployments; do
-        deployment_run_logged printf 'Waiting for %s...\n' "$deployment"
+        echo "  Waiting for $deployment..."
         if ! wait_for_deployment_ready "$deployment"; then
-            deployment_error "$deployment did not become ready within ${K8S_WAIT_TIMEOUT_SECONDS}s."
+            echo "Error: $deployment did not become ready within ${K8S_WAIT_TIMEOUT_SECONDS}s."
             return 1
         fi
-        deployment_run_logged printf '%s is ready.\n' "$deployment"
+        echo "  $deployment is ready."
     done
 }
 
@@ -1326,7 +924,7 @@ recreate_legacy_nexent_secret_for_helm_management() {
     managers=$(kubectl get secret nexent-secrets -n "$NAMESPACE" -o jsonpath='{range .metadata.managedFields[*]}{.manager}{"\n"}{end}' 2>/dev/null || true)
     if printf '%s\n' "$managers" | grep -qx 'kubectl-patch'; then
         echo "Recreating legacy nexent-secrets so Helm owns all Secret fields..."
-        deployment_run_visible kubectl delete secret nexent-secrets -n "$NAMESPACE"
+        kubectl delete secret nexent-secrets -n "$NAMESPACE"
     fi
 }
 
@@ -1336,8 +934,8 @@ select_deployment_version() {
     echo "  Deployment Version Selection"
     echo "=========================================="
     echo "Please select deployment version:"
-    echo "   1) Speed version - Explicit unauthenticated demo mode"
-    echo "   2) Full version - Local account authentication enabled"
+    echo "   1) Speed version - Lightweight deployment with essential features (no Supabase)"
+    echo "   2) Full version - Full-featured deployment with all capabilities (includes Supabase)"
 
     if [ -n "$DEPLOYMENT_VERSION" ]; then
         version_choice="$DEPLOYMENT_VERSION"
@@ -1373,7 +971,23 @@ select_deployment_version() {
     echo ""
 }
 
-# Local JWT authentication helpers
+# Generate JWT token for Supabase
+generate_jwt() {
+    local role=$1
+    local secret=$JWT_SECRET
+    local now=$(date +%s)
+    local exp=$((now + 157680000))
+
+    local header='{"alg":"HS256","typ":"JWT"}'
+    local header_base64=$(echo -n "$header" | base64 | tr -d '\n=' | tr '/+' '_-')
+
+    local payload="{\"role\":\"$role\",\"iss\":\"supabase\",\"iat\":$now,\"exp\":$exp}"
+    local payload_base64=$(echo -n "$payload" | base64 | tr -d '\n=' | tr '/+' '_-')
+
+    local signature=$(echo -n "$header_base64.$payload_base64" | openssl dgst -sha256 -hmac "$secret" -binary | base64 | tr -d '\n=' | tr '/+' '_-')
+
+    echo "$header_base64.$payload_base64.$signature"
+}
 
 decode_base64() {
     if base64 --help 2>&1 | grep -q -- '--decode'; then
@@ -1395,6 +1009,26 @@ get_existing_secret_value() {
     printf '%s' "$encoded_value" | decode_base64
 }
 
+load_existing_supabase_secrets() {
+    local existing_jwt_secret
+    local existing_secret_key_base
+    local existing_vault_enc_key
+    local existing_anon_key
+    local existing_service_role_key
+
+    existing_jwt_secret="$(get_existing_secret_value "JWT_SECRET")" || return 1
+    existing_secret_key_base="$(get_existing_secret_value "SECRET_KEY_BASE")" || return 1
+    existing_vault_enc_key="$(get_existing_secret_value "VAULT_ENC_KEY")" || return 1
+    existing_anon_key="$(get_existing_secret_value "SUPABASE_KEY")" || return 1
+    existing_service_role_key="$(get_existing_secret_value "SERVICE_ROLE_KEY")" || return 1
+
+    JWT_SECRET="$existing_jwt_secret"
+    SECRET_KEY_BASE="$existing_secret_key_base"
+    VAULT_ENC_KEY="$existing_vault_enc_key"
+    SUPABASE_ANON_KEY="$existing_anon_key"
+    SUPABASE_SERVICE_ROLE_KEY="$existing_service_role_key"
+    return 0
+}
 
 load_existing_minio_secrets() {
     local existing_access_key
@@ -1420,18 +1054,50 @@ load_existing_elasticsearch_api_key() {
     return 0
 }
 
-# Generate or reuse the independent application JWT signing key
-generate_auth_secret() {
-    if [ "${DEPLOYMENT_ROTATE_SECRETS:-false}" = "true" ]; then
-        JWT_SECRET="$(openssl rand -base64 32 | tr -d '[:space:]')"
+# Generate Supabase secrets (only for full version)
+generate_supabase_secrets() {
+    if [ "$DEPLOYMENT_VERSION" != "full" ]; then
+        echo "Skipping Supabase secrets generation (deployment version is speed)"
+        return 0
     fi
-    if [ -z "${JWT_SECRET:-}" ]; then
-        JWT_SECRET="$(get_existing_secret_value JWT_SECRET)" || true
+
+    echo "=========================================="
+    echo "  Supabase Secrets Generation"
+    echo "=========================================="
+
+    if [ -n "${JWT_SECRET:-}" ] && [ -n "${SECRET_KEY_BASE:-}" ] && [ -n "${VAULT_ENC_KEY:-}" ] && [ -n "${SUPABASE_KEY:-}" ] && [ -n "${SERVICE_ROLE_KEY:-}" ]; then
+        SUPABASE_ANON_KEY="$SUPABASE_KEY"
+        SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
+        echo "Using Supabase secrets from deploy/env/.env."
+        echo ""
+        echo "--------------------------------"
+        echo ""
+        return 0
     fi
-    if [ -z "${JWT_SECRET:-}" ]; then
-        JWT_SECRET="$(openssl rand -base64 32 | tr -d '[:space:]')"
+
+    if load_existing_supabase_secrets; then
+        echo "Reusing existing Supabase secrets from Kubernetes secret."
+        echo ""
+        echo "--------------------------------"
+        echo ""
+        return 0
     fi
-    export JWT_SECRET
+
+    # Generate fresh keys for security
+    JWT_SECRET=$(openssl rand -base64 32 | tr -d '[:space:]')
+    SECRET_KEY_BASE=$(openssl rand -base64 64 | tr -d '[:space:]')
+    VAULT_ENC_KEY=$(openssl rand -base64 32 | tr -d '[:space:]')
+
+    # Generate JWT-dependent keys
+    local anon_key=$(generate_jwt "anon")
+    local service_role_key=$(generate_jwt "service_role")
+
+    SUPABASE_ANON_KEY="$anon_key"
+    SUPABASE_SERVICE_ROLE_KEY="$service_role_key"
+    echo "Supabase secrets generated for generated Helm values"
+    echo ""
+    echo "--------------------------------"
+    echo ""
 }
 
 # Pull MCP Docker image to local host (best-effort)
@@ -1447,7 +1113,7 @@ pull_mcp_image() {
     if [[ "$image_tail" != *:* ]]; then
         mcp_image_name="${image}:${APP_VERSION:-latest}"
     fi
-    deployment_run_logged printf 'Checking MCP image: %s\n' "$mcp_image_name"
+    echo "Checking MCP image: ${mcp_image_name}"
 
     if ! command -v docker >/dev/null 2>&1; then
         echo "Warning: Docker is not installed or not in PATH, skipping MCP image pull."
@@ -1465,7 +1131,7 @@ pull_mcp_image() {
         echo "Build or load it locally before using --image-source local-latest."
     else
         echo "MCP image not found locally, pulling..."
-        if deployment_run_visible docker pull "${mcp_image_name}"; then
+        if docker pull "${mcp_image_name}"; then
             echo "MCP image pulled successfully."
         else
             echo "Warning: Failed to pull MCP image, but deployment will continue."
@@ -1490,7 +1156,7 @@ pull_sandbox_image() {
     if [[ "$image_tail" != *:* ]]; then
         sandbox_image_name="${image}:${APP_VERSION:-latest}"
     fi
-    deployment_run_logged printf 'Checking sandbox image: %s\n' "$sandbox_image_name"
+    echo "Checking sandbox image: ${sandbox_image_name}"
 
     if ! command -v docker >/dev/null 2>&1; then
         echo "Warning: Docker is not installed or not in PATH, skipping sandbox image pull."
@@ -1507,7 +1173,7 @@ pull_sandbox_image() {
         echo "Build or load it locally before using --image-source local-latest."
     else
         echo "Sandbox image not found locally, pulling..."
-        if deployment_run_visible docker pull "${sandbox_image_name}"; then
+        if docker pull "${sandbox_image_name}"; then
             echo "Sandbox image pulled successfully."
         else
             echo "Warning: Failed to pull sandbox image, but deployment will continue."
@@ -1521,8 +1187,11 @@ pull_sandbox_image() {
 }
 
 render_runtime_secret_values() {
+    local gotrue_db_url
     local env_checksum
     local sql_checksum
+    local supabase_postgres_password
+    local supabase_secret_checksum
     local root_env_data
     local monitoring_env_data="      {}"
     local monitoring_env_file
@@ -1533,17 +1202,19 @@ render_runtime_secret_values() {
         monitoring_env_data="$(k8s_env_file_data "$monitoring_env_file" 6)" || return 1
     fi
 
+    supabase_postgres_password="$(env_or_default SUPABASE_POSTGRES_PASSWORD "Huawei123")"
+    gotrue_db_url="$(env_or_default GOTRUE_DB_DATABASE_URL "postgres://supabase_auth_admin:${supabase_postgres_password}@$(env_or_default SUPABASE_POSTGRES_HOST "nexent-supabase-db"):$(env_or_default SUPABASE_POSTGRES_PORT "5436")/$(env_or_default SUPABASE_POSTGRES_DB "supabase")?search_path=auth&sslmode=disable")"
     env_checksum="$(deployment_env_values_checksum)"
-    env_checksum="$(deployment_sha256_string "${env_checksum}|root=${root_env_data}|monitoring=${monitoring_env_data}|northbound=$(effective_northbound_api_server)|sandboxMode=${DEPLOYMENT_SANDBOX_MODE:-lightweight}|mcp=${NEXENT_MCP_DOCKER_IMAGE:-}|sandbox=${NEXENT_SANDBOX_IMAGE:-}")"
+    env_checksum="$(deployment_sha256_string "${env_checksum}|root=${root_env_data}|monitoring=${monitoring_env_data}|sandboxMode=${DEPLOYMENT_SANDBOX_MODE:-lightweight}|mcp=${NEXENT_MCP_DOCKER_IMAGE:-}|sandbox=${NEXENT_SANDBOX_IMAGE:-}")"
     sql_checksum="$(sql_files_checksum)"
+    supabase_secret_checksum="$(deployment_sha256_string "jwt=${JWT_SECRET:-}|secretKeyBase=${SECRET_KEY_BASE:-}|vault=${VAULT_ENC_KEY:-}|anon=${SUPABASE_ANON_KEY:-}|service=${SUPABASE_SERVICE_ROLE_KEY:-}|postgres=${supabase_postgres_password}|gotrue=${gotrue_db_url}")"
 
     {
         echo "global:"
         echo "  rolloutChecksums:"
         printf '    env: %s\n' "$(yaml_quote "$env_checksum")"
         printf '    sql: %s\n' "$(yaml_quote "$sql_checksum")"
-        printf '    authSecret: %s\n' "$(yaml_quote "$(deployment_sha256_string "$JWT_SECRET")")"
-        printf '    postgresSecret: %s\n' "$(yaml_quote "$(deployment_sha256_string "$(env_or_default NEXENT_POSTGRES_PASSWORD "nexent@4321")")")"
+        printf '    supabaseSecret: %s\n' "$(yaml_quote "$supabase_secret_checksum")"
         deployment_render_image_rollout_checksums
         echo "nexent-common:"
         echo "  envFiles:"
@@ -1562,7 +1233,16 @@ render_runtime_secret_values() {
         echo "    ssh:"
         printf '      username: %s\n' "$(yaml_quote "$(env_or_default SSH_USERNAME "nexent")")"
         printf '      password: %s\n' "$(yaml_quote "$(env_or_default SSH_PASSWORD "nexent@2025")")"
-        printf '    jwtSecret: %s\n' "$(yaml_quote "$JWT_SECRET")"
+        if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "supabase"; then
+            echo "    supabase:"
+            printf '      jwtSecret: %s\n' "$(yaml_quote "$JWT_SECRET")"
+            printf '      secretKeyBase: %s\n' "$(yaml_quote "$SECRET_KEY_BASE")"
+            printf '      vaultEncKey: %s\n' "$(yaml_quote "$VAULT_ENC_KEY")"
+            printf '      anonKey: %s\n' "$(yaml_quote "$SUPABASE_ANON_KEY")"
+            printf '      serviceRoleKey: %s\n' "$(yaml_quote "$SUPABASE_SERVICE_ROLE_KEY")"
+            printf '      postgresPassword: %s\n' "$(yaml_quote "$supabase_postgres_password")"
+            printf '      gotrueDbUrl: %s\n' "$(yaml_quote "$gotrue_db_url")"
+        fi
     } | k8s_write_private_values "$GENERATED_SECRETS_VALUES"
 }
 
@@ -1588,23 +1268,17 @@ render_infrastructure_secret_values() {
 
 apply() {
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-        deployment_log "正在使用 Helm 部署 Nexent..."
+        echo "正在使用 Helm 部署 Nexent..."
     else
-        deployment_log "Deploying Nexent using Helm..."
+        echo "Deploying Nexent using Helm..."
     fi
 
     # Step 1: Select deployment components, port policy and image source.
     apply_deployment_common_config
 
-    if [ "$DIRECT_UPGRADE" = "true" ] && release_scope_includes_nexent &&
-        deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
-        require_direct_upgrade_target || exit 1
-    fi
-
     # Step 2: Render release-specific values with image tags and persistence settings.
     update_values_yaml
-    if [ "$DIRECT_UPGRADE" = "false" ] && release_scope_includes_nexent &&
-        deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
+    if release_scope_includes_nexent && deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
         validate_official_skills_source || exit 1
     fi
     persist_deploy_options
@@ -1622,11 +1296,15 @@ apply() {
     fi
 
     # Step 3: Generate or reuse stable MinIO credentials for both releases.
-    deployment_log "Preparing MinIO credentials..."
+    echo "=========================================="
+    echo "  MinIO Access Key/Secret Key Setup"
+    echo "=========================================="
     if [ -n "${MINIO_ACCESS_KEY:-}" ] && [ -n "${MINIO_SECRET_KEY:-}" ]; then
         echo "Using MinIO credentials from deploy/env/.env."
+        echo "Access Key: $MINIO_ACCESS_KEY"
     elif load_existing_minio_secrets; then
         echo "Reusing existing MinIO credentials from Kubernetes secret."
+        echo "Access Key: $MINIO_ACCESS_KEY"
     elif grep -q "minio:" "$COMMON_VALUES" && grep -q "accessKey:" "$COMMON_VALUES"; then
         MINIO_ACCESS_KEY=$(grep "accessKey:" "$COMMON_VALUES" | head -1 | sed 's/.*accessKey: *//' | tr -d '"' | tr -d "'" | xargs)
         MINIO_SECRET_KEY=$(grep "secretKey:" "$COMMON_VALUES" | head -1 | sed 's/.*secretKey: *//' | tr -d '"' | tr -d "'" | xargs)
@@ -1638,8 +1316,11 @@ apply() {
         MINIO_SECRET_KEY=$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
 
         echo "MinIO credentials generated for generated Helm values"
+        echo "Access Key: $MINIO_ACCESS_KEY"
+        echo "Secret Key: $MINIO_SECRET_KEY (saved in generated Helm values)"
     else
         echo "MinIO credentials already exist"
+        echo "Access Key: $MINIO_ACCESS_KEY"
     fi
     echo ""
 
@@ -1650,20 +1331,20 @@ apply() {
         echo "Checking for stale PersistentVolumes..."
     fi
     local stale_pvs=""
-    if [ "$PERSISTENCE_MODE" = "local" ] && release_scope_includes_infrastructure; then
+    if release_scope_includes_infrastructure; then
         stale_pvs="nexent-elasticsearch-pv nexent-postgresql-pv nexent-redis-pv nexent-minio-pv"
     fi
-    if [ "$PERSISTENCE_MODE" = "local" ] && release_scope_includes_nexent; then
+    if release_scope_includes_nexent; then
         stale_pvs="$stale_pvs nexent-workspace-pv nexent-skills-pv nexent-project-config-pv"
-        if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
-            stale_pvs="$stale_pvs nexent-ssh-keys-pv"
+        if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "supabase"; then
+            stale_pvs="$stale_pvs nexent-supabase-db-pv"
         fi
     fi
     for pv in $stale_pvs; do
         pv_status=$(kubectl get pv "$pv" -o jsonpath='{.status.phase}' 2>/dev/null || echo "NotFound")
         if [ "$pv_status" = "Released" ]; then
             echo "  Cleaning up stale PV: $pv"
-            deployment_run_visible kubectl delete pv "$pv" --ignore-not-found=true || true
+            kubectl delete pv "$pv" --ignore-not-found=true || true
         fi
     done
 
@@ -1673,9 +1354,9 @@ apply() {
     if release_scope_includes_infrastructure; then
         render_infrastructure_secret_values
         if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-            deployment_log "正在部署基础设施 Helm release '$INFRASTRUCTURE_RELEASE_NAME'..."
+            echo "正在部署基础设施 Helm release '$INFRASTRUCTURE_RELEASE_NAME'..."
         else
-            deployment_log "Deploying infrastructure Helm release '$INFRASTRUCTURE_RELEASE_NAME'..."
+            echo "Deploying infrastructure Helm release '$INFRASTRUCTURE_RELEASE_NAME'..."
         fi
         helm_upgrade_infrastructure_release
     else
@@ -1683,7 +1364,7 @@ apply() {
     fi
 
     if release_scope_includes_infrastructure || [ "$RELEASE_SCOPE" = "nexent" ]; then
-        deployment_log "Waiting for Elasticsearch, PostgreSQL, Redis, and MinIO..."
+        echo "Waiting for Elasticsearch, PostgreSQL, Redis, and MinIO..."
         if ! wait_for_infrastructure_ready; then
             echo "Infrastructure is not ready; the Nexent release was not installed or upgraded."
             exit 1
@@ -1693,15 +1374,15 @@ apply() {
     if [ "$RELEASE_SCOPE" = "infrastructure" ]; then
         persist_deploy_options
         if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-            deployment_log "基础设施 release 部署完成。"
+            echo "基础设施 release 部署完成。"
         else
-            deployment_log "Infrastructure release deployed successfully."
+            echo "Infrastructure release deployed successfully."
         fi
         return 0
     fi
 
     # Step 6: Prepare application-only secrets after infrastructure is healthy.
-    generate_auth_secret
+    generate_supabase_secrets
     if [ "${DEPLOYMENT_REFRESH_ES_KEY:-false}" != "true" ] && [ "${DEPLOYMENT_ROTATE_SECRETS:-false}" != "true" ]; then
         if [ -n "${ELASTICSEARCH_API_KEY:-}" ]; then
             echo "Using ELASTICSEARCH_API_KEY from deploy/env/.env."
@@ -1710,7 +1391,10 @@ apply() {
         fi
     fi
 
-    deployment_log "Checking Elasticsearch and its API key..."
+    echo ""
+    echo "=========================================="
+    echo "  Elasticsearch Initialization"
+    echo "=========================================="
     local es_key_output_file
     es_key_output_file="$(mktemp "${TMPDIR:-/tmp}/nexent-es-key.XXXXXX")"
     if ! ROOT_ENV_FILE="$ROOT_ENV_FILE" \
@@ -1719,7 +1403,7 @@ apply() {
         NEXENT_ES_INIT_TIMEOUT_SECONDS="$K8S_WAIT_TIMEOUT_SECONDS" \
         DEPLOYMENT_REFRESH_ES_KEY="${DEPLOYMENT_REFRESH_ES_KEY:-false}" \
         DEPLOYMENT_ROTATE_SECRETS="${DEPLOYMENT_ROTATE_SECRETS:-false}" \
-        deployment_run_logged bash "$SCRIPT_DIR/init-elasticsearch.sh"; then
+        bash "$SCRIPT_DIR/init-elasticsearch.sh"; then
         rm -f "$es_key_output_file"
         echo "Error: Elasticsearch API key initialization failed; the Nexent release was not installed or upgraded."
         exit 1
@@ -1756,35 +1440,41 @@ apply() {
         SSH_PASSWORD="${SSH_PASSWORD:-nexent@2025}"
     fi
 
-    # Complete historical import before replacing source Secrets or starting application SQL.
-    if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
-        deployment_log "Checking for historical accounts to migrate..."
-        deployment_run_logged deployment_upgrade_local_accounts kubernetes "$NAMESPACE" || exit 1
-    fi
-
     render_runtime_secret_values
     recreate_legacy_nexent_secret_for_helm_management
 
-    # Step 8: Deploy the application release using the selected upgrade flow.
+    # Step 8: Install or upgrade the application release exactly once.
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-        deployment_log "正在部署应用 Helm release '$APPLICATION_RELEASE_NAME'..."
+        echo "正在部署应用 Helm release '$APPLICATION_RELEASE_NAME'..."
     else
-        deployment_log "Deploying application Helm release '$APPLICATION_RELEASE_NAME'..."
+        echo "Deploying application Helm release '$APPLICATION_RELEASE_NAME'..."
     fi
-    if ! deploy_application_release; then
-        deployment_error "Application deployment failed."
+    helm_upgrade_application_release
+
+    echo "Waiting for selected Nexent workloads..."
+    if ! wait_for_nexent_ready; then
+        echo "Error: one or more Nexent workloads failed to become ready."
         exit 1
     fi
 
-
-
-    # Step 9: Create the super admin user after local account migrations.
-    CREATE_SUADMIN_SCRIPT="$SCRIPT_DIR/create-suadmin.sh"
     if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
+        echo "Synchronizing official skills to the workspace PVC..."
+        if ! sync_official_skills_to_workspace; then
+            echo "Error: official skills synchronization failed."
+            exit 1
+        fi
+    fi
+
+    # Step 9: Create the super admin user when Supabase is selected.
+    CREATE_SUADMIN_SCRIPT="$SCRIPT_DIR/create-suadmin.sh"
+    if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "supabase"; then
         if [ -f "$CREATE_SUADMIN_SCRIPT" ]; then
-            deployment_log "Initializing the super administrator..."
+            echo ""
+            echo "=========================================="
+            echo "  Super Admin User Creation"
+            echo "=========================================="
             if ! bash "$CREATE_SUADMIN_SCRIPT"; then
-                deployment_error "Super admin user creation failed. Deployment aborted."
+                echo "Error: Super admin user creation failed. Deployment aborted."
                 exit 1
             fi
         else
@@ -1799,9 +1489,11 @@ apply() {
     pull_sandbox_image
 
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-        deployment_log "部署完成。应用地址：http://localhost:30000"
+        echo "部署完成！"
+        echo "应用访问地址：http://localhost:30000"
     else
-        deployment_log "Deployment completed. Application URL: http://localhost:30000"
+        echo "Deployment completed successfully!"
+        echo "Access the application at: http://localhost:30000"
     fi
     if [ "$ENABLE_OPENSSH" = "true" ]; then
         if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
@@ -1828,9 +1520,7 @@ print_usage() {
         echo "  --version VERSION          指定应用版本（未设置时读取当前仓库 VERSION）"
         echo "  --defaults                 复用保存配置或内置默认值并跳过交互界面"
         echo "  --deployment-version VER   兼容旧部署版本：speed 或 full"
-        echo "  --persistence-mode MODE    dynamic（默认）、local 或 existing"
-        echo "  --runtime-replicas COUNT   设置 Runtime 固定副本数"
-        echo "  --direct-upgrade           直接更新现有应用，跳过全局缩零和系统初始化 Job"
+        echo "  --persistence-mode MODE    local、dynamic 或 existing"
         echo "  --storage-class NAME       用于 PV/PVC 绑定的 StorageClass（别名：--storageclass、--storage-class-name、--sc）"
         echo "  --local-path PATH          本地 PV 基础路径"
         echo "  --local-node-name NAME     已废弃；local 模式使用 hostPath，不需要 nodeAffinity"
@@ -1864,9 +1554,7 @@ print_usage() {
     echo "  --version VERSION          Specify app version (defaults to the current repository VERSION)"
     echo "  --defaults                 Use saved config or built-in defaults and skip TUI"
     echo "  --deployment-version VER   Legacy deployment version: speed or full"
-    echo "  --persistence-mode MODE    dynamic (default), local, or existing"
-    echo "  --runtime-replicas COUNT   Set the fixed Runtime replica count"
-    echo "  --direct-upgrade           Upgrade an existing application without scaling to zero or running bootstrap"
+    echo "  --persistence-mode MODE    local, dynamic, or existing"
     echo "  --storage-class NAME       StorageClass for PV/PVC binding (aliases: --storageclass, --storage-class-name, --sc)"
     echo "  --local-path PATH          Base path for local PVs"
     echo "  --local-node-name NAME     Deprecated; local mode uses hostPath and does not require nodeAffinity"

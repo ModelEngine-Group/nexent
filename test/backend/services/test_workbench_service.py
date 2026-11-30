@@ -6,12 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from contracts.errors.exceptions import ValidationError, WorkbenchConfigVersionConflict
-from contracts.agent import SystemAgentRef, WorkbenchSessionConfig
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from consts.exceptions import ValidationError, WorkbenchConfigVersionConflict
+from consts.model import WorkbenchSessionConfig
 from management.services.agent import workbench as workbench_service
-from nexent.core.agents.contracts.config import AgentConfig
-from nexent.core.agents.contracts.config import ToolConfig
+from nexent.core.agents.agent_model import AgentConfig
+from nexent.core.agents.agent_model import ToolConfig
 from threading import local
 from types import SimpleNamespace
 
@@ -36,7 +35,7 @@ def published_instances(mocker):
     mocker.patch.object(
         workbench_service.system_agent_provider,
         "get_workbench_main_ref",
-        return_value=SystemAgentRef(ASSET_OWNER_TENANT_ID, "workbench_main", 99, 4),
+        return_value=SimpleNamespace(agent_id=99, version_no=4),
     )
     mocker.patch.object(
         workbench_service,
@@ -133,7 +132,7 @@ def test_workbench_main_profile_exposes_published_default_skills(mocker):
     mocker.patch.object(
         workbench_service.system_agent_provider,
         "get_workbench_main_ref",
-        return_value=SystemAgentRef(ASSET_OWNER_TENANT_ID, "workbench_main", 99, 4),
+        return_value=SimpleNamespace(agent_id=99, version_no=4),
     )
     skill_service = mocker.patch.object(
         workbench_service.SkillService,
@@ -163,7 +162,7 @@ def test_workbench_main_profile_exposes_published_default_skills(mocker):
     }
     skill_service.assert_called_once_with(
         agent_id=99,
-        tenant_id=ASSET_OWNER_TENANT_ID,
+        tenant_id="tenant",
         version_no=4,
     )
 
@@ -296,7 +295,7 @@ def test_ut_be_wb_007_concurrent_mounts_are_request_isolated():
 
 def test_system_root_knowledge_mount_uses_the_executable_contract(mocker):
     """UT-BE-WB-023: external callers resolve knowledge without persisted Agent IDs."""
-    from nexent.core.agents.contracts.config import ToolConfig
+    from nexent.core.agents.agent_model import ToolConfig
 
     identity = workbench_service.RuntimeAgentIdentity("system:root", None, None, "system_root", "Root", "SYSTEM")
     config = AgentConfig(name="root", description="test", model_name="model", tools=[
@@ -420,7 +419,7 @@ def test_generic_chat_resolves_tenant_system_agent_as_root(mocker):
     mocker.patch.object(
         workbench_service.system_agent_provider,
         "get_workbench_main_ref",
-        return_value=SystemAgentRef(ASSET_OWNER_TENANT_ID, "workbench_main", 99, 4),
+        return_value=SimpleNamespace(agent_id=99, version_no=4),
     )
     lookup = mocker.patch.object(
         workbench_service,
@@ -444,7 +443,7 @@ def test_multi_agent_chat_mounts_locked_agents_under_system_root(mocker):
     mocker.patch.object(
         workbench_service.system_agent_provider,
         "get_workbench_main_ref",
-        return_value=SystemAgentRef(ASSET_OWNER_TENANT_ID, "workbench_main", 99, 4),
+        return_value=SimpleNamespace(agent_id=99, version_no=4),
     )
     mocker.patch.object(
         workbench_service,
@@ -493,21 +492,22 @@ def test_single_agent_uses_tenant_model_on_workbench_root(mocker):
         },
     )
 
-    get_model = mocker.patch("management.db.model.repository.get_model_by_model_id", return_value={"model_id": 13})
-    mocker.patch("management.services.model.resolver.is_model_available", return_value=True)
+    get_model = mocker.patch.object(workbench_service, "get_model_by_model_id", return_value={"model_id": 13})
+    mocker.patch.object(workbench_service, "is_model_available", return_value=True)
     canonical, plan = workbench_service.resolve_workbench_config(
         WorkbenchSessionConfig(
             mode="single_agent_chat",
+            model_id=13,
             agent_mounts=[{"agent_id": 7, "version_no": 3}],
         ),
         tenant_id="tenant",
     )
 
-    assert "model_id" not in canonical.model_dump()
+    assert canonical.model_id == 13
     assert plan.root.identity.agent_id == 99
     assert [child.agent_id for child in plan.child_mounts] == [7]
-    assert plan.overlay.model_id is None
-    get_model.assert_not_called()
+    assert plan.overlay.model_id == 13
+    get_model.assert_called_once_with(13, tenant_id="tenant")
 
 
 @pytest.mark.parametrize("definitions", [[], [{"tool_id": 4, "author": "tenant", "is_available": False}], [{"tool_id": 4, "author": "other", "is_available": True}]])
@@ -525,7 +525,7 @@ def test_ut_be_wb_015_dependency_unavailability_fails_before_snapshot(mocker, de
 def test_ut_be_wb_012_shared_tool_parameter_conflicts_fail_before_snapshot(mocker):
     """UT-BE-WB-012: conflicting Tool parameters fail without a partial result."""
     mocker.patch.object(workbench_service, "search_agent_info_by_agent_id", return_value={"name": "Root"})
-    mocker.patch.object(workbench_service.skill_db, "get_skill_by_id", side_effect=lambda skill_id, _tenant: {"name": f"Skill {skill_id}", "tool_ids": [4], "config_schemas": [{"name": "region", "type": "string"}]})
+    mocker.patch.object(workbench_service.skill_db, "get_skill_by_id", return_value={"name": "Skill", "tool_ids": [4], "config_schemas": [{"name": "region", "type": "string"}]})
     mocker.patch.object(workbench_service, "query_tools_by_ids", return_value=[{"tool_id": 4, "author": "tenant", "is_available": True, "params": [{"name": "region"}]}])
     with pytest.raises(workbench_service.WorkbenchError) as error:
         workbench_service.resolve_workbench_config(_config(3, [{"skill_id": 11, "config_values": {"region": "CN"}}, {"skill_id": 12, "config_values": {"region": "US"}}]), tenant_id="tenant")

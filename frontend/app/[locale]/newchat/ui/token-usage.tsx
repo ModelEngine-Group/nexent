@@ -1,12 +1,13 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 "use client";
 
 import { useState, type FC } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuiState, useMessageTiming } from "@assistant-ui/react";
 import { Zap } from "lucide-react";
-import type { StepTokenCount } from "../adapter/remote-chat-model-adapter";
+import {
+  stepTokenCounts,
+  type StepTokenCount,
+} from "../adapter/remote-chat-model-adapter";
 
 interface TokenUsageProps {
   className?: string;
@@ -35,18 +36,14 @@ export const TokenUsage: FC<TokenUsageProps> = ({ className }) => {
       >
         <Zap className="size-3 text-amber-500" />
         <span className="font-medium text-foreground">{usagePercent}%</span>
-        <span className="text-muted-foreground/70">
-          {t("chat.tokenUsage.used")}
-        </span>
+        <span className="text-muted-foreground/70">{t("chat.tokenUsage.used")}</span>
       </button>
 
       {/* Expanded details popover */}
       {expanded && (
         <div className="absolute bottom-full right-0 z-50 mb-1 w-64 rounded-lg border border-border bg-popover p-3 shadow-lg">
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-xs font-medium text-foreground">
-              {t("chat.tokenUsage.details")}
-            </span>
+            <span className="text-xs font-medium text-foreground">{t("chat.tokenUsage.details")}</span>
             <button
               type="button"
               onClick={() => setExpanded(false)}
@@ -72,9 +69,7 @@ export const TokenUsage: FC<TokenUsageProps> = ({ className }) => {
           {/* Progress bar */}
           <div className="mb-3">
             <div className="mb-1 flex justify-between text-xs">
-              <span className="text-muted-foreground">
-                {t("chat.tokenUsage.context")}
-              </span>
+              <span className="text-muted-foreground">{t("chat.tokenUsage.context")}</span>
               <span className="font-medium text-foreground">
                 {tokenCount.toLocaleString()} / 128000
               </span>
@@ -127,57 +122,50 @@ interface SingleTurnTokenUsageProps {
 }
 
 /**
- * Displays context-window occupancy when a completed Agent turn ends.
+ * Displays per-step token consumption with a stacked progress bar.
+ * Each step shows input tokens (blue) + output tokens (amber) relative to the token threshold.
  *
- * The last model request in a completed turn is the request that produced the
- * final answer. Earlier requests are intentionally ignored: they describe
- * intermediate Agent work rather than how much context remains for the next
- * user turn. Usage belongs to each message, for both live streams and restored
- * history.
+ * Data source resolution:
+ * - Prefer per-message metadata (`metadata.custom.stepTokenCounts`) so historical
+ *   conversations restored via the thread history adapter can render the exact
+ *   step breakdown persisted in the database.
+ * - Fall back to the global `stepTokenCounts` registry written during live
+ *   streaming runs.
  */
-export const SingleTurnTokenUsage: FC<SingleTurnTokenUsageProps> = ({
-  className,
-}) => {
+export const SingleTurnTokenUsage: FC<SingleTurnTokenUsageProps> = ({ className }) => {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
 
   const messageSteps = useAuiState((s) => {
     const custom = s.message.metadata?.custom as
-      { stepTokenCounts?: StepTokenCount[] } | undefined;
+      | { stepTokenCounts?: StepTokenCount[] }
+      | undefined;
     return custom?.stepTokenCounts;
   });
 
-  const steps: readonly StepTokenCount[] = messageSteps ?? [];
+  // Message-level metadata wins when present; otherwise use the live stream
+  // registry. The two sources are never populated simultaneously — historical
+  // conversations take the metadata path, live streaming takes the registry.
+  const steps: readonly StepTokenCount[] = messageSteps ?? stepTokenCounts;
 
   if (steps.length === 0) return null;
 
   const latestStep = steps[steps.length - 1];
-  const unknown = t("chat.tokenUsage.unknown");
-  if (
-    latestStep.inputKnown === false ||
-    latestStep.contextWindowTokens === null ||
-    latestStep.contextWindowTokens <= 0
-  )
-    return (
-      <span
-        className="text-xs text-muted-foreground"
-        data-token-usage="summary"
-      >
-        {t("chat.tokenUsage.input")}{" "}
-        {latestStep.inputKnown === false ? unknown : latestStep.stepInputTokens}
-        {" / "}
-        {t("chat.tokenUsage.output")}{" "}
-        {latestStep.outputKnown === false
-          ? unknown
-          : latestStep.stepOutputTokens}
-      </span>
-    );
+  const contextWindowTokens = latestStep.contextWindowTokens;
+  const tokenThreshold = latestStep.tokenThreshold;
+  const maxTokens = contextWindowTokens ?? tokenThreshold;
 
-  const inputTokens = latestStep.stepInputTokens;
-  const maxTokens = latestStep.contextWindowTokens;
-  const remainingTokens = Math.max(maxTokens - inputTokens, 0);
-  const usagePercent = Math.round((inputTokens / maxTokens) * 100);
-  const remainingPercent = Math.max(100 - usagePercent, 0);
+  if (maxTokens === null) return null;
+
+  const stepCount = steps.length;
+
+  // Calculate total tokens used (sum of step_input_tokens + step_output_tokens for all steps)
+  const totalTokensUsed = steps.reduce(
+    (sum, step) => sum + step.stepInputTokens + step.stepOutputTokens,
+    0
+  );
+
+  const usagePercent = Math.round((totalTokensUsed / maxTokens) * 100);
 
   return (
     <div className="relative">
@@ -188,9 +176,7 @@ export const SingleTurnTokenUsage: FC<SingleTurnTokenUsageProps> = ({
       >
         <Zap className="size-3 text-amber-500" />
         <span className="font-medium text-foreground">{usagePercent}%</span>
-        <span className="text-muted-foreground/70">
-          {t("chat.tokenUsage.contextUsed")}
-        </span>
+        <span className="text-muted-foreground/70">{t("chat.tokenUsage.turn")}</span>
       </button>
 
       {/* Expanded details popover */}
@@ -222,48 +208,81 @@ export const SingleTurnTokenUsage: FC<SingleTurnTokenUsageProps> = ({
             </button>
           </div>
 
-          {/* Context window at turn completion */}
+          {/* Stacked progress bar */}
           <div className="mb-3">
             <div className="mb-1.5 flex justify-between text-xs">
-              <span className="text-muted-foreground">
-                {t("chat.tokenUsage.turnEndContext")}
-              </span>
+              <span className="text-muted-foreground">{t("chat.tokenUsage.context")}</span>
               <span className="font-medium text-foreground">
-                {inputTokens.toLocaleString()} / {maxTokens.toLocaleString()}
+                {totalTokensUsed.toLocaleString()} / {maxTokens.toLocaleString()}
               </span>
             </div>
-            <div
-              className="h-3 overflow-hidden rounded-full bg-muted"
-              role="progressbar"
-              aria-label={t("chat.tokenUsage.turnEndContext")}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.min(usagePercent, 100)}
-            >
-              <div
-                className="h-full bg-blue-500"
-                data-token-usage="turn-end-context-bar"
-                style={{ width: `${Math.min(usagePercent, 100)}%` }}
-              />
+            <div className="flex h-3 overflow-hidden rounded-full bg-muted">
+              {steps.map((step, index) => {
+                const stepTotal = step.stepInputTokens + step.stepOutputTokens;
+                const stepPercent = (stepTotal / maxTokens) * 100;
+                const inputPercent = (step.stepInputTokens / maxTokens) * 100;
+                const outputPercent = (step.stepOutputTokens / maxTokens) * 100;
+
+                return (
+                  <div
+                    key={step.stepNumber}
+                    className="group relative"
+                    style={{
+                      width: `${Math.min(stepPercent, 100 - (index > 0 ? steps.slice(0, index).reduce((sum, s) => sum + ((s.stepInputTokens + s.stepOutputTokens) / maxTokens) * 100, 0) : 0))}%`,
+                    }}
+                    title={t("chat.tokenUsage.stepSummary", { step: step.stepNumber, input: step.stepInputTokens, output: step.stepOutputTokens })}
+                  >
+                    {/* Input portion (blue) */}
+                    <div
+                      className="absolute inset-y-0 left-0 bg-blue-500"
+                      style={{ width: `${(inputPercent / stepPercent) * 100}%` }}
+                    />
+                    {/* Output portion (amber) */}
+                    <div
+                      className="absolute inset-y-0 bg-amber-500"
+                      style={{
+                        left: `${(inputPercent / stepPercent) * 100}%`,
+                        width: `${(outputPercent / stepPercent) * 100}%`,
+                      }}
+                    />
+                    {/* Step number label on hover */}
+                    <div className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
+                      <span className="text-[9px] font-medium text-white drop-shadow-md">
+                        {step.stepNumber}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 border-t border-border pt-2 text-xs">
-            <div>
-              <div className="text-muted-foreground">
-                {t("chat.tokenUsage.used")}
+          {/* Legend */}
+          <div className="mb-3 flex items-center justify-between text-xs">
+            <div className="flex items-center gap-4">
+              <div className="flex items-center gap-1.5">
+                <span className="size-2.5 rounded-sm bg-blue-500" />
+                <span className="text-muted-foreground">{t("chat.tokenUsage.input")}</span>
               </div>
-              <div className="font-medium text-foreground">
-                {inputTokens.toLocaleString()} · {usagePercent}%
+              <div className="flex items-center gap-1.5">
+                <span className="size-2.5 rounded-sm bg-amber-500" />
+                <span className="text-muted-foreground">{t("chat.tokenUsage.output")}</span>
               </div>
             </div>
-            <div className="text-right">
-              <div className="text-muted-foreground">
-                {t("chat.tokenUsage.remaining")}
-              </div>
-              <div className="font-medium text-foreground">
-                {remainingTokens.toLocaleString()} · {remainingPercent}%
-              </div>
+            <span className="rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary">
+              {t("chat.tokenUsage.steps", { count: stepCount })}
+            </span>
+          </div>
+
+          {/* Step details */}
+          <div className="space-y-2 text-xs">
+            <div className="flex items-center justify-between border-t border-border pt-2">
+              <span className="flex items-center gap-1.5 text-muted-foreground">
+                <span className="font-medium">{t("chat.tokenUsage.total")}</span>
+              </span>
+              <span className="font-medium text-foreground">
+                {totalTokensUsed.toLocaleString()} / {maxTokens.toLocaleString()}
+              </span>
             </div>
           </div>
         </div>

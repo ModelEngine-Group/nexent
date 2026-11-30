@@ -1,10 +1,8 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 from __future__ import annotations
 
 import pytest
 
-from runtime.executions import (
+from agents.agent_run_manager import (
     AgentRunConcurrencyExceededError,
     AgentRunManager,
 )

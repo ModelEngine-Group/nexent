@@ -3,8 +3,6 @@
 """
 Unit tests for management.services.skill.service module.
 """
-from test.common.contract_stubs import install_shared_contract_stub
-from test.common.contract_stubs import install_business_constant_stubs
 import sys
 import os
 import io
@@ -37,7 +35,7 @@ sys.modules['boto3'] = boto3_mock
 nexent_mock = types.ModuleType('nexent')
 nexent_core_mock = types.ModuleType('nexent.core')
 nexent_core_agents_mock = types.ModuleType('nexent.core.agents')
-nexent_core_agents_agent_model_mock = types.ModuleType('nexent.core.agents.contracts.config')
+nexent_core_agents_agent_model_mock = types.ModuleType('nexent.core.agents.agent_model')
 nexent_skills_mock = types.ModuleType('nexent.skills')
 nexent_skills_mock.__path__ = [os.path.join(os.path.dirname(__file__), '../../../sdk/nexent/skills')]  # Required for submodule lookups
 nexent_skills_skill_loader_mock = types.ModuleType('nexent.skills.skill_loader')
@@ -70,7 +68,7 @@ nexent_core_agents_agent_model_mock.ToolConfig = MockToolConfig
 sys.modules['nexent'] = nexent_mock
 sys.modules['nexent.core'] = nexent_core_mock
 sys.modules['nexent.core.agents'] = nexent_core_agents_mock
-sys.modules['nexent.core.agents.contracts.config'] = nexent_core_agents_agent_model_mock
+sys.modules['nexent.core.agents.agent_model'] = nexent_core_agents_agent_model_mock
 sys.modules['nexent.skills'] = nexent_skills_mock
 sys.modules['nexent.skills.skill_loader'] = nexent_skills_skill_loader_mock
 sys.modules['nexent.skills.skill_manager'] = nexent_skills_skill_manager_mock
@@ -171,7 +169,7 @@ sys.modules['nexent.core.utils.observer'] = nexent_core_utils_observer_mock
 # Set up consts mocks
 consts_mock = types.ModuleType('consts')
 consts_mock.__path__ = [os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../backend/consts"))]
-consts_const_mock = types.ModuleType('contracts.constants.environment')
+consts_const_mock = types.ModuleType('consts.const')
 TEST_LOCAL_SKILLS_DIR = os.path.abspath(os.path.join(os.getcwd(), ".pytest-tmp", "skills"))
 consts_const_mock.CONTAINER_SKILLS_PATH = os.path.abspath(os.sep)
 consts_const_mock.OFFICIAL_SKILLS_ZIP_PATH = "/tmp/official-skills.zip"
@@ -182,7 +180,7 @@ consts_const_mock.CAN_EDIT_ALL_USER_ROLES = {"ADMIN"}
 consts_const_mock.PERMISSION_EDIT = "EDIT"
 consts_const_mock.PERMISSION_PRIVATE = "PRIVATE"
 consts_const_mock.PERMISSION_READ = "READ_ONLY"
-consts_exceptions_mock = types.ModuleType('contracts.errors.exceptions')
+consts_exceptions_mock = types.ModuleType('consts.exceptions')
 
 class SkillException(Exception):
     pass
@@ -200,9 +198,8 @@ consts_exceptions_mock.AppException = AppException
 consts_exceptions_mock.SkillDuplicateError = type('SkillDuplicateError', (Exception,), {})
 
 sys.modules['consts'] = consts_mock
-sys.modules['contracts.constants.environment'] = consts_const_mock
-install_business_constant_stubs(consts_const_mock)
-install_shared_contract_stub(consts_exceptions_mock, 'exceptions')
+sys.modules['consts.const'] = consts_const_mock
+sys.modules['consts.exceptions'] = consts_exceptions_mock
 
 # Skill deletion invokes tag cleanup after the skill record is removed.  Keep
 # this SkillService unit suite isolated from the tag service's separate graph.
@@ -270,7 +267,7 @@ utils_mock.__path__ = [os.path.abspath(os.path.join(os.path.dirname(__file__), "
 utils_prompt_template_utils_mock = types.ModuleType('management.services.agent.prompt')
 utils_prompt_template_utils_mock.get_nl2skill_prompt_template = MagicMock(return_value={"system_prompt": "", "user_prompt": ""})
 utils_content_classifier_utils_mock = types.ModuleType('management.services.skill.classifier')
-utils_str_utils_mock = types.ModuleType('management.utils.serialization')
+utils_str_utils_mock = types.ModuleType('management.db.serialization')
 utils_str_utils_mock.convert_list_to_string = MagicMock(
     side_effect=lambda items: "" if items is None else ",".join(str(item) for item in items)
 )
@@ -289,31 +286,31 @@ sys.modules['utils'] = utils_mock
 
 sys.modules['management.services.agent.prompt'] = utils_prompt_template_utils_mock
 sys.modules['management.services.skill.classifier'] = utils_content_classifier_utils_mock
-sys.modules['management.utils.serialization'] = utils_str_utils_mock
+sys.modules['management.db.serialization'] = utils_str_utils_mock
 sys.modules['management.services.skill.naming'] = utils_skill_import_utils_mock
 
 # Set up database mocks
 database_mock = types.ModuleType('database')
 database_mock.__path__ = [os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../backend/database"))]
-database_client_mock = types.ModuleType('infrastructure.rdb.client')
+database_client_mock = types.ModuleType('database.client')
 database_client_mock.get_db_session = MagicMock()
 database_client_mock.as_dict = MagicMock()
 database_client_mock.filter_property = MagicMock()
 
-database_db_models_mock = types.ModuleType('management.db.models')
+database_db_models_mock = types.ModuleType('database.db_models')
 database_db_models_mock.SkillInfo = MagicMock()
 database_db_models_mock.KnowledgeRecord = MagicMock()
 database_db_models_mock.KnowledgeFileLifecycle = MagicMock()
 database_db_models_mock.KnowledgeStorageObject = MagicMock()
-database_group_db_mock = types.ModuleType('management.db.identity.group')
+database_group_db_mock = types.ModuleType('database.group_db')
 database_group_db_mock.query_group_ids_by_user = MagicMock(return_value=[])
-database_user_tenant_db_mock = types.ModuleType('management.db.identity.user_tenant')
+database_user_tenant_db_mock = types.ModuleType('database.user_tenant_db')
 database_user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
     return_value={"user_role": "DEV"}
 )
 
 # Create mock skill_db module with functions
-database_skill_db_mock = types.ModuleType('management.db.skill.repository')
+database_skill_db_mock = types.ModuleType('database.skill_db')
 
 def mock_create_or_update_skill_by_skill_info(skill_info, tenant_id, user_id, version_no=0):
     return {"skill_instance_id": 1, "skill_id": 1, "agent_id": 1, "enabled": True}
@@ -371,7 +368,6 @@ def mock_update_skill_by_id(skill_id, skill_data, tenant_id=None, updated_by=Non
     return {"skill_id": skill_id, "name": skill_data.get("name", "updated")}
 
 database_skill_db_mock.list_skills = mock_list_skills
-database_skill_db_mock.get_tool_ids_by_skill_ids = lambda skill_ids: {skill_id: [] for skill_id in skill_ids}
 database_skill_db_mock.get_skill_by_name = mock_get_skill_by_name
 database_skill_db_mock.get_skill_by_id = mock_get_skill_by_id
 database_skill_db_mock.create_skill = mock_create_skill
@@ -398,22 +394,17 @@ database_mock.skill_db = database_skill_db_mock
 database_mock.db_models = database_db_models_mock
 
 sys.modules['database'] = database_mock
-sys.modules['infrastructure.rdb.client'] = database_client_mock
-sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-sys.modules['management.db.skill.repository'] = database_skill_db_mock
-sys.modules['management.db.models'] = database_db_models_mock
-sys.modules['management.db.identity.group'] = database_group_db_mock
-sys.modules['management.db.identity.user_tenant'] = database_user_tenant_db_mock
+sys.modules['database.client'] = database_client_mock
+sys.modules['database.skill_db'] = database_skill_db_mock
+sys.modules['database.db_models'] = database_db_models_mock
+sys.modules['database.group_db'] = database_group_db_mock
+sys.modules['database.user_tenant_db'] = database_user_tenant_db_mock
 setattr(database_mock, 'skill_db', database_skill_db_mock)
 
-# Mock nexent.core.agents.orchestration.entry for create_skill_from_request
-nexent_core_agents_run_agent_mock = types.ModuleType('nexent.core.agents.orchestration.entry')
+# Mock nexent.core.agents.run_agent for create_skill_from_request
+nexent_core_agents_run_agent_mock = types.ModuleType('nexent.core.agents.run_agent')
 nexent_core_agents_run_agent_mock.agent_run_thread = MagicMock()
-sys.modules['nexent.core.agents.orchestration.entry'] = nexent_core_agents_run_agent_mock
+sys.modules['nexent.core.agents.run_agent'] = nexent_core_agents_run_agent_mock
 
 # Mock agents.skill_creation_agent module
 agents_mock = types.ModuleType('agents')
@@ -432,17 +423,6 @@ from management.services.skill import params as skill_params
 def isolate_skill_yaml_writer(mocker):
     mocker.patch.object(skill_params, "params_dict_to_roundtrip_yaml_text", return_value="params: {}")
 
-
-@pytest.fixture(autouse=True)
-def default_system_configuration(mocker):
-    from test.backend.configuration.helpers import system_config_snapshot
-
-    mocker.patch.object(
-        skill_service,
-        "get_config_snapshot",
-        return_value=system_config_snapshot(),
-    )
-
 from management.services.skill.service import (
     SkillService,
     _normalize_zip_entry_path,
@@ -457,10 +437,10 @@ from management.services.skill.service import (
     _remove_local_skill_config_yaml,
     get_skill_manager,
 )
-from management.services.skill import files as skill_files
-from management.services.skill import permission as skill_permission
-from management.services.skill import params as skill_params
-from management.services.skill import transfer as skill_transfer
+import management.services.skill.files as skill_files
+import management.services.skill.permission as skill_permission
+import management.services.skill.params as skill_params
+import management.services.skill.transfer as skill_transfer
 
 # The full suite may import this module before the local ``consts`` stubs above
 # are installed.  Pin the module-level safety root to the test-owned directory
@@ -1172,32 +1152,24 @@ class TestSkillServiceCreateSkillFromFile:
     def test_upload_rejects_content_over_configured_limit(self, monkeypatch):
         """Skill uploads larger than the configured byte limit fail before parsing."""
         service = SkillService(tenant_id="tenant1")
-        from test.backend.configuration.helpers import system_config_snapshot
-
         monkeypatch.setattr(
-            skill_service,
-            "get_config_snapshot",
-            lambda: system_config_snapshot(MAX_SKILL_UPLOAD_SIZE_MB=1),
+            skill_service, "MAX_SKILL_UPLOAD_SIZE_BYTES", 10
         )
         with pytest.raises(AppException, match="Skill upload exceeds") as exc_info:
-            service.create_skill_from_file(b"x" * (1024 * 1024 + 1), file_type="md")
+            service.create_skill_from_file(b"12345678901", file_type="md")
 
         assert exc_info.value.details == {
             "resource": "skill_upload",
-            "limit_mb": 1,
-            "limit_bytes": 1024 * 1024,
-            "actual_bytes": 1024 * 1024 + 1,
+            "limit_mb": consts_const_mock.MAX_SKILL_UPLOAD_SIZE_MB,
+            "limit_bytes": 10,
+            "actual_bytes": 11,
         }
 
     def test_upload_accepts_content_at_configured_limit(self, monkeypatch):
         """The exact configured byte limit remains valid."""
         service = SkillService(tenant_id="tenant1")
-        from test.backend.configuration.helpers import system_config_snapshot
-
         monkeypatch.setattr(
-            skill_service,
-            "get_config_snapshot",
-            lambda: system_config_snapshot(MAX_SKILL_UPLOAD_SIZE_MB=1),
+            skill_service, "MAX_SKILL_UPLOAD_SIZE_BYTES", 10
         )
         monkeypatch.setattr(
             skill_service, "SkillLoader",
@@ -1215,7 +1187,7 @@ class TestSkillServiceCreateSkillFromFile:
         )
         service.skill_manager = MagicMock()
 
-        result = service.create_skill_from_file(b"x" * (1024 * 1024), file_type="md")
+        result = service.create_skill_from_file(b"1234567890", file_type="md")
 
         assert result["name"] == "boundary_skill"
 
@@ -1583,7 +1555,7 @@ class TestSkillServiceGetEnabledSkillsForAgent:
 
     def test_get_enabled_skills_for_agent_returns_list(self):
         """Test getting enabled skills for agent returns list."""
-        from management.db.skill import repository as skill_db_module
+        from database import skill_db as skill_db_module
         original_func = getattr(skill_db_module, 'search_skills_for_agent', None)
 
         if original_func is not None:
@@ -1609,11 +1581,11 @@ class TestSkillServiceGetEnabledSkillsForAgent:
             finally:
                 setattr(skill_db_module, 'search_skills_for_agent', original_func)
         else:
-            pytest.skip("management.db.skill.repository module not fully available")
+            pytest.skip("database.skill_db module not fully available")
 
     def test_get_enabled_skills_for_agent_empty(self):
         """Test getting enabled skills when none exist."""
-        from management.db.skill import repository as skill_db_module
+        from database import skill_db as skill_db_module
         original_func = getattr(skill_db_module, 'search_skills_for_agent', None)
 
         if original_func is not None:
@@ -1628,7 +1600,7 @@ class TestSkillServiceGetEnabledSkillsForAgent:
             finally:
                 setattr(skill_db_module, 'search_skills_for_agent', original_func)
         else:
-            pytest.skip("management.db.skill.repository module not fully available")
+            pytest.skip("database.skill_db module not fully available")
 
 
 class TestSkillServiceBuildSkillsSummary:
@@ -1748,7 +1720,7 @@ class TestSkillServiceSkillInstances:
 
     def test_create_or_update_skill_instance_success(self):
         """Test creating/updating skill instance."""
-        from management.db.skill import repository as skill_db_module
+        from database import skill_db as skill_db_module
         original_func = getattr(skill_db_module, 'create_or_update_skill_by_skill_info', None)
 
         mock_result = {
@@ -1777,11 +1749,11 @@ class TestSkillServiceSkillInstances:
                 setattr(skill_db_module, 'create_or_update_skill_by_skill_info', original_func)
         else:
             # Skip if real module not available
-            pytest.skip("management.db.skill.repository module not fully available")
+            pytest.skip("database.skill_db module not fully available")
 
     def test_list_skill_instances_returns_list(self):
         """Test listing skill instances returns list."""
-        from management.db.skill import repository as skill_db_module
+        from database import skill_db as skill_db_module
         original_func = getattr(skill_db_module, 'query_skill_instances_by_agent_id', None)
 
         if original_func is not None:
@@ -1799,11 +1771,11 @@ class TestSkillServiceSkillInstances:
             finally:
                 setattr(skill_db_module, 'query_skill_instances_by_agent_id', original_func)
         else:
-            pytest.skip("management.db.skill.repository module not fully available")
+            pytest.skip("database.skill_db module not fully available")
 
     def test_get_skill_instance_returns_none_when_not_found(self):
         """Test getting skill instance returns None when not found."""
-        from management.db.skill import repository as skill_db_module
+        from database import skill_db as skill_db_module
         original_func = getattr(skill_db_module, 'query_skill_instance_by_id', None)
 
         if original_func is not None:
@@ -1819,7 +1791,7 @@ class TestSkillServiceSkillInstances:
             finally:
                 setattr(skill_db_module, 'query_skill_instance_by_id', original_func)
         else:
-            pytest.skip("management.db.skill.repository module not fully available")
+            pytest.skip("database.skill_db module not fully available")
 
 
 class TestSkillServiceOverlayParams:
@@ -1840,7 +1812,7 @@ class TestSkillServiceOverlayParams:
         skill_data = {"name": "test_skill"}
 
         with patch('os.path.isfile', return_value=True):
-            with patch('builtins.open', mock_open(read_data=b"key: value\n")):
+            with patch('builtins.open', mock_open(read_data="key: value\n")):
                 with patch('management.services.skill.service._parse_skill_params_from_config_bytes', return_value={"key": "value"}):
                     result = service._enrich_configs_from_yaml(skill_data)
 
@@ -2246,7 +2218,7 @@ class TestParseYamlFallbackPyyamlErrorPaths:
 
     def test_invalid_yaml_raises_skill_exception(self):
         from management.services.skill.service import _parse_yaml_fallback_pyyaml
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             _parse_yaml_fallback_pyyaml("invalid: yaml: : :")
             assert False, "Should have raised"
@@ -2266,7 +2238,7 @@ class TestParseSkillParamsFromConfigBytesErrorPaths:
 
     def test_json_non_dict_raises_exception(self):
         from management.services.skill.service import _parse_skill_params_from_config_bytes
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             _parse_skill_params_from_config_bytes(b'["list", "not", "dict"]')
             assert False, "Should have raised"
@@ -2407,7 +2379,7 @@ allowed-tools:
         service.skill_manager = mock_manager
         service._overlay_params_from_local_config_yaml = lambda x: x
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.create_skill_from_file(zip_buffer.getvalue(), file_type="zip")
             assert False, "Should have raised"
@@ -2466,7 +2438,7 @@ name: existing_skill
         service = SkillService()
         service.skill_manager = mock_manager
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.create_skill_from_file(zip_buffer.getvalue(), file_type="zip")
             assert False, "Should have raised"
@@ -2609,7 +2581,7 @@ description: Updated via ZIP
 
         service = create_test_service()
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.update_skill_from_file("nonexistent", b"---\nname: x\n---", tenant_id="test-tenant")
             assert False, "Should have raised"
@@ -2631,7 +2603,7 @@ class TestSkillServiceErrorHandling:
 
         service = create_test_service()
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.list_skills(tenant_id="test-tenant")
             assert False, "Should have raised"
@@ -2648,7 +2620,7 @@ class TestSkillServiceErrorHandling:
 
         service = create_test_service()
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.get_skill("any_skill", tenant_id="test-tenant")
             assert False, "Should have raised"
@@ -2665,7 +2637,7 @@ class TestSkillServiceErrorHandling:
 
         service = create_test_service()
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.get_skill_by_id(1, tenant_id="test-tenant")
             assert False, "Should have raised"
@@ -2681,7 +2653,7 @@ class TestSkillServiceErrorHandling:
         service = SkillService(tenant_id="test-tenant")
         service.skill_manager = mock_manager
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.load_skill_directory("any_skill")
             assert False, "Should have raised"
@@ -2697,7 +2669,7 @@ class TestSkillServiceErrorHandling:
         service = SkillService(tenant_id="test-tenant")
         service.skill_manager = mock_manager
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.get_skill_scripts("any_skill")
             assert False, "Should have raised"
@@ -2714,7 +2686,7 @@ class TestSkillServiceErrorHandling:
 
         service = create_test_service()
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.get_skill_content("any_skill")
             assert False, "Should have raised"
@@ -2731,7 +2703,7 @@ class TestSkillServiceErrorHandling:
 
         service = create_test_service()
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.build_skills_summary()
             assert False, "Should have raised"
@@ -2757,7 +2729,7 @@ class TestSkillServiceCreateSkillErrorPaths:
         service._resolve_local_skills_dir_for_overlay = MagicMock(return_value=TEST_LOCAL_SKILLS_DIR)
 
         with patch('os.path.isfile', return_value=True):
-            from contracts.errors.exceptions import SkillException
+            from consts.exceptions import SkillException
             try:
                 service.create_skill({"name": "local_conflict"})
                 assert False, "Should have raised"
@@ -3088,7 +3060,7 @@ class TestGetEnabledSkillsForAgentEdgeCases:
     """Test get_enabled_skills_for_agent edge cases."""
 
     def test_get_enabled_skills_skill_not_in_repo(self, mocker):
-        from management.db.skill import repository as skill_db_module
+        from database import skill_db as skill_db_module
         original_func = getattr(skill_db_module, 'search_skills_for_agent', None)
 
         if original_func is not None:
@@ -3112,7 +3084,7 @@ class TestGetEnabledSkillsForAgentEdgeCases:
             finally:
                 setattr(skill_db_module, 'search_skills_for_agent', original_func)
         else:
-            pytest.skip("management.db.skill.repository module not fully available")
+            pytest.skip("database.skill_db module not fully available")
 
 
 # ===== Tooltip Functions Tests =====
@@ -3296,7 +3268,7 @@ class TestGetSkillScripts:
         service = SkillService()
         service.skill_manager = mock_manager
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.get_skill_scripts("nonexistent")
             assert False, "Should have raised"
@@ -3311,7 +3283,7 @@ class TestSkillInstanceMethods:
     """Test skill instance methods."""
 
     def test_create_or_update_skill_instance_returns_dict(self):
-        from management.db.skill import repository as skill_db_module
+        from database import skill_db as skill_db_module
         original_func = getattr(skill_db_module, 'create_or_update_skill_by_skill_info', None)
 
         if original_func is not None:
@@ -3329,10 +3301,10 @@ class TestSkillInstanceMethods:
             finally:
                 setattr(skill_db_module, 'create_or_update_skill_by_skill_info', original_func)
         else:
-            pytest.skip("management.db.skill.repository module not fully available")
+            pytest.skip("database.skill_db module not fully available")
 
     def test_list_skill_instances_returns_empty(self):
-        from management.db.skill import repository as skill_db_module
+        from database import skill_db as skill_db_module
         original_func = getattr(skill_db_module, 'query_skill_instances_by_agent_id', None)
 
         if original_func is not None:
@@ -3344,7 +3316,7 @@ class TestSkillInstanceMethods:
             finally:
                 setattr(skill_db_module, 'query_skill_instances_by_agent_id', original_func)
         else:
-            pytest.skip("management.db.skill.repository module not fully available")
+            pytest.skip("database.skill_db module not fully available")
 
 
 # ===== Path Traversal Protection Tests =====
@@ -3888,7 +3860,7 @@ class TestSkillServiceCreateFromMdWithInvalidParse:
         service.skill_manager = mock_manager
 
         content = b"invalid content"
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.create_skill_from_file(content, skill_name=None)
             assert False, "Should have raised"
@@ -4056,7 +4028,7 @@ class TestSkillServiceCreateFromZipWithBadZipFile:
         service = SkillService()
         service.skill_manager = mock_manager
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.create_skill_from_file(b"not a zip file", file_type="zip")
             assert False, "Should have raised"
@@ -4094,7 +4066,7 @@ description: Some content
         service = SkillService()
         service.skill_manager = mock_manager
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.create_skill_from_file(zip_buffer.getvalue(), file_type="zip")
             assert False, "Should have raised"
@@ -4467,7 +4439,7 @@ class TestSkillServiceDeleteError:
         service = SkillService(tenant_id="test-tenant")
         service.skill_manager = mock_manager
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.delete_skill("to_delete", tenant_id="test-tenant")
             assert False, "Should have raised"
@@ -4618,7 +4590,7 @@ class TestSkillServiceGetSkillFileContentError:
 
         with patch('os.path.isfile', return_value=True):
             with patch('builtins.open', side_effect=IOError("Read error")):
-                from contracts.errors.exceptions import SkillException
+                from consts.exceptions import SkillException
                 try:
                     service.get_skill_file_content("test_skill", "file.txt")
                     assert False, "Should have raised"
@@ -4637,7 +4609,7 @@ class TestSkillServiceLoadSkillDirectoryError:
         service = SkillService()
         service.skill_manager = mock_manager
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.load_skill_directory("test_skill")
             assert False, "Should have raised"
@@ -4673,7 +4645,7 @@ class TestSkillServiceGetSkillScriptsError:
         service = SkillService()
         service.skill_manager = mock_manager
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.get_skill_scripts("nonexistent")
             assert False, "Should have raised"
@@ -4692,7 +4664,7 @@ class TestSkillServiceGetEnabledSkillsForAgentError:
         )
 
         service = SkillService()
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.get_enabled_skills_for_agent(agent_id=1, tenant_id="tenant1")
             assert False, "Should have raised"
@@ -4712,7 +4684,7 @@ class TestSkillServiceBuildSkillsSummaryError:
 
         service = create_test_service()
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.build_skills_summary(tenant_id="test-tenant")
             assert False, "Should have raised"
@@ -4732,7 +4704,7 @@ class TestSkillServiceGetSkillContentError:
 
         service = create_test_service()
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.get_skill_content("any_skill", tenant_id="test-tenant")
             assert False, "Should have raised"
@@ -4751,7 +4723,7 @@ class TestSkillServiceGetSkillFileTreeError:
         service = SkillService()
         service.skill_manager = mock_manager
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.get_skill_file_tree("test_skill")
             assert False, "Should have raised"
@@ -4764,7 +4736,7 @@ class TestSkillServiceListSkillInstances:
 
     def test_list_skill_instances(self):
         """Test listing skill instances."""
-        from management.db.skill import repository as skill_db_module
+        from database import skill_db as skill_db_module
         original_func = getattr(skill_db_module, 'query_skill_instances_by_agent_id', None)
 
         if original_func is not None:
@@ -4778,7 +4750,7 @@ class TestSkillServiceListSkillInstances:
             finally:
                 setattr(skill_db_module, 'query_skill_instances_by_agent_id', original_func)
         else:
-            pytest.skip("management.db.skill.repository module not fully available")
+            pytest.skip("database.skill_db module not fully available")
 
 
 class TestSkillServiceGetSkillInstance:
@@ -4786,7 +4758,7 @@ class TestSkillServiceGetSkillInstance:
 
     def test_get_skill_instance_found(self):
         """Test getting skill instance when found."""
-        from management.db.skill import repository as skill_db_module
+        from database import skill_db as skill_db_module
         original_func = getattr(skill_db_module, 'query_skill_instance_by_id', None)
 
         if original_func is not None:
@@ -4801,7 +4773,7 @@ class TestSkillServiceGetSkillInstance:
             finally:
                 setattr(skill_db_module, 'query_skill_instance_by_id', original_func)
         else:
-            pytest.skip("management.db.skill.repository module not fully available")
+            pytest.skip("database.skill_db module not fully available")
 
 
 class TestSkillServiceCreateOrUpdateSkillInstance:
@@ -4809,7 +4781,7 @@ class TestSkillServiceCreateOrUpdateSkillInstance:
 
     def test_create_or_update_skill_instance(self):
         """Test creating/updating skill instance."""
-        from management.db.skill import repository as skill_db_module
+        from database import skill_db as skill_db_module
         original_func = getattr(skill_db_module, 'create_or_update_skill_by_skill_info', None)
 
         if original_func is not None:
@@ -4827,7 +4799,7 @@ class TestSkillServiceCreateOrUpdateSkillInstance:
             finally:
                 setattr(skill_db_module, 'create_or_update_skill_by_skill_info', original_func)
         else:
-            pytest.skip("management.db.skill.repository module not fully available")
+            pytest.skip("database.skill_db module not fully available")
 
 
 class TestUploadZipFilesWithZipError:
@@ -5181,7 +5153,7 @@ class TestParamsDictToStorableWithInvalidData:
             def __repr__(self):
                 raise ValueError("Cannot serialize")
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             _params_dict_to_storable({"key": BadJson()})
             assert False, "Should have raised"
@@ -5282,7 +5254,7 @@ class TestSkillServiceCreateSkillErrorPaths:
         service._resolve_local_skills_dir_for_overlay = MagicMock(return_value=None)
         service._overlay_params_from_local_config_yaml = lambda x: x
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.create_skill({"name": "new_skill"})
             assert False, "Should have raised"
@@ -5301,7 +5273,7 @@ class TestSkillServiceCreateSkillFromFileZipError:
         service = SkillService()
         service.skill_manager = mock_manager
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.create_skill_from_file(b"PK\x03\x04not a valid zip content", file_type="zip")
             assert False, "Should have raised"
@@ -5334,7 +5306,7 @@ description: Exists
         service = SkillService()
         service.skill_manager = mock_manager
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.create_skill_from_file(zip_buffer.getvalue(), file_type="zip")
             assert False, "Should have raised"
@@ -5354,7 +5326,7 @@ class TestSkillServiceUpdateSkillFromFileNotFound:
 
         service = create_test_service()
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.update_skill_from_file("nonexistent", b"---\nname: x\n---", tenant_id="test-tenant")
             assert False, "Should have raised"
@@ -5382,7 +5354,7 @@ class TestSkillServiceUpdateFromMdInvalidParse:
         service = SkillService()
         service.skill_manager = mock_manager
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service._save_skill_upload(b"invalid content", "existing", kind="md", update=True, tenant_id=None, user_id=None)
             assert False, "Should have raised"
@@ -5410,7 +5382,7 @@ name: skill
 
         service = SkillService()
 
-        from contracts.errors.exceptions import SkillException
+        from consts.exceptions import SkillException
         try:
             service.update_skill_from_file(
                 "nonexistent",
@@ -5599,7 +5571,7 @@ class TestSkillServiceDeleteSkillRmtreeError:
 
         with patch('os.path.exists', return_value=True):
             with patch('shutil.rmtree', side_effect=Exception("rmtree error")):
-                from contracts.errors.exceptions import SkillException
+                from consts.exceptions import SkillException
                 try:
                     service.delete_skill("to_delete", tenant_id="test-tenant")
                     assert False, "Should have raised"
@@ -5908,7 +5880,7 @@ class TestUpdateSkillListAsync:
                 patch('management.services.skill.files.CONTAINER_SKILLS_PATH', TEST_LOCAL_SKILLS_DIR), \
                 patch('os.path.isfile', return_value=False), \
                 patch('os.path.isdir', return_value=False), \
-                patch('management.db.skill.repository.upsert_scanned_skills', create=True) as mock_upsert:
+                patch('database.skill_db.upsert_scanned_skills', create=True) as mock_upsert:
             await skill_service.update_skill_list(
                 tenant_id="test-tenant",
                 user_id="test-user"

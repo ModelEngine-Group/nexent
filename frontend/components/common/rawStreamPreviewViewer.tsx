@@ -15,7 +15,6 @@ import {
   type PreviewAccessReason,
 } from "@/lib/filePreviewUtils";
 import {
-  applyDocxPageDefaults,
   neutralizeUnsafeLinks,
   officeHtmlToText,
   percentageOf,
@@ -31,7 +30,6 @@ import {
   type SheetGrid,
 } from "@/lib/spreadsheetGrid";
 import log from "@/lib/logger";
-import styles from "./rawStreamPreviewViewer.module.css";
 
 const PdfViewer = dynamic(
   () =>
@@ -350,8 +348,7 @@ export function RawStreamPreviewViewer(
           body,
           docxStyleRef.current ?? undefined,
           {
-            // Default paper styling is scoped to the renderer's page wrapper.
-            inWrapper: true,
+            inWrapper: false,
             breakPages: true,
             ignoreLastRenderedPageBreak: true,
             renderHeaders: true,
@@ -368,7 +365,6 @@ export function RawStreamPreviewViewer(
         // with no scheme filter, so the anchors it produced are disarmed before
         // a reader can click them.
         neutralizeUnsafeLinks(body);
-        applyDocxPageDefaults(body);
       } else if (kind === "xlsx") {
         const excelModule = await import("exceljs");
         const ExcelJS = (excelModule.default ??
@@ -435,12 +431,9 @@ export function RawStreamPreviewViewer(
             : renderMessage(t("filePreview.previewFailed"))}
         </div>
       )}
-      <div className={`h-full overflow-auto p-4 ${styles.docxViewport}`}>
+      <div className="h-full overflow-auto bg-gray-200 p-4">
         <div ref={docxStyleRef} />
-        <div
-          ref={docxBodyRef}
-          className={`mx-auto max-w-[900px] ${styles.docxPages}`}
-        />
+        <div ref={docxBodyRef} className="mx-auto max-w-[900px]" />
       </div>
     </div>
   );

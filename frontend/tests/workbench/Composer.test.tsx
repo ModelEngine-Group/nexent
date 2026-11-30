@@ -15,7 +15,6 @@ import {
   screen,
   within,
   act,
-  waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
@@ -25,14 +24,6 @@ import {
 } from "@/app/newchat/assistant-ui/composer-tools";
 import { Composer } from "@/app/newchat/assistant-ui/composer";
 import type { KnowledgeCapabilities } from "@/types/knowledgeScope";
-import { conversationService } from "@/services/conversationService";
-
-vi.mock("@/components/providers/AuthorizationProvider", () => ({
-  useAuthorizationContext: () => ({ user: { id: "user", tenantId: "tenant" } }),
-}));
-vi.mock("@/services/conversationService", () => ({
-  conversationService: { getKnowledgeCapabilities: vi.fn() },
-}));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -76,14 +67,10 @@ function render(ui: ReactElement) {
   });
 }
 
-beforeEachI18n(async () => {
-  await initializeTestI18n();
-});
-
 const runtime = vi.hoisted(() => ({
   thread: { isRunning: false, messages: [] },
   threads: { mainThreadId: "fixture-thread" },
-  composer: { text: "question", dictation: false, attachments: [] as { id: string }[] },
+  composer: { text: "question", dictation: false, attachments: [] },
   cancel: vi.fn(),
 }));
 beforeEach(() => {
@@ -91,9 +78,7 @@ beforeEach(() => {
   deployment.isDeploymentReady = true;
   runtime.thread.isRunning = false;
   runtime.composer.text = "question";
-  runtime.composer.attachments = [];
   runtime.cancel.mockReset();
-  vi.mocked(conversationService.getKnowledgeCapabilities).mockReset();
   resourceQueries.knowledge.mockClear();
   resourceQueries.skills.mockClear();
 });
@@ -138,8 +123,8 @@ vi.mock("@assistant-ui/react", () => {
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
   useTranslation: () => ({
-    t: (key: string, options?: Record<string, string>) =>
-      key.startsWith("ui.localization.") ? i18n.t(key, options) : key,
+    t: (key: string) =>
+      key.startsWith("ui.localization.") ? i18n.t(key) : key,
     i18n: { language: "zh-CN" },
   }),
 }));
@@ -172,19 +157,38 @@ vi.mock("@/app/newchat/ui/model-selector", () => ({
   },
 }));
 
-it("SU-AC-07 delegates parameters to the shared selector without a second effort controller", () => {
+it("forwards every known effort through Composer without fabricating a default", () => {
+  const changed = vi.fn();
   render(
     <Composer
       models={[{ id: "1", name: "model" }]}
       selectedModelId="1"
       chatMode="execution"
       onChatModeChange={vi.fn()}
+      onThinkingEffortChange={changed}
     />
   );
-  const props = selectorProps.mock.lastCall?.[0];
-  expect(props).not.toHaveProperty("onEffortChange");
-  expect(props).not.toHaveProperty("parameterSettings");
-  expect(props).toHaveProperty("parameterSettingsScopeKey");
+  const props = selectorProps.mock.lastCall?.[0] as {
+    effort?: string;
+    onEffortChange: (value: string) => void;
+  };
+  expect(props.effort).toBeUndefined();
+  for (const level of [
+    "auto",
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+  ]) {
+    props.onEffortChange(level);
+    expect(changed).toHaveBeenLastCalledWith(level);
+  }
+  const count = changed.mock.calls.length;
+  props.onEffortChange("provider-invalid");
+  expect(changed).toHaveBeenCalledTimes(count);
 });
 
 it("caps the workbench model selector width so long names truncate on one row", () => {
@@ -202,7 +206,7 @@ it("caps the workbench model selector width so long names truncate on one row", 
 });
 
 vi.mock("@/app/newchat/ui/attachment", () => ({
-  ComposerAttachments: () => <div data-testid="attachment-preview" />,
+  ComposerAttachments: () => null,
   ComposerAddAttachment: ({
     label,
     tooltip,
@@ -293,234 +297,6 @@ const base = {
   knowledgeCapabilities: capabilities,
 };
 
-it("shows the ordinary Agent chat's selected knowledge without loading its catalog", async () => {
-  const onKnowledgeScopeChange = vi.fn();
-  const { container } = render(
-    <Composer
-      {...base}
-      knowledgeAgent={{ id: 41, versionNo: 1, sources: { local: true, aidp: false } }}
-      knowledgeScope={{
-        schema_version: 1,
-        local: { mode: "override", knowledge_ids: ["2", "3"] },
-        aidp: { mode: "disabled", kds_ids: [] },
-      }}
-      knowledgePreview={{
-        local: { disabled: false, knowledge_ids: ["3", "2"], display_names: ["Sales", "Support"] },
-        aidp: { disabled: true, kds_ids: [], display_names: [] },
-      }}
-      onKnowledgeScopeChange={onKnowledgeScopeChange}
-    />
-  );
-  const chips = container.querySelector<HTMLElement>('[data-slot="composer-resources"]')!;
-  expect(chips).toHaveTextContent("SupportSales");
-  const support = within(chips).getByText("Support").parentElement!;
-  await userEvent.click(within(support).getByRole("button"));
-  expect(onKnowledgeScopeChange).toHaveBeenCalledWith(
-    expect.objectContaining({ local: { mode: "override", knowledge_ids: ["3"] } }),
-    expect.objectContaining({ local: { disabled: false, knowledge_ids: ["3"], display_names: ["Sales"] } })
-  );
-  expect(conversationService.getKnowledgeCapabilities).not.toHaveBeenCalled();
-  expect(resourceQueries.knowledge).not.toHaveBeenCalledWith(true, false);
-});
-
-const lazyKnowledgeProps = {
-  ...base,
-  knowledgeCapabilities: null,
-  knowledgeAgent: {
-    id: 41,
-    versionNo: 1,
-    sources: { local: true, aidp: false },
-  },
-  onKnowledgeScopeChange: vi.fn(),
-};
-
-it("shows the conversation knowledge button and loads capabilities only on click", async () => {
-  const request = vi.mocked(conversationService.getKnowledgeCapabilities);
-  let resolveCapabilities!: (value: KnowledgeCapabilities) => void;
-  request.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        resolveCapabilities = resolve;
-      })
-  );
-  const user = userEvent.setup();
-  render(<Composer {...lazyKnowledgeProps} />);
-  const button = screen.getByRole("button", {
-    name: "chat.composer.knowledgeBase",
-  });
-  expect(button).toBeEnabled();
-  expect(request).not.toHaveBeenCalled();
-  await user.click(button);
-  expect(request).toHaveBeenCalledExactlyOnceWith(41, 1);
-  expect(
-    screen.getByRole("dialog", { name: "knowledge drawer" })
-  ).toBeVisible();
-  expect(drawerProps.knowledge).toHaveBeenLastCalledWith(
-    expect.objectContaining({ capabilities: null, capabilitiesPending: true })
-  );
-  await act(async () => resolveCapabilities(capabilities));
-  await waitFor(() =>
-    expect(drawerProps.knowledge).toHaveBeenLastCalledWith(
-      expect.objectContaining({ capabilities, capabilitiesPending: false })
-    )
-  );
-  expect(resourceQueries.knowledge).not.toHaveBeenCalled();
-  expect(button).toBeVisible();
-});
-
-it.each([
-  undefined,
-  { local: false, aidp: false },
-  { local: false, aidp: true },
-])("hides unconfigured local knowledge without querying: %j", (sources) => {
-  render(
-    <Composer
-      {...lazyKnowledgeProps}
-      knowledgeAgent={{ id: 41, versionNo: 1, sources }}
-    />
-  );
-  expect(
-    screen.queryByRole("button", { name: "chat.composer.knowledgeBase" })
-  ).not.toBeInTheDocument();
-  expect(conversationService.getKnowledgeCapabilities).not.toHaveBeenCalled();
-  expect(resourceQueries.knowledge).not.toHaveBeenCalled();
-});
-
-it("shows configured AIDP knowledge without loading until opened", async () => {
-  deployment.enableAidpKnowledge = true;
-  vi.mocked(conversationService.getKnowledgeCapabilities).mockResolvedValue({
-    ...capabilities,
-    sources: {
-      local: { ...capabilities.sources.local, enabled: false },
-      aidp: { ...capabilities.sources.aidp, enabled: true },
-    },
-  });
-  const user = userEvent.setup();
-  render(
-    <Composer
-      {...lazyKnowledgeProps}
-      knowledgeAgent={{
-        id: 41,
-        versionNo: 1,
-        sources: { local: false, aidp: true },
-      }}
-    />
-  );
-  const button = screen.getByRole("button", {
-    name: "chat.composer.knowledgeBase",
-  });
-  expect(conversationService.getKnowledgeCapabilities).not.toHaveBeenCalled();
-  await user.click(button);
-  await waitFor(() =>
-    expect(
-      conversationService.getKnowledgeCapabilities
-    ).toHaveBeenCalledExactlyOnceWith(41, 1)
-  );
-  await user.click(screen.getByRole("button", { name: "Cancel knowledge" }));
-  expect(button).toBeVisible();
-});
-
-it("closes lazy knowledge when configuration is removed without saving", async () => {
-  vi.mocked(conversationService.getKnowledgeCapabilities).mockResolvedValue(
-    capabilities
-  );
-  const user = userEvent.setup();
-  const view = render(<Composer {...lazyKnowledgeProps} />);
-  await user.click(
-    screen.getByRole("button", { name: "chat.composer.knowledgeBase" })
-  );
-  view.rerender(
-    <Composer
-      {...lazyKnowledgeProps}
-      knowledgeAgent={{
-        id: 41,
-        versionNo: 1,
-        sources: { local: false, aidp: false },
-      }}
-    />
-  );
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole("button", { name: "chat.composer.knowledgeBase" })
-  ).not.toBeInTheDocument();
-  expect(lazyKnowledgeProps.onKnowledgeScopeChange).not.toHaveBeenCalled();
-});
-
-it("offers a retry without changing configuration-derived button visibility", async () => {
-  const request = vi.mocked(conversationService.getKnowledgeCapabilities);
-  request.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
-    ...capabilities,
-    sources: {
-      ...capabilities.sources,
-      local: { ...capabilities.sources.local, enabled: false },
-    },
-  });
-  const user = userEvent.setup();
-  render(<Composer {...lazyKnowledgeProps} />);
-  const button = screen.getByRole("button", {
-    name: "chat.composer.knowledgeBase",
-  });
-  await user.click(button);
-  await waitFor(() =>
-    expect(drawerProps.knowledge).toHaveBeenLastCalledWith(
-      expect.objectContaining({ capabilitiesUnavailable: true })
-    )
-  );
-  expect(button).toBeVisible();
-  await act(async () => {
-    drawerProps.knowledge.mock.lastCall?.[0].onRetryCapabilities();
-  });
-  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
-  expect(button).toBeVisible();
-  expect(
-    screen.getByRole("dialog", { name: "knowledge drawer" })
-  ).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Cancel knowledge" }));
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(button).toBeVisible();
-});
-
-it("isolates late or mismatched knowledge capabilities when switching agents", async () => {
-  const request = vi.mocked(conversationService.getKnowledgeCapabilities);
-  let resolveFirst!: (value: KnowledgeCapabilities) => void;
-  request
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveFirst = resolve;
-        })
-    )
-    .mockResolvedValueOnce(capabilities);
-  const user = userEvent.setup();
-  const view = render(<Composer {...lazyKnowledgeProps} />);
-  const getButton = () =>
-    screen.getByRole("button", { name: "chat.composer.knowledgeBase" });
-  await user.click(getButton());
-  view.rerender(
-    <Composer
-      {...lazyKnowledgeProps}
-      knowledgeAgent={{
-        id: 42,
-        versionNo: 2,
-        sources: { local: true, aidp: false },
-      }}
-    />
-  );
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(request).toHaveBeenCalledTimes(1);
-  await user.click(getButton());
-  await act(async () => resolveFirst(capabilities));
-  await waitFor(() =>
-    expect(drawerProps.knowledge).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        capabilities: null,
-        capabilitiesUnavailable: true,
-      })
-    )
-  );
-  expect(request).toHaveBeenLastCalledWith(42, 2);
-});
-
 it.each([
   [false, true, false, true],
   [true, false, true, true],
@@ -571,7 +347,7 @@ it("unsupported or pending capability hides saved knowledge chips without mutati
   expect(
     screen.queryByRole("button", { name: "chat.composer.knowledgeBase" })
   ).toBeNull();
-  expect(screen.queryByLabelText("当前挂载资源")).toBeNull();
+  expect(screen.queryByRole("button", { name: "common.delete 1" })).toBeNull();
   view.rerender(
     <Composer {...base} knowledgeScope={scope} onKnowledgeScopeChange={save} />
   );
@@ -637,7 +413,6 @@ it("Workbench retains knowledge selection without ordinary-chat capabilities", a
       onKnowledgeScopeChange={vi.fn()}
       workbenchPresentation={{
         mode: "generic_chat",
-        allowsSessionKnowledge: true,
         actions: null,
         onExitCreation: vi.fn(),
       }}
@@ -648,55 +423,6 @@ it("Workbench retains knowledge selection without ordinary-chat capabilities", a
   );
   expect(screen.getByRole("dialog")).toBeInTheDocument();
 });
-
-it.each(["session", "published"] as const)(
-  "uses the same knowledge count and lazy drawer for %s chat",
-  async (kind) => {
-    const request = vi.mocked(conversationService.getKnowledgeCapabilities);
-    request.mockResolvedValue(capabilities);
-    const onOpenChange = vi.fn();
-    render(
-      <Composer
-        {...lazyKnowledgeProps}
-        knowledgeAgent={
-          kind === "published" ? lazyKnowledgeProps.knowledgeAgent : undefined
-        }
-        workbenchPresentation={
-          kind === "session"
-            ? {
-                mode: "generic_chat",
-                allowsSessionKnowledge: true,
-                onKnowledgeOpenChange: onOpenChange,
-                onExitCreation: vi.fn(),
-                actions: null,
-              }
-            : undefined
-        }
-        knowledgeScope={{
-          schema_version: 1,
-          local: { mode: "override", knowledge_ids: ["3"] },
-          aidp: { mode: "disabled", kds_ids: [] },
-        }}
-      />
-    );
-    const entry = screen.getByRole("button", {
-      name: "chat.composer.knowledgeBase",
-    });
-    expect(entry).toHaveTextContent("chat.composer.knowledgeBase1");
-    expect(screen.queryByLabelText("当前挂载资源")).not.toBeInTheDocument();
-    expect(request).not.toHaveBeenCalled();
-    await userEvent.click(entry);
-    expect(
-      screen.getByRole("dialog", { name: "knowledge drawer" })
-    ).toBeVisible();
-    if (kind === "session") {
-      expect(onOpenChange).toHaveBeenLastCalledWith(true);
-      expect(request).not.toHaveBeenCalled();
-    } else {
-      expect(request).toHaveBeenCalledExactlyOnceWith(41, 1);
-    }
-  }
-);
 
 it("discards an open drawer when the deployment source changes", async () => {
   const save = vi.fn();
@@ -840,10 +566,7 @@ it("shares the default shell, text input, model and paper-plane send presentatio
     const send = screen.getByRole("button", { name: "chat.composer.send" });
     expect(send).toHaveClass("bg-transparent", "text-muted-foreground");
     expect(send.querySelector(".lucide-send")).not.toBeNull();
-    expect(view.container.querySelector("fieldset")).toHaveClass(
-      "bg-card",
-      "rounded-[20px]"
-    );
+    expect(view.container.querySelector("fieldset")).toHaveClass("bg-white");
     const result = {
       shell: view.container.querySelector("fieldset")!.className,
       input: screen.getByRole("textbox").className,
@@ -882,7 +605,7 @@ it("omitting optional controls skips resource queries and retain model changes a
   const view = render(
     <Composer {...base} onChatModeChange={undefined} onModelChange={changed} />
   );
-  expect(resourceQueries.knowledge).not.toHaveBeenCalled();
+  expect(resourceQueries.knowledge).toHaveBeenLastCalledWith(false, false);
   expect(resourceQueries.skills).not.toHaveBeenCalled();
   expect(screen.getAllByRole("button")).toHaveLength(2);
   expect(
@@ -927,14 +650,14 @@ it("composes attachment and voice controls independently without enabling mode o
   expect(
     view.container.querySelector(".lucide-mic")!.closest("button")
   ).toBeDisabled();
-  expect(resourceQueries.knowledge).not.toHaveBeenCalled();
+  expect(resourceQueries.knowledge).toHaveBeenLastCalledWith(false, false);
   expect(resourceQueries.skills).not.toHaveBeenCalled();
   expect(
     screen.queryByRole("button", { name: "chat.composer.executionMode" })
   ).toBeNull();
 });
 
-it("conversation controls retain lazy resource queries and mode changes without an agent picker", async () => {
+it("conversation controls enable resource queries and mode changes without an agent picker", async () => {
   const changed = vi.fn();
   const view = render(
     <Composer
@@ -943,7 +666,7 @@ it("conversation controls retain lazy resource queries and mode changes without 
       onKnowledgeScopeChange={vi.fn()}
     />
   );
-  expect(resourceQueries.knowledge).not.toHaveBeenCalled();
+  expect(resourceQueries.knowledge).toHaveBeenLastCalledWith(true, false);
   expect(resourceQueries.skills).not.toHaveBeenCalled();
   expect(
     screen.queryByRole("button", { name: "workbench.controls.agents" })
@@ -1009,41 +732,31 @@ it.each(["skill_create", "agent_create"] as const)(
     runtime.composer.text = "question";
   }
 );
-it("UT-FE-WB-014 composer shows named resources above attachments and preserves toolbar counts", async () => {
+it("UT-FE-WB-014 composer keeps resources between text and ordered toolbar", async () => {
   runtime.thread.isRunning = false;
-  runtime.composer.attachments = [{ id: "attachment" }];
   const onChatModeChange = vi.fn();
   const onSelectAgent = vi.fn();
-  const onRemoveAgent = vi.fn();
-  const onRemoveSkill = vi.fn();
-  const onKnowledgeScopeChange = vi.fn();
-  const { container } = render(
+  render(
     <Composer
       {...base}
       onChatModeChange={onChatModeChange}
-      onKnowledgeScopeChange={onKnowledgeScopeChange}
+      onKnowledgeScopeChange={vi.fn()}
       onOpenWorkbenchSkillPicker={vi.fn()}
       workbenchPresentation={{
         mode: "generic_chat",
-        allowsSessionKnowledge: true,
         onExitCreation: vi.fn(),
         actions: <button>Skill 创建</button>,
       }}
       workbenchResources={{
-        agents: Array.from({ length: 8 }, (_, id) => ({ id, name: `Agent ${id}` })),
-        skills: [{ id: 1, name: "Skill One" }, { id: 2, name: "Skill Two" }],
+        agentName: "Agent A",
         onSelectAgent,
-        onRemoveAgent,
-        onRemoveSkill,
+        onRemoveAgent: vi.fn(),
+        skills: [{ id: 2, name: "Skill B" }],
       }}
       knowledgeScope={{
         schema_version: 1,
         local: { mode: "override", knowledge_ids: ["3"] },
         aidp: { mode: "disabled", kds_ids: [] },
-      }}
-      knowledgePreview={{
-        local: { disabled: false, knowledge_ids: ["3"], display_names: ["Sales Handbook"] },
-        aidp: { disabled: true, kds_ids: [], display_names: [] },
       }}
     >
       <ComposerAttachment />
@@ -1057,32 +770,12 @@ it("UT-FE-WB-014 composer shows named resources above attachments and preserves 
   const mode = screen.getByRole("button", {
     name: "chat.composer.executionMode",
   });
-  const chips = container.querySelector<HTMLElement>('[data-slot="composer-resources"]')!;
-  const attachmentPreview = screen.getByTestId("attachment-preview");
-  before(chips, attachmentPreview);
-  before(attachmentPreview, screen.getByRole("textbox"));
-  for (const name of ["Agent 0", "Sales Handbook", "Skill One"]) {
-    const chip = within(chips).getByText(name).parentElement!;
-    expect(chip.querySelector('[aria-hidden="true"] svg')).toBeInTheDocument();
-    await userEvent.click(within(chip).getByRole("button"));
-  }
-  expect(onRemoveAgent).toHaveBeenCalledExactlyOnceWith(0);
-  expect(onRemoveSkill).toHaveBeenCalledExactlyOnceWith(1);
-  expect(onKnowledgeScopeChange).toHaveBeenCalledExactlyOnceWith(
-    {
-      schema_version: 1,
-      local: { mode: "disabled", knowledge_ids: [] },
-      aidp: { mode: "disabled", kds_ids: [] },
-    },
-    {
-      local: { disabled: true, knowledge_ids: [], display_names: [] },
-      aidp: { disabled: true, kds_ids: [], display_names: [] },
-    }
-  );
   expect(
     screen.getByRole("button", { name: "Skill 创建" })
   ).toBeInTheDocument();
-  before(screen.getByRole("textbox"), mode);
+  const chips = screen.getByLabelText("当前挂载资源");
+  before(screen.getByRole("textbox"), chips);
+  before(chips, mode);
   const labels = [
     "chat.composer.executionMode",
     "workbench.controls.agents",
@@ -1097,11 +790,8 @@ it("UT-FE-WB-014 composer shows named resources above attachments and preserves 
       screen.getByRole("button", { name: labels[index] })
     );
   }
-  for (const [index, count] of [8, 1, 2].entries()) {
-    const label = labels[index + 1];
-    expect(screen.getByRole("button", { name: label })).toHaveTextContent(
-      label + count
-    );
+  for (const label of labels.slice(1, 4)) {
+    expect(screen.getByRole("button", { name: label }).textContent).toBe(label);
   }
   const attachment = screen.getByRole("button", {
     name: "workbench.controls.uploadAttachment",
@@ -1190,7 +880,6 @@ it.each([
         disabled={disabled as boolean}
         workbenchPresentation={{
           mode: "generic_chat",
-          allowsSessionKnowledge: true,
           onExitCreation: vi.fn(),
           actions: null,
         }}
@@ -1258,7 +947,6 @@ it("retains the Workbench skill action through its existing callback", async () 
       {...base}
       workbenchPresentation={{
         mode: "generic_chat",
-        allowsSessionKnowledge: true,
         actions: null,
         onExitCreation: vi.fn(),
       }}
@@ -1276,6 +964,7 @@ it("forwards knowledge drafts and previews, keeps failed saves open, and closes 
     schema_version: 1 as const,
     local: { mode: "override" as const, knowledge_ids: ["1"] },
     aidp: { mode: "disabled" as const, kds_ids: [] },
+    retrieval_config: { top_k: 6 },
   };
   const save = vi
     .fn()
@@ -1287,7 +976,7 @@ it("forwards knowledge drafts and previews, keeps failed saves open, and closes 
   await userEvent.click(
     screen.getByRole("button", { name: "chat.composer.knowledgeBase" })
   );
-  const next = { ...scope },
+  const next = { ...scope, retrieval_config: { top_k: 8 } },
     preview = { local: { knowledge_ids: ["1"], display_names: ["Alpha"] } };
   await act(async () => {
     await expect(
@@ -1297,6 +986,7 @@ it("forwards knowledge drafts and previews, keeps failed saves open, and closes 
   expect(
     screen.getByRole("dialog", { name: "knowledge drawer" })
   ).toBeInTheDocument();
+  expect(scope.retrieval_config).toEqual({ top_k: 6 });
   await act(async () => {
     await drawerProps.knowledge.mock.lastCall?.[0].onConfirm(next, preview);
   });
@@ -1325,20 +1015,6 @@ it("ordinary chat scopes shared parameters to the active thread and locks them w
   runtime.threads.mainThreadId = "fixture-thread";
 });
 
-it("UI-SESSION-15 delegates profile preferences to the selector without a second parameter button", () => {
-  render(
-    <Composer
-      {...base}
-      conversationId={11}
-      selectedModelId="42"
-      models={[{ id: "42", name: "Profile model", profileSchemaVersion: 1 }]}
-    />
-  );
-  expect(selectorProps.mock.lastCall?.[0]).toMatchObject({
-    conversationId: 11,
-    value: "42",
-  });
-  expect(
-    screen.queryByRole("button", { name: "modelProfile.parameters" })
-  ).not.toBeInTheDocument();
+beforeEachI18n(async () => {
+  await initializeTestI18n();
 });

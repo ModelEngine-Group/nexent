@@ -7,13 +7,29 @@ from contextlib import AsyncExitStack
 from typing import Any, Dict, Optional
 from urllib.parse import urljoin
 
-from infrastructure.system_configuration.runtime import get_config_snapshot
-from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, AIDP_TENANT_ID, DATA_PROCESS_SERVICE, LOCAL_MCP_SERVER, NEXENT_MCP_INTERNAL_TOKEN
-from contracts.errors.exceptions import MCPConnectionError, NotFoundException, ToolExecutionException
-from contracts.tool import ToolSourceEnum, ToolValidateRequest
-from infrastructure.object_storage.client import minio_client
-from management.db.knowledge_base.repository import get_knowledge_name_map_by_index_names
-from management.db.mcp.remote import get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url, get_mcp_server_by_name_and_tenant
+from consts.const import (
+    AIDP_API_KEY,
+    AIDP_SERVER_URL,
+    AIDP_TENANT_ID,
+    DATA_PROCESS_SERVICE,
+    LOCAL_MCP_SERVER,
+    MCP_REQUEST_TIMEOUT_SECONDS,
+    RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
+    TOKEN,
+)
+from consts.exceptions import (
+    MCPConnectionError,
+    NotFoundException,
+    ToolExecutionException,
+)
+from consts.model import ToolSourceEnum, ToolValidateRequest
+from database.client import minio_client
+from database.knowledge_db import get_knowledge_name_map_by_index_names
+from database.remote_mcp_db import (
+    get_mcp_authorization_token_by_name_and_url,
+    get_mcp_custom_headers_by_name_and_url,
+    get_mcp_server_by_name_and_tenant,
+)
 from fastmcp import Client
 from management.services.file.service import validate_urls_access
 from management.services.knowledge_base.service import (
@@ -28,10 +44,6 @@ from management.services.tool.common import (
 )
 from management.services.tool.langchain import discover_langchain_modules
 from nexent.core.concurrency import run_blocking
-from nexent.core.ext_components.aidp.constants import (
-    AIDP_SEARCH_TOOL_NAME, AIDP_SEARCH_TOOL_NAMES, INDEPENDENT_AIDP_SEARCH_TOOL_NAME,
-)
-from nexent.core.ext_components.aidp.retrieval_config import validate_config
 from nexent.monitor import set_monitoring_context, set_monitoring_operation
 from pydantic_core import PydanticUndefined
 
@@ -59,15 +71,12 @@ async def _call_mcp_tool(
     Raises:
         MCPConnectionError: If MCP connection fails
     """
-    configuration = get_config_snapshot()
-    connection_timeout = configuration.get("MCP_REQUEST_TIMEOUT_SECONDS")
-    tool_timeout = configuration.get("RUNTIME_MCP_TOOL_TIMEOUT_SECONDS")
     transport = _create_mcp_transport(mcp_url, authorization_token, custom_headers)
-    client = Client(transport=transport, timeout=tool_timeout)
+    client = Client(transport=transport, timeout=RUNTIME_MCP_TOOL_TIMEOUT_SECONDS)
     async with AsyncExitStack() as stack:
         await asyncio.wait_for(
             stack.enter_async_context(client),
-            timeout=connection_timeout,
+            timeout=MCP_REQUEST_TIMEOUT_SECONDS,
         )
         # Check if connected
         if not client.is_connected():
@@ -78,11 +87,11 @@ async def _call_mcp_tool(
         try:
             result = await asyncio.wait_for(
                 client.call_tool(name=tool_name, arguments=inputs),
-                timeout=tool_timeout,
+                timeout=RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
             )
         except asyncio.TimeoutError as exc:
             raise MCPConnectionError(
-                f"MCP tool execution timed out after {tool_timeout:g} seconds"
+                f"MCP tool execution timed out after {RUNTIME_MCP_TOOL_TIMEOUT_SECONDS:g} seconds"
             ) from exc
         return result.content[0].text
 
@@ -117,7 +126,7 @@ async def _validate_mcp_tool_nexent(
             inputs,
             custom_headers={
                 "X-Tenant-ID": str(tenant_id),
-                "X-Nexent-Internal-Token": NEXENT_MCP_INTERNAL_TOKEN,
+                "X-Nexent-Internal-Token": TOKEN,
             },
         )
     return await _call_mcp_tool(actual_mcp_url, tool_name, inputs)
@@ -323,9 +332,7 @@ def _validate_local_tool(
                 if k not in ["rerank_model", "rerank", "rerank_model_name"]
             }
             tool_instance = tool_class(**filtered_params)
-        elif tool_name in ("haotian_search", *AIDP_SEARCH_TOOL_NAMES):
-            if tool_name in AIDP_SEARCH_TOOL_NAMES:
-                validate_config(params or {})
+        elif tool_name in ("haotian_search", "aidp_search", "ind_aidp_search"):
             # Haotian and AIDP share the same instantiation shape: drop the
             # backend-only rerank keys and explicitly set observer=None
             # (otherwise Python falls back to the FieldInfo default, which
@@ -337,7 +344,7 @@ def _validate_local_tool(
                 if k not in ["observer", "rerank_model", "rerank"]
             }
             filtered_params["observer"] = None
-            if tool_name == INDEPENDENT_AIDP_SEARCH_TOOL_NAME:
+            if tool_name == "ind_aidp_search":
                 # Older UI builds incorrectly sent the independent AIDP KDS
                 # selection under the local-search name ``index_names``.
                 # Normalize that alias without ever replacing the independent
@@ -345,8 +352,8 @@ def _validate_local_tool(
                 legacy_index_names = filtered_params.pop("index_names", None)
                 if not filtered_params.get("kds_list") and legacy_index_names:
                     filtered_params["kds_list"] = legacy_index_names
-            if tool_name == AIDP_SEARCH_TOOL_NAME:
-                # AIDP credentials are sourced from ``contracts.constants.environment`` (i.e. the
+            if tool_name == "aidp_search":
+                # AIDP credentials are sourced from ``consts.const`` (i.e. the
                 # process environment). Inject them here exactly as
                 # ``create_agent_info`` does at runtime, so validation builds
                 # the same tool instance shape. Never trust client-submitted

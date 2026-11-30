@@ -137,7 +137,7 @@ def test_local_catalog_reads_only_authorized_indices_and_stored_summary(mocker):
         return_value={"indices": ["allowed"]},
     )
     metadata = mocker.patch(
-        "management.db.knowledge_base.repository.get_knowledge_metadata_by_index_names",
+        "database.knowledge_db.get_knowledge_metadata_by_index_names",
         return_value=[
             {
                 "knowledge_id": 1,
@@ -192,8 +192,8 @@ def test_aidp_catalog_preserves_authorized_string_ids_and_filters_inactive(mocke
 async def test_recommendation_enriches_real_card_and_preserves_current_binding(
     mocker, tool_name
 ):
-    from management.services.agent import nl2agent as service
-    from management.services.agent.nl2agent_tools import ResourceCandidate
+    from services import nl2agent_service as service
+    from tool_collection.mcp.nl2agent_mcp_tools import ResourceCandidate
 
     field = "kds_list" if tool_name == "aidp_search" else "index_names"
     actual = {
@@ -260,8 +260,8 @@ async def test_recommendation_enriches_real_card_and_preserves_current_binding(
 
 @pytest.mark.asyncio
 async def test_no_match_keeps_generic_and_provider_error_is_retryable(mocker):
-    from management.services.agent import nl2agent as service
-    from management.services.agent.nl2agent_tools import ResourceCandidate
+    from services import nl2agent_service as service
+    from tool_collection.mcp.nl2agent_mcp_tools import ResourceCandidate
 
     actual = {
         "candidate_ref": "tool:7",
@@ -308,16 +308,16 @@ async def test_no_match_keeps_generic_and_provider_error_is_retryable(mocker):
 
 
 def test_metadata_bulk_read_skips_empty_and_returns_active_query(mocker):
-    from management.db.knowledge_base.repository import get_knowledge_metadata_by_index_names
+    from database.knowledge_db import get_knowledge_metadata_by_index_names
 
-    sessions = mocker.patch("management.db.knowledge_base.repository.get_db_session")
+    sessions = mocker.patch("database.knowledge_db.get_db_session")
     assert get_knowledge_metadata_by_index_names([]) == []
     sessions.assert_not_called()
     query = sessions.return_value.__enter__.return_value.query.return_value.filter.return_value
     record = object()
     query.all.return_value = [record]
     mocker.patch(
-        "management.db.knowledge_base.repository.as_dict", return_value={"index_name": "allowed"}
+        "database.knowledge_db.as_dict", return_value={"index_name": "allowed"}
     )
     assert get_knowledge_metadata_by_index_names(["allowed"]) == [
         {"index_name": "allowed"}
@@ -329,8 +329,8 @@ def test_metadata_bulk_read_skips_empty_and_returns_active_query(mocker):
 async def test_installed_search_carries_matched_intent_to_concrete_recommendation(
     mocker,
 ):
-    from management.services.agent import nl2agent as service
-    from management.services.agent.nl2agent_tools import ResourceRequirement
+    from services import nl2agent_service as service
+    from tool_collection.mcp.nl2agent_mcp_tools import ResourceRequirement
 
     actual = {
         "candidate_ref": "tool:7",

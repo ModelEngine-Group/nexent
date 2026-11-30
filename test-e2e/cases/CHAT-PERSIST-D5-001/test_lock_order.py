@@ -18,8 +18,6 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra/automation"))
 from shared.postgres import apply_product_postgres_env, postgres_url
-from infrastructure.rdb.account_record import UserTenant
-from infrastructure.rdb.trajectory.models import TrajectoryExecution
 
 apply_product_postgres_env()
 
@@ -28,8 +26,11 @@ with patch(
     "nexent.storage.storage_client_factory.create_storage_client_from_config",
     return_value=MagicMock(),
 ), patch("nexent.storage.minio_config.MinIOStorageConfig.validate", lambda self: None):
-    from management.db.conversation import repository as db
-    from management.db.models import ConversationMessage, ConversationMessageUnit, ConversationRecord, ConversationSourceImage, ConversationSourceSearch
+    from database import conversation_db as db
+    from database.db_models import (
+        ConversationMessage, ConversationMessageUnit, ConversationRecord,
+        ConversationSourceImage, ConversationSourceSearch,
+    )
 
 MODELS = (ConversationRecord, ConversationMessage, ConversationMessageUnit,
           ConversationSourceSearch, ConversationSourceImage)
@@ -145,7 +146,7 @@ def contention(monkeypatch):
     state = Contention(engine)
     with engine.begin() as connection:
         connection.execute(CreateSchema(schema))
-        for model in (*MODELS, TrajectoryExecution, UserTenant):
+        for model in MODELS:
             model.__table__.create(connection)
     try:
         with state.session() as session:

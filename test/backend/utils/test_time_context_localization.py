@@ -42,12 +42,11 @@ def time_context(monkeypatch):
     user_spec.loader.exec_module(user_module)
 
     for name, values in {
-        "contracts.agent": {"AgentRunContext": object},
         "nexent.core.agents.context": {"ContextItemInput": object},
-        "nexent.core.agents.contracts.context": {"ContextInput": object, "ContextItemInput": object},
+        "nexent.core.agents.context_input": {"ContextInput": object},
         "nexent.monitor": {"AgentRunMetadata": object},
         "management.services.configuration.user.memory": {"build_memory_context": lambda *args, **kwargs: None},
-        "infrastructure.trace.bootstrap": {"monitoring_manager": object()},
+        "infrastructure.observability.bootstrap": {"monitoring_manager": object()},
         "management.services.monitor.identity": {"resolve_monitoring_user_email": lambda *args: None},
     }.items():
         dependency = types.ModuleType(name)

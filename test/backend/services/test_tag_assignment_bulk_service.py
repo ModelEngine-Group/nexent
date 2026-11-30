@@ -1,7 +1,11 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import pytest
-from contracts.errors.exceptions import TagManagementConflictError, TagManagementNotFoundError, ValidationError
-from contracts.tag import TagAssignmentBulkTarget
+from consts.exceptions import (
+    TagManagementConflictError,
+    TagManagementNotFoundError,
+    ValidationError,
+)
+from consts.model import TagAssignmentBulkTarget
 from management.services.tag.library import TagManagementService
 from management.services.tag.resources import AuthenticatedCaller
 

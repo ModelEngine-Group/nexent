@@ -9,14 +9,7 @@ import {
 
 journey("AGENT-EDITOR-D4-004", async ({ page, contract, expect }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.context().addCookies([
-    {
-      name: "nexent_token_expires_at",
-      value: String(Math.floor(Date.now() / 1000) + 3600),
-      url: baseUrl,
-    },
-  ]);
-  const fixture = await installEditor(page, "EDIT", "ADMIN");
+  const fixture = await installEditor(page);
   const steps = contract.expectedIds("steps");
   const assertions = contract.expectedIds("assertions");
   await contract.precondition(
@@ -58,9 +51,10 @@ journey("AGENT-EDITOR-D4-004", async ({ page, contract, expect }) => {
         await expect(secondModel).toBeChecked();
         expect(fixture.updates).toEqual([]);
       }
-      await page.locator(".ant-drawer-mask:visible").click({
-        position: { x: 10, y: 10 },
-      });
+      await dialog
+        .getByRole("button", { name: /关闭|Close/ })
+        .last()
+        .click();
       await expect(dialog).toHaveCount(0);
       await expect(page.locator(".ant-drawer-mask:visible")).toHaveCount(0);
     }

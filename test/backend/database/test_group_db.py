@@ -1,6 +1,4 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from test.common.contract_stubs import install_shared_contract_stub
-from test.common.contract_stubs import install_business_constant_stubs
 import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../.."))
@@ -8,18 +6,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../.."))
 import pytest
 from unittest.mock import MagicMock
 
-
-@pytest.fixture(autouse=True)
-def _default_system_configuration(monkeypatch):
-    from management.db.identity import group
-    from test.backend.configuration.helpers import system_config_snapshot
-
-    monkeypatch.setattr(group, "get_config_snapshot", lambda: system_config_snapshot())
-
 # First mock the consts module to avoid ModuleNotFoundError
 consts_mock = MagicMock()
 consts_mock.const = MagicMock()
-# Set required constants in contracts.constants.environment
+# Set required constants in consts.const
 consts_mock.const.MINIO_ENDPOINT = "http://localhost:9000"
 consts_mock.const.MINIO_ACCESS_KEY = "test_access_key"
 consts_mock.const.MINIO_SECRET_KEY = "test_secret_key"
@@ -34,8 +24,7 @@ consts_mock.const.DEFAULT_TENANT_ID = "default_tenant"
 
 # Add the mocked consts module to sys.modules
 sys.modules['consts'] = consts_mock
-sys.modules['contracts.constants.environment'] = consts_mock.const
-install_business_constant_stubs(consts_mock.const)
+sys.modules['consts.const'] = consts_mock.const
 
 # Mock utils module
 utils_mock = MagicMock()
@@ -58,8 +47,8 @@ utils_mock.str_utils = str_utils_mock
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
-sys.modules['management.utils.serialization'] = str_utils_mock
+sys.modules['management.services.permission.identity.authentication_helpers'] = utils_mock.auth_utils
+sys.modules['management.db.serialization'] = str_utils_mock
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -76,16 +65,8 @@ client_mock.as_dict = MagicMock()
 client_mock.filter_property = MagicMock()
 
 # Add the mocked client module to sys.modules
-sys.modules['infrastructure.rdb.client'] = client_mock
-sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-sys.modules['infrastructure.rdb.client'] = client_mock
-sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules['database.client'] = client_mock
+sys.modules['backend.database.client'] = client_mock
 
 # Mock db_models module
 db_models_mock = MagicMock()
@@ -117,13 +98,13 @@ class MockTenantGroupUser:
 
 
 # Add the mocked db_models module to sys.modules
-sys.modules['management.db.models'] = db_models_mock
-sys.modules['infrastructure.rdb.account_record'] = db_models_mock
+sys.modules['database.db_models'] = db_models_mock
+sys.modules['backend.database.db_models'] = db_models_mock
 
 # Mock exceptions module
 exceptions_mock = MagicMock()
-install_shared_contract_stub(exceptions_mock, 'exceptions')
-install_shared_contract_stub(exceptions_mock, 'exceptions')
+sys.modules['consts.exceptions'] = exceptions_mock
+sys.modules['backend.consts.exceptions'] = exceptions_mock
 
 # Mock sqlalchemy module
 sqlalchemy_mock = MagicMock()
@@ -139,7 +120,26 @@ sys.modules['sqlalchemy'] = sqlalchemy_mock
 sys.modules['sqlalchemy.exc'] = sqlalchemy_mock.exc
 
 # Now we can safely import the module under test
-from management.db.identity.group import query_groups, query_groups_by_tenant, add_group, modify_group, remove_group, remove_group_users, add_user_to_group, remove_user_from_group, remove_user_from_all_groups, query_group_users, query_groups_by_user, query_group_ids_by_user, check_user_in_group, count_group_users, check_group_name_exists, query_groups_by_users, query_group_ids_by_user_in_tenant, filter_tenant_group_ids
+from backend.database.group_db import (
+    query_groups,
+    query_groups_by_tenant,
+    add_group,
+    modify_group,
+    remove_group,
+    remove_group_users,
+    add_user_to_group,
+    remove_user_from_group,
+    remove_user_from_all_groups,
+    query_group_users,
+    query_groups_by_user,
+    query_group_ids_by_user,
+    check_user_in_group,
+    count_group_users,
+    check_group_name_exists,
+    query_groups_by_users,
+    query_group_ids_by_user_in_tenant,
+    filter_tenant_group_ids,
+)
 
 
 @pytest.fixture
@@ -166,8 +166,8 @@ def test_get_group_by_id_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.as_dict", lambda obj: obj.__dict__)
 
     result = query_groups(123)
 
@@ -187,7 +187,7 @@ def test_get_group_by_id_not_found(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = query_groups(999)
 
@@ -209,8 +209,8 @@ def test_get_group_by_id_with_string_input(monkeypatch, mock_session):
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.identity.group.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.group.as_dict",
+        "backend.database.group_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.as_dict",
                         lambda obj: obj.__dict__)
 
     result = query_groups("1,2")
@@ -235,8 +235,8 @@ def test_get_group_by_id_with_list_input(monkeypatch, mock_session):
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.identity.group.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.group.as_dict",
+        "backend.database.group_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.as_dict",
                         lambda obj: obj.__dict__)
 
     result = query_groups([1, 3])
@@ -252,7 +252,7 @@ def test_get_group_by_id_empty_string(monkeypatch, mock_session):
     mock_ctx.__enter__.return_value = None
     mock_ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.identity.group.get_db_session", lambda: mock_ctx)
+        "backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = query_groups("")
 
@@ -265,7 +265,7 @@ def test_get_group_by_id_empty_list(monkeypatch, mock_session):
     mock_ctx.__enter__.return_value = None
     mock_ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.identity.group.get_db_session", lambda: mock_ctx)
+        "backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = query_groups([])
 
@@ -320,8 +320,8 @@ def test_get_groups_by_tenant_success_with_pagination(monkeypatch, mock_session)
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.as_dict", lambda obj: obj.__dict__)
 
     result = query_groups_by_tenant("test_tenant", page=1, page_size=10, sort_by="created_at", sort_order="desc")
 
@@ -354,8 +354,8 @@ def test_query_groups_by_tenant_with_search(monkeypatch, mock_session):
     context = MagicMock()
     context.__enter__.return_value = session
     context.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: context)
-    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: context)
+    monkeypatch.setattr("backend.database.group_db.as_dict", lambda obj: obj.__dict__)
 
     result = query_groups_by_tenant("test_tenant", 1, 10, search="eng")
 
@@ -401,8 +401,8 @@ def test_get_groups_by_tenant_success_without_pagination(monkeypatch, mock_sessi
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.as_dict", lambda obj: obj.__dict__)
 
     result = query_groups_by_tenant("test_tenant", page=None, page_size=None)
 
@@ -455,8 +455,8 @@ def test_get_groups_by_tenant_with_asc_sort(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.as_dict", lambda obj: obj.__dict__)
 
     result = query_groups_by_tenant("test_tenant", page=1, page_size=10, sort_by="created_at", sort_order="asc")
 
@@ -502,8 +502,8 @@ def test_get_groups_by_tenant_with_only_page_none(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.as_dict", lambda obj: obj.__dict__)
 
     result = query_groups_by_tenant("test_tenant", page=None, page_size=10)
 
@@ -549,8 +549,8 @@ def test_get_groups_by_tenant_with_only_page_size_none(monkeypatch, mock_session
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.as_dict", lambda obj: obj.__dict__)
 
     result = query_groups_by_tenant("test_tenant", page=1, page_size=None)
 
@@ -593,8 +593,8 @@ def test_get_groups_by_tenant_with_empty_result(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.as_dict", lambda obj: obj.__dict__)
 
     result = query_groups_by_tenant("test_tenant", page=1, page_size=10)
 
@@ -613,10 +613,10 @@ def test_create_group_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     from unittest.mock import patch
-    with patch('management.db.identity.group.TenantGroupInfo', return_value=mock_group):
+    with patch('backend.database.group_db.TenantGroupInfo', return_value=mock_group):
         result = add_group(
             tenant_id="test_tenant",
             group_name="test_group",
@@ -643,7 +643,7 @@ def test_update_group_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = modify_group(
         group_id=123,
@@ -668,7 +668,7 @@ def test_soft_delete_group_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = remove_group(group_id=123, updated_by="test_user")
 
@@ -686,10 +686,10 @@ def test_add_user_to_group_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     from unittest.mock import patch
-    with patch('management.db.identity.group.TenantGroupUser', return_value=mock_group_user):
+    with patch('backend.database.group_db.TenantGroupUser', return_value=mock_group_user):
         result = add_user_to_group(
             group_id=123,
             user_id="test_user",
@@ -715,7 +715,7 @@ def test_remove_user_from_group_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = remove_user_from_group(
         group_id=123,
@@ -740,8 +740,8 @@ def test_get_group_users_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.as_dict", lambda obj: obj.__dict__)
 
     result = query_group_users(123)
 
@@ -767,8 +767,8 @@ def test_get_groups_by_user_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.as_dict", lambda obj: obj.__dict__)
 
     result = query_groups_by_user("test_user")
 
@@ -796,7 +796,7 @@ def test_get_group_ids_by_user_success(monkeypatch, mock_session):
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.identity.group.get_db_session", lambda: mock_ctx)
+        "backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = query_group_ids_by_user("test_user")
 
@@ -816,7 +816,7 @@ def test_is_user_in_group_true(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = check_user_in_group("test_user", 123)
 
@@ -834,7 +834,7 @@ def test_is_user_in_group_false(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = check_user_in_group("test_user", 123)
 
@@ -859,7 +859,7 @@ def test_get_group_user_count_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = count_group_users(123)
 
@@ -906,8 +906,8 @@ def test_query_groups_by_tenant_with_pagination_page_2(monkeypatch, mock_session
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.as_dict", lambda obj: obj.__dict__)
 
     result = query_groups_by_tenant("test_tenant", page=2, page_size=10, sort_by="created_at", sort_order="desc")
 
@@ -934,7 +934,7 @@ def test_modify_group_no_updates_provided(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = modify_group(group_id=123, updates={})
 
@@ -954,7 +954,7 @@ def test_modify_group_no_rows_affected(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = modify_group(group_id=999, updates={"group_name": "new_name"})
 
@@ -990,7 +990,7 @@ def test_remove_group_no_rows_affected(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = remove_group(group_id=999, updated_by="test_user")
 
@@ -1027,7 +1027,7 @@ def test_remove_group_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = remove_group(group_id=123, updated_by="admin_user")
 
@@ -1047,7 +1047,7 @@ def test_remove_user_from_group_no_rows_affected(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = remove_user_from_group(group_id=999, user_id="nonexistent_user", updated_by="test_user")
 
@@ -1067,8 +1067,8 @@ def test_query_groups_by_user_no_groups(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.as_dict", lambda obj: obj.__dict__)
 
     result = query_groups_by_user("user_with_no_groups")
 
@@ -1093,7 +1093,7 @@ def test_query_group_ids_by_user_no_groups(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = query_group_ids_by_user("user_with_no_groups")
 
@@ -1114,7 +1114,7 @@ def test_remove_user_from_all_groups_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = remove_user_from_all_groups(
         user_id="test_user",
@@ -1146,7 +1146,7 @@ def test_remove_user_from_all_groups_no_memberships(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = remove_user_from_all_groups(
         user_id="user_with_no_groups",
@@ -1172,7 +1172,7 @@ def test_remove_user_from_all_groups_database_error(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     with pytest.raises(MockSQLAlchemyError, match="Database connection failed"):
         remove_user_from_all_groups(
@@ -1189,7 +1189,7 @@ def test_database_error_handling(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     with pytest.raises(MockSQLAlchemyError, match="Database error"):
         query_groups(123)
@@ -1209,7 +1209,7 @@ def test_check_group_name_exists_found(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = check_group_name_exists("test_tenant", "test_group")
 
@@ -1230,7 +1230,7 @@ def test_check_group_name_exists_not_found(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = check_group_name_exists("test_tenant", "new_group")
 
@@ -1255,7 +1255,7 @@ def test_check_group_name_exists_with_exclusion(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     # When updating group 1 to name "test_group", exclude group 1
     result = check_group_name_exists("test_tenant", "test_group", exclude_group_id=1)
@@ -1276,7 +1276,7 @@ def test_check_group_name_exists_database_error(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     with pytest.raises(MockSQLAlchemyError, match="Database error"):
         check_group_name_exists("test_tenant", "test_group")
@@ -1295,7 +1295,7 @@ def test_remove_group_users_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = remove_group_users(group_id=123, removed_by="admin_user")
 
@@ -1315,7 +1315,7 @@ def test_remove_group_users_no_rows_affected(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = remove_group_users(group_id=999, removed_by="admin_user")
 
@@ -1342,7 +1342,7 @@ def test_query_groups_by_users_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = query_groups_by_users(["user1", "user2", "user3"])
 
@@ -1374,7 +1374,7 @@ def test_query_groups_by_users_no_memberships(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = query_groups_by_users(["user1", "user2"])
 
@@ -1402,7 +1402,7 @@ def test_query_group_ids_by_user_in_tenant_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = query_group_ids_by_user_in_tenant("user_123", "tenant_abc")
 
@@ -1451,7 +1451,7 @@ def test_query_group_ids_by_user_in_tenant_no_results(monkeypatch, mock_session)
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = query_group_ids_by_user_in_tenant("user_no_groups", "tenant_abc")
 
@@ -1475,7 +1475,7 @@ def test_query_group_ids_by_user_in_tenant_delete_flag_filters_soft_deleted(monk
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = query_group_ids_by_user_in_tenant("user_1", "tenant_1")
 
@@ -1502,7 +1502,7 @@ def test_filter_tenant_group_ids_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = filter_tenant_group_ids([1, 2, 3], "tenant_abc")
 
@@ -1548,7 +1548,7 @@ def test_filter_tenant_group_ids_no_matching_groups(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = filter_tenant_group_ids([998, 999], "nonexistent_tenant")
 
@@ -1569,7 +1569,7 @@ def test_filter_tenant_group_ids_all_match(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     result = filter_tenant_group_ids([5, 6, 7], "tenant_xyz")
 
@@ -1591,7 +1591,7 @@ def test_filter_tenant_group_ids_excludes_soft_deleted(monkeypatch, mock_session
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("backend.database.group_db.get_db_session", lambda: mock_ctx)
 
     # Group 2 is soft-deleted, so only group 1 is returned
     result = filter_tenant_group_ids([1, 2], "tenant_1")
@@ -1602,7 +1602,7 @@ def test_filter_tenant_group_ids_excludes_soft_deleted(monkeypatch, mock_session
 
 def test_create_group_rejects_tenant_group_limit(monkeypatch, mock_session):
     """A tenant cannot create more groups than its hard limit."""
-    from management.db.identity import group as module
+    import backend.database.group_db as module
 
     class ResourceLimitError(Exception):
         pass
@@ -1614,9 +1614,7 @@ def test_create_group_rejects_tenant_group_limit(monkeypatch, mock_session):
     mock_ctx.__exit__.return_value = None
     monkeypatch.setattr(module, "get_db_session", lambda: mock_ctx)
     monkeypatch.setattr(module, "TenantResourceLimitError", ResourceLimitError)
-    from test.backend.configuration.helpers import system_config_snapshot
-
-    monkeypatch.setattr(module, "get_config_snapshot", lambda: system_config_snapshot(MAX_GROUPS_PER_TENANT=1))
+    monkeypatch.setattr(module, "_GROUP_LIMIT", 1)
 
     with pytest.raises(ResourceLimitError, match="group limit"):
         module.add_group("tenant-1", "group-2")
@@ -1625,7 +1623,7 @@ def test_create_group_rejects_tenant_group_limit(monkeypatch, mock_session):
 @pytest.mark.parametrize("current_count, should_reject", [(0, False), (1, True), (2, True)])
 def test_group_limit_boundaries(monkeypatch, mock_session, current_count, should_reject):
     """Group creation is allowed below the cap and rejected at or above it."""
-    from management.db.identity import group as module
+    import backend.database.group_db as module
 
     class ResourceLimitError(Exception):
         pass
@@ -1637,9 +1635,7 @@ def test_group_limit_boundaries(monkeypatch, mock_session, current_count, should
     mock_ctx.__exit__.return_value = None
     monkeypatch.setattr(module, "get_db_session", lambda: mock_ctx)
     monkeypatch.setattr(module, "TenantResourceLimitError", ResourceLimitError)
-    from test.backend.configuration.helpers import system_config_snapshot
-
-    monkeypatch.setattr(module, "get_config_snapshot", lambda: system_config_snapshot(MAX_GROUPS_PER_TENANT=1))
+    monkeypatch.setattr(module, "_GROUP_LIMIT", 1)
 
     if should_reject:
         with pytest.raises(ResourceLimitError):

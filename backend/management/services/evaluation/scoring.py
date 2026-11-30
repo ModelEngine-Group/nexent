@@ -3,14 +3,13 @@
 import ast
 import json
 from concurrent.futures import as_completed
-from contextlib import suppress
 from math import isfinite
 from typing import Any
 
-from contracts.errors.codes import ErrorCode
-from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
-from contracts.errors.exceptions import AppException
-from management.thread_management import config_thread_manager
+from consts.error_code import ErrorCode
+from consts.evaluation_limits import DEFAULT_PASS_THRESHOLD
+from consts.exceptions import AppException
+from infrastructure.concurrency import runtime_thread_manager
 from management.services.evaluation.common import (
     _EVALUATOR_FILENAME,
     _EVENT_LABELS,
@@ -19,12 +18,12 @@ from management.services.evaluation.common import (
     ALLOWED_BUILTINS,
     logger,
 )
-from management.clients.model import invoke_chat_prompt_in_worker
+from management.services.model.invocation import call_llm_for_system_prompt
 from nexent.core.agents.prompt.evaluation import (
     compose_evaluator_run_prompt,
     render_evaluation_section,
 )
-from nexent.core.agents.sandbox.execution import _scan_shell_calls
+from nexent.core.agents.sandbox import _scan_shell_calls
 from nexent.core.concurrency import ManagedTaskSpec
 
 
@@ -570,8 +569,6 @@ def _call_one_llm_evaluator(
     runtime_events: list[dict] | None,
     context_window: int,
     conversation_history: list[dict[str, Any]] | None,
-    *,
-    user_id: str,
 ) -> tuple:
     """Call a single LLM evaluator — submitted to the thread pool.
 
@@ -586,11 +583,10 @@ def _call_one_llm_evaluator(
         context_window,
         conversation_history,
     )
-    response = invoke_chat_prompt_in_worker(
+    response = call_llm_for_system_prompt(
         model_id=judge_model_id,
         user_prompt=prompt,
         system_prompt=judge_system_prompt,
-        user_id=user_id,
         tenant_id=tenant_id,
     )
     # Defensive parsing: judge models occasionally return empty or non-JSON
@@ -689,11 +685,9 @@ def _score_with_evaluators(
     runtime_events: list[dict] | None = None,
     context_window: int = 4096,
     conversation_history: list[dict[str, Any]] | None = None,
-    *,
-    user_id: str,
 ) -> tuple:
     """Score one case with all evaluators. Code evaluators run serially (fast);
-    LLM evaluators run in the Management model lane, separately from the evaluation worker."""
+    LLM evaluators run in parallel through the Runtime evaluation lane."""
     code_evals = {
         eid: ev for eid, ev in evaluators.items() if ev.get("evaluator_type") == "code"
     }
@@ -708,32 +702,28 @@ def _score_with_evaluators(
     if not llm_evals:
         return scores, reasons
 
-    futures = {}
-    try:
-        for evaluator_id, evaluator in llm_evals.items():
-            execution = config_thread_manager.submit(
-                "model-tool-io",
-                ManagedTaskSpec(task_name="agent-evaluation-judge", owner="management"),
-                _call_one_llm_evaluator,
-                evaluator_id,
-                evaluator,
-                judge_system_prompt,
-                tenant_id,
-                query,
-                expected,
-                actual,
-                judge_model_id,
-                runtime_events,
-                context_window,
-                conversation_history,
-                user_id=user_id,
-            )
-            futures[execution.future] = evaluator_id
-    except Exception:
-        for future in futures:
-            with suppress(Exception):
-                future.result()
-        raise
+    futures = {
+        runtime_thread_manager.submit(
+            "evaluation",
+            ManagedTaskSpec(
+                task_name="agent-evaluation-judge",
+                owner="runtime",
+            ),
+            _call_one_llm_evaluator,
+            eid,
+            ev,
+            judge_system_prompt,
+            tenant_id,
+            query,
+            expected,
+            actual,
+            judge_model_id,
+            runtime_events,
+            context_window,
+            conversation_history,
+        ).future: eid
+        for eid, ev in llm_evals.items()
+    }
     llm_scores, llm_reasons = _collect_llm_results(futures, llm_evals)
     scores.update(llm_scores)
     reasons.update(llm_reasons)

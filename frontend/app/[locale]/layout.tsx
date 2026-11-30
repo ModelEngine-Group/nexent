@@ -3,6 +3,7 @@
 import type { Metadata } from "next";
 import React, { ReactNode } from "react";
 import { RootProvider } from "@/components/providers/rootProvider";
+import { DeploymentProvider } from "@/components/providers/deploymentProvider";
 import { ThemeProvider as NextThemesProvider } from "next-themes";
 import { ClientLayout } from "./layout.client";
 import I18nProviderWrapper from "@/components/providers/I18nProviderWrapper";
@@ -38,7 +39,7 @@ export default async function RootLayout({
   const { locale } = await params;
 
   return (
-    <html lang={locale === "en" ? "en" : "zh"} suppressHydrationWarning>
+    <html lang="zh" suppressHydrationWarning>
       <body className="font-sans">
         <NextThemesProvider
           attribute="class"
@@ -46,9 +47,11 @@ export default async function RootLayout({
           disableTransitionOnChange
         >
           <I18nProviderWrapper locale={locale}>
-            <RootProvider>
-              <ClientLayout>{children}</ClientLayout>
-            </RootProvider>
+            <DeploymentProvider>
+              <RootProvider>
+                <ClientLayout>{children}</ClientLayout>
+              </RootProvider>
+            </DeploymentProvider>
           </I18nProviderWrapper>
         </NextThemesProvider>
       </body>

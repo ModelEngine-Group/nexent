@@ -1,6 +1,3 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
-import { samplingComplete } from "@/lib/modelSamplingParameters";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -355,7 +352,6 @@ export const ModelEditDialogV2 = ({
   ]);
 
   const isFormValid = () => {
-    if (supportsInferenceParams && !samplingComplete(advanced)) return false;
     if (
       supportsCapacityFields &&
       // context_window/max_output not required; only data-shape checks gate Save.
@@ -511,10 +507,8 @@ export const ModelEditDialogV2 = ({
       ? buildInferenceParamsPayload(advanced, reasoningCapability)
       : {};
     const inferenceUpdate = {
-      temperature: inferencePayload.temperature ?? (Object.hasOwn(advanced, "temperature") ? null : undefined),
-      topP:
-        inferencePayload.top_p ??
-        (Object.hasOwn(advanced, "top_p") ? null : undefined),
+      temperature: inferencePayload.temperature as number | undefined,
+      topP: inferencePayload.top_p as number | undefined,
       extraParams: inferencePayload.extra_params as
         | Record<string, unknown>
         | undefined,

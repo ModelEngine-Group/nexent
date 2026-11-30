@@ -1,10 +1,8 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from management.db.agent import repository as agent_db
+from database import agent_db
 
 
 @contextmanager

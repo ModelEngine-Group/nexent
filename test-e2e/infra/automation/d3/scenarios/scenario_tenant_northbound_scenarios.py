@@ -37,7 +37,7 @@ def _payload(response):
     return body.get("data") if isinstance(body, dict) else None
 
 
-async def _tenant_delete(identity, valid: bool, super_admin=None) -> None:
+async def _tenant_delete(identity, valid: bool) -> None:
     if not valid:
         async with client("config", token=identity.access_token) as api:
             missing = await api.delete("/tenants/not-a-real-tenant")
@@ -58,11 +58,7 @@ async def _tenant_delete(identity, valid: bool, super_admin=None) -> None:
     tenant_id = str(tenant.get("tenant_id") or "")
     assert tenant_id
     register_owned_http(identity, 'owned_tenants', tenant_id, f'/tenants/{tenant_id}')
-    # Since #4280 only super administrators may delete tenants; the cascade
-    # contract is therefore exercised through the SU anchor.
-    if super_admin is None:
-        raise AssertionError("tenant deletion requires the super_admin anchor fixture")
-    async with client("config", token=super_admin.access_token) as api:
+    async with client("config", token=identity.access_token) as api:
         deleted = await api.delete(f"/tenants/{tenant_id}")
         fetched = await api.get(f"/tenants/{tenant_id}")
         second_delete = await api.delete(f"/tenants/{tenant_id}")
@@ -302,10 +298,10 @@ async def _monitoring(identity) -> None:
 
 
 @pytest.mark.asyncio
-async def execute_d3_tenant_northbound(case, tenant_a_admin, northbound_key, tenant_a_user, tenant_b_user, super_admin=None):
+async def execute_d3_tenant_northbound(case, tenant_a_admin, northbound_key, tenant_a_user, tenant_b_user):
     case_id = case["id"]
     if case_id in {"API-024", "API-025"}:
-        await _tenant_delete(tenant_a_admin, case_id == "API-024", super_admin=super_admin)
+        await _tenant_delete(tenant_a_admin, case_id == "API-024")
     elif case_id in {"AGT-064", "AGT-065", "AGT-066"}:
         await _northbound_chat(
             northbound_key,
