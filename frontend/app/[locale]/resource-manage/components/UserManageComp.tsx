@@ -369,8 +369,15 @@ export function TenantList({
         await updateTenant(editingTenant.tenant_id, {
           tenant_name: values.name,
         });
-        // Refresh the tenant list to reflect the updated tenant name
-        await onTenantsRefetch();
+        // Refresh the tenant list to reflect the updated tenant name. The
+        // mutation already succeeded, so a refresh failure must not be
+        // reported as a failed update.
+        try {
+          await onTenantsRefetch();
+        } catch (refreshError) {
+          console.error("Failed to refresh tenant list after update:", refreshError);
+          message.warning(t("tenantResources.tenants.refreshFailed"));
+        }
         message.success(t("tenantResources.tenants.updated"));
       } else {
         // Build skill_names list from selected skill names for backend ZIP-based installation
@@ -385,8 +392,14 @@ export function TenantList({
           skill_names: skillNamesToInstall,
           locale,
         });
-        // Refresh the tenant list to include the new tenant
-        await onTenantsRefetch();
+        // Refresh the tenant list to include the new tenant. The creation
+        // already succeeded, so a refresh failure only warns.
+        try {
+          await onTenantsRefetch();
+        } catch (refreshError) {
+          console.error("Failed to refresh tenant list after create:", refreshError);
+          message.warning(t("tenantResources.tenants.refreshFailed"));
+        }
         onSelect(newTenant.tenant_id);
         message.success(t("tenantResources.tenants.created"));
 
@@ -1305,7 +1318,10 @@ export default function UserManageComp() {
                       onPageChange={handlePageChange}
                       onTenantsRefetch={async () => {
                         setCurrentPage(1);
-                        return refetchTenants();
+                        // Reject on refresh failure (TanStack keeps errors in
+                        // the result by default) so the delete/update flows
+                        // can surface the dedicated refresh-failure feedback.
+                        return refetchTenants({ throwOnError: true });
                       }}
                       loading={tenantsLoading}
                       t={t}
