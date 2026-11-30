@@ -156,6 +156,7 @@ COPY --from=tokenizer-assets /opt/tiktoken-cache /opt/tiktoken-cache
 COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
 COPY --from=litellm-models /models_dev_catalog.json /opt/backend/configs/models_dev_catalog.json
 COPY infrastructure /opt/infrastructure
+COPY backend/http/rotating_file_handler.py /opt/backend/http/
 COPY VERSION /opt/nexent/VERSION
 COPY --chmod=0755 deploy/common/run-sql-migrations.sh deploy/common/start-backend.sh /opt/nexent/scripts/
 

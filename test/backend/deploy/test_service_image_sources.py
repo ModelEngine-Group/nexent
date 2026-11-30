@@ -17,6 +17,19 @@ def test_backend_dockerfile_does_not_declare_exposed_ports():
         assert all(not parts or parts[0].upper() != "EXPOSE" for parts in instructions)
 
 
+@pytest.mark.parametrize("image", ["gateway", "main", "ops"])
+def test_backend_images_package_shared_file_rotation(image):
+    dockerfile = (ROOT / f"deploy/images/dockerfiles/{image}/Dockerfile").read_text(encoding="utf-8")
+    if image == "main":
+        dockerfile = dockerfile.split("FROM base AS backend-common\n", 1)[1].split("\nFROM ", 1)[0]
+    rotate_source = "backend/http/rotating_file_handler.py"
+    assert any(
+        rotate_source in line.split()[1:-1]
+        for line in dockerfile.replace("\\\n", " ").splitlines()
+        if line.startswith("COPY ")
+    )
+
+
 def test_backend_images_do_not_declare_ssh_key_volumes():
     dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
     instructions = [line.split(maxsplit=1) for line in dockerfile.replace("\\\n", " ").splitlines()]
