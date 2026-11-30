@@ -1,0 +1,58 @@
+schema_version: '1.0'
+change:
+  change_id: ISOLATED-IDENTITY-TRANSIENT-REPAIRS-20261130
+  change_type: test-fix
+  title: Repair isolated-tenant cleanup retry and anchor-preparation 401 fallback
+  description: >-
+    Two test-asset repairs accompanying TENANT-DELETE-RUNTIME-TRANSPORT-20261130.
+    (1) delete_isolated_tenant now retries DELETE /tenants/{id} through the transient
+    503/504 window (90 s budget, 3 s interval) that a D5 service restart opens before
+    Runtime finishes warming up, instead of orphaning the owned tenant on the first
+    response. (2) prepare_anchor_assets._ensure_users caught only AssertionError while
+    shared.auth.request_session raises httpx.HTTPStatusError on 401, so a missing anchor
+    crashed preparation instead of falling through to the signup branch; it now treats
+    401 as missing and re-raises other HTTP failures.
+  affected_features:
+    existing: [F-017, V5-REL-05]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [API-160, REL-002, REL-05]
+    added: []
+    modified: []
+    retired: []
+  no_case_change_reason: >-
+    Both repairs live in shared infrastructure (the isolated identity factory and
+    anchor preparation), not in any Case contract or script; API-160, REL-002 and
+    REL-05 are listed only as the unchanged execution selection for regression.
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: >-
+      Every edit lives under test-e2e (shared identity factory and anchor preparation);
+      no product code changed in this record. The product error-contract fix and its UT
+      regressions belong to TENANT-DELETE-RUNTIME-TRANSPORT-20261130.
+  notes: >-
+    Defect (2) was demonstrated on the local stack on 2026-11-30: the postgres instance
+    held only suadmin, all six tenant anchors returned 401, and the official preparation
+    crashed with httpx.HTTPStatusError before creating any of them; a temporary shim
+    mapping 401 to AssertionError completed the reconciliation (6 users CREATED, 5 models
+    CREATED) and is now replaced by the in-repo fix. Defect (1) was demonstrated by REL-05
+    run 20261130T124519897656Z-REL-05: the test body passed but cleanup orphaned the
+    isolated tenant and user because the first DELETE hit the warm-up window; the orphan
+    was removed manually afterwards (DELETE 200, users cascade-deleted, tenant unlisted).
+    The registered-cleanup safety net in suite.py is unchanged: when the inline factory
+    cleanup succeeds it marks assets DELETED and the registered pass skips them. Case
+    contracts and scripts are unchanged; API-160 and REL-002 are selected as regressions
+    for the shared factory edit alongside REL-05. Responsibility routing is unchanged.
+    Post-fix verification on 2026-11-30 with the product fix hot-applied to nexent-config
+    (container source matched HEAD before the copy): API-160 PASS
+    (20261130T131144049996Z), REL-002 PASS (20261130T131201601072Z), REL-05 PASS
+    (20261130T131215886657Z) with D5_ENABLE_MUTATING_DEPLOYMENT=true and
+    D5_ISOLATED_ENVIRONMENT=true. The REL-05 cleanup exercised the new contract live:
+    nexent-config logged "Tenant deletion aborted before local cascade ... Runtime
+    service is unavailable" and the API 503 arm at 21:12:35, the factory retried at
+    21:12:38 and the cascade completed; the asset journal shows READY -> DELETED for
+    both owned assets with no ORPHANED entry, and nexent-runtime was restored by the
+    case's own finally block.
