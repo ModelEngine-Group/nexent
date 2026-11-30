@@ -99,8 +99,6 @@ Embedding models are passed in as `EmbeddingAdapter` adapters from `nexent.core.
 
 ### Kibana Deployment (Optional)
 
-<!-- TODO(image): optional: a Kibana Dev Tools or index-management screenshot; save as doc/docs/en/sdk/assets/kibana-ui.png. Note the repo's bundled deployment has no Kibana — the screenshot applies to the standalone-stack scenario only -->
-
 1. Pull the Kibana image
    ```bash
    docker pull docker.elastic.co/kibana/kibana:8.17.4

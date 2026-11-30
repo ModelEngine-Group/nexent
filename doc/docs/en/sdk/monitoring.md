@@ -64,9 +64,6 @@ OTEL_EXPORTER_OTLP_METRICS_ENABLED=false
 
 When the backend runs directly on the host, change the endpoint to `http://localhost:4318`.
 
-<!-- TODO(image): add a Phoenix UI screenshot showing the Nexent agent.run / LLM / tool trace tree; save as doc/docs/en/sdk/assets/phoenix-ui.png -->
-<!-- TODO(image): optional: Phoenix trace-detail waterfall screenshot; save as doc/docs/en/sdk/assets/phoenix-trace-waterfall.png -->
-
 ### Local Langfuse
 
 Langfuse local deployment uses the v3 architecture: Web, Worker, Postgres, ClickHouse, MinIO, Redis. The default UI port is `3001`; the initial project and API keys come from `monitoring.env`.
@@ -81,8 +78,6 @@ Access points:
 - Langfuse UI: `http://localhost:3001`
 - Default admin: `admin@nexent.com` / `nexent@4321`
 - Default project keys: `pk-lf-nexent-local` / `sk-lf-nexent-local`
-
-<!-- TODO(image): add a Langfuse UI screenshot (trace list or session view); save as doc/docs/en/sdk/assets/langfuse-ui.png -->
 
 The deploy script auto-generates `Basic base64(public_key:secret_key)` when `LANGFUSE_OTLP_AUTH_HEADER` is empty, and points the Collector at `http://langfuse-web:3000/api/public/otel`. The local default keys are for development only; production deployments must replace `LANGFUSE_NEXTAUTH_SECRET`, `LANGFUSE_SALT`, `LANGFUSE_ENCRYPTION_KEY`, database passwords, and object-storage keys.
 

@@ -499,8 +499,6 @@ agent.run                         agent
    │  └─ RealTool                  tool
 ```
 
-<!-- TODO(image): 可补充一张 Phoenix 或 Langfuse 中真实 agent.run 层级树的截图，与上方文本树对照，存放 doc/docs/zh/sdk/assets/agent-run-hierarchy.png -->
-
 FastAPI HTTP span 可以保留在最上层用于接口视角，也可以通过 `MONITORING_FASTAPI_EXCLUDED_URLS=/agent/run` 在 AI trace 视图中隐藏。
 
 ## 监控页面结构（规划）

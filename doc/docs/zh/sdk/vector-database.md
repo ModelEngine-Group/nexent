@@ -99,8 +99,6 @@ vdb_core = ElasticSearchCore(
 
 ### Kibana部署 (可选)
 
-<!-- TODO(image): 可选：Kibana Dev Tools 或索引管理界面截图，存放 doc/docs/zh/sdk/assets/kibana-ui.png；注意仓库自带部署不包含 Kibana，截图仅针对独立堆栈场景 -->
-
 1. 拉取Kibana镜像
    ```bash
    docker pull docker.elastic.co/kibana/kibana:8.17.4

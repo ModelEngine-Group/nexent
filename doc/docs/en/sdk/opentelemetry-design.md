@@ -499,8 +499,6 @@ agent.run                         agent
    │  └─ RealTool                  tool
 ```
 
-<!-- TODO(image): optionally add a real Phoenix or Langfuse screenshot of the agent.run hierarchy tree to compare with the text tree above; save as doc/docs/en/sdk/assets/agent-run-hierarchy.png -->
-
 The FastAPI HTTP span can stay at the top for an API perspective, or be hidden from AI trace views via `MONITORING_FASTAPI_EXCLUDED_URLS=/agent/run`.
 
 ## Monitoring Page Structure (Planned)

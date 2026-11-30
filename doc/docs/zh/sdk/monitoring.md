@@ -64,9 +64,6 @@ OTEL_EXPORTER_OTLP_METRICS_ENABLED=false
 
 后端直接在宿主机运行时，把 endpoint 改为 `http://localhost:4318`。
 
-<!-- TODO(image): 补充 Phoenix UI 截图（展示 Nexent agent.run / LLM / tool 的 trace 树），存放 doc/docs/zh/sdk/assets/phoenix-ui.png -->
-<!-- TODO(image): 可选：Phoenix trace 详情瀑布图截图，存放 doc/docs/zh/sdk/assets/phoenix-trace-waterfall.png -->
-
 ### 本地 Langfuse
 
 Langfuse 本地部署使用 v3 架构：Web、Worker、Postgres、ClickHouse、MinIO、Redis。默认 UI 端口为 `3001`，初始化项目和 API Key 来自 `monitoring.env`。
@@ -81,8 +78,6 @@ bash deploy.sh docker --components infrastructure,monitoring --monitoring-provid
 - Langfuse UI：`http://localhost:3001`
 - 默认管理员：`admin@nexent.com` / `nexent@4321`
 - 默认项目 Key：`pk-lf-nexent-local` / `sk-lf-nexent-local`
-
-<!-- TODO(image): 补充 Langfuse UI 截图（trace 列表或会话视图），存放 doc/docs/zh/sdk/assets/langfuse-ui.png -->
 
 部署脚本会在 `LANGFUSE_OTLP_AUTH_HEADER` 为空时自动生成 `Basic base64(public_key:secret_key)`，并让 Collector 将 trace 转发到 `http://langfuse-web:3000/api/public/otel`。本地默认密钥只适合开发验证，生产部署必须替换 `LANGFUSE_NEXTAUTH_SECRET`、`LANGFUSE_SALT`、`LANGFUSE_ENCRYPTION_KEY`、数据库密码和对象存储密钥。
 
