@@ -73,16 +73,17 @@ change:
     identically for an empty value. ASSET_OWNER already runs this pattern in production.
     Residual accepted behaviour: the fallback picks the first active tenant, so the SU's scoped
     view drifts as tenants change; with no real tenant left it returns the sentinel and scoped
-    reads are empty, while the SU can still sign in and create a tenant. Migration
-    v2.9.1_001_su_tenantless_membership.sql clears historical non-empty SU/ASSET_OWNER
-    memberships and is idempotent. It is deliberately numbered above the v2.9.0 bundle:
-    that immutable bundle contains a placeholder-reconciliation section whose stated purpose
-    is to move every active empty/sentinel membership to a real tenant, excluding only
-    ASSET_OWNER and retired accounts, so it re-binds the SU. Deploying this migration as
-    v2.9.0_020 was observed to apply and then be undone 0.24s later by the runner's cascading
-    re-apply of the bundle (updated_by='system'). Sorting after the bundle makes this the last
-    word in the same session; the bundle still re-binds on each cascade re-apply before this
-    file clears it again, so the intermediate churn is expected and the final state is
-    tenant-less. API-024 and API-025 were inspected and are unaffected; they
+    reads are empty, while the SU can still sign in and create a tenant. The
+    v2.9.1_001_su_tenantless_membership section clears historical non-empty SU/ASSET_OWNER
+    memberships and is idempotent. It is folded into v2.9.0_merged_migrations.sql as the final
+    section, with no separate migration file, because v2.9.0 is still unreleased (no v2.9 tag)
+    and the user authorized the consolidation. Position matters: the bundle's
+    placeholder-reconciliation section moves every active empty/sentinel membership to a real
+    tenant, excluding only ASSET_OWNER and retired accounts, so it re-binds the SU. Deploying
+    this as a loose v2.9.0_020 file was observed to apply and then be undone 0.24s later by the
+    runner's cascading re-apply of the bundle (updated_by='system'). As the bundle's last
+    section it always runs after that reconciliation. Editing the bundle changes its checksum,
+    so existing development installations replay the whole v2.9.0 bundle once. API-024 and
+    API-025 were inspected and are unaffected; they
     are not part of this change's execution selection. Responsibility routing resolves through
     F-017's existing 租户与资源权限 category with no new mapping.

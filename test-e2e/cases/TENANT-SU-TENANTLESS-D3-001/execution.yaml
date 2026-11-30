@@ -23,6 +23,6 @@ notes: >-
   success and failure paths. No shared factories, no existing tenant is touched,
   and no account is created or removed, so the case is non-destructive and safe
   for a shared Daily stack. Requires the v2.9.1_001_su_tenantless_membership
-  migration to have cleared any historical SU membership tenant_id. Only
+  section of v2.9.0_merged_migrations.sql to have cleared any historical SU membership tenant_id. Only
   sanitized status codes and tenant/user id comparisons are retained under
   RESULT_DIR.

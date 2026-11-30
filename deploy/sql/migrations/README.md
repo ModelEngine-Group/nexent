@@ -57,6 +57,16 @@ For the v2.9.0 release, the resource denylist migration is embedded at the end o
 `v2.9.0_merged_migrations.sql`, after the runtime replica section and the system
 configuration table definition. It has no separate migration file.
 
+The tenant-less super-administrator membership migration
+(`v2.9.1_001_su_tenantless_membership`) is embedded as the final section of
+`v2.9.0_merged_migrations.sql` and has no separate migration file. Its position is
+required, not cosmetic: the bundle's placeholder-reconciliation section moves
+every active empty/sentinel membership onto a real tenant, so a section that
+clears the SU membership must run after it. A loose `v2.9.0_020` file was observed
+to apply and then be undone by the runner's cascading re-apply of this bundle.
+The section revives a retired tenant-less row rather than updating in place,
+because `(user_id, tenant_id)` is unique across soft-deleted rows.
+
 The remote MCP per-server TLS verification switch (`ssl_verify` on
 `nexent.mcp_record_t`) is embedded as the final section of
 `v2.9.0_merged_migrations.sql`, after the resource denylist section. It has no

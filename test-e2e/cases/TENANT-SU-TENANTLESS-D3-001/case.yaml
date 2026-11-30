@@ -17,7 +17,7 @@ case:
   preconditions:
   - Nexent 本地测试全栈已启动，health check 通过；Management 与 PostgreSQL 为真实运行时，非 Mock。
   - 设置 NEXENT_TEST_HOME，目录不位于 Nexent Git 仓库内；${NEXENT_TEST_HOME}/config/users.yaml 与 secrets.env 可用。
-  - super_admin 锚点身份可登录，且已应用 v2.9.1_001_su_tenantless_membership 迁移（存量局点成员关系已置空）。
+  - super_admin 锚点身份可登录，且已应用 v2.9.0_merged_migrations.sql 的 v2.9.1_001_su_tenantless_membership 段（存量局点成员关系已置空）。
   - 至少存在一个活跃真实租户，供超管的租户上下文解析回落。
   steps:
   - order: 1
