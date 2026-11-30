@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class Provider:
     def __init__(self):
         self.wire = []
+        self.auxiliary_wire = []
         self.failure = False
         self.delay = False
         self.release = threading.Event()
@@ -23,7 +24,11 @@ class Provider:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                owner.wire.append({"path": self.path, **body})
+                # Agent execution streams; background title generation does not.
+                # Keep both, but do not let its completion order change which
+                # Agent invocation the runtime assertions inspect.
+                wire = owner.wire if body.get("stream") else owner.auxiliary_wire
+                wire.append({"path": self.path, **body})
                 if owner.failure:
                     self.send_response(400)
                     self.send_header("Content-Type", "application/json")
@@ -34,19 +39,21 @@ class Provider:
                     owner.release.wait(30)
                 answer = owner.responder(body) if owner.responder else owner.answer
                 streaming = body.get("stream", False)
+                message = {"role": "assistant", **(answer if isinstance(answer, dict) else {"content": answer})}
+                finish_reason = "tool_calls" if message.get("tool_calls") else "stop"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream" if streaming else "application/json")
                 self.end_headers()
                 try:
                     if streaming:
-                        for delta, finish in [({"role": "assistant", "content": answer}, None), ({}, "stop")]:
+                        for delta, finish in [(message, None), ({}, finish_reason)]:
                             chunk = {"id": "fixture", "object": "chat.completion.chunk", "created": 0,
                                      "model": body["model"], "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
                             self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())
                         self.wfile.write(b"data: [DONE]\n\n")
                     else:
                         response = {"id": "fixture", "object": "chat.completion", "created": 0, "model": body["model"],
-                                    "choices": [{"index": 0, "message": {"role": "assistant", "content": answer}, "finish_reason": "stop"}],
+                                    "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
                                     "usage": {"prompt_tokens": 12, "completion_tokens": 15, "total_tokens": 27}}
                         self.wfile.write(json.dumps(response).encode())
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):

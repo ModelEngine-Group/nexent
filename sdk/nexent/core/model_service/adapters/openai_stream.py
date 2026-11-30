@@ -41,6 +41,7 @@ class OpenAIStreamDecoder:
         self._content, self._reasoning, self._refusal = [], [], []
         self._calls = {}
         self._usage_raw = None
+        self._usage_diagnostic = {}
         self._unknown = []
 
     def _fail(self, category):
@@ -56,6 +57,25 @@ class OpenAIStreamDecoder:
             type=kind,
             **payload,
         )
+
+    def _update_usage(self, raw):
+        # Each frame reports a cumulative snapshot, not an increment.
+        if self._usage_diagnostic:
+            return
+        try:
+            _usage(raw, self._profile.capabilities.usage.semantics_id)
+        except ModelAdapterError as error:
+            self._usage_diagnostic["usage_diagnostic"] = error.category
+            self._usage_raw = None
+            return
+        merged = dict(self._usage_raw or {})
+        for key, value in raw.items():
+            if value is None:
+                continue
+            if key in {"prompt_tokens_details", "completion_tokens_details"}:
+                value = {**merged.get(key, {}), **{k: v for k, v in value.items() if v is not None}}
+            merged[key] = value
+        self._usage_raw = merged
 
     def _complete(self):
         if self._finish is None:
@@ -92,11 +112,17 @@ class OpenAIStreamDecoder:
             update={
                 "message_id": self._message_id,
                 "tool_calls": calls,
-                "provider_metadata": {**complete.provider_metadata, "unmapped_delta_fields": self._unknown},
+                "provider_metadata": {
+                    **complete.provider_metadata,
+                    **self._usage_diagnostic,
+                    "unmapped_delta_fields": self._unknown,
+                },
             }
         )
         self._closed = True
-        return [self._event("message_completed", message=complete, finish_reason=complete.finish_reason)]
+        # Emit one final snapshot so legacy consumers cannot sum cumulative frames.
+        events = [self._event("usage", usage=complete.usage)] if self._usage_raw is not None else []
+        return events + [self._event("message_completed", message=complete, finish_reason=complete.finish_reason)]
 
     def push(self, frame: SSEEvent) -> list[ModelEvent]:
         if self._closed:
@@ -127,12 +153,7 @@ class OpenAIStreamDecoder:
                     self._identity[key] = value
             events = []
             if body.get("usage") is not None:
-                usage = _usage(body["usage"], self._profile.capabilities.usage.semantics_id)
-                if self._usage_raw is not None and self._usage_raw != body["usage"]:
-                    self._fail("MODEL_USAGE_CONFLICT")
-                if self._usage_raw is None:
-                    self._usage_raw = body["usage"]
-                    events.append(self._event("usage", usage=usage))
+                self._update_usage(body["usage"])
             choices = body["choices"]
             if not choices:
                 if body.get("usage") is None:
@@ -214,10 +235,15 @@ class OpenAIStreamDecoder:
                 self._fail("MODEL_TOOL_CALL_LIMIT")
             self._calls[index] = {"local_id": uuid4(), "id": None, "name": [], "arguments": []}
         state = self._calls[index]
-        if "type" in raw and raw["type"] != "function":
+        kind = raw.get("type", "function")
+        # SiliconFlow uses a null type on argument fragments after binding the call.
+        if kind != "function" and not (kind is None and state["id"] is not None):
             self._fail("MODEL_TOOL_CALL_INVALID")
-        if raw.get("id") is not None:
-            value = raw["id"]
+        value = raw.get("id")
+        # Some providers repeat an empty placeholder after establishing the call identity.
+        if value == "" and state["id"] is not None:
+            value = None
+        if value is not None:
             if not isinstance(value, str) or not value.strip() or state["id"] is not None and state["id"] != value:
                 self._fail("MODEL_STREAM_IDENTITY_CONFLICT")
             state["id"] = value

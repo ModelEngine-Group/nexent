@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+
 import asyncio
 import logging
 import os
@@ -9,22 +10,90 @@ import tempfile
 from contextlib import AsyncExitStack
 from typing import Awaitable, Callable
 
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT, PERMISSION_READ
-from contracts.constants.environment import MCP_REQUEST_TIMEOUT_SECONDS, NEXENT_MCP_DOCKER_IMAGE
-from contracts.errors.exceptions import MCPConnectionError, MCPContainerError, McpNameConflictError, MCPNameIllegal, McpNotFoundError, McpPortConflictError, McpValidationError
-from contracts.tool import MCPConfigRequest
-from management.db.identity.group import query_group_ids_by_user
-from management.db.mcp.market import get_mcp_market_record_by_source_mcp_id, update_mcp_market_record
-from management.db.mcp.remote import check_enabled_mcp_name_exists, check_mcp_name_exists, create_mcp_record, delete_mcp_record_by_container_id, delete_mcp_record_by_id, get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url, get_mcp_record_by_id_and_tenant, get_mcp_records_by_tenant, update_mcp_record_by_name_and_url, update_mcp_record_container_fields_by_id, update_mcp_record_enabled_by_id, update_mcp_record_manage_fields_by_id, update_mcp_record_registry_json_by_id, update_mcp_record_status_by_id, update_mcp_status_by_name_and_url
-from management.db.tool.repository import set_mcp_tools_unavailable
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from fastmcp import Client
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
-from infrastructure.http.client import create_httpx_client
+
+from contracts.constants.constants import (
+    CAN_EDIT_ALL_USER_ROLES,
+    PERMISSION_EDIT,
+    PERMISSION_READ,
+)
+from contracts.constants.environment import NEXENT_MCP_DOCKER_IMAGE
+from contracts.errors.exceptions import (
+    MCPConnectionError,
+    MCPContainerError,
+    McpNameConflictError,
+    MCPNameIllegal,
+    McpNotFoundError,
+    McpPortConflictError,
+    McpValidationError,
+)
+from contracts.roles import has_any_role, roles_from_record
+from contracts.tool import MCPConfigRequest
+from backend.http.client import create_httpx_client
+from management.db.identity.group import query_group_ids_by_user
+from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.mcp.market import (
+    get_mcp_market_record_by_source_mcp_id,
+    update_mcp_market_record,
+)
+from management.db.mcp.remote import (
+    check_enabled_mcp_name_exists,
+    check_mcp_name_exists,
+    create_mcp_record,
+    delete_mcp_record_by_container_id,
+    delete_mcp_record_by_id,
+    get_mcp_authorization_token_by_name_and_url,
+    get_mcp_custom_headers_by_name_and_url,
+    get_mcp_record_by_id_and_tenant,
+    get_mcp_records_by_tenant,
+    update_mcp_record_by_name_and_url,
+    update_mcp_record_container_fields_by_id,
+    update_mcp_record_enabled_by_id,
+    update_mcp_record_manage_fields_by_id,
+    update_mcp_record_registry_json_by_id,
+    update_mcp_record_status_by_id,
+    update_mcp_status_by_name_and_url,
+)
+from management.db.tag.repository import TagManagementDB
+from management.db.tool.repository import set_mcp_tools_unavailable
 from management.services.mcp.common import (
     logger,
 )
 from management.services.mcp.containers import MCPContainerManager
+from management.services.mcp.health import (
+    _format_mcp_connection_error,
+    _iter_exception_chain,
+    _mcp_protocol_connect,
+    _mcp_protocol_health_check,
+    check_mcp_health_and_update_db,
+    check_mcp_service_health,
+    mcp_server_health,
+    test_mcp_connection,
+)
+from management.services.mcp.provisioning import (
+    _is_container_record,
+    add_container_mcp_service,
+    check_container_port_conflict,
+    check_container_port_conflict_records,
+    check_runtime_host_port_available,
+    suggest_container_port,
+    upload_and_start_mcp_image,
+)
+from management.services.mcp.registration import (
+    _build_mcp_headers,
+    _check_mcp_connectivity,
+    add_mcp_service,
+    add_remote_mcp_server_list,
+)
+from management.services.mcp.tools import (
+    list_mcp_service_tools_by_id,
+    refresh_mcp_service_tool_count,
+)
+from management.services.tool.configuration import (
+    _refresh_openapi_services_in_mcp,
+    delete_openapi_service,
+)
 
 
 async def update_remote_mcp_server_list(
@@ -79,7 +148,7 @@ def update_mcp_service(
     mcp_id: int,
     new_name: str,
     description: str | None,
-    server_url: str,
+    server_url: str | None,
     authorization_token: str | None,
     custom_headers: dict | None,
     config_json: dict | None,
@@ -88,6 +157,7 @@ def update_mcp_service(
     group_ids: str | None = None,
     ingroup_permission: str | None = None,
     shared_fields: dict | None = None,
+    ssl_verify: bool | None = None,
 ) -> None:
     """Update an MCP service record by ID.
 
@@ -105,6 +175,8 @@ def update_mcp_service(
         market_id: Linked market record ID
         group_ids: Comma-separated group IDs that can access this MCP
         ingroup_permission: Permission level: EDIT, READ_ONLY, PRIVATE
+        ssl_verify: Whether to verify the remote MCP server TLS certificate;
+            None keeps the stored value
 
     Raises:
         McpNotFoundError: If MCP record is not found
@@ -112,6 +184,9 @@ def update_mcp_service(
     current_record = get_mcp_record_by_id_and_tenant(mcp_id=mcp_id, tenant_id=tenant_id)
     if not current_record:
         raise McpNotFoundError("MCP record not found")
+
+    if _is_container_record(current_record) and not (server_url or "").strip():
+        server_url = current_record.get("mcp_server") or server_url
 
     # Check name uniqueness (exclude the current record itself)
     if new_name != current_record.get("mcp_name"):
@@ -146,6 +221,7 @@ def update_mcp_service(
         group_ids=group_ids,
         ingroup_permission=ingroup_permission,
         shared_fields=shared_fields,
+        ssl_verify=ssl_verify,
     )
 
 
@@ -194,8 +270,12 @@ async def update_mcp_service_enabled(
         if isinstance(current_record.get("custom_headers"), dict)
         else None
     )
+    ssl_verify = current_record.get("ssl_verify", True)
 
-    if _is_container_record(current_record):
+    config_json = current_record.get("config_json")
+    # Uploaded images have no rebuild configuration. Toggle their availability
+    # and retain the running container ID for deletion.
+    if _is_container_record(current_record) and config_json:
         if enabled:
             port = current_record.get("container_port")
             if port is None:
@@ -249,7 +329,6 @@ async def update_mcp_service_enabled(
                 if not check_runtime_host_port_available(port):
                     raise McpPortConflictError(f"Port {port} is already in use")
 
-            config_json = current_record.get("config_json")
             if not isinstance(config_json, dict):
                 raise McpValidationError(
                     "Container configuration is missing, cannot rebuild container"
@@ -351,10 +430,11 @@ async def update_mcp_service_enabled(
             )
         else:
             current_container_id = current_record.get("container_id")
-            if current_container_id and current_record.get("config_json"):
+            if current_container_id:
                 try:
                     manager = MCPContainerManager()
-                    await manager.stop_mcp_container(current_container_id)
+                    if await manager.stop_mcp_container(current_container_id):
+                        current_container_id = None
                 except Exception as exc:
                     logger.warning(
                         f"Failed to stop container {current_container_id}: {exc}"
@@ -363,7 +443,7 @@ async def update_mcp_service_enabled(
                 mcp_id=mcp_id,
                 tenant_id=tenant_id,
                 user_id=user_id,
-                container_id=None,
+                container_id=current_container_id,
                 container_port=current_record.get("container_port"),
                 mcp_server=current_record.get("mcp_server"),
                 status=None,
@@ -371,7 +451,6 @@ async def update_mcp_service_enabled(
     elif enabled:
         server_url = current_record.get("mcp_server")
         # Skip MCP protocol check for API-type MCPs
-        config_json = current_record.get("config_json")
         api_type = isinstance(config_json, dict) and "openapi" in config_json
         if api_type:
             update_mcp_record_status_by_id(
@@ -385,6 +464,7 @@ async def update_mcp_service_enabled(
                 remote_mcp_server=server_url,
                 authorization_token=authorization_token,
                 custom_headers=custom_headers,
+                ssl_verify=ssl_verify,
             )
             update_mcp_record_status_by_id(
                 mcp_id=mcp_id,
@@ -441,10 +521,6 @@ async def delete_mcp_service(
         # API-to-MCP services have a separate service record and all their
         # persisted tools use the shared ``outer-apis`` usage value.
         try:
-            from management.services.tool.configuration import (
-                _refresh_openapi_services_in_mcp,
-                delete_openapi_service,
-            )
 
             delete_openapi_service(
                 service_name=current_record.get("mcp_name") or "",
@@ -471,9 +547,8 @@ async def delete_mcp_service(
         tenant_id=tenant_id,
         user_id=user_id,
     )
-    from management.services.tag.library import TagManagementService
 
-    TagManagementService.cleanup_resource_assignments(
+    TagManagementDB.soft_delete_resource_assignments(
         tenant_id, "mcp_service", str(mcp_id), user_id
     )
 
@@ -500,42 +575,25 @@ async def delete_mcp_by_container_id(
         user_id=user_id,
     )
     if deleted_mcp_id is not None:
-        from management.services.tag.library import TagManagementService
 
-        TagManagementService.cleanup_resource_assignments(
+        TagManagementDB.soft_delete_resource_assignments(
             tenant_id, "mcp_service", str(deleted_mcp_id), user_id
         )
 
 
-async def get_remote_mcp_server_list(
-    tenant_id: str,
-    user_id: str | None = None,
-    is_need_auth: bool = True,
-) -> list[dict]:
-    """Get list of remote MCP servers with full details.
-
-    Args:
-        tenant_id: Tenant ID
-        user_id: User ID for permission checking
-        is_need_auth: Whether to include authorization tokens
-
-    Returns:
-        List of MCP server records with all fields including container_id, description,
-        enabled, source, update_time, tags, container_port, registry_json, config_json,
-        container_status, and authorization_token
-    """
+def list_visible_mcp_records(
+    tenant_id: str, user_id: str | None, *, strict: bool = False,
+) -> tuple[list[dict], list[str] | None]:
+    """Load MCP records and group membership without querying container status."""
     mcp_records = get_mcp_records_by_tenant(tenant_id=tenant_id)
-    mcp_records_list = []
-    can_edit_all = False
     user_groups: list[str] | None = None
     if user_id:
-        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-        user_role = str(user_tenant_record.get("user_role") or "").upper()
-        can_edit_all = user_role in CAN_EDIT_ALL_USER_ROLES
         try:
             raw_groups = query_group_ids_by_user(user_id) or []
             user_groups = [str(g) for g in raw_groups]
         except Exception:
+            if strict:
+                raise
             user_groups = []
 
     if user_groups is not None:
@@ -565,6 +623,22 @@ async def get_remote_mcp_server_list(
             f"total={len(mcp_records)}, filtered={len(filtered_records)}"
         )
         mcp_records = filtered_records
+    return mcp_records, user_groups
+
+
+async def get_remote_mcp_server_list(
+    tenant_id: str,
+    user_id: str | None = None,
+    is_need_auth: bool = True,
+) -> list[dict]:
+    """Get visible remote MCP servers with connection and container details."""
+    can_edit_all = False
+    if user_id:
+        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
+        user_role = roles_from_record(user_tenant_record)
+        can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
+    mcp_records, user_groups = list_visible_mcp_records(tenant_id, user_id)
+    mcp_records_list = []
 
     container_status_map = {}
     try:
@@ -642,6 +716,7 @@ async def get_remote_mcp_server_list(
             "group_ids": record.get("group_ids"),
             "ingroup_permission": record.get("ingroup_permission"),
             "shared_fields": record.get("shared_fields"),
+            "ssl_verify": record.get("ssl_verify", True),
         }
         if is_need_auth:
             record_dict["authorization_token"] = record.get("authorization_token")
@@ -671,8 +746,8 @@ def attach_mcp_container_permissions(
     can_edit_all = False
     if user_id:
         user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-        user_role = str(user_tenant_record.get("user_role") or "").upper()
-        can_edit_all = user_role in CAN_EDIT_ALL_USER_ROLES
+        user_role = roles_from_record(user_tenant_record)
+        can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
 
     created_by_by_container_id = {}
     try:
@@ -719,7 +794,7 @@ async def get_mcp_record_by_id(
             the user cannot see in the list view are treated as not found
 
     Returns:
-        Dictionary containing mcp_name, mcp_server, authorization_token, and custom_headers, or None if not found
+        Dictionary containing mcp_name, mcp_server, authorization_token, custom_headers, and ssl_verify, or None if not found
     """
     mcp_record = get_mcp_record_by_id_and_tenant(mcp_id=mcp_id, tenant_id=tenant_id)
     if not mcp_record:
@@ -740,35 +815,5 @@ async def get_mcp_record_by_id(
         "mcp_server": mcp_record.get("mcp_server"),
         "authorization_token": mcp_record.get("authorization_token"),
         "custom_headers": mcp_record.get("custom_headers"),
+        "ssl_verify": mcp_record.get("ssl_verify", True),
     }
-
-
-from management.services.mcp.health import (
-    _format_mcp_connection_error,
-    _iter_exception_chain,
-    _mcp_protocol_connect,
-    _mcp_protocol_health_check,
-    check_mcp_health_and_update_db,
-    check_mcp_service_health,
-    mcp_server_health,
-    test_mcp_connection,
-)
-from management.services.mcp.provisioning import (
-    _is_container_record,
-    add_container_mcp_service,
-    check_container_port_conflict,
-    check_container_port_conflict_records,
-    check_runtime_host_port_available,
-    suggest_container_port,
-    upload_and_start_mcp_image,
-)
-from management.services.mcp.registration import (
-    _build_mcp_headers,
-    _check_mcp_connectivity,
-    add_mcp_service,
-    add_remote_mcp_server_list,
-)
-from management.services.mcp.tools import (
-    list_mcp_service_tools_by_id,
-    refresh_mcp_service_tool_count,
-)

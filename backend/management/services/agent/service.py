@@ -1,31 +1,69 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+
+# Monitoring utilities: bind Agent metadata once at the request boundary.
+
+# Import monitoring utilities
+
+
+from management.services.agent.icon import read_icon_image, upload_icon_image, validate_icon_image
 import logging
 from collections import deque
 from typing import Optional
 from uuid import uuid4
 
-from contracts.agent import AgentUnavailableReason
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
-from contracts.constants.constants import LANGUAGE
-from contracts.constants.constants import MODEL_CONFIG_MAPPING
+from contracts.agent import (
+    AgentInfoRequest,
+    AgentNameBatchCheckRequest,
+    AgentNameBatchRegenerateRequest,
+    AgentUnavailableReason,
+)
+from contracts.authentication import AuthenticatedIdentity
+from contracts.constants.constants import (
+    CAN_EDIT_ALL_USER_ROLES,
+    LANGUAGE,
+    MODEL_CONFIG_MAPPING,
+)
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AgentNotFoundError, AgentRelationValidationError, AppException, ForbiddenError, TenantResourceLimitError
-from contracts.agent import AgentInfoRequest, AgentNameBatchCheckRequest, AgentNameBatchRegenerateRequest
+from contracts.errors.exceptions import (
+    AgentNotFoundError,
+    AgentRelationValidationError,
+    AppException,
+    ForbiddenError,
+    ResourceBindingError,
+    TenantResourceLimitError,
+)
+from contracts.roles import has_any_role, roles_from_record
 from contracts.skill import SkillInstanceInfoRequest
 from contracts.tool import ToolInstanceInfoRequest
 from management.db.a2a import repository as a2a_agent_db
-from management.db.skill import repository as skill_db
 from management.db.a2a.repository import query_external_sub_agents
-from management.db.agent.repository import batch_search_agent_display_names, create_agent, is_system_agent, query_all_agent_info_by_tenant_id, query_sub_agent_relations, query_sub_agents_id_list, search_agent_info_by_agent_id, update_agent, update_agent_icon, update_related_agents
-from management.db.agent.version import batch_query_current_version_nos, batch_search_version_names, query_current_version_no
-from management.db.model.repository import get_model_by_model_id
-from management.db.tool.repository import create_or_update_tool_by_tool_info, query_all_enabled_tool_instances, query_tool_instances_by_agent_id, query_tool_instances_by_id, query_tools_by_ids, search_tools_for_sub_agent
+from management.db.agent.repository import (
+    batch_search_agent_display_names,
+    create_agent,
+    is_system_agent,
+    query_all_agent_info_by_tenant_id,
+    query_sub_agent_relations,
+    query_sub_agents_id_list,
+    search_agent_info_by_agent_id,
+    update_agent,
+    update_agent_icon,
+    update_related_agents,
+)
+from management.db.agent.version import (
+    batch_query_current_version_nos,
+    batch_search_version_names,
+    query_current_version_no,
+)
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.services.agent.icon import (
-    read_icon_image,
-    upload_icon_image,
-    validate_icon_image,
+from management.db.model.repository import get_model_by_model_id
+from management.db.skill import repository as skill_db
+from management.db.tool.repository import (
+    create_or_update_tool_by_tool_info,
+    query_all_enabled_tool_instances,
+    query_tool_instances_by_agent_id,
+    query_tools_by_ids,
+    search_tools_for_sub_agent,
 )
 from management.services.agent.naming import (
     check_agent_value_duplicate,
@@ -61,15 +99,6 @@ from management.utils.serialization import convert_list_to_string, convert_strin
 logger = logging.getLogger(__name__)
 
 
-from management.services.agent.execution import (
-    _agent_run_identifier,
-    _cancel_task_on_runtime_signal,
-    _cleanup_channel_later,
-    _consume_agent_stream_producer,
-    _poll_runtime_cancel_signal,
-    _stream_agent_chunks,
-    shutdown_agent_stream_tasks,
-)
 from management.services.agent.management import (
     clear_agent_new_mark_impl,
     delete_agent_impl,
@@ -78,25 +107,17 @@ from management.services.agent.management import (
     list_agent_page_impl,
     list_all_agent_info_impl,
 )
+from management.services.agent.naming import (
+    check_agent_value_duplicate,
+    generate_unique_agent_value,
+    regenerate_agent_value,
+)
 from management.services.agent.policy import (
     build_sandbox_policy,
     get_sandbox_minio_client,
 )
-from management.services.agent.run import (
-    generate_stream,
-    is_agent_running,
-    prepare_agent_run,
-    run_agent_background,
-    save_messages,
-    stop_agent_tasks,
-)
 from management.services.agent.stream import (
     finalize_buffered_unit_fragments as _finalize_buffered_unit_fragments,
-)
-from management.services.agent.subscription import (
-    _detect_resume_position,
-    _resolve_user_tenant_language,
-    run_agent_stream,
 )
 from management.services.agent.transfer import (
     _collect_skill_names_from_tree,
@@ -115,6 +136,23 @@ from management.services.agent.transfer import (
     import_agent_impl,
     import_agent_with_skills_impl,
 )
+from management.services.configuration.tenant.settings import tenant_config_manager
+from management.services.conversation.service import (
+    generate_conversation_title_service,  # noqa: F401 - compatibility patch point
+    save_message_unit,  # noqa: F401 - retained as a compatibility re-export
+    update_unit_status,  # noqa: F401 - retained as a compatibility re-export
+)
+from management.services.permission.asset_owner import resolve_agent_list_permission
+from management.services.permission.identity.display import enrich_cas_usernames
+from management.services.skill.service import SkillService
+from management.utils.serialization import (
+    convert_list_to_string,
+    convert_string_to_list,
+)
+from nexent.core.concurrency import run_blocking
+
+logger = logging.getLogger(__name__)
+
 
 __all__ = (
     "_get_user_group_ids",
@@ -141,22 +179,6 @@ __all__ = (
     "build_sandbox_policy",
     "get_sandbox_minio_client",
     "_finalize_buffered_unit_fragments",
-    "_cleanup_channel_later",
-    "_consume_agent_stream_producer",
-    "_poll_runtime_cancel_signal",
-    "_cancel_task_on_runtime_signal",
-    "_resolve_user_tenant_language",
-    "_stream_agent_chunks",
-    "_agent_run_identifier",
-    "prepare_agent_run",
-    "save_messages",
-    "generate_stream",
-    "_detect_resume_position",
-    "run_agent_stream",
-    "run_agent_background",
-    "shutdown_agent_stream_tasks",
-    "stop_agent_tasks",
-    "is_agent_running",
 )
 
 
@@ -289,11 +311,8 @@ async def regenerate_agent_name_batch_impl(
                 exclude_agent_id=item.agent_id,
             ):
                 try:
-                    values[field_key] = await run_blocking(
-                        "regenerate-agent-value",
-                        regenerate_agent_value,
-                        lane="model-tool-io",
-                        owner="config",
+                    values[field_key] = await regenerate_agent_value(
+                        user_id=identity.user_id,
                         field_key=field_key,
                         original_value=value,
                         existing_values=list(existing_by_field[field_key]),
@@ -354,8 +373,8 @@ async def get_agent_info_impl(
     if user_id is not None:
         try:
             user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-            user_role = str(user_tenant_record.get("user_role") or "").upper()
-            can_edit_all = user_role in CAN_EDIT_ALL_USER_ROLES
+            user_role = roles_from_record(user_tenant_record)
+            can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
 
             # Permission logic (same as agent list, including ASSET_OWNER read-only override)
             agent_info["permission"] = resolve_agent_list_permission(
@@ -562,51 +581,9 @@ async def get_agent_info_impl(
     return agent_info
 
 
-def _validate_requested_output_tokens_for_agent(
-    request: AgentInfoRequest,
-    tenant_id: str,
-) -> None:
-    requested_output_tokens = request.requested_output_tokens
-    if requested_output_tokens is None:
-        return
-
-    # Validate against every configured model — the user can switch models at
-    # chat time, so requested_output_tokens must not exceed any model's limit.
-    model_ids = list(request.model_ids or [])
-    if not model_ids and request.agent_id is not None:
-        try:
-            existing_agent = search_agent_info_by_agent_id(
-                agent_id=request.agent_id,
-                tenant_id=tenant_id,
-                version_no=request.version_no,
-            )
-            model_ids = list(existing_agent.get("model_ids") or [])
-        except Exception as exc:
-            logger.warning(
-                "Could not resolve existing agent models for requested_output_tokens validation: %s",
-                exc,
-            )
-
-    if not model_ids:
-        return
-
-    for model_id in model_ids:
-        model_info = get_model_by_model_id(model_id, tenant_id=tenant_id)
-        max_output_tokens = model_info.get("max_output_tokens") if model_info else None
-        if (
-            max_output_tokens is not None
-            and requested_output_tokens > max_output_tokens
-        ):
-            model_display = (
-                model_info.get("display_name") if model_info else f"model_id={model_id}"
-            )
-            raise AppException(
-                ErrorCode.COMMON_PARAMETER_INVALID,
-                (
-                    f"requested_output_tokens ({requested_output_tokens}) cannot exceed "
-                    f"max_output_tokens ({max_output_tokens}) of model '{model_display}'"
-                ),
-            )
+def _normalize_agent_output_reserve(request: AgentInfoRequest) -> None:
+    """Retire historical Agent reserves; output limits belong to saved outlets."""
+    request.requested_output_tokens = None
 
 
 def _validate_agent_relationships(request: AgentInfoRequest, tenant_id: str):
@@ -692,7 +669,7 @@ async def update_agent_info_impl(
             "example_questions cannot exceed 6 items",
         )
 
-    _validate_requested_output_tokens_for_agent(request, tenant_id)
+    _normalize_agent_output_reserve(request)
 
     existing_agent = None
     if request.agent_id is not None:
@@ -724,15 +701,66 @@ async def update_agent_info_impl(
     if agent_id is not None:
         agent_record = search_agent_info_by_agent_id(agent_id, tenant_id)
         user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-        user_role = str(user_tenant_record.get("user_role") or "").upper()
+        user_role = roles_from_record(user_tenant_record)
         permission = resolve_agent_list_permission(
             user_role=user_role,
             agent=agent_record,
             user_id=user_id,
-            can_edit_all=user_role in CAN_EDIT_ALL_USER_ROLES,
+            can_edit_all=has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES),
         )
         if permission != "EDIT":
             raise ForbiddenError("You do not have permission to edit this agent")
+
+    existing_instances = []
+    enabled_set = set()
+    if request.enabled_tool_ids is not None:
+        from management.services.configuration.resource_denylist import load_tool_denylist
+
+        tools = query_tools_by_ids(list(set(request.enabled_tool_ids)))
+        enabled_set = {tool["tool_id"] for tool in tools if tool.get("is_available") is not False}
+        if agent_id is not None:
+            existing_instances = query_tool_instances_by_agent_id(agent_id, tenant_id)
+        existing_enabled = {item["tool_id"] for item in existing_instances if item.get("enabled")}
+        new_tool_ids = enabled_set - existing_enabled
+        if new_tool_ids:
+            denylist = load_tool_denylist(tenant_id)
+            if any(denylist.blocks(tool.get("name"), tool["tool_id"]) for tool in tools if tool["tool_id"] in new_tool_ids):
+                raise ResourceBindingError("resource_blocked")
+
+    existing_skill_instances = None
+    requested_skills = getattr(request, "skill_instances", None)
+    if isinstance(requested_skills, list) or request.enabled_skill_ids is not None:
+        from management.services.configuration.resource_denylist import load_tool_denylist
+
+        selected_skills = ({item.skill_id for item in requested_skills if item.enabled}
+                           if isinstance(requested_skills, list) else set(request.enabled_skill_ids or []))
+        if isinstance(requested_skills, list):
+            seen_skill_ids = set()
+            for item in requested_skills:
+                if item.skill_id in seen_skill_ids:
+                    raise ValueError(f"Duplicate skill_id in skill_instances: {item.skill_id}")
+                seen_skill_ids.add(item.skill_id)
+            valid_skills = skill_db.get_valid_skill_ids(tenant_id=tenant_id, skill_ids=list(selected_skills))
+            missing_skills = selected_skills - valid_skills
+            if missing_skills:
+                raise AppException(ErrorCode.COMMON_PARAMETER_INVALID,
+                                   "skill_instances contains invalid or unavailable "
+                                   f"skill IDs: {sorted(missing_skills)}")
+        raw_version = getattr(request, "version_no", 0)
+        skill_version = raw_version if isinstance(raw_version, int) else 0
+        existing_skills = (skill_db.query_skill_instances_by_agent_id(agent_id, tenant_id, version_no=skill_version)
+                           if agent_id is not None else [])
+        existing_skill_instances = existing_skills
+        new_skills = selected_skills - {item["skill_id"] for item in existing_skills if item.get("enabled")}
+        if new_skills:
+            policy = load_tool_denylist(tenant_id)
+            if any(policy.blocks_skill(None, skill_id) for skill_id in new_skills):
+                raise ResourceBindingError("resource_blocked")
+            if any(ref.startswith("skill:") for ref in policy.global_resources):
+                names = skill_db.query_skill_names_by_ids(tenant_id, sorted(new_skills))
+                if any(policy.blocks_skill(item["name"], item["skill_id"]) for item in names):
+                    raise ResourceBindingError("resource_blocked")
+
     try:
         if agent_id is None:
             # Create agent - automatically set group_ids to current user's groups
@@ -768,9 +796,16 @@ async def update_agent_info_impl(
                     if request.is_main_agent is not None
                     else True,
                     "provide_run_summary": request.provide_run_summary,
+                    "enable_context_manager": request.enable_context_manager
+                    if request.enable_context_manager is not None
+                    else True,
                     "allow_chat_metadata": request.allow_chat_metadata
                     if request.allow_chat_metadata is not None
                     else False,
+                    "allow_mcp_header_passthrough": request.allow_mcp_header_passthrough
+                    if request.allow_mcp_header_passthrough is not None
+                    else False,
+                    **({"enable_memory": request.enable_memory} if request.enable_memory is not None else {}),
                     "enable_protocol_repair_retry": request.enable_protocol_repair_retry
                     if request.enable_protocol_repair_retry is not None
                     else False,
@@ -805,16 +840,6 @@ async def update_agent_info_impl(
     # Handle enabled tools saving when provided
     try:
         if request.enabled_tool_ids is not None and agent_id is not None:
-            requested_enabled_set = set(request.enabled_tool_ids)
-            available_tools = query_tools_by_ids(list(requested_enabled_set))
-            enabled_set = {
-                tool["tool_id"]
-                for tool in available_tools
-                if tool.get("is_available") is not False
-            }
-            # Query existing tool instances for this agent
-            existing_instances = query_tool_instances_by_agent_id(agent_id, tenant_id)
-
             # Handle unselected tool（already exist instance）→ enabled=False
             for instance in existing_instances:
                 inst_tool_id = instance.get("tool_id")
@@ -854,6 +879,8 @@ async def update_agent_info_impl(
                     tenant_id=tenant_id,
                     user_id=user_id,
                 )
+    except ResourceBindingError:
+        raise
     except Exception as e:
         logger.error(f"Failed to update agent tools: {str(e)}")
         raise ValueError(f"Failed to update agent tools: {str(e)}")
@@ -886,24 +913,9 @@ async def update_agent_info_impl(
             else:
                 enabled_set = set(request.enabled_skill_ids or [])
 
-            if has_structured_skill_instances:
-                valid_skill_ids = skill_db.get_valid_skill_ids(
-                    tenant_id=tenant_id,
-                    skill_ids=list(enabled_set),
-                )
-                missing_skill_ids = enabled_set - valid_skill_ids
-                if missing_skill_ids:
-                    raise AppException(
-                        ErrorCode.COMMON_PARAMETER_INVALID,
-                        (
-                            "skill_instances contains invalid or unavailable "
-                            f"skill IDs: {sorted(missing_skill_ids)}"
-                        ),
-                    )
-
             # Query existing skill instances for this agent
-            existing_instances = skill_db.query_skill_instances_by_agent_id(
-                agent_id, tenant_id, version_no=request_version_no
+            existing_instances = existing_skill_instances if existing_skill_instances is not None else (
+                skill_db.query_skill_instances_by_agent_id(agent_id, tenant_id, version_no=request_version_no)
             )
 
             # Handle unselected skill (already exist instance) -> enabled=False
@@ -949,7 +961,7 @@ async def update_agent_info_impl(
                     user_id=user_id,
                     version_no=request_version_no,
                 )
-    except AppException:
+    except (AppException, ResourceBindingError):
         raise
     except Exception as e:
         logger.error(f"Failed to update agent skills: {str(e)}")

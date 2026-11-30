@@ -17,15 +17,15 @@ from shared.http import client, assert_status
 
 def product_db():
     apply_product_postgres_env()
-    for directory in (repo_root()/'backend', repo_root()/'sdk'):
+    for directory in (repo_root(), repo_root()/'backend', repo_root()/'sdk'):
         if str(directory) not in sys.path: sys.path.insert(0,str(directory))
 
 
 def revoke_owned_share(token, identity):
     product_db()
     from management.db.conversation.share import revoke_conversation_share
-    from management.utils.orm import as_dict
-    from management.db.client import get_db_session
+    from infrastructure.rdb.orm import as_dict
+    from infrastructure.rdb.client import get_db_session
     from management.db.models import ConversationShare
     from sqlalchemy import select
     # Ownership validation must not depend on the public expiry filter. A share
@@ -48,7 +48,10 @@ async def prepare_share_assets(identity):
         'service':'config','identity':identity.id,'method':'DELETE',
         'path':f'/file/storage/{quote(object_name,safe="/")}','allowed_statuses':[200,404]})
     product_db()
+    from infrastructure.system_configuration.runtime import load_system_configuration
     from management.db.conversation.repository import create_conversation_message
+
+    load_system_configuration()
     scopes=[]
     for role in ('bound','other'):
         conversation=await _create_conversation(identity,'Isolated share '+role)

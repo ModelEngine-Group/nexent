@@ -1,3 +1,4 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 // User type definition - contains only basic user information
 import type { USER_ROLES } from "@/const/auth";
 
@@ -8,6 +9,7 @@ export interface User {
   email: string;
   username?: string | null;
   role: UserRole;
+  roles?: UserRole[];
   avatarUrl?: string;
   tenantId?: string;
   authProvider?: "local" | "cas";
@@ -81,13 +83,13 @@ export interface SessionResponse {
   error: ErrorResponse | null;
 }
 
-// Current user info response type (includes permissions and accessible routes)
+// Current user info response type (includes permissions and stored page identifiers)
 // Backend returns user data directly, not nested under "user" property
 export interface AuthInfoResponse {
   user: User & {
     groupIds: number[];
     permissions: string[];
-    accessibleRoutes: string[];
+    accessiblePages: string[];
   };
 }
 

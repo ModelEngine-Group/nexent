@@ -2,6 +2,7 @@
 
 import types
 import importlib.machinery
+import json
 import pytest
 from unittest.mock import patch, MagicMock, AsyncMock
 import unittest
@@ -29,9 +30,9 @@ minio_mock._ensure_bucket_exists = MagicMock()
 minio_mock.client = MagicMock()
 patch('nexent.storage.storage_client_factory.create_storage_client_from_config', return_value=storage_client_mock).start()
 patch('nexent.storage.minio_config.MinIOStorageConfig.validate', lambda self: None).start()
-patch('management.db.client.MinioClient', return_value=minio_mock).start()
-patch('management.db.client.MinioClient', return_value=minio_mock).start()
-patch('management.db.client.minio_client', minio_mock).start()
+patch('infrastructure.object_storage.client.MinioClient', return_value=minio_mock).start()
+patch('infrastructure.object_storage.client.MinioClient', return_value=minio_mock).start()
+patch('infrastructure.object_storage.client.minio_client', minio_mock).start()
 patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 
 # Import exception classes
@@ -468,7 +469,18 @@ class TestRefreshToken:
             data = response.json()
             assert data["message"] == "Token refresh successful"
             assert "session" in data["data"]
-            mock_refresh.assert_called_once_with("old_token", "old_refresh_token")
+            mock_refresh.assert_called_once_with("old_token", "old_refresh_token", None)
+
+    def test_refresh_token_at_absolute_limit(self):
+        with patch("management.api.identity.user_management.refresh_user_token", return_value=None):
+            response = client.post(
+                "/user/refresh_token",
+                json={"refresh_token": "current_refresh_token"},
+                headers={"Authorization": "Bearer current_token"},
+            )
+
+        assert response.status_code == HTTPStatus.NO_CONTENT
+        assert response.content == b""
 
     def test_refresh_token_no_authorization(self):
         """Test token refresh without authorization header"""
@@ -493,6 +505,41 @@ class TestRefreshToken:
         data = response.json()
         assert data["detail"] == "No refresh token provided"
 
+    @pytest.mark.parametrize("body", [[], "invalid", None])
+    def test_refresh_rejects_non_object_json(self, body):
+        response = client.post(
+            "/user/refresh_token",
+            content=json.dumps(body),
+            headers={"Authorization": "Bearer token", "Content-Type": "application/json"},
+        )
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        assert response.json() == {"detail": "No refresh token provided"}
+
+    @pytest.mark.parametrize(("conflict", "status"), [(False, 401), (True, 409)])
+    def test_refresh_maps_domain_rejections_and_forwards_request_id(self, conflict, status):
+        from management.services.permission.identity.local_session import RefreshConflict
+
+        detail = "Session refresh was already processed" if conflict else "Invalid or expired access token"
+        error = RefreshConflict(detail) if conflict else UnauthorizedError(detail)
+        with patch("management.api.identity.user_management.refresh_user_token", side_effect=error) as refresh:
+            response = client.post(
+                "/user/refresh_token",
+                json={"refresh_token": "fixture-refresh"},
+                headers={"Authorization": "Bearer access", "X-Refresh-Request-Id": "fixture-request-id"},
+            )
+        assert response.status_code == status
+        assert response.json() == {"detail": detail}
+        refresh.assert_awaited_once_with("access", "fixture-refresh", "fixture-request-id")
+
+    def test_refresh_rejects_malformed_request_identifier(self):
+        response = client.post(
+            "/user/refresh_token",
+            headers={"Authorization": "Bearer token", "X-Refresh-Request-Id": "short"},
+            json={"refresh_token": "a" * 32},
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"] == "Invalid refresh request identifier"
+
     def test_refresh_token_error(self):
         """Test token refresh with error"""
         with patch('management.api.identity.user_management.refresh_user_token') as mock_refresh:
@@ -514,12 +561,29 @@ class TestLogout:
         assert client.post("/user/logout").status_code == 200
 
     def test_invalid_jwt_cannot_revoke_arbitrary_cas_sid(self):
-        with patch("management.api.identity.user_management.get_current_user_id", side_effect=UnauthorizedError("invalid")), patch("management.db.identity.cas_session.revoke_cas_session_by_session_id") as revoke:
+        with patch("management.api.identity.user_management.get_current_user_id", side_effect=UnauthorizedError("invalid")), patch("management.api.identity.user_management.revoke_cas_session_by_session_id") as revoke:
             assert client.post("/user/logout", headers={"Authorization":"Bearer forged"}).status_code == 200
             revoke.assert_not_called()
 
+    def test_local_logout_revokes_only_the_authenticated_local_session(self):
+        base = "management.api.identity.user_management"
+        with (
+            patch(f"{base}.get_current_user_id", return_value=("user", "tenant")),
+            patch(f"{base}.extract_session_id_from_authorization", return_value="local:session"),
+            patch(f"{base}.revoke_local_session") as revoke_local,
+            patch(f"{base}.revoke_cas_session_by_session_id") as revoke_cas,
+            patch(f"{base}.build_logout_url") as cas_url,
+        ):
+            response = client.post("/user/logout", headers={"Authorization": "Bearer valid"})
+
+        assert response.status_code == HTTPStatus.OK
+        assert response.json()["message"] == "Logout successful"
+        revoke_local.assert_called_once_with("local:session", "user")
+        revoke_cas.assert_not_called()
+        cas_url.assert_not_called()
+
     def test_valid_cas_logout_revokes_session_and_returns_url(self):
-        with patch("management.api.identity.user_management.get_current_user_id",return_value=("u","t")), patch("management.api.identity.user_management.extract_session_id_from_authorization",return_value="sid"), patch("management.api.identity.user_management.build_logout_url",return_value="https://cas.example.com/logout"), patch("management.db.identity.cas_session.revoke_cas_session_by_session_id") as revoke:
+        with patch("management.api.identity.user_management.get_current_user_id",return_value=("u","t")), patch("management.api.identity.user_management.extract_session_id_from_authorization",return_value="sid"), patch("management.api.identity.user_management.build_logout_url",return_value="https://cas.example.com/logout"), patch("management.api.identity.user_management.revoke_cas_session_by_session_id") as revoke:
             response=client.post("/user/logout",headers={"Authorization":"Bearer valid"})
             assert response.status_code==200
             assert response.json()["data"]["cas_logout_url"]=="https://cas.example.com/logout"
@@ -680,7 +744,7 @@ class TestCurrentUserInfo:
                 "user_email": "test@example.com",
                 "user_role": "USER",
                 "permissions": ["agent:create", "agent:read"],
-                "accessibleRoutes": ["chat", "agents"]
+                "accessiblePages": ["chat", "agents"]
             }
         }
         mock_get_user_info.return_value = mock_user_info
@@ -701,7 +765,7 @@ class TestCurrentUserInfo:
         assert data["data"]["user"]["auth_provider"] == "local"
         assert data["data"]["user"]["permissions"] == [
             "agent:create", "agent:read"]
-        assert data["data"]["user"]["accessibleRoutes"] == ["chat", "agents"]
+        assert data["data"]["user"]["accessiblePages"] == ["chat", "agents"]
         mock_get_user_info.assert_called_once_with("user123")
 
     @patch('management.api.identity.user_management.extract_session_id_from_authorization')
@@ -728,7 +792,7 @@ class TestCurrentUserInfo:
                 "user_email": "test@example.com",
                 "user_role": "USER",
                 "permissions": ["agent:read"],
-                "accessibleRoutes": ["chat"]
+                "accessiblePages": ["chat"]
             }
         }
 
@@ -743,6 +807,21 @@ class TestCurrentUserInfo:
         assert data["data"]["user"]["username"] == "CAS User"
         mock_extract_session_id.assert_called_once_with("Bearer cas-token")
         mock_get_provider_username.assert_called_once_with("user123", "cas")
+
+    @patch("management.api.identity.user_management.extract_session_id_from_authorization", return_value="local:123")
+    @patch("management.api.identity.user_management.get_provider_username")
+    @patch("management.api.identity.user_management.validate_token", return_value=(True, MockUser("user123", "test@example.com")))
+    @patch("management.api.identity.user_management.get_user_info", new_callable=AsyncMock)
+    def test_current_user_info_marks_local_session_as_local(
+        self, mock_get_user_info, mock_validate_token, mock_get_provider_username, mock_extract_session_id,
+    ):
+        mock_get_user_info.return_value = {"user": {"user_id": "user123"}}
+
+        response = client.get("/user/current_user_info", headers={"Authorization": "Bearer local-token"})
+
+        assert response.status_code == HTTPStatus.OK
+        assert response.json()["data"]["user"]["auth_provider"] == "local"
+        mock_get_provider_username.assert_not_called()
 
     def test_current_user_info_no_authorization(self):
         """Test current user info retrieval without authorization header"""
@@ -793,6 +872,10 @@ class TestCurrentUserInfo:
 
 
 class TestRevokeUserAccount:
+    @pytest.fixture(autouse=True)
+    def authoritative_roles(self, mocker):
+        self.role_context = mocker.patch("management.api.identity.user_management.get_current_user_context", return_value=("user", "tenant", ("USER",)))
+
     """Tests for the /user/revoke endpoint"""
 
     @patch('management.api.identity.user_management.delete_user_and_cleanup', new_callable=AsyncMock)
@@ -817,6 +900,7 @@ class TestRevokeUserAccount:
     @patch('management.api.identity.user_management.get_current_user_id')
     def test_revoke_forbidden_admin(self, mock_get_ids, mock_validate):
         mock_get_ids.return_value = ("admin123", "tenant456")
+        self.role_context.return_value = ("admin123", "tenant456", ("ADMIN",))
         user = MagicMock()
         user.user_metadata = {"role": "admin"}
         mock_validate.return_value = (True, user)

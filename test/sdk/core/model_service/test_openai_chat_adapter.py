@@ -157,17 +157,29 @@ def test_unknown_finish_and_missing_usage_stay_unknown(profile):
 
 
 @pytest.mark.parametrize(
-    "arguments,parsed,error",
+    "arguments,normalized,parsed,diagnostic",
     [
-        ("{}", {}, None),
-        ('{"value":0,"flag":false}', {"value": 0, "flag": False}, None),
-        ("[1]", None, "INVALID_TOOL_ARGUMENTS"),
-        ("{broken", None, "INVALID_TOOL_ARGUMENTS"),
-        ('{"x":1,"x":2}', None, "INVALID_TOOL_ARGUMENTS"),
+        (" {} \n", None, {}, None),
+        ('{"value":0,"flag":false}', None, {"value": 0, "flag": False}, None),
+        ('{"x":"</tool_call>"}', None, {"x": "</tool_call>"}, None),
+        ('{"x":1}\n</tool_call> \r\n', '{"x":1}\n', {"x": 1}, None),
+        ("[1]", None, None, "arguments_not_object"),
+        ("{broken", None, None, "arguments_invalid_json"),
+        ('{"x":1,"x":2}', None, None, "arguments_duplicate_key"),
+        ('{"x":NaN}', None, None, "arguments_invalid_json"),
+        ('{"x":1e1000}', None, None, "arguments_invalid_json"),
+        ("[1]</tool_call>", None, None, "arguments_not_object"),
+        ("{broken</tool_call>", None, None, "arguments_invalid_json"),
+        ('{"x":1,"x":2}</tool_call>', None, None, "arguments_duplicate_key"),
+        ('{"x":NaN}</tool_call>', None, None, "arguments_invalid_json"),
+        ('{"x":1e1000}</tool_call>', None, None, "arguments_invalid_json"),
+        ("{}</tool_call></tool_call>", None, None, "arguments_invalid_json"),
+        ("<tool_call>{}</tool_call>", None, None, "arguments_invalid_json"),
+        ("{}</tool_call> extra", None, None, "arguments_invalid_json"),
     ],
 )
 def test_complete_tools_preserve_raw_provider_ids_and_invalid_arguments(
-    profile, arguments, parsed, error
+    profile, arguments, normalized, parsed, diagnostic
 ):
     raw = response(
         {
@@ -187,11 +199,10 @@ def test_complete_tools_preserve_raw_provider_ids_and_invalid_arguments(
     call = result.tool_calls[0]
     assert isinstance(call.local_call_id, UUID)
     assert call.provider_call_id == "provider-call-id-longer-than-local-uuid-" * 2
-    assert (
-        call.raw_arguments == arguments
-        and call.parsed_arguments == parsed
-        and call.argument_error == error
-    )
+    assert call.raw_arguments == (arguments if normalized is None else normalized)
+    assert call.parsed_arguments == parsed
+    assert call.argument_error == ("INVALID_TOOL_ARGUMENTS" if diagnostic else None)
+    assert call.argument_diagnostic == diagnostic and "argument_diagnostic" not in call.model_dump()
     assert result.content_parts == []
 
 
@@ -207,10 +218,10 @@ def test_complete_tools_preserve_raw_provider_ids_and_invalid_arguments(
     ],
 )
 def test_invalid_usage_is_not_coerced_or_echoed(profile, usage):
-    with pytest.raises(ModelAdapterError, match="^MODEL_USAGE_INVALID$"):
-        OpenAIChatAdapter().decode_response(
-            response(usage=usage), request(profile), profile
-        )
+    result = OpenAIChatAdapter().decode_response(response(usage=usage), request(profile), profile)
+    assert result.content_parts and result.finish_reason == "stop"
+    assert result.usage.origin == "unknown" and result.usage.total_tokens is None
+    assert result.provider_metadata["usage_diagnostic"] == "MODEL_USAGE_INVALID"
 
 
 @pytest.mark.parametrize(
@@ -394,31 +405,6 @@ def test_native_tool_definitions_are_only_wire_schemas_and_stream_usage_is_reque
     assert prepared.stream_protocol == "sse"
 
 
-@pytest.mark.parametrize("arguments", ['{"x":NaN}', '{"x":1e1000}'])
-def test_nonfinite_tool_arguments_are_not_treated_as_valid_json(profile, arguments):
-    raw = response(
-        {
-            "role": "assistant",
-            "tool_calls": [
-                {
-                    "id": "call",
-                    "type": "function",
-                    "function": {"name": "search", "arguments": arguments},
-                }
-            ],
-        },
-        finish="tool_calls",
-    )
-    call = (
-        OpenAIChatAdapter()
-        .decode_response(raw, request(profile), profile)
-        .tool_calls[0]
-    )
-    assert call.argument_error == "INVALID_TOOL_ARGUMENTS"
-    assert call.parsed_arguments is None
-    assert call.raw_arguments == arguments
-
-
 def test_duplicate_complete_tool_ids_are_explicit_protocol_failure(profile):
     call = {
         "id": "same",
@@ -447,3 +433,51 @@ def test_unsupported_or_invalid_content_is_not_silently_flattened(profile, part)
             ),
             profile,
         )
+
+
+@pytest.mark.parametrize("status", ["unknown", "unsupported", "supported"])
+@pytest.mark.parametrize("key,value", [("temperature", 0.7), ("top_p", 1)])
+def test_sampling_config_is_preserved_but_explicitly_unsupported_values_are_not_sent(profile, status, key, value):
+    from nexent.core.model_service.profiles.protocol_parameters import ensure_outlet_sampling_rules
+    from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
+
+    data = ensure_outlet_sampling_rules(profile).model_dump(mode="json")
+    data["capabilities"]["sampling"][key]["status"] = status
+    data["parameter_values"][key] = value
+    current = ResolvedModelProfile.model_validate(data)
+    before = current.model_dump(mode="json")
+    body = OpenAIChatAdapter().prepare_http_request(request(current), current).json_body
+    if status == "unsupported":
+        assert key not in body
+    else:
+        assert body[key] == value
+    assert current.model_dump(mode="json") == before
+    assert current.parameter_values[key] == value
+
+
+@pytest.mark.parametrize("values", [{"temperature": None}, {"top_p": None},
+                                    {"temperature": None, "top_p": None},
+                                    {"temperature": 0, "top_p": None}])
+def test_ac003_legacy_empty_sampling_is_not_sent_as_json_null(profile, values):
+    from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
+
+    data = profile.model_dump(mode="json")
+    data["parameter_values"].update(values)
+    rules = {rule["key"]: rule for rule in data["parameter_rules"]}
+    for key in values:
+        if key not in rules:
+            data["parameter_rules"].append({
+                "key": key, "schema": {"type": ["number", "null"]}, "visible": True,
+                "editable": True, "required": False, "allowed_scopes": ["outlet"],
+                "ui_group": "sampling", "owner": "provider", "source": {"ref": "test", "version": 1},
+                "api_binding": {"path": "/" + key, "transform_ref": "identity_v1", "transform_version": 1}})
+        else:
+            rules[key]["schema"] = {"type": ["number", "null"]}
+    changed = ResolvedModelProfile.model_validate(data)
+    body = OpenAIChatAdapter().prepare_http_request(request(changed), changed).json_body
+    for key, value in values.items():
+        if value is None:
+            assert key not in body
+        else:
+            assert body[key] == value
+    assert changed.parameter_values.items() >= values.items()

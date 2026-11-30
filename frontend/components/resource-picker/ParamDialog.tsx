@@ -4,7 +4,7 @@
 
 import { Button, Modal, Tooltip } from "antd";
 import { Input as AntInput, type InputProps } from "antd";
-import { RotateCw } from "lucide-react";
+import { RotateCw, X } from "lucide-react";
 import {
   forwardRef,
   type HTMLAttributes,
@@ -16,7 +16,6 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
-import { StandardCloseButton } from "@/components/common/StandardCloseButton";
 import styles from "./ParamDialog.module.css";
 
 /** Centered 480px parameter-config dialog (slides in the middle of the page). */
@@ -40,7 +39,9 @@ export function ParamDialog({
   footer,
   children,
   variant,
+  layout,
 }: {
+  layout?: "split" | "test";
   variant?: "skill" | "tool" | "model" | "publish";
   open: boolean;
   title: ReactNode;
@@ -63,12 +64,13 @@ export function ParamDialog({
   children: ReactNode;
 }) {
   const { t } = useTranslation("common");
+  const width = layout === "split" ? 1040 : layout === "test" ? 584 : 480;
   return (
     <Modal
       open={open}
       onCancel={onClose}
       centered
-      width={480}
+      width={layout ? `min(${width}px, calc(100vw - 32px))` : width}
       footer={null}
       closable={false}
       zIndex={zIndex}
@@ -83,7 +85,11 @@ export function ParamDialog({
         body: { padding: 0 },
       }}
     >
-      <div className={styles.dialog} data-config-variant={variant}>
+      <div
+        className={styles.dialog}
+        data-config-variant={variant}
+        data-config-layout={layout}
+      >
         <div
           data-config-part="heading"
           className="flex shrink-0 flex-col gap-2"
@@ -95,8 +101,11 @@ export function ParamDialog({
             <span className="min-w-0 text-[16px] font-bold leading-6 text-[#1A1A1A]">
               {title}
             </span>
-            <StandardCloseButton
-              ariaLabel={t("common.close")}
+            <Button
+              type="text"
+              size="small"
+              aria-label={t("common.close")}
+              icon={<X size={14} />}
               onClick={onClose}
             />
           </div>
@@ -131,17 +140,16 @@ export function ParamDialog({
               autoInsertSpace={false}
               onClick={onClose}
               disabled={cancelDisabled}
-              className={styles.cancelButton}
             >
               {cancelText ?? t("common.cancel")}
             </Button>
             {onConfirm && (
               <Button
+                type="primary"
                 autoInsertSpace={false}
                 onClick={onConfirm}
                 disabled={confirmDisabled}
                 loading={confirmLoading}
-                className={styles.confirmButton}
               >
                 {confirmText ?? t("common.confirm")}
               </Button>
@@ -159,14 +167,17 @@ export function ParamDialog({
 export function ParamSwitch({
   checked,
   onChange,
+  "aria-label": ariaLabel,
 }: {
   checked: boolean;
   onChange: (value: boolean) => void;
+  "aria-label"?: string;
 }) {
   return (
     <button
       type="button"
       role="switch"
+      aria-label={ariaLabel}
       aria-checked={checked}
       onClick={() => onChange(!checked)}
       className={cn(
@@ -325,7 +336,7 @@ export function ParamLabel({
           *
         </span>
       )}
-      {label}
+      <span data-config-label-text>{label}</span>
       {infoNode &&
         (showInfo && infoText ? (
           <Tooltip title={infoText}>{infoNode}</Tooltip>
@@ -430,7 +441,7 @@ export function TestRunLink({
       data-config-part="test-run"
       onClick={onClick}
       disabled={disabled}
-      className="flex h-[22px] cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[14px] leading-[22px] text-[#2673E5] disabled:cursor-not-allowed disabled:opacity-50"
+      className="flex h-[22px] cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[14px] leading-[22px] text-[var(--color-brand)] enabled:hover:text-[var(--color-brand-hover)] enabled:active:text-[var(--color-brand-active)] disabled:cursor-not-allowed disabled:text-[var(--color-text-disabled)]"
     >
       <RotateCw size={16} />
       {label ?? t("ui.localization.runTest")}

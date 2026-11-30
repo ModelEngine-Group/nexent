@@ -10,6 +10,8 @@ feature:
   business_rules:
   - rule_id: F-017-RULE-01
     description: 删除租户级联用户/组/模型/KB/Agent/MCP/邀请码/配置
+  - rule_id: F-017-RULE-02
+    description: 平台超管不归属任何业务租户（成员关系 tenant_id 为空），故不出现在租户成员列表、也不被租户删除级联选中；其租户上下文在读取时回落到活跃真实租户
   required_test_stages:
   - D3
   source:

@@ -8,7 +8,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
-from nexent.core.agents.agent_model import AgentConfig
+from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_CLASS, AIDP_SEARCH_TOOL_NAME
 from nexent.core.ext_components.aidp.retrieval_config import CONFIG_KEYS, prepare_config
 
@@ -181,6 +181,16 @@ def prepare_tool_retrieval_overrides(
         raise ValidationError(str(exc)) from exc
 
 
+def _knowledge_sources(agent_tree: List[Dict[str, Any]]) -> Dict[str, bool]:
+    classes = {tool.get("class_name") for node in agent_tree for tool in node["tools"]}
+    return {"local": LOCAL_TOOL_CLASS in classes, "aidp": AIDP_TOOL_CLASS in classes}
+
+
+def get_agent_knowledge_sources(agent_id: int, tenant_id: str, version_no: int) -> Dict[str, bool]:
+    """Project configured retrieval tools without resolving knowledge catalogs or access."""
+    return _knowledge_sources(_walk_agent_tree(agent_id, tenant_id, version_no))
+
+
 def get_agent_knowledge_capabilities(
     agent_id: int,
     tenant_id: str,
@@ -190,16 +200,7 @@ def get_agent_knowledge_capabilities(
 ) -> Dict[str, Any]:
     resolved_version = resolve_root_version(agent_id, tenant_id, version_no, is_debug)
     agent_tree = _walk_agent_tree(agent_id, tenant_id, resolved_version)
-    local_enabled = any(
-        tool.get("class_name") == LOCAL_TOOL_CLASS
-        for node in agent_tree
-        for tool in node["tools"]
-    )
-    aidp_enabled = any(
-        tool.get("class_name") == AIDP_TOOL_CLASS
-        for node in agent_tree
-        for tool in node["tools"]
-    )
+    configured_sources = _knowledge_sources(agent_tree)
     local_default_indices = list(dict.fromkeys(
         index_name
         for node in agent_tree
@@ -248,7 +249,7 @@ def get_agent_knowledge_capabilities(
     ]
     sources = {
         "local": {
-            "enabled": local_enabled,
+            "enabled": configured_sources["local"],
             "max_select": LOCAL_MAX_SELECT,
             "requires_same_embedding_model": True,
             "default_summary": "Follow each agent's default configuration",
@@ -256,7 +257,7 @@ def get_agent_knowledge_capabilities(
             "default_range_values": local_default_indices,
         },
         "aidp": {
-            "enabled": aidp_enabled,
+            "enabled": configured_sources["aidp"],
             "max_select": AIDP_MAX_SELECT,
             "default_summary": "Follow each agent's default configuration",
             "default_knowledge_ids": aidp_default_ids,
@@ -535,6 +536,7 @@ def resolve_knowledge_scope(
         local_capable=local_capable,
         aidp_capable=aidp_capable,
         warnings=warnings,
+        managed_tool_overrides=scope_overrides,
     )
 
 
@@ -550,7 +552,7 @@ def resolve_executable_knowledge_scope(
     System roots need no persisted Agent ID. Resource authorization remains in
     the existing scope resolver; this adapter never queries Agent repositories.
     """
-    from infrastructure.serialization.containers import clone_runtime_config
+    from management.services.agent.runtime_config import clone_runtime_config
 
     compiled = clone_runtime_config(root)
     nodes: Dict[str, AgentConfig] = {}

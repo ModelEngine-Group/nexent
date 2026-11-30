@@ -26,6 +26,7 @@ const fixtures = vi.hoisted(() => ({
       : key;
   },
   groups: { groups: [] },
+  groupLookup: vi.fn(),
   predicates: [],
   deployment: { enableAidpKnowledge: false, isDeploymentReady: true },
 }));
@@ -41,7 +42,10 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({ user: { tenantId: "tenant" } }),
 }));
 vi.mock("@/hooks/group/useGroupList", () => ({
-  useGroupList: () => ({ data: fixtures.groups }),
+  useGroupList: (tenantId: string | null) => {
+    fixtures.groupLookup(tenantId);
+    return { data: fixtures.groups };
+  },
 }));
 vi.mock("@/hooks/agent/useToolList", () => ({
   useToolList: () => ({
@@ -240,8 +244,11 @@ it("closing the drawer discards knowledge edits on reopening", async () => {
     "aria-selected",
     "false"
   );
+  const footer = screen
+    .getByRole("dialog")
+    .querySelector<HTMLElement>('[data-picker-part="footer"]')!;
   await userEvent.click(
-    screen.getByText("resourcePicker.close", { selector: "button" })
+    within(footer).getByRole("button", { name: "resourcePicker.close" })
   );
   expect(cancel).toHaveBeenCalledOnce();
   expect(confirm).not.toHaveBeenCalled();
@@ -395,6 +402,54 @@ it("failed catalog loading cannot be confirmed as an empty replacement", async (
   expect(confirm).not.toHaveBeenCalled();
 });
 
+it.each([true, false])(
+  "waits for capabilities and distinguishes an empty catalog from unsupported access (supported=%s)",
+  async (enabled) => {
+    const catalog = vi.mocked(knowledgeBaseService.getKnowledgeBasesInfo);
+    catalog.mockResolvedValue({ knowledgeBases: [] });
+    const onCatalogLoaded = vi.fn();
+    const props = {
+      open: true,
+      presentation: "drawer" as const,
+      requireEnabledSource: true,
+      value: null,
+      onCatalogLoaded,
+      onCancel: vi.fn(),
+      onConfirm: vi.fn(),
+    };
+    const { rerender } = render(
+      <ConversationKnowledgeScopeModal
+        {...props}
+        capabilities={null}
+        capabilitiesPending
+      />
+    );
+    expect(catalog).not.toHaveBeenCalled();
+    expect(screen.queryByText("chat.knowledgeScope.empty")).toBeNull();
+
+    rerender(
+      <ConversationKnowledgeScopeModal
+        {...props}
+        capabilities={{
+          ...capabilities,
+          sources: {
+            ...capabilities.sources,
+            local: { ...capabilities.sources.local, enabled },
+          },
+        }}
+      />
+    );
+    expect(
+      await screen.findByText(
+        enabled ? "chat.knowledgeScope.empty" : "chat.knowledgeScope.noTool"
+      )
+    ).toBeVisible();
+    expect(catalog).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    if (enabled) expect(onCatalogLoaded).toHaveBeenCalledWith([]);
+    else expect(onCatalogLoaded).not.toHaveBeenCalled();
+  }
+);
+
 it("reopening knowledge selection ignores the unfinished catalog from the previous session", async () => {
   type Result = Awaited<
     ReturnType<typeof knowledgeBaseService.getKnowledgeBasesInfo>
@@ -484,8 +539,11 @@ it("uses text-only knowledge rows in the Workbench drawer and preserves cancella
   ).not.toBeInTheDocument();
   await userEvent.click(row);
   expect(row).toHaveAttribute("aria-selected", "false");
+  const footer = screen
+    .getByRole("dialog")
+    .querySelector<HTMLElement>('[data-picker-part="footer"]')!;
   await userEvent.click(
-    screen.getByText("resourcePicker.close", { selector: "button" })
+    within(footer).getByRole("button", { name: "resourcePicker.close" })
   );
   expect(cancel).toHaveBeenCalledOnce();
   expect(confirm).not.toHaveBeenCalled();
@@ -661,4 +719,29 @@ it("Workbench knowledge footer has only shared Close/Confirm", async () => {
     within(footer).getByRole("button", { name: "resourcePicker.confirm" })
   );
   await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+});
+
+it("keeps closed knowledge group and catalog queries disabled", () => {
+  fixtures.groupLookup.mockClear();
+  const page = render(
+    <ConversationKnowledgeScopeModal
+      open={false}
+      value={null}
+      capabilities={capabilities}
+      onCancel={vi.fn()}
+      onConfirm={vi.fn()}
+    />
+  );
+  expect(fixtures.groupLookup).toHaveBeenLastCalledWith(null);
+  expect(knowledgeBaseService.getKnowledgeBasesInfo).not.toHaveBeenCalled();
+  page.rerender(
+    <ConversationKnowledgeScopeModal
+      open
+      value={null}
+      capabilities={capabilities}
+      onCancel={vi.fn()}
+      onConfirm={vi.fn()}
+    />
+  );
+  expect(fixtures.groupLookup).toHaveBeenLastCalledWith("tenant");
 });

@@ -192,7 +192,7 @@ def _create_package_mock(name):
 nexent_mock = _create_package_mock('nexent')
 sys.modules['nexent'] = nexent_mock
 
-# Mock psycopg2 before management.db.client is imported
+# Mock psycopg2 before infrastructure.rdb.client is imported
 psycopg2_mock = MagicMock()
 sys.modules['psycopg2'] = psycopg2_mock
 sys.modules['psycopg2.pool'] = MagicMock()
@@ -220,8 +220,8 @@ if memory_pkg is not None:
     nexent_mock.memory = memory_pkg
     if real_memory_service is not None:
         sys.modules["nexent.memory.memory_service"] = real_memory_service
-sys.modules['nexent.core.agents.agent_model'] = MagicMock()
-sys.modules['nexent.core.agents.run_agent'] = MagicMock()
+sys.modules['nexent.core.agents.contracts.config'] = MagicMock()
+sys.modules['nexent.core.agents.orchestration.entry'] = MagicMock()
 sys.modules['nexent.core.models'] = _create_package_mock('nexent.core.models')
 
 # Mock nexent.multi_modal module
@@ -483,10 +483,13 @@ import importlib  # noqa: E402
 backend_module = importlib.import_module('backend')
 sys.modules['backend'] = backend_module
 backend_database_client_module = importlib.import_module(
-    'management.db.client')
-sys.modules['management.db.client'] = backend_database_client_module
-from test.common.database_stubs import install_serialization_stub
-install_serialization_stub(sys.modules["management.db.client"])
+    'infrastructure.rdb.client')
+sys.modules['infrastructure.rdb.client'] = backend_database_client_module
+# Tool configuration owns the gateway collaborator, not its model-service internals.
+gateway_stub = types.ModuleType('management.services.model.adapter')
+gateway_stub.get_llm_adapter = MagicMock()
+gateway_stub.get_vlm_adapter = MagicMock()
+sys.modules[gateway_stub.__name__] = gateway_stub
 backend_services_module = importlib.import_module(
     'management.services.tool.configuration')
 # Ensure services package can resolve tool_configuration_service for patching
@@ -587,7 +590,7 @@ patch('nexent.storage.storage_client_factory.create_storage_client_from_config',
       return_value=storage_client_mock).start()
 patch('nexent.storage.minio_config.MinIOStorageConfig.validate',
       lambda self: None).start()
-patch('management.db.client.MinioClient',
+patch('infrastructure.object_storage.client.MinioClient',
       return_value=minio_client_mock).start()
 patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 
@@ -609,6 +612,15 @@ importlib.reload(_tool_contracts)
 # Reload service module so ToolInfo/ToolSourceEnum bind to the real tool contracts.
 from management.services.tool import configuration as _tool_cfg_service
 importlib.reload(_tool_cfg_service)
+
+
+@pytest.fixture(autouse=True)
+def _default_system_configuration(monkeypatch):
+    from test.backend.configuration.helpers import system_config_snapshot
+    from management.services.tool import discovery, validation
+
+    monkeypatch.setattr(discovery, "get_config_snapshot", lambda: system_config_snapshot())
+    monkeypatch.setattr(validation, "get_config_snapshot", lambda: system_config_snapshot())
 patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name', MagicMock()).start()
 
 # Import consts after patching dependencies
@@ -683,7 +695,7 @@ class TestPythonTypeToJsonSchema:
         from typing import List, Dict, Any
 
         # test the None type
-        mock_python_type_to_json_schema.side_effect = lambda x: "NoneType" if x == type(
+        mock_python_type_to_json_schema.side_effect = lambda x: "NoneType" if x is type(
             None) else "array"
 
         from management.services.tool.configuration import python_type_to_json_schema
@@ -1007,6 +1019,16 @@ class TestUpdateToolInfoImpl:
         with pytest.raises(AgentDraftEditError, match="agent_not_draft"):
             update_tool_info_impl(mock_request, "test_tenant", "test_user")
         mock_create_update.assert_not_called()
+
+
+@pytest.fixture(autouse=True)
+def _empty_tool_denylist(mocker):
+    from management.services.configuration import resource_denylist
+
+    mocker.patch.object(
+        resource_denylist, "load_tool_denylist",
+        return_value=resource_denylist.ToolDenylist(frozenset(), frozenset()),
+    )
 
 
 class TestListAllTools:
@@ -1427,22 +1449,25 @@ class TestGetToolFromRemoteMcpServer:
         assert result[1].description == "Test tool 2 description"
 
         # Verify calls
-        mock_create_transport.assert_called_once_with("http://test-server.com", None, None)
+        mock_create_transport.assert_called_once_with("http://test-server.com", None, None, ssl_verify=True)
         mock_client_cls.assert_called_once_with(transport=mock_transport, timeout=60)
         assert mock_client.list_tools.call_count == 1
 
+    @patch_import_context('management.services.tool.discovery.get_mcp_ssl_verify_by_name_and_url')
     @patch_import_context('management.services.tool.configuration.Client')
     @patch_import_context('management.services.tool.configuration.jsonref.replace_refs')
     @patch_import_context('management.services.tool.configuration._sanitize_function_name')
     @patch_import_context('management.services.tool.configuration._create_mcp_transport')
     @patch_import_context('management.services.tool.configuration.get_mcp_authorization_token_by_name_and_url')
     @patch_import_context('management.services.tool.configuration.get_mcp_custom_headers_by_name_and_url')
-    async def test_get_tool_from_remote_mcp_server_with_token_from_db(self, mock_get_headers, mock_get_token, mock_create_transport, mock_sanitize, mock_replace_refs, mock_client_cls):
+    async def test_get_tool_from_remote_mcp_server_with_token_from_db(self, mock_get_headers, mock_get_token, mock_create_transport, mock_sanitize, mock_replace_refs, mock_client_cls, mock_get_ssl_verify):
         """Test getting tools from remote MCP server with authorization token from database"""
         # Mock authorization token from database
         mock_get_token.return_value = "Bearer token_from_db"
         # Mock custom headers from database (default to None)
         mock_get_headers.return_value = None
+        # Mock the stored TLS verification flag from database (default enabled)
+        mock_get_ssl_verify.return_value = True
 
         # Mock transport
         mock_transport = Mock()
@@ -1485,17 +1510,20 @@ class TestGetToolFromRemoteMcpServer:
         )
 
         # Verify transport was created with token
-        mock_create_transport.assert_called_once_with("http://test-server.com", "Bearer token_from_db", None)
+        mock_create_transport.assert_called_once_with("http://test-server.com", "Bearer token_from_db", None, ssl_verify=True)
 
+    @patch_import_context('management.services.tool.discovery.get_mcp_ssl_verify_by_name_and_url')
     @patch_import_context('management.services.tool.configuration.Client')
     @patch_import_context('management.services.tool.configuration.jsonref.replace_refs')
     @patch_import_context('management.services.tool.configuration._sanitize_function_name')
     @patch_import_context('management.services.tool.configuration._create_mcp_transport')
     @patch_import_context('management.services.tool.configuration.get_mcp_custom_headers_by_name_and_url')
-    async def test_get_tool_from_remote_mcp_server_with_provided_token(self, mock_get_headers, mock_create_transport, mock_sanitize, mock_replace_refs, mock_client_cls):
+    async def test_get_tool_from_remote_mcp_server_with_provided_token(self, mock_get_headers, mock_create_transport, mock_sanitize, mock_replace_refs, mock_client_cls, mock_get_ssl_verify):
         """Test getting tools from remote MCP server with directly provided authorization token"""
         # Mock custom headers from database (returns None since we're providing our own headers)
         mock_get_headers.return_value = None
+        # Mock the stored TLS verification flag from database (default enabled)
+        mock_get_ssl_verify.return_value = True
 
         # Mock transport
         mock_transport = Mock()
@@ -1531,7 +1559,7 @@ class TestGetToolFromRemoteMcpServer:
         assert result[0].name == "test_tool"
 
         # Verify transport was created with provided token (not fetched from DB)
-        mock_create_transport.assert_called_once_with("http://test-server.com", "Bearer provided_token", None)
+        mock_create_transport.assert_called_once_with("http://test-server.com", "Bearer provided_token", None, ssl_verify=True)
 
     @patch_import_context('management.services.tool.configuration.Client')
     @patch_import_context('management.services.tool.configuration._create_mcp_transport')
@@ -1568,7 +1596,7 @@ class TestGetToolFromRemoteMcpServer:
             await get_tool_from_remote_mcp_server("test_server", "http://test-server.com")
 
         # Verify transport was created before connection error
-        mock_create_transport.assert_called_once_with("http://test-server.com", None, None)
+        mock_create_transport.assert_called_once_with("http://test-server.com", None, None, ssl_verify=True)
 
     @patch_import_context('management.services.tool.configuration.Client')
     @patch_import_context('management.services.tool.configuration.jsonref.replace_refs')
@@ -1605,18 +1633,21 @@ class TestGetToolFromRemoteMcpServer:
         assert "see tool description" in str(result[0].inputs)
         assert "string" in str(result[0].inputs)
 
+    @patch_import_context('management.services.tool.discovery.get_mcp_ssl_verify_by_name_and_url')
     @patch_import_context('management.services.tool.configuration.Client')
     @patch_import_context('management.services.tool.configuration.jsonref.replace_refs')
     @patch_import_context('management.services.tool.configuration._sanitize_function_name')
     @patch_import_context('management.services.tool.configuration._create_mcp_transport')
     @patch_import_context('management.services.tool.configuration.get_mcp_authorization_token_by_name_and_url')
     @patch_import_context('management.services.tool.configuration.get_mcp_custom_headers_by_name_and_url')
-    async def test_get_tool_from_remote_mcp_server_with_custom_headers_from_db(self, mock_get_headers, mock_get_token, mock_create_transport, mock_sanitize, mock_replace_refs, mock_client_cls):
+    async def test_get_tool_from_remote_mcp_server_with_custom_headers_from_db(self, mock_get_headers, mock_get_token, mock_create_transport, mock_sanitize, mock_replace_refs, mock_client_cls, mock_get_ssl_verify):
         """Test getting tools from remote MCP server with custom headers fetched from database."""
         # Mock custom headers from database
         mock_get_headers.return_value = {"X-Custom-Header": "custom_value", "X-API-Key": "api_key_123"}
         # Mock authorization token (returns None since we're only testing custom_headers here)
         mock_get_token.return_value = None
+        # Mock the stored TLS verification flag from database (default enabled)
+        mock_get_ssl_verify.return_value = True
 
         # Mock transport
         mock_transport = Mock()
@@ -1660,20 +1691,23 @@ class TestGetToolFromRemoteMcpServer:
 
         # Verify transport was created with custom headers
         mock_create_transport.assert_called_once_with(
-            "http://test-server.com", None, {"X-Custom-Header": "custom_value", "X-API-Key": "api_key_123"}
+            "http://test-server.com", None, {"X-Custom-Header": "custom_value", "X-API-Key": "api_key_123"}, ssl_verify=True
         )
 
+    @patch_import_context('management.services.tool.discovery.get_mcp_ssl_verify_by_name_and_url')
     @patch_import_context('management.services.tool.configuration.Client')
     @patch_import_context('management.services.tool.configuration.jsonref.replace_refs')
     @patch_import_context('management.services.tool.configuration._sanitize_function_name')
     @patch_import_context('management.services.tool.configuration._create_mcp_transport')
     @patch_import_context('management.services.tool.configuration.get_mcp_authorization_token_by_name_and_url')
     @patch_import_context('management.services.tool.configuration.get_mcp_custom_headers_by_name_and_url')
-    async def test_get_tool_from_remote_mcp_server_with_token_and_custom_headers(self, mock_get_headers, mock_get_token, mock_create_transport, mock_sanitize, mock_replace_refs, mock_client_cls):
+    async def test_get_tool_from_remote_mcp_server_with_token_and_custom_headers(self, mock_get_headers, mock_get_token, mock_create_transport, mock_sanitize, mock_replace_refs, mock_client_cls, mock_get_ssl_verify):
         """Test getting tools with both authorization token and custom headers from database."""
         # Mock both token and custom headers from database
         mock_get_token.return_value = "Bearer token_from_db"
         mock_get_headers.return_value = {"X-Custom-Header": "custom_value"}
+        # Mock the stored TLS verification flag from database (default enabled)
+        mock_get_ssl_verify.return_value = True
 
         # Mock transport
         mock_transport = Mock()
@@ -1714,7 +1748,7 @@ class TestGetToolFromRemoteMcpServer:
 
         # Verify transport was created with both token and custom headers
         mock_create_transport.assert_called_once_with(
-            "http://test-server.com", "Bearer token_from_db", {"X-Custom-Header": "custom_value"}
+            "http://test-server.com", "Bearer token_from_db", {"X-Custom-Header": "custom_value"}, ssl_verify=True
         )
 
     @patch_import_context('management.services.tool.configuration.Client')
@@ -1759,7 +1793,7 @@ class TestGetToolFromRemoteMcpServer:
         assert result[0].name == "test_tool"
 
         # Verify transport was created with provided custom headers (not None)
-        mock_create_transport.assert_called_once_with("http://test-server.com", None, {"X-Direct-Header": "direct_value"})
+        mock_create_transport.assert_called_once_with("http://test-server.com", None, {"X-Direct-Header": "direct_value"}, ssl_verify=True)
 
 
 class TestUpdateToolList:
@@ -2166,7 +2200,8 @@ class TestBuildToolInfoFromLangchain:
         from management.services.tool.configuration import _build_tool_info_from_langchain
 
         # Create a mock tool with a callable that will raise TypeError on signature
-        mock_func = lambda: None  # A simple callable
+        def mock_func():
+            return None
         mock_tool = MagicMock()
         mock_tool.name = "test_tool"
         mock_tool.description = "Test tool description"
@@ -2186,7 +2221,8 @@ class TestBuildToolInfoFromLangchain:
         from management.services.tool.configuration import _build_tool_info_from_langchain
 
         # Create a mock tool with a callable that will raise ValueError on signature
-        mock_func = lambda: None
+        def mock_func():
+            return None
         mock_tool = MagicMock()
         mock_tool.name = "test_tool"
         mock_tool.description = "Test tool description"
@@ -5343,7 +5379,7 @@ class TestUpdateToolInfoImplAidpPermission:
         request.name = "aidp_search"
         request.tool_id = 9
         request.agent_id = 3
-        request.params = {"kds_list": kds_list, "top_k": 5}
+        request.params = {"kds_list": kds_list, "top_k": 5, "hybrid_top_k": 1, "graph_top_k": 1}
         request.version_no = 0
         return request
 
@@ -5553,7 +5589,7 @@ class TestValidateLocalToolAidpSearch:
         mock_snapshot.return_value = types.SimpleNamespace(accessible_id_set=set())
 
         from management.services.tool.configuration import _validate_local_tool
-        result = _validate_local_tool("aidp_search", {"q": "test"}, {"top_k": 5}, "tid", "uid")
+        result = _validate_local_tool("aidp_search", {"q": "test"}, {"top_k": 5, "hybrid_top_k": 1, "graph_top_k": 1}, "tid", "uid")
 
         assert result == "search result"
         call_kwargs = mock_tool_class.call_args[1]
@@ -6016,6 +6052,8 @@ class TestValidateToolParamRanges:
 @pytest.mark.asyncio
 async def test_call_mcp_tool_enforces_runtime_timeout(monkeypatch):
     """A stalled remote tool call uses the independent runtime tool timeout."""
+    from test.backend.configuration.helpers import system_config_snapshot
+
     client = AsyncMock()
     client.__aenter__.return_value = client
     client.is_connected.return_value = True
@@ -6026,7 +6064,14 @@ async def test_call_mcp_tool_enforces_runtime_timeout(monkeypatch):
     client.call_tool.side_effect = stalled_call
     set_import_attribute(monkeypatch, _tool_cfg_service, "Client", MagicMock(return_value=client))
     set_import_attribute(monkeypatch, _tool_cfg_service, "_create_mcp_transport", MagicMock())
-    set_import_attribute(monkeypatch, _tool_cfg_service, "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setitem(
+        _tool_cfg_service._call_mcp_tool.__globals__,
+        "get_config_snapshot",
+        lambda: system_config_snapshot(
+            MCP_REQUEST_TIMEOUT_SECONDS=0.01,
+            RUNTIME_MCP_TOOL_TIMEOUT_SECONDS=0.01,
+        ),
+    )
 
     with pytest.raises(MCPConnectionError, match="tool execution timed out after 0.01 seconds"):
         await _tool_cfg_service._call_mcp_tool(

@@ -64,15 +64,11 @@ export class AgentPage {
     await this.open();
     const search = this.page.getByPlaceholder("按名称、描述或标签搜索", { exact: true });
     await search.fill(displayName);
-    // Scope the menu to the exact owned Agent card before opening its editor.
-    const card = this.page
-      .getByRole("button", { name: displayName, exact: true })
-      .locator("xpath=ancestor::article[1]");
+    const card = this.page.getByTestId("agent-card-body").and(
+      this.page.getByRole("button", { name: displayName, exact: true }),
+    );
     await expect(card).toHaveCount(1);
-    await card.hover();
-    await card.getByRole("button", { name: "更多操作", exact: true }).click();
-    await this.page.getByRole("menuitem", { name: "配置", exact: true }).click();
-    // The configure action routes to the agent's own editor page.
+    await card.click();
     await expect(this.page).toHaveURL(/\/agents\/\d+/);
     await expect(this.page.getByPlaceholder("请输入智能体名称", { exact: true })).toHaveValue(displayName);
     await expect(this.page.getByText("模型与提示词", { exact: true }).first()).toBeVisible();
@@ -317,18 +313,13 @@ export class AgentPage {
   }
 
   async ensureGuardrailRule(pattern: string): Promise<void> {
-    await this.openAdvanced();
-    // Guardrail rules moved behind the 更多配置 icon action on the
-    // run-strategy card (aria-label 更多配置), which opens the modal.
-    await this.page.getByRole("button", { name: "更多配置", exact: true }).click();
-    const modal = this.page.getByRole("dialog").filter({ hasText: "安全护栏" });
-    await expect(modal).toBeVisible();
-    // The modal also carries the protocol-repair switch; the guardrail enable
-    // switch is the one sharing the 安全护栏 title row.
-    const guardrailSwitch = modal
-      .getByText("安全护栏", { exact: true })
-      .locator("xpath=ancestor::div[1]")
-      .getByRole("switch");
+    const section = this.page.getByTestId("agent-config-card-guardrail");
+    const toggle = section.getByRole("button", { name: /安全护栏/ });
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") {
+      await toggle.click();
+    }
+    await expect(section).toBeVisible();
+    const guardrailSwitch = section.getByRole("switch");
     if ((await guardrailSwitch.getAttribute("aria-checked")) !== "true") {
       const enabled = this.page.waitForResponse(
         (response) => response.request().method() === "POST" && response.url().includes("/api/agent/update"),
@@ -336,19 +327,15 @@ export class AgentPage {
       await guardrailSwitch.click();
       if (!(await enabled).ok()) throw new Error("guardrail enable autosave failed");
     }
-    await modal.getByRole("button", { name: "添加规则", exact: true }).last().click();
+    await section.getByRole("button", { name: "添加规则", exact: true }).last().click();
     const saved = this.page.waitForResponse(
       (response) => response.request().method() === "POST" && response.url().includes("/api/agent/update"),
     );
-    const patternInput = modal.getByPlaceholder("如 \\d{17}[\\dXx]").first();
+    const patternInput = section.getByPlaceholder("如 \\d{17}[\\dXx]").first();
     await patternInput.fill(pattern);
     await patternInput.blur();
     if (!(await saved).ok()) throw new Error("guardrail rule autosave failed");
     await expect(patternInput).toHaveValue(pattern);
-    // Close the modal so the header actions (e.g. the debug toggle) become
-    // clickable again. antd ignores Escape here, so use its close control.
-    await modal.locator(".ant-modal-close").click();
-    await expect(modal).toBeHidden();
   }
 
   async selectModel(displayName: string): Promise<void> {
@@ -421,7 +408,17 @@ export class AgentPage {
       const payload = await persisted.json();
       expect((payload.data || payload).tools.some((tool: any) => Number(tool.tool_id || tool.id) === expectedToolId)).toBe(true);
     }
-    await expect(this.page.getByText(toolName, { exact: true }).first()).toBeVisible();
+    if (serviceName) {
+      const service = this.page.getByTestId(`agent-selected-mcp-service-${serviceName}`);
+      const selector = service.getByRole("button", { name: `选择 ${serviceName} 的工具`, exact: true });
+      await expect(selector).toBeVisible();
+      await selector.click();
+      const selectedTool = this.page.getByRole("checkbox", { name: toolName, exact: true });
+      await expect(selectedTool).toBeVisible();
+      await expect(selectedTool).toBeChecked();
+    } else {
+      await expect(this.page.getByText(toolName, { exact: true }).first()).toBeVisible();
+    }
   }
 
   async bindSkill(skillName: string): Promise<void> {
@@ -700,9 +697,12 @@ export class AgentPage {
     // old and new replies after the first round, so count each column separately.
     const selectors = debugPanel.getByRole("combobox");
     await expect(selectors).toHaveCount(2);
-    const columns = [0, 1].map((index) => selectors.nth(index).locator(
-      "xpath=ancestor::div[contains(@class, 'flex h-full w-full flex-col')][1]",
-    ));
+    const results = debugPanel.getByTestId("compare-results");
+    const columns = [
+      results.getByTestId("compare-result-left"),
+      results.getByTestId("compare-result-right"),
+    ];
+    for (const column of columns) await expect(column).toHaveCount(1);
     const histories = columns.map((column) => column.locator("[data-slot='aui_assistant-message-root']:visible"));
     const before = await Promise.all(histories.map((history) => history.count()));
     const composer = this.debugComposer();

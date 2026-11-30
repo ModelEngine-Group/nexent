@@ -87,6 +87,7 @@ class AgentInfo(TableBase):
         ),
     )
     enable_context_manager = Column(Boolean, default=True, doc="Whether to enable context management (compression) for this agent")
+    enable_memory = Column(Boolean, default=True, server_default=text("true"), nullable=False)
     enable_protocol_repair_retry = Column(
         Boolean,
         default=False,
@@ -106,6 +107,13 @@ class AgentInfo(TableBase):
         nullable=False,
         server_default=text("false"),
         doc="Whether Native Chat and Debug users may submit runtime metadata",
+    )
+    allow_mcp_header_passthrough = Column(
+        Boolean,
+        default=False,
+        nullable=False,
+        server_default=text("false"),
+        doc="Whether northbound callers may inject per-request HTTP headers into the MCP session via metadata._mcp_headers*",
     )
     greeting_message = Column(Text, doc="Agent greeting message displayed on chat initial screen")
     example_questions = Column(JSONB, doc="List of example questions for starting a conversation with this agent")

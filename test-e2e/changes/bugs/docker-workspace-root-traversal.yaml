@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: DOCKER-WORKSPACE-ROOT-TRAVERSAL
+  change_type: bugfix
+  bug_id: DOCKER-WORKSPACE-ROOT-TRAVERSAL
+  title: Let the Docker Sandbox traverse the shared workspace root
+  description: Grant directory traversal on the workspace bind source during Docker deployment without granting read or write permissions.
+  observed_behavior: A workspace root created under umask 077 or already set to 0700 blocks the non-owner Sandbox user from entering its run directory.
+  expected_behavior: >-
+    During preparation, make new and existing workspace roots traversable by the Sandbox user without changing descendant permissions.
+    Stop deployment preparation if the required permission change fails.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: The existing Docker bind test ran both helpers with the same identity and did not exercise a restricted workspace root.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-172]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [DEPLOY-WORKSPACE-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Prepare a new directory under umask 077 and repair an existing 0700 directory without changing its children.
+    - Reject a workspace path conflict or a failed permission adjustment before proceeding with deployment preparation.
+    reason: The traditional test exercises the deployment shell function and permission failures. D5 verifies that a distinct non-owner UID can enter the nested working directory through a real Docker bind mount.
+    test_selectors:
+    - test/backend/deploy/test_docker_workspace.py::test_prepare_agent_workspace
+  notes: F-172 routes to deployment. The sibling Nexent documentation checkout is unavailable. The existing workspace case owns its temporary directories and Docker containers, including cleanup on failure.

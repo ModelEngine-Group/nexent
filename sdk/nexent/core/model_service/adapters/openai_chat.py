@@ -14,9 +14,10 @@ from nexent.core.model_service.profiles.contracts import VersionedReference
 from nexent.core.model_service.profiles.instruction_mapping import validate_instruction_mapping
 from nexent.core.model_service.profiles.parameter_bindings import validate_parameter_bindings
 from nexent.core.model_service.profiles.parameter_rules import compile_parameter_rules, validate_saved_parameter_values
-from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
+from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError, validate_sampling_parameters
 from nexent.core.model_service.profiles.request_parameters import _set, _tokens, apply_extra_api_parameters
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
+from nexent.core.models.sampling import without_unset_sampling
 
 
 class ModelAdapterError(ValueError):
@@ -28,11 +29,15 @@ class ModelAdapterError(ValueError):
         super().__init__(category)
 
 
+class _DuplicateJSONMember(ValueError):
+    pass
+
+
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("Duplicate JSON member")
+            raise _DuplicateJSONMember("Duplicate JSON member")
         result[key] = value
     return result
 
@@ -98,13 +103,22 @@ def _tool_call(raw, index):
     arguments = function.get("arguments")
     if not isinstance(arguments, str):
         raise ModelAdapterError("MODEL_TOOL_CALL_INVALID")
-    parsed, error = None, None
+    json_arguments = arguments
+    trimmed_arguments = arguments.rstrip(" \t\r\n")
+    if trimmed_arguments.endswith("</tool_call>"):
+        json_arguments = trimmed_arguments.removesuffix("</tool_call>")
+    parsed, diagnostic = None, None
     try:
-        parsed = parse_json(arguments)
-        if not isinstance(parsed, dict):
-            raise ValueError("Tool arguments must be an object")
+        parsed = parse_json(json_arguments)
+    except _DuplicateJSONMember:
+        diagnostic = "arguments_duplicate_key"
     except (ValueError, RecursionError):
-        parsed, error = None, "INVALID_TOOL_ARGUMENTS"
+        diagnostic = "arguments_invalid_json"
+    else:
+        if not isinstance(parsed, dict):
+            parsed, diagnostic = None, "arguments_not_object"
+        else:
+            arguments = json_arguments
     try:
         return ToolCall(
             provider_call_id=raw.get("id"),
@@ -112,7 +126,8 @@ def _tool_call(raw, index):
             name=function.get("name"),
             raw_arguments=arguments,
             parsed_arguments=parsed,
-            argument_error=error,
+            argument_error="INVALID_TOOL_ARGUMENTS" if diagnostic else None,
+            argument_diagnostic=diagnostic,
         )
     except ValidationError:
         raise ModelAdapterError("MODEL_TOOL_CALL_INVALID") from None
@@ -203,14 +218,28 @@ class OpenAIChatAdapter:
             validate_saved_parameter_values(rules, profile.parameter_values)
             bindings = validate_parameter_bindings(rules, parameter_transform_references())
             for key, binding in bindings.items():
-                if key in {"temperature", "top_p"} and getattr(profile.capabilities.sampling, key).status == "unsupported":
+                if key in {"max_tokens", "max_completion_tokens", "max_output_tokens"}:
+                    continue
+                if key in {"temperature", "top_p"} and (
+                    getattr(profile.capabilities.sampling, key).status == "unsupported"
+                    or profile.parameter_values.get(key) is None
+                ):
                     continue
                 if key in profile.parameter_values:
                     _set(body, _tokens(binding["path"]), transform_parameter(binding, profile.parameter_values[key]),
                          binding["path"])
             body = apply_extra_api_parameters(
-                body, profile.extra_api_parameters, parameter_paths=[binding["path"] for binding in bindings.values()]
+                body, [entry for entry in profile.extra_api_parameters
+                       if entry["path"].split("/")[1] not in
+                       {"max_tokens", "max_completion_tokens", "max_output_tokens"}], parameter_paths=[binding["path"] for binding in bindings.values()]
             )
+            for retired_limit in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
+                body.pop(retired_limit, None)
+            try:
+                validate_sampling_parameters(body)
+            except ParameterValidationError as error:
+                raise ModelAdapterError(error.category) from None
+            body = without_unset_sampling(body)
             return PreparedHttpRequest(
                 request_id=request.request_id,
                 method=profile.connection_rules.method,
@@ -223,6 +252,8 @@ class OpenAIChatAdapter:
                 ssl_verify=profile.connection.ssl_verify,
                 stream_protocol="sse" if request.stream else None,
             )
+        except ModelAdapterError:
+            raise
         except (ParameterValidationError, ValueError, TypeError):
             raise ModelAdapterError("MODEL_REQUEST_CONFIGURATION_INVALID") from None
 
@@ -252,14 +283,22 @@ class OpenAIChatAdapter:
             parts = _content_parts(message.get("content"))
             if message.get("audio") is not None:
                 parts.append({"type": "audio", "audio": message["audio"]})
+            usage_diagnostic = {}
+            semantics_id = profile.capabilities.usage.semantics_id
+            try:
+                usage = _usage(body.get("usage"), semantics_id)
+            except ModelAdapterError as error:
+                usage = TokenUsage(semantics_id=semantics_id)
+                usage_diagnostic["usage_diagnostic"] = error.category
             return AssistantMessage(
                 content_parts=parts,
                 reasoning_parts=_content_parts(message.get("reasoning_content")),
                 refusal=message.get("refusal"),
                 tool_calls=[_tool_call(call, index) for index, call in enumerate(calls)],
                 finish_reason=finish,
-                usage=_usage(body.get("usage"), profile.capabilities.usage.semantics_id),
+                usage=usage,
                 provider_metadata={
+                    **usage_diagnostic,
                     "response_id": body.get("id"),
                     "model": body.get("model"),
                     "request_id": request.request_id,

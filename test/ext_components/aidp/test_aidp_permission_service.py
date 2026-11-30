@@ -166,13 +166,40 @@ class TestResolvePermission:
         assert decision.permission is None
         assert decision.matched_group_ids == ()
 
-    def test_user_cannot_access_shared_kb_even_with_group_intersection(self, patched):
+    @pytest.mark.parametrize("permission", ["EDIT", "READ_ONLY"])
+    def test_user_group_intersection_is_read_only(self, patched, permission):
+        decision = svc._resolve_permission(
+            _record(ingroup_permission=permission, group_ids=[1]),
+            "u", "t",
+            user_groups=[1],
+        )
+        assert decision.permission == "READ_ONLY"
+        assert decision.matched_group_ids == (1,)
+
+    def test_user_without_group_intersection_denied(self, patched):
         decision = svc._resolve_permission(
             _record(ingroup_permission="READ_ONLY", group_ids=[1]),
+            "u", "t",
+            user_groups=[2],
+        )
+        assert decision.permission is None
+
+    def test_user_private_denied(self, patched):
+        decision = svc._resolve_permission(
+            _record(ingroup_permission="PRIVATE", group_ids=[1]),
             "u", "t",
             user_groups=[1],
         )
         assert decision.permission is None
+
+    def test_user_dev_union_keeps_group_edit(self, patched):
+        patched["get_role"].return_value = ("USER", "DEV")
+        decision = svc._resolve_permission(
+            _record(ingroup_permission="EDIT", group_ids=[1]),
+            "u", "t",
+            user_groups=[1],
+        )
+        assert decision.permission == "EDIT"
 
     @pytest.mark.parametrize("role", sorted(CAN_EDIT_ALL_USER_ROLES))
     def test_management_roles_can_edit_shared_kb_without_group_access(self, patched, role):
@@ -262,7 +289,7 @@ class TestRequirePermissionRewritten:
 class TestValidateGroupIdsStrict:
     def test_returns_input_when_all_valid(self, monkeypatch):
         monkeypatch.setattr(
-            svc.group_db_module, "filter_tenant_group_ids",
+            svc.account_access, "filter_tenant_group_ids",
             lambda ids, tenant: list(ids),
         )
         result = svc._validate_group_ids_strict([1, 2], "tenant")
@@ -270,7 +297,7 @@ class TestValidateGroupIdsStrict:
 
     def test_raises_on_invalid_id(self, monkeypatch):
         monkeypatch.setattr(
-            svc.group_db_module, "filter_tenant_group_ids",
+            svc.account_access, "filter_tenant_group_ids",
             lambda ids, tenant: [g for g in ids if g != 999],
         )
         with pytest.raises(AidpGroupValidationError) as exc:
@@ -371,10 +398,10 @@ class TestGetAccessibleKbs:
         assert out[0]["permission"] == "EDIT"        # creator -> EDIT regardless of PRIVATE
         assert out[1]["permission"] == "READ_ONLY"   # group intersection grants READ_ONLY
 
-    def test_user_only_sees_own_private_kb(self, monkeypatch):
+    def test_user_sees_own_private_and_group_shared_kb(self, monkeypatch):
         rows = [
             _record(kb_id="own", owner_user_id="u", ingroup_permission="PRIVATE"),
-            _record(kb_id="shared", owner_user_id="other", ingroup_permission="READ_ONLY"),
+            _record(kb_id="shared", owner_user_id="other", ingroup_permission="EDIT"),
         ]
         monkeypatch.setattr(svc.aidp_permission_db, "list_all_permissions_by_tenant",
                             lambda tenant_id: rows)
@@ -382,7 +409,8 @@ class TestGetAccessibleKbs:
         monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "USER")
 
         out = svc.get_accessible_kbs("u", "t")
-        assert [row["kb_id"] for row in out] == ["own"]
+        assert [row["kb_id"] for row in out] == ["own", "shared"]
+        assert [row["permission"] for row in out] == ["EDIT", "READ_ONLY"]
 
     def test_management_role_sees_all_shared_rows_but_not_private(self, monkeypatch):
         # Management roles bypass group membership for shared rows, while
@@ -589,14 +617,14 @@ class TestDbPassthroughHelpers:
 class TestUserLookupHelpers:
     def test_get_user_role_calls_db(self, monkeypatch):
         mock_role = MagicMock(return_value="ADMIN")
-        monkeypatch.setattr(svc.user_tenant_db_module, "get_user_role_by_tenant", mock_role)
+        monkeypatch.setattr(svc.account_access, "get_user_role_by_tenant", mock_role)
         result = svc._get_user_role("user-1", "tenant-a")
         assert result == "ADMIN"
         mock_role.assert_called_once_with("user-1", "tenant-a")
 
     def test_get_user_groups_calls_db(self, monkeypatch):
         mock_groups = MagicMock(return_value=[1, 2, 3])
-        monkeypatch.setattr(svc.group_db_module, "query_group_ids_by_user_in_tenant", mock_groups)
+        monkeypatch.setattr(svc.account_access, "query_group_ids_by_user_in_tenant", mock_groups)
         result = svc._get_user_groups("user-1", "tenant-a")
         assert result == [1, 2, 3]
         mock_groups.assert_called_once_with("user-1", "tenant-a")

@@ -15,6 +15,26 @@ from bootstrap_runtime import bootstrap_commands
 from node_preflight import node_toolchain_problems
 
 
+@pytest.mark.parametrize("existing_lock", [False, True])
+def test_bootstrap_resolves_missing_backend_lock_and_validates_existing_lock(tmp_path, existing_lock):
+    backend = tmp_path / "backend"
+    lock = backend / "uv.lock"
+    if existing_lock:
+        backend.mkdir()
+        lock.write_text("version = 1\n", encoding="utf-8")
+
+    (sync, cwd), *_ = bootstrap_commands(tmp_path)
+
+    expected = ["uv", "sync"]
+    if existing_lock:
+        expected.append("--locked")
+    assert sync == [*expected, "--extra", "test", "--extra", "data-process"]
+    assert cwd == backend
+    assert lock.exists() == existing_lock
+    if existing_lock:
+        assert lock.read_text(encoding="utf-8") == "version = 1\n"
+
+
 def test_bootstrap_generates_only_a_missing_machine_local_product_lock(tmp_path):
     frontend = tmp_path / 'frontend'
     commands = bootstrap_commands(tmp_path)
@@ -67,7 +87,8 @@ def test_doctor_probes_selected_closures_without_installing(monkeypatch, tmp_pat
     assert "jsdom" in calls[0][0][2]
     assert [Path(argv[-2]).parent for argv, _ in calls[1:]] == [REPO / "frontend", REPO / "test-e2e/infra/automation/d4"]
     assert [argv[-1] for argv, _ in calls[1:]] == ["", "chromium"]
-    assert 'channel: "chromium"' in (REPO / 'test-e2e/infra/automation/d4/playwright.config.ts').read_text(encoding='utf-8')
+    assert 'channel: process.env.NEXENT_TEST_BROWSER_CHANNEL || "chromium"' in (
+        REPO / 'test-e2e/infra/automation/d4/playwright.config.ts').read_text(encoding='utf-8')
 
 
 @pytest.mark.parametrize("failure", ["resolution", "timeout", "permission"])

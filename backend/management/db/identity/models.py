@@ -2,36 +2,28 @@
 
 from sqlalchemy import (
     TIMESTAMP,
-    Boolean,
     Column,
     Index,
     Integer,
     Sequence,
     String,
     UniqueConstraint,
-    text,
-    select,
 )
 
 
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import column_property
-
+from sqlalchemy.dialects.postgresql import ARRAY
 
 from management.db.base import SCHEMA, SimpleTableBase, TableBase
-
-
-class UserTenant(TableBase):
-    """
-    User and tenant relationship table
-    """
-    __tablename__ = "user_tenant_t"
-    __table_args__ = {"schema": SCHEMA}
-
-    user_tenant_id = Column(Integer, Sequence("user_tenant_t_user_tenant_id_seq", schema=SCHEMA),
-                            primary_key=True, nullable=False, doc="User tenant relationship ID, unique primary key")
-    user_id = Column(String(100), nullable=False, doc="User ID")
-    tenant_id = Column(String(100), nullable=False, doc="Tenant ID")
+from infrastructure.rdb.account_record import (
+    TenantGroupUser as TenantGroupUser,
+    UserAccount as UserAccount,
+    UserTenant as UserTenant,
+    TenantGroupInfo as TenantGroupInfo,
+)
+# The usage ledger backs northbound accounting from every exposing service,
+# so the model lives in the shared storage adapter layer. Re-exported here so
+# the existing management call sites keep working.
+from infrastructure.rdb.token_usage import UserTokenUsageLog as UserTokenUsageLog
 
 
 class PartnerMappingId(TableBase):
@@ -66,6 +58,8 @@ class TenantInvitationCode(TableBase):
                        doc="Tenant ID, foreign key")
     invitation_code = Column(String(100), nullable=False,
                              unique=True, doc="Invitation code")
+    roles = Column(ARRAY(String(30)), nullable=False,
+                   comment="Immutable built-in roles granted when this invitation is consumed")
     group_ids = Column(String, doc="Associated group IDs list")
     capacity = Column(Integer, nullable=False, default=1,
                       doc="Invitation code capacity")
@@ -89,34 +83,6 @@ class TenantInvitationRecord(TableBase):
     invitation_id = Column(Integer, nullable=False,
                            doc="Invitation ID, foreign key")
     user_id = Column(String(100), nullable=False, doc="User ID")
-
-
-class TenantGroupInfo(TableBase):
-    """
-    Tenant group information table
-    """
-    __tablename__ = "tenant_group_info_t"
-    __table_args__ = {"schema": SCHEMA}
-
-    group_id = Column(Integer, Sequence("tenant_group_info_t_group_id_seq", schema=SCHEMA),
-                      primary_key=True, nullable=False, doc="Group ID, primary key")
-    tenant_id = Column(String(100), nullable=False,
-                       doc="Tenant ID, foreign key")
-    group_name = Column(String(100), nullable=False, doc="Group name")
-    group_description = Column(String(500), doc="Group description")
-
-
-class TenantGroupUser(TableBase):
-    """
-    Tenant group user membership table
-    """
-    __tablename__ = "tenant_group_user_t"
-    __table_args__ = {"schema": SCHEMA}
-
-    group_user_id = Column(Integer, Sequence("tenant_group_user_t_group_user_id_seq", schema=SCHEMA),
-                           primary_key=True, nullable=False, doc="Group user ID, primary key")
-    group_id = Column(Integer, nullable=False, doc="Group ID, foreign key")
-    user_id = Column(String(100), nullable=False, doc="User ID, foreign key")
 
 
 class RolePermission(SimpleTableBase):
@@ -152,34 +118,6 @@ class UserTokenInfo(TableBase):
     access_key = Column(String(100), nullable=False, doc="Access Key (AK)")
     user_id = Column(String(100), nullable=False,
                      doc="User ID who owns this token")
-
-
-class UserTokenUsageLog(TableBase):
-    """
-    User token usage log table
-    """
-    __tablename__ = "user_token_usage_log_t"
-    __table_args__ = (
-        Index(
-            "ix_user_token_usage_active_token_time",
-            "token_id",
-            text("create_time DESC"),
-            postgresql_include=["token_usage_id"],
-            postgresql_where=text("delete_flag = 'N'"),
-        ),
-        {"schema": SCHEMA},
-    )
-
-    token_usage_id = Column(Integer, Sequence("user_token_usage_log_t_token_usage_id_seq", schema=SCHEMA),
-                            primary_key=True, nullable=False, doc="Token usage log ID, unique primary key")
-    token_id = Column(Integer, nullable=False,
-                      doc="Foreign key to user_token_info_t.token_id")
-    call_function_name = Column(
-        String(100), doc="API function name being called")
-    related_id = Column(
-        Integer, doc="Related resource ID (e.g., conversation_id)")
-    meta_data = Column(
-        JSONB, doc="Additional metadata for this usage log entry, stored as JSON")
 
 
 class UserOAuthAccount(TableBase):
@@ -234,43 +172,3 @@ class UserCasSession(TableBase):
     status = Column(String(30), nullable=False, default="active", doc="active/revoked")
     expires_at = Column(TIMESTAMP(timezone=False), nullable=False, doc="Session expiration time")
     revoked_at = Column(TIMESTAMP(timezone=False), doc="Revocation time")
-
-
-
-
-class UserAccount(TableBase):
-    """Authentication identity independent of tenant membership and provider bindings."""
-
-    __tablename__ = "user_account_t"
-    __table_args__ = (
-        Index("ix_user_account_user_id", "user_id"),
-        Index("ix_user_account_email", "user_email"),
-        {"schema": SCHEMA},
-    )
-    account_id = Column(Integer, Sequence("user_account_t_account_id_seq", schema=SCHEMA),
-                        primary_key=True, comment="Technical account record identifier")
-    user_id = Column(String(100), nullable=False, comment="Stable UUID; service-serialized identity uniqueness")
-    user_email = Column(String(255), comment="Normalized login email; null for API-only identities or legacy profiles pending migration")
-    user_role = Column(String(30), comment="Canonical account role transferred from membership and maintained by identity services")
-    password_hash = Column(String(512), comment="Encoded local or imported password hash; never returned to API callers")
-    password_hash_scheme = Column(String(30), comment="Password encoding scheme: scrypt or imported bcrypt")
-    password_login_enabled = Column(Boolean, nullable=False, server_default=text("false"),
-                                    comment="Whether this identity permits password authentication")
-    account_status = Column(String(30), nullable=False, server_default=text("'active'"),
-                            comment="Authentication state: active or disabled")
-    token_version = Column(Integer, nullable=False, server_default=text("0"),
-                           comment="Credential revision; password changes invalidate earlier JWTs")
-    email_confirmed_at = Column(TIMESTAMP(timezone=False), comment="UTC email confirmation time, null if unconfirmed")
-    source_metadata = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"),
-                             comment="Migration/provider provenance, API-only and system identity markers; never grants permissions")
-
-# Read projections preserve established association query/response contracts.
-# These expressions create no role/email columns on the association table.
-UserTenant.user_role = column_property(
-    select(UserAccount.user_role).where(UserAccount.user_id == UserTenant.user_id,
-                                      UserAccount.delete_flag == "N").correlate_except(UserAccount).scalar_subquery().label("user_role")
-)
-UserTenant.user_email = column_property(
-    select(UserAccount.user_email).where(UserAccount.user_id == UserTenant.user_id,
-                                       UserAccount.delete_flag == "N").correlate_except(UserAccount).scalar_subquery().label("user_email")
-)

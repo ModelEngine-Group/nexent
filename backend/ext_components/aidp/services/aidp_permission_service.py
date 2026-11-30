@@ -14,8 +14,8 @@ Decision order:
     1. Creator (matches ``owner_user_id``) -> EDIT.
     2. ``PRIVATE`` -> no access for every non-creator, including management
        roles.
-    3. USER -> no access to any non-owned KB.
-    4. Management roles (SU/ADMIN/SPEED/ASSET_OWNER) -> EDIT for shared KBs.
+    3. USER with a group intersection -> READ_ONLY.
+    4. Management roles (SU/ADMIN/ASSET_OWNER) -> EDIT for shared KBs.
     5. DEV with a group intersection -> ``ingroup_permission``.
     6. Empty ``group_ids`` or no intersection -> no access.
 
@@ -32,8 +32,8 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
-from management.db.identity import group as group_db_module
-from management.db.identity import user_tenant as user_tenant_db_module
+from infrastructure.rdb import account_access
+from contracts.roles import has_any_role
 from ext_components.aidp.consts.aidp_exceptions import (
     AidpGroupValidationError,
     AidpKbConflictError,
@@ -41,7 +41,6 @@ from ext_components.aidp.consts.aidp_exceptions import (
     AidpKbPermissionDeniedError,
 )
 from ext_components.aidp.database import aidp_permission_db
-
 
 logger = logging.getLogger("aidp_permission_service")
 
@@ -114,7 +113,7 @@ def _validate_group_ids_strict(
     """
     if not group_ids:
         return []
-    valid = set(group_db_module.filter_tenant_group_ids(list(group_ids), tenant_id))
+    valid = set(account_access.filter_tenant_group_ids(list(group_ids), tenant_id))
     invalid = [int(g) for g in group_ids if int(g) not in valid]
     if invalid:
         raise AidpGroupValidationError(invalid_ids=invalid, tenant_id=tenant_id)
@@ -122,11 +121,11 @@ def _validate_group_ids_strict(
 
 
 def _get_user_role(user_id: str, tenant_id: str) -> str:
-    return user_tenant_db_module.get_user_role_by_tenant(user_id, tenant_id)
+    return account_access.get_user_role_by_tenant(user_id, tenant_id)
 
 
 def _get_user_groups(user_id: str, tenant_id: str) -> list[int]:
-    return group_db_module.query_group_ids_by_user_in_tenant(user_id, tenant_id)
+    return account_access.query_group_ids_by_user_in_tenant(user_id, tenant_id)
 
 
 def _resolve_permission(
@@ -134,7 +133,7 @@ def _resolve_permission(
     user_id: str,
     tenant_id: str,
     user_groups: Sequence[int] | None = None,
-    user_role: str | None = None,
+    user_role: str | Sequence[str] | None = None,
 ) -> AidpPermissionDecision:
     """Compute effective permission using the matrix described in the module docstring.
 
@@ -152,6 +151,9 @@ def _resolve_permission(
     record_groups = set(_parse_group_ids(record.get("group_ids")))
 
     role = _get_user_role(user_id, tenant_id) if user_role is None else user_role
+    user_only = has_any_role(role, {"USER"}) and not has_any_role(
+        role, CAN_EDIT_ALL_USER_ROLES | {"DEV"}
+    )
 
     if owner_user_id and owner_user_id == user_id:
         return AidpPermissionDecision(
@@ -173,17 +175,7 @@ def _resolve_permission(
             matched_group_ids=tuple(),
         )
 
-    if role == "USER":
-        return AidpPermissionDecision(
-            kb_id=kb_id,
-            tenant_id=tenant_id,
-            user_id=user_id,
-            permission=None,
-            is_management_role=False,
-            matched_group_ids=tuple(),
-        )
-
-    if role in CAN_EDIT_ALL_USER_ROLES:
+    if has_any_role(role, CAN_EDIT_ALL_USER_ROLES):
         return AidpPermissionDecision(
             kb_id=kb_id,
             tenant_id=tenant_id,
@@ -193,7 +185,7 @@ def _resolve_permission(
             matched_group_ids=tuple(),
         )
 
-    if role != "DEV" or not record_groups:
+    if not has_any_role(role, {'USER', 'DEV'}) or not record_groups:
         return AidpPermissionDecision(
             kb_id=kb_id,
             tenant_id=tenant_id,
@@ -223,7 +215,7 @@ def _resolve_permission(
         kb_id=kb_id,
         tenant_id=tenant_id,
         user_id=user_id,
-        permission=ingroup_permission,
+        permission=READ_ONLY if user_only else ingroup_permission,
         is_management_role=False,
         matched_group_ids=tuple(matched),
     )

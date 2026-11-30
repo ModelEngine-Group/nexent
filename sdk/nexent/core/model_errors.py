@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Typed terminal failures shared by model adapters and Agent boundaries.
 
 This module deliberately lives outside ``core.models`` so Agent modules can
@@ -68,6 +70,12 @@ _SAFE_ERROR_MESSAGES = {
 }
 
 
+def model_error_summary(error_code: ModelErrorCode, lang: str = "en") -> str:
+    """Return the safe, predefined description for a legacy model error code."""
+    messages = _SAFE_ERROR_MESSAGES[error_code]
+    return messages.get(lang, messages["en"])
+
+
 class ModelInvocationTerminalError(RuntimeError):
     """Terminal model failure that must not be repaired by another Agent step."""
 
@@ -77,10 +85,14 @@ class ModelInvocationTerminalError(RuntimeError):
         attempts: int,
         *,
         cause: BaseException | None = None,
+        public_detail: str | None = None,
+        public_messages: dict[str, str] | None = None,
     ) -> None:
-        # Keep provider detail internal for logs and tracing. UI boundaries
-        # must use ``safe_message`` instead of ``str``.
+        # Raw causes stay internal. UI boundaries use ``safe_message``; only
+        # the shared HTTP layer's sanitized diagnostic may be public_detail.
         super().__init__(str(cause) if cause is not None else error_code.value)
+        self.public_messages = public_messages
+        self.public_detail = public_detail
         self.error_code = error_code
         self.attempts = attempts
         self.retryable = False
@@ -88,5 +100,8 @@ class ModelInvocationTerminalError(RuntimeError):
             self.__cause__ = cause
 
     def safe_message(self, lang: str = "en") -> str:
-        messages = _SAFE_ERROR_MESSAGES[self.error_code]
-        return messages.get(lang, messages["en"])
+        if self.public_messages:
+            locale = lang.lower().split("-")[0].split("_")[0]
+            return self.public_messages.get(locale, self.public_messages["en"])
+        message = model_error_summary(self.error_code, lang)
+        return f"{message} {self.public_detail}" if self.public_detail else message

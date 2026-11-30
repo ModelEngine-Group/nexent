@@ -139,7 +139,7 @@ ASSET_OWNER_ATTACHMENTS_PREFIX = 'attachments/asset_owner'
 ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL = 'ASSET_OWNER_USE_OAUTH'
 # Roles that can edit all resources within a tenant (permission = EDIT).
 # Keep this centralized to avoid drifting role logic across modules.
-CAN_EDIT_ALL_USER_ROLES = {'SU', 'ADMIN', 'SPEED', 'ASSET_OWNER'}
+CAN_EDIT_ALL_USER_ROLES = {'SU', 'ADMIN', 'ASSET_OWNER'}
 # Permission constants used by list endpoints (e.g., /agent/list, /mcp/list).
 PERMISSION_READ = 'READ_ONLY'
 PERMISSION_EDIT = 'EDIT'
@@ -166,7 +166,7 @@ RATE_LIMIT_EXCEEDED_DETAIL = 'Too Many Requests: rate limit exceeded'
 QUOTA_PAYLOAD_DESCRIPTION = 'Quota payload'
 PERSONAL_KB_CAPACITY_READ_PERMISSION = 'kb.capacity:read'
 PERSONAL_KB_CAPACITY_MANAGE_PERMISSION = 'kb.capacity:manage'
-TARGET_TENANT_ID_DESCRIPTION = 'Target tenant ID (SU/SPEED only)'
+TARGET_TENANT_ID_DESCRIPTION = 'Target tenant ID (SU only)'
 INTERNAL_INDEX_NAME_DESC = 'Internal index_name from knowledge_record_t'
 ACTIVE_STATUSES = ('UPLOADING', 'UPLOADED', 'PROCESSING', 'FORWARDING', 'FAILED', 'COMPLETED')
 HIDDEN_STATUSES = ('DELETE_REQUESTED', 'DELETED')
@@ -298,6 +298,7 @@ MAX_RUNTIME_METADATA_KEY_LENGTH = 256
 # Stable service identifiers used by startup task recovery.
 CONFIG_SERVICE_NAME = 'nexent-config'
 NORTHBOUND_SERVICE_NAME = 'nexent-northbound'
+NORTHBOUND_PATH_PREFIX = '/nb'
 # Host Configuration Constants
 LOCALHOST_IP = '127.0.0.1'
 LOCALHOST_NAME = 'localhost'
@@ -338,6 +339,7 @@ _category_memory = {'store_memory': ['memory']}
 _category_terminal = {'terminal': ['terminal']}
 PARALLEL_EXECUTOR_TOOL_NAME = 'parallel_executor'
 SYSTEM_MANAGED_TOOL_NAMES = frozenset({'store_memory', 'search_memory', 'download_from_s3', 'upload_to_s3', PARALLEL_EXECUTOR_TOOL_NAME})
+MANAGED_KNOWLEDGE_TOOL_NAMES = frozenset({'knowledge_base_search', 'aidp_search'})
 # Centralized definitions for tool parameter constraints.
 # These constants are shared by tool configuration validation
 # (``management.services.tool.configuration``) and the error message

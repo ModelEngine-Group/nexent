@@ -23,8 +23,6 @@ by the client.
 
 from __future__ import annotations
 
-from contracts.memory import CreateMemoryRequest, SearchMemoryRequest, UpdateMemoryRequest
-
 import logging
 from http import HTTPStatus
 from typing import Any, Dict, List, Optional
@@ -32,7 +30,16 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Body, Header, HTTPException, Path, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
+from contracts.memory import (
+    CreateMemoryRequest,
+    SearchMemoryRequest,
+    UpdateMemoryRequest,
+)
+from contracts.roles import has_any_role, roles_from_record
+from management.services.permission.identity.session import get_current_user_id
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.services.memory.context import get_memory_context_service
 from management.services.memory.records import (
@@ -40,8 +47,7 @@ from management.services.memory.records import (
     get_memory_record_service,
 )
 from management.services.memory.retrieval import get_memory_retrieval_service
-from gateway.authentication.auth import get_current_user_id
-
+from management.services.permission.identity.session import get_current_user_id
 
 logger = logging.getLogger("memory_record_app")
 logger.setLevel(logging.INFO)
@@ -51,7 +57,7 @@ router = APIRouter(prefix="/memory")
 def _require_tenant_admin(user_id: str) -> None:
     """Reject tenant-memory writes from non-ADMIN users."""
     user_tenant = get_user_tenant_by_user_id(user_id) or {}
-    if str(user_tenant.get("user_role") or "").upper() != "ADMIN":
+    if not has_any_role(roles_from_record(user_tenant), {"ADMIN"}):
         raise HTTPException(
             status_code=HTTPStatus.FORBIDDEN,
             detail="Tenant memory creation requires the ADMIN role",
@@ -138,17 +144,28 @@ def list_records(
             detail="Tenant and user memory use /memory/long-term/{scope}",
         )
     service = get_memory_record_service()
-    rows = service.list_memories(
-        tenant_id,
-        user_id=None if normalized_layer == "tenant" else user_id,
-        agent_id=agent_id,
-        conversation_id=conversation_id,
-        layer=normalized_layer,
-        memory_type=memory_type,
-        status=status,
-        limit=limit,
-        offset=offset,
-    )
+    try:
+        rows = service.list_memories(
+            tenant_id,
+            user_id=user_id,
+            agent_id=agent_id,
+            conversation_id=conversation_id,
+            layer=normalized_layer,
+            memory_type=memory_type,
+            status=status,
+            limit=limit,
+            offset=offset,
+        )
+    except (OperationalError, InterfaceError, SQLAlchemyTimeoutError) as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+            detail="Failed to load memory records",
+        ) from exc
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            detail="Failed to load memory records",
+        ) from exc
     return JSONResponse(
         status_code=HTTPStatus.OK,
         content={"items": rows, "count": len(rows)},

@@ -9,17 +9,20 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, Header, HTTPException, UploadFile, File, Form, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from http import HTTPStatus
+from nexent.core.concurrency import run_blocking
 
 from contracts.constants.environment import ENABLE_UPLOAD_IMAGE
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, MCPConnectionError, MCPNameIllegal, MCPContainerError, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError, UnauthorizedError, TenantResourceLimitError
 from contracts.tool import MCPConfigRequest, AddMcpServiceRequest, AddContainerMcpServiceRequest, UpdateMcpServiceRequest, EnableMcpServiceRequest, DisableMcpServiceRequest, HealthcheckMcpServiceRequest, TestMcpConnectionRequest, ListMcpServicesQuery
+from permissions.resource_access import resource_read_tenant
 from management.services.mcp.service import get_remote_mcp_server_list, check_mcp_health_and_update_db, delete_mcp_by_container_id, upload_and_start_mcp_image, update_remote_mcp_server_list, attach_mcp_container_permissions, get_mcp_record_by_id, list_mcp_service_tools_by_id, refresh_mcp_service_tool_count, add_container_mcp_service, update_mcp_service, update_mcp_service_enabled, delete_mcp_service, check_mcp_service_health, test_mcp_connection, check_container_port_conflict, suggest_container_port
 from management.services.mcp.registration import add_mcp_service
+from management.services.mcp.service import list_visible_mcp_records
 from management.services.tool.discovery import get_tool_from_remote_mcp_server
 from management.services.mcp.containers import MCPContainerManager
 from management.services.monitor.audit import record_security_event
-from gateway.authentication.auth import get_current_user_info
+from management.services.permission.identity.session import get_current_user_info
 
 router = APIRouter(prefix="/mcp")
 logger = logging.getLogger("remote_mcp_app")
@@ -123,7 +126,7 @@ async def add_mcp_service_endpoint(
     try:
         user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
 
-        await add_mcp_service(
+        mcp_id = await add_mcp_service(
             tenant_id=tenant_id,
             user_id=user_id,
             name=payload.name,
@@ -143,6 +146,7 @@ async def add_mcp_service_endpoint(
             ingroup_permission=payload.ingroup_permission,
             shared_fields=payload.shared_fields,
             skip_health_check=payload.skip_health_check if payload.skip_health_check is not None else False,
+            ssl_verify=payload.ssl_verify,
         )
 
         # Credential-bearing fields (authorization_token, custom_headers,
@@ -163,7 +167,8 @@ async def add_mcp_service_endpoint(
         )
 
         return JSONResponse(
-            status_code=HTTPStatus.OK, content={"message": "Successfully added MCP service", "status": "success"}
+            status_code=HTTPStatus.OK,
+            content={"message": "Successfully added MCP service", "status": "success", "mcp_id": mcp_id},
         )
 
     except MCPNameIllegal as e:
@@ -230,6 +235,7 @@ async def add_container_mcp_service_endpoint(
                 "status": "success",
                 "data": {
                     "service_name": container_info.get("service_name"),
+                    "mcp_id": container_info.get("mcp_id"),
                     "mcp_url": container_info.get("mcp_url"),
                     "container_id": container_info.get("container_id"),
                     "container_name": container_info.get("container_name"),
@@ -376,6 +382,7 @@ async def update_mcp_service_endpoint(
             group_ids=payload.group_ids,
             ingroup_permission=payload.ingroup_permission,
             shared_fields=payload.shared_fields,
+            ssl_verify=payload.ssl_verify,
         )
 
         # authorization_token/custom_headers/config_json never reach the log;
@@ -502,6 +509,7 @@ async def get_mcp_list(
     tenant_id: Optional[str] = Query(None, description="Tenant ID for filtering (uses auth if not provided)"),
     authorization: Optional[str] = Header(None),
     http_request: Request = None,
+    installation_status_only: bool = False,
 ):
     """
     Get list of MCP services.
@@ -511,11 +519,30 @@ async def get_mcp_list(
     """
     try:
         user_id, auth_tenant_id, _ = get_current_user_info(authorization, http_request)
+        if installation_status_only:
+            records, _ = await run_blocking(
+                "repository-mcp-installation-status", list_visible_mcp_records, auth_tenant_id, user_id,
+                lane="control-io", owner="management.api.mcp.remote_mcp",
+            )
+            return JSONResponse(content={
+                "status": "success",
+                "remote_mcp_server_list": [
+                    {"market_id": record["market_id"], "enabled": bool(record.get("enabled"))}
+                    for record in records if record.get("market_id") is not None
+                ],
+            })
         effective_tenant_id = tenant_id or auth_tenant_id
 
-        remote_mcp_list = await get_remote_mcp_server_list(
-            tenant_id=effective_tenant_id, user_id=user_id, is_need_auth=True
-        )
+        if authorized_tenant := resource_read_tenant(http_request, shared=True):
+            remote_mcp_list = await get_remote_mcp_server_list(
+                tenant_id=authorized_tenant, is_need_auth=False,
+            )
+            for record in remote_mcp_list:
+                record.update(permission="READ_ONLY", registry_json=None, config_json=None, shared_fields=None)
+        else:
+            remote_mcp_list = await get_remote_mcp_server_list(
+                tenant_id=effective_tenant_id, user_id=user_id, is_need_auth=True,
+            )
 
         return JSONResponse(
             status_code=HTTPStatus.OK,
@@ -556,6 +583,7 @@ async def get_mcp_record(
                 "mcp_server": mcp_record.get("mcp_server"),
                 "authorization_token": mcp_record.get("authorization_token"),
                 "custom_headers": mcp_record.get("custom_headers"),
+                "ssl_verify": mcp_record.get("ssl_verify", True),
                 "status": "success",
             },
         )
@@ -575,7 +603,7 @@ async def list_mcp_containers(
     """List all MCP containers for the current tenant."""
     try:
         user_id, auth_tenant_id, _ = get_current_user_info(authorization, http_request)
-        effective_tenant_id = tenant_id or auth_tenant_id
+        effective_tenant_id = resource_read_tenant(http_request, shared=True) or tenant_id or auth_tenant_id
 
         try:
             container_manager = MCPContainerManager()
@@ -612,13 +640,20 @@ async def get_container_logs(
     """Get logs from MCP container via SSE stream."""
     try:
         user_id, auth_tenant_id, _ = get_current_user_info(authorization, http_request)
-        effective_tenant_id = tenant_id or auth_tenant_id
+        inventory_tenant = resource_read_tenant(http_request)
+        effective_tenant_id = inventory_tenant or tenant_id or auth_tenant_id
 
         try:
             container_manager = MCPContainerManager()
         except MCPContainerError as e:
             logger.error(f"Failed to initialize container manager: {e}")
             raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail="Docker service unavailable")
+
+        if inventory_tenant and not any(
+            container.get("container_id") == container_id
+            for container in container_manager.list_mcp_containers(tenant_id=effective_tenant_id)
+        ):
+            raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="MCP container not found")
 
         async def generate_log_stream():
             """Generate SSE stream of container logs."""
@@ -662,23 +697,28 @@ async def check_mcp_health(
     """Check MCP service health by ID."""
     try:
         user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
+        read_only = bool(resource_read_tenant(http_request, shared=True))
 
         health_status = await check_mcp_service_health(
             tenant_id=tenant_id,
             user_id=user_id,
             mcp_id=mcp_id,
+            **({"persist_status": False} if read_only else {}),
         )
 
         return JSONResponse(
             status_code=HTTPStatus.OK, content={"status": "success", "data": {"health_status": health_status}}
         )
+    except HTTPException:
+        raise
     except McpNotFoundError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
     except McpValidationError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
     except MCPConnectionError as e:
         logger.error(f"MCP connection failed: {e}")
-        raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=str(e) or "MCP connection failed")
+        detail = "MCP connection failed" if read_only else (str(e) or "MCP connection failed")
+        raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=detail)
     except Exception as e:
         logger.error(f"Failed to check MCP health: {e}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to check MCP health")
@@ -707,6 +747,7 @@ async def test_mcp_connection_endpoint(
             server_url=payload.server_url,
             authorization_token=payload.authorization_token,
             custom_headers=payload.custom_headers,
+            ssl_verify=payload.ssl_verify,
         )
 
         return JSONResponse(status_code=HTTPStatus.OK, content={"success": success})
@@ -910,8 +951,8 @@ if ENABLE_UPLOAD_IMAGE:
                     },
                 )
                 yield f"data: {json.dumps({'status': 'success', 'data': result}, ensure_ascii=False)}\n\n"
-            except MCPNameIllegal as exc:
-                logger.warning(f"MCP service name conflict during image upload: {exc}")
+            except (MCPNameIllegal, McpValidationError) as exc:
+                logger.warning(f"MCP image upload validation failed: {exc}")
                 yield f"data: {json.dumps({'status': 'error', 'detail': str(exc)}, ensure_ascii=False)}\n\n"
             except Exception:
                 # Keep internal exception details out of the externally visible SSE
@@ -976,7 +1017,7 @@ if ENABLE_UPLOAD_IMAGE:
 
             return JSONResponse(status_code=HTTPStatus.OK, content=result)
 
-        except ValueError as e:
+        except (ValueError, McpValidationError) as e:
             logger.error(f"Validation error: {e}")
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
         except MCPNameIllegal as e:
