@@ -94,7 +94,9 @@ If you don't have a skill file yet, you can generate one with AI:
 3. AI streams a draft of the SKILL.md content, parameter configuration, and scripts
 4. Review and edit the draft, then save
 
-<!-- TODO(image): screenshot the "Interactive Creation" tab of the "Build Skill" dialog (natural-language prompt and AI-generated draft editor); save as doc/docs/en/integration/assets/skill-build-interactive-tab.png -->
+<div style="display: flex; justify-content: left;">
+  <img src="../assets/skill-build-interactive-tab.png" alt="Build Skill dialog with the Interactive Create tab showing the assistant chat and skill settings" style="width: 80%; height: auto;" />
+</div>
 
 Generated skills use the same format as uploaded ones and can be assigned to Agents as usual.
 

@@ -35,7 +35,9 @@ Nexent 支持多种 MCP 服务接入方式：
 5. 点击「连通性校验」确认服务可访问
 6. 点击「保存」完成添加
 
-<!-- TODO(image): 截图「添加 MCP 服务」弹窗的「添加MCP服务器」页签，需展示含「校验 SSL 证书」复选框的完整表单；保存为 doc/docs/zh/integration/assets/mcp-add-remote-form.png -->
+<div style="display: flex; justify-content: left;">
+  <img src="../assets/mcp-add-remote-form.png" alt="「添加 MCP 服务」弹窗的「添加MCP服务器」页签与连接表单" style="width: 80%; height: auto;" />
+</div>
 
 > 「连通性校验」在保存前对配置做快速握手验证；保存后仍可在服务卡片上重新发起「连通性校验」，此时会完整拉取服务的工具列表。表单还支持填写描述、标签，并可将服务加入指定分组、设置组内权限。
 

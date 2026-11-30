@@ -35,7 +35,9 @@ Suitable for independently deployed MCP services, such as MCP services provided 
 5. Click "Connectivity Test" to confirm the service is accessible
 6. Click "Save" to complete the addition
 
-<!-- TODO(image): screenshot the "Add MCP Server" tab of the "Add MCP Service" dialog, showing the full form including the "Verify SSL Certificate" checkbox; save as doc/docs/en/integration/assets/mcp-add-remote-form.png -->
+<div style="display: flex; justify-content: left;">
+  <img src="../assets/mcp-add-remote-form.png" alt="Add MCP Service dialog with the Add MCP Server tab and its connection form" style="width: 80%; height: auto;" />
+</div>
 
 > "Connectivity Test" performs a quick handshake validation before saving; after saving, you can run "Connectivity Test" again on the service card, which fully fetches the service's tool list. The form also supports a description and tags, and lets you add the service to a group with in-group permissions.
 

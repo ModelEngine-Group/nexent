@@ -94,7 +94,9 @@ skill-name.zip
 3. AI 会流式生成 SKILL.md 内容、参数配置与脚本草稿
 4. 在草稿编辑器中检查、修改后保存
 
-<!-- TODO(image): 截图「构建技能」弹窗的「交互式创建」页签（自然语言描述与 AI 生成草稿编辑器）；保存为 doc/docs/zh/integration/assets/skill-build-interactive-tab.png -->
+<div style="display: flex; justify-content: left;">
+  <img src="../assets/skill-build-interactive-tab.png" alt="「构建技能」弹窗的「交互式创建」页签，含助手对话与技能信息表单" style="width: 80%; height: auto;" />
+</div>
 
 生成的技能与上传的技能格式一致，可继续分配给智能体使用。
 
