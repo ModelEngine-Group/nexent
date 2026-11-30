@@ -29,7 +29,7 @@ RUN --mount=type=cache,id=nexent-main-apt-cache-${TARGETARCH},target=/var/cache/
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         curl tzdata postgresql-client \
         bind9-dnsutils btop file iproute2 jq less lsof nano netcat-openbsd \
-        procps psmisc redis-tools strace sysstat tcpdump
+        procps psmisc redis-tools strace sysstat tcpdump vim wget
 
 # build.sh supplies these sources when producing model layers. Empty defaults
 # let BuildKit resolve unused source names when it uses cached model images.

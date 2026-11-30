@@ -13,6 +13,8 @@ feature:
     description: Mixed chunks preserve thinking type; answers are tag-free and unique;
       pure answer steps have no empty thinking card; siblings and attempts remain
       isolated.
+  - rule_id: FAF-RULE-002
+    description: A smolagents run that exhausts its action budget keeps completed results and reports the step limit. Its read-only summary can publish visible prose when it omits a valid final envelope. An unavailable summary is reported as an error with no synthetic answer.
   required_test_stages:
   - D1
   - D2

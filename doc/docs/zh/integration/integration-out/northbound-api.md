@@ -221,6 +221,8 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
 
 ### 响应（流式）
 
+运行或按游标续传时，每空闲 30 秒会发送一条 SSE 注释（`: keep-alive`）。客户端可跳过以 `:` 开头的行，继续使用最后收到的事件 ID。
+
 接口返回 Server-Sent Events（SSE）流，逐块返回 Agent 响应：
 
 ```text

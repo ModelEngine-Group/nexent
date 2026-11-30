@@ -11,13 +11,13 @@ case:
   priority: P1
   status: active
   automation: automated
-  objective: Prove the real launcher serves process health and configuration routes without importing business service modules or opening outbound connections. Shared ORM, identity, configuration, security and concurrency imports are allowed.
+  objective: Prove the real launcher serves process health and configuration routes without importing business service modules or opening outbound connections. Shared ORM, identity, configuration, security, concurrency and lazy Redis imports are allowed.
   preconditions:
   - Python 3.11 with the existing backend dependencies is available.
   - A free loopback port and subprocess execution are available.
   - Results use a machine-local test home outside Git.
   - Bash and Helm 3 are available for the deployed-command proof.
-  - OPS_MONITORING_ENABLED is explicitly false to isolate infrastructure-free process startup.
+  - Ops monitoring, local trajectory capture and trajectory reads are explicitly disabled to isolate infrastructure-free process startup.
   test_data:
     environment: Minimal process environment with dotenv disabled and no infrastructure credentials.
   steps:
@@ -43,7 +43,7 @@ case:
   - Server and access logs are appended to the persistent ops file across process restarts.
   - Compose and Helm launch the real Ops service without shadowing the Python standard library.
   forbidden_side_effects:
-  - Importing business services, runtime or external storage clients; shared ORM, identity, configuration, security and concurrency imports are allowed.
+  - Importing business services, runtime or external storage clients; shared ORM, identity, configuration, security, concurrency and lazy Redis imports are allowed.
   - Opening outbound connections or running SQL migrations.
   acceptance:
   - id: AC-01

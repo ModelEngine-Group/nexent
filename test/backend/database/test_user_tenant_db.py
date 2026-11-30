@@ -902,6 +902,32 @@ def test_soft_delete_users_by_tenant_id_database_error(monkeypatch, mock_session
         soft_delete_users_by_tenant_id("tenant123", "admin_user")
 
 
+def test_soft_delete_users_by_tenant_id_excludes_special_identities(monkeypatch, mock_session):
+    """A tenant-wide sweep must never reach platform-scoped SU/ASSET_OWNER accounts."""
+    from contracts.roles import SPECIAL_ROLES
+
+    session, _ = mock_session
+    mock_query = MagicMock()
+    mock_query.filter.return_value.update.return_value = 2
+    session.query.return_value = mock_query
+
+    account_model = MagicMock()
+    tenant_model = MagicMock()
+    monkeypatch.setattr("management.db.identity.user_tenant.UserAccount", account_model)
+    monkeypatch.setattr("management.db.identity.user_tenant.UserTenant", tenant_model)
+
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    mock_ctx.__exit__.return_value = None
+    monkeypatch.setattr(
+        "management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
+
+    assert soft_delete_users_by_tenant_id("tenant123", "admin_user") is True
+
+    account_model.user_roles.overlap.assert_called_once_with(sorted(SPECIAL_ROLES))
+    tenant_model.user_id.notin_.assert_called_once()
+
+
 def test_user_limit_rejects_new_user(monkeypatch):
     """A tenant cannot exceed its hard user limit."""
     from management.db.identity import user_tenant as module
