@@ -4,6 +4,7 @@
 
 import asyncio
 import json
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -15,7 +16,7 @@ from google.protobuf.json_format import ParseDict
 
 from nexent.core.agents.cores.jiuwen import a2a
 from nexent.core.agents.resources.a2a import A2AAgentInfo
-from nexent.core.concurrency import RunCancellationScope
+from nexent.core.concurrency import ExecutionState, LanePolicy, ManagedTaskSpec, RunCancellationScope, ThreadManager
 
 
 @pytest.fixture
@@ -193,4 +194,51 @@ async def test_native_a2a_rejects_dispatch_without_its_transport_or_run_budget(i
         with pytest.raises(TimeoutError, match="before dispatch"):
             await run(remote, timeout=0)
         client.return_value.events.assert_not_called()
+    assert not scope._closers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", [False, True])
+@pytest.mark.parametrize("waiting_for", ["batch", "platform"])
+async def test_queued_native_a2a_does_not_dispatch_after_deadline_or_cancel(mocker, cancelled, waiting_for):
+    manager = ThreadManager("a2a-test", {"model-tool-io": LanePolicy("model-tool-io", 1, 1)})
+    manager.start()
+    release = threading.Event()
+    slots = None
+    peer = None
+    if waiting_for == "batch":
+        slots = asyncio.Semaphore(0)
+    else:
+        peer = manager.submit("model-tool-io", ManagedTaskSpec("peer", "test", close_hook=release.set), release.wait)
+    info = A2AAgentInfo("remote", "Peer", "https://peer.invalid/api")
+    scope = RunCancellationScope()
+    client = mocker.patch.object(a2a.httpx, "AsyncClient")
+    queued = asyncio.create_task(a2a.invoke_native_a2a(
+        info, "Inspect", scope=scope, runtime_metadata={}, user_context={}, timeout=2 if cancelled else .05,
+        close_timeout=.1, batch_slots=slots, manager=manager,
+    ))
+    try:
+        await asyncio.sleep(0)
+        assert not queued.done()
+        pending = [execution for execution in manager.snapshot().executions if execution.task_name == "jiuwen-a2a"]
+        if peer is None:
+            assert not pending
+        else:
+            assert [execution.state for execution in pending] == [ExecutionState.QUEUED]
+        if cancelled:
+            scope.cancel()
+        with pytest.raises(asyncio.CancelledError if cancelled else TimeoutError):
+            await asyncio.wait_for(queued, timeout=1)
+        if slots is not None:
+            slots.release()
+            async with asyncio.timeout(1), slots:
+                pass
+        if peer is not None:
+            assert not peer.future.done()
+    finally:
+        release.set()
+        queued.cancel()
+        await asyncio.gather(queued, return_exceptions=True)
+        assert not (await manager.shutdown(timeout=3)).stuck_execution_ids
+    client.assert_not_called()
     assert not scope._closers

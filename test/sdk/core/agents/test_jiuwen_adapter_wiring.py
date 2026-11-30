@@ -60,6 +60,7 @@ def test_prepare_registers_agent_cards_separately_from_tools(adapter, mocker, te
     adapter.run_info.agent_config.worker_agents = [child]
     adapter.tool_configs, adapter.visible_tool_names = tools, {"lookup", "child", "remote", "parallel_executor"}
     external = SimpleNamespace(invocation_name="remote", description="Remote", name="Remote", agent_id=9,
+                               url="https://fixture.invalid/agent", protocol_type="JSONRPC",
                                to_a2a_agent_info=Mock(return_value="external-info"))
     adapter.external_agents = [external]
     local, worker = Mock(), Mock()
@@ -150,7 +151,7 @@ def test_prepare_registers_agent_cards_separately_from_tools(adapter, mocker, te
         assert delegate.card.id.startswith(adapter.owner_id)
         assert adapter.events.local_tool_schemas[delegate.card.name] == delegate.card.input_params
         assert delegate.parent_session == adapter.session_id
-        assert call.kwargs == {"parallel_safe": False}
+        assert call.kwargs == {"parallel_safe": not text_protocol and delegate.card.name == "remote"}
     card, terminal = native.ability_manager.add_ability.call_args.args
     assert card.name == adapter.clarification.name
     with pytest.raises(RuntimeError, match="escaped the model boundary"):
@@ -222,7 +223,7 @@ def test_mcp_connection_uses_only_visible_authorized_tools_and_resolved_deadline
     collection = MagicMock()
     from openjiuwen.core.foundation.tool import ToolCard
     card = ToolCard(name="lookup", description="Remote lookup", properties={"provider": "fixture"})
-    collection.__enter__.return_value.tools = [SimpleNamespace(card=card)]
+    collection.__enter__.return_value.tools = [SimpleNamespace(card=card, parallel_access=None)]
     adapter.run_info.tool_call_timeout_seconds = 900
     owner = mocker.patch("nexent.core.agents.cores.jiuwen.mcp.JiuwenMCPCollection", return_value=collection)
     adapter._connect_mcp()

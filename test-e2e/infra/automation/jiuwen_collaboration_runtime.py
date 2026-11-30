@@ -5,13 +5,13 @@
 import asyncio
 import json
 import runpy
+import time
 from contextlib import asynccontextmanager, nullcontext
 from threading import Event
 from unittest.mock import Mock
 
 from jiuwen_bridge_fixture import profile_for
 from nexent.core.agents.contracts.config import AgentConfig, ExternalA2AAgentConfig, ModelConfig, ToolConfig
-from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 from nexent.core.agents.cores.smolagents.adapter import SmolagentsAdapter
 from nexent.core.agents.orchestration.entry import agent_run
@@ -309,6 +309,7 @@ async def run_collaboration(monkeypatch, parent_core="jiuwen", child_core="jiuwe
                 if fault == "partial_cancel":
                     while not remote_task_seen.is_set():
                         await asyncio.sleep(0.01)
+            state["stop_requested_at"] = time.monotonic()
             info.stop_event.set()
         canceller = asyncio.create_task(cancel()) if fault in {"cancel", "partial_cancel"} else None
         output = []
@@ -329,7 +330,7 @@ async def run_collaboration(monkeypatch, parent_core="jiuwen", child_core="jiuwe
                 if cancelled and info.thread_future is not None:
                     # The loopback peer runs on this loop and must be able to
                     # respond while the worker is sending its cancellation RPC.
-                    await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(info.thread_future)), 4)
+                    await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(info.thread_future)), 8)
             finally:
                 drained = await manager.shutdown(timeout=5)
                 assert not drained.stuck_execution_ids

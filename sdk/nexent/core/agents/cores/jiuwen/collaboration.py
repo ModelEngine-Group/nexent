@@ -2,6 +2,8 @@
 
 """Bind Nexent-owned collaborators to Jiuwen's AgentCard dispatch."""
 
+import asyncio
+import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -13,8 +15,13 @@ from openjiuwen.core.single_agent.ability_manager import AbilityManager
 from openjiuwen.harness.deep_agent import DeepAgent
 from openjiuwen.harness.factory import apply_deep_agent_parts, resolve_deep_agent_parts
 
+from nexent.core.concurrency import DEFAULT_PARALLEL_TASK_WORKERS
+
 
 _dispatch = ContextVar("jiuwen_collaboration_dispatch", default=None)
+_native_tool_dispatch = ContextVar("jiuwen_native_tool_dispatch", default=None)
+_parallel_batch = ContextVar("jiuwen_parallel_batch", default=frozenset())
+_a2a_batch_slots = ContextVar("jiuwen_a2a_batch_slots", default=None)
 
 
 @contextmanager
@@ -27,10 +34,29 @@ def collaboration_dispatch(session_id, provider_call_id):
         _dispatch.reset(token)
 
 
+def native_tool_call_id(session_id, name):
+    dispatch = _native_tool_dispatch.get()
+    if dispatch is None or dispatch[1] != name:
+        return None
+    if dispatch[0] != session_id:
+        raise PermissionError("Jiuwen tool call is not owned by this session")
+    return dispatch[2]
+
+
+def is_parallel_dispatch(call_id):
+    return call_id in _parallel_batch.get()
+
+
+def current_a2a_batch_slots():
+    return _a2a_batch_slots.get()
+
+
 class _CollaborationAbilityManager(AbilityManager):
     def __init__(self, owner_id):
         super().__init__(owner_id=owner_id)
         self.collaborators = {}
+        self.dispatch_tools = set()
+        self.resource_accesses = {}
 
     def add_collaborator(self, agent, *, parallel_safe):
         card = agent.card
@@ -45,11 +71,56 @@ class _CollaborationAbilityManager(AbilityManager):
     async def _execute_parallel_tool_tasks(self, tool_calls, tasks, tool_cards=None, *, on_task_started=None):
         # Jiuwen 0.1.19 reads concurrency policy from ToolCards only. Supply
         # the AgentCards' policy here while leaving dispatch and barriers native.
-        return await super()._execute_parallel_tool_tasks(
-            tool_calls, tasks, {**(tool_cards or {}), **self.collaborators}, on_task_started=on_task_started,
-        )
+        cards = {**(tool_cards or {}), **self.collaborators}
+        results = []
+        start = 0
+        while start < len(tool_calls):
+            end = self._batch_end(tool_calls, start, cards)
+            batch = tool_calls[start:end]
+            token = _parallel_batch.set(frozenset(call.id for call in batch) if len(batch) > 1 else frozenset())
+            slots = asyncio.Semaphore(DEFAULT_PARALLEL_TASK_WORKERS) if len(batch) > DEFAULT_PARALLEL_TASK_WORKERS else None
+            slot_token = _a2a_batch_slots.set(slots)
+            try:
+                results.extend(await super()._execute_parallel_tool_tasks(
+                    batch, tasks[start:end], cards, on_task_started=on_task_started,
+                ))
+            finally:
+                _a2a_batch_slots.reset(slot_token)
+                _parallel_batch.reset(token)
+            start = end
+        return results
+
+    def _batch_end(self, calls, start, cards):
+        occupied = []
+        for index in range(start, len(calls)):
+            targets = self._call_accesses(calls[index], cards)
+            if targets is None or any(left.conflicts(right) for left in targets for right in occupied):
+                return max(index, start + 1)
+            occupied.extend(targets)
+        return len(calls)
+
+    def _call_accesses(self, call, cards):
+        if call.name not in cards or not self._is_parallel_safe_tool_call(call, cards):
+            return None
+        resolver = self.resource_accesses.get(call.name)
+        if resolver is None:
+            return ()
+        try:
+            arguments = json.loads(call.arguments) if isinstance(call.arguments, str) else call.arguments
+            return resolver(arguments) if isinstance(arguments, dict) else None
+        except Exception:
+            # An unresolved target can still use normal tool validation in isolation.
+            return None
 
     async def _execute_single_tool_call(self, tool_call, session, tag=None, callback_context=None):
+        if tool_call.name in self.dispatch_tools:
+            if not isinstance(tool_call.id, str) or not tool_call.id.strip():
+                raise PermissionError("Jiuwen tool call ID is missing")
+            token = _native_tool_dispatch.set((session.get_session_id(), tool_call.name, tool_call.id))
+            try:
+                return await super()._execute_single_tool_call(tool_call, session, tag, callback_context)
+            finally:
+                _native_tool_dispatch.reset(token)
         if tool_call.name not in self.collaborators:
             return await super()._execute_single_tool_call(tool_call, session, tag, callback_context)
         if not isinstance(tool_call.id, str) or not tool_call.id.strip():
