@@ -34,8 +34,6 @@ bash deploy.sh docker --components infrastructure --port-policy development
 
 部署输出会同时显示在终端，并写入 `logs/deploy/deploy-<timestamp>.log`，便于排查问题。
 
-<!-- TODO(image): add a terminal screenshot of the infrastructure deployment progress and the log file path printed on failure. -->
-
 系统级运行沙箱默认启用。若需要调试会执行脚本的工具或 Skill，请保持 Docker 服务可用。
 
 ### 🐍 后端依赖
@@ -103,8 +101,6 @@ npm run dev
 ```
 
 开发服务器默认监听项目配置的端口。终端显示访问地址后，用浏览器打开该地址即可查看页面；修改前端代码后会自动刷新。
-
-<!-- TODO(image): add a screenshot of the workbench page served by the frontend dev server. -->
 
 ### 🏃 服务启动
 
@@ -181,8 +177,6 @@ flowchart LR
 ```
 
 图中展示各服务直接依赖的基础设施组件；`mcp_service` 与 `gateway_service` 不直接连接数据存储。只调试某一模块时，可以仅启动它依赖的服务；需要完整体验平台功能时，应启动全部核心服务。
-
-<!-- TODO(image): add a screenshot of the six backend services running in separate terminals after starting them with python -m backend.http.*_service. -->
 
 完成修改后，可在项目根目录运行后端与 SDK 测试：
 

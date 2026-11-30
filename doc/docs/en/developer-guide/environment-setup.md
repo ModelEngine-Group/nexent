@@ -34,8 +34,6 @@ Infrastructure mode generates a `.env` file in the repository root containing th
 
 Deployment output is shown in the terminal and also written to `logs/deploy/deploy-<timestamp>.log` for troubleshooting.
 
-<!-- TODO(image): add a terminal screenshot of the infrastructure deployment progress and the log file path printed on failure. -->
-
 System-scoped runtime sandboxes are enabled by default. Keep Docker running when debugging tools or Skills that execute scripts.
 
 ### 🐍 Backend Dependencies
@@ -104,8 +102,6 @@ npm run dev
 ```
 
 The development server listens on the port configured by the project. After the terminal displays the address, open it in a browser. The page refreshes automatically when frontend code changes.
-
-<!-- TODO(image): add a screenshot of the workbench page served by the frontend dev server. -->
 
 ### 🏃 Start Services
 
@@ -182,8 +178,6 @@ flowchart LR
 ```
 
 The diagram shows which infrastructure each service connects to directly; `mcp_service` and `gateway_service` do not touch the data stores themselves. When debugging one module, you can start only the services it depends on. Start all core services when you need to use the complete platform.
-
-<!-- TODO(image): add a screenshot of the six backend services running in separate terminals after starting them with python -m backend.http.*_service. -->
 
 After making changes, run the backend and SDK tests from the repository root:
 
