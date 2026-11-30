@@ -122,9 +122,9 @@ async def test_native_scheduler_preserves_tool_dispatch_and_parallel_policy(dele
     framework_batch = mocker.patch.object(AbilityManager, "_execute_parallel_tool_tasks", new_callable=AsyncMock)
     framework_dispatch = mocker.patch.object(AbilityManager, "_execute_single_tool_call", new_callable=AsyncMock)
     upload = ToolCard(name="upload", parallel_safe=False)
-    calls, tasks, hook = [object()], [object()], Mock()
+    calls, tasks, hook = [SimpleNamespace(name="upload", id="file")], [object()], Mock()
     result = await manager._execute_parallel_tool_tasks(calls, tasks, {"upload": upload}, on_task_started=hook)
-    assert result is framework_batch.return_value
+    assert result == list(framework_batch.return_value)
     forwarded = framework_batch.await_args
     assert forwarded.args[:2] == (calls, tasks) and forwarded.kwargs == {"on_task_started": hook}
     assert forwarded.args[2]["upload"] is upload

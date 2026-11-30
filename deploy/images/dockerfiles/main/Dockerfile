@@ -76,6 +76,7 @@ COPY --from=builder /opt/backend/.venv /opt/backend/.venv
 COPY --from=builder /opt/tiktoken-cache /opt/tiktoken-cache
 COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
 COPY infrastructure /opt/infrastructure
+COPY backend/http/rotating_file_handler.py /opt/backend/http/
 ENV PYTHONPATH=/opt:/opt/backend
 COPY --from=litellm-models /models_dev_catalog.json /opt/backend/configs/models_dev_catalog.json
 COPY VERSION /opt/nexent/VERSION
@@ -86,7 +87,7 @@ RUN --mount=type=cache,id=nexent-main-apt-cache-${TARGETARCH},target=/var/cache/
     --mount=type=cache,id=nexent-main-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         bind9-dnsutils btop file iproute2 jq less lsof nano netcat-openbsd \
-        postgresql-client procps psmisc redis-tools strace tcpdump
+        postgresql-client procps psmisc redis-tools strace tcpdump vim wget
 
 # Create SSH key directory for Terminal tool
 RUN mkdir -p /opt/ssh-keys

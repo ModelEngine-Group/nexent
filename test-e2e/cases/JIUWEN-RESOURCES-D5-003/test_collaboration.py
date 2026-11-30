@@ -28,7 +28,9 @@ def test_nested_stop_and_recovery(monkeypatch, child, fault, protocol):
     start = time.monotonic()
     with monkeypatch.context() as patch:
         info, state, output, cores = asyncio.run(run_collaboration(patch, child_core=child, protocol=protocol, fault=fault))
-    assert time.monotonic() - start < 10
+    # The cancellation budget starts when the fixture stops its active request.
+    measured_start = state["stop_requested_at"] if fault == "cancel" else start
+    assert time.monotonic() - measured_start < 10
     if fault != "capacity":
         assert state["closed"]
     assert state["effects"] == [] and state["parent_effects"] == []

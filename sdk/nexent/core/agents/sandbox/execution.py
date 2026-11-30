@@ -3145,9 +3145,11 @@ class SandboxPoolManager:
         """Construct a Docker executor with Nexent hardening."""
         try:
             from nexent.core.agents.sandbox.compatibility import DockerExecutor
+            from nexent.utils.docker_logging import bounded_docker_log_config
 
             if DockerExecutor is None:
                 raise ImportError("DockerExecutor is unavailable")
+            log_config = bounded_docker_log_config()
         except ImportError:
             if config.failure_policy == "error":
                 raise RuntimeError("Docker sandbox FAILED phase=dependency; local fallback is disabled")
@@ -3164,6 +3166,7 @@ class SandboxPoolManager:
 
         network_mode = "host bridge" if host_tools_exist else ("none" if config.network_disabled else "bridge")
         container_run_kwargs = {
+            "log_config": log_config,
             "mem_limit": f"{config.memory_limit_mb}m",
             "cpu_period": 100000,
             "cpu_quota": int(config.cpu_quota * 100000),

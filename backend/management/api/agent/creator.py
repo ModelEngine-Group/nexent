@@ -63,11 +63,19 @@ async def nl2agent_run_api(
                 action = json.loads(effective.query)
             except (TypeError, json.JSONDecodeError):
                 action = {}
-            resource_action = isinstance(action, dict) and action.get("subtype") in {
+            subtype = (
+                action.get("subtype")
+                if isinstance(action, dict) and action.get("type") == "nl2agent_card_action"
+                else None
+            )
+            if subtype == "prompt_generation":
+                # Save once before SSE headers commit the HTTP status.
+                payload, frames = await _apply_card_action(payload, actor, effective)
+                return create_nl2agent_stream(payload, actor, initial_frames=frames)
+            if subtype in (
                 "requirement_resources", "installed_resource_binding", "local_mcp_recommendation",
                 "suggested_resource_installation",
-            } and action.get("type") == "nl2agent_card_action"
-            if resource_action:
+            ):
                 await _apply_card_action(payload, actor, effective, validate_only=True)
             async def stream():
                 if effective.conversation_id is not None:

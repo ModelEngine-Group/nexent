@@ -174,11 +174,12 @@ case:
     - AC-013
     - AC-AGENT-INPUT-01
     - AC-MODEL-BODY-01
-    blocked_reason: The fixed script also verifies Runtime trajectory configuration in a
-      fresh process with real PostgreSQL, unchanged table and sequence definitions, and
-      a committed source and final answer. Full Runtime and Ops application lifespans,
-      the public chat stream's persistence of the accepted answer, and an independent
-      Ops reader with deployed database and cache configuration remain unverified.
+    blocked_reason: The fixed script starts independent Runtime worker and Ops application
+      processes with the same isolated PostgreSQL and published archive. The Ops proof
+      exercises application startup and shutdown, signed authorization, and the released
+      query workers, with an in-process Redis test double. The full Runtime application
+      lifespan, persistence of the accepted answer through the public chat stream, and
+      Ops reads with a deployed Redis service still require integration evidence.
   execution:
     profiles:
     - name: mock

@@ -1585,8 +1585,9 @@ $$;
 -- This migration moves every active placeholder membership to the first real
 -- tenant and provisions one when the database has none. Users that already hold
 -- a membership of the real tenant keep it and their placeholder row is retired.
--- ASSET_OWNER identities and retired (system) accounts are left untouched:
--- they resolve to the virtual asset_owner_tenant_id or are not real logins.
+-- ASSET_OWNER and SU identities and retired (system) accounts are left
+-- untouched: they resolve to a virtual tenant, are not real logins, or are
+-- platform-scoped and must stay out of reach of a tenant-delete cascade.
 --
 -- Safe to re-run: the guard returns when no placeholder membership is left.
 
@@ -1655,7 +1656,8 @@ BEGIN
             FROM nexent.user_account_t AS account
             WHERE account.user_id = placeholder.user_id
               AND (account.delete_flag = 'Y'
-                   OR 'ASSET_OWNER' = ANY (account.user_roles))
+                   OR 'ASSET_OWNER' = ANY (account.user_roles)
+                   OR 'SU' = ANY (account.user_roles))
       )
     ON CONFLICT (user_id, tenant_id) DO UPDATE
     SET delete_flag = 'N',
@@ -1889,3 +1891,30 @@ COMMENT ON COLUMN nexent.user_local_session_t.create_time IS 'UTC time when the 
 COMMENT ON COLUMN nexent.user_local_session_t.updated_by IS 'Actor that most recently rotated or revoked the session.';
 COMMENT ON COLUMN nexent.user_local_session_t.update_time IS 'UTC time when the session was last updated.';
 COMMENT ON COLUMN nexent.user_local_session_t.delete_flag IS 'Soft-delete marker, N for current rows and Y for deleted rows.';
+
+-- Source migration: v2.9.1_001_su_tenantless_membership.sql
+-- Source SHA-256: 1fba77315e075afd4ad5ab78654067593d03253dc73e4e4810d4e0e67e11c720
+
+-- An empty tenant_id keeps the platform SU out of every tenant-scoped statement,
+-- so no tenant-delete cascade can select it. Accounts that already own a
+-- tenant-less row are skipped: (user_id, tenant_id) is unique across soft-deleted
+-- rows, so re-pointing them in place would collide. Those need a one-time manual
+-- membership repair.
+
+UPDATE nexent.user_tenant_t AS bound
+SET tenant_id = '',
+    updated_by = 'su-tenantless-migration',
+    update_time = CURRENT_TIMESTAMP
+WHERE bound.delete_flag = 'N'
+  AND bound.tenant_id <> ''
+  AND EXISTS (
+      SELECT 1 FROM nexent.user_account_t AS account
+      WHERE account.user_id = bound.user_id
+        AND account.delete_flag = 'N'
+        AND account.user_roles && ARRAY['SU', 'ASSET_OWNER']::VARCHAR(30)[]
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM nexent.user_tenant_t AS tenantless
+      WHERE tenantless.user_id = bound.user_id
+        AND tenantless.tenant_id = ''
+  );

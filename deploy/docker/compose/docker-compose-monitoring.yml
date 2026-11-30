@@ -1,5 +1,11 @@
 name: monitor
 
+x-container-logging: &container-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   otel-collector:
     image: ${NEXENT_IMAGE_REGISTRY_PREFIX:-}otel/opentelemetry-collector-contrib:${OTEL_COLLECTOR_VERSION:-0.151.0}
@@ -18,6 +24,7 @@ services:
     networks:
       - nexent
     restart: unless-stopped
+    logging: *container-logging
 
   phoenix:
     image: ${NEXENT_IMAGE_REGISTRY_PREFIX:-}arizephoenix/phoenix:${PHOENIX_VERSION:-15}
@@ -33,12 +40,14 @@ services:
     networks:
       - nexent
     restart: unless-stopped
+    logging: *container-logging
 
   langfuse-worker:
     image: ${NEXENT_IMAGE_REGISTRY_PREFIX:-}docker.io/langfuse/langfuse-worker:${LANGFUSE_VERSION:-3}
     container_name: nexent-langfuse-worker
     profiles: ["langfuse"]
     restart: unless-stopped
+    logging: *container-logging
     depends_on: &langfuse-depends-on
       langfuse-postgres:
         condition: service_healthy
@@ -97,6 +106,7 @@ services:
     container_name: nexent-langfuse-web
     profiles: ["langfuse"]
     restart: unless-stopped
+    logging: *container-logging
     depends_on: *langfuse-depends-on
     environment:
       <<: *langfuse-env
@@ -119,6 +129,7 @@ services:
     container_name: nexent-langfuse-clickhouse
     profiles: ["langfuse"]
     restart: unless-stopped
+    logging: *container-logging
     user: "101:101"
     environment:
       CLICKHOUSE_DB: default
@@ -144,6 +155,7 @@ services:
     container_name: nexent-langfuse-minio
     profiles: ["langfuse"]
     restart: unless-stopped
+    logging: *container-logging
     entrypoint: sh
     command: -c 'mkdir -p /data/${LANGFUSE_S3_BUCKET:-langfuse} && minio server --address ":9000" --console-address ":9001" /data'
     environment:
@@ -168,6 +180,7 @@ services:
     container_name: nexent-langfuse-redis
     profiles: ["langfuse"]
     restart: unless-stopped
+    logging: *container-logging
     command: >
       --requirepass ${LANGFUSE_REDIS_AUTH:-myredissecret}
       --maxmemory-policy noeviction
@@ -188,6 +201,7 @@ services:
     container_name: nexent-langfuse-postgres
     profiles: ["langfuse"]
     restart: unless-stopped
+    logging: *container-logging
     environment:
       POSTGRES_USER: ${LANGFUSE_POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${LANGFUSE_POSTGRES_PASSWORD:-nexent@4321}

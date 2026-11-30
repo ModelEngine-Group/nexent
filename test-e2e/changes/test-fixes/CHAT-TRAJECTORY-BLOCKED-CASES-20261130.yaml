@@ -1,0 +1,47 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-BLOCKED-CASES-20261130
+  change_type: test-fix
+  title: Update blocked trajectory Cases against the implemented behavior
+  description: >-
+    Reconcile the eight blocked trajectory Cases with the current routes,
+    storage configuration and runtime boundaries. Add focused assertions where
+    fixtures can exercise the behavior and retain the remaining acceptance
+    obligations in each Case.
+  affected_features:
+    existing: [CHAT-TRAJECTORY]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+    - CHAT-TRAJECTORY-CAPTURE-D3-001
+    - CHAT-TRAJECTORY-TRACE-LOOKUP-D2-001
+    - CHAT-TRAJECTORY-JOURNEY-D4-001
+    - CHAT-TRAJECTORY-DEPLOYMENT-D5-001
+    - CHAT-TRAJECTORY-ISOLATION-D5-001
+    - CHAT-TRAJECTORY-RETENTION-D5-001
+    - CHAT-TRAJECTORY-REAL-MODEL-D3-001
+    - CHAT-TRAJECTORY-LOAD-D5-001
+    retired: []
+  notes: >-
+    Observability owns the Cases through CHAT-TRAJECTORY. TRACE-LOOKUP uses
+    signed identity, real PostgreSQL and owned OTLP files to verify legacy
+    and share scope, long-history wire budgets and archive continuation. Its
+    HTTP clients and managed read lane close before its scratch database is
+    dropped. CAPTURE adds an independent Ops application reader against files
+    published by a Runtime worker, using isolated PostgreSQL and a Redis test
+    double. JOURNEY adds browser request cancellation, storage
+    retry and cleanup continuation under isolated HTTP routes. ISOLATION
+    exercises signed cleanup continuation and verifies tenant canaries.
+    RETENTION injects a PostgreSQL transaction failure and checks recovery
+    of a committed deletion after worker restart. The two D5 scripts release
+    owned databases, archives, subprocesses and workers on teardown.
+    The production Compose renderer uses temporary files and synthetic
+    settings. It covers the mount portion of deployment AC-01 and reproduces
+    the Ops mismatch for a custom root. Reconstruction and cross-node tests
+    still need isolated deployment evidence. RECOVERY-D5 covers durability,
+    queue admission and failure using private files. The combined 200-run
+    performance exercise and separate real-provider acceptance remain deferred.

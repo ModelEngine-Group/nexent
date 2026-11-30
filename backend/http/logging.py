@@ -1,10 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import logging
 import logging.config
-import os
-from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 
+from backend.http.rotating_file_handler import HybridRotatingFileHandler
 from contracts.constants.environment import IS_DEBUG, LOG_BACKUP_COUNT, LOG_DIR, LOG_LEVEL, LOG_MAX_BYTES, LOG_ROTATION_INTERVAL
 
 
@@ -22,53 +21,6 @@ class ColorFormatter(logging.Formatter):
         if color:
             message = f"{color}{message}{self.RESET}"
         return message
-
-
-class HybridRotatingFileHandler(TimedRotatingFileHandler):
-    """A handler that rotates on both time and size, whichever comes first.
-
-    Rotation is triggered when EITHER:
-      - The configured interval (LOG_ROTATION_INTERVAL days at midnight) has elapsed, OR
-      - The current file exceeds LOG_MAX_BYTES.
-
-    This avoids the common issue where a large log file grows unbounded between
-    two rotation time windows.
-    """
-
-    def __init__(
-        self,
-        filename: str | Path,
-        interval: int = 1,
-        backupCount: int = 0,
-        maxBytes: int = 0,
-        **kwargs,
-    ):
-        self._max_bytes = maxBytes
-        super().__init__(filename, interval=interval, backupCount=backupCount, **kwargs)
-
-    def shouldRollover(self, record: logging.LogRecord) -> int:
-        """Return > 0 if rollover needed, 0 otherwise."""
-        # Check time-based rollover first (inherited from TimedRotatingFileHandler)
-        time_check = super().shouldRollover(record)
-        if time_check:
-            return time_check
-
-        # Check size-based rollover
-        if self._max_bytes <= 0:
-            return 0
-
-        try:
-            pos = self.stream.tell()
-            if pos >= self._max_bytes:
-                return 1
-        except Exception:
-            pass
-
-        return 0
-
-    def doRollover(self):
-        self.mode = "a"
-        super().doRollover()
 
 
 # Dedicated category for model runtime logs (nexent_model_call.log).

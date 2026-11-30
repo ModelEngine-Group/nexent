@@ -1,0 +1,30 @@
+schema_version: '1.0'
+change:
+  change_id: JIUWEN-PARALLEL-SKILL-SCRIPTS-20261130
+  change_type: requirement
+  requirement_id: JIUWEN-PARALLEL-SKILL-SCRIPTS-20261130
+  title: Run independent Skill and workspace scripts in parallel in Jiuwen
+  description: Preserve script authorization and workspaces while scheduling independent calls in native Docker runs.
+  affected_features:
+    existing: []
+    added: []
+    modified: [JIUWEN-RESOURCES]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [JIUWEN-RESOURCES-D3-002]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Use the actual native dispatch ID to select parallel execution.
+    - Preserve the sequential path for individual scripts and unsupported workspaces.
+    - Snapshot authorized run files and publish only new or changed output files from a successful script.
+    reason: Isolate scheduling and output edge cases in UT. Use the existing D3 Case for model dispatch and overlapping Docker processes.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_parallel_skills.py
+    - test/sdk/core/tools/test_run_skill_script_tool.py
+  notes: >-
+    The Case inherits runtime ownership. The fixture owns its loopback model endpoint, Docker sandbox,
+    process barrier, workspace, fake object storage and thread manager. No shared preparation is needed.

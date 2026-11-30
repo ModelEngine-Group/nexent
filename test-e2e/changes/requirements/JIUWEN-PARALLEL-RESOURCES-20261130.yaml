@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: JIUWEN-PARALLEL-RESOURCES-20261130
+  change_type: requirement
+  requirement_id: JIUWEN-PARALLEL-RESOURCES-20261130
+  title: Expand Jiuwen native parallel resource calls
+  description: Run independent resources concurrently and serialize conflicting workspace, object, and remote operations.
+  affected_features:
+    existing: []
+    added: []
+    modified: [JIUWEN-RESOURCES]
+    retired: []
+  affected_cases:
+    existing: [JIUWEN-RESOURCES-D5-003]
+    added: []
+    modified: [JIUWEN-RESOURCES-D3-002]
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Resolve conflicting workspace paths, object keys and remote endpoints before scheduling.
+    - Keep missing or unrecognized resources and direct parent Python exclusive.
+    - Keep dispatch identity, result order and cancellation when a batch is partitioned.
+    reason: Deterministic branch coverage belongs in UT. Reuse the runtime D3 Case for actual overlap and cleanup.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_parallel_resources.py
+    - test/sdk/core/agents/test_jiuwen_collaboration.py
+    - test/sdk/core/agents/test_jiuwen_adapter_wiring.py
+    - test/sdk/core/agents/test_jiuwen_parallel_sandbox.py
+    - test/sdk/core/agents/test_jiuwen_parallel_skills.py
+  notes: >-
+    The Case inherits runtime ownership. Its fixtures own and close loopback model, MCP and A2A endpoints,
+    temporary workspaces, fake object storage and the bounded thread manager. No shared preparation is needed.
+    D5 retains its existing stop deadline and measures it from the stop signal on the active invocation.
