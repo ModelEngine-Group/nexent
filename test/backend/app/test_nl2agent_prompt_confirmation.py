@@ -1,9 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Response and dispatch boundaries for NL2Agent prompt confirmations."""
+"""Response and dispatch boundaries for NL2Agent card actions."""
 
 import json
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 from fastapi import HTTPException
@@ -100,3 +100,36 @@ async def test_prompt_confirmation_saves_once_and_dispatches_only_for_continuati
         forward.assert_awaited_once_with(payload, "owner", "tenant")
     else:
         forward.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_resource_card_validates_before_sse_and_applies_inside_stream(monkeypatch, confirmation):
+    request, payload = confirmation
+    request = request.model_copy(update={"query": json.dumps({
+        "type": "nl2agent_card_action",
+        "subtype": "requirement_resources",
+        "agent_id": 7,
+        "action": "apply",
+        "result": {"card_id": "resource-card", "state_version": 1},
+    })})
+    actor = ServicePrincipal("owner", "tenant")
+    event = {"type": "nl2a", "content": "updated resource card"}
+    action = AsyncMock(side_effect=[(payload, []), (None, [event])])
+    monkeypatch.setattr(creator, "_apply_card_action", action)
+    monkeypatch.setattr(creator_run, "_apply_card_action", action)
+    forward = AsyncMock()
+    grant = AsyncMock()
+    monkeypatch.setattr(creator_run, "forward_creator_run", forward)
+    monkeypatch.setattr(creator_run, "run_blocking", grant)
+
+    response = await creator.nl2agent_run_api(request, Mock())
+
+    assert response.status_code == 200
+    action.assert_awaited_once_with(payload, actor, request, validate_only=True)
+    assert [json.loads(frame[6:]) async for frame in response.body_iterator] == [event]
+    assert action.await_args_list == [
+        call(payload, actor, request, validate_only=True),
+        call(payload, actor, request),
+    ]
+    grant.assert_not_awaited()
+    forward.assert_not_awaited()
