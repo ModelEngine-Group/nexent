@@ -149,6 +149,7 @@ def test_mcp_close_failure_still_closes_resources_and_reports_failure(adapter, m
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("parallel", [False, True])
 @pytest.mark.parametrize("outcome,status,category", [
     ("answer", "completed", None),
     ("cancelled", "stopped", None),
@@ -157,11 +158,14 @@ def test_mcp_close_failure_still_closes_resources_and_reports_failure(adapter, m
     ("error", "failed", "a2a_execution_error"),
 ])
 async def test_remote_delegate_emits_public_terminal_and_uses_owned_settings(adapter, mocker, caplog,
-                                                                     outcome, status, category):
+                                                                     outcome, status, category, parallel):
     external = SimpleNamespace(name="External", timeout=9, agent_id="remote-id", to_a2a_agent_info=Mock())
     info = adapter.run_info
     info.runtime_metadata = {"trace": "parent-id"}
     info.user_context = {"user_id": "authorized"}
+    adapter.manager = Mock()
+    slots = asyncio.Semaphore(4)
+    mocker.patch("nexent.core.agents.cores.jiuwen.collaboration.current_a2a_batch_slots", return_value=slots)
     clock = mocker.patch("nexent.core.agents.cores.jiuwen.adapter.time")
     clock.monotonic.return_value = 100
     mocker.patch.object(adapter, "_collaboration_deadline", return_value=99 if outcome == "expired" else 103)
@@ -176,7 +180,7 @@ async def test_remote_delegate_emits_public_terminal_and_uses_owned_settings(ada
     }.get(outcome)
     native = mocker.patch.object(a2a, "invoke_native_a2a", side_effect=error,
                                  return_value="<final_answer>Public reply</final_answer>")
-    invoke = adapter._remote_handler(tool, external)
+    invoke = adapter._remote_handler(tool, external, parallel=parallel)
     if outcome == "answer":
         assert await invoke("search") == "Public reply"
     elif outcome == "cancelled":
@@ -198,7 +202,8 @@ async def test_remote_delegate_emits_public_terminal_and_uses_owned_settings(ada
         native.assert_awaited_once_with(
             external.to_a2a_agent_info.return_value, "search", scope=adapter.scope,
             runtime_metadata=info.runtime_metadata, user_context=info.user_context,
-            timeout=3, close_timeout=info.mcp_close_timeout_seconds,
+            timeout=3, close_timeout=info.mcp_close_timeout_seconds, batch_slots=slots if parallel else None,
+            manager=adapter.manager if parallel else None,
         )
     events = [json.loads(item) for item in info.observer.message_query]
     terminal, = [event for event in events if event["type"] == ProcessType.RUN_TERMINAL.value]
@@ -237,6 +242,29 @@ def test_parallel_child_cleanup_releases_only_safe_outputs(adapter, mocker, mode
             [{"name": "safe.txt", "url": "s3://bucket/safe.txt"}] if published else []
         )
     assert adapter.manager.cancel.call_args.args == ("owned",)
+
+
+@pytest.mark.parametrize("operation,message", [
+    ("workspace", "Workspace still has an active operation"),
+    ("skill", "Sandbox still has an active operation"),
+])
+def test_shutdown_retains_owned_resources_when_parallel_operation_cannot_stop(adapter, operation, message):
+    adapter.native_agent.ability_manager.list.return_value = []
+    adapter.resources = Mock()
+    execution = SimpleNamespace(execution_id="still-running", future=Future())
+    adapter._tool_executions = [execution]
+    if operation == "workspace":
+        adapter._interrupted_workspace_executions.add(execution.execution_id)
+    else:
+        adapter._isolated_skill_executions.add(execution.execution_id)
+    adapter.manager.cancel.return_value.stuck = True
+
+    with pytest.raises(RuntimeError, match=message):
+        adapter._close_resources()
+
+    assert adapter.manager.cancel.call_args.args == (execution.execution_id,)
+    assert adapter.manager.cancel.call_args.kwargs["mark_stuck_on_timeout"] is True
+    adapter.resources.close.assert_not_called()
 
 
 @pytest.mark.parametrize("ending", ["answer", "missing_terminal", "boundary", "cancel", "cancel_at_boundary"])
