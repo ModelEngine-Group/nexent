@@ -26,20 +26,21 @@ Nexent 支持多种 MCP 服务接入方式：
 
 | 配置项 | 说明 | 示例 |
 |--------|------|------|
-| **服务名称** | MCP 服务的显示名称 | `modelscope-github` |
-| **服务 URL** | MCP 服务端点地址（SSE 或 Streamable HTTP） | `https://api.modelscope.cn/mcp/sse` |
-| **Authorization Token** | 认证令牌（如需要） | `Bearer xxx` |
-| **自定义 Headers** | 额外的 HTTP 请求头（JSON 格式） | `{"X-API-Key": "xxx"}` |
+| **服务器名称** | MCP 服务的显示名称 | `modelscope-github` |
+| **服务器 URL** | MCP 服务端点地址（SSE 或 Streamable HTTP） | `https://api.modelscope.cn/mcp/sse` |
+| **服务描述** | 可选的服务说明 | `GitHub 仓库管理工具` |
+| **自定义 HTTP Headers** | 额外的 HTTP 请求头（JSON 格式） | `{"X-API-Key": "xxx"}` |
+| **服务器 Bearer Token** | 认证令牌（可选） | `Bearer xxx` |
 | **校验 SSL 证书** | 远程服务 HTTPS 证书校验开关，默认开启 | 勾选/取消勾选 |
 
 5. 点击「连通性校验」确认服务可访问
-6. 点击「保存」完成添加
+6. 点击「保存并添加」完成添加
 
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/mcp-add-remote-form.png" alt="「添加 MCP 服务」弹窗的「添加MCP服务器」页签与连接表单" style="width: 80%; height: auto;" />
-</div>
+下图为「添加MCP服务器」页签的完整表单，「校验 SSL 证书」默认勾选：
 
-> 「连通性校验」在保存前对配置做快速握手验证；保存后仍可在服务卡片上重新发起「连通性校验」，此时会完整拉取服务的工具列表。表单还支持填写描述、标签，并可将服务加入指定分组、设置组内权限。
+![添加 MCP 服务——「添加MCP服务器」页签](./../assets/mcp-add-remote-form.png)
+
+> 「连通性校验」在保存前对配置做快速握手验证；保存后仍可在服务卡片上重新发起「连通性校验」，此时会完整拉取服务的工具列表。表单还支持填写服务描述，并可将服务加入用户组、设置组内权限。
 
 ### SSL 证书校验
 
@@ -88,8 +89,6 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 5. 填写容器端口号
 6. 点击「保存」，系统会自动启动容器并配置
 
-<!-- TODO(image): 截图「添加容器化MCP服务」页签，展示容器配置 JSON 与端口号字段；保存为 doc/docs/zh/integration/assets/mcp-add-container-form.png -->
-
 ### 端口说明
 
 端口行为根据 Nexent 自身的部署方式自动区分：
@@ -122,8 +121,6 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 | **自定义 Headers** | 调用 API 时附加的 HTTP 请求头（JSON 格式） | `{"Authorization": "Bearer xxx"}` |
 
 3. 点击「添加」完成转换
-
-<!-- TODO(image): 截图「API转换为MCP」页签表单（服务名称、OpenAPI JSON配置、服务地址、自定义 Headers）；保存为 doc/docs/zh/integration/assets/mcp-add-openapi-form.png -->
 
 ### OpenAPI 规范要求
 
@@ -181,8 +178,6 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 2. 上传 `.tar` 镜像文件并填写端口号
 3. 提交后系统自动创建容器并注册服务
 
-<!-- TODO(image): 截图「上传MCP镜像」页签（.tar 上传与端口字段）；保存为 doc/docs/zh/integration/assets/mcp-upload-image.png -->
-
 > 该功能默认关闭，需要管理员在部署配置中开启「上传镜像」（`ENABLE_UPLOAD_IMAGE`）。在 Kubernetes 中部署时，镜像需预先发布到集群可访问的仓库，并在 `.env` 中登记镜像摘要与引用的映射，详见 [MCP 仓库](../../user-guide/resource-repository/mcp-repository)。
 
 ## 🛠️ 管理已接入的 MCP 服务
@@ -198,8 +193,6 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 | **已上架** | 已在仓库中共享 |
 | **已驳回** | 上架申请未通过 |
 
-<!-- TODO(image): 截图「我的 MCP」服务卡片，展示启用/审核中/已上架/已驳回状态标识与常用操作按钮；保存为 doc/docs/zh/integration/assets/mcp-service-card-status.png -->
-
 ### 常用操作
 
 - **编辑**：修改服务配置
@@ -211,10 +204,11 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 
 ### 分配到智能体
 
-1. 打开要编辑的智能体，进入“智能体配置”。
-2. 在“工具管理”中点击“点击添加工具”，切换到“MCP 服务”。
-3. 展开已接入的服务并勾选需要的工具。
-4. 填写工具的必填参数，确认选择后在“工具管理”中检查结果。界面步骤见[添加 MCP 工具](../../user-guide/local-tools/index.md#configure-mcp-tools)。
+1. 进入 **智能体开发** 页面
+2. 在「选择智能体的工具」中切换到 **MCP** 页签
+3. 找到已添加的 MCP 服务，展开查看工具列表
+4. 选择需要的工具，配置必要参数
+5. 保存智能体配置
 
 ### 工具测试
 

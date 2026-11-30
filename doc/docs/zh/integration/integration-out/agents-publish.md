@@ -62,7 +62,7 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 | Kubernetes 部署 | 替换为 `http://localhost:30013/api/nb/v1` |
 | 生产环境 | 替换为实际服务器域名或公网 IP |
 
-## 🌐 方式二：发布为 A2A Agent {#publish-as-a2a}
+## 🌐 方式二：发布为 A2A Agent
 
 将已发布的 Agent 进一步暴露为 A2A 服务，供外部系统通过 A2A 1.0 协议发现并调用。
 
@@ -73,8 +73,6 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 3. 点击「发布」按钮，先完成普通发布
 4. 在发布弹窗的 A2A 页签中启用「发布为 A2A Agent」
 5. 启用后系统生成 A2A 调用信息
-
-<!-- TODO(image): 截图发布弹窗的 A2A 页签（启用「发布为 A2A Agent」开关）；保存为 doc/docs/zh/integration/assets/agent-publish-a2a-tab.png -->
 
 ### 获取调用信息
 
@@ -87,8 +85,6 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 | **协议版本** | A2A 协议版本，当前为 1.0 |
 | **REST 端点** | 基于 REST 风格的 API 端点 |
 | **JSON-RPC 端点** | 基于 JSON-RPC 2.0 协议的调用端点 |
-
-<!-- TODO(image): 截图发布后展示的 A2A 调用信息面板（Endpoint ID、Agent Card URL、协议版本、REST/JSON-RPC 端点）；保存为 doc/docs/zh/integration/assets/a2a-call-info.png -->
 
 ### 调用示例
 
@@ -204,5 +200,6 @@ Authorization: Bearer {access_key}
 
 ## 🔗 相关资源
 
+- [发布为 A2A Agent](../../user-guide/agent-configuration#debug-and-publish) — 发布和调用 A2A Agent 的完整操作指南
 - [调用 Agent 北向 API](./northbound-api) — 北向 RESTful API 详细参考
 - [智能体配置](../../user-guide/agent-configuration) — Agent 配置详解

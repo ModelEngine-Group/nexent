@@ -22,8 +22,6 @@ Nexent 支持将 Agent 智能体的完整配置以 JSON 或 ZIP 文件的形式�
 
 > 系统内置 Agent 不支持导出。
 
-<!-- TODO(image): 截图智能体开发页 Agent 操作菜单中的「导出」入口；保存为 doc/docs/zh/integration/assets/agent-export-menu.png -->
-
 ### 导出文件说明
 
 #### JSON 格式
@@ -99,8 +97,6 @@ data-analyst.zip
 3. 在弹出的窗口中选择 JSON 或 ZIP 文件，系统进行导入预检
 4. 展示导入的 Agent 预览与依赖处理选项
 5. 确认后完成导入
-
-<!-- TODO(image): 截图 Agent 仓库「导入」向导（文件选择、预检结果、预览与依赖处理选项）；保存为 doc/docs/zh/integration/assets/agent-import-wizard.png -->
 
 ### 依赖处理
 

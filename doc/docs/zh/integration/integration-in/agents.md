@@ -93,8 +93,6 @@ Nexent 支持两种发现外部 A2A Agent 的方式：
 8. 系统获取 Agent 信息后自动保存到「已发现列表」，并展示 Agent 详情
 9. 在「已发现列表」中对 Agent 执行「添加为子 Agent」等操作
 
-<!-- TODO(image): 截图「A2A Agent 发现」弹窗的「URL 发现」页签（Agent Card URL、校验 SSL 证书、自定义请求头）；保存为 doc/docs/zh/integration/assets/a2a-discovery-url-tab.png -->
-
 #### 注意事项
 
 - 自定义请求头仅用于获取和刷新 Agent Card，不会用于后续调用
@@ -126,8 +124,6 @@ Nexent 支持两种发现外部 A2A Agent 的方式：
 
 > 系统固定使用 Nacos 默认分组 `DEFAULT_GROUP`。支持保存多套 Nacos 配置，并可对已有配置进行编辑、删除和连接测试。
 
-<!-- TODO(image): 截图「Nacos 发现」页签（配置名称、Nacos 地址、命名空间、凭据、保存并使用/测试连接按钮）；保存为 doc/docs/zh/integration/assets/a2a-discovery-nacos-tab.png -->
-
 #### 前提条件
 
 - Nacos 服务正常运行
@@ -148,8 +144,6 @@ Nexent 支持两种发现外部 A2A Agent 的方式：
 | **删除** | 从已发现列表中移除 |
 
 点击 Agent 卡片可查看完整信息：名称、描述、版本、URL 端点、能力列表（Skills）、调用协议支持。列表还会显示每个 Agent 的可用性状态（可用/不可用），便于在调用前发现服务异常。
-
-<!-- TODO(image): 截图「已发现列表」及 Agent 操作（刷新/协议设置/Agent 认证/对话/添加为子 Agent/删除）；保存为 doc/docs/zh/integration/assets/a2a-discovered-list-actions.png -->
 
 ### 支持的认证方式
 

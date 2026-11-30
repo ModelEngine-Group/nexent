@@ -93,8 +93,6 @@ An Agent Card conforming to A2A 1.0 specification (the endpoint address is read 
 8. After the system retrieves the Agent information, it is saved automatically to the "Discovered List" and the Agent details are displayed
 9. In the "Discovered List", perform actions on the Agent such as "Add as Sub-Agent"
 
-<!-- TODO(image): screenshot the "URL Discovery" tab of the "A2A Agent Discovery" dialog (Agent Card URL, Verify SSL Certificate, custom request headers); save as doc/docs/en/integration/assets/a2a-discovery-url-tab.png -->
-
 ### Notes
 
 - Custom request headers are only used for fetching and refreshing Agent Cards, not for subsequent calls
@@ -126,8 +124,6 @@ If the target Agent is registered in the Nacos service discovery platform, you c
 
 > The system always uses the Nacos default group `DEFAULT_GROUP`. Multiple Nacos configurations can be saved, and existing ones can be edited, deleted, and connection-tested.
 
-<!-- TODO(image): screenshot the "Nacos Discovery" tab (config name, Nacos address, namespace, credentials, Save and Use / Test Connection buttons); save as doc/docs/en/integration/assets/a2a-discovery-nacos-tab.png -->
-
 ### Prerequisites
 
 - Nacos service is running normally
@@ -148,8 +144,6 @@ In the "Discovered List", each external Agent supports the following operations:
 | **Delete** | Remove the Agent from the discovered list |
 
 Click an Agent card to view complete information: name, description, version, URL endpoint, capability list (Skills), and call protocol support. The list also shows each Agent's availability status (available/unavailable), helping you spot service issues before invocation.
-
-<!-- TODO(image): screenshot the "Discovered List" with Agent operations (Refresh / Protocol Settings / Agent Authentication / Chat / Add as Sub-Agent / Delete); save as doc/docs/en/integration/assets/a2a-discovered-list-actions.png -->
 
 ### Supported Authentication Methods
 

@@ -26,20 +26,21 @@ Suitable for independently deployed MCP services, such as MCP services provided 
 
 | Config Item | Description | Example |
 |-------------|-------------|---------|
-| **Service Name** | Display name for the MCP service | `modelscope-github` |
-| **Service URL** | MCP service endpoint address (SSE or Streamable HTTP) | `https://api.modelscope.cn/mcp/sse` |
-| **Authorization Token** | Authentication token (if needed) | `Bearer xxx` |
-| **Custom Headers** | Additional HTTP headers (JSON format) | `{"X-API-Key": "xxx"}` |
-| **Verify SSL Certificate** | HTTPS certificate verification toggle for the remote service, enabled by default | Checked / unchecked |
+| **Server Name** | Display name for the MCP service | `modelscope-github` |
+| **Server URL** | MCP service endpoint address (SSE or Streamable HTTP) | `https://api.modelscope.cn/mcp/sse` |
+| **Service Description** | Optional service description | `GitHub repository management tools` |
+| **Custom HTTP Headers** | Additional HTTP headers (JSON format) | `{"X-API-Key": "xxx"}` |
+| **Server Bearer Token** | Authentication token (optional) | `Bearer xxx` |
+| **Verify SSL certificate** | HTTPS certificate verification toggle for the remote service, enabled by default | Checked / unchecked |
 
 5. Click "Connectivity Test" to confirm the service is accessible
-6. Click "Save" to complete the addition
+6. Click "Save and Add" to complete the addition
 
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/mcp-add-remote-form.png" alt="Add MCP Service dialog with the Add MCP Server tab and its connection form" style="width: 80%; height: auto;" />
-</div>
+The screenshot below shows the full "Add MCP Server" tab form, with "Verify SSL certificate" checked by default:
 
-> "Connectivity Test" performs a quick handshake validation before saving; after saving, you can run "Connectivity Test" again on the service card, which fully fetches the service's tool list. The form also supports a description and tags, and lets you add the service to a group with in-group permissions.
+![Add MCP Service — "Add MCP Server" tab](./../assets/mcp-add-remote-form.png)
+
+> "Connectivity Test" performs a quick handshake validation before saving; after saving, you can run "Connectivity Test" again on the service card, which fully fetches the service's tool list. The form also supports a service description, and lets you add the service to user groups with in-group permissions.
 
 ### SSL Certificate Verification
 
@@ -88,8 +89,6 @@ Suitable for MCP services running as Docker containers, such as services deploye
 5. Fill in container port number
 6. Click "Save", and the system will automatically start the container and configure it
 
-<!-- TODO(image): screenshot the "Add Containerized MCP Service" tab showing the container config JSON and port fields; save as doc/docs/en/integration/assets/mcp-add-container-form.png -->
-
 ### Port Explanation
 
 Port behavior is determined automatically by how Nexent itself is deployed:
@@ -122,8 +121,6 @@ There are two entry points: **MCP Repository** → **My MCP** → click "Add MCP
 | **Custom Headers** | HTTP headers attached when calling the API (JSON format) | `{"Authorization": "Bearer xxx"}` |
 
 3. Click "Add" to complete conversion
-
-<!-- TODO(image): screenshot the "API to MCP" tab form (service name, OpenAPI JSON config, service URL, custom headers); save as doc/docs/en/integration/assets/mcp-add-openapi-form.png -->
 
 ### OpenAPI Specification Support
 
@@ -181,8 +178,6 @@ If a third party provides a packaged Docker image (.tar file), you can upload th
 2. Upload the `.tar` image file and fill in the port number
 3. After submission, the system automatically creates the container and registers the service
 
-<!-- TODO(image): screenshot the "Upload MCP Image" tab (.tar upload and port fields); save as doc/docs/en/integration/assets/mcp-upload-image.png -->
-
 > This feature is disabled by default; an administrator must enable "Upload Image" (`ENABLE_UPLOAD_IMAGE`) in the deployment configuration. For Kubernetes deployments, the image must be published to a cluster-accessible registry in advance, and the digest-to-reference mapping registered in `.env`. See [MCP Repository](../../user-guide/resource-repository/mcp-repository) for details.
 
 ## Managing Integrated MCP Services
@@ -200,8 +195,6 @@ Each service card displays the following status:
 
 > The status label shown in the UI for rejected applications is "Rejected" (已驳回).
 
-<!-- TODO(image): screenshot a "My MCP" service card showing Enabled/Under Review/Published/Rejected status badges and common action buttons; save as doc/docs/en/integration/assets/mcp-service-card-status.png -->
-
 ### Common Operations
 
 - **Edit**: Modify service configuration
@@ -213,10 +206,11 @@ Each service card displays the following status:
 
 ### Assigning to Agents
 
-1. Open the agent you want to edit and go to **Configuration**.
-2. Under **Tools**, click **Add a tool** and switch to **MCP Service**.
-3. Expand the connected service and select the tools you need.
-4. Fill in the required parameters, confirm the selection, and check the agent's tool list. For details, see [Add MCP tools](../../user-guide/local-tools/index.md#configure-mcp-tools).
+1. Navigate to **Agent Development** page
+2. In "Select Agent's Tools", switch to **MCP** tab
+3. Find the added MCP service and expand to view tool list
+4. Select needed tools and configure necessary parameters
+5. Save Agent configuration
 
 ### Tool Testing
 

@@ -22,8 +22,6 @@ Nexent supports exporting complete Agent configuration in JSON or ZIP format for
 
 > Built-in system Agents cannot be exported.
 
-<!-- TODO(image): screenshot the "Export" entry in the Agent action menu on the Agent Development page; save as doc/docs/en/integration/assets/agent-export-menu.png -->
-
 ### Exported File Description
 
 #### JSON Format
@@ -99,8 +97,6 @@ data-analyst.zip
 3. Select a JSON or ZIP file in the dialog; the system runs an import precheck
 4. Review the imported Agent preview and dependency handling options
 5. Confirm to complete the import
-
-<!-- TODO(image): screenshot the Agent Repository "Import" wizard (file selection, precheck result, preview and dependency handling options); save as doc/docs/en/integration/assets/agent-import-wizard.png -->
 
 ### Dependency Handling
 

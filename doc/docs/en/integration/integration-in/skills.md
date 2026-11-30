@@ -75,8 +75,6 @@ skill-name.zip
 4. The system parses the skill and displays its information automatically
 5. Review the parsed result, then click "Create" to confirm
 
-<!-- TODO(image): screenshot the "Install" tab of the "Build Skill" dialog (.md/.zip drag-and-drop upload and parsed preview); save as doc/docs/en/integration/assets/skill-build-install-tab.png -->
-
 ### Notes
 
 - `SKILL.md` must contain valid YAML Front Matter
@@ -89,14 +87,13 @@ skill-name.zip
 
 If you don't have a skill file yet, you can generate one with AI:
 
-1. In the "Build Skill" dialog, switch to the "Interactive Creation" tab
-2. Describe the skill's purpose, parameters, and applicable scenarios in natural language
+1. In the "Build Skill" dialog, switch to the "Interactive Create" tab
+2. Describe the skill's purpose, parameters, and applicable scenarios in natural language in the left chat panel
 3. AI streams a draft of the SKILL.md content, parameter configuration, and scripts
-4. Review and edit the draft, then save
+4. Fill in the skill name and description on the right, and adjust user groups and group permissions as needed
+5. Review and edit the generated files in the right-hand file editor, then click "Create"
 
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/skill-build-interactive-tab.png" alt="Build Skill dialog with the Interactive Create tab showing the assistant chat and skill settings" style="width: 80%; height: auto;" />
-</div>
+![Build Skill dialog — "Interactive Create" tab](./../assets/skill-build-interactive-tab.png)
 
 Generated skills use the same format as uploaded ones and can be assigned to Agents as usual.
 
@@ -187,8 +184,6 @@ The following functions are available in skills:
 2. In the "Skill Management" section, click "Add Skill"
 3. Find and select the target skill in the skill picker
 4. If there are required parameters, configure them and save
-
-<!-- TODO(image): screenshot the agent configuration page's "Skill Management" section and "Add Skill" picker (including the required-parameter config dialog); save as doc/docs/en/integration/assets/agent-skill-management.png -->
 
 > Tools (local tools, MCP services) and Skills are separate sections: tools are selected by tab in "Tool Management", while skills are added in "Skill Management".
 

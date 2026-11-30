@@ -62,7 +62,7 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 | Kubernetes deployment | Replace with `http://localhost:30013/api/nb/v1` |
 | Production | Replace with actual server domain name or public IP |
 
-## Method 2: A2A Publishing {#publish-as-a2a}
+## Method 2: A2A Publishing
 
 Expose a published Agent as an A2A service for external systems to discover and call via A2A 1.0 protocol.
 
@@ -73,8 +73,6 @@ Expose a published Agent as an A2A service for external systems to discover and 
 3. Click the "Publish" button and complete the normal publish first
 4. Enable "Publish as A2A Agent" in the A2A tab of the publish dialog
 5. Once enabled, the system generates the A2A call information
-
-<!-- TODO(image): screenshot the A2A tab of the publish dialog (the "Publish as A2A Agent" toggle); save as doc/docs/en/integration/assets/agent-publish-a2a-tab.png -->
 
 ### Getting Call Information
 
@@ -87,8 +85,6 @@ After successful publishing, the system displays A2A Agent call information:
 | **Protocol Version** | A2A protocol version, currently 1.0 |
 | **REST Endpoint** | REST-style API endpoint |
 | **JSON-RPC Endpoint** | JSON-RPC 2.0 protocol call endpoint |
-
-<!-- TODO(image): screenshot the A2A call-info panel shown after publishing (Endpoint ID, Agent Card URL, protocol version, REST/JSON-RPC endpoints); save as doc/docs/en/integration/assets/a2a-call-info.png -->
 
 ### Call Examples
 
@@ -204,5 +200,6 @@ See [Northbound API](./northbound-api) for complete API parameters, request/resp
 
 ## Related Resources
 
+- [Publish as A2A Agent](../../user-guide/agent-configuration#debug-and-publish) — Full guide for publishing and calling A2A agents
 - [Northbound API](./northbound-api) — Northbound RESTful API detailed reference
 - [Agent Configuration](../../user-guide/agent-configuration) — Agent configuration details

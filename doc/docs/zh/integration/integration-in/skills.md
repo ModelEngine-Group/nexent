@@ -75,8 +75,6 @@ skill-name.zip
 4. 系统自动解析并展示技能信息
 5. 检查解析结果，确认无误后点击「创建」
 
-<!-- TODO(image): 截图「构建技能」弹窗的「安装」页签（.md/.zip 拖拽上传与解析预览）；保存为 doc/docs/zh/integration/assets/skill-build-install-tab.png -->
-
 ### 注意事项
 
 - `SKILL.md` 必须包含有效的 YAML Front Matter
@@ -90,13 +88,12 @@ skill-name.zip
 如果没有现成的技能文件，可以使用 AI 生成：
 
 1. 在「构建技能」窗口切换到「交互式创建」页签
-2. 用自然语言描述技能的功能、参数与适用场景
+2. 在左侧对话面板中用自然语言描述技能的功能、参数与适用场景
 3. AI 会流式生成 SKILL.md 内容、参数配置与脚本草稿
-4. 在草稿编辑器中检查、修改后保存
+4. 在右侧同步填写技能名称与描述，按需调整用户组与组内权限
+5. 在右侧文件编辑器中检查、修改生成的文件，点击「创建」完成
 
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/skill-build-interactive-tab.png" alt="「构建技能」弹窗的「交互式创建」页签，含助手对话与技能信息表单" style="width: 80%; height: auto;" />
-</div>
+![「构建技能」弹窗——「交互式创建」页签](./../assets/skill-build-interactive-tab.png)
 
 生成的技能与上传的技能格式一致，可继续分配给智能体使用。
 
@@ -187,8 +184,6 @@ result = run_skill_script(
 2. 在「技能管理」区域点击「添加技能」
 3. 在技能选择器中找到目标技能并选中
 4. 如有必填参数，配置参数后保存
-
-<!-- TODO(image): 截图智能体配置页的「技能管理」区域与「添加技能」选择器（含必填参数配置弹窗）；保存为 doc/docs/zh/integration/assets/agent-skill-management.png -->
 
 > 工具（本地工具、MCP 服务）与技能（Skills）是两个独立区域：工具在「工具管理」中按页签选择，技能在「技能管理」中添加。
 
