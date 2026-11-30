@@ -73,7 +73,8 @@ def update_row(model, row_id, **values):
 @pytest.fixture
 def lookup(tmp_path, monkeypatch):
     with isolated_product_database(), TemporaryDirectory(dir=tmp_path) as directory:
-        root = Path(directory)
+        workspace = Path(directory)
+        root = workspace / "trajectory"
         models = (AgentInfo, UserAccount, UserTenant, ConversationRecord, ConversationMessage,
                   ConversationMessageUnit, ConversationShare, ConversationSourceImage, ConversationSourceSearch)
         tables = [model.__table__ for model in models]
@@ -110,12 +111,13 @@ def lookup(tmp_path, monkeypatch):
         manager.start()
         try:
             with TestClient(app) as client:
-                yield SimpleNamespace(client=client, manager=manager, store=store, root=root, now=now)
+                yield SimpleNamespace(client=client, manager=manager, store=store, root=root,
+                                      upload_dir=workspace / "uploads", now=now)
         finally:
             asyncio.run(manager.shutdown(timeout=5))
             assert manager.state.value == "closed"
             assert manager.snapshot().active_count == 0
-    assert not root.exists()
+    assert not workspace.exists()
 
 
 def archive_run(lookup, conversation, message, *, agent="101", gap=False, output="fixture answer", extra_outputs=()):
@@ -411,6 +413,8 @@ def test_trace_lookup_snapshot_segments_respect_count_and_byte_budgets(lookup, w
 
 
 def test_trace_lookup_signed_share_cannot_read_private_trajectory(lookup, monkeypatch):
+    # The file service creates its upload directory when the routes are imported.
+    monkeypatch.setattr(environment, "UPLOAD_FOLDER", str(lookup.upload_dir))
     from management.api.conversation import conversation_management, conversation_share
     from management.services.permission.identity.session import get_current_user_context
 

@@ -13,8 +13,9 @@ preparation:
 notes: >-
   Requires a configured PostgreSQL service that permits creation and removal
   of a UUID-owned scratch database. The test creates the relevant product
-  tables and owns the temporary OTLP root, HTTP clients, signing key and
-  managed read workers. It asserts the temporary root and workers are released.
+  tables and owns the temporary OTLP root, share upload directory, HTTP clients,
+  signing key and managed read workers. It asserts the temporary workspace and
+  workers are released.
   The scratch database factory verifies ownership before dropping the database.
   The legacy history and public share routes use real PostgreSQL reads and
   request-bound Gateway signatures. The HTTP budget tests use the Ops read
