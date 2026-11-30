@@ -483,8 +483,16 @@ def _ensure_ops_monitoring_runtime(module, repo: Path, home: Path, env: dict[str
     try:
         env.update(runtime.start())
         return runtime, None
-    except BaseException as exc:
+    except Exception as exc:
         return runtime, f"{type(exc).__name__}: {str(exc)[:500]}"
+    except BaseException:
+        # KeyboardInterrupt / SystemExit must propagate, not become a dependency
+        # block.  Reclaim this batch's resources first and re-raise.
+        try:
+            runtime.cleanup()
+        except Exception:
+            pass
+        raise
 
 
 def main() -> int:

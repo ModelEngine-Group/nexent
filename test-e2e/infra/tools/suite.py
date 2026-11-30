@@ -229,7 +229,7 @@ def _ensure_ops_monitoring_runtime(repo, env, records, blocked_runtime, director
     try:
         env.update(runtime.start())
         return runtime
-    except BaseException as exc:
+    except Exception as exc:
         reason = f"Isolated Ops monitoring environment unavailable: {type(exc).__name__}: {str(exc)[:500]}"
         rows = monitoring_block_rows(records, reason)
         for case_id, problems in rows.items():
@@ -242,6 +242,14 @@ def _ensure_ops_monitoring_runtime(repo, env, records, blocked_runtime, director
         except Exception:
             pass
         return None
+    except BaseException:
+        # KeyboardInterrupt / SystemExit must terminate the batch, never become a
+        # dependency block.  Reclaim this batch's resources first and re-raise.
+        try:
+            runtime.cleanup()
+        except Exception:
+            pass
+        raise
 
 
 

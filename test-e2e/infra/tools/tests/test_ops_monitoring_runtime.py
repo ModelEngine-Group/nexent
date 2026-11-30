@@ -18,6 +18,7 @@ for entry in (TOOLS, AUTOMATION):
     if str(entry) not in sys.path:
         sys.path.insert(0, str(entry))
 
+from shared import ops_monitoring_runtime as runtime_module  # noqa: E402
 from shared.ops_monitoring_runtime import (  # noqa: E402
     OPS_MONITORING_CASE_IDS,
     OpsMonitoringRuntime,
@@ -48,6 +49,10 @@ def _make_fake_run(commands: list[list[str]]):
             return Result(0, json.dumps(ports))
         if len(command) >= 3 and command[2] == "ls":
             kind = command[1]
+            # Docker rejects "-a" on network/volume ls; the fake mirrors the real
+            # CLI so a regression that reintroduces "-a" fails the cleanup tests.
+            if kind in ("network", "volume") and "-a" in command:
+                return Result(1, "", f"unknown flag: -a for {kind}")
             identifiers = {"container": "cid-1", "network": "nid-1", "volume": "vid-1\nvid-2"}[kind]
             return Result(0, identifiers)
         return Result(0)
@@ -167,6 +172,45 @@ class RuntimeLifecycleTests(unittest.TestCase):
             self.assertNotIn(runtime.postgres_password, json.dumps(record))
             cleanup_record = json.loads((record_dir / "cleanup-record.json").read_text(encoding="utf-8"))
             self.assertNotIn(runtime.postgres_password, json.dumps(cleanup_record))
+
+    def test_verify_namespace_tolerates_absent_index_template(self):
+        from urllib import error as urlerror
+
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime, _ = self._runtime(Path(temporary))
+            runtime.es_port = 32769
+
+            class Response:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def read(self):
+                    return b"[]"
+
+            def urlopen(url, timeout=5):
+                if "_index_template" in url:
+                    raise urlerror.HTTPError(url, 404, "Not Found", None, None)
+                return Response()
+
+            with patch.object(runtime_module.urllib.request, "urlopen", side_effect=urlopen):
+                runtime._verify_monitoring_namespace_empty()
+
+    def test_cleanup_uses_resource_specific_remove_subcommands(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime, _ = self._runtime(Path(temporary))
+            commands: list[list[str]] = []
+            with patch.object(runtime, "_run", _make_fake_run(commands)):
+                cleaned = runtime.cleanup()
+            self.assertTrue(cleaned)
+            self.assertIn(["docker", "rm", "-f", "cid-1"], commands)
+            self.assertIn(["docker", "network", "rm", "nid-1"], commands)
+            self.assertIn(["docker", "volume", "rm", "vid-1"], commands)
+            self.assertIn(["docker", "volume", "rm", "vid-2"], commands)
+            self.assertNotIn(["docker", "rm", "nid-1"], commands)
+            self.assertNotIn(["docker", "rm", "vid-1"], commands)
 
     def test_migration_failure_does_not_set_isolated_flag_and_cleans_up(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -293,6 +337,70 @@ class RunnerIntegrationTests(unittest.TestCase):
             self.assertEqual(set(blocked), set(OPS_MONITORING_CASE_IDS))
             self.assertNotIn("OTHER-D3-001", blocked)
             self.assertTrue((directory / "d0/ops-monitoring-runtime.json").is_file())
+
+    def test_suite_startup_interrupt_is_re_raised_after_cleanup(self):
+        import suite
+
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            directory = Path(temporary) / "batch"
+            records = [{"case_id": case_id, "status": "active", "execution": {"implementations": []}}
+                       for case_id in OPS_MONITORING_CASE_IDS]
+            cleaned = []
+            with patch.object(OpsMonitoringRuntime, "start", side_effect=KeyboardInterrupt), \
+                    patch.object(OpsMonitoringRuntime, "cleanup",
+                                 side_effect=lambda: cleaned.append(True) or True):
+                blocked: dict = {}
+                with self.assertRaises(KeyboardInterrupt):
+                    suite._ensure_ops_monitoring_runtime(repo, {}, records, blocked, directory)
+            self.assertTrue(cleaned, "interrupt must reclaim batch resources before propagating")
+            self.assertEqual(blocked, {}, "interrupt must not be recorded as a dependency block")
+            self.assertFalse((directory / "d0/ops-monitoring-runtime.json").exists())
+
+    def test_targeted_runner_startup_interrupt_is_re_raised_after_cleanup(self):
+        from shared import ops_monitoring_runtime as module
+
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary) / "repo"
+            home = Path(temporary) / "home"
+            cleaned = []
+            with patch.object(module.OpsMonitoringRuntime, "start", side_effect=KeyboardInterrupt), \
+                    patch.object(module.OpsMonitoringRuntime, "cleanup",
+                                 side_effect=lambda: cleaned.append(True) or True):
+                with self.assertRaises(KeyboardInterrupt):
+                    run_cases._ensure_ops_monitoring_runtime(
+                        module, repo, home, {}, list(OPS_MONITORING_CASE_IDS))
+            self.assertTrue(cleaned, "interrupt must reclaim batch resources before propagating")
+
+
+class MigrationHelperTests(unittest.TestCase):
+    def test_fallback_reaches_postgres_by_container_on_batch_network(self):
+        from shared import ops_monitoring_runtime as module
+
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            script = repo / "deploy/common/run-ops-sql-migrations.sh"
+            script.parent.mkdir(parents=True)
+            script.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            connection = module.OpsMonitoringConnection(
+                postgres_host="127.0.0.1", postgres_port=32768, postgres_db="nexent_ops",
+                postgres_user="postgres", postgres_password="secret", es_host="http://127.0.0.1:32769",
+                postgres_container="nexent-ops-mt-pg-abc", docker_network="nexent-ops-mt-net-abc",
+            )
+            calls = []
+            with patch.object(module.shutil, "which", return_value=None), \
+                    patch.object(module.subprocess, "run",
+                                 side_effect=lambda command, **kwargs: calls.append((command, kwargs)) or Result(0)):
+                module.migrate_ops_database(connection, "ops_temp", repo=repo)
+            command, kwargs = calls[0]
+            self.assertEqual(command[command.index("--network") + 1], "nexent-ops-mt-net-abc")
+            self.assertEqual(command[-1], "/repo/deploy/common/run-ops-sql-migrations.sh")
+            self.assertIn(module.DEFAULT_MIGRATION_IMAGE, command)
+            self.assertNotIn("postgres:16", command)
+            self.assertNotIn("host.docker.internal", command)
+            self.assertEqual(kwargs["env"]["POSTGRES_HOST"], "nexent-ops-mt-pg-abc")
+            self.assertEqual(kwargs["env"]["POSTGRES_PORT"], "5432")
+            self.assertEqual(kwargs["env"]["NEXENT_POSTGRES_PASSWORD"], "secret")
 
 
 if __name__ == "__main__":

@@ -52,8 +52,14 @@ ENV_POSTGRES_USER = ENV_PREFIX + "POSTGRES_USER"
 ENV_POSTGRES_PASSWORD = ENV_PREFIX + "POSTGRES_PASSWORD"
 ENV_ES_HOST = ENV_PREFIX + "ES_HOST"
 ENV_ISOLATED = ENV_PREFIX + "ISOLATED"
+ENV_POSTGRES_CONTAINER = ENV_PREFIX + "POSTGRES_CONTAINER"
+ENV_DOCKER_NETWORK = ENV_PREFIX + "DOCKER_NETWORK"
 
 DEFAULT_POSTGRES_IMAGE = "postgres:15-alpine"
+# The Debian-based postgres:15 (not the alpine variant) ships GNU coreutils
+# mktemp, which the deployment migration script requires: it creates temp SQL
+# with a suffix (mktemp /tmp/….XXXXXX.sql), which BusyBox mktemp rejects.
+DEFAULT_MIGRATION_IMAGE = "postgres:15"
 DEFAULT_ELASTICSEARCH_IMAGE = "docker.elastic.co/elasticsearch/elasticsearch:8.17.4"
 DEFAULT_BUSINESS_DATABASE = "nexent"
 DEFAULT_OPS_DATABASE = "nexent_ops"
@@ -66,7 +72,13 @@ MIGRATION_TIMEOUT_SECONDS = 180
 
 @dataclass(frozen=True)
 class OpsMonitoringConnection:
-    """Connection parameters for the isolated PostgreSQL + Elasticsearch pair."""
+    """Connection parameters for the isolated PostgreSQL + Elasticsearch pair.
+
+    ``postgres_container`` and ``docker_network`` identify the batch-owned
+    resources so the no-host-``psql`` migration path can reach PostgreSQL by
+    container name through the shared Docker network, without any
+    ``host.docker.internal`` dependency or a second PostgreSQL image version.
+    """
 
     postgres_host: str
     postgres_port: int
@@ -74,6 +86,8 @@ class OpsMonitoringConnection:
     postgres_user: str
     postgres_password: str = field(repr=False)
     es_host: str
+    postgres_container: str = ""
+    docker_network: str = ""
 
 
 class OpsMonitoringRuntimeError(RuntimeError):
@@ -120,11 +134,14 @@ def load_ops_monitoring_connection() -> OpsMonitoringConnection | None:
     user = os.environ.get(ENV_POSTGRES_USER, "").strip()
     password = os.environ.get(ENV_POSTGRES_PASSWORD, "")
     es_host = os.environ.get(ENV_ES_HOST, "").strip()
+    container = os.environ.get(ENV_POSTGRES_CONTAINER, "").strip()
+    network = os.environ.get(ENV_DOCKER_NETWORK, "").strip()
     if not (host and port.isdigit() and database and user and password and es_host):
         return None
     return OpsMonitoringConnection(
         postgres_host=host, postgres_port=int(port), postgres_db=database,
         postgres_user=user, postgres_password=password, es_host=es_host,
+        postgres_container=container, docker_network=network,
     )
 
 
@@ -143,8 +160,6 @@ def migrate_ops_database(
     *,
     repo: Path | None = None,
     docker: str = "docker",
-    network: str | None = None,
-    container: str | None = None,
     timeout: int = MIGRATION_TIMEOUT_SECONDS,
 ) -> None:
     """Create and migrate an Ops database via the deployment's unchanged script.
@@ -157,7 +172,7 @@ def migrate_ops_database(
     script = repo / "deploy/common/run-ops-sql-migrations.sh"
     if not script.is_file():
         raise OpsMonitoringRuntimeError(f"Missing Ops migration script: {script}")
-    env = {
+    base_env = {
         **os.environ,
         "POSTGRES_HOST": connection.postgres_host,
         "POSTGRES_PORT": str(connection.postgres_port),
@@ -169,7 +184,7 @@ def migrate_ops_database(
     if shutil.which("bash") and shutil.which("psql"):
         try:
             subprocess.run(
-                ["bash", str(script)], check=True, timeout=timeout, env=env,
+                ["bash", str(script)], check=True, timeout=timeout, env=base_env,
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             )
         except subprocess.CalledProcessError as exc:
@@ -178,27 +193,27 @@ def migrate_ops_database(
             ) from exc
         return
 
-    # No host client: run the script inside a throwaway postgres:16 container
-    # (it ships bash + psql).  When the runtime supplies its own network the
-    # container reaches PostgreSQL by name; otherwise Docker Desktop exposes the
-    # host through host.docker.internal on the dynamically bound port.
-    host, port = connection.postgres_host, connection.postgres_port
-    command = [docker, "run", "--rm", "-v", f"{repo}:/repo"]
-    if network:
-        command += ["--network", network]
-    if container:
-        host, port = container, 5432
-    else:
-        host = "host.docker.internal"
-    command += [
+    # No host client: run the script inside a throwaway postgres:15 (Debian)
+    # container (bash + psql + GNU mktemp) on the batch's own network, reaching
+    # PostgreSQL by container name on its container port.  No host.docker.internal
+    # dependency and no second PostgreSQL major version.
+    if not connection.postgres_container or not connection.docker_network:
+        raise OpsMonitoringRuntimeError(
+            "Cannot run Ops migrations: host psql is missing and no batch PostgreSQL "
+            "container/network is available"
+        )
+    command = [
+        docker, "run", "--rm",
+        "--network", connection.docker_network,
+        "-v", f"{repo}:/repo",
         "-e", "POSTGRES_HOST", "-e", "POSTGRES_PORT", "-e", "POSTGRES_USER",
         "-e", "NEXENT_POSTGRES_PASSWORD", "-e", "OPS_POSTGRES_DB", "-e", "POSTGRES_DB",
-        "postgres:16", "bash", "/repo/deploy/common/run-ops-sql-migrations.sh",
+        DEFAULT_MIGRATION_IMAGE, "bash", "/repo/deploy/common/run-ops-sql-migrations.sh",
     ]
     run_env = {
-        **env,
-        "POSTGRES_HOST": host,
-        "POSTGRES_PORT": str(port),
+        **base_env,
+        "POSTGRES_HOST": connection.postgres_container,
+        "POSTGRES_PORT": "5432",
         "OPS_POSTGRES_DB": database,
     }
     try:
@@ -318,7 +333,11 @@ class OpsMonitoringRuntime:
             ) from exc
 
     def _docker_ids(self, kind: str) -> list[str]:
-        result = self._run([self.docker, kind, "ls", "-a", "--filter", f"label={self.label}", "-q"])
+        command = [self.docker, kind, "ls"]
+        if kind == "container":
+            command.append("-a")
+        command += ["--filter", f"label={self.label}", "-q"]
+        result = self._run(command)
         self._require_success(result, f"list {kind} by label")
         return result.stdout.split()
 
@@ -398,23 +417,24 @@ class OpsMonitoringRuntime:
             return False
 
     def _prepare_ops_database(self) -> None:
-        migrate_ops_database(
-            self.connection(), self.ops_database, repo=self.repo,
-            docker=self.docker, network=self.network, container=self.pg_container,
-        )
+        migrate_ops_database(self.connection(), self.ops_database, repo=self.repo, docker=self.docker)
 
     def _verify_monitoring_namespace_empty(self) -> None:
-        indices = self._es_json(f"/_cat/indices/monitoring-*?format=json")
-        templates = self._es_json("/_index_template/monitoring-*")
+        indices = self._es_json(f"/_cat/indices/monitoring-*?format=json", not_found=[])
+        templates = self._es_json("/_index_template/monitoring-*", not_found={"index_templates": []})
         if indices or templates.get("index_templates"):
             raise OpsMonitoringRuntimeError(
                 "Elasticsearch monitoring namespace is not empty; refusing to reuse a shared instance"
             )
 
-    def _es_json(self, path: str) -> object:
+    def _es_json(self, path: str, *, not_found: object = None) -> object:
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{self.es_port}{path}", timeout=5) as response:
                 return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404 and not_found is not None:
+                return not_found
+            raise OpsMonitoringRuntimeError(f"Elasticsearch probe failed: {path}") from exc
         except (OSError, ValueError) as exc:
             raise OpsMonitoringRuntimeError(f"Elasticsearch probe failed: {path}") from exc
 
@@ -428,6 +448,8 @@ class OpsMonitoringRuntime:
             postgres_user=self.postgres_user,
             postgres_password=self.postgres_password,
             es_host=f"http://127.0.0.1:{self.es_port}",
+            postgres_container=self.pg_container,
+            docker_network=self.network,
         )
 
     def environment(self) -> dict[str, str]:
@@ -438,6 +460,8 @@ class OpsMonitoringRuntime:
             ENV_POSTGRES_USER: self.postgres_user,
             ENV_POSTGRES_PASSWORD: self.postgres_password,
             ENV_ES_HOST: f"http://127.0.0.1:{self.es_port}",
+            ENV_POSTGRES_CONTAINER: self.pg_container,
+            ENV_DOCKER_NETWORK: self.network,
         }
         if self.postgres_port is not None:
             values[ENV_POSTGRES_PORT] = str(self.postgres_port)
@@ -500,7 +524,9 @@ class OpsMonitoringRuntime:
         for kind in ("container", "network", "volume"):
             try:
                 for resource in self._docker_ids(kind):
-                    command = {"container": ["rm", "-f"], "network": ["rm"], "volume": ["rm"]}[kind]
+                    command = {
+                        "container": ["rm", "-f"], "network": ["network", "rm"], "volume": ["volume", "rm"],
+                    }[kind]
                     self._require_success(self._run([self.docker, *command, resource]), f"remove {kind}")
             except OpsMonitoringRuntimeError as exc:
                 problems.append(f"{kind}: {exc}")
