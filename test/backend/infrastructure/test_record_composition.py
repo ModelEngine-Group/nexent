@@ -97,6 +97,29 @@ def test_only_known_transaction_aborts_are_retryable_conflicts(
         )
 
 
+def test_database_connect_failure_logs_safe_driver_context(stores, monkeypatch, caplog):
+    store = stores[0]
+    driver_error = RuntimeError(
+        'connection to server at "database" (172.19.0.4), port 5432 failed: '
+        "connection refused at private connection string"
+    )
+    driver_error.pgcode = "08006"
+    driver_error.__cause__ = OSError(111, "private socket details")
+    connect = Mock(side_effect=DBAPIError(None, None, driver_error))
+    monkeypatch.setattr(store._engine, "connect", connect)
+    with pytest.raises(Unavailable), store.transaction(
+        context=OperationContext("cleanse-discovery-test", monotonic() + 2)
+    ):
+        pytest.fail("failed connection opened a transaction")
+    assert "record_connection_failed operation_id=cleanse-discovery-test" in caplog.text
+    assert "driver_type=RuntimeError sqlstate=08006" in caplog.text
+    assert "failure_kind=refused elapsed_ms=" in caplog.text
+    assert "driver_peer_ip=172.19.0.4 remaining_at_start_ms=" in caplog.text
+    assert "driver_errno=111 pool_type=" in caplog.text
+    assert "private connection string" not in caplog.text
+    assert "private socket details" not in caplog.text
+
+
 def test_nested_live_dac_has_exactly_two_owned_connections(monkeypatch, mocker):
     monkeypatch.setattr(environment, 'POSTGRES_PORT', '5432')
     create = mocker.patch.object(composition, 'create_engine')
@@ -123,10 +146,12 @@ def test_kb_compositions_reserve_transaction_and_live_dac_connections(mocker, na
     engine.return_value.dispose.assert_called_once()
 
 
-def test_pool_checkout_timeout_is_neutral_and_never_retried(stores, monkeypatch):
+def test_pool_checkout_timeout_is_neutral_and_never_retried(stores, monkeypatch, caplog):
     connect = Mock(side_effect=PoolTimeoutError('private pool details'))
     monkeypatch.setattr(stores[0]._engine, 'connect', connect)
     with pytest.raises(Unavailable) as error:
         stores[0].get('jobs', 'one', context=OperationContext('pool-timeout', monotonic() + 2))
     assert 'private' not in str(error.value)
+    assert "failure_kind=pool_timeout" in caplog.text
+    assert "pool_checked_out=" in caplog.text
     connect.assert_called_once()

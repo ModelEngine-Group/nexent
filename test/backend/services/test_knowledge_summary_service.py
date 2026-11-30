@@ -64,7 +64,7 @@ def setup(resources, sqlite_threads):  # noqa: F811
 async def manager(sqlite_threads):  # noqa: F811
     value = ThreadManager(service_name='summary-ut', lane_policies={name: LanePolicy(name=name, max_workers=1,
         max_queue_size=4, queue_timeout_seconds=1, cancel_grace_seconds=1, shutdown_grace_seconds=3)
-        for name in ('control-io', 'model-tool-io')})
+        for name in ('data-process', 'model-tool-io')})
     value.start(); set_default_thread_manager(value)
     try:
         yield value
@@ -260,7 +260,7 @@ async def test_model_work_runs_once_in_managed_model_lane(setup, manager, monkey
     spec = model_calls[0].args[1]
     assert spec.task_name == 'knowledge-summary' and spec.owner == 'management.knowledge.summary'
     assert callable(spec.close_hook) and spec.deadline_monotonic is not None
-    assert sum(name == 'knowledge-summary-authorize' and lane == 'control-io' for name, lane, owner in calls) == 3
+    assert sum(name == 'knowledge-summary-authorize' and lane == 'data-process' for name, lane, owner in calls) == 3
 
 
 async def test_empty_runtime_sample_keeps_no_documents_error_without_model(setup, monkeypatch):

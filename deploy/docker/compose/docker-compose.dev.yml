@@ -35,9 +35,9 @@ services:
 #        tail -f /dev/null
 
 
-  nexent-config-dev:
+  nexent-management-dev:
     image: ${NEXENT_MANAGEMENT_IMAGE:-nexent/nexent-management:latest}
-    container_name: nexent-config-dev
+    container_name: nexent-management-dev
     restart: always
     volumes:
       - ../../../:/opt/:cached

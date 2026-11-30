@@ -68,6 +68,9 @@ export const DocumentStatus: React.FC<DocumentStatusProps> = ({
       case DOCUMENT_STATUS.WAIT_FOR_PROCESSING:
         return t("document.status.waitForProcessing");
       case DOCUMENT_STATUS.WAIT_FOR_FORWARDING:
+        if (errorCode === "KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE") {
+          return t("document.status.waitForIngestionService");
+        }
         return t("document.status.waitForForwarding");
       case DOCUMENT_STATUS.PROCESSING:
         return t("document.status.processing");

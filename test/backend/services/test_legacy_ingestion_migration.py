@@ -49,12 +49,12 @@ from test.backend.services.test_knowledge_ingestion_coordinator import (
 async def migration(setup):
     s=setup
     await run_blocking('fixture',s.port.patch,'knowledge_ingestion_files',s.value.file_id,
-        FieldPatch(set_values={'status':'COMPLETED','stage':'COMPLETE','file_size':10}),context=context(),lane='control-io')
+        FieldPatch(set_values={'status':'COMPLETED','stage':'COMPLETE','file_size':10}),context=context(),lane='data-process')
     s.client.get_model.return_value=ModelMetadata(model_id=2,model_type='embedding',display_name='embed',revision='model-v1',embedding_dimensions=2)
     s.client.inspect_knowledge_base=AsyncMock()
     sources=Mock()
     service=LegacyMigrationService(ports=s.ports,client=s.client,sources=sources,parser_version=s.value.parser_version)
-    _,resource=await run_blocking('fixture',service._selected,1,s.value.file_id,s.actor,context(),lane='control-io')
+    _,resource=await run_blocking('fixture',service._selected,1,s.value.file_id,s.actor,context(),lane='data-process')
     sources.page.side_effect=lambda *args,**kwargs: SourceInspectionPage(knowledge_id=1,index_name='kb-one',tenant_id='tenant-a',actor_id='user-a',
         knowledge_revision=resource.revision,files=[SourceFinding(file_id=s.value.file_id,lifecycle_revision=s.row()['version'],
         source_generation=0,candidate_source=s.value.source)])
@@ -63,19 +63,14 @@ async def migration(setup):
     return SimpleNamespace(s=s,service=service,source=sources)
 
 
-@pytest.mark.parametrize("native", [False, True])
-async def test_plan_admit_repeat_and_pre_execution_restore_use_existing_lifecycle(migration, monkeypatch, native):
-    from contracts.constants import environment
-
-    monkeypatch.setattr(environment, "KNOWLEDGE_RUNTIME_HYBRID_ENABLED", native)
+async def test_plan_admit_repeat_and_pre_execution_restore_use_existing_lifecycle(migration):
     m=migration;s=m.s
     plan=await m.service.plan(1,s.value.file_id,s.actor,legacy_quiesced=True,context=context())
     assert plan.legacy_snapshot.previous.status=='COMPLETED' and plan.source==s.value.source
-    assert plan.native_documents is native
-    monkeypatch.setattr(environment, "KNOWLEDGE_RUNTIME_HYBRID_ENABLED", not native)
+    assert plan.native_documents is True
     admitted=await m.service.admit(plan,s.actor,context=context())
     assert admitted['stage']=='INGEST_ACCEPTED' and admitted['ingestion_request']['legacy_snapshot']['previous']['status']=='COMPLETED'
-    assert admitted["ingestion_request"].get("native_documents", False) is native
+    assert admitted["ingestion_request"]["native_documents"] is True
     before=s.client.get_model.await_count
     repeated=await m.service.admit(plan,s.actor,context=context())
     assert repeated==admitted and s.client.get_model.await_count==before
@@ -87,7 +82,7 @@ async def test_plan_admit_repeat_and_pre_execution_restore_use_existing_lifecycl
 async def test_live_source_change_or_old_task_reference_prevents_plan(migration):
     m=migration;s=m.s
     await run_blocking('fixture',s.port.patch,'knowledge_ingestion_files',s.value.file_id,
-        FieldPatch(set_values={'process_task_id':'old-task'}),context=context(),lane='control-io')
+        FieldPatch(set_values={'process_task_id':'old-task'}),context=context(),lane='data-process')
     with pytest.raises(Conflict):await m.service.plan(1,s.value.file_id,s.actor,legacy_quiesced=True,context=context())
     assert s.row()['ingestion_request'] is None
 
@@ -150,7 +145,7 @@ async def test_publication_verification_needs_the_current_runtime_generation(mig
     await run_blocking("fixture", s.port.patch, INGESTION_DATASET, plan.file_id, FieldPatch(set_values={
         "status": "COMPLETED", "stage": "COMPLETE", "runtime_status": "completed",
         "forward_task_id": "e" * 32, "processed_chunks": 2, "total_chunks": 2,
-    }), context=context(), lane="control-io")
+    }), context=context(), lane="data-process")
     before = s.row()
     s.client.inspect_knowledge_file.return_value = KnowledgeJobState(
         **plan._reference(), job_id=("f" if evidence == "different-job" else "e") * 32,

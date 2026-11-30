@@ -71,13 +71,13 @@
 
 相关代码：
 
-- `backend/http/mcp_service.py`
+- `backend/mcp/launcher.py`
 - `backend/services/tool_configuration_service.py`
 - `backend/apps/tool_config_app.py`
 
 当前状态：
 
-- `mcp_service.py` 中 `_openapi_mcp_services` 是进程内 dict。
+- `backend/mcp/launcher.py` 中 `_openapi_mcp_services` 是进程内 dict。
 - `refresh_openapi_services_by_tenant` 会清理并重新 mount 当前进程中的 FastMCP 服务。
 - config 服务通过 `MCP_MANAGEMENT_API` 调用 `nexent-mcp:5015` 刷新 MCP 服务。
 
@@ -91,7 +91,6 @@
 
 相关代码：
 
-- `backend/http/data_process_service.py`
 - `backend/data_process/app.py`
 - `backend/data_process/worker.py`
 - `backend/services/auto_summary_scheduler.py`
@@ -410,7 +409,7 @@ List 方案也可行：
 
 涉及代码：
 
-- `backend/http/mcp_service.py`
+- `backend/mcp/launcher.py`
 - `database/outer_api_tool_db.py`
 
 新增函数：
@@ -461,7 +460,7 @@ Redis channel：
 
 - `backend/services/tool_configuration_service.py`
 - `backend/apps/tool_config_app.py`
-- `backend/http/mcp_service.py`
+- `backend/mcp/launcher.py`
 
 降级：
 

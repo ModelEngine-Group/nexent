@@ -109,7 +109,7 @@ class KnowledgeChunksService(PublishedKnowledgeReader):
                         raise Conflict()
                     chunks = [KnowledgeChunk(knowledge_id=request.knowledge_id, chunk_id=key,
                               content=source.get("content"), filename=source.get("filename"),
-                              location={PUBLIC_CHUNK_SOURCE_KEY: source}) for key, source in rows]
+                              location={PUBLIC_CHUNK_SOURCE_KEY: source}, image=image) for key, source, image in rows]
                     next_offset = request.offset + len(chunks) if request.offset + len(chunks) < total else None
                     return KnowledgeChunksResult(knowledge_id=request.knowledge_id, knowledge_revision=resource.revision,
                         data_revision=revision, total=total, chunks=chunks, next_offset=next_offset)

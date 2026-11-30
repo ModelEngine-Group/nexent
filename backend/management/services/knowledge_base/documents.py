@@ -47,7 +47,7 @@ async def _prepare(data, actor, model_name, *, context):
         reference = None
         if len(image_url) > 0:
             reference = await run_blocking("knowledge-document-pin", pin_document_image, image_url, actor,
-                context=context, lane="control-io", owner="management.knowledge_base")
+                context=context, lane="data-process", owner="management.knowledge_base")
         documents.append(KnowledgeDocument(content=item.get("content", ""), image_ref=reference, metadata={
             "title": metadata.get("title", ""), "filename": filename, "path_or_url": source,
             "source_type": source_type,
@@ -75,7 +75,7 @@ async def index_documents(index_name, data, actor, *, reader=None, client=None, 
     try:
         async with asyncio.timeout(threshold):
             row = await run_blocking("knowledge-document-prepare-resource", reader.knowledge, index_name, actor,
-                edit=True, context=context, lane="control-io", owner="management.knowledge_base")
+                edit=True, context=context, lane="data-process", owner="management.knowledge_base")
             items = []
             for position, item in enumerate(data):
                 if isinstance(item, dict):
@@ -101,7 +101,7 @@ async def index_documents(index_name, data, actor, *, reader=None, client=None, 
             grant = chunks_resource_grant(row)
             ensured = await client.ensure_knowledge_collection(KnowledgeCollectionEnsure(
                 knowledge_id=grant.knowledge_id, expected_revision=grant.revision, dimensions=dimensions,
-                native_documents=environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED,
+                native_documents=True,
                 model_binding=binding), actor.user_id, actor.tenant_id)
             if (not isinstance(ensured, KnowledgeCollectionEnsured) or ensured.knowledge_id != grant.knowledge_id
                 or ensured.expected_revision != grant.revision or ensured.dimensions != dimensions or ensured.present is not True):

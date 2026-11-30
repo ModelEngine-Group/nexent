@@ -4,14 +4,16 @@
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.knowledge_admission import KnowledgeBaseDeletionIntent
-from nexent.storage.errors import Conflict
+from nexent.storage.errors import Conflict, NotFound
 
 
-def project_base_deletion(index_name, row):
+def project_base_deletion(index_name, row, *, allow_pending=False):
     intent = KnowledgeBaseDeletionIntent.model_validate(row['deletion_request'])
     if intent.index_name != index_name or row['index_name'] != index_name or intent.knowledge_id != row['knowledge_id']:
         raise Conflict()
     if row['delete_flag'] == 'N' and intent.phase != 'deleted':
+        if allow_pending:
+            return {'status': 'pending', 'knowledge_id': intent.knowledge_id, 'phase': intent.phase}
         raise AppException(ErrorCode.KNOWLEDGE_DELETE_BLOCKED,
                            details={'index_name': index_name, 'blocking_files': []})
     if row['delete_flag'] != 'Y' or intent.phase != 'deleted':
@@ -32,3 +34,14 @@ def project_base_deletion(index_name, row):
         'lifecycle_cleanup': {'deleted_count': files},
         'lifecycle_fence_cleanup': {'cleared_count': 0, 'failed_count': 0},
     }
+
+
+def project_base_deletion_status(index_name, row):
+    if row is None or row['index_name'] != index_name:
+        raise NotFound()
+    phase = row['phase']
+    if row['delete_flag'] == 'Y' and phase == 'deleted':
+        return {'status': 'success'}
+    if row['delete_flag'] == 'N' and phase in {'files', 'collection_submitting', 'metadata_pending'}:
+        return {'status': 'pending', 'phase': phase}
+    raise Conflict()

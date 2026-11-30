@@ -17,7 +17,7 @@ async def test_managed_timeout_is_not_reported_as_definite_upload_failure():
         await source_upload.upload_knowledge_source(
             {"file_id": "a" * 32}, b"source", "text/plain", manager=manager
         )
-    assert manager.run.call_args.args[0] == "file-upload"
+    assert manager.run.call_args.args[0] == "data-process"
     spec = manager.run.call_args.args[1]
     assert spec.pass_cancel_event and spec.deadline_monotonic is not None
 

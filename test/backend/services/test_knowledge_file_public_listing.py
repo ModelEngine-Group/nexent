@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from contracts.errors.exceptions import RuntimeUpstreamError
 from contracts.knowledge_sources import KnowledgeSourcesResult
 from management.services.knowledge_base.file_listing import KnowledgeFileListing
 from management.services.knowledge_base.file_source_display import FileSourceDisplay
@@ -59,7 +60,7 @@ async def listing():
     display = SimpleNamespace(project=Mock(wraps=FileSourceDisplay().project))
     manager = ThreadManager(
         service_name="file-list-unit",
-        lane_policies={"control-io": LanePolicy("control-io", 1, 8)},
+        lane_policies={"data-process": LanePolicy("data-process", 1, 8)},
     )
     manager.start()
     set_default_thread_manager(manager)
@@ -187,6 +188,26 @@ async def test_provider_failure_propagates_without_empty_success_or_retry(listin
     with pytest.raises(Conflict):
         await s.service.list("kb", s.actor)
     assert s.client.list_knowledge_sources.await_count == 1
+    s.display.project.assert_not_called()
+
+
+async def test_runtime_snapshot_conflict_retries_with_fresh_acl_and_rows(listing):
+    s = listing
+    s.client.list_knowledge_sources.side_effect = [
+        RuntimeUpstreamError(409, b'', {}), s.response,
+    ]
+    assert len((await s.service.list("kb", s.actor))["files"]) == 1
+    assert s.reader.files.call_count == 2 and s.reader.knowledge.call_count == 3
+    assert s.client.list_knowledge_sources.await_count == 2
+    s.display.project.assert_called_once()
+
+
+async def test_runtime_snapshot_conflict_retry_stops_after_second_attempt(listing):
+    s = listing
+    s.client.list_knowledge_sources.side_effect = RuntimeUpstreamError(409, b'', {})
+    with pytest.raises(Conflict):
+        await s.service.list("kb", s.actor)
+    assert s.client.list_knowledge_sources.await_count == 2
     s.display.project.assert_not_called()
 
 

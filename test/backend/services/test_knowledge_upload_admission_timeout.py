@@ -18,7 +18,7 @@ async def test_total_deadline_cancels_the_owned_scope_and_late_queue_start(monke
 
     async def wait_for_start(name, callback, **kwargs):
         queued.append(callback)
-        assert kwargs == {'lane': 'control-io', 'owner': 'management.file'}
+        assert kwargs == {'lane': 'data-process', 'owner': 'management.file'}
         await asyncio.Event().wait()
 
     @contextmanager

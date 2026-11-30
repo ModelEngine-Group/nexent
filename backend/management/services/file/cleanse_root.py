@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Single-thread worker root; all parser forks occur outside the API process."""
 
+import logging
 import math
 import multiprocessing
 import os
@@ -15,7 +16,7 @@ from management.services.file.cleanse_execution import (
     consume_cleanse_once,
     execute_cleanse,
 )
-from nexent.storage.errors import InvalidInput, OperationCancelled
+from nexent.storage.errors import DeadlineExceeded, InvalidInput, OperationCancelled, Unavailable
 from nexent.storage.models import (
     Comparison,
     Junction,
@@ -32,6 +33,8 @@ from infrastructure.knowledge_cleanse import (
     cleanse_dispatch_ports,
     knowledge_cleanse_queue,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _seconds(value, minimum, maximum):
@@ -133,6 +136,7 @@ def serve(
 ):
     _parameters(owner_id, parser_version, operation_seconds)
     _seconds(poll_seconds, 0.01, 30)
+    started = monotonic()
     while not stop.is_set():
         try:
             dispatch_ready(
@@ -145,6 +149,12 @@ def serve(
         except OperationCancelled:
             if not stop.is_set():
                 raise
+        except (Unavailable, DeadlineExceeded) as error:
+            logger.warning(
+                "cleanse_root_dispatch_stopped pid=%d operation_id=%s exception_type=%s uptime_ms=%.1f",
+                os.getpid(), error.operation_id, type(error).__name__, (monotonic() - started) * 1000,
+            )
+            raise
         if not stop.is_set():
             stop.wait(poll_seconds)
 

@@ -7,6 +7,9 @@ import math
 from dataclasses import dataclass
 from threading import Lock
 
+from httpx import ConnectError
+from requests.exceptions import ConnectionError as RequestsConnectionError
+
 from contracts.agentos import EmbeddingInvocation
 from contracts.agentos_knowledge import (
     CleanseArtifact,
@@ -40,6 +43,10 @@ from runtime.knowledge_base.image_ingestion import image_documents
 from infrastructure.agent_model_config import normalize_model_revision
 
 logger = logging.getLogger(__name__)
+
+
+class KnowledgeEmbeddingConnectionError(Exception):
+    """The embedding invocation could not reach its provider."""
 
 
 @dataclass(frozen=True)
@@ -162,7 +169,7 @@ class KnowledgeIngestor:
             action,
             *args,
             context=context,
-            lane="control-io",
+            lane="data-process",
             owner="runtime.knowledge_base",
             **kwargs,
         )
@@ -193,12 +200,16 @@ class KnowledgeIngestor:
                 continue
             for start in range(0, len(selected), input_batch_size):
                 group = selected[start : start + input_batch_size]
-                result = await self._model(
-                    self.models.invoke,
-                    EmbeddingInvocation(model_id=expected.model_id, expected_revision=expected.revision,
-                                        input=[item["_image_input"] if images else item["content"] for _, item in group],
-                                        input_type="image" if images else "text"), actor, context=context,
+                invocation = EmbeddingInvocation(
+                    model_id=expected.model_id,
+                    expected_revision=expected.revision,
+                    input=[item["_image_input"] if images else item["content"] for _, item in group],
+                    input_type="image" if images else "text",
                 )
+                try:
+                    result = await self._model(self.models.invoke, invocation, actor, context=context)
+                except (RequestsConnectionError, ConnectError) as error:
+                    raise KnowledgeEmbeddingConnectionError() from error
                 if normalize_model_revision(result.revision) != normalize_model_revision(expected.revision):
                     raise Conflict()
                 for (index, _), vector in zip(group, embedding_vectors(result.output, len(group), dimensions)):

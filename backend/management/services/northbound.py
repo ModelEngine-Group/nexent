@@ -84,28 +84,15 @@ logger = logging.getLogger("northbound_service")
 
 
 async def search_hybrid_for_northbound(ctx, payload):
-    from contracts.constants.environment import KNOWLEDGE_RUNTIME_HYBRID_ENABLED
-    from contracts.knowledge import VectorDatabaseType
-    from management.services.knowledge_base.common import get_vector_db_core
-    from management.services.knowledge_base.hybrid import (
-        search_public_hybrid,
-        search_runtime_hybrid,
-    )
-
+    from management.services.knowledge_base.hybrid import search_runtime_hybrid
     from management.services.knowledge_base.names import resolve_search_index_names
 
     from infrastructure.agentos_identity import ServicePrincipal
 
     actor = ServicePrincipal(ctx.user_id, ctx.tenant_id)
     resolved = await resolve_search_index_names(payload.index_names, actor)
-    if KNOWLEDGE_RUNTIME_HYBRID_ENABLED:
-        return await search_runtime_hybrid(resolved, payload.query, actor,
-            top_k=payload.top_k, weight_accurate=payload.weight_accurate, northbound=True)
-    return await search_public_hybrid(
-        resolved, payload.query, actor,
-        top_k=payload.top_k, weight_accurate=payload.weight_accurate,
-        vdb_core=get_vector_db_core(db_type=VectorDatabaseType.ELASTICSEARCH),
-    )
+    return await search_runtime_hybrid(resolved, payload.query, actor,
+        top_k=payload.top_k, weight_accurate=payload.weight_accurate, northbound=True)
 
 
 # Runtime metadata validation reason -> northbound API error code.

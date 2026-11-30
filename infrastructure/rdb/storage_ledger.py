@@ -14,7 +14,7 @@ from contracts.knowledge import (
 )
 from nexent.storage.errors import InvalidInput
 from nexent.storage.models import StorageScope
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from infrastructure.rdb.knowledge_storage_record import KnowledgeStorageObject
 from infrastructure.rdb.record_audit import RecordAudit
@@ -95,4 +95,29 @@ def bind_ledger_lookup(bucket, key, engine, *, include_deleted=False):
         engine,
         revision_fields={},
         audit_mappings={LOOKUP: audit},
+    )
+
+
+FOREIGN_INDEX_SOURCES = "knowledge_statistics_foreign_sources"
+
+
+def bind_foreign_index_sources(actor, owners, engine):
+    """Read only ledger addresses whose tenant differs from the authorized index owner."""
+    if not owners:
+        raise InvalidInput()
+    table = KnowledgeStorageObject.__table__
+    fields = ("storage_object_id", "index_name", "bucket_name", "object_name")
+    projection = select(*(table.c[field] for field in fields)).where(or_(*(
+        and_(table.c.index_name == index, table.c.tenant_id != tenant)
+        for index, tenant in owners.items()
+    ))).subquery(FOREIGN_INDEX_SOURCES)
+    definition = DatasetDefinition(
+        FOREIGN_INDEX_SOURCES, "storage_object_id",
+        tuple(FieldDefinition(field, "integer" if field == "storage_object_id" else "string") for field in fields),
+        frozenset({"runtime"}), allow_system=True,
+    )
+    return SQLRecordStore(
+        StorageScope("runtime", None, actor.user_id, {FOREIGN_INDEX_SOURCES}, system=True),
+        DatasetCatalog((definition,)), {FOREIGN_INDEX_SOURCES: projection}, engine,
+        revision_fields={},
     )

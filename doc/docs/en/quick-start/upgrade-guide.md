@@ -50,7 +50,7 @@ bash deploy.sh \
 
 `/path/to/previous/nexent` must be the actual root of the previously extracted deployment package and contain `deploy/env/.env`. `--reuse-from` reuses its `.env`, `monitoring.env`, and Docker deployment options, while `--load-images` loads images from the new package. Use the corresponding `arm64` package name on an ARM64 server.
 
-During the upgrade, `nexent-config` runs automatic database migrations while the other backend containers wait for migrations to reach the target state. Existing merged SQL files must not be modified, renamed, or deleted.
+During the upgrade, `nexent-management` runs automatic database migrations. The other backend containers wait for Management to become ready. Add new migrations to change the schema and preserve existing merged SQL files.
 
 ## 3. Post-upgrade Checks
 

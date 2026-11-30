@@ -119,7 +119,7 @@ async def publish_staged_binding(
         stage,
         root,
         context,
-        lane="file-upload",
+        lane="data-process",
         owner="management.file",
     )
     upload = UploadFile(
@@ -152,7 +152,7 @@ async def publish_staged_binding(
             stage,
             actor,
             context,
-            lane="control-io",
+            lane="data-process",
             owner="management.file",
         )
     finally:

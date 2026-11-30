@@ -97,7 +97,7 @@ class ChunkCreationExecutor:
         return await run_blocking(
             "knowledge-chunk-create",
             execute,
-            lane="control-io",
+            lane="data-process",
             owner="runtime.knowledge_base",
         )
 
@@ -312,7 +312,7 @@ class ChunkCreationExecutor:
                         admitted["mutation_id"],
                         unknown=False,
                         context=context,
-                        lane="control-io",
+                        lane="data-process",
                         owner="runtime.knowledge_base",
                     )
                     raise

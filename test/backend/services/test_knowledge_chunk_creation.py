@@ -49,8 +49,8 @@ async def creation(sqlite_threads, lifecycle):
     manager = ThreadManager(
         service_name="create-ut",
         lane_policies={
-            "control-io": LanePolicy(
-                "control-io",
+            "data-process": LanePolicy(
+                "data-process",
                 1,
                 8,
                 queue_timeout_seconds=1,
@@ -94,7 +94,7 @@ async def creation(sqlite_threads, lifecycle):
 
     async def db(action, *args, **kwargs):
         return await run_blocking(
-            "creation-ut-db", action, *args, lane="control-io", owner="unit", **kwargs
+            "creation-ut-db", action, *args, lane="data-process", owner="unit", **kwargs
         )
 
     service = ChunkCreationExecutor(

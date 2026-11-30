@@ -22,7 +22,7 @@ def cleanup(monkeypatch):
         yield records, object()
 
     async def blocking(name, fn, *args, **kwargs):
-        assert kwargs.pop('lane') == 'control-io'
+        assert kwargs.pop('lane') == 'data-process'
         assert kwargs.pop('owner') == 'management.knowledge_base'
         return fn(*args, **kwargs)
 

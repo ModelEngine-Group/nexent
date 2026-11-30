@@ -115,7 +115,7 @@ def _write_media(writer, row, kind, view, *, context):
 async def inspect_media(client, actor, knowledge_id, emit, *, context, page_size=100, ports=knowledge_chunks_ports,
                         apply_revision=None, writer_factory=bind_knowledge_media_vectors):
     async def blocking(action, *args):
-        return await run_blocking("inspect-vector-media", action, *args, lane="control-io", owner=__name__)
+        return await run_blocking("inspect-vector-media", action, *args, lane="data-process", owner=__name__)
 
     async def authorize():
         result = await client.authorize_knowledge_collection(
@@ -238,7 +238,7 @@ def main():
 
     async def run(emit):
         manager = ThreadManager(service_name="runtime-media-inspection",
-                                lane_policies={"control-io": LanePolicy("control-io", 1, 0)})
+                                lane_policies={"data-process": LanePolicy("data-process", 1, 0)})
         manager.start()
         set_default_thread_manager(manager)
         try:

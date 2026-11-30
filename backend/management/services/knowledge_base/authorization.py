@@ -7,7 +7,6 @@ from contracts.agentos_knowledge import (
     KnowledgeFileSourceDisplay,
     ObjectReference,
 )
-from contracts.constants import environment
 from contracts.knowledge_cleanse import knowledge_artifact_prefix, parse_cleanse_request
 from contracts.knowledge_deletion import KnowledgeDeletionIntent
 from management.services.knowledge_base.file_authorization import (
@@ -59,7 +58,7 @@ class KnowledgeAuthorization:
                 raise ScopeDenied() from None
             self._artifact(request, source, context)
         legacy_sources = (self._legacy_sources(file, knowledge, request, context)
-                         if request.action == "delete" and environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED else [])
+                         if request.action == "delete" else [])
         legacy_alias = (self.file_alias(request.knowledge_id, request.file_id, context=context)
                         if legacy_sources and self.file_alias is not None else None)
         return KnowledgeFileGrant(

@@ -918,7 +918,7 @@ run_system_agent_bootstrap() {
     require_runtime_deploy_lock || return 1
     sync_official_skills_to_workspace "$pod" || { bootstrap_job_failed "$job"; return 1; }
     require_runtime_deploy_lock || return 1
-    kubectl exec -n "$NAMESPACE" "$pod" -c nexent-config -- sh -c ': > /tmp/nexent-bootstrap-start' || { bootstrap_job_failed "$job"; return 1; }
+    kubectl exec -n "$NAMESPACE" "$pod" -c nexent-management -- sh -c ': > /tmp/nexent-bootstrap-start' || { bootstrap_job_failed "$job"; return 1; }
     elapsed=0
     while true; do
         status=$(kubectl get job "$job" -n "$NAMESPACE" -o 'jsonpath={.status.succeeded}:{.status.failed}') || { bootstrap_job_failed "$job"; return 1; }
@@ -1113,7 +1113,7 @@ publish_shared_workbench() {
 
     # A Ready config pod has completed SQL migrations; use its release environment.
     echo "Initializing and publishing shared Workbench..."
-    if ! kubectl exec -n "$NAMESPACE" "$config_pod" -c nexent-config -- sh -c \
+    if ! kubectl exec -n "$NAMESPACE" "$config_pod" -c nexent-management -- sh -c \
         'cd /opt/backend && python -m management.services.agent.system_initialize && python -m management.services.agent.system_release'; then
         echo "Error: shared Workbench initialization or publication failed." >&2
         return 1

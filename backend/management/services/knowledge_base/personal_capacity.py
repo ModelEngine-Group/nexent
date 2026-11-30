@@ -35,7 +35,7 @@ class PersonalSelfCapacity:
 
     async def read(self, actor, *, context):
         inputs = await run_blocking('personal-capacity-inputs', self.reader.read_self, actor, context=context,
-                                   lane='control-io', owner='management.knowledge_base')
+                                   lane='data-process', owner='management.knowledge_base')
         rows = inputs['knowledge_bases']
         # Legacy projection overwrites each index with its last catalog entry.
         indexed = {row['index_name']: row for row in rows if row.get('index_name')}
@@ -46,7 +46,7 @@ class PersonalSelfCapacity:
         used, quota = inputs['personal_bytes'], inputs['quota_bytes']
         rate = None if quota is None else (100.0 if quota <= 0 and used > 0 else round(used / quota * 100, 2) if quota > 0 else 0.0)
         await run_blocking('personal-capacity-authorize', self.reader.authorize_self, actor, context=context,
-                           lane='control-io', owner='management.knowledge_base')
+                           lane='data-process', owner='management.knowledge_base')
         context.remaining()
         return {
             'used_bytes': used, 'used_readable': bytes_to_readable(used),

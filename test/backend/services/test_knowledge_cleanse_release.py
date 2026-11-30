@@ -95,7 +95,7 @@ def release(prepared, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr('management.services.file.knowledge_cleanse_release.bind_knowledge_cleanse_artifacts', factory)
 
-    def completed(*, status='completed', version=0, key='job', file_id='b' * 32):
+    def completed(*, status='completed', version=0, key='job', file_id='b' * 32, error_code=None):
         public, worker = p.make(), p.make('worker')
         request = knowledge_request(file_version=version, idempotency_key=key, file_id=file_id)
         state = public.submit(request, context=context())
@@ -117,7 +117,8 @@ def release(prepared, monkeypatch):  # noqa: F811
         metadata = objects.metadata(artifact_key)
         reference = ObjectReference(space='files', key=artifact_key, version=metadata.ref.version.value, sha256=metadata.sha256)
         assert worker.finish_execution(handle, context=context())
-        assert worker.transition(handle, status=status, artifact=reference if status == 'completed' else None, context=context())
+        assert worker.transition(handle, status=status, artifact=reference if status == 'completed' else None,
+                                 error_code=error_code, context=context())
         return public, state, prefix
 
     def cleanup():
@@ -186,6 +187,28 @@ def test_closed_failed_job_partial_outputs_are_cleaned_only_in_its_attested_dire
     public.records.patch('file_cleanse_jobs', row['id'], FieldPatch(set_values={'reconcile_required': False}), context=context())
     assert s.cleanup()['artifacts_released']
     assert s.objects.data == {'images/shared-must-remain.png': b'not owned'}
+
+
+@pytest.mark.parametrize('has_private_output', [False, True])
+def test_confirmed_handler_failure_can_release_its_private_directory(release, has_private_output):
+    s = release
+    public, _state, prefix = s.completed(status='failed', error_code='CLEANSE_FAILED')
+    if not has_private_output:
+        s.objects.data.clear()
+    s.objects.data['images/another-job.png'] = b'untouched'
+    assert s.cleanup()['artifacts_released']
+    row = public.records.query('file_cleanse_jobs', RecordQuery(), PageRequest(limit=1), context=context()).items[0]
+    assert row['status'] == 'released' and not row['reconcile_required']
+    assert len(s.objects.deleted) == (2 if has_private_output else 0)
+    assert all(key.startswith(prefix) for key in s.objects.deleted)
+    assert s.objects.data == {'images/another-job.png': b'untouched'}
+
+
+def test_explicitly_unknown_closed_job_still_requires_reconciliation(release):
+    s = release
+    s.completed(status='failed', error_code='CLEANSE_OUTCOME_UNKNOWN')
+    assert not s.cleanup()['artifacts_released']
+    assert not s.opened and not s.objects.deleted
 
 
 def test_wrong_hash_preserves_all_objects_before_the_first_delete(release):

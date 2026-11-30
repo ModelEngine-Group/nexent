@@ -38,11 +38,11 @@ async def archived(migration, tmp_path):
     m = migration
     s = m.s
     await run_blocking('fixture', s.port.patch, 'knowledge_ingestion_files', s.value.file_id,
-        FieldPatch(set_values={'process_task_id': 'old-task'}), context=context(), lane='control-io')
+        FieldPatch(set_values={'process_task_id': 'old-task'}), context=context(), lane='data-process')
     original = m.source.page.side_effect
     m.source.page.side_effect = lambda *args, **kwargs: original(*args, **kwargs).model_copy(update={
         'files': [original(*args, **kwargs).files[0].model_copy(update={'issues': ['LEGACY_TASK_UNVERIFIED']})]})
-    _, resource = await run_blocking('fixture', m.service._selected, 1, s.value.file_id, s.actor, context(), lane='control-io')
+    _, resource = await run_blocking('fixture', m.service._selected, 1, s.value.file_id, s.actor, context(), lane='data-process')
     raw = json.dumps({'status': 'SUCCESS', 'result': {'index_name': 'kb-one', 'file_id': s.value.file_id}}).encode()
     digest = hashlib.sha256(raw).hexdigest()
     value = {'binding': 'backend', 'key': 'celery-task-meta-old-task', 'encoding': 'raw', 'ttl_ms': -1,

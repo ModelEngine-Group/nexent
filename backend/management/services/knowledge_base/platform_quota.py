@@ -24,7 +24,7 @@ class PlatformQuotaOverview:
 
     async def _blocking(self, phase, action, actor, context):
         return await run_blocking('platform-quota-' + phase, action, actor, context=context,
-                                  lane='control-io', owner='management.knowledge_base')
+                                  lane='data-process', owner='management.knowledge_base')
 
     async def read(self, actor, *, context):
         snapshot = await self._blocking('inputs', self.reader.read, actor, context)

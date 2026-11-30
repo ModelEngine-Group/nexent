@@ -70,7 +70,9 @@ def test_pure_protocol_has_no_implicit_key_and_derived_key_matches_backend(monke
 
 
 def test_gateway_imports_only_its_package_and_declared_runtime_libraries():
-    allowed = set(sys.stdlib_module_names) | {"gateway", "fastapi", "starlette", "httpx", "jwt", "websockets", "infrastructure"}
+    allowed = set(sys.stdlib_module_names) | {
+        "gateway", "fastapi", "starlette", "httpx", "jwt", "uvicorn", "websockets", "infrastructure",
+    }
     downstream_modules = {"downstream", "internal_tokens", "middleware"}
     for path in (BACKEND / "gateway").rglob("*.py"):
         if path.parent.name == "identity" and path.stem in downstream_modules:
@@ -115,7 +117,7 @@ sys.path[:0] = sys.argv[1:3]
 sys.modules["bcrypt"] = None
 import http.client
 import logging.handlers
-from backend.http import gateway_service
+from gateway import launcher as gateway_service
 from gateway.configuration import load_settings
 from gateway.application import create_gateway_app
 app=create_gateway_app(settings=load_settings({'GATEWAY_AUTH_ENABLED':'false'}))
@@ -132,7 +134,7 @@ print(json.dumps({'imported':True,'routes':len(app.routes)}))
 
 
 def test_launcher_uses_injected_settings_and_does_not_trust_forwarded_headers(monkeypatch):
-    from backend.http import gateway_service
+    from gateway import launcher as gateway_service
 
     settings = GatewaySettings(host="127.0.0.1", port=5099, jwt_secret="launcher-fixture")
     calls = []

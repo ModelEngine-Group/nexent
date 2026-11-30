@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from contracts.agentos import ModelMetadata, ModelResult
+from contracts.agentos import ModelMetadata
 from contracts.agentos_knowledge import (
     KnowledgeLegacyImageRequest,
     KnowledgeSearchHit,
@@ -22,38 +22,18 @@ from infrastructure.agentos_identity import ServicePrincipal
 
 
 @pytest.fixture
-def query_search(monkeypatch):
+def runtime_search(monkeypatch):
     async def run(_action, method, *args, lane, owner, **kwargs):
-        assert lane == "control-io" and owner == hybrid.__name__
+        assert lane == "data-process" and owner == hybrid.__name__
         return method(*args, **kwargs)
 
     monkeypatch.setattr(hybrid, "run_blocking", run)
     reader = Mock()
-    reader.knowledge.return_value = {"embedding_model_id": 7}
     client = AsyncMock()
     client.get_model.return_value = ModelMetadata(
         model_id=7, revision="r2", model_type="multi_embedding", display_name=None,
     )
-    client.invoke_model.return_value = ModelResult(revision="r2", output=[[0.2, 0.3]])
-    vectors = Mock()
-    vectors.hybrid_search.return_value = [
-        {"index": "kb", "score": .8, "document": {"filename": "image", "score_details": {"prior": 7}},
-         "scores": {"semantic": .9}, "highlight_terms": ["query"]},
-        {"index": "shared", "score": .4, "document": {"arbitrary": [1, "form"]}},
-    ]
-    return SimpleNamespace(actor=ServicePrincipal("operator", "tenant"), reader=reader, client=client, vectors=vectors)
-
-
-async def search(s, **options):
-    args = {"index_names": ["kb", "shared"], "query": "query", "top_k": 5, "weight_accurate": None} | options
-    return await hybrid.search_public_hybrid(
-        **args, actor=s.actor, reader=s.reader, client=s.client, vdb_core=s.vectors,
-    )
-
-
-@pytest.fixture
-def runtime_search(query_search):
-    s = query_search
+    s = SimpleNamespace(actor=ServicePrincipal("operator", "tenant"), reader=reader, client=client)
     s.resources = {name: {"knowledge_id": key, "index_name": name, "embedding_model_id": 7, "tenant_id": "tenant"}
                    for name, key in (("kb", 1), ("shared", 2))}
     s.reader.knowledge.side_effect = lambda name, actor, **kwargs: s.resources[name]
@@ -67,9 +47,10 @@ def runtime_search(query_search):
     return s
 
 
-async def runtime_query(s):
-    return await hybrid.search_runtime_hybrid(["kb", "shared", "kb"], "query 2", s.actor, top_k=5,
-        weight_accurate=None, reader=s.reader, client=s.client)
+async def runtime_query(s, **options):
+    arguments = {"index_names": ["kb", "shared", "kb"], "query": "query 2", "top_k": 5,
+                 "weight_accurate": None} | options
+    return await hybrid.search_runtime_hybrid(**arguments, actor=s.actor, reader=s.reader, client=s.client)
 
 
 async def test_runtime_hybrid_preserves_envelope_and_query_authority(runtime_search):
@@ -88,7 +69,6 @@ async def test_runtime_hybrid_preserves_envelope_and_query_authority(runtime_sea
     ]
     assert result["total"] == 2 and result["query_time_ms"] >= 0
     s.client.invoke_model.assert_not_awaited()
-    s.vectors.hybrid_search.assert_not_called()
 
 
 @pytest.mark.parametrize("northbound", [False, True])
@@ -123,7 +103,6 @@ async def test_runtime_hybrid_uses_first_model_for_mixed_collections(runtime_sea
     assert (user, tenant) == (s.actor.user_id, s.actor.tenant_id)
     assert result["total"] == 2
     s.client.get_model.assert_awaited_once_with(7, user_id=user, tenant_id=tenant)
-    s.vectors.hybrid_search.assert_not_called()
 
 
 @pytest.mark.parametrize("status,error", [(403, ScopeDenied), (409, Conflict)])
@@ -133,15 +112,12 @@ async def test_runtime_hybrid_redacts_remote_errors_without_legacy_replay(runtim
     with pytest.raises(error):
         await runtime_query(s)
     s.client.search_knowledge.assert_awaited_once()
-    s.vectors.hybrid_search.assert_not_called()
 
 
 async def test_northbound_cutover_uses_agentos_without_constructing_elasticsearch(monkeypatch):
-    from contracts.constants import environment
     from management.services.knowledge_base import common, names
     from management.services.northbound import search_hybrid_for_northbound
 
-    monkeypatch.setattr(environment, "KNOWLEDGE_RUNTIME_HYBRID_ENABLED", True)
     monkeypatch.setattr(names, "resolve_search_index_names", AsyncMock(return_value=["resolved"]))
     legacy = Mock()
     monkeypatch.setattr(common, "get_vector_db_core", legacy)
@@ -159,72 +135,42 @@ async def test_northbound_cutover_uses_agentos_without_constructing_elasticsearc
 @pytest.mark.parametrize(("query", "weight", "expected"), [
     ("query", None, .5), ("query 42", None, .7), ("query", 0, 0), ("query", 1, 1),
 ])
-async def test_first_index_invoke_is_pinned_and_existing_retrieval_projection_is_preserved(query_search, query, weight, expected):
-    s = query_search
-    result = await search(s, query=query, weight_accurate=weight)
-
-    s.reader.knowledge.assert_called_once()
-    assert s.reader.knowledge.call_args.args == ("kb", s.actor)
-    s.client.get_model.assert_awaited_once_with(7, user_id="operator", tenant_id="tenant")
-    request, user, tenant = s.client.invoke_model.await_args.args
-    assert (request.model_id, request.expected_revision, request.input, user, tenant) == (7, "r2", [query], "operator", "tenant")
-    s.vectors.hybrid_search.assert_called_once_with(
-        index_names=["kb", "shared"], query_text=query, query_embedding=[.2, .3],
-        top_k=5, weight_accurate=expected, embedding_model=SimpleNamespace(model_type="multimodal"),
-        filter={"bool": {"must_not": {"exists": {"field": "nexent_ingest_generation"}}}},
-    )
-    assert result["total"] == 2 and result["query_time_ms"] >= 0
-    assert result["results"] == [
-        {"filename": "image", "score": .8, "index": "kb",
-         "score_details": {"prior": 7, "semantic": .9, "retrieval_highlight_terms": ["query"]}},
-        {"arbitrary": [1, "form"], "score": .4, "index": "shared"},
-    ]
-
+async def test_runtime_search_keeps_public_query_weight(runtime_search, query, weight, expected):
+    await runtime_query(runtime_search, query=query, weight_accurate=weight)
+    assert runtime_search.client.search_knowledge.await_args.args[0].weight_accurate == expected
 
 @pytest.mark.parametrize("arguments", [
     {"query": " "}, {"index_names": []}, {"top_k": 0}, {"weight_accurate": 1.1},
 ])
-async def test_invalid_search_never_reaches_model_or_storage(query_search, arguments):
-    s = query_search
+async def test_invalid_search_never_reaches_runtime(runtime_search, arguments):
     with pytest.raises(ValueError):
-        await search(s, **arguments)
-    s.reader.knowledge.assert_not_called()
-    s.client.invoke_model.assert_not_awaited()
-    s.vectors.hybrid_search.assert_not_called()
+        await runtime_query(runtime_search, **arguments)
+    runtime_search.reader.knowledge.assert_not_called()
+    runtime_search.client.get_model.assert_not_awaited()
+    runtime_search.client.search_knowledge.assert_not_awaited()
 
 
 @pytest.mark.parametrize("fault", ["missing", "gone", "wrong-modality"])
-async def test_missing_binding_retains_configuration_error(query_search, fault):
-    s = query_search
+async def test_missing_binding_retains_configuration_error(runtime_search, fault):
+    s = runtime_search
     if fault == "missing":
-        s.reader.knowledge.return_value = {"embedding_model_id": None}
+        s.resources["kb"]["embedding_model_id"] = None
     elif fault == "gone":
         s.client.get_model.side_effect = RuntimeUpstreamError(404, b"", {})
     else:
         s.client.get_model.return_value.model_type = "chat"
     with pytest.raises(KnowledgeBaseNeedsModelConfigError) as error:
-        await search(s)
+        await runtime_query(s)
     assert error.value.index_name == "kb"
-    s.client.invoke_model.assert_not_awaited()
-    s.vectors.hybrid_search.assert_not_called()
+    s.client.search_knowledge.assert_not_awaited()
 
 
-async def test_timed_out_model_is_not_replayed_or_passed_to_elasticsearch(query_search):
-    s = query_search
-    s.client.invoke_model.side_effect = TimeoutError
+async def test_timed_out_search_is_not_replayed(runtime_search):
+    s = runtime_search
+    s.client.search_knowledge.side_effect = TimeoutError
     with pytest.raises(DeadlineExceeded):
-        await search(s)
-    s.client.invoke_model.assert_awaited_once()
-    s.vectors.hybrid_search.assert_not_called()
-
-
-async def test_elasticsearch_failure_does_not_reinvoke_model(query_search):
-    s = query_search
-    s.vectors.hybrid_search.side_effect = RuntimeError("unavailable")
-    with pytest.raises(RuntimeError, match="unavailable"):
-        await search(s)
-    s.client.invoke_model.assert_awaited_once()
-    s.vectors.hybrid_search.assert_called_once()
+        await runtime_query(s)
+    s.client.search_knowledge.assert_awaited_once()
 
 
 async def test_northbound_passes_original_actor_and_handles_unresolved_name(monkeypatch):

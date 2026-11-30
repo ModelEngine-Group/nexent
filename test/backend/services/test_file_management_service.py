@@ -477,6 +477,8 @@ class TestUploadFilesImpl:
 
     async def test_upload_files_impl_syncs_effective_name_to_successful_lifecycle_record(self):
         """Conflict renaming updates only successful lifecycle rows in a partial batch."""
+        from contracts.knowledge_admission import KnowledgeUploadFile
+
         records = [
             {"file_id": "fid-a", "object_name": "folder/a.txt", "original_filename": "a.txt", "status": "UPLOADING"},
             {"file_id": "fid-b", "object_name": "folder/b.txt", "original_filename": "b.txt", "status": "UPLOADING"},
@@ -508,6 +510,10 @@ class TestUploadFilesImpl:
                 user_id="user-1",
                 uploader_tenant_id="tenant-1",
             )
+            specs = file_management_service.admit_knowledge_uploads.call_args.args[0]
+            admitted = [KnowledgeUploadFile.model_validate(spec) for spec in specs]
+            assert [spec.original_filename for spec in admitted] == ["a.txt", "b.txt"]
+            assert len({spec.file_id for spec in admitted}) == 2
 
         assert result[2] == ["a_1.txt"]
         assert records[0]["original_filename"] == "a_1.txt"

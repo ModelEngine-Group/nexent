@@ -30,7 +30,7 @@ from infrastructure.agentos_identity import ServicePrincipal, sign_call
 async def callback(monkeypatch):
     monkeypatch.setattr(environment, 'JWT_SECRET', 'synthetic-chunks-callback-key')
     manager = ThreadManager(service_name='chunks-callback-ut', lane_policies={
-        'control-io': LanePolicy('control-io', 1, 4, queue_timeout_seconds=1, cancel_grace_seconds=1, shutdown_grace_seconds=3)})
+        'data-process': LanePolicy('data-process', 1, 4, queue_timeout_seconds=1, cancel_grace_seconds=1, shutdown_grace_seconds=3)})
     manager.start()
     set_default_thread_manager(manager)
     service = Mock(return_value=KnowledgeChunksGrant(knowledge_id=1, collection='kb', resource_tenant_id='tenant', revision='a' * 64))

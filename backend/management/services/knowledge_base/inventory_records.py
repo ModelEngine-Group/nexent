@@ -18,13 +18,10 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import (
     Comparison,
-    FieldPatch,
     Junction,
     PageRequest,
     RecordQuery,
-    Revision,
     Sort,
-    WriteOutcome,
 )
 
 from infrastructure.knowledge_collection_metadata import collection_metadata_ports
@@ -138,14 +135,3 @@ class KnowledgeListingReader:
                         if item['display_value']:
                             values.setdefault(item['resource_id'], []).append(item['display_value'])
         return [{**row, 'tags': list(dict.fromkeys(values.get(row['index_name'], [])))} for row in rows]
-
-    def backfill(self, actor, row, model_name, *, context):
-        with self.ports(actor, row['tenant_id'], context=context) as records:
-            _scope(records, actor, row['tenant_id'])
-            current = records.get(CATALOG, row['knowledge_id'], context=context)
-            if current is None or current['embedding_model_name'] is not None:
-                return
-            receipt = records.patch(CATALOG, row['knowledge_id'], FieldPatch(set_values={'embedding_model_name': model_name}),
-                                    expected=Revision(str(row['version'])), context=context)
-            if receipt.outcome is not WriteOutcome.CONFIRMED:
-                raise Conflict()

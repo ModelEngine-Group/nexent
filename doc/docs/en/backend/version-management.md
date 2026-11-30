@@ -83,7 +83,7 @@ v2.5.0
 
 ### 📺 Version Display
 
-When backend services start, they print version information in the logs (`backend/http/config_service.py` and `backend/http/runtime_service.py`):
+When backend services start, they print version information in the logs (`backend/management/launcher.py` and `backend/runtime/launcher.py`):
 
 ```python
 logger.info(f"APP version is: {APP_VERSION}")
@@ -103,7 +103,7 @@ v2.5.0
    ```bash
    # Start the backend service
    export PYTHONPATH="$PWD/backend"
-   python -m backend.http.config_service
+   python -m management.launcher
 
    # Check the version information in the startup logs
    # Output example: APP version is: v2.5.0

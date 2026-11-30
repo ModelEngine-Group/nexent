@@ -10,11 +10,12 @@ from time import monotonic
 from uuid import uuid4
 
 from contracts.agentos_knowledge import KnowledgeJobLookup
-from nexent.core.concurrency import run_blocking
+from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
 from nexent.storage.errors import InvalidInput
 from nexent.storage.models import OperationContext, PageRequest, RecordQuery, Sort
 
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.knowledge_dispatch_batch import dispatch_knowledge_batch
 from infrastructure.knowledge_runtime import knowledge_dispatch_ports
 from infrastructure.rdb.knowledge_dispatch import DATASET
 
@@ -40,27 +41,40 @@ async def dispatch_once(workers, *, owner_id, stop):
                 PageRequest(limit=100), context=context,
             ).items
 
-    rows = await run_blocking(
-        "knowledge-discovery", discover, lane="control-io", owner="runtime.knowledge_base",
-    )
-    consumed = 0
-    for row in rows:
-        if stop.is_set():
-            break
+    try:
+        rows = await run_blocking(
+            "knowledge-discovery", discover, lane="data-process", owner="runtime.knowledge_base",
+        )
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut):
+        return 0
+
+    async def process(row):
         actor = ServicePrincipal(row["user_id"], row["tenant_id"])
         worker = workers[row["operation"]]
         lookup = KnowledgeJobLookup(**{name: row[name] for name in (
             "job_id", "knowledge_id", "file_id", "file_version",
         )})
-        await worker.process(
-            lookup, actor, owner_id=owner_id,
-            context=OperationContext(
-                "knowledge-job-" + uuid4().hex,
-                monotonic() + worker.operation_seconds, cancelled=stop,
-            ),
-        )
-        consumed += 1
-    return consumed
+        try:
+            await worker.process(
+                lookup, actor, owner_id=owner_id,
+                context=OperationContext(
+                    "knowledge-job-" + uuid4().hex,
+                    monotonic() + worker.operation_seconds, cancelled=stop,
+                ),
+            )
+        except Exception as error:
+            if row["operation"] != "delete" and not isinstance(
+                error, (ThreadCapacityExceeded, ThreadQueueTimedOut),
+            ):
+                raise
+            logger.warning(
+                "knowledge_%s_dispatch_job_failed job_id=%s exception_type=%s",
+                row["operation"], lookup.job_id, type(error).__name__,
+            )
+            return 0
+        return 1
+
+    return await dispatch_knowledge_batch(rows, process, stop=stop)
 
 
 async def serve(workers, *, owner_id, stop, poll_seconds=1):

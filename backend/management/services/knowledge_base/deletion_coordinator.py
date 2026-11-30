@@ -61,7 +61,7 @@ class DeletionCoordinator:
 
     async def _blocking(self, name, fn, *args, **kwargs):
         return await run_blocking('knowledge-deletion-' + name, fn, *args,
-                                  lane='control-io', owner='management.knowledge_base', **kwargs)
+                                  lane='data-process', owner='management.knowledge_base', **kwargs)
 
     def _validated(self, records, resources, file_id, actor, context, intent=None):
         if any(port.scope.system or port.scope.service_role != 'management'
@@ -210,6 +210,8 @@ class DeletionCoordinator:
                 return row
             if intent.scope == 'full':
                 if row['stage'] == 'DELETE_ACCEPTED':
+                    await self._blocking('cancel-cleanse', self.cleanse.cancel_file, intent,
+                                         tenant_id=actor.tenant_id, user_id=actor.user_id, context=operation)
                     row, payload = await self._blocking('reserve-runtime', self._change,
                                                         row, actor, operation, 'begin_runtime')
                     state = await self.client.delete_knowledge_file(payload, user_id=actor.user_id, tenant_id=actor.tenant_id)

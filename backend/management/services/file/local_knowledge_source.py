@@ -117,7 +117,7 @@ async def upload_local_knowledge_files(files, *, uploader, actor, root):
                     actor,
                     root,
                     context,
-                    lane="file-upload",
+                    lane="data-process",
                     owner="management.file",
                 )
             records[index] = updated

@@ -7,9 +7,11 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from contracts.agentos_knowledge import (
+    KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
     KnowledgeChunks,
     KnowledgeChunksResult,
     KnowledgeFileDelete,
+    KnowledgeFileUpload,
     KnowledgeJobInspection,
     KnowledgeJobLookup,
     KnowledgeJobState,
@@ -64,6 +66,27 @@ async def send(app, operation, payload, *, tamper=False):
             content=body + (b" " if tamper else b""),
             headers={"Authorization": "Bearer " + token},
         )
+
+
+async def test_stopped_dispatch_rejects_upload_before_admission_but_keeps_inspection(setup):
+    app, service, lookup = setup
+    upload = KnowledgeFileUpload(
+        knowledge_id=lookup.knowledge_id, file_id=lookup.file_id, file_version=lookup.file_version,
+        artifact={"space": "files", "key": "artifact", "version": "v1", "sha256": "a" * 64},
+        parser_version="v1", idempotency_key="upload",
+        embedding_model={"model_id": 2, "revision": "v1"},
+    )
+    task = SimpleNamespace(done=lambda: True)
+    app.state.required_background_tasks = (task,)
+    response = await send(app, KnowledgeOperation.UPLOAD, upload)
+    assert response.status_code == 503
+    assert response.json() == {"code": KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE}
+    service.upload.assert_not_awaited()
+    assert (await send(app, KnowledgeOperation.INSPECT, lookup)).status_code == 200
+
+    task.done = lambda: False
+    assert (await send(app, KnowledgeOperation.UPLOAD, upload)).status_code == 202
+    service.upload.assert_awaited_once()
 
 
 @pytest.mark.parametrize("confirm", [False, True])

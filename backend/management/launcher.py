@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Executable Management launcher retained for deployment command compatibility."""
+"""Launch the Management HTTP service."""
 
 import logging
 import logging.config

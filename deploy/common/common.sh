@@ -2144,7 +2144,7 @@ deployment_compute_selection() {
     helm_charts+=(nexent-elasticsearch nexent-postgresql nexent-redis nexent-minio)
   fi
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
-    docker_services+=(nexent-config nexent-runtime nexent-mcp nexent-gateway nexent-web nexent-ops)
+    docker_services+=(nexent-management nexent-runtime nexent-mcp nexent-gateway nexent-web nexent-ops)
     helm_charts+=(nexent-config nexent-runtime nexent-mcp nexent-gateway nexent-web nexent-ops)
   fi
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "terminal"; then

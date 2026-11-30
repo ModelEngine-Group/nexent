@@ -82,7 +82,7 @@ async def personal_quota_configuration(operation, tenant, actor, payload=None):
     try:
         async with asyncio.timeout(context.remaining()):
             return await run_blocking('personal-quota-config', PersonalQuotaConfiguration().run, operation, tenant, actor,
-                payload if payload is not None else {}, context=context, lane='control-io', owner='management.quota')
+                payload if payload is not None else {}, context=context, lane='data-process', owner='management.quota')
     except (TimeoutError, DeadlineExceeded) as error:
         logger.warning('personal_quota_config_timeout operation_id=%s phase=configuration threshold_seconds=30 exception_type=%s',
                        context.operation_id, type(error).__name__)

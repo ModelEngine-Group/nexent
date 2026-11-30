@@ -4,10 +4,13 @@
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeChunksGrant, KnowledgeChunksResult
+from contracts.agentos_knowledge import KnowledgeChunksGrant, KnowledgeChunksResult, KnowledgeContentRequest
+from contracts.constants import environment
 from management.services.knowledge_base.chunk_browser import KnowledgeChunkBrowser
+from management.services.knowledge_base.image_ticket import open_image_ticket
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 
 from infrastructure.agentos_identity import ServicePrincipal
@@ -43,6 +46,26 @@ async def test_all_chunks_keep_public_fields_and_actual_identity(browser):
     assert s.service._snapshot.await_count == 2
 
 
+async def test_preview_issues_principal_bound_ticket_without_exposing_image_object(browser, monkeypatch):
+    s = browser
+    monkeypatch.setattr(environment, "JWT_SECRET", "test-preview-secret")
+    page = s.page(0, 1, 1, None)
+    page.chunks[0].image = request = KnowledgeContentRequest(
+        knowledge_id=1, file_id="c" * 32, file_version=0,
+        image_ref={"space": "files", "key": "private/image.png", "version": "v1", "sha256": "a" * 64},
+    )
+    s.client.knowledge_chunks.return_value = page
+
+    result = await s.service.browse("kb", s.actor, path_or_url="knowledge/a.txt")
+    chunk, = result["chunks"]
+    assert "private/image.png" not in str(chunk)
+    url = urlsplit(chunk["image_url"])
+    assert url.path == "/api/file/knowledge/content"
+    ticket, = parse_qs(url.query)["ticket"]
+    assert open_image_ticket(ticket, s.actor) == request
+    with pytest.raises(ScopeDenied):
+        open_image_ticket(ticket, ServicePrincipal("other", s.actor.tenant_id))
+
 async def test_standalone_public_chunk_keeps_null_filename_and_original_path(browser):
     s = browser
     s.client.knowledge_chunks.return_value = KnowledgeChunksResult(knowledge_id=1,
@@ -54,7 +77,7 @@ async def test_standalone_public_chunk_keeps_null_filename_and_original_path(bro
     assert result['chunks'] == [{'id': 'manual', 'content': 'plain', 'filename': None,
         'path_or_url': 'manual/source', 'create_time': 'original-time'}]
     request = s.client.knowledge_chunks.call_args.args[0]
-    assert request.file_ids == [] and request.standalone_path == 'manual/source'
+    assert request.file_ids is None and request.standalone_path == 'manual/source' and request.native_documents
 
 
 async def test_file_source_override_can_match_outside_default_file_path(browser):
@@ -65,7 +88,7 @@ async def test_file_source_override_can_match_outside_default_file_path(browser)
     s.client.knowledge_chunks.return_value = result
     response = await s.service.browse('kb', s.actor, path_or_url='manual/source')
     assert response['chunks'][0]['path_or_url'] == ['manual/source']
-    assert s.client.knowledge_chunks.await_args.args[0].file_ids == []
+    assert s.client.knowledge_chunks.await_args.args[0].file_ids is None
     with pytest.raises(Conflict):
         await s.service.browse('kb', s.actor, path_or_url='knowledge/a.txt')
 
@@ -92,10 +115,12 @@ async def test_large_page_freezes_revision_across_internal_windows(browser):
 async def test_path_filter_uses_source_identity_and_missing_path_is_empty(browser):
     s = browser
     await s.service.browse('kb', s.actor, path_or_url='knowledge/a.txt')
-    assert s.client.knowledge_chunks.call_args.args[0].file_ids == ['c' * 32]
+    request = s.client.knowledge_chunks.call_args.args[0]
+    assert request.file_ids is None and request.standalone_path == 'knowledge/a.txt' and request.native_documents
     s.client.knowledge_chunks.return_value = s.page(0, 0, 0, None)
     await s.service.browse('kb', s.actor, path_or_url='a.txt')
-    assert s.client.knowledge_chunks.call_args.args[0].file_ids == []
+    request = s.client.knowledge_chunks.call_args.args[0]
+    assert request.file_ids is None and request.standalone_path == 'a.txt'
 
 
 @pytest.mark.parametrize('change', ['revision', 'files', 'foreign_file', 'foreign_standalone', 'incomplete'])

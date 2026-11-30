@@ -19,11 +19,11 @@ def apply_read_only_to_asset_indices_info(result: dict[str, Any]) -> dict[str, A
     return normalized
 
 
-def _sort_key(item: dict[str, Any]) -> tuple[str, str, str]:
+def knowledge_list_sort_key(item: dict[str, Any]) -> tuple[str, str, str]:
     return (
         str(item.get("update_time") or ""),
         str(item.get("knowledge_id") or "").zfill(20),
-        str(item.get("name") or ""),
+        str(item.get("name") or item.get("index_name") or ""),
     )
 
 
@@ -33,7 +33,7 @@ def _merge_ordered_info(
     merged = []
     primary_index = asset_index = 0
     while primary_index < len(primary_info) and asset_index < len(asset_info):
-        if _sort_key(primary_info[primary_index]) >= _sort_key(asset_info[asset_index]):
+        if knowledge_list_sort_key(primary_info[primary_index]) >= knowledge_list_sort_key(asset_info[asset_index]):
             merged.append(primary_info[primary_index])
             primary_index += 1
         else:

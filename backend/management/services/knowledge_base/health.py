@@ -67,7 +67,7 @@ async def check_knowledge_health(db_type=VectorDatabaseType.ELASTICSEARCH, tenan
     try:
         async with asyncio.timeout(context.remaining()):
             return await run_blocking('knowledge-health', health_result, db_type, tenant_id, context=context,
-                                      lane='control-io', owner='management.knowledge.health')
+                                      lane='data-process', owner='management.knowledge.health')
     except (TimeoutError, DeadlineExceeded, httpx.TimeoutException) as error:
         provider_timeout = isinstance(error, httpx.TimeoutException)
         logger.warning('knowledge_health_timeout operation_id=%s phase=%s threshold_seconds=%s exception_type=%s',

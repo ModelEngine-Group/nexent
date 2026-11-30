@@ -34,7 +34,7 @@ NL2AGENT_KNOWLEDGE_MIN_SIMILARITY = parse_similarity_threshold(os.getenv('NL2AGE
 
 # Runtime and Management AgentOS
 RUNTIME_SERVICE_URL = os.getenv('RUNTIME_SERVICE_URL', 'http://localhost:5014').rstrip('/')
-MANAGEMENT_AGENTOS_URL = os.getenv('MANAGEMENT_AGENTOS_URL', 'http://nexent-config:5010').rstrip('/')
+MANAGEMENT_AGENTOS_URL = os.getenv('MANAGEMENT_AGENTOS_URL', 'http://nexent-management:5010').rstrip('/')
 _FILE_CLEANSE_FLAG = os.getenv('MANAGEMENT_FILE_CLEANSE_ENABLED', 'false').lower()
 if _FILE_CLEANSE_FLAG not in {'true', 'false'}:
     raise ValueError('MANAGEMENT_FILE_CLEANSE_ENABLED must be true or false')
@@ -465,7 +465,6 @@ KUBERNETES_NAMESPACE = os.getenv('KUBERNETES_NAMESPACE', 'nexent')
 NORTHBOUND_EXTERNAL_URL = os.getenv('NORTHBOUND_EXTERNAL_URL', 'http://localhost:5013/api').rstrip('/')
 APP_VERSION = _resolve_app_version(version_file=os.getenv("APP_VERSION_FILE"))
 KNOWLEDGE_CLEANSE_PARSER_VERSION = APP_VERSION + "-cleanse-v2"
-KNOWLEDGE_RUNTIME_HYBRID_ENABLED = os.getenv("KNOWLEDGE_RUNTIME_HYBRID_ENABLED", "true").lower() in ("true", "1")
 
 # =============================================================================
 # Agent Sandbox Configuration

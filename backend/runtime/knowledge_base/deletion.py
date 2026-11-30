@@ -47,7 +47,7 @@ class KnowledgeDeleteWorker:
 
     async def _blocking(self, action, *args, **kwargs):
         return await run_blocking("knowledge-delete-worker", action, *args,
-                                  lane="control-io", owner="runtime.knowledge_base", **kwargs)
+                                  lane="data-process", owner="runtime.knowledge_base", **kwargs)
 
     async def _job(self, actor, grant, method, *args, context, **kwargs):
         def execute():

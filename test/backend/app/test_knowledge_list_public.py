@@ -8,7 +8,8 @@ from contracts.errors.exceptions import TokenExpiredError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from management.api.knowledge_base import vectordatabase as module
-from nexent.storage.errors import DeadlineExceeded, ScopeDenied
+from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut
+from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 
 from backend.http.server.exception_handlers import register_exception_handlers
 
@@ -57,6 +58,78 @@ def test_inventory_uses_own_tenant_and_read_only_view(public):
     assert s.client.get('/indices').status_code==200
     assert s.query.await_args.args[1]=='tenant-a' and s.query.await_args.kwargs['inventory_read']
 
+
+@pytest.mark.parametrize("error", [
+    ThreadCapacityExceeded("data-process", 20, 16),
+    ThreadQueueTimedOut("data-process", 5),
+])
+def test_list_returns_retryable_503_when_data_process_lane_is_busy(public, error):
+    public.view.side_effect = error
+    response = public.client.get("/indices")
+    assert response.status_code == 503
+    assert response.json() == {"code": "KNOWLEDGE_BUSY", "retryable": True}
+    assert response.headers["Retry-After"] == "1"
+    public.query.assert_not_awaited()
+
+
+def test_paginated_statistics_send_one_global_page_request(public):
+    response = public.client.get('/indices', params={'include_stats': 'true', 'offset': 1, 'limit': 12})
+    assert response.status_code == 200
+    public.query.assert_awaited_once()
+    call = public.query.await_args
+    assert call.kwargs['include_assets'] and call.kwargs['include_stats']
+    assert call.kwargs['offset'] == 1 and call.kwargs['limit'] == 12
+
+
+def test_basic_page_requests_details_without_statistics(public):
+    response = public.client.get('/indices', params={'include_details': 'true', 'limit': 12})
+    assert response.status_code == 200
+    public.query.assert_awaited_once()
+    assert public.query.await_args.kwargs['include_assets']
+    assert public.query.await_args.kwargs['include_details']
+    assert not public.query.await_args.kwargs['include_stats']
+
+
+def test_page_statistics_is_authenticated_and_validates_the_exact_batch(public, mocker):
+    page = mocker.patch.object(module.KnowledgeInventory, 'page_statistics',
+                               return_value={'items': [{'knowledge_id': 7, 'stats': {'error': 'unavailable'}}]})
+    url = '/indices/catalog/statistics'
+    response = public.client.post(url, json={'knowledge_ids': [7, 2]})
+    assert response.status_code == 200 and response.json()['items'][0]['knowledge_id'] == 7
+    actor, requested = page.await_args.args
+    assert (actor.user_id, actor.tenant_id) == ('reader', 'tenant-a')
+    assert requested == [7, 2] and page.await_args.kwargs['view'] == 'resources'
+    assert public.client.post(url, json={'knowledge_ids': [7, 7]}).status_code == 422
+    page.side_effect = ScopeDenied()
+    assert public.client.post(url, json={'knowledge_ids': [9]}).status_code == 403
+
+
+def test_accepted_base_deletion_returns_202_and_status_is_read_only(public, mocker):
+    from nexent.storage.errors import NotFound
+
+    mocker.patch.object(module, 'require_knowledge_base_edit_permission')
+    remove = mocker.patch.object(module.ElasticSearchService, 'delete_knowledge_base',
+                                 return_value={'status': 'pending', 'knowledge_id': 7, 'phase': 'files'})
+    read = mocker.patch.object(module.ElasticSearchService, 'knowledge_base_deletion_status',
+                              side_effect=[{'status': 'pending', 'phase': 'files'}, {'status': 'success'}, NotFound()])
+    submitted = public.client.delete('/indices/kb')
+    assert submitted.status_code == 202 and submitted.json()['knowledge_id'] == 7
+    remove.assert_awaited_once_with('kb', requested_by='reader', tenant_id='tenant-a', defer=True)
+    path = '/indices/kb/deletion?knowledge_id=7'
+    assert public.client.get(path).json() == {'status': 'pending', 'phase': 'files'}
+    result = public.client.get(path)
+    assert result.status_code == 200 and result.json() == {'status': 'success'}
+    assert result.headers['cache-control'] == 'no-store'
+    read.assert_awaited_with('kb', 7, requested_by='reader', tenant_id='tenant-a')
+    assert public.client.get(path).status_code == 404
+    remove.assert_awaited_once()
+
+
+def test_file_snapshot_conflict_surfaces_as_a_read_conflict(public, mocker):
+    mocker.patch('management.services.knowledge_base.file_listing.list_knowledge_files', side_effect=Conflict())
+    response = public.client.get('/indices/kb/files')
+    assert response.status_code == 409
+    assert response.json()['message'] == 'Document list changed while loading. Refresh and try again.'
 
 def test_asset_owner_default_does_not_merge_the_same_tenant_twice(public,mocker):
     s=public

@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.constants import environment
 from management.services import northbound as module
 from management.services.knowledge_base import deletion
 from management.services.knowledge_base.deletion_selection import DocumentLedgerNotFound
@@ -53,16 +52,14 @@ async def test_whole_base_adapter_keeps_actual_scope_and_original_success(monkey
     invoke.assert_awaited_once_with('kb', requested_by='editor', tenant_id='asset-tenant')
 
 
-@pytest.mark.parametrize('scope,file_id,enabled,allowed', [
-    ('full', None, True, True),
-    ('source_only', None, True, False),
-    ('full', 'existing-id', True, False),
-    ('full', None, False, False),
+@pytest.mark.parametrize('scope,file_id,allowed', [
+    ('full', None, True),
+    ('source_only', None, False),
+    ('full', 'existing-id', False),
 ])
-async def test_ledger_miss_uses_source_operation_only_for_enabled_full_path_requests(
-    monkeypatch, scope, file_id, enabled, allowed,
+async def test_ledger_miss_uses_source_operation_only_for_full_path_requests(
+    monkeypatch, scope, file_id, allowed,
 ):
-    monkeypatch.setattr(environment, 'KNOWLEDGE_RUNTIME_HYBRID_ENABLED', enabled)
     coordinator = SimpleNamespace(client=object(), request=AsyncMock(side_effect=DocumentLedgerNotFound()))
     monkeypatch.setattr(deletion, 'default_coordinator', lambda: None)
     monkeypatch.setattr(deletion, 'default_deletion_coordinator', lambda _: coordinator)

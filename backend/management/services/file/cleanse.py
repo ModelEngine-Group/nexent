@@ -23,12 +23,14 @@ def prepare_artifact(
     objects=None,
     context: OperationContext | None = None,
     run=None,
+    extract_images: bool = False,
 ):
     """Extract structure and publish image blocks through the caller's scoped port."""
     prefix = cleanse_output_prefix(run)
     if hashlib.sha256(file_content).hexdigest() != source.sha256:
         raise ValueError("Source checksum does not match")
-    chunks, images = parser.file_structure(file_data=file_content, filename=filename)
+    params = {"model_type": "multi_embedding"} if extract_images else {}
+    chunks, images = parser.file_structure(file_data=file_content, filename=filename, **params)
     if images and (objects is None or context is None):
         raise ValueError("Image artifacts require the ObjectStore upload capability")
     blocks = []
@@ -37,6 +39,14 @@ def prepare_artifact(
             raise ValueError("Parser returned a structural block without content")
         content = chunk["content"]
         location = {**(chunk.get("metadata") or {}), "filename": filename}
+        coordinates = location.get("coordinates")
+        if isinstance(coordinates, dict):
+            points = coordinates.get("points")
+            if isinstance(points, (tuple, list)):
+                location["coordinates"] = {
+                    **coordinates,
+                    "points": [list(point) if isinstance(point, tuple) else point for point in points],
+                }
         if chunk.get("language"):
             location["languages"] = [chunk["language"]]
         blocks.append(
@@ -94,7 +104,7 @@ def _object_reference(metadata):
 
 
 def cleanse_object(
-    source, filename, parser_version, *, parser, objects, context, run=None
+    source, filename, parser_version, *, parser, objects, context, run=None, extract_images=False
 ):
     """Read an immutable source and publish the cross-service artifact by reference."""
     from contracts.constants.environment import MAX_KNOWLEDGE_FILE_SIZE_BYTES
@@ -129,6 +139,7 @@ def cleanse_object(
         objects=objects,
         context=context,
         run=run,
+        extract_images=extract_images,
     )
     context.remaining()
     serialized = artifact.model_dump_json().encode("utf-8")

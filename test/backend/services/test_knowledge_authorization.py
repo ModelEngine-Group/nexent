@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 from contracts.agentos_knowledge import KnowledgeAuthorizationRequest, ObjectReference
-from contracts.constants import environment
 from contracts.knowledge_collections import KnowledgeCollectionAuthorization
 from contracts.knowledge_deletion import KnowledgeDeletionIntent
 from management.services.file.cleanse_jobs import CleanseJobs
@@ -125,24 +124,24 @@ def test_read_only_can_inspect_but_cannot_execute_or_delete(setup):
             policy.authorize(request, context=context())
 
 
-def test_delete_can_authorize_history_without_reenabling_cleansing(setup):
+def test_tombstoned_file_cannot_authorize_cleanup_or_cleansing(setup):
     policy, payload, update, cleanse, _ = setup
     update("cleanse_files", status="DELETED", delete_flag="Y")
     delete = KnowledgeAuthorizationRequest(
         knowledge_id=1, file_id=payload.file_id, file_version=0, action="delete"
     )
-    assert policy.authorize(delete, context=context()).source is None
+    with pytest.raises(ScopeDenied):
+        policy.authorize(delete, context=context())
     with pytest.raises(ScopeDenied):
         cleanse.authorize(knowledge_request(), context=context())
 
 
 @pytest.mark.parametrize("reused", [False, True])
-def test_legacy_delete_requires_unique_source_across_file_history(setup, resources, monkeypatch, reused, mocker):
+def test_legacy_delete_requires_unique_source_across_file_history(setup, resources, reused, mocker):
 
     policy, payload, update, _, _ = setup
     _, _, engine, tables = resources
     policy.file_alias = mocker.Mock(return_value='activated-format-id')
-    monkeypatch.setattr(environment, "KNOWLEDGE_RUNTIME_HYBRID_ENABLED", True)
     source = knowledge_request().source
     intent = KnowledgeDeletionIntent(knowledge_id=1, file_id=payload.file_id, file_version=0, user_id="user-a",
         scope="full", index_name="kb-one", filename="source.txt", object_name=f"/bucket/{source.key}", source=source)
@@ -184,7 +183,7 @@ def test_authorization_contract_has_explicit_action_payload(action, extra):
         )
 
 
-@pytest.mark.parametrize('scenario', ['untracked', 'ledger', 'read_only', 'flag_off', 'other_tenant'])
+@pytest.mark.parametrize('scenario', ['untracked', 'ledger', 'read_only', 'other_tenant'])
 def test_untracked_source_authorization_checks_live_dac_and_file_history(setup, monkeypatch, scenario):
     _, _, update, resource_policy, _ = setup
     base = {'knowledge_id': 1, 'index_name': 'kb-one', 'tenant_id': 'tenant-a', 'embedding_model_id': 2,
@@ -195,7 +194,6 @@ def test_untracked_source_authorization_checks_live_dac_and_file_history(setup, 
         update('cleanse_knowledge', created_by='other', ingroup_permission='READ_ONLY')
     if scenario == 'other_tenant':
         base['tenant_id'] = 'other'
-    monkeypatch.setattr(environment, 'KNOWLEDGE_RUNTIME_HYBRID_ENABLED', scenario != 'flag_off')
 
     @contextmanager
     def ports(principal, *, context):

@@ -325,8 +325,8 @@ def test_local_provider_writes_and_clears_es_sidecar():
         def create_chunk(self, name, chunk):
             self.chunks.append((name, chunk))
 
-        def delete_documents(self, name, path):
-            self.deleted.append((name, path))
+        def delete_documents(self, name, path, *, ignore_missing_index):
+            self.deleted.append((name, path, ignore_missing_index))
             return 1
 
     core = FakeCore()
@@ -352,7 +352,7 @@ def test_local_provider_writes_and_clears_es_sidecar():
     assert chunk["metadata"]["version"] == 2
 
     provider.clear("rid-1")
-    assert core.deleted == [("nexent_tag_projection", "rid-1")]
+    assert core.deleted == [("nexent_tag_projection", "rid-1", True)]
 
 
 def test_aidp_provider_is_explicitly_unsupported():

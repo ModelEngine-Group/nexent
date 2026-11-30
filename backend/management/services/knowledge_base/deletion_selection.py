@@ -14,13 +14,20 @@ from management.services.knowledge_base.file_authorization import (
 )
 from management.services.knowledge_base.file_selection import parse_file_selections
 from management.services.knowledge_base.source_deletion import SourceDeletion
-from nexent.storage.errors import Conflict, ScopeDenied, Unavailable
+from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import Comparison, Junction, PageRequest, RecordQuery, Sort
 from pydantic import ValidationError
 
 
 class DocumentLedgerNotFound(ValueError):
     pass
+
+
+class DeletionSourceUnverified(Conflict):
+    """The document record lacks the evidence required for safe deletion."""
+
+    code = "KNOWLEDGE_DELETION_SOURCE_UNVERIFIED"
+    message = "The document source could not be verified for deletion."
 
 
 def _selection(path):
@@ -47,39 +54,44 @@ def _selection(path):
 def _verified_source(row):
     """Reject unconverted historical layouts before any deletion is admitted."""
     if row['parent_task_id']:
-        raise Unavailable()
+        raise DeletionSourceUnverified()
     raw = row['ingestion_request']
     needs_ingestion = row['status'] in {'COMPLETED', 'PROCESSING', 'FORWARDING'}
     if raw is None and (needs_ingestion or row['process_task_id'] or row['forward_task_id']):
-        raise Unavailable()
+        raise DeletionSourceUnverified()
     if raw is not None:
         try:
             ingestion = KnowledgeIngestionIntent.model_validate(raw)
         except ValidationError:
-            raise Unavailable() from None
+            raise DeletionSourceUnverified() from None
         if any(getattr(ingestion, field) != row[column] for field, column in (
             ('knowledge_id', 'knowledge_id'), ('file_id', 'file_id'), ('file_version', 'source_generation'),
         )):
-            raise Unavailable()
+            raise DeletionSourceUnverified()
     else:
         ingestion = None
     if row['status'] == 'UPLOADING' and row['stage'].startswith('SOURCE_'):
         # The journal validates the original publisher; it alone can bind an unknown write.
         if ingestion is not None:
-            raise Unavailable()
+            raise DeletionSourceUnverified()
         return None
     values = [row[name] for name in ('source_space', 'source_key', 'source_revision', 'source_sha256')]
     if values == [None] * 4:
+        # A managed publisher must win the file revision before it can write the reserved key.
+        if (row['status'] == 'UPLOADING' and row['stage'] == 'UPLOAD'
+                and row['upload_owner_service'] == 'management' and ingestion is None
+                and row['source_upload_sha256'] is None and row['storage_object_id'] is None):
+            return None
         if row['object_name'] is not None or ingestion is not None:
-            raise Unavailable()
+            raise DeletionSourceUnverified()
         return None
     try:
         source = DeletionJournal._published_source(row, historical_intent=ingestion)
     except Conflict:
-        raise Unavailable() from None
+        raise DeletionSourceUnverified() from None
     if (not source.version.startswith(('etag:', 'version:')) or not row['bucket_name']
             or ingestion is not None and ingestion.source != source):
-        raise Unavailable()
+        raise DeletionSourceUnverified()
     return source
 
 
@@ -163,7 +175,7 @@ def prepare_deletion(records, resources, index_name, path, scope, actor, *, file
             object_name=row['object_name'], source=source,
         )
     except ValidationError:
-        raise Unavailable() from None
+        raise DeletionSourceUnverified() from None
     if source is not None and (
         row['source_upload_sha256'] != source.sha256 or not row['upload_owner_service']
     ):
@@ -171,7 +183,7 @@ def prepare_deletion(records, resources, index_name, path, scope, actor, *, file
         try:
             ledger = SourceDeletion._ledger(records, row, intent, context)
         except Conflict:
-            raise Unavailable() from None
+            raise DeletionSourceUnverified() from None
         if ledger is None or ledger['status'] != 'COMMITTED':
-            raise Unavailable()
+            raise DeletionSourceUnverified()
     return row, intent, True

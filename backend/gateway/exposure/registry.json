@@ -2292,6 +2292,17 @@
     },
     {
       "method": "POST",
+      "path": "/api/indices/catalog/statistics",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/knowledge_base/vectordatabase.py",
+      "route_id": "knowledge-catalog-statistics",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/indices/check_exist",
       "transport": "http",
       "target": "management",
@@ -2330,6 +2341,17 @@
       "target": "management",
       "source": "backend/management/api/knowledge_base/vectordatabase.py",
       "route_id": "route-4c62a539632c59f3",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/indices/{index_name}/deletion",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/knowledge_base/vectordatabase.py",
+      "route_id": "route-af335b585bb32dc1",
       "credential_kinds": [
         "session"
       ]

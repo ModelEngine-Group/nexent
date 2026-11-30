@@ -74,7 +74,7 @@ async def _inspect(args, scanner, kind, pending, *, inventory=True):
     scope = RunCancellationScope()
     context = OperationContext('knowledge-' + kind + '-inspection-' + uuid4().hex, monotonic() + args.timeout, cancelled=scope.stop_event)
     manager = ThreadManager(service_name='management-knowledge-inspection', lane_policies={
-        'control-io': LanePolicy('control-io', 1, 0, cancel_grace_seconds=5, shutdown_grace_seconds=15),
+        'data-process': LanePolicy('data-process', 1, 0, cancel_grace_seconds=5, shutdown_grace_seconds=15),
     })
     manager.start(); set_default_thread_manager(manager)
     try:
@@ -90,7 +90,7 @@ async def _inspect(args, scanner, kind, pending, *, inventory=True):
                     result = await scanner(args, scope, context, emit)
                 else:
                     result = await run_blocking('knowledge-' + kind + '-inspection', scanner, args, scope, context,
-                        emit, lane='control-io', owner='management.knowledge.maintenance')
+                        emit, lane='data-process', owner='management.knowledge.maintenance')
             result = {'kind': report_kind + '_finished', 'operation_id': context.operation_id,
                 **({'scan_complete': True} if inventory else {}),
                 **result, 'pending_checks': list(pending), 'migration_ready': False}
@@ -135,7 +135,7 @@ async def _verify_vector_files(args, scope, context, emit):
         emit({'kind': 'legacy_vector_page', **page.model_dump(mode='json')})
 
     result = await run_blocking('legacy-vector-file-inventory', inspector.scan, args.knowledge_id, actor, record,
-        page_size=args.page_size, resolve_files=True, context=context, lane='control-io', owner=__name__)
+        page_size=args.page_size, resolve_files=True, context=context, lane='data-process', owner=__name__)
     for file_id, link in sorted(matched.items()):
         context.remaining()
         status = await service.verify_rebuilt_file(args.knowledge_id, link, actor, context=context)

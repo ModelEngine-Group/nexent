@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 from contracts.constants.constants import (
+    DATA_PROCESS_CONCURRENCY,
     MAX_CONCURRENT_CONVERSIONS,
     MAX_CONCURRENT_UPLOADS,
 )
@@ -31,6 +32,14 @@ config_thread_manager = ThreadManager(
             max_workers=MAX_CONCURRENT_CONVERSIONS,
             max_queue_size=MAX_CONCURRENT_CONVERSIONS,
             queue_timeout_seconds=30,
+            cancel_grace_seconds=2,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
+        "data-process": LanePolicy(
+            name="data-process",
+            max_workers=DATA_PROCESS_CONCURRENCY,
+            max_queue_size=16,
+            queue_timeout_seconds=5,
             cancel_grace_seconds=2,
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),

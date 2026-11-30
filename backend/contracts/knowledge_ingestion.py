@@ -153,6 +153,7 @@ class KnowledgeIngestionIntent(KnowledgeFileReference):
     filename: str = Field(min_length=1, max_length=1024)
     parser_version: str = Field(min_length=1, max_length=128)
     embedding_model: ModelVersion
+    extract_images: bool = False
     chunking_strategy: Literal["basic", "by_title", "none"] = "basic"
     native_documents: bool = False
     legacy_snapshot: LegacyIngestionSnapshot | None = None
@@ -162,6 +163,7 @@ class KnowledgeIngestionIntent(KnowledgeFileReference):
         value = handler(self)
         if self.legacy_snapshot is None: value.pop('legacy_snapshot', None)
         if not self.native_documents: value.pop('native_documents', None)
+        if not self.extract_images: value.pop('extract_images', None)
         return value
 
     @model_validator(mode="after")
@@ -191,6 +193,7 @@ class KnowledgeIngestionIntent(KnowledgeFileReference):
             source=self.source,
             filename=self.filename,
             idempotency_key=self.idempotency_key,
+            extract_images=self.extract_images,
         )
 
     def runtime_request(self, artifact):

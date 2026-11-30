@@ -18,7 +18,7 @@ async def test_managed_write_receives_actual_actor_and_closes_context(mocker):
 
     async def work(name, callback, action, tenant, principal, payload, **kwargs):
         assert (action, tenant, principal, payload) == ('hard', 'foreign', actor, {'hard_limit_mb': 1})
-        assert kwargs['lane'] == 'control-io' and kwargs['owner'] == 'management.quota'
+        assert kwargs['lane'] == 'data-process' and kwargs['owner'] == 'management.quota'
         contexts.append(kwargs['context'])
         return {'hard_limit_bytes': 1}
 

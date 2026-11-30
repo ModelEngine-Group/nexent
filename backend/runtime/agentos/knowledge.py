@@ -3,6 +3,7 @@
 
 from contracts.agentos import BODY_KEY, PRINCIPAL_KEY
 from contracts.agentos_knowledge import (
+    KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
     KnowledgeBaseInspect,
     KnowledgeChunks,
     KnowledgeFileDelete,
@@ -51,6 +52,10 @@ def create_knowledge_router(service=None):
             payload = schema.model_validate_json(request.scope[BODY_KEY])
         except ValidationError:
             return JSONResponse({"code": "AGENTOS_INVALID_REQUEST"}, status_code=422)
+        if schema is KnowledgeFileUpload and any(
+            task.done() for task in getattr(request.app.state, "required_background_tasks", ())
+        ):
+            return JSONResponse({"code": KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE}, status_code=503)
         try:
             result = await action(payload, principal)
             return JSONResponse(jsonable_encoder(result), status_code=status)

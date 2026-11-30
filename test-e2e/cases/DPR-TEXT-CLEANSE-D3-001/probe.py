@@ -306,7 +306,7 @@ def main(run_id):
                         cancel_grace_seconds=2,
                         shutdown_grace_seconds=5,
                     )
-                    for name in ("control-io", "model-tool-io")
+                    for name in ("control-io", "model-tool-io", "data-process")
                 },
             )
             manager.start()

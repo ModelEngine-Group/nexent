@@ -104,7 +104,7 @@ async def scenario():
     endpoint = "http://127.0.0.1:" + str(site._server.sockets[0].getsockname()[1]) + "/embedding"
     manager = ThreadManager(service_name="mm-proof", lane_policies={
         name: LanePolicy(name=name, max_workers=2, max_queue_size=4, queue_timeout_seconds=0, cancel_grace_seconds=2, shutdown_grace_seconds=3)
-        for name in ("control-io", "model-embedding")
+        for name in ("control-io", "model-embedding", "data-process")
     })
     manager.start()
     set_default_thread_manager(manager)

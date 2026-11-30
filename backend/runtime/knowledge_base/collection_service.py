@@ -180,7 +180,7 @@ class KnowledgeCollectionService:
                     native_documents=not delete_source and request.native_documents, phase='reserved', writer_ended=False)
                 result = await run_blocking('knowledge-collection-inspect' if inspect else 'knowledge-collection-ensure',
                     self._execute, request, actor, grant, setup, context=context, inspect=inspect,
-                    lane='control-io', owner='runtime.knowledge_base')
+                    lane='data-process', owner='runtime.knowledge_base')
                 if await self._grant(request, actor) != grant:
                     raise Conflict()
                 return result

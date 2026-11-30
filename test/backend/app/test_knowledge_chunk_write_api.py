@@ -41,8 +41,8 @@ async def api(monkeypatch):
     manager = ThreadManager(
         service_name="chunk-write-api",
         lane_policies={
-            "control-io": LanePolicy(
-                "control-io",
+            "data-process": LanePolicy(
+                "data-process",
                 1,
                 4,
                 queue_timeout_seconds=1,

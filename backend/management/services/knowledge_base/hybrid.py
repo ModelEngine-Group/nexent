@@ -5,7 +5,6 @@ import asyncio
 import json
 from threading import Event
 from time import monotonic, perf_counter
-from types import SimpleNamespace
 from uuid import uuid4
 
 from contracts.agentos_knowledge import (
@@ -15,7 +14,6 @@ from contracts.agentos_knowledge import (
 )
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeUpstreamError
-from management.clients.model import embed_query
 from management.services.knowledge_base.common import KnowledgeBaseNeedsModelConfigError
 from management.services.knowledge_base.file_reader import KnowledgeFileReader
 from management.services.knowledge_base.image_ticket import issue_image_url
@@ -33,7 +31,6 @@ from nexent.storage.models import OperationContext
 from backend.http.client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.knowledge_search import knowledge_search_revision
-from infrastructure.vdb.native_knowledge import legacy_document_filter
 
 
 def project_retrieved_image(hit, actor, *, northbound=False, legacy_reference=None):
@@ -51,13 +48,16 @@ def project_retrieved_image(hit, actor, *, northbound=False, legacy_reference=No
     metadata = {"process_source": "UniversalImageExtractor", "image_url": url}
     if "chunk_index" in hit.location:
         metadata["chunk_index"] = hit.location["chunk_index"]
-    return {
+    document = {
         "id": hit.chunk_id,
         "filename": hit.filename,
         "process_source": "UniversalImageExtractor",
         "metadata": metadata,
         "content": json.dumps({"source_file": hit.filename, "position": position, "image_url": url}, ensure_ascii=False),
     }
+    if hit.public_document is not None and "path_or_url" in hit.public_document:
+        document["path_or_url"] = hit.public_document["path_or_url"]
+    return document
 
 
 async def _resolve_model(client, index, model_id, actor):
@@ -90,51 +90,6 @@ def _search_weight(index_names, query, top_k, weight_accurate):
     return weight_accurate
 
 
-async def search_public_hybrid(
-    index_names, query, actor, *, top_k, weight_accurate, vdb_core, reader=None, client=None,
-):
-    weight_accurate = _search_weight(index_names, query, top_k, weight_accurate)
-
-    reader = reader or KnowledgeFileReader()
-    client = client or AgentOSClient(environment.RUNTIME_SERVICE_URL, create_httpx_client)
-    stop = Event()
-    context = OperationContext("hybrid-search-" + uuid4().hex, monotonic() + 180, cancelled=stop)
-    first_index = index_names[0]
-    try:
-        async with asyncio.timeout(context.remaining()):
-            try:
-                resource = await run_blocking(
-                    "public-hybrid-resource", reader.knowledge, first_index, actor,
-                    context=context, lane="control-io", owner=__name__,
-                )
-            except ValueError as error:
-                raise ValueError(
-                    f"No embedding model found for index '{first_index}'. Please configure an embedding model for this knowledge base."
-                ) from error
-            model = await _resolve_model(client, first_index, resource["embedding_model_id"], actor)
-            started = perf_counter()
-            vector = await embed_query(
-                model_id=model.model_id, query=query, user_id=actor.user_id,
-                tenant_id=actor.tenant_id, revision=model.revision, client=client,
-            )
-            raw = await run_blocking(
-                "public-hybrid-search", vdb_core.hybrid_search,
-                index_names=index_names, query_text=query, query_embedding=vector, top_k=top_k,
-                weight_accurate=weight_accurate,
-                filter=legacy_document_filter(),
-                embedding_model=SimpleNamespace(
-                    model_type="multimodal" if model.model_type == "multi_embedding" else "embedding"
-                ),
-                lane="control-io", owner=__name__,
-            )
-            elapsed_ms = int((perf_counter() - started) * 1000)
-    except TimeoutError as error:
-        raise DeadlineExceeded(operation_id=context.operation_id) from error
-    finally:
-        stop.set()
-    return _response(raw, elapsed_ms)
-
-
 async def search_runtime_hybrid(
     index_names, query, actor, *, top_k, weight_accurate, northbound=False, reader=None, client=None,
 ):
@@ -152,7 +107,7 @@ async def search_runtime_hybrid(
 
     try:
         async with asyncio.timeout(context.remaining()):
-            resources = await run_blocking("runtime-public-hybrid-resources", resolve, lane="control-io", owner=__name__)
+            resources = await run_blocking("runtime-public-hybrid-resources", resolve, lane="data-process", owner=__name__)
             model_id = resources[0]["embedding_model_id"]
             model = await _resolve_model(client, index_names[0], model_id, actor)
             collections = {row["knowledge_id"]: row["index_name"] for row in resources}
@@ -180,7 +135,7 @@ async def search_runtime_hybrid(
                     if hit.legacy_image is not None:
                         try:
                             legacy = await run_blocking("runtime-legacy-image-pin", pin_legacy_image,
-                                hit.legacy_image, actor, context=context, lane="control-io", owner=__name__)
+                                hit.legacy_image, actor, context=context, lane="data-process", owner=__name__)
                         except (NotFound, InvalidInput, ScopeDenied):
                             continue
                     document = (project_retrieved_image(hit, actor, northbound=northbound, legacy_reference=legacy)

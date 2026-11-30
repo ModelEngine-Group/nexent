@@ -144,6 +144,12 @@ class CleanseHandler:
                 if not isinstance(artifact, ObjectReference):
                     raise InvalidInput()
             except OutcomeUnknown:
+                logger.warning(
+                    "cleanse_outcome_unknown operation_id=%s job_id=%s execution_ended=%s",
+                    context.operation_id,
+                    task.task_id,
+                    execution_ended,
+                )
                 self.jobs.mark_uncertain(row, context=self._finalize_context(context))
                 return
             except Exception as error:  # noqa: BLE001 - Persist a sanitized handler failure.

@@ -58,7 +58,7 @@ class KnowledgeDocumentAppender:
                     continue
                 raw = await run_blocking("knowledge-document-image", read_pinned_object_image, reference,
                     user_id=actor.user_id, tenant_id=actor.tenant_id, context=context,
-                    lane="control-io", owner="runtime.knowledge_base")
+                    lane="data-process", owner="runtime.knowledge_base")
                 context.remaining()
                 if not raw:
                     continue
@@ -111,7 +111,7 @@ class KnowledgeDocumentAppender:
                 if embedding_batch_size is None:
                     embedding_batch_size = await run_blocking("knowledge-document-embedding-batch",
                         read_document_embedding_batch, actor, grant.resource_tenant_id, model.model_type,
-                        context=context, lane="control-io", owner="runtime.knowledge_base")
+                        context=context, lane="data-process", owner="runtime.knowledge_base")
                 inputs = await self._inputs(request.documents, model, actor, context=context)
                 prepared = []
                 now = int(time.time())

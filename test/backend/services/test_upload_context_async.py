@@ -18,7 +18,7 @@ async def test_actual_actor_passed_to_managed_read_and_context_closed(mocker):
 
     async def work(name, action, index, principal, **kwargs):
         assert index == 'kb' and principal == actor
-        assert kwargs['lane'] == 'control-io' and kwargs['owner'] == 'management.file'
+        assert kwargs['lane'] == 'data-process' and kwargs['owner'] == 'management.file'
         contexts.append(kwargs['context'])
         return 'result'
 

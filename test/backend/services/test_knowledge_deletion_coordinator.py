@@ -43,7 +43,7 @@ async def setup(sqlite_threads, journal_setup, resources):  # noqa: F811
     _, update, engine, tables = resources
     actor = SimpleNamespace(user_id='user-a', tenant_id='tenant-a')
     manager = ThreadManager(service_name='deletion-ut', lane_policies={
-        'control-io': LanePolicy(name='control-io', max_workers=1, max_queue_size=8,
+        'data-process': LanePolicy(name='data-process', max_workers=1, max_queue_size=8,
                                 queue_timeout_seconds=1, cancel_grace_seconds=1, shutdown_grace_seconds=2),
     })
     manager.start()
@@ -89,7 +89,15 @@ async def setup(sqlite_threads, journal_setup, resources):  # noqa: F811
 async def test_submit_once_then_inspect_until_runtime_and_cleanse_are_physically_done(setup):
     s = setup
     await s.coordinator.admit(s.s.intent, s.actor, context=context())
-    s.client.delete_knowledge_file.return_value = s.child()
+
+    async def submit(*args, **kwargs):
+        s.cleanse.cancel_file.assert_called_once()
+        assert s.cleanse.cancel_file.call_args.args == (s.s.intent,)
+        assert s.cleanse.cancel_file.call_args.kwargs['tenant_id'] == s.actor.tenant_id
+        assert s.cleanse.cancel_file.call_args.kwargs['user_id'] == s.actor.user_id
+        return s.child()
+
+    s.client.delete_knowledge_file.side_effect = submit
     state = await s.coordinator.advance(s.s.intent.file_id, s.actor, context=context())
     assert state['stage'] == 'DELETE_RUNTIME_PENDING'
     s.client.delete_knowledge_file.assert_awaited_once_with(s.s.intent.runtime_request(), user_id='user-a', tenant_id='tenant-a')
@@ -110,6 +118,7 @@ async def test_submit_once_then_inspect_until_runtime_and_cleanse_are_physically
     result = await s.coordinator.advance(s.s.intent.file_id, s.actor, context=context())
     assert result == s.source.return_value
     assert s.source.call_args.args[0]['stage'] == 'DELETE_SOURCE_PENDING'
+    assert s.source.call_args.args[0]['deleted_vector_count'] == 0
     assert s.client.delete_knowledge_file.await_count == 1
     assert s.client.inspect_knowledge_file.await_count == 1
 

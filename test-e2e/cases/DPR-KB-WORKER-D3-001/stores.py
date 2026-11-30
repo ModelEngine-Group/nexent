@@ -28,7 +28,7 @@ class Stores:
         images = {
             "pg": "postgres:15-alpine",
             "minio": "quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z",
-            "es": "docker.elastic.co/elasticsearch/elasticsearch:8.17.2",
+            "es": "docker.elastic.co/elasticsearch/elasticsearch:8.17.4",
         }
         for name, image in images.items():
             self.images[name] = docker("image", "inspect", "--format", "{{.Id}}", image)

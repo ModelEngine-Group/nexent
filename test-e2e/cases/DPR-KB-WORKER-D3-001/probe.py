@@ -19,10 +19,12 @@ import httpx
 import uvicorn
 from content_probe import prepare_content, prove_content
 from contracts.agentos_knowledge import (
+    KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
     KnowledgeFileReference,
     KnowledgeFileUpload,
     KnowledgeJobLookup,
     ObjectReference,
+    knowledge_job_id,
 )
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeUpstreamError
@@ -43,6 +45,8 @@ from nexent.core.concurrency import (
     clear_default_thread_manager,
     set_default_thread_manager,
 )
+from nexent.core.gateway.model_context import EmbeddingContext
+from nexent.core.gateway.modality.embedding.openai import OpenAICompatibleEmbeddingAdapter
 from nexent.storage.models import (
     Comparison,
     ObjectRef,
@@ -101,7 +105,7 @@ def lookup(state):
     )
 
 
-def main(run_id):
+def main(run_id, *, dispatch_only=False):
     assert len(run_id) == 32 and all(char in "0123456789abcdef" for char in run_id)
     stores = Stores(run_id)
     owned, listener = [], None
@@ -123,11 +127,16 @@ def main(run_id):
                 ModelRecord.__table__,
             ):
                 table.create(connection)
-            connection.exec_driver_sql(
-                (
-                    root / "deploy/sql/migrations/v2.9.0_017_runtime_knowledge_jobs.sql"
-                ).read_text(encoding="utf-8")
-            )
+            migrations = root / "deploy/sql/migrations"
+            for name in (
+                "v2.9.0_017_runtime_knowledge_jobs.sql",
+                "v2.9.0_022_knowledge_progress_snapshot.sql",
+                "v2.9.0_027_runtime_knowledge_base_deletion.sql",
+                "v2.9.0_030_runtime_chunk_mutations.sql",
+                "v2.9.0_031_runtime_collection_setup.sql",
+                "v2.9.0_034_runtime_native_chunk_mutations.sql",
+            ):
+                connection.exec_driver_sql((migrations / name).read_text(encoding="utf-8"))
             connection.execute(
                 UserTenant.__table__.insert().values(
                     user_tenant_id=1,
@@ -187,8 +196,9 @@ def main(run_id):
             objects=outputs,
             context=context(),
         )
+        upload_files = tuple(char * 32 for char in ("abde" if dispatch_only else "ab"))
         with engine.begin() as connection:
-            for file_id in ("a" * 32, "b" * 32):
+            for file_id in upload_files:
                 connection.execute(
                     KnowledgeFileLifecycle.__table__.insert().values(
                         file_id=file_id,
@@ -222,7 +232,7 @@ def main(run_id):
             ).authorize,
             parser_version="v2",
         )
-        for file_id in ("a" * 32, "b" * 32):
+        for file_id in upload_files:
             request = KnowledgeCleanseRequest(
                 knowledge_id=1,
                 file_id=file_id,
@@ -245,7 +255,7 @@ def main(run_id):
             document={"content": "legacy remains"},
             refresh="wait_for",
         )
-        calls, searches = [], []
+        calls, searches, probe_adapters = [], [], []
 
         def load_record(model_id, tenant_id):
             assert model_id in {2, 3} and tenant_id == "tenant-a"
@@ -262,6 +272,8 @@ def main(run_id):
                 self.modality = modality
 
             async def invoke(self, request):
+                if self.modality == "probe":
+                    return [[1.0, 0.5] for _ in request.inputs]
                 if self.modality == "rerank":
                     searches.append("rerank")
                     assert request.documents == [content.decode()]
@@ -279,9 +291,15 @@ def main(run_id):
 
         def build_adapter(record, modality, slot, tenant_id):
             assert modality == slot and modality in {"embedding", "rerank"} and tenant_id == "tenant-a"
+            if modality == "embedding" and probe_adapters:
+                return probe_adapters.pop(0)
             return Adapter(modality)
 
-        models = ModelService(load_record, build_adapter, list_records=read_model_metadata)
+        def load_scoped_record(model_id, actor, *, context):
+            context.remaining()
+            return load_record(model_id, actor.tenant_id)
+
+        models = ModelService(load_scoped_record, build_adapter, list_records=read_model_metadata)
         app = FastAPI(root_path="/api")
         app.include_router(create_knowledge_authorization_router())
         listener = socket.socket()
@@ -303,8 +321,11 @@ def main(run_id):
             manager = ThreadManager(
                 service_name="kb-worker-proof",
                 lane_policies={
+                    "model-embedding": LanePolicy(name="model-embedding", max_workers=1, max_queue_size=2,
+                                                  queue_timeout_seconds=0, cancel_grace_seconds=2, shutdown_grace_seconds=5),
                     "model-tool-io": LanePolicy(name="model-tool-io", max_workers=2, max_queue_size=2,
                                                    queue_timeout_seconds=0, cancel_grace_seconds=2, shutdown_grace_seconds=5),
+                    "data-process": LanePolicy("data-process", 4, 16, queue_timeout_seconds=5),
                     "control-io": LanePolicy(
                         name="control-io",
                         max_workers=4,
@@ -416,6 +437,53 @@ def main(run_id):
                 assert vector.generation == Revision(row["attempt_id"])
                 assert vector.payload["content"] == content.decode()
                 assert vector.payload["embedding_revision"] == "v1"
+                if dispatch_only:
+                    with socket.socket() as refused:
+                        # A bound socket without a listener refuses connections without racing for a free port.
+                        refused.bind(("127.0.0.1", 0))
+                        provider = OpenAICompatibleEmbeddingAdapter(EmbeddingContext(
+                            model_name="probe", base_url=f"http://127.0.0.1:{refused.getsockname()[1]}/v1",
+                            api_key="synthetic", modality="embedding", factory="openai",
+                        ))
+                        with provider._session:
+                            probe_adapters.extend((provider, Adapter("probe")))
+                            pending = [
+                                await public.upload_knowledge_file(
+                                    request.model_copy(update={"file_id": char * 32}),
+                                    actor.user_id, actor.tenant_id,
+                                )
+                                for char in "de"
+                            ]
+                            for job, expected in zip(pending, ("failed", "completed")):
+                                async with asyncio.timeout(15):
+                                    while True:
+                                        polled = await public.inspect_knowledge_file(lookup(job), actor.user_id, actor.tenant_id)
+                                        if polled.status not in {"queued", "running"}:
+                                            assert polled.status == expected
+                                            break
+                                        await asyncio.sleep(0.03)
+                        bad_row = await db(records.get, JOBS, pending[0].job_id, context=context())
+                        assert bad_row["writer_ended"] and not bad_row["reconcile_required"]
+                    assert await public.runtime_ready()
+                    evidence["provider_refusal_isolated"] = True
+
+                    task, = health_app.state.required_background_tasks
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                    assert not await public.runtime_ready()
+                    stopped_upload = request.model_copy(update={"idempotency_key": "stopped-dispatch"})
+                    try:
+                        await public.upload_knowledge_file(stopped_upload, actor.user_id, actor.tenant_id)
+                    except RuntimeUpstreamError as error:
+                        assert error.status_code == 503
+                        assert json.loads(error.content) == {"code": KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE}
+                    else:
+                        raise AssertionError("Stopped worker accepted a new upload")
+                    stopped_id = knowledge_job_id(stopped_upload, actor.tenant_id, actor.user_id)
+                    assert await db(records.get, JOBS, stopped_id, context=context()) is None
+                    evidence["stopped_upload_rejected"] = True
+                    return
+
                 evidence.update(await prove_search(public, actor, request, content.decode(), searches))
                 search_service = KnowledgeSearchService(rpc, models)
                 from contracts.agentos_knowledge import KnowledgeSearchAuthorization
@@ -430,17 +498,18 @@ def main(run_id):
                 assert await denied.search("worker", ["kb-worker"]) == []
                 evidence["bound_tool_search"] = True
                 refs = await db(resolve_tool_files, resources, actor.user_id, [1], [source.key], context=context())
-                assert {ref.file_id for ref in refs} == {"a" * 32, "b" * 32}
+                assert {ref.file_id for ref in refs} == set(upload_files)
                 assert all(ref.knowledge_id == 1 and ref.file_version == 0 for ref in refs)
                 resolved_tool = KnowledgeToolSearch(search_service, actor, bindings, file_refs=refs)
                 selected_hits = await resolved_tool.search("worker", ["kb-worker"], search_mode="accurate")
                 assert len(selected_hits) == 1 and selected_hits[0].file_id == request.file_id
-                from nexent.core.agents.agent_model import ToolConfig
-                from nexent.core.agents.nexent_agent import NexentAgent
+                from nexent.core.agents.contracts.config import ToolConfig
+                from nexent.core.agents.resources.tools import ToolResources
                 from nexent.core.utils.observer import ProcessType
                 captured = []
-                sdk = NexentAgent.create_local_tool(SimpleNamespace(
-                    observer=SimpleNamespace(add_message=lambda *event: captured.append(event)), cancellation_scope=None),
+                tool_resources = ToolResources()
+                tool_resources.observer = SimpleNamespace(add_message=lambda *event: captured.append(event))
+                sdk = tool_resources.create_local_tool(
                     ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                                params={"index_names": ["kb-worker"], "search_mode": "accurate", "top_k": 3},
                                metadata={"knowledge_searcher": RuntimeKnowledgeTool(resolved_tool),
@@ -591,4 +660,4 @@ def main(run_id):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], dispatch_only="--dispatch-only" in sys.argv[2:])

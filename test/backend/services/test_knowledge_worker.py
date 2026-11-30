@@ -46,6 +46,8 @@ from nexent.storage.models import (
     VectorCollectionInfo,
     WriteReceipt,
 )
+from requests.exceptions import ConnectionError as RequestsConnectionError
+from runtime.knowledge_base import dispatch
 from runtime.knowledge_base.jobs import KnowledgeJobs
 from runtime.knowledge_base.worker import KnowledgeUploadWorker
 
@@ -65,8 +67,8 @@ async def setup(mocker, request):
     manager = ThreadManager(
         service_name="kb-worker-unit",
         lane_policies={
-            "control-io": LanePolicy(
-                name="control-io",
+            "data-process": LanePolicy(
+                name="data-process",
                 max_workers=2,
                 max_queue_size=4,
                 queue_timeout_seconds=0,
@@ -80,7 +82,7 @@ async def setup(mocker, request):
 
     async def db(action, *args, **kwargs):
         return await run_blocking(
-            "unit-records", action, *args, lane="control-io", owner="unit", **kwargs
+            "unit-records", action, *args, lane="data-process", owner="unit", **kwargs
         )
 
     engine = sa.create_engine(
@@ -261,6 +263,40 @@ async def test_unknown_upsert_never_publishes_or_marks_writer_ended(setup):
     )
     assert s.closed == [True] and s.vectors.upsert.call_count == 1
     assert row["processed_chunks"] == 0 and row["total_chunks"] == 1
+
+
+async def test_embedding_connection_failure_does_not_stop_next_upload(setup, monkeypatch, caplog):
+    s = setup
+    later = s.request.model_copy(update={"file_id": "b" * 32, "idempotency_key": "later"})
+    later_state = await s.db(s.policy.submit, later, context=s.context)
+    s.client.authorize_knowledge.side_effect = lambda request, *_: s.grant.model_copy(
+        update={"file_id": request.file_id}
+    )
+    s.models.invoke.side_effect = [
+        RequestsConnectionError("private provider URL"),
+        s.models.invoke.return_value,
+    ]
+    rows = tuple(
+        {**state.model_dump(), "operation": "upload", "tenant_id": "tenant", "user_id": "user"}
+        for state in (s.state, later_state)
+    )
+
+    @contextmanager
+    def discovery_ports(*, context):
+        yield Mock(query=Mock(return_value=SimpleNamespace(items=rows)))
+
+    monkeypatch.setattr(dispatch, "knowledge_dispatch_ports", discovery_ports)
+    assert await dispatch.dispatch_once({"upload": s.worker}, owner_id="owner", stop=Event()) == 2
+
+    failed = await s.db(s.records.get, JOBS, s.state.job_id, context=s.context)
+    completed = await s.db(s.records.get, JOBS, later_state.job_id, context=s.context)
+    assert failed["status"] == "failed" and failed["writer_ended"]
+    assert not failed["reconcile_required"] and not failed["processed_chunks"]
+    assert completed["status"] == "completed"
+    assert s.models.invoke.await_count == 2 and s.vectors.upsert.call_count == 1
+    assert "knowledge_embedding_connection_failed" in caplog.text
+    assert s.state.job_id in caplog.text and "model_id=2" in caplog.text
+    assert "private provider URL" not in caplog.text
 
 
 @pytest.mark.parametrize("setup", [True], indirect=True)

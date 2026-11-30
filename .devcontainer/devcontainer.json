@@ -1,7 +1,7 @@
 {
-  "name": "nexent-config-dev",
+  "name": "nexent-management-dev",
   "dockerComposeFile": "../deploy/docker/compose/docker-compose.dev.yml",
-  "service": "nexent-config-dev",
+  "service": "nexent-management-dev",
   "workspaceFolder": "/opt",
   "forwardPorts": [3000, 5010],
   "customizations": {

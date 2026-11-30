@@ -80,7 +80,7 @@ def configured_product_elasticsearch():
         # Pair an automatically discovered endpoint with its deployed key,
         # rather than a product .env loaded by a host-side import. Explicit
         # endpoint overrides retain their explicit credential precedence.
-        container = os.environ.get('NEXENT_TEST_CONFIG_CONTAINER', 'nexent-config')
+        container = os.environ.get('NEXENT_TEST_CONFIG_CONTAINER', 'nexent-management')
         config = _inspect_deployment(container)
         values = dict(row.split('=', 1) for row in config.get('Config', {}).get('Env', [])
                       if '=' in row)

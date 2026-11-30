@@ -54,7 +54,7 @@ class UploadQuota:
                 raise ScopeDenied()
             async with asyncio.timeout(context.remaining()):
                 inputs = await run_blocking('upload-quota-' + phase, self.reader.read,
-                    self.storage.tenant_id, self.actor, context=context, lane='control-io', owner='management.file')
+                    self.storage.tenant_id, self.actor, context=context, lane='data-process', owner='management.file')
                 selected = [row for row in inputs['knowledge_bases'] if row['knowledge_id'] == self.storage.knowledge_id
                             and row['index_name'] == self.storage.index_name and row['tenant_id'] == self.storage.tenant_id]
                 if len(selected) != 1:

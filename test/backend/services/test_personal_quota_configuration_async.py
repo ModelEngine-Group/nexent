@@ -20,7 +20,7 @@ async def test_configuration_receives_actual_actor_and_cancels_owned_context(moc
 
     async def work(name, callback, operation, tenant, principal, payload, **kwargs):
         assert (operation, tenant, principal, payload) == ('write', 'target', actor, {'quota_limit_bytes': 5})
-        assert kwargs['lane'] == 'control-io' and kwargs['owner'] == 'management.quota'
+        assert kwargs['lane'] == 'data-process' and kwargs['owner'] == 'management.quota'
         contexts.append(kwargs['context'])
         return {'quota_limit_bytes': 5}
 

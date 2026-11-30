@@ -80,15 +80,15 @@ services:
     networks:
       - nexent
 
-  nexent-config:
+  nexent-management:
     image: ${NEXENT_MANAGEMENT_IMAGE:-nexent/nexent-management:latest}
-    container_name: nexent-config
+    container_name: nexent-management
     restart: always
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--noproxy", "*", "--max-time", "3", "http://127.0.0.1:5010/health/ready"]
-      interval: 5s
+      interval: 15s
       timeout: 5s
-      retries: 24
+      retries: 8
       start_period: 10s
     ports:
       - "5010:5010" # Config service port
@@ -127,7 +127,7 @@ services:
         max-file: "3" # Maximum number of log files to keep
     networks:
       - nexent
-    entrypoint: ["/opt/nexent/scripts/start-backend.sh", "python", "-m", "backend.http.config_service"]
+    entrypoint: ["/opt/nexent/scripts/start-backend.sh", "python", "-m", "management.launcher"]
 
   nexent-runtime:
     image: ${NEXENT_RUNTIME_IMAGE:-nexent/nexent-runtime:latest}
@@ -149,6 +149,7 @@ services:
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*minio-vars, *es-vars]
       NEXENT_SQL_STARTUP_MODE: "off"
+      MANAGEMENT_AGENTOS_URL: "${MANAGEMENT_AGENTOS_URL:-http://nexent-management:5010}"
       skip_proxy: "true"
       UMASK: "0022"
     env_file:
@@ -156,7 +157,7 @@ services:
       - ../../env/monitoring.env
     user: root
     depends_on:
-      nexent-config:
+      nexent-management:
         condition: service_healthy
       nexent-elasticsearch:
         condition: service_healthy
@@ -167,7 +168,7 @@ services:
         max-file: "3" # Maximum number of log files to keep
     networks:
       - nexent
-    entrypoint: ["/opt/nexent/scripts/start-backend.sh", "python", "-m", "backend.http.runtime_service"]
+    entrypoint: ["/opt/nexent/scripts/start-backend.sh", "python", "-m", "runtime.launcher"]
 
   nexent-mcp:
     image: ${NEXENT_MANAGEMENT_IMAGE:-nexent/nexent-management:latest}
@@ -187,6 +188,7 @@ services:
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*minio-vars, *es-vars]
       NEXENT_SQL_STARTUP_MODE: "off"
+      MANAGEMENT_AGENTOS_URL: "${MANAGEMENT_AGENTOS_URL:-http://nexent-management:5010}"
       OPS_MONITORING_ENABLED: "false"
       PYTHON_DOTENV_DISABLED: "1"
       skip_proxy: "true"
@@ -195,7 +197,7 @@ services:
       - ../../env/.env
     user: root
     depends_on:
-      nexent-config:
+      nexent-management:
         condition: service_healthy
       nexent-elasticsearch:
         condition: service_healthy
@@ -206,7 +208,7 @@ services:
         max-file: "3" # Maximum number of log files to keep
     networks:
       - nexent
-    entrypoint: ["/opt/nexent/scripts/start-backend.sh", "python", "-m", "backend.http.mcp_service"]
+    entrypoint: ["/opt/nexent/scripts/start-backend.sh", "python", "-m", "backend.mcp.launcher"]
 
   # Keep the public service name and port for existing clients.
   nexent-gateway:
@@ -230,18 +232,18 @@ services:
       # Emergency kill switch for northbound capabilities (ids or paths).
       GATEWAY_NB_EXCLUDED_CAPABILITIES: "${GATEWAY_NB_EXCLUDED_CAPABILITIES:-}"
       DEPLOYMENT_VERSION: "${DEPLOYMENT_VERSION:-full}"
-      GATEWAY_MANAGEMENT_URL: "http://nexent-config:5010"
+      GATEWAY_MANAGEMENT_URL: "http://nexent-management:5010"
       GATEWAY_RUNTIME_URL: "http://nexent-runtime:5014"
       GATEWAY_OPS_URL: "http://nexent-ops:${OPS_PORT:-5016}"
-      GATEWAY_NORTHBOUND_URL: "http://nexent-config:5010"
-    entrypoint: ["python", "-m", "backend.http.gateway_service"]
+      GATEWAY_NORTHBOUND_URL: "http://nexent-management:5010"
+    entrypoint: ["python", "-m", "gateway.launcher"]
     healthcheck:
       test: ["CMD", "python", "-m", "gateway.healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 3
     depends_on:
-      - nexent-config
+      - nexent-management
       - nexent-runtime
     logging:
       driver: "json-file"

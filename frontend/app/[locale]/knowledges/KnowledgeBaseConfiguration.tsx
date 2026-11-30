@@ -654,18 +654,24 @@ function DataConfig({ isActive }: DataConfigProps) {
       cancelText: t("common.cancel"),
       danger: true,
       onOk: async () => {
+        const key = `knowledge-delete-${id}`;
+        const pending = t("knowledgeBase.message.deletePending");
         try {
-          await deleteKnowledgeBase(id);
+          const deleted = await deleteKnowledgeBase(id, () => {
+            message.loading({ key, content: pending, duration: 0 });
+          });
+          if (!deleted) {
+            message.info({ key, content: pending });
+            return;
+          }
 
           // Clear preloaded data, force fetch latest data from server
           localStorage.removeItem("preloaded_kb_data");
 
-          // Delay 1 second before refreshing knowledge base list to ensure backend processing is complete
-          setTimeout(async () => {
-            await fetchKnowledgeBases(false, false);
-            message.success(t("knowledgeBase.message.deleteSuccess"));
-          }, 1000);
+          message.success({ key, content: t("knowledgeBase.message.deleteSuccess") });
+          void fetchKnowledgeBases(false, false);
         } catch (error) {
+          message.destroy(key);
           message.error(
             formatKnowledgeBaseDeleteError(
               error,
@@ -890,10 +896,20 @@ function DataConfig({ isActive }: DataConfigProps) {
       danger: true,
       onOk: async () => {
         try {
-          await deleteDocument(kbId, docId, fileId);
-          message.success(t("document.message.deleteSuccess"));
+          const status = await deleteDocument(kbId, docId, fileId);
+          if (status === "pending") {
+            message.info(t("document.message.deletePending"));
+          } else {
+            message.success(t("document.message.deleteSuccess"));
+          }
         } catch (error) {
-          message.error(t("document.message.deleteError"));
+          message.error(
+            t(
+              isApiErrorCode(error, "KNOWLEDGE_DELETION_SOURCE_UNVERIFIED")
+                ? "document.message.deleteSourceUnverified"
+                : "document.message.deleteError"
+            )
+          );
         }
       },
     });

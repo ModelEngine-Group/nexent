@@ -195,7 +195,7 @@ async def run_summary_metadata(operation, function, *, context=None):
             return await run_blocking(
                 "knowledge-summary-" + operation,
                 lambda: function(context),
-                lane="control-io",
+                lane="data-process",
                 owner="management.knowledge.summary",
             )
     except (TimeoutError, DeadlineExceeded) as error:

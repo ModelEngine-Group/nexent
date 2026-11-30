@@ -116,6 +116,14 @@ class AgentOSClient:
         self.runtime_url = runtime_url.rstrip("/")
         self.create_client = create_client
 
+    async def runtime_ready(self):
+        try:
+            async with self.create_client(timeout=httpx.Timeout(2.0), follow_redirects=False) as client:
+                response = await client.get(f"{self.runtime_url}/health/ready")
+        except httpx.RequestError:
+            return False
+        return response.status_code == httpx.codes.OK
+
     async def invoke_tool(self, payload, user_id, tenant_id):
         try:
             async with asyncio.timeout(_TOOL_DEADLINE_SECONDS):

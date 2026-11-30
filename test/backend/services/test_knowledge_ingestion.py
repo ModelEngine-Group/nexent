@@ -43,7 +43,7 @@ from test.backend.services.test_knowledge_chunking import artifact
 @pytest.fixture
 def setup(mocker):
     async def direct(_name, fn, *args, lane, owner, **kwargs):
-        assert lane == "control-io" and owner == "runtime.knowledge_base"
+        assert lane == "data-process" and owner == "runtime.knowledge_base"
         return fn(*args, **kwargs)
 
     mocker.patch("runtime.knowledge_base.ingestion.run_blocking", side_effect=direct)

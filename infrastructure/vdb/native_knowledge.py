@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import logging
 import re
 from contextlib import closing, contextmanager
 from functools import partial
@@ -41,15 +42,18 @@ from nexent.vector_database.elasticsearch_core import (
 from nexent.vector_database.utils import extract_highlight_terms
 from pydantic import ValidationError
 
+from infrastructure.knowledge_listing_timing import listing_timing
 from infrastructure.knowledge_vectors import _configured_client, vector_binding
 from infrastructure.rdb.composition import close_owned, record_engine
 from infrastructure.rdb.knowledge_jobs import FILES, bind_knowledge_manifest
 from infrastructure.rdb.legacy_index_owner import bind_legacy_index_owner
+from infrastructure.rdb.storage_ledger import FOREIGN_INDEX_SOURCES, bind_foreign_index_sources
 from infrastructure.vdb.vector_schema import vector
 from infrastructure.vdb.vector_statistics import _complete, _integer
 from infrastructure.vdb.vector_store import ElasticsearchVectorStore
 
 INGEST_GENERATION = "nexent_ingest_generation"
+logger = logging.getLogger(__name__)
 INGEST_IMAGE = "nexent_ingest_image"
 IMAGE_PROCESS_SOURCE = "UniversalImageExtractor"
 _SEARCH_FILE = "nexent_native_file"
@@ -94,6 +98,23 @@ def _generation_snapshot(mappings, actor, resources, *, engine, context):
             raise Conflict()
         result[resource.collection] = _published_generations(actor, resource, engine=engine, context=context)
     return result
+
+
+def _statistics_foreign_sources(actor, owners, *, engine, context):
+    addresses = {index: set() for index in owners}
+    if owners:
+        with closing(bind_foreign_index_sources(actor, owners, engine)) as records:
+            cursor = None
+            while True:
+                page = records.query(FOREIGN_INDEX_SOURCES, RecordQuery(), PageRequest(limit=500, cursor=cursor),
+                                     context=context)
+                for row in page.items:
+                    name, bucket = row["object_name"], row["bucket_name"]
+                    addresses[row["index_name"]].update((name, f"s3://{bucket}/{name}", f"/{bucket}/{name}"))
+                cursor = page.next_cursor
+                if cursor is None:
+                    break
+    return {index: tuple(sorted(paths)) for index, paths in addresses.items()}
 
 
 def legacy_document_filter():
@@ -417,8 +438,11 @@ def _index_revision(client, resource, context):
     indices = result.get("indices", {})
     if set(indices) != {resource.collection}:
         raise ScopeDenied()
+    return _revision_from_stats(resource, indices[resource.collection], context)
+
+
+def _revision_from_stats(resource, index, context):
     try:
-        index = indices[resource.collection]
         primary = {shard: next(copy for copy in copies if copy["routing"]["primary"])
                    for shard, copies in index["shards"].items()}
         if not primary or not index["uuid"]:
@@ -429,6 +453,33 @@ def _index_revision(client, resource, context):
     except (KeyError, StopIteration, TypeError, ValueError):
         raise Unavailable(operation_id=context.operation_id) from None
     return hashlib.sha256(json.dumps([resource.revision, index["uuid"], versions]).encode()).hexdigest()
+
+
+def _index_revisions(client, resources, *, context):
+    names = [resource.collection for resource in resources]
+    call = ElasticsearchVectorStore._call
+    try:
+        result = call(client, "indices.stats", context, index=names, metric="docs", level="shards")
+    except NotFound:
+        mappings = call(client, "indices.get_mapping", context, index=names,
+                        allow_no_indices=True, ignore_unavailable=True)
+        if set(mappings).difference(names):
+            raise ScopeDenied()
+        if not mappings:
+            return dict.fromkeys(names)
+        try:
+            result = call(client, "indices.stats", context, index=list(mappings), metric="docs", level="shards")
+        except NotFound as error:
+            raise Conflict(operation_id=context.operation_id) from error
+    _complete(result, context)
+    indices = result.get("indices", {})
+    if set(indices).difference(names):
+        raise ScopeDenied()
+    return {
+        resource.collection: _revision_from_stats(resource, indices[resource.collection], context)
+        if resource.collection in indices else None
+        for resource in resources
+    }
 
 
 def native_chunk_window(actor, resource, path, offset, limit, expected_revision, *, context):
@@ -472,8 +523,18 @@ def _native_window(client, resource, path, offset, limit, context, *, generation
         filters.append({"term": {"path_or_url": path}})
     options = {"query": {"bool": {"filter": filters}}, "runtime_mappings": runtime_mappings,
                "track_total_hits": True, "sort": ["_seq_no", "_shard_doc"],
+               "seq_no_primary_term": True,
                "source_excludes": ["embedding", "multi_embedding"]}
     rows, total, position = [], None, 0
+    index_uuid = None
+
+    def get_index_uuid():
+        nonlocal index_uuid
+        if index_uuid is None:
+            reader = _NativeHybrid(client, {resource.collection: resource.resource_tenant_id}, context)
+            index_uuid = reader.identities()[resource.collection]
+        return index_uuid
+
     try:
         while position < offset + limit:
             size = min(1000, offset + limit - position)
@@ -486,7 +547,8 @@ def _native_window(client, resource, path, offset, limit, context, *, generation
                 raise Unavailable(operation_id=context.operation_id)
             if not hits:
                 break
-            rows.extend(_native_chunk(hit, resource, generations) for hit in hits[max(0, offset - position):])
+            rows.extend(_native_chunk(hit, resource, generations, get_index_uuid=get_index_uuid)
+                        for hit in hits[max(0, offset - position):])
             position += len(hits)
             if offset >= total or position >= total:
                 break
@@ -509,36 +571,72 @@ def _chunk_hits(result, size):
         raise Unavailable() from None
 
 
-def _native_chunk(hit, resource, generations):
+def _native_chunk(hit, resource, generations, *, get_index_uuid):
     source = hit["_source"]
     if hit["_index"] != resource.collection or not _owns_source(source, resource.resource_tenant_id):
         raise ScopeDenied()
     if not _visible_generation(source, generations):
         raise Conflict()
-    source = {key: value for key, value in source.items() if key not in _PRIVATE_FIELDS}
-    source.setdefault("id", hit["_id"])
-    return hit["_id"], source
+    public = {key: value for key, value in source.items() if key not in _PRIVATE_FIELDS}
+    reference = None
+    if INGEST_GENERATION in source and INGEST_IMAGE in source:
+        file = _search_file(hit["_id"], source[INGEST_GENERATION])
+        image = _native_image(source[INGEST_IMAGE], resource.knowledge_id, source)
+        if any(image[key] != file[key] for key in ("file_id", "file_version")):
+            raise Conflict()
+        reference = KnowledgeContentRequest(
+            knowledge_id=resource.knowledge_id, file_id=file["file_id"],
+            file_version=file["file_version"], image_ref=image["image_ref"],
+        )
+    elif INGEST_GENERATION not in source and source.get("process_source") == IMAGE_PROCESS_SOURCE:
+        attributes = legacy_image_attributes(source)
+        public["content"] = json.dumps({"source_file": source.get("filename", ""),
+                                        "position": attributes[1] if attributes else {}})
+        public.pop("metadata", None)
+        public.pop("image_url", None)
+        if attributes:
+            reference = KnowledgeLegacyImageLocator(
+                knowledge_id=resource.knowledge_id, chunk_key=hit["_id"], index_uuid=get_index_uuid(),
+                sequence=hit.get("_seq_no"), primary_term=hit.get("_primary_term"),
+            )
+    public.setdefault("id", hit["_id"])
+    return hit["_id"], public, reference
 
 
 @contextmanager
-def _native_search_reader(actor, resources, *, context, file_versions=None, legacy_files=()):
+def _native_search_reader(actor, resources, *, context, file_versions=None, legacy_files=(), batch_revisions=False,
+                          statistics_ownership=False):
     owners = {resource.collection: resource.resource_tenant_id for resource in resources}
     if len(owners) != len(resources) or not owners or any(
         not re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", index) for index in owners
     ):
         raise ScopeDenied()
+    timing = partial(listing_timing, logger, context, enabled=context.trace_id is not None, collections=len(resources))
     engine = record_engine(context)
     try:
-        for resource in resources:
-            require_index_owner(actor, resource, context=context, engine=engine)
+        with timing('index_owner_before'):
+            for resource in resources:
+                require_index_owner(actor, resource, context=context, engine=engine)
         with closing(_configured_client(context.remaining())) as client:
-            versions = {resource.collection: _index_revision(client, resource, context) for resource in resources}
+            with timing('es_revision_before'):
+                versions = (
+                    _index_revisions(client, resources, context=context) if batch_revisions else
+                    {resource.collection: _index_revision(client, resource, context) for resource in resources}
+                )
             search = _NativeHybrid(client, {index: tenant for index, tenant in owners.items() if versions[index]}, context)
             if search.owners:
-                search.read_mappings()
+                with timing('es_mapping'):
+                    search.read_mappings()
             mappings = {index: search.mappings.get(index, {}) for index in owners}
-            generations = _generation_snapshot(mappings, actor, resources, engine=engine, context=context)
+            with timing('published_generations_before'):
+                generations = _generation_snapshot(mappings, actor, resources, engine=engine, context=context)
             search.generations = generations
+            search.statistics_foreign_sources = {}
+            if statistics_ownership:
+                with timing('statistics_source_ownership_before'):
+                    search.statistics_foreign_sources = _statistics_foreign_sources(
+                        actor, search.owners, engine=engine, context=context,
+                    )
             if file_versions is not None:
                 search.include_history = False
                 search.generations = {resource.collection: (
@@ -558,12 +656,24 @@ def _native_search_reader(actor, resources, *, context, file_versions=None, lega
                 revision_parts(resource),
                 separators=(",", ":")).encode()).hexdigest() for resource in resources}
             yield search, revisions
-            if any(_index_revision(client, resource, context) != versions[resource.collection] for resource in resources) or (
-                _generation_snapshot(mappings, actor, resources, engine=engine, context=context) != generations
-            ):
+            with timing('es_revision_after'):
+                changed = (
+                    _index_revisions(client, resources, context=context) != versions if batch_revisions else
+                    any(_index_revision(client, resource, context) != versions[resource.collection] for resource in resources)
+                )
+            if changed:
                 raise Conflict()
-        for resource in resources:
-            require_index_owner(actor, resource, context=context, engine=engine)
+            if statistics_ownership:
+                with timing('statistics_source_ownership_after'):
+                    if _statistics_foreign_sources(actor, search.owners, engine=engine,
+                                                   context=context) != search.statistics_foreign_sources:
+                        raise Conflict()
+            with timing('published_generations_after'):
+                if _generation_snapshot(mappings, actor, resources, engine=engine, context=context) != generations:
+                    raise Conflict()
+        with timing('index_owner_after'):
+            for resource in resources:
+                require_index_owner(actor, resource, context=context, engine=engine)
     finally:
         close_owned(context, [engine.dispose])
 

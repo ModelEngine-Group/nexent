@@ -4,14 +4,13 @@
 
 This development container configuration sets up a complete Nexent development environment, including the following components:
 
-- Main development container (`nexent-config-dev`): Based on the nexent/nexent-management image, with the repository code mounted into the container's `/opt` directory and a Python development environment pre-installed
+- Main development container (`nexent-management-dev`): Based on the nexent/nexent-management image, with the repository code mounted into the container's `/opt` directory and a Python development environment pre-installed
 - Service containers (infrastructure and application services deployed via `bash deploy.sh docker`):
   - Elasticsearch (`nexent-elasticsearch`)
   - PostgreSQL (`nexent-postgresql`)
   - MinIO (`nexent-minio`)
-  - Backend Config service (`nexent-config`)
   - Web frontend (`nexent-web`)
-  - Management service (`nexent-config`)
+  - Management service (`nexent-management`)
 
 ## 2. Usage Steps
 
@@ -63,5 +62,5 @@ sudo chown -R $(id -u):$(id -g) /opt
 If container startup fails, try:
 
 1. Rebuild container: Press `F1` or `Ctrl+Shift+P`, type `Dev Containers: Rebuild Container`
-2. Check Docker logs: `docker logs nexent-config-dev`
+2. Check Docker logs: `docker logs nexent-management-dev`
 3. Check if configuration in `.env` file is correct

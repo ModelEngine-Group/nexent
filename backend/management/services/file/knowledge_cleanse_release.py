@@ -55,7 +55,13 @@ def release_knowledge_artifacts(jobs, resources, reference, *, user_id, context,
                 if row['artifact'] is not None or row['reconcile_required']:
                     raise Conflict()
                 continue
-            owner = not row['reconcile_required']
+            # The worker recorded a terminal failure and confirmed that its exact attempt ended.
+            # Only its verified private directory can be reconciled by the authorized delete.
+            closed_failure = (
+                row['status'] == 'failed' and row['error_code'] == 'CLEANSE_FAILED'
+                and row['artifact'] is None and bool(row['attempt_id'])
+            )
+            owner = not row['reconcile_required'] or closed_failure
             if not owner and row['error_code'] != RELEASING:
                 released = False
                 continue

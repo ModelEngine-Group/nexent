@@ -58,6 +58,6 @@ def test_compose_uses_independent_images_without_data_process(filename):
     compose_file = REPO / "deploy" / "docker" / "compose" / filename
     services = yaml.safe_load(compose_file.read_text(encoding="utf-8"))["services"]
     assert "nexent-data-process" not in services
-    assert "nexent/nexent-management:" in services["nexent-config"]["image"]
+    assert "nexent/nexent-management:" in services["nexent-management"]["image"]
     assert "nexent/nexent-runtime:" in services["nexent-runtime"]["image"]
     assert all("nexent-data-process" not in service.get("depends_on", {}) for service in services.values())

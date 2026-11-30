@@ -86,7 +86,7 @@ class LegacyChunkMigration:
 
         async def current_source():
             return await run_blocking('legacy-chunk-source', self._source, knowledge_id, document_id,
-                collection_revision, document_revision, actor, context, lane='control-io', owner=__name__)
+                collection_revision, document_revision, actor, context, lane='data-process', owner=__name__)
 
         resource_revision, properties = await current_source()
         lookup = ChunkMutationLookup(knowledge_id=knowledge_id, chunk_id=document_id, operation='create',

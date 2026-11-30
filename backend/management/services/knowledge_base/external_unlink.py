@@ -88,7 +88,7 @@ async def unlink_datamate_for_tenant(tenant_id, actor_id):
 
     async def blocking(name, fn, *args):
         return await run_blocking('datamate-tenant-' + name, fn, *args,
-                                  lane='control-io', owner='management.knowledge_base')
+                                  lane='data-process', owner='management.knowledge_base')
 
     def context():
         return OperationContext('datamate-unlink-' + uuid4().hex, monotonic() + 10)

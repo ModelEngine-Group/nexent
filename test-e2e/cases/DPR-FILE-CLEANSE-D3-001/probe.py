@@ -97,6 +97,7 @@ def main(run_id):
 
         async def scenario():
             manager = ThreadManager(service_name="file-cleanse-proof", lane_policies={
+                "data-process": LanePolicy("data-process", 4, 16, queue_timeout_seconds=5),
                 "control-io": LanePolicy(name="control-io", max_workers=4, max_queue_size=4,
                                          queue_timeout_seconds=0, cancel_grace_seconds=2, shutdown_grace_seconds=5),
             })

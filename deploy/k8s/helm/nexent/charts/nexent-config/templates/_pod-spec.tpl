@@ -11,7 +11,7 @@
 {{- $logsStorage := default dict $sharedStorage.logs -}}
 serviceAccountName: {{ .Values.serviceAccount.name }}
 containers:
-  - name: nexent-config
+  - name: nexent-management
     image: "{{ .Values.images.backend.repository }}:{{ .Values.images.backend.tag }}"
     imagePullPolicy: {{ .Values.images.backend.pullPolicy }}
     ports:
@@ -21,7 +21,7 @@ containers:
       - /opt/nexent/scripts/start-backend.sh
       - python
       - -m
-      - backend.http.config_service
+      - management.launcher
     envFrom:
       - configMapRef:
           name: nexent-config
@@ -34,8 +34,6 @@ containers:
     env:
       - name: GATEWAY_AUTH_ENABLED
         value: "true"
-      - name: KNOWLEDGE_RUNTIME_HYBRID_ENABLED
-        value: {{ .Values.config.runtimeHybridEnabled | quote }}
 {{ include "nexent.backendPlatformEnv" . | indent 6 }}
       - name: NEXENT_SQL_STARTUP_MODE
         value: "migrate"

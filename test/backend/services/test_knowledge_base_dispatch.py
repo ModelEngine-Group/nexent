@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from management.services.knowledge_base import ingestion_dispatch as dispatch
-from nexent.storage.errors import ScopeDenied
+from nexent.storage.errors import InvalidInput, ScopeDenied
 from nexent.storage.models import Page
 
 
@@ -27,7 +27,7 @@ def discovery(monkeypatch):
             events.append('closed')
 
     async def blocking(name, fn, **kwargs):
-        assert kwargs == {'lane': 'control-io', 'owner': 'management.knowledge_base'}
+        assert kwargs == {'lane': 'data-process', 'owner': 'management.knowledge_base'}
         return fn()
 
     async def advance(*args, **kwargs):
@@ -57,11 +57,17 @@ async def test_stopped_parent_discovery_has_no_storage_or_rpc(discovery):
     discovery.records.query.assert_not_called()
 
 
-async def test_scope_error_is_not_retried_or_hidden(discovery):
-    discovery.selected.request_owner_cleanup.side_effect = ScopeDenied()
-    with pytest.raises(ScopeDenied):
-        await dispatch.dispatch_bases_once(object(), stop=Event())
-    discovery.selected.request_owner_cleanup.assert_awaited_once()
+@pytest.mark.parametrize("error", [ScopeDenied(), InvalidInput()])
+async def test_parent_cleanup_error_is_logged_and_does_not_block_next_base(discovery, caplog, error):
+    first, = discovery.records.query.return_value.items
+    later = {**first, "knowledge_id": 3, "index_name": "another"}
+    discovery.records.query.return_value = Page((first, later), "base-next")
+    cleanup = discovery.selected.request_owner_cleanup
+    cleanup.side_effect = [error, None]
+
+    assert await dispatch.dispatch_bases_once(object(), stop=Event()) == (1, "base-next")
+    assert [call.args[0] for call in cleanup.await_args_list] == ["private", "another"]
+    assert "knowledge_base_cleanup_dispatch_item_failed knowledge_id=2" in caplog.text
 
 
 async def test_single_lifespan_loop_keeps_both_cursors_without_starvation(monkeypatch):
@@ -90,4 +96,16 @@ async def test_shared_parent_uses_distinct_tenant_entry_without_owner_impersonat
     assert await dispatch.dispatch_bases_once(object(), stop=Event()) == (1, None)
     args = discovery.selected.request_tenant_cleanup.call_args.args
     assert args[0] == 'shared' and args[1].user_id == 'admin' and args[1].tenant_id == 'target'
+    discovery.selected.request_owner_cleanup.assert_not_awaited()
+
+
+async def test_ordinary_parent_resumes_existing_id_as_original_editor(discovery):
+    first, = discovery.records.query.return_value.items
+    discovery.records.query.return_value = Page((
+        {**first, 'cleanup_kind': 'ordinary', 'purpose': None, 'owner_user_id': None},
+    ))
+    discovery.selected.resume_request = AsyncMock()
+    assert await dispatch.dispatch_bases_once(object(), stop=Event()) == (1, None)
+    (index, knowledge_id, actor), _ = discovery.selected.resume_request.await_args
+    assert (index, knowledge_id, actor.user_id, actor.tenant_id) == ('private', 2, 'admin', 'target')
     discovery.selected.request_owner_cleanup.assert_not_awaited()

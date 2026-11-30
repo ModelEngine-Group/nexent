@@ -54,7 +54,7 @@ def _prepare_scope(tool, user_id: str, tenant_id: str, document_paths, *, contex
             allowed=[],
             display_name_to_index={},
             usage=tool.usage,
-            native_documents=environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED,
+            native_documents=True,
             # Match the SDK constructor before the strict wire contract sees the value.
             top_k=max(1, min(int(params.get("top_k") or 3), 100)),
             **{name: params[name] for name in ("search_mode", "rerank", "rerank_model_name") if name in params},
@@ -97,7 +97,7 @@ async def prepare_knowledge_search(tool, user_id: str, tenant_id: str, document_
     try:
         async with asyncio.timeout(context.remaining()):
             scope = await run_blocking("prepare-knowledge-scope", _prepare_scope, tool, user_id, tenant_id, document_paths,
-                                       context=context, lane="control-io", owner="management.knowledge_base")
+                                       context=context, lane="data-process", owner="management.knowledge_base")
             context.remaining()
             if not scope:
                 return False

@@ -36,7 +36,7 @@ def management_capacity(mocker):
             'statistics': {'record_count': key*2, 'source_count': key, 'size_bytes': 1024*key}} for key, r in enumerate(rows, 1)])))
 
     async def blocking(name, callback, *args, **kwargs):
-        assert kwargs.pop('lane') == 'control-io' and kwargs.pop('owner') == 'management.knowledge_base'
+        assert kwargs.pop('lane') == 'data-process' and kwargs.pop('owner') == 'management.knowledge_base'
         return callback(*args, **kwargs)
 
     mocker.patch.object(module, 'run_blocking', side_effect=blocking)

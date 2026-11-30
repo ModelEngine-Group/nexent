@@ -62,7 +62,7 @@ async def resolve_upload_context(index_name, actor):
     try:
         async with asyncio.timeout(context.remaining()):
             return await run_blocking('upload-context', UploadContextReader().read, index_name, actor,
-                                      context=context, lane='control-io', owner='management.file')
+                                      context=context, lane='data-process', owner='management.file')
     except (TimeoutError, DeadlineExceeded) as error:
         logger.warning('upload_context_timeout operation_id=%s phase=metadata threshold_seconds=10 exception_type=%s',
                        context.operation_id, type(error).__name__)

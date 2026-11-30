@@ -50,7 +50,7 @@ bash deploy.sh \
 
 `/path/to/previous/nexent` 必须是上一版已解压部署包的实际根目录，且包含 `deploy/env/.env`。`--reuse-from` 会复用旧包的 `.env`、`monitoring.env` 和 Docker 部署选项，`--load-images` 会加载新包中的镜像。ARM64 服务器应使用对应的 `arm64` 包名。
 
-升级时由 `nexent-config` 执行数据库自动迁移，其他后端容器会等待迁移达到目标状态。已合并的 SQL 文件不可修改、改名或删除。
+升级时由 `nexent-management` 执行数据库自动迁移，其他后端容器等待 Management 就绪。数据库结构变更使用新增迁移，保留已合并的 SQL 文件。
 
 ## 3. 升级后检查
 

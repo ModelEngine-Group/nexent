@@ -25,7 +25,7 @@ from infrastructure.agent_model_config import normalize_model_revision
 logger = logging.getLogger(__name__)
 
 
-def _identity(hit):
+def knowledge_hit_identity(hit):
     return hit.knowledge_id, hit.file_id or "", hit.file_version if hit.file_version is not None else -1, hit.chunk_id
 
 
@@ -62,7 +62,7 @@ class KnowledgeToolSearch:
                     "score_details": {**hit.score_details, "model_score": hit.score,
                                       "model_score_kind": hit.score_kind, "model_rank": position},
                 }))
-        return sorted(ranked, key=lambda hit: (-hit.score, _identity(hit)))[:limit]
+        return sorted(ranked, key=lambda hit: (-hit.score, knowledge_hit_identity(hit)))[:limit]
 
     async def pin_legacy_image(self, locator, *, context):
         if not isinstance(locator, KnowledgeLegacyImageLocator):

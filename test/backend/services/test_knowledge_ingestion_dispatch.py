@@ -8,8 +8,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from contracts.errors.exceptions import (
+    RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError,
+    RuntimeUpstreamError,
+)
 from management.services.knowledge_base import ingestion_dispatch as dispatch
-from nexent.storage.errors import Conflict, OutcomeUnknown, ScopeDenied, Unavailable
+from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, OutcomeUnknown, ScopeDenied, Unavailable
 from nexent.storage.models import Page
 
 
@@ -19,8 +24,9 @@ def cycle(monkeypatch):
     monkeypatch.setattr(dispatch, 'dispatch_bases_once', AsyncMock(return_value=(0, None)))
     events = []
     rows = [
-        {"file_id": c * 32, "tenant_id": "tenant-" + c, "user_id": "user-" + c, 'operation': 'ingest'}
-        for c in ("a", "b")
+        {"file_id": c * 32, "tenant_id": "tenant-" + c, "knowledge_id": knowledge_id,
+         "user_id": "user-" + c, 'operation': 'ingest'}
+        for knowledge_id, c in enumerate(("a", "b"), start=1)
     ]
     records = Mock()
     records.query.return_value = Page(tuple(rows), "next-page")
@@ -35,7 +41,7 @@ def cycle(monkeypatch):
 
     async def blocking(name, fn, *args, **kwargs):
         assert (
-            kwargs.pop("lane") == "control-io"
+            kwargs.pop("lane") == "data-process"
             and kwargs.pop("owner") == "management.knowledge_base"
         )
         return fn(*args, **kwargs)
@@ -120,15 +126,49 @@ async def test_serve_preserves_cursor_then_wraps_without_replaying_submit(cycle)
     ]
 
 
+async def test_base_deletion_runs_while_another_base_is_ingesting(cycle, monkeypatch):
+    stop = Event()
+    ingesting = asyncio.Event()
+    deleting = asyncio.Event()
+
+    async def ingest(*args, **kwargs):
+        ingesting.set()
+        await deleting.wait()
+        stop.set()
+
+    async def delete(*args, **kwargs):
+        await ingesting.wait()
+        deleting.set()
+        return 1, None
+
+    cycle.coordinator.advance.side_effect = ingest
+    monkeypatch.setattr(dispatch, 'dispatch_bases_once', delete)
+    await asyncio.wait_for(dispatch.serve(cycle.coordinator, stop=stop, poll_seconds=0.01), timeout=1)
+    assert deleting.is_set()
+
+
 @pytest.mark.parametrize(
     "error", [Unavailable(), Conflict(), OutcomeUnknown(), ScopeDenied()]
 )
 async def test_failure_ends_dispatch_without_retry_or_next_file(cycle, error):
+    cycle.rows[1]["knowledge_id"] = cycle.rows[0]["knowledge_id"]
     cycle.coordinator.advance.side_effect = error
     with pytest.raises(type(error)):
         await dispatch.serve(cycle.coordinator, stop=Event())
     cycle.coordinator.advance.assert_awaited_once()
     cycle.records.query.assert_called_once()
+
+
+@pytest.mark.parametrize("error", [
+    DeadlineExceeded(),
+    RuntimeServiceTimeoutError(),
+    RuntimeServiceUnavailableError(),
+    RuntimeUpstreamError(503, b"", {}),
+])
+async def test_ingestion_transport_failure_allows_next_file(cycle, error):
+    cycle.coordinator.advance.side_effect = [error, None]
+    assert await dispatch.dispatch_once(cycle.coordinator, stop=Event()) == (1, "next-page")
+    assert cycle.coordinator.advance.await_count == 2
 
 
 async def test_stopped_dispatch_does_not_open_storage(cycle):
@@ -176,6 +216,7 @@ async def test_disabled_lifespan_does_not_construct_coordinator(cycle, monkeypat
 
 async def test_failed_task_stays_failed_and_logs_only_exception_type(cycle, caplog):
     app = SimpleNamespace(state=SimpleNamespace())
+    cycle.rows[1]["knowledge_id"] = cycle.rows[0]["knowledge_id"]
     cycle.coordinator.advance.side_effect = RuntimeError("private-source-token")
     with caplog.at_level("WARNING"):
         async with dispatch.ingestion_lifespan(
@@ -190,6 +231,19 @@ async def test_failed_task_stays_failed_and_logs_only_exception_type(cycle, capl
         "knowledge_ingestion_dispatch_failed" in caplog.text
         and "private-source-token" not in caplog.text
     )
+
+
+async def test_failed_discovery_logs_the_record_store_operation_id(cycle, monkeypatch, caplog):
+    error = Unavailable(operation_id="knowledge-base-discovery-test")
+    monkeypatch.setattr(dispatch, "dispatch_bases_once", AsyncMock(side_effect=error))
+    app = SimpleNamespace(state=SimpleNamespace())
+    async with dispatch.ingestion_lifespan(app, enabled=True, coordinator=cycle.coordinator):
+        (task,) = app.state.required_background_tasks
+        await asyncio.wait({task}, timeout=1)
+        await asyncio.sleep(0)
+        assert task.exception() is error
+    assert "knowledge_ingestion_dispatch_failed task=management-knowledge-ingestion" in caplog.text
+    assert "exception_type=Unavailable operation_id=knowledge-base-discovery-test uptime_ms=" in caplog.text
 
 
 def test_default_coordinator_uses_shared_parser_version_and_agentos_transport(
@@ -226,6 +280,34 @@ async def test_failed_dispatch_makes_ready_unavailable_but_keeps_liveness(cycle)
         ) as client:
             assert (await client.get("/health/ready")).status_code == 503
             assert (await client.get("/health/live")).status_code == 200
+
+
+async def test_failed_document_cleanup_keeps_management_ready(cycle, monkeypatch, caplog):
+    import httpx
+    from fastapi import FastAPI
+
+    from backend.http.server.health import install_health_contract
+
+    cycle.rows[0]["operation"] = "delete"
+    deletion = SimpleNamespace(advance=AsyncMock(side_effect=InvalidInput()))
+    monkeypatch.setattr(dispatch, "default_deletion_coordinator", Mock(return_value=deletion))
+    processed = asyncio.Event()
+
+    async def advance(*args, **kwargs):
+        processed.set()
+
+    cycle.coordinator.advance.side_effect = advance
+    app = FastAPI()
+    install_health_contract(app)
+    async with dispatch.ingestion_lifespan(app, enabled=True, coordinator=cycle.coordinator):
+        await asyncio.wait_for(processed.wait(), timeout=1)
+        (task,) = app.state.required_background_tasks
+        assert not task.done()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+            assert (await client.get("/health/ready")).status_code == 200
+        assert "knowledge_deletion_dispatch_item_failed" in caplog.text
+        assert deletion.advance.await_count == 1
+        assert cycle.coordinator.advance.call_args.args[0] == cycle.rows[1]["file_id"]
 
 
 @pytest.mark.parametrize("seconds", [True, 0, -1, float("nan"), float("inf"), 31])

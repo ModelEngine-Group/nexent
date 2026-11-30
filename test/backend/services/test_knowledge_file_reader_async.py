@@ -18,7 +18,7 @@ async def test_success_and_storage_failure_signal_owned_context(monkeypatch):
 
     async def blocking(name, fn, *args, **kwargs):
         assert (kwargs["lane"], kwargs["owner"]) == (
-            "control-io",
+            "data-process",
             "management.knowledge_base",
         )
         contexts.append(kwargs["context"])

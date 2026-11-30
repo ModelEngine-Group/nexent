@@ -30,7 +30,7 @@ def discovery(monkeypatch):
         finally: closed.append(True)
 
     async def blocking(name, function, **kwargs):
-        assert kwargs == {'lane': 'control-io', 'owner': 'management.knowledge.summary'}
+        assert kwargs == {'lane': 'data-process', 'owner': 'management.knowledge.summary'}
         return function()
     monkeypatch.setattr(module, 'summary_dispatch_ports', ports)
     monkeypatch.setattr(module, 'run_blocking', blocking)

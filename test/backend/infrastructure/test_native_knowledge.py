@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import json
 from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -166,7 +167,7 @@ def test_native_chunk_window_closes_latest_pit_and_projects_only_requested_rows(
             {"_index": "kb", "_id": "second", "_source": {"content": "old", "embedding": [1, 0]}, "sort": [1, 1]},
         ]}}
     total, rows = native_knowledge._native_window(es, grant, "source", 1, 1, context)
-    assert total == 2 and rows == [("second", {"id": "second", "content": "old"})]
+    assert total == 2 and rows == [("second", {"id": "second", "content": "old"}, None)]
     assert {"term": {"path_or_url": "source"}} in es.search.call_args.kwargs["query"]["bool"]["filter"]
     es.close_point_in_time.assert_called_once_with(id="pit-2")
 
@@ -246,8 +247,30 @@ def test_native_image_uses_image_vector_and_keeps_reference_out_of_public_chunks
     image = native_knowledge._native_image(source[native_knowledge.INGEST_IMAGE], grant.knowledge_id, source)
     assert image["image_ref"].model_dump() == image_ref and image["file_version"] == 3
     assert image["location"] == {"page_number": 7, "chunk_index": 2}
-    _, public = native_knowledge._native_chunk({"_id": source["id"], "_index": "kb", "_source": source}, grant, {generation})
+    index_uuid = Mock()
+    _, public, reference = native_knowledge._native_chunk(
+        {"_id": source["id"], "_index": "kb", "_source": source}, grant, {generation}, get_index_uuid=index_uuid
+    )
     assert native_knowledge.INGEST_IMAGE not in public and "multi_embedding" not in public
+    assert reference.image_ref.model_dump() == image_ref and reference.file_id == grant.file_id
+    index_uuid.assert_not_called()
+    source[native_knowledge.INGEST_IMAGE]["file_id"] = "c" * 32
+    with pytest.raises(Conflict):
+        native_knowledge._native_chunk(
+            {"_id": source["id"], "_index": "kb", "_source": source}, grant, {generation}, get_index_uuid=index_uuid
+        )
+
+
+def test_legacy_image_window_projects_locator_and_removes_raw_storage_address(fixture):
+    _, _, grant, _ = fixture
+    url = "s3://bucket/images_in_attachments/chart.png"
+    source = {"filename": "report.pdf", "path_or_url": "files/report.pdf",
+              "process_source": native_knowledge.IMAGE_PROCESS_SOURCE, "metadata": {"image_url": url},
+              "content": json.dumps({"image_url": url, "position": {"page_number": 2}})}
+    hit = {"_id": "legacy", "_index": "kb", "_source": source, "_seq_no": 5, "_primary_term": 1}
+    _, public, reference = native_knowledge._native_chunk(hit, grant, set(), get_index_uuid=lambda: "index-uuid")
+    assert reference.chunk_key == "legacy" and reference.sequence == 5 and reference.index_uuid == "index-uuid"
+    assert public["path_or_url"] == "files/report.pdf" and url not in json.dumps(public)
 
 
 def test_native_generation_filter_pins_each_published_batch_to_its_index(fixture):
@@ -299,6 +322,20 @@ def test_native_file_cleanup_rejects_other_identity_even_with_matching_generatio
         _native_target({"_index": "kb", "_id": identity, "_source": {
             native_knowledge.INGEST_GENERATION: generation, "id": identity, "index": 0,
         }}, grant, actor.tenant_id, {generation: 2})
+
+
+def test_native_file_cleanup_accepts_failed_upload_with_no_chunks(fixture):
+    es, actor, grant, context = fixture
+    generation = "a" * 32
+    marker = native_knowledge.INGEST_GENERATION
+    es.indices.get_mapping.return_value["kb"]["mappings"]["properties"][marker] = {"type": "keyword"}
+    es.open_point_in_time.return_value = {"id": "pit"}
+    es.search.return_value = {"hits": {"hits": []}}
+    es.count.return_value = {"count": 0, "_shards": {"failed": 0}}
+
+    assert _delete(es, grant, actor.tenant_id, {generation: 2}, context=context) == 0
+    es.bulk.assert_not_called()
+
 
 
 def test_legacy_source_delete_excludes_new_generations_and_checks_exact_absence(fixture):

@@ -180,7 +180,7 @@ async def write_quota(action, tenant, actor, payload):
     try:
         async with asyncio.timeout(context.remaining()):
             return await run_blocking('quota-write', QuotaWriter().run, action, tenant, actor, payload,
-                                      context=context, lane='control-io', owner='management.quota')
+                                      context=context, lane='data-process', owner='management.quota')
     except (TimeoutError, DeadlineExceeded) as error:
         logger.warning('quota_write_timeout operation_id=%s phase=configuration threshold_seconds=30 exception_type=%s',
                        context.operation_id, type(error).__name__)

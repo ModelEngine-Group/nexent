@@ -99,12 +99,16 @@ def test_fenced_parser_root_does_not_discover_or_consume_more_work(cycle, mocker
     consume.assert_not_called()
 
 
-def test_storage_error_exits_without_retry(mocker):
+def test_storage_error_exits_without_retry(mocker, caplog):
     stop = Event()
     wait = mocker.patch.object(stop, "wait")
-    dispatch = mocker.patch.object(root, "dispatch_ready", side_effect=Unavailable())
+    dispatch = mocker.patch.object(
+        root, "dispatch_ready", side_effect=Unavailable(operation_id="cleanse-discovery-test")
+    )
     with pytest.raises(Unavailable):
         root.serve(stop, owner_id="worker", parser_version="v1", poll_seconds=0.1)
+    assert "cleanse_root_dispatch_stopped pid=" in caplog.text
+    assert "operation_id=cleanse-discovery-test exception_type=Unavailable uptime_ms=" in caplog.text
     dispatch.assert_called_once()
     wait.assert_not_called()
 

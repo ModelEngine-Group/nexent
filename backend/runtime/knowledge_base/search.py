@@ -154,7 +154,7 @@ class KnowledgeSearchService:
             value = method(*args, context=context, **kwargs)
             context.remaining()
             return value
-        return await run_blocking("knowledge-search", execute, lane="control-io", owner="runtime.knowledge_base")
+        return await run_blocking("knowledge-search", execute, lane="data-process", owner="runtime.knowledge_base")
 
     async def _grant(self, request, actor):
         grant = await self.client.authorize_knowledge_search(

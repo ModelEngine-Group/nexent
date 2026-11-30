@@ -81,7 +81,7 @@ def create_knowledge_authorization_router(service=authorize_knowledge, search_se
                     payload,
                     actor,
                     context=context,
-                    lane="control-io",
+                    lane="data-process",
                     owner="management.knowledge_base",
                 )
         except HTTPException:

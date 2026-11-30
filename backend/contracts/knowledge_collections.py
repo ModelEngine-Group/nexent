@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Bounded current collection setup ownership, without replayable input data."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from contracts.agentos_knowledge import (
     Contract,
@@ -139,6 +139,7 @@ class KnowledgeCollectionsDescribe(PinnedKnowledgeCollections):
     view: Literal['resources', 'inventory'] = 'resources'
     include_statistics: bool = False
     include_vector_media: bool = False
+    listing_operation_id: str | None = Field(default=None, pattern=r'^knowledge-list-[0-9a-f]{32}$')
 
     @model_serializer(mode="wrap")
     def serialize_describe(self, handler):
@@ -149,7 +150,19 @@ class KnowledgeCollectionsDescribe(PinnedKnowledgeCollections):
             result.pop("selected_files", None)
         if not self.include_vector_media:
             result.pop("include_vector_media", None)
+        if self.listing_operation_id is None:
+            result.pop("listing_operation_id", None)
         return result
+
+
+class KnowledgeListStatisticsRequest(Contract):
+    knowledge_ids: list[Annotated[int, Field(gt=0, le=2**31 - 1)]] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode='after')
+    def distinct_ids(self):
+        if len(set(self.knowledge_ids)) != len(self.knowledge_ids):
+            raise ValueError('Expected distinct knowledge IDs')
+        return self
 
 
 class KnowledgeCollectionsUsage(PinnedKnowledgeCollections):
@@ -193,12 +206,6 @@ class KnowledgeCollectionMetrics(Contract):
     cache_hit_count: int = Field(ge=0)
     source_count: int = Field(ge=0)
     process_source: str = Field(max_length=32766)
-    embedding_model_name: str = Field(max_length=32766)
-
-
-class KnowledgeModelDisplay(Contract):
-    display_name: str | None = ''
-    is_multimodal: bool = False
 
 
 class KnowledgeVectorMedia(Contract):
@@ -213,7 +220,6 @@ class KnowledgeCollectionDescription(KnowledgeCollectionLookup):
     metric: Literal['cosine'] | None = None
     statistics: KnowledgeCollectionMetrics | None = None
     statistics_error: Literal['unavailable', 'conflict', 'not_found', 'unsupported', 'invalid_input'] | None = None
-    model_display: KnowledgeModelDisplay | None = None
     vector_media: KnowledgeVectorMedia | None = None
 
     @model_serializer(mode="wrap")
@@ -227,7 +233,7 @@ class KnowledgeCollectionDescription(KnowledgeCollectionLookup):
     def confirmed_presence(self):
         if self.present and self.metric != 'cosine' or not self.present and any(
             value is not None for value in (self.dimensions, self.metric, self.statistics, self.statistics_error,
-                                             self.model_display, self.vector_media)
+                                             self.vector_media)
         ):
             raise ValueError('Collection metadata must match confirmed presence')
         if self.statistics is not None and self.statistics_error is not None:

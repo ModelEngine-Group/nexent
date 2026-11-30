@@ -46,7 +46,7 @@ async def setup(monkeypatch):
     state = KnowledgeBaseDeleteState(**lookup.model_dump(), status='cleanup_pending')
     grant = KnowledgeBaseDeleteGrant(knowledge_id=1, collection='authorized-only')
     manager = ThreadManager(service_name='kb-collection-http-ut', lane_policies={
-        'control-io': LanePolicy(name='control-io', max_workers=1, max_queue_size=8,
+        'data-process': LanePolicy(name='data-process', max_workers=1, max_queue_size=8,
                                 queue_timeout_seconds=1, cancel_grace_seconds=1, shutdown_grace_seconds=2),
     })
     manager.start()

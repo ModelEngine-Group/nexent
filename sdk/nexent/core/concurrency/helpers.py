@@ -35,6 +35,7 @@ def get_fallback_thread_manager():
                         ("model-tool-io", 4, 16),
                         ("model-embedding", 4, 16),
                         ("control-io", 16, 8),
+                        ("data-process", 4, 16),
                         ("evaluation", 2, 8),
                         ("background-service", 12, 4),
                         ("mcp-session", 4, 0),

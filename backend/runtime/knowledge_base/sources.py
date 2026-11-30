@@ -176,7 +176,7 @@ class KnowledgeSourcesService:
                     actor,
                     grant,
                     context=context,
-                    lane="control-io",
+                    lane="data-process",
                     owner="runtime.knowledge_base",
                 )
                 if await self._grant(request, actor) != grant:

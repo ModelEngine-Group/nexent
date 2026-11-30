@@ -35,7 +35,7 @@ def create_file_cleanse_router(service=None):
                 payload, actor = await read_agentos_callback(request, operation, schema, max_bytes=16384)
                 state = await run_blocking(
                     "agentos-file-cleanse", action, payload, tenant_id=actor.tenant_id, user_id=actor.user_id,
-                    context=context, lane="control-io", owner="management.file_cleanse",
+                    context=context, lane="data-process", owner="management.file_cleanse",
                 )
                 return JSONResponse(jsonable_encoder(state), status_code=status)
         except HTTPException:

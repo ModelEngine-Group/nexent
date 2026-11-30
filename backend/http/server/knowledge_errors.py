@@ -8,6 +8,7 @@ from contracts.errors.exceptions import (
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
+from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut
 from nexent.storage.errors import (
     CapabilityUnsupported,
     Conflict,
@@ -25,6 +26,12 @@ logger = logging.getLogger(__name__)
 
 
 def knowledge_error(error, *, prefix="KNOWLEDGE"):
+    if isinstance(error, (ThreadCapacityExceeded, ThreadQueueTimedOut)):
+        return JSONResponse(
+            {"code": prefix + "_BUSY", "retryable": True},
+            status_code=503,
+            headers={"Retry-After": "1"},
+        )
     for kind, status, code in (
         (ScopeDenied, 403, "KNOWLEDGE_FORBIDDEN"),
         (NotFound, 404, "KNOWLEDGE_NOT_FOUND"),

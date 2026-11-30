@@ -9,6 +9,7 @@ from contracts.errors.exceptions import RuntimeUpstreamError
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.storage.errors import Conflict, NotFound, ScopeDenied
 from nexent.storage.models import OperationContext
+from runtime.knowledge_base.tool_search import knowledge_hit_identity
 
 
 class RuntimeKnowledgeTool:
@@ -57,6 +58,7 @@ class RuntimeKnowledgeTool:
     def _row(hit, legacy=None):
         document = hit.public_document or {}
         return {
+            "citation_identity": knowledge_hit_identity(hit),
             "content": hit.content, "filename": hit.filename, "source_type": "file",
             "path_or_url": document.get("path_or_url", ""),
             "score": hit.score, "score_details": {**hit.score_details, "score_kind": hit.score_kind},

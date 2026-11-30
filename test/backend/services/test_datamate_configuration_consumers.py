@@ -40,7 +40,7 @@ async def test_explicit_url_skips_configuration_storage(service):
     factory.return_value.get_user_indices.return_value = ["external-kb"]
 
     async def blocking(name, fn, *args, **kwargs):
-        assert kwargs["lane"] == "control-io"
+        assert kwargs["lane"] == "data-process"
         return fn(*args)
 
     module.run_blocking = blocking
@@ -65,7 +65,7 @@ async def test_connection_configuration_runs_in_control_lane(service):
 
     module.run_blocking = blocking
     assert await module.check_datamate_connection("tenant-a") == (True, "")
-    assert reads[0] == ("datamate-read-url", "control-io", "management.knowledge_base")
+    assert reads[0] == ("datamate-read-url", "data-process", "management.knowledge_base")
     module.datamate_configuration_url.assert_called_once_with("tenant-a")
 
 
@@ -85,7 +85,7 @@ async def test_file_list_constructs_configured_client_in_control_lane(service):
         "external-kb", "tenant-a"
     ) == {"status": "success", "files": [{"id": "file-a"}]}
     assert operations == [
-        ("datamate-configure-client", "control-io"),
-        ("datamate-list-files", "control-io"),
+        ("datamate-configure-client", "data-process"),
+        ("datamate-list-files", "data-process"),
     ]
     module.datamate_configuration_url.assert_called_once_with("tenant-a")

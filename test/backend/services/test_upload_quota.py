@@ -32,7 +32,7 @@ def quota(mocker):
     contexts = []
 
     async def blocking(name, action, *args, **kwargs):
-        assert kwargs.pop('lane') == 'control-io' and kwargs.pop('owner') == 'management.file'
+        assert kwargs.pop('lane') == 'data-process' and kwargs.pop('owner') == 'management.file'
         contexts.append(kwargs['context'])
         return action(*args, **kwargs)
 

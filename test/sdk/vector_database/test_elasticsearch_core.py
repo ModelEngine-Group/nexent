@@ -1270,6 +1270,17 @@ def test_delete_documents_success(elasticsearch_core_instance):
         mock_delete.assert_called_once()
 
 
+@pytest.mark.parametrize("ignore_missing", [True, False])
+def test_delete_documents_opt_in_treats_missing_projection_as_empty(elasticsearch_core_instance, caplog, ignore_missing):
+    error = exceptions.NotFoundError(404, "not found", {})
+    error.body = {"error": {"type": "index_not_found_exception"}}
+    with patch.object(elasticsearch_core_instance.client, "delete_by_query", side_effect=error):
+        assert elasticsearch_core_instance.delete_documents(
+            "nexent_tag_projection", "synthetic-resource", ignore_missing_index=ignore_missing,
+        ) == 0
+    assert ("Error deleting documents" not in caplog.text) == ignore_missing
+
+
 @pytest.mark.parametrize("refresh", ["wait_for", False])
 def test_create_chunk_success(elasticsearch_core_instance, refresh):
     """Test creating a single chunk document."""

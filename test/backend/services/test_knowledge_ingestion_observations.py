@@ -6,11 +6,46 @@ from contracts.agentos_knowledge import KnowledgeJobState
 from contracts.knowledge_cleanse import KnowledgeCleanseState
 from nexent.storage.errors import Conflict
 
+from management.services.knowledge_base.file_projection import public_file_state
 from test.backend.infrastructure.test_knowledge_ingestion_records import (
     records,  # noqa: F401
 )
 from test.backend.services.test_cleanse_jobs import context
 from test.backend.services.test_knowledge_ingestion_journal import setup  # noqa: F401
+
+
+@pytest.mark.parametrize("execution_ended", [False, True])
+def test_unknown_cleanse_outcome_tracks_execution_end(setup, execution_ended):  # noqa: F811
+    journal, value, row, _, _ = setup
+    row = journal.begin_cleanse(
+        journal.admit(value, row, context=context()), context=context()
+    )
+    child = KnowledgeCleanseState(
+        **value._reference(), job_id=row["process_task_id"], status="running"
+    )
+    row = journal.observe_cleanse(row, child, context=context())
+    child = child.model_copy(update={
+        "execution_ended": execution_ended,
+        "reconcile_required": True,
+        "artifact_ownership_known": False,
+        "error_code": "CLEANSE_OUTCOME_UNKNOWN",
+    })
+
+    journal.observe_cleanse(row, child, context=context())
+    observed = journal.record(row["file_id"], context=context())
+    assert observed["cleanse_status"] == "running"
+    if execution_ended:
+        assert public_file_state(observed) == "PROCESS_FAILED"
+        assert observed["error_code"] == "CLEANSE_OUTCOME_UNKNOWN"
+        assert observed["error_stage"] == "PROCESS"
+        with pytest.raises(Conflict):
+            journal.reprocess(
+                observed, value.model_copy(update={"attempt": 2}), child, None,
+                context=context(),
+            )
+    else:
+        assert public_file_state(observed) == "PROCESSING"
+        assert observed["version"] == row["version"]
 
 
 def runtime_phase(s):

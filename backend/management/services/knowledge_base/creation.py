@@ -96,16 +96,16 @@ async def create_knowledge_base(knowledge_name, actor, *, embedding_model_id, em
             if quota_limit_bytes is not None:
                 values['quota_limit_bytes'] = quota_limit_bytes
             row = await run_blocking('knowledge-base-catalog-create', _create_directory, name, model, actor, values, ports,
-                                    context=context, lane='control-io', owner='management.knowledge_base')
+                                    context=context, lane='data-process', owner='management.knowledge_base')
             current = await run_blocking('knowledge-base-created-resource', reader.knowledge, row['index_name'], actor,
-                                        edit=True, context=context, lane='control-io', owner='management.knowledge_base')
+                                        edit=True, context=context, lane='data-process', owner='management.knowledge_base')
             if (current['knowledge_id'] != row['knowledge_id'] or current['index_name'] != row['index_name']
                 or current['tenant_id'] != actor.tenant_id or current['embedding_model_id'] != model.model_id):
                 raise Conflict()
             grant = chunks_resource_grant(current)
             result = await client.ensure_knowledge_collection(KnowledgeCollectionEnsure(
                 knowledge_id=grant.knowledge_id, expected_revision=grant.revision, dimensions=dimensions,
-                native_documents=environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED,
+                native_documents=True,
                 model_binding=ModelVersion(model_id=model.model_id, revision=model.revision)), actor.user_id, actor.tenant_id)
             context.remaining()
             if (not isinstance(result, KnowledgeCollectionEnsured) or result.knowledge_id != grant.knowledge_id

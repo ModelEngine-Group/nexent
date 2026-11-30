@@ -47,7 +47,7 @@ async def fetch_knowledge_content(request, *, user_id, tenant_id):
                 request,
                 ServicePrincipal(user_id, tenant_id),
                 context=context,
-                lane="control-io",
+                lane="data-process",
                 owner="management.knowledge_base",
             )
     except (TimeoutError, DeadlineExceeded) as error:

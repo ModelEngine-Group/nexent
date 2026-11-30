@@ -120,7 +120,7 @@ class PublishedKnowledgeReader:
             result = method(*args, context=context)
             context.remaining()
             return result
-        return await run_blocking(cls.operation_name, execute, lane='control-io', owner='runtime.knowledge_base')
+        return await run_blocking(cls.operation_name, execute, lane='data-process', owner='runtime.knowledge_base')
 
 
 class KnowledgeSampleService(PublishedKnowledgeReader):

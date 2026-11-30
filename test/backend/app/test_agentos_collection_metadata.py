@@ -19,7 +19,6 @@ from contracts.knowledge_collections import (
     KnowledgeCollectionsDescribe,
     KnowledgeCollectionsDescribed,
     KnowledgeCollectionsGrant,
-    KnowledgeModelDisplay,
 )
 from fastapi import FastAPI
 from management.api.knowledge_base.agentos_authorization import (
@@ -82,20 +81,17 @@ def test_absence_cannot_carry_statistics_or_dimensions():
         KnowledgeCollectionDescription(knowledge_id=1, expected_revision='a' * 64, present=False, dimensions=3)
 
 
-def test_statistics_error_and_display_contracts_never_carry_provider_details():
+def test_statistics_contract_never_carries_model_metadata_or_provider_details():
     metrics = KnowledgeCollectionMetrics(record_count=1, size_bytes=10, created_at_ms=100, query_count=0,
-        cache_hit_count=0, source_count=1, process_source='Clean', embedding_model_name='repo/embed')
+        cache_hit_count=0, source_count=1, process_source='Clean')
     with pytest.raises(ValidationError, match='mutually exclusive'):
         KnowledgeCollectionDescription(knowledge_id=1, expected_revision='a' * 64, present=True,
             metric='cosine', statistics=metrics, statistics_error='unavailable')
     with pytest.raises(ValidationError):
-        KnowledgeModelDisplay(display_name='Visible', api_key='secret')
-    with pytest.raises(ValidationError):
         KnowledgeCollectionDescription(knowledge_id=1, expected_revision='a' * 64, present=True,
             metric='cosine', statistics_error='provider url or exception text')
-    with pytest.raises(ValidationError):
-        KnowledgeCollectionDescription(knowledge_id=1, expected_revision='a' * 64, present=False,
-            model_display=KnowledgeModelDisplay())
+    with pytest.raises(ValidationError, match='extra_forbidden'):
+        KnowledgeCollectionMetrics.model_validate({**metrics.model_dump(), 'embedding_model_name': 'repo/embed'})
 
 
 @pytest.mark.asyncio
@@ -107,7 +103,7 @@ async def test_signed_callback_preserves_view_and_uses_managed_si_action(protoco
     def action(payload, actor, *, context):
         calls.append((payload, actor, context)); return grant
     async def blocking(name, function, *args, **kwargs):
-        assert kwargs.pop('lane') == 'control-io' and kwargs.pop('owner') == 'management.knowledge_base'
+        assert kwargs.pop('lane') == 'data-process' and kwargs.pop('owner') == 'management.knowledge_base'
         return function(*args, **kwargs)
     mocker.patch('management.api.knowledge_base.agentos_authorization.run_blocking', side_effect=blocking)
     app = FastAPI(root_path='/api'); app.include_router(create_knowledge_authorization_router(metadata_service=action))

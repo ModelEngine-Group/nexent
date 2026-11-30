@@ -135,7 +135,7 @@ async def submit_knowledge_files(
                                 resolve,
                                 details,
                                 bound,
-                                lane="control-io",
+                                lane="data-process",
                                 owner="management.knowledge_base",
                             )
                             if "stage_id" in selected:

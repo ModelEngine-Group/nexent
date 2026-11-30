@@ -55,7 +55,7 @@ async def create_manual_chunk(index_name, payload, actor, *, reader=None, client
     try:
         async with asyncio.timeout(threshold):
             row = await run_blocking("knowledge-public-chunk-create-resource", reader.knowledge,
-                index_name, actor, edit=True, context=context, lane="control-io", owner="management.knowledge_base")
+                index_name, actor, edit=True, context=context, lane="data-process", owner="management.knowledge_base")
             try:
                 grant = chunks_resource_grant(row)
                 source = build_chunk_payload({"id": payload.chunk_id or "chunk_"+uuid4().hex, "content": payload.content,
@@ -64,7 +64,7 @@ async def create_manual_chunk(index_name, payload, actor, *, reader=None, client
                 key = public_chunk_key(source["id"])
                 request = ChunkMutationLookup(knowledge_id=grant.knowledge_id, chunk_id=key, operation="create",
                                               resource_revision=grant.revision,
-                                              native_documents=environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED)
+                                              native_documents=True)
                 target = await client.inspect_knowledge_chunk(request, actor.user_id, actor.tenant_id)
                 context.remaining()
                 if not isinstance(target, ChunkMutationTarget) or any(

@@ -12,7 +12,6 @@ from contracts.knowledge_collections import (
     KnowledgeCollectionGrant,
     KnowledgeCollectionsDescribe,
     KnowledgeCollectionsGrant,
-    KnowledgeModelDisplay,
     KnowledgeVectorMedia,
 )
 from nexent.storage.errors import (
@@ -51,8 +50,7 @@ def boundary(mocker):
             collection_exists=Mock(return_value=True),
             describe_collection=Mock(return_value=VectorCollectionInfo(grant.collection, None, 'cosine')),
             statistics=Mock(return_value=VectorCollectionStatistics(grant.collection, 4, 10, 100, 0, 0, (
-                VectorFieldStatistics('source', 2, ('a', 'b')), VectorFieldStatistics('processor', 1, ('Clean',)),
-                VectorFieldStatistics('model', 1, ('repo/model',))))))
+                VectorFieldStatistics('source', 2, ('a', 'b')), VectorFieldStatistics('processor', 1, ('Clean',))))))
 
     @contextmanager
     def ports(principal, grant, *, context):
@@ -65,12 +63,11 @@ def boundary(mocker):
 
     async def blocking(name, action, *args, **kwargs):
         assert name == 'knowledge-collection-describe'
-        assert kwargs.pop('lane') == 'control-io' and kwargs.pop('owner') == 'runtime.knowledge_base'
+        assert kwargs.pop('lane') == 'data-process' and kwargs.pop('owner') == 'runtime.knowledge_base'
         return action(*args, **kwargs)
 
     worker = mocker.patch.object(module, 'run_blocking', side_effect=blocking)
-    display = Mock(return_value=KnowledgeModelDisplay(display_name='Authorized', is_multimodal=True))
-    service = module.KnowledgeCollectionMetadataService(client, ports=ports, display=display)
+    service = module.KnowledgeCollectionMetadataService(client, ports=ports)
     request = KnowledgeCollectionsDescribe(knowledge_ids=[2, 1], expected_revisions={1: 'a' * 64, 2: 'b' * 64})
     return SimpleNamespace(**locals())
 
@@ -80,7 +77,7 @@ async def invoke(s):
 
 
 @pytest.mark.asyncio
-async def test_batch_preserves_order_empty_model_and_only_two_authorization_roundtrips(boundary):
+async def test_batch_preserves_order_and_only_two_authorization_roundtrips(boundary):
     s = boundary
     result = await invoke(s)
     assert [item.knowledge_id for item in result.items] == [2, 1]
@@ -92,7 +89,6 @@ async def test_batch_preserves_order_empty_model_and_only_two_authorization_roun
     assert s.worker.await_count == 1
     for port in s.vectors.values():
         port.statistics.assert_not_called()
-    s.display.assert_not_called()
 
 
 async def test_vector_media_inventory_only_counts_physical_embeddings_for_selected_kb(boundary):
@@ -110,7 +106,6 @@ async def test_vector_media_inventory_only_counts_physical_embeddings_for_select
         assert [query.args[1].terms[-1].value for query in (text, image)] == ["text", "image"]
         assert all(query.kwargs["vectors_only"] for query in (total, text, image))
         port.statistics.assert_not_called()
-    s.display.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -119,15 +114,12 @@ async def test_statistics_uses_finite_neutral_summaries(boundary):
     s.request.include_statistics = True
     result = await invoke(s)
     stats = result.items[0].statistics
-    assert (stats.record_count, stats.source_count, stats.process_source, stats.embedding_model_name) == (4, 2, 'Clean', 'repo/model')
+    assert (stats.record_count, stats.source_count, stats.process_source) == (4, 2, 'Clean')
     assert stats.size_bytes == 10 and stats.query_count == stats.cache_hit_count == 0
     fields = s.vectors[2].statistics.call_args.args[1]
-    assert [field.name for field in fields] == ['source', 'processor', 'model']
+    assert [field.name for field in fields] == ['source', 'processor']
     assert fields[0].paths == (('location', 'nexent_public_chunk_v1', 'path_or_url'), ('location', 'path_or_url'))
-    assert result.items[0].model_display.display_name == 'Authorized'
-    assert s.display.call_count == 2
-    assert s.display.call_args_list[0].args == (s.actor, s.grants.knowledge_bases[1])
-    assert s.display.call_args_list[0].kwargs['context'] is s.contexts[0]
+    assert 'model' not in result.model_dump_json()
 
 
 @pytest.mark.asyncio
@@ -177,17 +169,16 @@ async def test_invalid_or_unavailable_provider_response_stops_the_batch(boundary
 @pytest.mark.asyncio
 @pytest.mark.parametrize('error,code', [(Unavailable(), 'unavailable'), (Conflict(), 'conflict'),
     (NotFound(), 'not_found'), (CapabilityUnsupported(), 'unsupported'), (InvalidInput(), 'invalid_input')])
-async def test_optional_statistics_failure_preserves_each_item_and_model_display(boundary, error, code):
+async def test_optional_statistics_failure_preserves_each_item(boundary, error, code):
     s = boundary
     s.request.include_statistics = True
     s.vectors[2].statistics.side_effect = error
     result = await invoke(s)
     failed, healthy = result.items
     assert failed.present and failed.statistics is None and failed.statistics_error == code
-    assert failed.model_display.display_name == 'Authorized'
     assert healthy.statistics.record_count == 4 and healthy.statistics_error is None
     assert s.opened == s.closed == [2, 1] and s.client.authorize_collection_metadata.await_count == 2
-    assert s.vectors[2].statistics.call_count == 1 and s.display.call_count == 2
+    assert s.vectors[2].statistics.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -208,7 +199,6 @@ async def test_optional_statistics_never_hides_deadline_scope_or_cancellation(bo
     with pytest.raises(type(error)):
         await invoke(s)
     assert s.opened == s.closed == [2]
-    s.display.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -249,14 +239,44 @@ async def test_expired_parent_never_starts_authorization(boundary):
 
 async def test_native_metadata_selects_original_index_ports(boundary, monkeypatch):
     s = boundary
-    native = Mock(side_effect=s.ports)
+    native = Mock(side_effect=lambda actor, resource, *, context, statistics: s.ports(actor, resource, context=context))
     monkeypatch.setattr(module, "native_collection_analytics", native)
     s.service.ports = Mock(side_effect=AssertionError("Managed collection should not be consulted"))
     for port in s.vectors.values():
         port.vector_media = Mock(return_value=KnowledgeVectorMedia(text=2, image=1, unclassified=0))
+        port.catalog_statistics = Mock(return_value=module._metrics(
+            port.statistics.return_value, next(iter(port.scope.namespaces)), None,
+        ))
     s.request = s.request.model_copy(update={"native_documents": True, "include_vector_media": True,
                                            "include_statistics": True})
     result = await invoke(s)
     assert native.call_count == 2 and [row.statistics.record_count for row in result.items] == [4, 4]
     assert all(row.vector_media.image == 1 for row in result.items)
     s.service.ports.assert_not_called()
+
+
+async def test_native_listing_batches_ports_and_projects_one_statistics_error(boundary, monkeypatch):
+    s = boundary
+
+    @contextmanager
+    def batch(actor, resources, *, context, statistics):
+        assert actor == s.actor
+        assert statistics is True
+        assert [resource.knowledge_id for resource in resources] == [2, 1]
+        yield s.vectors
+
+    monkeypatch.setattr(module, 'native_collections_analytics', batch)
+    statistics = Mock(return_value={'two': Unavailable(), 'one': module._metrics(
+        s.vectors[1].statistics.return_value, "one", None,
+    )})
+    monkeypatch.setattr(module, 'native_statistics', statistics)
+    s.request = s.request.model_copy(update={'native_documents': True, 'include_statistics': True})
+
+    result = await invoke(s)
+
+    statistics.assert_called_once()
+    assert statistics.call_args.args[0] == [s.vectors[2], s.vectors[1]]
+    assert result.items[0].knowledge_id == 2 and result.items[0].statistics_error == 'unavailable'
+    assert result.items[1].knowledge_id == 1 and result.items[1].statistics.record_count == 4
+    assert [field.name for field in statistics.call_args.args[1]] == ['source', 'processor']
+    assert s.client.authorize_collection_metadata.await_count == 2

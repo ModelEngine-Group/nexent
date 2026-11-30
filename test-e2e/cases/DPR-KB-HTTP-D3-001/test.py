@@ -38,6 +38,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
     from contracts.constants import environment
     from contracts.errors.exceptions import RuntimeUpstreamError
     from contracts.knowledge_cleanse import KnowledgeCleanseRequest
+    from contracts.knowledge_deletion import KnowledgeDeletionIntent
     from coordinator_probe import check_management_coordinator
     from fastapi import FastAPI
     from management.api.knowledge_base.agentos_authorization import (
@@ -163,11 +164,18 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
                 cleanse_jobs,
             ):
                 table.create(connection)
-            connection.exec_driver_sql(
-                (
-                    root / "deploy/sql/migrations/v2.9.0_017_runtime_knowledge_jobs.sql"
-                ).read_text(encoding="utf-8")
-            )
+            migrations = root / "deploy/sql/migrations"
+            for name in (
+                "v2.9.0_017_runtime_knowledge_jobs.sql",
+                "v2.9.0_022_knowledge_progress_snapshot.sql",
+                "v2.9.0_027_runtime_knowledge_base_deletion.sql",
+                "v2.9.0_030_runtime_chunk_mutations.sql",
+                "v2.9.0_031_runtime_collection_setup.sql",
+                "v2.9.0_032_legacy_knowledge_file_identity.sql",
+                "v2.9.0_033_activate_legacy_file_identity.sql",
+                "v2.9.0_034_runtime_native_chunk_mutations.sql",
+            ):
+                connection.exec_driver_sql((migrations / name).read_text(encoding="utf-8"))
             connection.execute(
                 UserTenant.__table__.insert().values(
                     user_tenant_id=1,
@@ -246,11 +254,12 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
 
         model_loads = []
 
-        def load_model(model_id, tenant_id):
-            model_loads.append((model_id, tenant_id))
-            assert model_id == 2 and tenant_id == "tenant-a"
+        def load_model(model_id, actor, *, context):
+            context.remaining()
+            model_loads.append((model_id, actor.tenant_id))
+            assert model_id == 2 and actor.tenant_id == "tenant-a"
             return {
-                "tenant_id": tenant_id,
+                "tenant_id": actor.tenant_id,
                 "model_type": "embedding",
                 "delete_flag": "N",
                 "update_time": "model-v1",
@@ -297,6 +306,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
             manager = ThreadManager(
                 service_name="kb-http-proof",
                 lane_policies={
+                    "data-process": LanePolicy("data-process", 4, 16, queue_timeout_seconds=5),
                     "control-io": LanePolicy(
                         name="control-io",
                         max_workers=4,
@@ -399,11 +409,16 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
 
                 # The direct record assertion runs outside the ASGI event loop below.
                 assert len(model_loads) == 3
+                intent = KnowledgeDeletionIntent(
+                    knowledge_id=1, file_id=request.file_id, file_version=0,
+                    user_id="user-a", scope="full", index_name="kb-one",
+                    filename="source.txt", source=source,
+                )
                 with engine.begin() as connection:
                     connection.execute(
-                        KnowledgeFileLifecycle.__table__.update().values(
-                            status="DELETE_REQUESTED"
-                        )
+                        KnowledgeFileLifecycle.__table__.update()
+                        .where(KnowledgeFileLifecycle.__table__.c.file_id == request.file_id)
+                        .values(status="DELETE_REQUESTED", deletion_request=intent.model_dump(mode="json"))
                     )
                 delete = KnowledgeFileDelete(
                     knowledge_id=1,

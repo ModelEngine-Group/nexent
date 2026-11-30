@@ -168,7 +168,7 @@ async def _operation(phase, action, *args, suppress_timeout=False):
     try:
         async with asyncio.timeout(context.remaining()):
             return await run_blocking('storage-object-' + phase, action, *args, context=context,
-                                      lane='control-io', owner='management.file')
+                                      lane='data-process', owner='management.file')
     except (TimeoutError, DeadlineExceeded) as error:
         logger.warning('storage_object_timeout operation_id=%s phase=%s threshold_seconds=30 exception_type=%s',
                        context.operation_id, phase, type(error).__name__)

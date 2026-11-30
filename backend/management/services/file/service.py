@@ -265,7 +265,7 @@ async def upload_files_impl(
         user_id: User ID for attachment path isolation
         uploader_tenant_id: Uploader tenant ID (ASSET_OWNER uses dedicated prefix)
         upload_owner_service: Service responsible for recovering interrupted uploads
-        lifecycle_file_ids: Trusted preallocated IDs for an already reserved local binding
+        lifecycle_file_ids: Trusted IDs reserved by local binding. Otherwise, KB uploads get new IDs before admission.
 
     Returns:
         UploadFilesResult: Three-item tuple-compatible result with quota metadata
@@ -336,7 +336,7 @@ async def upload_files_impl(
                     original_filename, prefix=actual_folder)
                 lifecycle_record_indices.append(file_index)
                 lifecycle_record_specs.append({
-                    **({"file_id": lifecycle_file_ids[file_index]} if lifecycle_file_ids is not None else {}),
+                    "file_id": lifecycle_file_ids[file_index] if lifecycle_file_ids is not None else uuid4().hex,
                     "tenant_id": storage_context.tenant_id,
                     "knowledge_id": storage_context.knowledge_id,
                     "index_name": storage_context.index_name,

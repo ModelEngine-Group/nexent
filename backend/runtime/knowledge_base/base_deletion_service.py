@@ -60,7 +60,7 @@ class KnowledgeBaseDeletionService:
         return grant
 
     async def _blocking(self, fn, *args):
-        return await run_blocking('knowledge-base-deletion', fn, *args, lane='control-io', owner='runtime.knowledge_base')
+        return await run_blocking('knowledge-base-deletion', fn, *args, lane='data-process', owner='runtime.knowledge_base')
 
     def _prepare(self, request, actor, grant, context):
         with self.ports(actor, grant, context=context) as (records, _):

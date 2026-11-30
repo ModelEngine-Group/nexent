@@ -48,7 +48,7 @@ from test.backend.services.test_knowledge_summary_schedule import (
 @pytest.fixture
 async def manager():
     manager = ThreadManager(service_name='summary-coordinator-test', lane_policies={
-        'control-io': LanePolicy('control-io', 1, 4, queue_timeout_seconds=1),
+        'data-process': LanePolicy('data-process', 1, 4, queue_timeout_seconds=1),
     })
     manager.start(); set_default_thread_manager(manager)
     try:
@@ -59,11 +59,11 @@ async def manager():
 
 
 async def record(s):
-    return await run_blocking('test-summary-record', s.journal.record, 1, context=context(), lane='control-io')
+    return await run_blocking('test-summary-record', s.journal.record, 1, context=context(), lane='data-process')
 
 
 async def configure(s, frequency):
-    return await run_blocking('test-summary-configure', s.journal.configure, 'kb-one', frequency, context=context(), lane='control-io')
+    return await run_blocking('test-summary-configure', s.journal.configure, 'kb-one', frequency, context=context(), lane='data-process')
 
 
 @pytest.fixture

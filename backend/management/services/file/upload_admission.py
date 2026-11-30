@@ -79,7 +79,7 @@ async def admit_knowledge_uploads(specs, *, actor):
 
     try:
         async with asyncio.timeout(context.remaining()):
-            return await run_blocking('knowledge-upload-admission', admit, lane='control-io', owner='management.file')
+            return await run_blocking('knowledge-upload-admission', admit, lane='data-process', owner='management.file')
     except (TimeoutError, DeadlineExceeded) as error:
         logger.warning('knowledge_upload_admission_timeout operation_id=%s threshold_seconds=10 error_type=%s',
                        context.operation_id, type(error).__name__)
@@ -116,7 +116,7 @@ async def update_upload_record(file_id, *, actor, expected_statuses, **fields):
 
     try:
         async with asyncio.timeout(context.remaining()):
-            return await run_blocking('knowledge-upload-outcome', update, lane='control-io', owner='management.file')
+            return await run_blocking('knowledge-upload-outcome', update, lane='data-process', owner='management.file')
     except TimeoutError as error:
         raise OutcomeUnknown(operation_id=context.operation_id) from error
     finally:

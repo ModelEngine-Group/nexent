@@ -84,7 +84,7 @@ async def test_managed_operation_propagates_context_and_always_cancels(health, m
         return {'owned': True}
     mocker.patch.object(health, 'run_blocking', side_effect=run)
     assert await health.check_knowledge_health() == {'owned': True}
-    assert captured['lane'] == 'control-io' and captured['owner'] == 'management.knowledge.health'
+    assert captured['lane'] == 'data-process' and captured['owner'] == 'management.knowledge.health'
     assert captured['context'].cancelled.is_set()
 
 

@@ -67,7 +67,7 @@ async def append_documents(index_name, documents, actor, *, reader=None, client=
     try:
         async with asyncio.timeout(threshold):
             row = await run_blocking("knowledge-document-resource", reader.knowledge, index_name, actor, edit=True,
-                                     context=context, lane="control-io", owner="management.knowledge_base")
+                                     context=context, lane="data-process", owner="management.knowledge_base")
             grant = chunks_resource_grant(row)
             model_id = row["embedding_model_id"]
             if row["index_name"] != index_name or type(model_id) is not int or model_id <= 0:
@@ -79,7 +79,7 @@ async def append_documents(index_name, documents, actor, *, reader=None, client=
                 selected = list(documents[offset:offset + 64])
                 request = KnowledgeDocumentsAppend(knowledge_id=grant.knowledge_id, resource_revision=grant.revision,
                     embedding_model=model_binding or {"model_id": model_id}, documents=selected,
-                    native_documents=environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED,
+                    native_documents=True,
                     embedding_batch_size=min(embedding_batch_size, 64) if embedding_batch_size is not None else None)
                 result = await client.append_knowledge_documents(request, actor.user_id, actor.tenant_id)
                 context.remaining()
@@ -90,7 +90,7 @@ async def append_documents(index_name, documents, actor, *, reader=None, client=
                 indexed += result.total_indexed
             try:
                 await run_blocking("knowledge-document-activity", _touch_activity, index_name, grant, actor, reader,
-                                   context=context, lane="control-io", owner="management.knowledge_base")
+                                   context=context, lane="data-process", owner="management.knowledge_base")
             except Exception as error:  # noqa: BLE001 - Preserve the existing optional activity timestamp update.
                 logger.warning("knowledge_document_activity_failed operation_id=%s exception_type=%s",
                                context.operation_id, type(error).__name__)

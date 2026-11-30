@@ -50,7 +50,7 @@ async def fetch_image_content(url, *, user_id=None, tenant_id=None):
                 return result
 
             return await manager.run(
-                "control-io",
+                "data-process",
                 ManagedTaskSpec(
                     task_name="image-proxy", owner="management.image",
                     deadline_monotonic=context.deadline, pass_cancel_event=True,

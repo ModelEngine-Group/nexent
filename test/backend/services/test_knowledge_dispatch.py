@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from nexent.storage.errors import InvalidInput, Unavailable
+from nexent.storage.errors import InvalidInput, OutcomeUnknown, Unavailable
 from runtime.knowledge_base import dispatch
 
 
@@ -18,8 +18,8 @@ def cycle(mocker):
     events = []
     rows = [
         {"job_id": char * 32, "tenant_id": "tenant-" + char, "user_id": "user-" + char,
-         "knowledge_id": 1, "file_id": char * 32, "file_version": 0, "operation": "upload"}
-        for char in ("a", "b")
+         "knowledge_id": knowledge_id, "file_id": char * 32, "file_version": 0, "operation": "upload"}
+        for knowledge_id, char in enumerate(("a", "b"), start=1)
     ]
     records = Mock()
     records.query.return_value.items = rows
@@ -32,7 +32,7 @@ def cycle(mocker):
             events.append("discovery-closed")
 
     async def blocking(_name, action, *args, **kwargs):
-        assert kwargs.pop("lane") == "control-io"
+        assert kwargs.pop("lane") == "data-process"
         assert kwargs.pop("owner") == "runtime.knowledge_base"
         return action(*args, **kwargs)
 
@@ -75,6 +75,7 @@ async def test_scan_error_exits_without_execution_or_retry(cycle):
 
 
 async def test_upload_error_exits_without_retry_or_next_job(cycle):
+    cycle.rows[1]["knowledge_id"] = cycle.rows[0]["knowledge_id"]
     cycle.worker.process.side_effect = Unavailable()
     with pytest.raises(Unavailable):
         await dispatch.serve(cycle.workers, owner_id="owner", stop=Event())
@@ -98,6 +99,7 @@ async def test_stopped_root_never_opens_storage(cycle):
 
 
 async def test_lifespan_owns_task_and_cancels_active_worker(cycle):
+    cycle.rows[1]["knowledge_id"] = cycle.rows[0]["knowledge_id"]
     app = SimpleNamespace(state=SimpleNamespace())
     started, finished = asyncio.Event(), asyncio.Event()
     cancellation = []
@@ -122,6 +124,7 @@ async def test_lifespan_owns_task_and_cancels_active_worker(cycle):
 
 
 async def test_failed_lifespan_task_stays_failed_without_restart(cycle, caplog):
+    cycle.rows[1]["knowledge_id"] = cycle.rows[0]["knowledge_id"]
     app = SimpleNamespace(state=SimpleNamespace())
     cycle.worker.process.side_effect = RuntimeError("private-secret")
     with caplog.at_level(logging.WARNING):
@@ -160,3 +163,62 @@ async def test_dispatch_selects_delete_worker_from_trusted_metadata(cycle):
     deletion.assert_awaited_once()
     assert deletion.call_args.args[0].job_id == "b" * 32
     assert deletion.call_args.args[1].user_id == "user-b"
+
+
+async def test_unknown_document_deletion_allows_next_upload(cycle, caplog):
+    cycle.rows[0]["operation"] = "delete"
+    deletion = cycle.workers["delete"].process
+    deletion.side_effect = OutcomeUnknown()
+    assert await dispatch.dispatch_once(cycle.workers, owner_id="owner", stop=Event()) == 1
+    deletion.assert_awaited_once()
+    cycle.worker.process.assert_awaited_once()
+    assert "knowledge_delete_dispatch_job_failed" in caplog.text
+
+
+async def test_slow_delete_preserves_base_order_and_leaves_three_dispatch_slots(cycle):
+    rows = [
+        {**cycle.rows[0], "job_id": str(i) * 32, "knowledge_id": knowledge_id}
+        for i, knowledge_id in enumerate((1, 1, 2, 3, 4, 5))
+    ]
+    rows[0]["operation"] = "delete"
+    cycle.records.query.return_value.items = rows
+    release_delete, release_upload, four_started, fifth_base_started = (asyncio.Event() for _ in range(4))
+    started = []
+
+    async def process(lookup, *args, **kwargs):
+        started.append(lookup.job_id)
+        if len(started) == 4:
+            four_started.set()
+        if lookup.job_id == rows[5]["job_id"]:
+            fifth_base_started.set()
+        if lookup.job_id == rows[0]["job_id"]:
+            await release_delete.wait()
+            raise OutcomeUnknown()
+        await release_upload.wait()
+
+    cycle.worker.process.side_effect = process
+    cycle.workers["delete"].process.side_effect = process
+    batch = asyncio.create_task(dispatch.dispatch_once(cycle.workers, owner_id="owner", stop=Event()))
+    try:
+        await asyncio.wait_for(four_started.wait(), 2)
+        assert started == [rows[index]["job_id"] for index in (0, 2, 3, 4)]
+        release_upload.set()
+        await asyncio.wait_for(fifth_base_started.wait(), 2)
+        assert rows[1]["job_id"] not in started
+        release_delete.set()
+        assert await asyncio.wait_for(batch, 2) == 5
+        assert set(started) == {row["job_id"] for row in rows}
+    finally:
+        batch.cancel()
+        await asyncio.gather(batch, return_exceptions=True)
+
+
+def test_data_process_lanes_are_bounded_and_separate_from_control_io():
+    from management.thread_management import config_thread_manager
+    from runtime.thread_management import runtime_thread_manager
+
+    for manager in (config_thread_manager, runtime_thread_manager):
+        lanes = {lane.name: lane for lane in manager.snapshot().lanes}
+        assert lanes["data-process"].max_workers == 4
+        assert lanes["data-process"].max_queue_size == 16
+        assert lanes["control-io"].max_workers == 16

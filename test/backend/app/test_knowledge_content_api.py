@@ -94,6 +94,7 @@ def image_hit(monkeypatch):
     return KnowledgeSearchHit(
         knowledge_id=3, file_id="a" * 32, file_version=7, chunk_id="owned", filename="source.pptx",
         content="internal body", score=1, score_kind="dense",
+        public_document={"path_or_url": "knowledge/source.pptx"},
         location={"page_number": 2, "coordinates": {"x1": 15}, "internal": "private"},
         image_ref={"space": "files", "key": "images/pinned.png", "version": "private-revision", "sha256": "c" * 64},
     )
@@ -113,6 +114,7 @@ async def test_image_url_has_bound_identity_and_live_content_check(image_hit, mo
     address = content["image_url"]
     assert content["position"] == {"page_number": 2, "coordinates": {"x1": 15}}
     assert document["metadata"]["image_url"] == address
+    assert document["path_or_url"] == "knowledge/source.pptx"
     assert all(value not in str(document) for value in ("images/pinned.png", "private-revision", "private"))
     if fault == "tampered":
         start = address.index(IMAGE_TICKET_PREFIX) + len(IMAGE_TICKET_PREFIX) + 20

@@ -108,7 +108,7 @@ class KnowledgeManifestService:
                         if final != revision: raise Conflict()
                     context.remaining()
                     return revision, items
-                revision, items = await run_blocking('knowledge-manifest', snapshot, lane='control-io', owner='runtime.knowledge_base')
+                revision, items = await run_blocking('knowledge-manifest', snapshot, lane='data-process', owner='runtime.knowledge_base')
                 if await self._grant(request, actor) != grant: raise Conflict()
                 next_cursor = _Cursor(after=items[request.page_size-1][0], revision=revision, binding=binding).model_dump_json() if len(items) > request.page_size else None
                 return KnowledgeBaseState(knowledge_id=request.knowledge_id, knowledge_revision=request.expected_revision,

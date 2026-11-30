@@ -20,6 +20,9 @@ from pydantic import (
 )
 
 
+KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE = "KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE"
+
+
 class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -630,12 +633,25 @@ class KnowledgeChunk(Contract):
     filename: JsonValue = None
     content: JsonValue
     location: dict[str, JsonValue] = Field(default_factory=dict)
+    image: KnowledgeContentRequest | KnowledgeLegacyImageLocator | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_chunk(self, handler):
+        values = handler(self)
+        if self.image is None:
+            values.pop("image", None)
+        return values
 
     @model_validator(mode="after")
     def complete_file_reference(self):
         missing = sum(value is None for value in (self.file_id, self.file_version, self.chunk_index))
         if missing not in {0, 3}:
             raise ValueError("File identity and position must all be present or absent")
+        if self.image is not None and (
+            self.image.knowledge_id != self.knowledge_id
+            or isinstance(self.image, KnowledgeContentRequest) and self.image.image_ref is None
+        ):
+            raise ValueError("Image must reference this knowledge base")
         return self
 
 

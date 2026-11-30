@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import json
 import logging
+from threading import Lock
 from typing import List, Optional
 
 from contracts.agentos_knowledge import (
@@ -105,6 +106,9 @@ class KnowledgeBaseSearchTool(Tool):
         )
 
         self.record_ops = 1
+        self._citation_lock = Lock()
+        self._citation_indices = {}
+        self._published_images: set[int] = set()
 
     def set_allowed_index_names(self, index_names: Optional[List[str]]) -> None:
         """Install the backend-computed execution whitelist.
@@ -262,8 +266,6 @@ class KnowledgeBaseSearchTool(Tool):
             image_references,
         ) = self._build_search_results(kb_search_results)
 
-        self.record_ops += len(search_results_return)
-
         self._record_search_results(
             search_results_json=search_results_json,
             image_references=image_references,
@@ -306,12 +308,23 @@ class KnowledgeBaseSearchTool(Tool):
     def _normalize_source_type(source_type: str) -> str:
         return "file" if source_type in ["local", "minio"] else source_type
 
+    def _allocate_citation(self, identity) -> tuple[int, bool]:
+        with self._citation_lock:
+            if identity in self._citation_indices:
+                return self._citation_indices[identity], False
+            index = self.record_ops
+            self.record_ops += 1
+            if identity is not None:
+                self._citation_indices[identity] = index
+            return index, True
+
     def _build_search_results(self, kb_search_results):
         search_results_json = []
         search_results_return = []
         image_references = []
 
-        for index, single_search_result in enumerate(kb_search_results):
+        for single_search_result in kb_search_results:
+            index, first_seen = self._allocate_citation(single_search_result.get("citation_identity"))
             source_type = self._normalize_source_type(
                 single_search_result.get("source_type", "")
             )
@@ -327,7 +340,7 @@ class KnowledgeBaseSearchTool(Tool):
                 published_date=single_search_result.get("create_time", ""),
                 score=single_search_result.get("score", 0),
                 score_details=single_search_result.get("score_details", {}),
-                cite_index=self.record_ops + index,
+                cite_index=index,
                 search_type=self.name,
                 tool_sign=self.tool_sign,
             )
@@ -339,7 +352,7 @@ class KnowledgeBaseSearchTool(Tool):
             if single_search_result.get("legacy_image_ref") is not None:
                 reference = KnowledgeLegacyImageRequest.model_validate(single_search_result["legacy_image_ref"])
                 image_references.append({"legacy_image_ref": reference.model_dump(),
-                                         "cite_index": self.record_ops + index, "tool_sign": self.tool_sign})
+                                         "cite_index": index, "tool_sign": self.tool_sign})
             elif single_search_result.get("image_ref") is not None:
                 reference = KnowledgeContentRequest(
                     **single_search_result["file_ref"],
@@ -349,11 +362,12 @@ class KnowledgeBaseSearchTool(Tool):
                     {
                         "file_ref": reference.model_dump(exclude={"image_ref"}),
                         "image_ref": reference.image_ref.model_dump(),
-                        "cite_index": self.record_ops + index,
+                        "cite_index": index,
                         "tool_sign": self.tool_sign,
                     }
                 )
-            search_results_json.append(stored)
+            if first_seen:
+                search_results_json.append(stored)
             search_results_return.append(search_result_message.to_model_dict())
 
         return search_results_json, search_results_return, image_references
@@ -367,9 +381,12 @@ class KnowledgeBaseSearchTool(Tool):
         if not self.observer:
             return
 
-        search_results_data = json.dumps(search_results_json, ensure_ascii=False)
-        self.observer.add_message("", ProcessType.SEARCH_CONTENT, search_results_data)
+        if search_results_json:
+            search_results_data = json.dumps(search_results_json, ensure_ascii=False)
+            self.observer.add_message("", ProcessType.SEARCH_CONTENT, search_results_data)
 
+        with self._citation_lock:
+            image_references = [ref for ref in image_references if ref["cite_index"] not in self._published_images]
         if not image_references:
             return
 
@@ -404,10 +421,16 @@ class KnowledgeBaseSearchTool(Tool):
             if ref in selected
         ]
 
-        if filtered_images:
-            search_images_list_json = json.dumps(
-                {"images_url": [], "images_ref": filtered_images}, ensure_ascii=False
-            )
-            self.observer.add_message(
-                "", ProcessType.PICTURE_WEB, search_images_list_json
-            )
+        with self._citation_lock:
+            pending_images = {
+                image["cite_index"]: image
+                for image in filtered_images if image["cite_index"] not in self._published_images
+            }
+            if pending_images:
+                search_images_list_json = json.dumps(
+                    {"images_url": [], "images_ref": list(pending_images.values())}, ensure_ascii=False
+                )
+                self.observer.add_message(
+                    "", ProcessType.PICTURE_WEB, search_images_list_json
+                )
+                self._published_images.update(pending_images)

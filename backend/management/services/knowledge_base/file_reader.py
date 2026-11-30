@@ -192,7 +192,7 @@ async def _read(phase, callback, *args, **kwargs):
                 *args,
                 **kwargs,
                 context=context,
-                lane="control-io",
+                lane="data-process",
                 owner="management.knowledge_base",
             )
     except (TimeoutError, DeadlineExceeded) as exc:

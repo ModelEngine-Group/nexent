@@ -14,7 +14,6 @@ from contracts.knowledge_collections import (
     KnowledgeCollectionsDescribe,
     KnowledgeCollectionsDescribed,
     KnowledgeCollectionsGrant,
-    KnowledgeModelDisplay,
     KnowledgeVectorMedia,
 )
 from nexent.core.concurrency import run_blocking
@@ -37,16 +36,20 @@ from nexent.storage.models import (
 )
 from pydantic import ValidationError
 from runtime.knowledge_base.worker import cancellable_context
-from runtime.model.display import knowledge_model_display
 
 from infrastructure.knowledge_collection_metadata import (
     collection_metadata_vector_ports,
 )
-from infrastructure.vdb.native_analytics import native_collection_analytics
+from infrastructure.knowledge_listing_timing import listing_timing
+from infrastructure.vdb.native_analytics import (
+    native_collection_analytics,
+    native_collections_analytics,
+    native_statistics,
+)
 
 logger = logging.getLogger(__name__)
 SUMMARY_FIELDS = tuple(VectorSummaryField(name, (('location', 'nexent_public_chunk_v1', field), ('location', field)))
-    for name, field in (('source', 'path_or_url'), ('processor', 'process_source'), ('model', 'embedding_model_name')))
+    for name, field in (('source', 'path_or_url'), ('processor', 'process_source')))
 STATISTICS_ERRORS = {Unavailable: 'unavailable', Conflict: 'conflict', NotFound: 'not_found',
                      CapabilityUnsupported: 'unsupported', InvalidInput: 'invalid_input'}
 
@@ -55,14 +58,13 @@ def _metrics(result, collection, context):
     if not isinstance(result, VectorCollectionStatistics) or result.collection != collection:
         raise Unavailable(operation_id=context.operation_id)
     fields = {field.name: field for field in result.summaries}
-    if len(result.summaries) != 3 or set(fields) != {'source', 'processor', 'model'}:
+    if len(result.summaries) != 2 or set(fields) != {'source', 'processor'}:
         raise Unavailable(operation_id=context.operation_id)
     try:
         return KnowledgeCollectionMetrics(record_count=result.record_count, size_bytes=result.size_bytes,
             created_at_ms=result.created_at_ms, query_count=result.query_count, cache_hit_count=result.cache_hit_count,
             source_count=fields['source'].distinct_count,
-            process_source=next(iter(fields['processor'].top_values), ''),
-            embedding_model_name=next(iter(fields['model'].top_values), ''))
+            process_source=next(iter(fields['processor'].top_values), ''))
     except ValidationError as error:
         raise Unavailable(operation_id=context.operation_id) from error
 
@@ -81,14 +83,16 @@ def _vector_media(vectors, resource, *, context):
 
 class KnowledgeCollectionMetadataService:
     def _collection_ports(self, request, actor, resource, *, context):
-        ports = native_collection_analytics if request.native_documents else self.ports
-        return ports(actor, resource, context=context)
+        if request.native_documents:
+            return native_collection_analytics(
+                actor, resource, context=context, statistics=getattr(request, "include_statistics", True),
+            )
+        return self.ports(actor, resource, context=context)
 
-    def __init__(self, client, *, ports=collection_metadata_vector_ports, display=knowledge_model_display, operation_seconds=30):
+    def __init__(self, client, *, ports=collection_metadata_vector_ports, operation_seconds=30):
         if type(operation_seconds) not in {int, float} or not 0 < operation_seconds <= 180:
             raise InvalidInput()
         self.client, self.ports, self.seconds = client, ports, operation_seconds
-        self.display = display
 
     async def _grant(self, request, actor):
         grant = await self.client.authorize_collection_metadata(KnowledgeCollectionsAuthorization(
@@ -101,61 +105,103 @@ class KnowledgeCollectionMetadataService:
             raise Conflict()
         return grant
 
+    @staticmethod
+    def _present(vectors, actor, resource, context):
+        scope = vectors.scope
+        if (scope.service_role != 'runtime' or scope.system or scope.resource_prefix
+            or scope.tenant_id != resource.resource_tenant_id or scope.actor_id != actor.user_id
+            or scope.namespaces != {resource.collection}):
+            raise ScopeDenied()
+        present = vectors.collection_exists(resource.collection, context=context)
+        if type(present) is not bool:
+            raise Unavailable(operation_id=context.operation_id)
+        return present
+
+    def _item(self, request, actor, resource, vectors, present, *, context, statistics=None):
+        values = {}
+        if present:
+            info = vectors.describe_collection(resource.collection, context=context)
+            if not isinstance(info, VectorCollectionInfo) or info.collection != resource.collection:
+                raise Unavailable(operation_id=context.operation_id)
+            values.update(dimensions=info.dimensions, metric=info.metric)
+            if request.include_vector_media:
+                values['vector_media'] = (vectors.vector_media(resource.collection, context=context)
+                    if request.native_documents else _vector_media(vectors, resource, context=context))
+            if request.include_statistics:
+                try:
+                    if statistics is not None:
+                        report = statistics[resource.collection]
+                    elif request.native_documents:
+                        report = vectors.catalog_statistics(resource.collection, SUMMARY_FIELDS, context=context)
+                    else:
+                        report = vectors.statistics(resource.collection, SUMMARY_FIELDS, context=context)
+                    if isinstance(report, Exception):
+                        raise report
+                    if request.native_documents:
+                        if not isinstance(report, KnowledgeCollectionMetrics):
+                            raise Unavailable(operation_id=context.operation_id)
+                        values['statistics'] = report
+                    else:
+                        values['statistics'] = _metrics(report, resource.collection, context)
+                except tuple(STATISTICS_ERRORS) as error:
+                    values['statistics_error'] = next(code for kind, code in STATISTICS_ERRORS.items()
+                                                     if isinstance(error, kind))
+        try:
+            return KnowledgeCollectionDescription(knowledge_id=resource.knowledge_id,
+                expected_revision=resource.revision, present=present, **values)
+        except ValidationError as error:
+            raise Unavailable(operation_id=context.operation_id) from error
+
+    def _read_native_batch(self, request, actor, resources, *, context):
+        with native_collections_analytics(
+            actor, resources, context=context, statistics=request.include_statistics,
+        ) as ports:
+            present = {resource.knowledge_id: self._present(ports[resource.knowledge_id], actor, resource, context)
+                       for resource in resources}
+            statistics = native_statistics(
+                [ports[key] for key, exists in present.items() if exists], SUMMARY_FIELDS, context=context
+            ) if request.include_statistics else None
+            return [self._item(request, actor, resource, ports[resource.knowledge_id], present[resource.knowledge_id],
+                               context=context, statistics=statistics) for resource in resources]
+
+    def _timed_read(self, request, actor, grant, *, context, queued_at):
+        with listing_timing(logger, context, 'runtime_read', enabled=context.trace_id is not None,
+                            collections=len(request.knowledge_ids),
+                            queue_ms=round((monotonic() - queued_at) * 1000, 1)):
+            return self._read(request, actor, grant, context=context)
+
     def _read(self, request, actor, grant, *, context):
         resources = {item.knowledge_id: item for item in grant.knowledge_bases}
+        ordered = [resources[key] for key in request.knowledge_ids]
+        if request.native_documents and len(ordered) > 1 and not request.include_vector_media:
+            return KnowledgeCollectionsDescribed(items=self._read_native_batch(request, actor, ordered, context=context))
         result = []
-        for key in request.knowledge_ids:
+        for resource in ordered:
             context.remaining()
-            resource = resources[key]
             with self._collection_ports(request, actor, resource, context=context) as vectors:
-                scope = vectors.scope
-                if (scope.service_role != 'runtime' or scope.system or scope.resource_prefix
-                    or scope.tenant_id != resource.resource_tenant_id or scope.actor_id != actor.user_id
-                    or scope.namespaces != {resource.collection}):
-                    raise ScopeDenied()
-                present = vectors.collection_exists(resource.collection, context=context)
-                if type(present) is not bool:
-                    raise Unavailable(operation_id=context.operation_id)
-                values = {}
-                if present:
-                    info = vectors.describe_collection(resource.collection, context=context)
-                    if not isinstance(info, VectorCollectionInfo) or info.collection != resource.collection:
-                        raise Unavailable(operation_id=context.operation_id)
-                    values.update(dimensions=info.dimensions, metric=info.metric)
-                    if request.include_vector_media:
-                        values["vector_media"] = (vectors.vector_media(resource.collection, context=context)
-                            if request.native_documents else _vector_media(vectors, resource, context=context))
-                    if request.include_statistics:
-                        try:
-                            values['statistics'] = _metrics(vectors.statistics(resource.collection, SUMMARY_FIELDS,
-                                                                              context=context), resource.collection, context)
-                        except tuple(STATISTICS_ERRORS) as error:
-                            values['statistics_error'] = next(code for kind, code in STATISTICS_ERRORS.items()
-                                                             if isinstance(error, kind))
-                        display = self.display(actor, resource, context=context)
-                        if not isinstance(display, KnowledgeModelDisplay):
-                            raise Unavailable(operation_id=context.operation_id)
-                        values['model_display'] = display
-                try:
-                    result.append(KnowledgeCollectionDescription(knowledge_id=key, expected_revision=resource.revision,
-                                                                present=present, **values))
-                except ValidationError as error:
-                    raise Unavailable(operation_id=context.operation_id) from error
+                present = self._present(vectors, actor, resource, context)
+                result.append(self._item(request, actor, resource, vectors, present, context=context))
         return KnowledgeCollectionsDescribed(items=result)
 
     async def _describe(self, request, actor, schema, *, context=None):
         if type(request) is not schema:
             raise InvalidInput()
         request = schema.model_validate(request.model_dump())
-        context = context or OperationContext('knowledge-collection-describe-' + uuid4().hex, monotonic() + self.seconds)
+        listing_id = request.listing_operation_id if isinstance(request, KnowledgeCollectionsDescribe) else None
+        context = context or OperationContext('knowledge-collection-describe-' + uuid4().hex,
+                                              monotonic() + self.seconds, trace_id=listing_id)
         context, cancelled = cancellable_context(context)
         try:
             async with asyncio.timeout(context.remaining()):
-                grant = await self._grant(request, actor)
-                result = await run_blocking('knowledge-collection-describe', self._read, request, actor, grant,
-                    context=context, lane='control-io', owner='runtime.knowledge_base')
-                if await self._grant(request, actor) != grant:
-                    raise Conflict()
+                with listing_timing(logger, context, 'runtime_authorize_before', enabled=context.trace_id is not None,
+                                    collections=len(request.knowledge_ids)):
+                    grant = await self._grant(request, actor)
+                result = await run_blocking('knowledge-collection-describe', self._timed_read, request, actor, grant,
+                    context=context, queued_at=monotonic(), lane='data-process', owner='runtime.knowledge_base')
+                with listing_timing(logger, context, 'runtime_authorize_after', enabled=context.trace_id is not None,
+                                    collections=len(request.knowledge_ids)):
+                    if await self._grant(request, actor) != grant:
+                        raise Conflict()
                 context.remaining()
                 return result
         except (TimeoutError, DeadlineExceeded, RuntimeServiceTimeoutError) as error:

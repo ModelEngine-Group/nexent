@@ -28,7 +28,7 @@ def self_capacity(mocker):
             'statistics': {'record_count': 2, 'size_bytes': 1024, 'source_count': 1}}])))
 
     async def blocking(name, action, *args, **kwargs):
-        assert kwargs.pop('lane') == 'control-io' and kwargs.pop('owner') == 'management.knowledge_base'
+        assert kwargs.pop('lane') == 'data-process' and kwargs.pop('owner') == 'management.knowledge_base'
         return action(*args, **kwargs)
 
     mocker.patch.object(module, 'run_blocking', side_effect=blocking)

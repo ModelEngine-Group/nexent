@@ -3,7 +3,11 @@
 
 import asyncio
 import json
+import logging
 from contextlib import contextmanager
+from ipaddress import ip_address
+from os import getpid
+from re import fullmatch, search
 from threading import get_ident
 from time import monotonic
 from types import MappingProxyType
@@ -31,6 +35,36 @@ from nexent.storage.models import (
 )
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+from sqlalchemy.pool import QueuePool
+
+logger = logging.getLogger(__name__)
+
+
+def _driver_peer_ip(driver_error):
+    match = search(r'connection to server at "[^"\r\n]+" \(([0-9a-fA-F:.]+)\), port ', str(driver_error))
+    if match is not None:
+        try:
+            return str(ip_address(match[1]))
+        except ValueError:
+            pass  # Driver text did not contain a valid IP address.
+    return "-"
+
+
+def _connection_failure_kind(error, driver_error):
+    if isinstance(error, PoolTimeoutError):
+        return "pool_timeout"
+    message = str(driver_error).lower()
+    for kind, fragments in (
+        ("dns", ("could not translate host name",)),
+        ("timeout", ("timeout expired", "timed out")),
+        ("refused", ("connection refused",)),
+        ("disconnected", ("connection reset by peer", "server closed the connection unexpectedly")),
+        ("unreachable", ("no route to host", "network is unreachable")),
+        ("connection_limit", ("too many clients", "remaining connection slots")),
+    ):
+        if any(fragment in message for fragment in fragments):
+            return kind
+    return "unknown"
 
 
 def _predicate(table, value):
@@ -234,12 +268,40 @@ class SQLRecordStore:
 
     @contextmanager
     def transaction(self, *, context):
-        self._check(context)
+        remaining = self._check(context)
         if self._connection is not None:
             raise CapabilityUnsupported(operation_id=context.operation_id)
+        connect_started = monotonic()
         try:
             connection = self._engine.connect()
-        except (DBAPIError, PoolTimeoutError):
+        except (DBAPIError, PoolTimeoutError) as error:
+            driver_error = getattr(error, "orig", None)
+            sqlstate = getattr(driver_error, "sqlstate", None) or getattr(driver_error, "pgcode", None)
+            url = self._engine.url
+            host = url.host
+            pool = self._engine.pool
+            queue_pool = isinstance(pool, QueuePool)
+            driver_errno = getattr(driver_error, "errno", None)
+            if type(driver_errno) is not int:
+                driver_errno = getattr(getattr(driver_error, "__cause__", None), "errno", None)
+            logger.warning(
+                "record_connection_failed operation_id=%s service_role=%s exception_type=%s "
+                "driver_type=%s sqlstate=%s failure_kind=%s elapsed_ms=%.1f "
+                "pid=%d db_host=%s db_port=%s driver_peer_ip=%s remaining_at_start_ms=%.1f driver_errno=%s "
+                "pool_type=%s pool_size=%s pool_checked_out=%s pool_overflow=%s pool_timeout_s=%s",
+                context.operation_id, self.scope.service_role, type(error).__name__,
+                type(driver_error).__name__ if driver_error is not None else "-",
+                sqlstate if isinstance(sqlstate, str) and len(sqlstate) == 5 and sqlstate.isalnum() else "-",
+                _connection_failure_kind(error, driver_error),
+                (monotonic() - connect_started) * 1000,
+                getpid(), host if host and fullmatch(r"[A-Za-z0-9_.:-]{1,253}", host) else "-",
+                url.port if url.port is not None else "-",
+                _driver_peer_ip(driver_error),
+                remaining * 1000, driver_errno if type(driver_errno) is int else "-",
+                type(pool).__name__, pool.size() if queue_pool else "-",
+                pool.checkedout() if queue_pool else "-", pool.overflow() if queue_pool else "-",
+                pool.timeout() if queue_pool else "-",
+            )
             raise Unavailable(operation_id=context.operation_id) from None
         bound = SQLRecordStore(
             self.scope,

@@ -2,6 +2,8 @@
 import os
 from datetime import timedelta
 
+DATA_PROCESS_CONCURRENCY = 4
+
 # A2A
 DEFAULT_CACHE_TTL_HOURS = 24
 PROTOCOL_HTTP_JSON = 'HTTP+JSON'

@@ -21,6 +21,7 @@ def bind_ingestion_dispatch(engine):
     names = (
         "file_id",
         "tenant_id",
+        "knowledge_id",
         "create_time",
         "update_time",
         "created_by",
@@ -72,7 +73,7 @@ def bind_ingestion_dispatch(engine):
         DATASET,
         "file_id",
         tuple(
-            FieldDefinition(name, "string", nullable=True)
+            FieldDefinition(name, "integer" if name == "knowledge_id" else "string", nullable=True)
             for name in (*names, "user_id", 'operation')
         ),
         frozenset({"management"}),

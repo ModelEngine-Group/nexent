@@ -60,7 +60,7 @@ async def _create_datamate_knowledge_records(knowledge_base_ids: List[str],
                 "datamate-upsert-knowledge",
                 upsert_datamate_record,
                 record_data,
-                lane="control-io",
+                lane="data-process",
                 owner="config",
             )
 
@@ -111,12 +111,12 @@ async def fetch_datamate_knowledge_base_file_list(knowledge_base_id: str, tenant
     """
     try:
         core = await run_blocking('datamate-configure-client', _get_datamate_core, tenant_id,
-                                  lane='control-io', owner='management.knowledge_base')
+                                  lane='data-process', owner='management.knowledge_base')
         files = await run_blocking(
             "datamate-list-files",
             core.get_documents_detail,
             knowledge_base_id,
-            lane="control-io",
+            lane="data-process",
             owner="config",
         )
 
@@ -151,7 +151,7 @@ async def sync_datamate_knowledge_bases_and_create_records(
     # Use provided datamate_url from request, fallback to tenant config
     effective_datamate_url = datamate_url if datamate_url else await run_blocking(
         'datamate-read-url', datamate_configuration_url, tenant_id,
-        lane='control-io', owner='management.knowledge_base')
+        lane='data-process', owner='management.knowledge_base')
 
     if not effective_datamate_url:
         logger.warning(
@@ -173,7 +173,7 @@ async def sync_datamate_knowledge_bases_and_create_records(
         knowledge_base_ids = await run_blocking(
             "datamate-list-indices",
             core.get_user_indices,
-            lane="control-io",
+            lane="data-process",
             owner="config",
         )
 
@@ -188,7 +188,7 @@ async def sync_datamate_knowledge_bases_and_create_records(
             "datamate-index-details",
             core.get_indices_detail,
             knowledge_base_ids,
-            lane="control-io",
+            lane="data-process",
             owner="config",
         )
 
@@ -226,7 +226,7 @@ async def sync_datamate_knowledge_bases_and_create_records(
             list_datamate_records,
             tenant_id,
             user_id,
-            lane="control-io",
+            lane="data-process",
             owner="config",
         )
 
@@ -245,7 +245,7 @@ async def sync_datamate_knowledge_bases_and_create_records(
                     "datamate-delete-record",
                     delete_datamate_record,
                     {"index_name": index_name, "user_id": user_id, "tenant_id": tenant_id},
-                    lane="control-io",
+                    lane="data-process",
                     owner="config",
                 )
                 if delete_result:
@@ -294,7 +294,7 @@ async def check_datamate_connection(
     # Use provided datamate_url from request, fallback to tenant config
     effective_datamate_url = datamate_url if datamate_url else await run_blocking(
         'datamate-read-url', datamate_configuration_url, tenant_id,
-        lane='control-io', owner='management.knowledge_base')
+        lane='data-process', owner='management.knowledge_base')
 
     if not effective_datamate_url:
         logger.warning(
@@ -311,7 +311,7 @@ async def check_datamate_connection(
         await run_blocking(
             "datamate-connection-check",
             core.get_user_indices,
-            lane="control-io",
+            lane="data-process",
             owner="config",
         )
 

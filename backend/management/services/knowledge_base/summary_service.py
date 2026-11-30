@@ -69,7 +69,7 @@ class KnowledgeSummaryService:
             result = self._resolve(index_name, user_id, tenant_id, context=context)
             context.remaining()
             return result
-        return await run_blocking('knowledge-summary-authorize', resolve, lane='control-io', owner='management.knowledge.summary')
+        return await run_blocking('knowledge-summary-authorize', resolve, lane='data-process', owner='management.knowledge.summary')
 
     @staticmethod
     def _validate(result, resource, limit):
@@ -113,7 +113,7 @@ class KnowledgeSummaryService:
                 resource = await self._resource(index_name, user_id, tenant_id, context=context)
                 result = await self.client.sample_knowledge(KnowledgeSample(knowledge_id=resource.knowledge_id,
                     expected_revision=resource.revision, document_limit=count,
-                    native_documents=environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED), user_id, tenant_id)
+                    native_documents=True), user_id, tenant_id)
                 self._validate(result, resource, count)
                 if await self._resource(index_name, user_id, tenant_id, context=context) != resource:
                     raise Conflict()

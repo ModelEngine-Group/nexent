@@ -15,7 +15,7 @@ from contracts.agentos_knowledge import (
     ObjectReference,
     cleanse_output_prefix,
 )
-from pydantic import Field
+from pydantic import Field, model_serializer
 
 CLEANSE_QUEUE_NAMESPACE = "management-file-cleanse"
 CLEANSE_DISPATCH_DATASET = "knowledge_cleanse_dispatch"
@@ -28,6 +28,14 @@ class KnowledgeCleanseRequest(KnowledgeFileReference):
     source: ObjectReference
     filename: str = Field(min_length=1, max_length=1024)
     idempotency_key: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+    extract_images: bool = False
+
+    @model_serializer(mode="wrap")
+    def serialize_request(self, handler):
+        values = handler(self)
+        if not self.extract_images:
+            values.pop("extract_images", None)
+        return values
 
 
 class KnowledgeCleanseState(KnowledgeCleanseLookup, CleanseResult):

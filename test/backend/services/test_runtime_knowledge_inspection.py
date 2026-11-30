@@ -49,14 +49,14 @@ async def inspection(resources):
             set(cleanse_resources.TABLES)), engine)
         try: yield records
         finally: records.close()
-    manager = ThreadManager(service_name='runtime-inspection-ut', lane_policies={'control-io': LanePolicy('control-io',1,0)})
+    manager = ThreadManager(service_name='runtime-inspection-ut', lane_policies={'data-process': LanePolicy('data-process',1,0)})
     manager.start(); set_default_thread_manager(manager)
     try:
         actor = ServicePrincipal('user-a','tenant-a')
         client = SimpleNamespace(get_model=AsyncMock(return_value=ModelMetadata(model_id=2, model_type='embedding',
             display_name='Embedding', revision='v1', embedding_dimensions=2)), inspect_knowledge_base=AsyncMock())
         service = RuntimeKnowledgeInspector(client=client, resources=ports)
-        resource = await run_blocking('scope',service._resolve,1,actor,context=context(),lane='control-io')
+        resource = await run_blocking('scope',service._resolve,1,actor,context=context(),lane='data-process')
         state = KnowledgeBaseState(knowledge_id=1, knowledge_revision=resource.revision, manifest_revision='a'*64,
             embedding_model_id=2, files=[])
         client.inspect_knowledge_base.return_value = state

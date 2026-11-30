@@ -6,6 +6,7 @@ import sqlalchemy as sa
 from nexent.storage.errors import InvalidInput, ScopeDenied
 from nexent.storage.models import FieldPatch, PageRequest, RecordQuery
 
+from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb import knowledge_base_dispatch as module
 from test.backend.infrastructure.test_record_store import context
 
@@ -75,7 +76,7 @@ def test_additional_live_identity_prevents_background_execution(pending, kind):
 
 
 @pytest.mark.parametrize('changes', [
-    {'phase': 'deleted'}, {'owner_cleanup': None}, {'user_id': None},
+    {'phase': 'deleted'}, {'user_id': None}, {'knowledge_id': 2},
     {'owner_cleanup': {'owner_user_id': 'foreign', 'purpose': 'user_deletion'}},
     {'owner_cleanup': {'owner_user_id': 'owner', 'purpose': 'arbitrary'}},
 ])
@@ -101,3 +102,23 @@ def test_tenant_scope_waits_for_bulk_member_revocation_without_needing_creator_i
         (row,) = page.items
         assert row['cleanup_kind'] == 'tenant' and row['user_id'] == 'admin' and row['tenant_id'] == 'target'
         assert row['owner_user_id'] is None and row['purpose'] == 'tenant_deletion'
+
+
+def test_ordinary_intent_can_be_dispatched_and_only_issuer_reads_its_receipt(pending):
+    records, engine, knowledge, _, _, value = pending
+    ordinary = {**value, 'owner_cleanup': None, 'tenant_cleanup': None}
+    with engine.begin() as conn:
+        conn.execute(knowledge.update().values(deletion_request=ordinary))
+    row, = records.query(module.DATASET, RecordQuery(), PageRequest(), context=context()).items
+    assert row['cleanup_kind'] == 'ordinary' and row['user_id'] == 'admin' and row['purpose'] is None
+
+    with engine.begin() as conn:
+        conn.execute(knowledge.update().values(delete_flag='Y', deletion_request={**ordinary, 'phase': 'deleted'}))
+    assert not records.query(module.DATASET, RecordQuery(), PageRequest(), context=context()).items
+    for user, tenant, expected in [('admin', 'target', 'deleted'), ('owner', 'target', None), ('admin', 'other', None)]:
+        receipt = module.bind_base_deletion_status(ServicePrincipal(user, tenant), engine)
+        try:
+            row = receipt.get(module.STATUS, 1, context=context())
+            assert (row['phase'] if row is not None else None) == expected
+        finally:
+            receipt.close()

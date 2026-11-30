@@ -68,7 +68,7 @@ async def boundary():
 
     manager = ThreadManager(
         service_name="sources-unit",
-        lane_policies={"control-io": LanePolicy("control-io", 1, 8)},
+        lane_policies={"data-process": LanePolicy("data-process", 1, 8)},
     )
     manager.start()
     set_default_thread_manager(manager)

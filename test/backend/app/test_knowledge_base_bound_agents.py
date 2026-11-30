@@ -48,7 +48,7 @@ def preview(request, monkeypatch):
         monkeypatch.setattr(aidp_app, "get_bound_agents", collect)
 
     async def worker(task_name, function, *args, lane, owner, **kwargs):
-        assert lane == "control-io"
+        assert lane == ("data-process" if local else "control-io")
         return function(*args, **kwargs)
 
     worker_mock = AsyncMock(side_effect=worker)
@@ -76,7 +76,7 @@ def test_preview_uses_existing_business_route_and_returns_contract(preview, agen
         permission.assert_called_once_with("missing-kb", "u1", "t1")
     else:
         permission.assert_called_once_with("missing-kb", "u1", "t1", required="EDIT")
-    worker.assert_awaited_once()
+    assert worker.await_count == (2 if prefix == "/indices" else 1)
     assert worker.call_args.args[1] is collect
 
 
@@ -135,7 +135,7 @@ def test_preview_permission_and_database_errors(preview, failure, status):
     assert response.status_code == status
     if failure != "query":
         collect.assert_not_called()
-        worker.assert_not_awaited()
+        assert worker.await_count == (1 if prefix == "/indices" else 0)
     if failure == "missing":
         assert response.json() == EMPTY
 
@@ -168,8 +168,9 @@ async def test_auth_runs_directly_and_binding_query_runs_in_managed_worker(monke
     monkeypatch.setattr(module, "run_blocking", run_blocking)
     previous = get_default_thread_manager()
     manager = ThreadManager(service_name="kb-preview-ut", lane_policies={
-        "control-io": LanePolicy(name="control-io", max_workers=2, max_queue_size=2,
-                                 queue_timeout_seconds=1, cancel_grace_seconds=1, shutdown_grace_seconds=2),
+        name: LanePolicy(name=name, max_workers=2, max_queue_size=2,
+                         queue_timeout_seconds=1, cancel_grace_seconds=1, shutdown_grace_seconds=2)
+        for name in ("control-io", "data-process")
     })
     manager.start()
     set_default_thread_manager(manager)

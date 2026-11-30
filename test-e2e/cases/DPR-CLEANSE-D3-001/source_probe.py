@@ -219,8 +219,8 @@ def check_source_publication(engine, port, context, queue, redis_url):
             manager = ThreadManager(
                 service_name="source-proof",
                 lane_policies={
-                    "file-upload": LanePolicy(
-                        name="file-upload",
+                    "data-process": LanePolicy(
+                        name="data-process",
                         max_workers=1,
                         max_queue_size=0,
                         queue_timeout_seconds=0,

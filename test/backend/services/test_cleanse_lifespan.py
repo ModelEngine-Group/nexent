@@ -44,16 +44,20 @@ async def test_normal_exit_stops_one_root_and_preserves_other_background_tasks()
 @pytest.mark.asyncio
 async def test_unexpected_exit_finishes_health_monitor_without_restart(caplog):
     process = MagicMock(
-        start=AsyncMock(), stop=AsyncMock(), wait=AsyncMock(return_value=3)
+        start=AsyncMock(), stop=AsyncMock(), wait=AsyncMock(return_value=3),
+        process=SimpleNamespace(pid=4321),
     )
     factory = MagicMock(return_value=process)
     app = SimpleNamespace(state=SimpleNamespace())
+    caplog.set_level("INFO")
     async with cleanse_lifespan(app, enabled=True, factory=factory):
         monitor = app.state.required_background_tasks[-1]
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         assert monitor.done() and isinstance(monitor.exception(), RuntimeError)
-        assert "cleanse_root_exited" in caplog.text
+        assert "cleanse_root_ready pid=4321" in caplog.text
+        assert "cleanse_root_exited phase=watch pid=4321" in caplog.text
+        assert "exit_code=3" in caplog.text
     factory.assert_called_once()
     process.stop.assert_awaited_once()
 

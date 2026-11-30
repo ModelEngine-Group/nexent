@@ -33,7 +33,7 @@ async def test_local_wrapper_preserves_success_order_and_original_source_records
     observed = []
 
     async def blocking(name, fn, record, stream, actor, root, context, *, lane, owner):
-        assert lane == "file-upload"
+        assert lane == "data-process"
         observed.append((record["file_id"], stream.read()))
         return {
             **record,

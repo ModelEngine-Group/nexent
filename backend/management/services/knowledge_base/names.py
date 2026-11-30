@@ -63,7 +63,7 @@ async def _read_name(operation, action, selection, actor):
     try:
         async with asyncio.timeout(context.remaining()):
             return await run_blocking(operation, action, selection, actor, context=context,
-                                      lane='control-io', owner='management.knowledge_base')
+                                      lane='data-process', owner='management.knowledge_base')
     except (TimeoutError, DeadlineExceeded) as error:
         logger.warning('knowledge_name_check_timeout operation_id=%s phase=%s threshold_seconds=%s error_type=%s',
                        context.operation_id, operation, NAME_CHECK_SECONDS, type(error).__name__)

@@ -110,31 +110,18 @@ def test_deletion_wins_and_later_upload_is_rejected_even_with_a_stale_resource_r
     assert s.records.get(KB, 1, context=context()) == row
 
 
-def test_upload_wins_and_deletion_keeps_the_original_inflight_guard(admission):
-    from contracts.errors.codes import ErrorCode
-    from contracts.errors.exceptions import AppException
-
-    s = admission
-    s.service.admit([s.spec()], context=context())
-    with pytest.raises(AppException) as raised:
-        request_knowledge_base_deletion(s.records, s.authorized, 'kb-one', s.actor, context=context())
-    assert raised.value.error_code == ErrorCode.KNOWLEDGE_DELETE_BLOCKED
-    assert raised.value.details['blocking_files'][0]['file_id'] == 'a' * 32
-    current = s.records.get(KB, 1, context=context())
-    assert current['deletion_request'] is None and current['version'] == 4
-
-
-@pytest.mark.parametrize('status,stage', [('DELETE_REQUESTED', 'DELETE_RUNTIME_PENDING'), ('COMPLETED', 'DELETE_SOURCE_DELETING')])
-def test_incomplete_file_deletion_must_not_lose_its_knowledge_authorization(admission, status, stage):
+@pytest.mark.parametrize('status', ['UPLOADING', 'UPLOADED', 'PROCESSING', 'FORWARDING'])
+def test_upload_wins_and_deletion_still_fences_the_knowledge_base(admission, status):
     s = admission
     s.service.admit([s.spec()], context=context())
     with s.engine.begin() as connection:
-        connection.execute(s.files.update().values(status=status, stage=stage, deletion_request={'scope': 'full'}))
-    from contracts.errors.exceptions import AppException
-
-    with pytest.raises(AppException):
-        request_knowledge_base_deletion(s.records, s.authorized, 'kb-one', s.actor, context=context())
-    assert s.records.get(KB, 1, context=context())['deletion_request'] is None
+        connection.execute(s.files.update().values(status=status))
+    row = request_knowledge_base_deletion(s.records, s.authorized, 'kb-one', s.actor, context=context())
+    assert row['deletion_request']['phase'] == 'files' and row['version'] == 5
+    assert s.records.get(KB, 1, context=context()) == row
+    assert s.records.get(FILES, 'a' * 32, context=context())['status'] == status
+    with pytest.raises(Conflict):
+        s.service.admit([s.spec('b' * 32)], context=context())
 
 
 def test_existing_deletion_intent_remains_owned_by_the_original_actor(admission):

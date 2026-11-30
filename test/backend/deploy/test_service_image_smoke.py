@@ -97,10 +97,10 @@ def test_smoke_retains_monitoring_and_prepares_its_dependencies(smoke, full):
     result, calls = run(full=full)
     assert result.returncode == 0, result.stdout + result.stderr
     runs = [call for call in calls if call[0] == "run"]
-    mcp, = [call for call in runs if "backend.http.mcp_service" in call]
+    mcp, = [call for call in runs if "backend.mcp.launcher" in call]
     assert "management-image" in mcp and "OPS_MONITORING_ENABLED=false" in mcp
     assert all("OPS_MONITORING_ENABLED=false" not in call for call in runs if call != mcp)
-    capture, read_only = [call for call in runs if "backend.http.runtime_service" in call]
+    capture, read_only = [call for call in runs if "runtime.launcher" in call]
     assert {
         "MONITORING_PROVIDER=otlp", "ENABLE_TELEMETRY=false",
         "LOCAL_FILE_MONITORING_ENABLED=true", "TRAJECTORY_READ_ENABLED=false",

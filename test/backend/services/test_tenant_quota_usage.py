@@ -50,7 +50,7 @@ def usage(mocker):
     client = SimpleNamespace(knowledge_collection_usage=AsyncMock(side_effect=statistics))
 
     async def blocking(name, action, *args, **kwargs):
-        assert kwargs.pop('lane') == 'control-io' and kwargs.pop('owner') == 'management.knowledge_base'
+        assert kwargs.pop('lane') == 'data-process' and kwargs.pop('owner') == 'management.knowledge_base'
         return action(*args, **kwargs)
 
     mocker.patch.object(module, 'run_blocking', side_effect=blocking)

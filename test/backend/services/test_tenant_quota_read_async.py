@@ -19,7 +19,7 @@ async def test_real_actor_resource_tenant_and_owned_context(mocker):
     async def blocking(name, action, *args, **kwargs):
         assert args == ("target-tenant", actor)
         assert (
-            kwargs["lane"] == "control-io"
+            kwargs["lane"] == "data-process"
             and kwargs["owner"] == "management.knowledge_base"
         )
         captured.append(kwargs["context"])
@@ -99,7 +99,7 @@ async def test_real_managed_read_exits_after_deadline(mocker, caplog):
     )
     manager = ThreadManager(
         service_name="quota-read-deadline",
-        lane_policies={"control-io": LanePolicy("control-io", 1, 1)},
+        lane_policies={"data-process": LanePolicy("data-process", 1, 1)},
     )
     manager.start()
     set_default_thread_manager(manager)

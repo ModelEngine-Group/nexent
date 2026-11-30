@@ -206,7 +206,7 @@ class ChunkMutationService:
                     args = (records,) if payload.native_documents else (records, vectors)
                     view, target = await run_blocking(
                         "knowledge-chunk-target", target_fn, *args, payload, grant, actor,
-                        context=context, lane="control-io", owner="runtime.knowledge_base",
+                        context=context, lane="data-process", owner="runtime.knowledge_base",
                     )
                     if await self._grant(payload, actor) != grant:
                         raise Conflict()
@@ -216,7 +216,7 @@ class ChunkMutationService:
                         view,
                         target,
                         context=context,
-                        lane="control-io",
+                        lane="data-process",
                         owner="runtime.knowledge_base",
                     )
                 return target
@@ -297,7 +297,7 @@ class ChunkMutationService:
                         row = await run_blocking(
                             "knowledge-chunk-write",
                             execute,
-                            lane="control-io",
+                            lane="data-process",
                             owner="runtime.knowledge_base",
                         )
                 return ChunkMutationState(

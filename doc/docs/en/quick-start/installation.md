@@ -173,7 +173,7 @@ Nexent uses a microservices architecture deployed via Docker Compose.
 **Application Services:**
 | Service | Description | Default Port |
 |---------|-------------|--------------|
-| nexent-config | Configuration and management API | 5010 |
+| nexent-management | Configuration and management API | 5010 |
 | nexent-runtime | Agent runtime API | 5014 |
 | nexent-mcp | MCP management and tool service | 5011/5015 |
 | nexent-web | Web frontend | 3000 |
@@ -541,7 +541,7 @@ After Nexent is deployed, you can install official agents from the official agen
 Before deployment, make sure that:
 
 1. Nexent has been deployed with Docker or Kubernetes;
-2. The `nexent-config` service is running and database initialization is complete;
+2. The `nexent-management` service is running and database initialization is complete;
 3. The deployment package contains `deploy/official-agents`;
 4. Docker deployments use Git Bash or WSL to run the script; Kubernetes deployments use a terminal with access to the target cluster.
 
@@ -557,7 +557,7 @@ bash deploy/deploy-official-agents.sh
 
 The script scans the actual first-level directories under `deploy/official-agents` and presents them as the available profiles. You can enter one profile, multiple profiles such as `2,3`, or `all` to install every profile. The script validates the directories and `agent.json` files. Invalid selections stop before any copy or synchronization operation.
 
-For Docker deployments, the selected profiles are copied to `/mnt/nexent/official-agents/` in the `nexent-config` container and then synchronized to the official agent repository.
+For Docker deployments, the selected profiles are copied to `/mnt/nexent/official-agents/` in the `nexent-management` container and then synchronized to the official agent repository.
 
 For Kubernetes deployments, run:
 
@@ -584,7 +584,7 @@ The deployment stage only publishes templates. It does not create knowledge base
 For Docker deployments, inspect the copied resources with:
 
 ```bash
-docker exec nexent-config find /mnt/nexent/official-agents -name agent.json -print
+docker exec nexent-management find /mnt/nexent/official-agents -name agent.json -print
 ```
 
 Then sign in to Nexent, open the **Agent Repository**, switch to the official agent list, and confirm that the selected profiles are available.

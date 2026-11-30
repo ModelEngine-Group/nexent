@@ -66,6 +66,7 @@ async def scenario(endpoint):
         client.close()
 
     manager = ThreadManager(service_name="image-proof", lane_policies={
+        "data-process": LanePolicy("data-process", 4, 16, queue_timeout_seconds=5),
         "control-io": LanePolicy(name="control-io", max_workers=2, max_queue_size=2,
                                  queue_timeout_seconds=0, cancel_grace_seconds=1, shutdown_grace_seconds=3),
     })

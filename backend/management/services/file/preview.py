@@ -37,7 +37,7 @@ def build_preview_pdf_object_key(object_name: str) -> str:
 async def _io(phase, action, *args, context):
     context.remaining()
     return await run_blocking('file-preview-' + phase, action, *args, context=context,
-                              lane='control-io', owner='management.file.preview')
+                              lane='data-process', owner='management.file.preview')
 
 
 async def _is_pdf_cache_valid(name, *, context):

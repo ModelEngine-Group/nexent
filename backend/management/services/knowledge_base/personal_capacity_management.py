@@ -41,7 +41,7 @@ class PersonalCapacityManagement:
 
     async def _blocking(self, phase, action, *args, context, **kwargs):
         return await run_blocking('personal-management-' + phase, action, *args, context=context,
-                                 lane='control-io', owner='management.knowledge_base', **kwargs)
+                                 lane='data-process', owner='management.knowledge_base', **kwargs)
 
     async def read(self, operation, tenant, actor, *, subject=None, options=None, context):
         if operation not in {'users', 'details', 'summary'}:

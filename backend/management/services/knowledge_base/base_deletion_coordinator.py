@@ -21,11 +21,12 @@ from management.services.knowledge_base.base_deletion import (
     request_knowledge_base_owner_deletion,
     request_knowledge_base_tenant_deletion,
 )
+from management.services.knowledge_base.deletion_selection import DeletionSourceUnverified
 from management.services.knowledge_base.ingestion_coordinator import (
     IngestionCancellation,
 )
 from nexent.core.concurrency import run_blocking
-from nexent.storage.errors import DeadlineExceeded, OutcomeUnknown, Unavailable
+from nexent.storage.errors import Conflict, DeadlineExceeded, OutcomeUnknown, Unavailable
 from nexent.storage.models import (
     Comparison,
     OperationContext,
@@ -49,7 +50,7 @@ class KnowledgeBaseDeletionCoordinator:
 
     async def _blocking(self, name, fn, *args, **kwargs):
         return await run_blocking('knowledge-base-deletion-' + name, fn, *args,
-                                  lane='control-io', owner='management.knowledge_base', **kwargs)
+                                  lane='data-process', owner='management.knowledge_base', **kwargs)
 
     def _admit(self, index_name, actor, context, owner_user_id=None, purpose=None, tenant_cleanup=False):
         context.remaining()
@@ -69,7 +70,8 @@ class KnowledgeBaseDeletionCoordinator:
             if journal.intent(current).phase != 'files':
                 return None
             return records.query(FILES, RecordQuery(
-                fields=('file_id', 'status', 'stage'), where=Comparison('knowledge_id', 'eq', row['knowledge_id']),
+                fields=('file_id', 'status', 'stage', 'deletion_request'),
+                where=Comparison('knowledge_id', 'eq', row['knowledge_id']),
                 order_by=(Sort('file_id'),),
             ), PageRequest(limit=200, cursor=cursor), context=context)
 
@@ -95,6 +97,12 @@ class KnowledgeBaseDeletionCoordinator:
     async def request(self, index_name, actor, *, context=None):
         return await self._request(index_name, actor, context=context)
 
+    async def admit_request(self, index_name, actor, *, context=None):
+        return await self._request(index_name, actor, prepare_only=True, context=context)
+
+    async def resume_request(self, index_name, knowledge_id, actor, *, context=None):
+        return await self._request(index_name, actor, resume_knowledge_id=knowledge_id, context=context)
+
     async def request_owner_cleanup(self, index_name, owner_user_id, actor, *, purpose='user_deletion', context=None):
         return await self._request(index_name, actor, owner_user_id=owner_user_id, purpose=purpose, context=context)
 
@@ -109,7 +117,7 @@ class KnowledgeBaseDeletionCoordinator:
         return await self._request(index_name, actor, tenant_cleanup=True, context=context)
 
     async def _request(self, index_name, actor, *, owner_user_id=None, purpose=None, prepare_only=False,
-                       tenant_cleanup=False, context=None):
+                       tenant_cleanup=False, resume_knowledge_id=None, context=None):
         context = context or OperationContext('kb-base-delete-' + uuid4().hex, monotonic() + 10)
         stopped = Event()
         operation = replace(context, deadline=min(context.deadline, monotonic() + 10),
@@ -117,8 +125,14 @@ class KnowledgeBaseDeletionCoordinator:
         row = None
         try:
             async with asyncio.timeout(operation.remaining()):
-                row = await self._blocking('admit', self._admit, index_name, actor, operation,
-                                           owner_user_id, purpose, tenant_cleanup)
+                if resume_knowledge_id is None:
+                    row = await self._blocking('admit', self._admit, index_name, actor, operation,
+                                               owner_user_id, purpose, tenant_cleanup)
+                else:
+                    row = await self._blocking('resume', self._current, {'knowledge_id': resume_knowledge_id},
+                                               actor, operation)
+                    if row['index_name'] != index_name:
+                        raise Conflict()
                 intent = KnowledgeBaseDeletionIntent.model_validate(row['deletion_request'])
                 if prepare_only:
                     return row
@@ -135,6 +149,11 @@ class KnowledgeBaseDeletionCoordinator:
                             return row
                         for file in page.items:
                             if file['status'] == 'DELETED' and file['stage'] == 'DELETE_DONE':
+                                continue
+                            if (file['stage'] in {'DELETE_ACCEPTED', 'DELETE_SOURCE_DELETING'}
+                                    and (file['deletion_request'] or {}).get('scope') == 'source_only'):
+                                # The existing file dispatcher advances the original deletion owner.
+                                complete = False
                                 continue
                             result = await self.files.request(index_name, None, 'full', actor,
                                                               file_id=file['file_id'], context=operation, remove_tags=False)
@@ -163,7 +182,7 @@ class KnowledgeBaseDeletionCoordinator:
                 if KnowledgeBaseDeletionIntent.model_validate(row['deletion_request']).phase == 'metadata_pending':
                     return await self._blocking('finalize', self._finalize, row, actor, operation)
                 return row
-        except (TimeoutError, DeadlineExceeded, OutcomeUnknown, Unavailable,
+        except (TimeoutError, DeadlineExceeded, OutcomeUnknown, Unavailable, DeletionSourceUnverified,
                 RuntimeServiceTimeoutError, RuntimeServiceUnavailableError) as error:
             logger.warning('knowledge_base_deletion_pending operation_id=%s error_type=%s',
                            operation.operation_id, type(error).__name__)

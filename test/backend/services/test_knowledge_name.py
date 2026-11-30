@@ -136,7 +136,7 @@ async def test_async_owner_uses_one_bounded_managed_task_and_releases_signal(moc
     async def blocking(phase, action, name, principal, **kwargs):
         assert phase == 'knowledge-name-check' and action is module.name_status
         assert (name, principal) == ('name', actor)
-        assert kwargs['lane'] == 'control-io' and kwargs['owner'] == 'management.knowledge_base'
+        assert kwargs['lane'] == 'data-process' and kwargs['owner'] == 'management.knowledge_base'
         contexts.append(kwargs['context'])
         if outcome == 'error':
             raise sentinel

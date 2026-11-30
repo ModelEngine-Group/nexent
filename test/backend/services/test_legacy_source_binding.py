@@ -36,7 +36,7 @@ async def unpinned(migration):
     m = migration
     s = m.s
     await run_blocking('fixture', s.port.patch, 'knowledge_ingestion_files', s.value.file_id,
-        FieldPatch(set_values={name: None for name in FIELDS if name != 'storage_object_id'}), context=context(), lane='control-io')
+        FieldPatch(set_values={name: None for name in FIELDS if name != 'storage_object_id'}), context=context(), lane='data-process')
     s.update('cleanse_files', **{name: None for name in FIELDS[:4]})
     original = m.source.page.side_effect
     def evidence(*args, **kwargs):
@@ -106,7 +106,7 @@ async def test_child_reservation_forbids_restoring_unbound_source_fields(unpinne
         bind_observed_source=True, context=context())
     row = await u.m.service.admit(plan, u.s.actor, context=context())
     u.s.update('cleanse_files', **{name: row[name] for name in FIELDS[:4]})
-    await run_blocking('fixture', IngestionJournal(u.s.port).begin_cleanse, row, context=context(), lane='control-io')
+    await run_blocking('fixture', IngestionJournal(u.s.port).begin_cleanse, row, context=context(), lane='data-process')
     with pytest.raises(Conflict): await u.m.service.restore(plan, u.s.actor, context=context())
     assert u.s.row()['source_revision'] == plan.source.version
     assert u.s.row()['stage'] == 'CLEANSE_SUBMITTING'
@@ -118,7 +118,7 @@ async def test_proven_s3_alias_is_normalized_atomically_and_restored_before_exec
     alias = f's3://owned-bucket/{key}'
     await run_blocking('fixture', u.s.port.patch, 'knowledge_ingestion_files', u.s.value.file_id,
         FieldPatch(set_values={'object_name': alias, 'bucket_name': 'owned-bucket', 'storage_object_id': 1}),
-        context=context(), lane='control-io')
+        context=context(), lane='data-process')
     original = u.m.source.page.side_effect
 
     def proven_alias(*args, **kwargs):

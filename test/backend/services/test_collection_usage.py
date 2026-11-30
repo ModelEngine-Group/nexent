@@ -63,7 +63,6 @@ async def test_only_three_metrics_are_returned_without_model_or_body_reads(bound
         c.args[0].view == "usage" and c.args[1:] == ("reader", "tenant-a")
         for c in s.client.authorize_collection_metadata.await_args_list
     )
-    s.display.assert_not_called()
 
 
 async def test_missing_collection_and_unavailable_statistics_are_distinct(boundary):  # noqa: F811
@@ -136,7 +135,7 @@ async def test_foreign_provider_scope_is_rejected(boundary):  # noqa: F811
 
 async def test_native_quota_reads_original_collection_without_model_or_body(boundary, monkeypatch):  # noqa: F811
     worker = service(boundary)
-    native = Mock(side_effect=boundary.ports)
+    native = Mock(side_effect=lambda actor, resource, *, context, statistics: boundary.ports(actor, resource, context=context))
     monkeypatch.setattr(collection_metadata, "native_collection_analytics", native)
     worker.ports = Mock(side_effect=AssertionError("Managed collection should not be consulted"))
     result = await worker.describe(request(boundary).model_copy(update={"native_documents": True}), boundary.actor)

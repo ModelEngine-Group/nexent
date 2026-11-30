@@ -16,19 +16,7 @@ from runtime.knowledge_base.collection_metadata import (
     KnowledgeCollectionMetadataService,
 )
 
-from infrastructure.knowledge_collection_metadata import (
-    collection_metadata_vector_ports,
-)
-
-
 class KnowledgeCollectionUsageService(KnowledgeCollectionMetadataService):
-    def __init__(
-        self, client, *, ports=collection_metadata_vector_ports, operation_seconds=30
-    ):
-        super().__init__(
-            client, ports=ports, display=None, operation_seconds=operation_seconds
-        )
-
     def _read(self, request, actor, grant, *, context):
         resources = {item.knowledge_id: item for item in grant.knowledge_bases}
         result = []

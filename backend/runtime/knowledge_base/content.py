@@ -52,7 +52,7 @@ class KnowledgeContentReader:
                     self.actor,
                     grant,
                     context=read_context,
-                    lane="control-io",
+                    lane="data-process",
                     owner="runtime.knowledge_base",
                 )
                 current = await self.client.authorize_knowledge_content(
@@ -79,7 +79,7 @@ class KnowledgeContentReader:
         if await authorize(request, *identity) != request:
             raise ScopeDenied()
         data = await run_blocking("legacy-knowledge-content", read_legacy_attachment, self.actor, request,
-                                  context=context, role="runtime", lane="control-io", owner="runtime.knowledge_base")
+                                  context=context, role="runtime", lane="data-process", owner="runtime.knowledge_base")
         if await authorize(request, *identity) != request:
             raise ScopeDenied()
         context.remaining()

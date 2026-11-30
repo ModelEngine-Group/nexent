@@ -6,7 +6,7 @@ from time import monotonic
 from unittest.mock import Mock
 
 import pytest
-from nexent.storage.errors import InvalidInput, OutcomeUnknown, Unavailable
+from nexent.storage.errors import DeadlineExceeded, InvalidInput, OutcomeUnknown, Unavailable
 from nexent.storage.models import OperationContext
 
 from infrastructure.file_processing import isolated
@@ -79,6 +79,23 @@ def test_tick_failure_stops_and_quarantines_dispatched_work(process_boundary):
     with pytest.raises(OutcomeUnknown):
         isolated.run_isolated(Mock(), {}, context=context(), tick=tick)
     isolated._reclaim.assert_called_once_with(process)
+
+
+def test_dispatched_deadline_logs_operation_and_reclaims(process_boundary, caplog, mocker):
+    parent, _, process = process_boundary
+    parent.recv_bytes.return_value = b'{"phase":"ready"}'
+    process.pid = 123
+    mocker.patch.object(
+        OperationContext, "remaining", side_effect=[5, 5, 5, DeadlineExceeded()]
+    )
+    finished = Mock()
+
+    with pytest.raises(OutcomeUnknown):
+        isolated.run_isolated(Mock(), {}, context=context(), on_finished=finished)
+
+    assert "isolated_parser_deadline operation_id=isolation-ut pid=123 dispatched=True" in caplog.text
+    isolated._reclaim.assert_called_once_with(process)
+    finished.assert_called_once_with()
 
 
 def test_reclaim_failure_fences_new_admission(process_boundary):

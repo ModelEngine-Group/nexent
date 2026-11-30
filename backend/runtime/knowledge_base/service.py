@@ -182,7 +182,7 @@ class KnowledgeService:
                 return await run_blocking(
                     "agentos-knowledge-" + action,
                     execute,
-                    lane="control-io",
+                    lane="data-process",
                     owner="runtime.knowledge_base",
                 )
         except RuntimeServiceTimeoutError as exc:

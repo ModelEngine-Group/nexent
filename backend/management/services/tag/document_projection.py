@@ -182,7 +182,7 @@ async def project_authorized_document_tags(files, *, index_name, actor):
                 index_name,
                 actor,
                 context=context,
-                lane="control-io",
+                lane="data-process",
                 owner="management.tag",
             )
     except (TimeoutError, DeadlineExceeded, OperationCancelled) as error:

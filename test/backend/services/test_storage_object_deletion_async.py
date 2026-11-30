@@ -17,7 +17,7 @@ async def test_delete_uses_actual_actor_managed_lane_and_finally_cancel(mocker):
     async def work(name, action, object_name, actor, **kwargs):
         assert name == 'storage-object-delete' and object_name == 'attachments/user/one'
         assert actor == ServicePrincipal('user', 'actual')
-        assert kwargs['lane'] == 'control-io' and kwargs['owner'] == 'management.file'
+        assert kwargs['lane'] == 'data-process' and kwargs['owner'] == 'management.file'
         captured.append(kwargs['context'])
         assert 0 < kwargs['context'].remaining() <= 30
         return {'success': True}

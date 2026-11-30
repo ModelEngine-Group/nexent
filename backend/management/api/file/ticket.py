@@ -38,7 +38,7 @@ async def download_ticket_response(ticket, request):
 
 async def download_authorized_object_response(key, request):
     try:
-        meta = await run_blocking('file-ticket-stat', _stat_download, key, lane='control-io', owner='management.file')
+        meta = await run_blocking('file-ticket-stat', _stat_download, key, lane='data-process', owner='management.file')
         headers = {
             'Accept-Ranges': 'bytes',
             'Content-Disposition': build_content_disposition_header(key.rsplit('/', 1)[-1]),

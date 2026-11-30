@@ -7,7 +7,7 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos_knowledge import KnowledgeChunks, KnowledgeChunksResult
+from contracts.agentos_knowledge import KnowledgeChunks, KnowledgeChunksResult, KnowledgeLegacyImageLocator
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceTimeoutError
 from contracts.knowledge_chunk_projection import (
@@ -20,8 +20,10 @@ from management.services.knowledge_base.chunks_authorization import (
     chunks_resource_grant,
 )
 from management.services.knowledge_base.file_reader import KnowledgeFileReader
+from management.services.knowledge_base.image_ticket import issue_image_url
+from management.services.knowledge_base.legacy_image import pin_legacy_image
 from nexent.core.concurrency import run_blocking
-from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
+from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, NotFound, ScopeDenied
 from nexent.storage.models import OperationContext
 
 from backend.http.client import create_httpx_client
@@ -48,7 +50,7 @@ class KnowledgeChunkBrowser:
             if len({file['file_id'] for file in selected}) != len(selected):
                 raise Conflict()
             return grant, selected
-        return await run_blocking('knowledge-chunk-browse-metadata', read, lane='control-io', owner='management.knowledge_base')
+        return await run_blocking('knowledge-chunk-browse-metadata', read, lane='data-process', owner='management.knowledge_base')
 
     @staticmethod
     def _chunk(chunk, files):
@@ -66,9 +68,7 @@ class KnowledgeChunkBrowser:
             result['create_time'] = file['create_time']
         return result
 
-    async def browse(self, index_name, actor, *, page=None, page_size=None, path_or_url=None, native_documents=None):
-        if native_documents is None:
-            native_documents = environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED
+    async def browse(self, index_name, actor, *, page=None, page_size=None, path_or_url=None):
         cancelled = Event()
         context = OperationContext('knowledge-chunk-browse-' + uuid4().hex, monotonic() + self.operation_seconds, cancelled=cancelled)
         threshold = context.remaining()
@@ -78,14 +78,14 @@ class KnowledgeChunkBrowser:
             async with asyncio.timeout(threshold):
                 resource, files = await self._snapshot(index_name, actor, context=context)
                 mapping = {file['file_id']: file for file in files}
-                selected = None if not path_or_url or native_documents else [file['file_id'] for file in files
-                    if path_or_url in (file['object_name'], file['local_source_path'])]
+                matching_file_ids = {file['file_id'] for file in files
+                    if path_or_url in (file['object_name'], file['local_source_path'])}
                 chunks, seen, revision, total = [], set(), None, None
                 while True:
                     limit = 1000 if wanted is None else min(wanted-len(chunks), 1000)
                     request = KnowledgeChunks(knowledge_id=resource.knowledge_id, expected_revision=resource.revision,
-                        expected_data_revision=revision, offset=offset, limit=limit, file_ids=selected,
-                        standalone_path=path_or_url or None, native_documents=native_documents)
+                        expected_data_revision=revision, offset=offset, limit=limit,
+                        standalone_path=path_or_url or None, native_documents=True)
                     result = await self.client.knowledge_chunks(request, actor.user_id, actor.tenant_id)
                     if not isinstance(result, KnowledgeChunksResult) or result.knowledge_id != resource.knowledge_id:
                         raise ScopeDenied()
@@ -103,11 +103,21 @@ class KnowledgeChunkBrowser:
                         matches_path = not path_or_url or (
                             public_path_matches(chunk.location, path_or_url)
                             if chunk.file_id is None or PUBLIC_CHUNK_SOURCE_KEY in chunk.location
-                            else chunk.file_id in selected)
+                            else chunk.file_id in matching_file_ids)
                         if chunk.chunk_id in seen or not matches_path:
                             raise Conflict()
                         seen.add(chunk.chunk_id)
-                        chunks.append(self._chunk(chunk, mapping))
+                        projected = self._chunk(chunk, mapping)
+                        image = chunk.image
+                        if isinstance(image, KnowledgeLegacyImageLocator):
+                            try:
+                                image = await run_blocking("knowledge-chunk-image-pin", pin_legacy_image,
+                                    image, actor, context=context, lane="data-process", owner=__name__)
+                            except (NotFound, InvalidInput, ScopeDenied):
+                                image = None
+                        if image is not None:
+                            projected["image_url"] = issue_image_url(image, actor)
+                        chunks.append(projected)
                     if next_offset is None or wanted is not None and len(chunks) == wanted:
                         break
                     offset = next_offset

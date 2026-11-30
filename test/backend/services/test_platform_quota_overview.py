@@ -27,7 +27,7 @@ def overview(mocker):
         'total_bytes': 10 * GB, 'warning_enabled': True, 'tenant_warning_level': 'normal'})))
 
     async def blocking(name, action, *args, **kwargs):
-        assert kwargs.pop('lane') == 'control-io' and kwargs.pop('owner') == 'management.knowledge_base'
+        assert kwargs.pop('lane') == 'data-process' and kwargs.pop('owner') == 'management.knowledge_base'
         return action(*args, **kwargs)
 
     mocker.patch.object(module, 'run_blocking', side_effect=blocking)

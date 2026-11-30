@@ -51,10 +51,8 @@ async def test_invalid_search_descriptors_cannot_bind_runtime_tools(search, mode
     client.get_model.assert_not_awaited()
 
 
-@pytest.mark.parametrize("native", [False, True])
-async def test_unusable_embedding_and_reranker_never_bind_vector_models(search, monkeypatch, native):
+async def test_unusable_embedding_and_reranker_never_bind_vector_models(search):
     tool, row, client = search
-    monkeypatch.setattr(service.environment, "KNOWLEDGE_RUNTIME_HYBRID_ENABLED", native)
     client.get_model.return_value = ModelMetadata(model_id=11, revision="v11", model_type="llm", display_name=None)
     with pytest.raises(ValidationError, match="Invalid embedding model"):
         await service.prepare_knowledge_search(tool, "actor", "tenant", None)
@@ -70,5 +68,5 @@ async def test_unusable_embedding_and_reranker_never_bind_vector_models(search, 
     assert [item.index_name for item in result.allowed] == ["records"]
     assert result.embedding_models["records"].model_id == 11
     assert result.reranker is None and result.default_reranker is None
-    assert result.native_documents is native and ("native_documents" in prepared) is native
+    assert result.native_documents is True and prepared["native_documents"] is True
     client.get_model.assert_any_await(row["embedding_model_id"], "actor", "tenant")

@@ -21,7 +21,6 @@ resources:
 config:
   skipProxy: "true"
   umask: "0022"
-  runtimeHybridEnabled: "true"
 
 probes:
   startup:

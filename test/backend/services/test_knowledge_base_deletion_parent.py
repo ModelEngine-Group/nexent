@@ -25,6 +25,7 @@ from management.services.knowledge_base.base_deletion import (
 from management.services.knowledge_base.base_deletion_coordinator import (
     KnowledgeBaseDeletionCoordinator,
 )
+from management.services.knowledge_base.deletion_selection import DeletionSourceUnverified
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import FieldPatch, Page, Revision, WriteOutcome, WriteReceipt
 
@@ -141,11 +142,26 @@ def test_empty_kb_persists_submission_before_one_standard_rpc(parent):
     p.client.delete_knowledge_base.assert_awaited_once()
 
 
-def test_pending_file_prevents_collection_and_shares_parent_deadline(parent):
+def test_admitted_web_request_advances_without_a_second_admission(parent):
+    p = parent
+    admitted = asyncio.run(p.coordinator.admit_request('kb-one', p.s.actor))
+    assert admitted['deletion_request']['phase'] == 'files'
+    p.client.delete_knowledge_base.assert_not_awaited()
+
+    resumed = asyncio.run(p.coordinator.resume_request('kb-one', admitted['knowledge_id'], p.s.actor))
+    assert resumed['deletion_request']['phase'] == 'metadata_pending'
+    p.client.delete_knowledge_base.assert_awaited_once()
+
+
+@pytest.mark.parametrize("source_unverified", [False, True])
+def test_pending_file_prevents_collection_and_shares_parent_deadline(parent, source_unverified):
     p, s = parent, parent.s
     s.service.admit([s.spec(object_name=None, bucket_name=None)], context=context())
     s.records.patch(FILES, 'a' * 32, FieldPatch(set_values={'status': 'FAILED'}), expected=None, context=context())
-    p.files.request.return_value = {'status': 'DELETE_REQUESTED', 'stage': 'DELETE_RUNTIME_PENDING'}
+    if source_unverified:
+        p.files.request.side_effect = DeletionSourceUnverified()
+    else:
+        p.files.request.return_value = {'status': 'DELETE_REQUESTED', 'stage': 'DELETE_RUNTIME_PENDING'}
     outer = context()
     row = asyncio.run(p.coordinator.request('kb-one', s.actor, context=outer))
     assert row['deletion_request']['phase'] == 'files'
@@ -157,10 +173,16 @@ def test_pending_file_prevents_collection_and_shares_parent_deadline(parent):
     p.client.delete_knowledge_base.assert_not_awaited()
 
 
-def test_completed_files_are_revalidated_before_collection(parent):
+def test_active_target_file_is_deleted_before_collection_and_other_kb_is_untouched(parent):
     p, s = parent, parent.s
     s.service.admit([s.spec(object_name=None, bucket_name=None)], context=context())
-    s.records.patch(FILES, 'a' * 32, FieldPatch(set_values={'status': 'FAILED'}), expected=None, context=context())
+    s.records.patch(FILES, 'a' * 32, FieldPatch(set_values={'status': 'FORWARDING'}), expected=None, context=context())
+    other_id = 'b' * 32
+    with s.engine.begin() as connection:
+        target = connection.execute(s.files.select()).mappings().one()
+        connection.execute(s.files.insert(), {**target, 'file_id': other_id, 'knowledge_id': 2, 'index_name': 'kb-two'})
+    foreign = s.records.get(FILES, other_id, context=context())
+    assert foreign['status'] == 'FORWARDING'
 
     def finish_sync(**kwargs):
         intent = KnowledgeDeletionIntent(knowledge_id=1, file_id='a' * 32, file_version=0,
@@ -180,6 +202,9 @@ def test_completed_files_are_revalidated_before_collection(parent):
     p.files.request.side_effect = finish
     result = asyncio.run(p.coordinator.request('kb-one', s.actor))
     assert result['deletion_request']['phase'] == 'metadata_pending'
+    p.files.request.assert_awaited_once()
+    assert p.files.request.call_args.kwargs['file_id'] == 'a' * 32
+    assert s.records.get(FILES, other_id, context=context()) == foreign
     p.client.delete_knowledge_base.assert_awaited_once()
 
 
@@ -284,6 +309,26 @@ def test_every_page_is_considered_before_collection_reservation(parent, monkeypa
     assert row['deletion_request']['phase'] == 'files'
     assert p.files.request.call_args.kwargs['file_id'] == 'c' * 32
     assert p.files.request.call_args.args[2] == 'full'
+    p.client.delete_knowledge_base.assert_not_awaited()
+
+
+def test_inflight_source_only_delete_keeps_its_owner_while_other_files_advance(parent, monkeypatch):
+    p = parent
+    other_file = 'b' * 32
+    source_file = 'a' * 32
+    rows = (
+        {'file_id': source_file, 'status': 'COMPLETED', 'stage': 'DELETE_SOURCE_DELETING',
+         'deletion_request': {'scope': 'source_only'}},
+        {'file_id': other_file, 'status': 'FORWARDING', 'stage': 'RUNTIME_SUBMITTING', 'deletion_request': None},
+    )
+    monkeypatch.setattr(p.coordinator, '_page', lambda *args: Page(rows))
+    p.files.request.return_value = {'status': 'DELETED', 'stage': 'DELETE_DONE'}
+
+    row = asyncio.run(p.coordinator.request('kb-one', p.s.actor))
+
+    assert row['deletion_request']['phase'] == 'files'
+    p.files.request.assert_awaited_once()
+    assert p.files.request.call_args.kwargs['file_id'] == other_file
     p.client.delete_knowledge_base.assert_not_awaited()
 
 

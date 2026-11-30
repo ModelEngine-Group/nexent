@@ -32,7 +32,7 @@ def submission(monkeypatch):
             closed.append(True)
 
     async def blocking(name, fn, *args, lane, owner, **kwargs):
-        assert lane == "control-io" and owner == "management.knowledge_base"
+        assert lane == "data-process" and owner == "management.knowledge_base"
         return fn(*args, **kwargs)
 
     monkeypatch.setattr(module, "knowledge_resource_ports", ports)

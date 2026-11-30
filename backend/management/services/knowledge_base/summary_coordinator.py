@@ -76,7 +76,7 @@ class SummaryCoordinator:
                 return result
         try:
             async with asyncio.timeout(context.remaining()):
-                return await run_blocking('knowledge-summary-' + phase, execute, lane='control-io', owner='management.knowledge.summary')
+                return await run_blocking('knowledge-summary-' + phase, execute, lane='data-process', owner='management.knowledge.summary')
         except (TimeoutError, DeadlineExceeded) as error:
             logger.warning('knowledge_summary_records_timeout operation_id=%s phase=%s threshold_seconds=10 exception_type=%s',
                            context.operation_id, phase, type(error).__name__)

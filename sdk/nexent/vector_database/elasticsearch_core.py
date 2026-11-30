@@ -784,13 +784,14 @@ class ElasticSearchCore(VectorDatabaseCore):
                     )
                 )
 
-    def delete_documents(self, index_name: str, path_or_url: str) -> int:
+    def delete_documents(self, index_name: str, path_or_url: str, *, ignore_missing_index: bool = False) -> int:
         """
         Delete documents based on their path_or_url field
 
         Args:
             index_name: Name of the index to delete documents from
             path_or_url: The URL or path of the documents to delete
+            ignore_missing_index: Treat a missing index as an empty result.
 
         Returns:
             int: Number of documents deleted
@@ -805,6 +806,11 @@ class ElasticSearchCore(VectorDatabaseCore):
             )
             return result["deleted"]
         except Exception as e:
+            if ignore_missing_index and isinstance(e, exceptions.NotFoundError):
+                body = getattr(e, "body", None)
+                detail = body.get("error") if isinstance(body, dict) else None
+                if isinstance(detail, dict) and detail.get("type") == "index_not_found_exception":
+                    return 0
             logger.error(f"Error deleting documents: {str(e)}")
             return 0
 

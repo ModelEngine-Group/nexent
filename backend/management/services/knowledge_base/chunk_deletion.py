@@ -47,11 +47,11 @@ async def delete_manual_chunk(index_name, chunk_id, actor, *, reader=None, clien
     try:
         async with asyncio.timeout(threshold):
             row = await run_blocking("knowledge-public-chunk-delete-resource", reader.knowledge,
-                index_name, actor, edit=True, context=context, lane="control-io", owner="management.knowledge_base")
+                index_name, actor, edit=True, context=context, lane="data-process", owner="management.knowledge_base")
             grant = chunks_resource_grant(row)
             request = ChunkMutationLookup(knowledge_id=grant.knowledge_id, chunk_id=chunk_id,
                 operation="delete", resource_revision=grant.revision, resolve_public_id=True,
-                native_documents=environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED)
+                native_documents=True)
             target = await client.inspect_knowledge_chunk(request, actor.user_id, actor.tenant_id)
             context.remaining()
             if not isinstance(target, ChunkMutationTarget) or any(

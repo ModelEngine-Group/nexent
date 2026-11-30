@@ -624,7 +624,7 @@ DOCKER_COMPOSE_FILE="$SCRIPT_DIR/../docker/compose/docker-compose.yml"
 DOCKER_PROD_COMPOSE_FILE="$SCRIPT_DIR/../docker/compose/docker-compose.prod.yml"
 DOCKER_DEV_COMPOSE_FILE="$SCRIPT_DIR/../docker/compose/docker-compose.dev.yml"
 for compose_file in "$DOCKER_COMPOSE_FILE" "$DOCKER_PROD_COMPOSE_FILE"; do
-  CONFIG_COMPOSE_BLOCK="$(awk '/^  nexent-config:/,/^  nexent-runtime:/' "$compose_file")"
+  CONFIG_COMPOSE_BLOCK="$(awk '/^  nexent-management:/,/^  nexent-runtime:/' "$compose_file")"
   RUNTIME_COMPOSE_BLOCK="$(awk '/^  nexent-runtime:/,/^  nexent-mcp:/' "$compose_file")"
   WEB_COMPOSE_BLOCK="$(awk '/^  nexent-web:/,/^  redis:/' "$compose_file")"
   assert_contains "$CONFIG_COMPOSE_BLOCK" $'env_file:\n      - ../../env/.env\n      - ../../env/monitoring.env' "docker config service should load monitoring.env after root .env"
@@ -677,7 +677,7 @@ DOCKER_PREPARE_DATA_BLOCK="$(awk '/^prepare_directory_and_data\(\)/,/^deploy_cor
       *) return 1 ;;
     esac
   }
-  prepare_core_service_deployment nexent-config nexent-runtime nexent-config nexent-mcp
+  prepare_core_service_deployment nexent-management nexent-runtime nexent-management nexent-mcp
   assert_eq "$NEXENT_MANAGEMENT_IMAGE $NEXENT_RUNTIME_IMAGE $NEXENT_IMAGE" "${inspected[*]}" "preflight must inspect each Compose role image exactly once"
   assert_eq "${inspected[*]}" "${pulled[*]}" "preflight must pull each missing role image before recreation"
 
@@ -1431,7 +1431,7 @@ assert_call_before() {
     exit 1
   }
 }
-DOCKER_ACCOUNT_CALL='deployment_upgrade_local_accounts docker || exit 1'
+DOCKER_ACCOUNT_CALL='deployment_upgrade_local_accounts docker nexent nexent-postgresql nexent-management || exit 1'
 K8S_ACCOUNT_CALL='deployment_upgrade_local_accounts kubernetes "$NAMESPACE" || exit 1'
 assert_call_before "$SCRIPT_DIR/../docker/deploy.sh" '  deploy_infrastructure ||' "$DOCKER_ACCOUNT_CALL"
 assert_call_before "$SCRIPT_DIR/../docker/deploy.sh" "$DOCKER_ACCOUNT_CALL" '  deploy_https_nginx ||'

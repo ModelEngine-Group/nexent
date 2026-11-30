@@ -38,14 +38,6 @@ jobs:
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
-      - name: Clone model assets for service images
-        if: matrix.image == 'management' || matrix.image == 'runtime'
-        run: |
-          GIT_LFS_SKIP_SMUDGE=1 git clone https://huggingface.co/Nexent-AI/model-assets
-          cd model-assets
-          git lfs pull
-          rm -rf .git .gitattributes
-
       - name: Resolve image version
         id: version
         run: |
@@ -62,6 +54,8 @@ jobs:
         run: echo "${{ secrets.TCR_PASSWORD }}" | docker login ccr.ccs.tencentyun.com --username="${{ secrets.TCR_USERNAME }}" --password-stdin
 
       - name: Build and push
+        env:
+          MODEL_ASSETS_REPO: https://huggingface.co/Nexent-AI/model-assets
         run: |
           bash deploy/images/build.sh \
             --image "${{ matrix.image }}" \

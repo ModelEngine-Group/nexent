@@ -8,7 +8,7 @@
 
 使用 Runtime 后，单次混合检索按 AgentOS 契约最多选择 100 个不同的知识库。普通和北向 API 延用原请求和响应字段。
 
-旧 `.env` 或 Helm override 如果显式关闭了 `KNOWLEDGE_RUNTIME_HYBRID_ENABLED` 或 `nexent-config.config.runtimeHybridEnabled`，升级时将对应配置改为 `true`。Docker Compose 升级完成后，按现场授权仅移除旧 `nexent-data-process` 容器。Helm 升级会移除旧子 chart 的工作负载，应在排空确认后执行。SDK 的解析算法仍由 Management 使用。
+从本分支构建并部署 Management 和 Runtime。两者统一使用 AgentOS 知识库路径，新任务沿用现有 Elasticsearch 索引。Docker Compose 升级完成后，按现场授权仅移除旧 `nexent-data-process` 容器。Helm 升级会移除旧子 chart 的工作负载，应在排空确认后执行。SDK 的解析算法仍由 Management 使用。
 
 ```bash
 bash deploy/images/build.sh --management --runtime --version latest --load

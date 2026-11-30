@@ -3,7 +3,6 @@
 
 import logging
 
-from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from contracts.knowledge_collections import (
     KnowledgeCollectionsUsage,
@@ -25,7 +24,7 @@ async def collection_usage_statistics(client, actor, rows, context, *, include_d
     selected = [row for row in rows if row.get('index_name') and (include_datamate or row.get('knowledge_sources') != 'datamate')]
     by_layout = {}
     for row in selected:
-        native = environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED and row.get("knowledge_sources") != "datamate"
+        native = row.get("knowledge_sources") != "datamate"
         by_layout.setdefault(native, []).append(row)
     batches = ((native, rows[start:start + 100]) for native, rows in by_layout.items()
                for start in range(0, len(rows), 100))

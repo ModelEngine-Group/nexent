@@ -76,7 +76,7 @@ async def _prepare(owner_user_id, tenant_id, actor_id, purpose):
     context = OperationContext('private-knowledge-prepare-' + uuid4().hex, monotonic() + 10)
     try:
         indexes = await run_blocking('private-knowledge-select', _select, owner_user_id, actor, context,
-                                     lane='control-io', owner='management.knowledge_base')
+                                     lane='data-process', owner='management.knowledge_base')
     except Exception as error:  # noqa: BLE001 - Resource cleanup must not prevent identity revocation.
         logger.error('private_knowledge_selection_failed owner=%s error_type=%s', owner_user_id, type(error).__name__)
         return KnowledgeCleanupPlan(owner_user_id, actor, purpose, (), None, 0)

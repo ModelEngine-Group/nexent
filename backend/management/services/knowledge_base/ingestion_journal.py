@@ -4,7 +4,11 @@
 import re
 from datetime import datetime, timezone
 
-from contracts.agentos_knowledge import KnowledgeJobState, knowledge_job_id
+from contracts.agentos_knowledge import (
+    KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
+    KnowledgeJobState,
+    knowledge_job_id,
+)
 from contracts.knowledge_cleanse import KnowledgeCleanseState, cleanse_job_id
 from contracts.knowledge_ingestion import (
     INGESTION_DATASET,
@@ -275,6 +279,14 @@ class IngestionJournal:
             raise Conflict()
         if state.status in {"failed", "cancelled"}:
             return self._failed(row, state, "PROCESS", context)
+        if (
+            state.status == "running"
+            and state.execution_ended is True
+            and state.reconcile_required is True
+            and state.error_code == "CLEANSE_OUTCOME_UNKNOWN"
+        ):
+            # Stop reporting active parsing while retaining the child's reconciliation fence.
+            return self._failed(row, state, "PROCESS", context)
         if state.status not in {"queued", "running"}:
             raise InvalidInput()
         return (
@@ -303,10 +315,26 @@ class IngestionJournal:
                 "runtime_status": None,
                 "processed_chunks": None,
                 "total_chunks": None,
+                "error_code": None,
+                "error_stage": None,
             },
             context,
         )
         return row, payload
+
+    def defer_runtime_admission(self, row, *, context):
+        self._phase(row, {"RUNTIME_SUBMITTING"}, "FORWARDING")
+        return self._patch(
+            row,
+            {
+                "status": "PROCESSING",
+                "stage": "CLEANSE_PENDING",
+                "forward_task_id": None,
+                "error_code": KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
+                "error_stage": "FORWARD",
+            },
+            context,
+        )
 
     @staticmethod
     def _runtime_progress(row, state):

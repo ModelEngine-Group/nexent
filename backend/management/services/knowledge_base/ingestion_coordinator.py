@@ -2,6 +2,7 @@
 """Advance persisted ingestion once; uncertain submissions are inspected, never replayed."""
 
 import asyncio
+import json
 import logging
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -10,11 +11,11 @@ from time import monotonic
 from uuid import uuid4
 
 from contracts.agentos_knowledge import (
+    KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
     KnowledgeFileReference,
     KnowledgeJobLookup,
     ObjectReference,
 )
-from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeUpstreamError
 from contracts.knowledge_cleanse import KnowledgeCleanseLookup
 from contracts.knowledge_ingestion import KnowledgeIngestionIntent
@@ -79,7 +80,7 @@ class IngestionCoordinator:
             "knowledge-ingestion-" + name,
             fn,
             *args,
-            lane="control-io",
+            lane="data-process",
             owner="management.knowledge_base",
             **kwargs,
         )
@@ -159,7 +160,7 @@ class IngestionCoordinator:
                 "filename": row["original_filename"],
                 "parser_version": self.cleanse.parser_version,
                 "chunking_strategy": strategy,
-                "native_documents": environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED,
+                "native_documents": True,
             }
             if prior is not None and prior.legacy_snapshot is not None:
                 values['legacy_snapshot'] = prior.legacy_snapshot.model_dump(mode='json')
@@ -218,8 +219,10 @@ class IngestionCoordinator:
             model.model_id != intent.embedding_model.model_id
             or model.revision != intent.embedding_model.revision
             or model.model_type not in {"embedding", "multi_embedding"}
+            or intent.extract_images and model.model_type != "multi_embedding"
         ):
             raise Conflict()
+        return model
 
     async def admit(self, intent, actor, *, context=None):
         if not isinstance(intent, KnowledgeIngestionIntent):
@@ -230,7 +233,11 @@ class IngestionCoordinator:
             row, _ = await self._blocking(
                 "authorize", self._load, intent.file_id, actor, operation, intent
             )
-            await self._model(intent, actor, operation)
+            model = await self._model(intent, actor, operation)
+            stored = row["ingestion_request"]
+            extract_images = (model.model_type == "multi_embedding" if stored is None
+                              else stored.get("extract_images", False))
+            intent = intent.model_copy(update={"extract_images": extract_images})
             return await self._blocking(
                 "admit",
                 self._change,
@@ -270,6 +277,8 @@ class IngestionCoordinator:
             binding = {"model_id": model_id, "revision": metadata.revision}
             if "embedding_model" in values and values["embedding_model"] != binding:
                 raise Conflict()
+            if "embedding_model" not in values:
+                values["extract_images"] = metadata.model_type == "multi_embedding"
             intent = KnowledgeIngestionIntent.model_validate(
                 {**values, "embedding_model": binding}
             )
@@ -291,6 +300,11 @@ class IngestionCoordinator:
                 "authorize", self._load, file_id, actor, operation
             )
             if row["stage"] in {"COMPLETE", "FAILED"}:
+                return row
+            if (
+                row["error_code"] == KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE
+                and not await self.client.runtime_ready()
+            ):
                 return row
             await self._model(intent, actor, operation)
             stage = row["stage"]
@@ -372,11 +386,30 @@ class IngestionCoordinator:
                 "begin_runtime",
                 child,
             )
-            state = await self.client.upload_knowledge_file(
-                payload,
-                user_id=actor.user_id,
-                tenant_id=actor.tenant_id,
-            )
+            try:
+                state = await self.client.upload_knowledge_file(
+                    payload,
+                    user_id=actor.user_id,
+                    tenant_id=actor.tenant_id,
+                )
+            except RuntimeUpstreamError as error:
+                if error.status_code != 503:
+                    raise
+                try:
+                    response = json.loads(error.content)
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    raise error from None
+                if response != {"code": KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE}:
+                    raise
+                # This response precedes admission. An ambiguous response leaves the reservation intact.
+                return await self._blocking(
+                    "defer-runtime-admission",
+                    self._change,
+                    row,
+                    actor,
+                    operation,
+                    "defer_runtime_admission",
+                )
             return await self._blocking(
                 "observe-runtime",
                 self._change,

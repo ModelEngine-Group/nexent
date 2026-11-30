@@ -91,7 +91,7 @@ async def test_scheduler_retries_storage_failure_in_owned_lane_and_cancels():
         await asyncio.gather(task, return_exceptions=True)
     assert task.cancelled() and len(calls) == 2
     for lane, spec, _ in calls:
-        assert lane == "file-upload" and spec.owner == "management.source-recovery"
+        assert lane == "data-process" and spec.owner == "management.source-recovery"
         assert spec.pass_cancel_event and spec.deadline_monotonic is not None
 
 

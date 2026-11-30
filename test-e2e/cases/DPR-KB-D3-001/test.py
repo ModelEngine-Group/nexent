@@ -173,6 +173,7 @@ def test_durable_knowledge_visibility(record_property, monkeypatch):
             manager = ThreadManager(
                 service_name="runtime-kb-race",
                 lane_policies={
+                    "data-process": LanePolicy("data-process", 4, 16, queue_timeout_seconds=5),
                     "control-io": LanePolicy(
                         name="control-io",
                         max_workers=2,

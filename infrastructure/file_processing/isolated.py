@@ -2,6 +2,7 @@
 """Linux one-task isolation for native parsers, with bounded JSON and group cleanup."""
 
 import json
+import logging
 import multiprocessing
 import os
 import signal
@@ -9,6 +10,7 @@ import threading
 
 from nexent.storage.errors import (
     CapabilityUnsupported,
+    DeadlineExceeded,
     InvalidInput,
     OutcomeUnknown,
     Unavailable,
@@ -16,6 +18,7 @@ from nexent.storage.errors import (
 from nexent.storage.models import OperationContext
 
 LIMIT = 64 * 1024
+logger = logging.getLogger(__name__)
 _unreclaimed = {}
 
 
@@ -129,7 +132,14 @@ def run_isolated(factory, payload, *, context, tick=None, on_finished=None):
             raise OutcomeUnknown()
     except _TaskFailed:
         raise InvalidInput(operation_id=context.operation_id) from None
-    except Exception:  # noqa: BLE001 - All post-dispatch failures retain write uncertainty.
+    except Exception as error:  # noqa: BLE001 - All post-dispatch failures retain write uncertainty.
+        if isinstance(error, DeadlineExceeded):
+            logger.warning(
+                "isolated_parser_deadline operation_id=%s pid=%s dispatched=%s",
+                context.operation_id,
+                process.pid,
+                dispatched,
+            )
         if dispatched:
             raise OutcomeUnknown(operation_id=context.operation_id) from None
         raise Unavailable(operation_id=context.operation_id) from None

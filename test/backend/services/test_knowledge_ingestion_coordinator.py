@@ -2,19 +2,20 @@
 """Real CAS and live DAC surround controlled child submission boundaries."""
 
 import asyncio
+import json
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 import sqlalchemy as sa
-from contracts.agentos_knowledge import KnowledgeJobState
-from contracts.constants import environment
+from contracts.agentos_knowledge import KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE, KnowledgeJobState
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from contracts.knowledge_cleanse import KnowledgeCleanseState
 from management.services.knowledge_base.ingestion_coordinator import (
     IngestionCoordinator,
 )
+from management.services.knowledge_base.file_projection import public_file_state
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,
@@ -69,8 +70,8 @@ async def setup(sqlite_threads, records, resources):  # noqa: F811
     manager = ThreadManager(
         service_name="ingestion-ut",
         lane_policies={
-            "control-io": LanePolicy(
-                name="control-io",
+            "data-process": LanePolicy(
+                name="data-process",
                 max_workers=1,
                 max_queue_size=8,
                 queue_timeout_seconds=1,
@@ -101,6 +102,7 @@ async def setup(sqlite_threads, records, resources):  # noqa: F811
 
     cleanse = Mock(parser_version=value.parser_version)
     client = SimpleNamespace(
+        runtime_ready=AsyncMock(return_value=True),
         get_model=AsyncMock(
             return_value=SimpleNamespace(
                 model_id=2, model_type="embedding", revision="model-v1"
@@ -195,14 +197,57 @@ async def test_lost_cleanse_response_only_inspects_original_id_even_when_missing
 
 
 @pytest.mark.asyncio
-async def test_lost_runtime_response_preserves_id_and_404_does_not_resubmit(setup):
+async def test_confirmed_runtime_rejection_reuses_original_admission_identity(setup):
     s = setup
     await s.coordinator.admit(s.value, s.actor, context=context())
     s.cleanse.submit.side_effect = lambda *args, **kwargs: s.child(
         "completed", artifact=s.value.source
     )
-    s.client.upload_knowledge_file.side_effect = RuntimeServiceTimeoutError()
-    with pytest.raises(RuntimeServiceTimeoutError):
+    s.cleanse.inspect.side_effect = s.cleanse.submit.side_effect
+    reservations = []
+
+    async def upload(*args, **kwargs):
+        reservations.append(s.row()["forward_task_id"])
+        if len(reservations) == 1:
+            body = json.dumps({"code": KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE}).encode()
+            raise RuntimeUpstreamError(503, body, {})
+        return s.runtime()
+
+    s.client.upload_knowledge_file.side_effect = upload
+    deferred = await s.coordinator.advance(s.value.file_id, s.actor, context=context())
+    assert deferred["stage"] == "CLEANSE_PENDING"
+    assert deferred["error_code"] == KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE
+    assert public_file_state(deferred) == "WAIT_FOR_FORWARDING"
+
+    s.client.runtime_ready.return_value = False
+    still_deferred = await s.coordinator.advance(s.value.file_id, s.actor, context=context())
+    assert still_deferred["version"] == deferred["version"]
+    s.client.upload_knowledge_file.assert_awaited_once()
+
+    s.client.runtime_ready.return_value = True
+    recovered = await s.coordinator.advance(s.value.file_id, s.actor, context=context())
+    assert recovered["stage"] == "RUNTIME_PENDING" and recovered["error_code"] is None
+    assert recovered["forward_task_id"] == reservations[0] == reservations[1]
+    first, second = s.client.upload_knowledge_file.await_args_list
+    assert first == second
+    s.cleanse.submit.assert_called_once()
+    s.client.inspect_knowledge_file.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [
+    RuntimeServiceTimeoutError(),
+    RuntimeUpstreamError(503, b'{"code":"UNAVAILABLE"}', {}),
+    RuntimeUpstreamError(503, b"<html>unavailable</html>", {}),
+])
+async def test_lost_runtime_response_preserves_id_and_404_does_not_resubmit(setup, error):
+    s = setup
+    await s.coordinator.admit(s.value, s.actor, context=context())
+    s.cleanse.submit.side_effect = lambda *args, **kwargs: s.child(
+        "completed", artifact=s.value.source
+    )
+    s.client.upload_knowledge_file.side_effect = error
+    with pytest.raises(type(error)):
         await s.coordinator.advance(s.value.file_id, s.actor, context=context())
     reserved = s.row()
     s.client.inspect_knowledge_file.side_effect = RuntimeUpstreamError(404, b"", {})
@@ -483,23 +528,23 @@ async def test_accept_cannot_replace_already_pinned_model_revision(setup):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("native", [False, True])
-async def test_layout_is_frozen_at_admission_through_restart_and_configuration_change(setup, monkeypatch, native):
+async def test_native_layout_is_frozen_at_admission_through_restart(setup):
     s = setup
-    monkeypatch.setattr(environment, "KNOWLEDGE_RUNTIME_HYBRID_ENABLED", native)
+    s.client.get_model.return_value.model_type = "multi_embedding"
     first = await s.coordinator.accept(s.value.file_id, s.actor, context=context())
-    assert first["ingestion_request"].get("native_documents", False) is native
-    monkeypatch.setattr(environment, "KNOWLEDGE_RUNTIME_HYBRID_ENABLED", not native)
+    assert first["ingestion_request"]["native_documents"] is True
+    assert first["ingestion_request"]["extract_images"] is True
     restarted = IngestionCoordinator(s.cleanse, s.client, ports=s.ports)
     replay = await restarted.accept(s.value.file_id, s.actor, context=context())
     assert replay["ingestion_request"] == first["ingestion_request"]
     assert replay["version"] == first["version"]
     s.cleanse.submit.side_effect = lambda *args, **kwargs: s.child("queued")
     await restarted.advance(s.value.file_id, s.actor, context=context())
+    assert s.cleanse.submit.call_args.args[0].extract_images is True
     s.cleanse.inspect.side_effect = lambda *args, **kwargs: s.child("completed", artifact=s.value.source)
     s.client.upload_knowledge_file.side_effect = lambda *args, **kwargs: s.runtime()
     await restarted.advance(s.value.file_id, s.actor, context=context())
     submitted = s.client.upload_knowledge_file.await_args.args[0]
-    assert submitted.native_documents is native
+    assert submitted.native_documents is True
     assert submitted.idempotency_key == s.value.idempotency_key
     s.client.upload_knowledge_file.assert_awaited_once()

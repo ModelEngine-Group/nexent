@@ -148,7 +148,7 @@ async def scenario(endpoint):
                 cancel_grace_seconds=1,
                 shutdown_grace_seconds=3,
             )
-            for name in ("model-tool-io", "control-io")
+            for name in ("model-tool-io", "control-io", "data-process")
         },
     )
     manager.start()

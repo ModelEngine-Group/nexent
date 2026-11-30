@@ -4,14 +4,13 @@
 
 此开发容器配置了一个完整的 Nexent 开发环境，包含以下组件：
 
-- 主要开发容器 (`nexent-config-dev`)：基于 nexent/nexent-management 镜像，仓库代码挂载到容器内 `/opt` 目录，并预置 Python 开发环境
+- 主要开发容器 (`nexent-management-dev`)：基于 nexent/nexent-management 镜像，仓库代码挂载到容器内 `/opt` 目录，并预置 Python 开发环境
 - 服务容器（通过 `bash deploy.sh docker` 部署的基础设施与应用服务）：
   - Elasticsearch (`nexent-elasticsearch`)
   - PostgreSQL (`nexent-postgresql`)
   - MinIO (`nexent-minio`)
-  - 后端 Config 服务 (`nexent-config`)
   - Web 前端 (`nexent-web`)
-  - Management 服务 (`nexent-config`)
+  - Management 服务 (`nexent-management`)
 
 ## 2. 使用步骤
 
@@ -63,5 +62,5 @@ sudo chown -R $(id -u):$(id -g) /opt
 如果容器启动失败，可以尝试：
 
 1. 重建容器：按下 `F1` 或 `Ctrl+Shift+P`，输入 `Dev Containers: Rebuild Container`
-2. 检查 Docker 日志：`docker logs nexent-config-dev`
+2. 检查 Docker 日志：`docker logs nexent-management-dev`
 3. 检查 `.env` 文件中的配置是否正确

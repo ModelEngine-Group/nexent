@@ -80,7 +80,7 @@ async def load_visible_knowledge(tool_name: str, *, user_id: str, tenant_id: str
     """Read only the authorized catalog, including its stored summary."""
     if tool_name == 'aidp_search':
         return await run_blocking('recommendation-aidp-catalog', _aidp_catalog, user_id, tenant_id,
-                                  lane='control-io', owner='management.knowledge_base')
+                                  lane='data-process', owner='management.knowledge_base')
     rows = await visible_knowledge_records(ServicePrincipal(user_id, tenant_id))
     return [{'id': str(row['knowledge_id']), 'binding_value': row['index_name'],
              'name': row.get('knowledge_name') or row['index_name'],

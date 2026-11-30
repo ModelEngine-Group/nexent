@@ -6,7 +6,7 @@ services:
       context: ../../..
       dockerfile: deploy/images/dockerfiles/gateway/Dockerfile
     restart: unless-stopped
-    entrypoint: ["python", "-m", "backend.http.gateway_service"]
+    entrypoint: ["python", "-m", "gateway.launcher"]
     ports:
       - "${NEXENT_GATEWAY_PORT:-5016}:5013"
     environment:
@@ -22,9 +22,9 @@ services:
       JWT_ISSUER: "${JWT_ISSUER:-nexent}"
       JWT_SECRET: "${JWT_SECRET:?Gateway requires the configured JWT_SECRET}"
       GATEWAY_SIGNING_SECRET: "${GATEWAY_SIGNING_SECRET:-}"
-      GATEWAY_MANAGEMENT_URL: "http://nexent-config:5010"
+      GATEWAY_MANAGEMENT_URL: "http://nexent-management:5010"
       GATEWAY_RUNTIME_URL: "http://nexent-runtime:5014"
       GATEWAY_OPS_URL: "http://nexent-ops:${OPS_PORT:-5016}"
-      GATEWAY_NORTHBOUND_URL: "http://nexent-config:5010"
+      GATEWAY_NORTHBOUND_URL: "http://nexent-management:5010"
     networks:
       - nexent

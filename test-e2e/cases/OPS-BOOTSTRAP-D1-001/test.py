@@ -138,7 +138,7 @@ deployment_render_helm_chart_values
         assert len(spec['containers']) == 1
         container = spec['containers'][0]
         assert container['image'] == 'example.invalid/custom/ops:ops-check'
-        assert container['command'] == ['/opt/nexent/scripts/start-backend.sh', 'python', '-m', 'backend.http.ops_service']
+        assert container['command'] == ['/opt/nexent/scripts/start-backend.sh', 'python', '-m', 'ops.launcher']
         assert not container.get('envFrom')
         assert container['volumeMounts'] == [{'name': 'ops-logs', 'mountPath': '/mnt/nexent-data/logs'}]
         assert next(env for env in container['env'] if env['name'] == 'POD_NAME')['valueFrom']['fieldRef']['fieldPath'] == 'metadata.name'

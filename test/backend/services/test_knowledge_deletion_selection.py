@@ -10,12 +10,15 @@ from contracts.knowledge_ingestion import (
     ACTIVE_LEGACY_FILE_IDS,
     LegacyIngestionSnapshot,
 )
-from management.services.knowledge_base.deletion_selection import prepare_deletion
+from management.services.knowledge_base.deletion_selection import (
+    DeletionSourceUnverified,
+    prepare_deletion,
+)
 from management.services.knowledge_base.legacy_vector_file_links import (
     active_file_alias,
 )
 from management.services.knowledge_base.source_deletion import SourceDeletion
-from nexent.storage.errors import Conflict, ScopeDenied, Unavailable
+from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import StorageScope
 
 from infrastructure.rdb import knowledge_ingestion
@@ -79,14 +82,32 @@ def test_id_is_authoritative_and_unknown_id_never_falls_back_to_path(selection):
 @pytest.mark.parametrize('change', [
     {'parent_task_id': 'old-chain'}, {'ingestion_request': None}, {'source_upload_sha256': None},
     {'source_revision': None}, {'source_revision': 'unqualified-legacy-version'},
+    {'status': 'FAILED', 'stage': 'TASK_SUBMIT', 'ingestion_request': None,
+     'source_space': None, 'source_key': None, 'source_revision': None, 'source_sha256': None},
 ])
 def test_unverified_history_cannot_install_a_deletion_intent(selection, change):
     s = selection
     with s.s.engine.begin() as connection:
         connection.execute(s.s.table.update().values(**change))
-    with pytest.raises(Unavailable):
+    with pytest.raises(DeletionSourceUnverified):
         s.select()
     assert s.s.row()['deletion_request'] is None
+
+
+def test_managed_upload_without_a_write_reservation_can_be_fenced(selection):
+    s = selection
+    with s.s.engine.begin() as connection:
+        connection.execute(s.s.table.update().values(
+            status='UPLOADING', stage='UPLOAD', ingestion_request=None, storage_object_id=None,
+            source_space=None, source_key=None, source_revision=None, source_sha256=None,
+            source_upload_sha256=None, source_upload_started_at=None,
+        ))
+    row, intent, advance = s.select()
+    assert advance is True and intent.source is None and intent.object_name == row['object_name']
+    with s.s.engine.begin() as connection:
+        connection.execute(s.s.table.update().values(upload_owner_service=None))
+    with pytest.raises(DeletionSourceUnverified):
+        s.select()
 
 
 def test_current_read_only_or_revoked_actor_cannot_request_deletion(selection):
@@ -228,7 +249,7 @@ def test_legacy_delete_needs_versioned_source_and_committed_history(selection, m
         assert result.source == saved.source and result.file_id == row["file_id"]
         ledger.assert_called_once()
     else:
-        with pytest.raises(Unavailable):
+        with pytest.raises(DeletionSourceUnverified):
             s.select()
     if evidence in {"unversioned", "null-version", "wrong-hash", "wrong-tenant"}:
         ledger.assert_not_called()

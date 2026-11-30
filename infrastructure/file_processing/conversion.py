@@ -105,6 +105,6 @@ async def convert_office_to_pdf(
         output_dir,
         timeout,
         profile_dir=profile_dir,
-        lane="control-io",
+        lane="data-process",
         owner="config",
     )

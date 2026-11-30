@@ -53,7 +53,7 @@ async def _source(chunk, grant, index_name, actor, reader, *, context):
     files = {}
     if chunk.file_id is not None:
         rows = await run_blocking("knowledge-public-chunk-update-files", reader.files,
-            index_name, actor, context=context, lane="control-io", owner="management.knowledge_base")
+            index_name, actor, context=context, lane="data-process", owner="management.knowledge_base")
         selected = [row for row in rows if row["file_id"] == chunk.file_id and row["delete_flag"] == "N"]
         if (len(selected) != 1 or selected[0]["knowledge_id"] != grant.knowledge_id
             or selected[0]["tenant_id"] != grant.resource_tenant_id):
@@ -74,12 +74,12 @@ async def update_manual_chunk(index_name, chunk_id, payload, actor, *, reader=No
     try:
         async with asyncio.timeout(threshold):
             row = await run_blocking("knowledge-public-chunk-update-resource", reader.knowledge,
-                index_name, actor, edit=True, context=context, lane="control-io", owner="management.knowledge_base")
+                index_name, actor, edit=True, context=context, lane="data-process", owner="management.knowledge_base")
             try:
                 grant = chunks_resource_grant(row)
                 request = ChunkMutationLookup(knowledge_id=grant.knowledge_id, chunk_id=chunk_id, operation="update",
                     resource_revision=grant.revision, resolve_public_id=True,
-                    native_documents=environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED)
+                    native_documents=True)
                 target = await client.inspect_knowledge_chunk(request, actor.user_id, actor.tenant_id)
                 context.remaining()
                 if not isinstance(target, ChunkMutationTarget) or any(

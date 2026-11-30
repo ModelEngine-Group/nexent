@@ -35,7 +35,7 @@ def database_threads(sqlite_threads):
 @pytest.fixture
 async def client():
     manager = ThreadManager(service_name="public-create-auth-ut", lane_policies={
-        "control-io": LanePolicy("control-io", 1, 4, queue_timeout_seconds=1, cancel_grace_seconds=1, shutdown_grace_seconds=3)})
+        "data-process": LanePolicy("data-process", 1, 4, queue_timeout_seconds=1, cancel_grace_seconds=1, shutdown_grace_seconds=3)})
     manager.start()
     set_default_thread_manager(manager)
     try:

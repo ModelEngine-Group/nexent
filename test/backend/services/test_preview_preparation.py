@@ -20,7 +20,7 @@ def preview(mocker):
     mocker.patch.object(preview, 'PreviewObjects', return_value=store)
     captured = []
     async def run(name, action, *args, **kwargs):
-        assert kwargs['lane'] == 'control-io' and kwargs['owner'] == 'management.file.preview'
+        assert kwargs['lane'] == 'data-process' and kwargs['owner'] == 'management.file.preview'
         captured.append(kwargs['context'])
         return action(*args, context=kwargs['context'])
     mocker.patch.object(preview, 'run_blocking', side_effect=run)

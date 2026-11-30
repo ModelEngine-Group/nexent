@@ -42,6 +42,24 @@ def test_unfinished_work_uses_existing_blocked_error(phase):
         projection.project_base_deletion('kb', row)
     assert error.value.error_code == ErrorCode.KNOWLEDGE_DELETE_BLOCKED
     assert error.value.details == {'index_name': 'kb', 'blocking_files': []}
+    assert projection.project_base_deletion('kb', row, allow_pending=True) == {
+        'status': 'pending', 'knowledge_id': 1, 'phase': phase,
+    }
+
+
+async def test_web_admission_responds_pending_without_advancing_children(monkeypatch):
+    row = terminal(delete_flag='N')
+    row['deletion_request']['phase'] = 'files'
+    coordinator = SimpleNamespace(admit_request=AsyncMock(return_value=row), request=AsyncMock())
+    monkeypatch.setattr(module.environment, 'MANAGEMENT_FILE_CLEANSE_ENABLED', True)
+    monkeypatch.setattr(module, 'default_coordinator', lambda: object())
+    monkeypatch.setattr(module, 'default_base_deletion_coordinator', lambda _: coordinator)
+    result = await module.KnowledgeBaseDocumentDeletionService.delete_knowledge_base(
+        'kb', requested_by='editor', tenant_id='tenant', defer=True,
+    )
+    assert result == {'status': 'pending', 'knowledge_id': 1, 'phase': 'files'}
+    coordinator.admit_request.assert_awaited_once()
+    coordinator.request.assert_not_awaited()
 
 
 @pytest.mark.parametrize('changes', [

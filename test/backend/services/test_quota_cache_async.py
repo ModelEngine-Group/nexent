@@ -19,7 +19,7 @@ def clean_cache():
 @pytest.fixture
 async def manager():
     value = ThreadManager(service_name='quota-async-test', lane_policies={
-        'control-io': LanePolicy('control-io', 2, 4),
+        'data-process': LanePolicy('data-process', 2, 4),
     })
     value.start()
     try:
@@ -41,7 +41,7 @@ async def test_async_waiter_does_not_enter_during_sync_refresh(manager):
             loop.call_soon_threadsafe(entered.set)
             assert unblock.wait(3)
 
-    task = asyncio.create_task(manager.run('control-io', ManagedTaskSpec(task_name='refresh', owner='test'), synchronous))
+    task = asyncio.create_task(manager.run('data-process', ManagedTaskSpec(task_name='refresh', owner='test'), synchronous))
     await asyncio.wait_for(entered.wait(), 2)
 
     async def asynchronous():
@@ -69,7 +69,7 @@ async def test_sync_waiter_does_not_enter_during_async_refresh(manager):
             entered.set()
 
     async with cache.async_usage_refresh_guard('tenant'):
-        task = asyncio.create_task(manager.run('control-io', ManagedTaskSpec(task_name='refresh', owner='test'), synchronous))
+        task = asyncio.create_task(manager.run('data-process', ManagedTaskSpec(task_name='refresh', owner='test'), synchronous))
         async with asyncio.timeout(2):
             while not attempted.is_set():
                 await asyncio.sleep(.001)

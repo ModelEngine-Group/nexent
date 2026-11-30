@@ -39,7 +39,7 @@ async def dispatch_once(coordinator, *, stop, cursor=None):
                                  PageRequest(limit=100, cursor=cursor), context=context)
     try:
         async with asyncio.timeout(context.remaining()):
-            page = await run_blocking('knowledge-summary-discovery', discover, lane='control-io', owner='management.knowledge.summary')
+            page = await run_blocking('knowledge-summary-discovery', discover, lane='data-process', owner='management.knowledge.summary')
     except (TimeoutError, DeadlineExceeded) as error:
         logger.warning('knowledge_summary_discovery_timeout operation_id=%s phase=records threshold_seconds=10 exception_type=%s',
                        context.operation_id, type(error).__name__)

@@ -81,7 +81,7 @@ async def test_native_window_keeps_physical_id_and_no_fabricated_manifest(browse
 
     s, request, grant, _, service = browse
     storage = mocker.patch("runtime.knowledge_base.chunks.native_chunk_window", return_value=(
-        "b" * 64, 2, [("physical", {"id": "display", "path_or_url": "old.txt", "content": "old"})],
+        "b" * 64, 2, [("physical", {"id": "display", "path_or_url": "old.txt", "content": "old"}, None)],
     ))
     request = request.model_copy(update={"native_documents": True, "standalone_path": "old.txt"})
     result = await service.chunks(request, s.actor)

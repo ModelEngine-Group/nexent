@@ -39,7 +39,7 @@ async def configure_summary_schedule(index_name, summary_frequency, tenant_id, u
             authorized_summary_journal(records, resources).configure(index_name, summary_frequency, context=context)
     try:
         async with asyncio.timeout(context.remaining()):
-            return await run_blocking('knowledge-summary-settings', configure, lane='control-io', owner='management.knowledge.summary')
+            return await run_blocking('knowledge-summary-settings', configure, lane='data-process', owner='management.knowledge.summary')
     except (TimeoutError, DeadlineExceeded) as error:
         logger.warning('knowledge_summary_settings_timeout operation_id=%s phase=records threshold_seconds=%s exception_type=%s',
                        context.operation_id, threshold, type(error).__name__)

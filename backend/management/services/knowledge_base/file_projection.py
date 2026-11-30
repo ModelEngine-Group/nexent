@@ -4,6 +4,8 @@
 import time
 from datetime import datetime
 
+from contracts.agentos_knowledge import KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE
+
 
 def public_file_state(row):
     status = row.get("status") or "UPLOADING"
@@ -15,6 +17,8 @@ def public_file_state(row):
     if status == "PROCESSING" and row.get("cleanse_status") == "queued":
         return "WAIT_FOR_PROCESSING"
     if status == "FORWARDING" and row.get("runtime_status") == "queued":
+        return "WAIT_FOR_FORWARDING"
+    if status == "PROCESSING" and row.get("error_code") == KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE:
         return "WAIT_FOR_FORWARDING"
     if status == "FAILED":
         stage = str(row.get("error_stage") or row.get("stage") or "").upper()

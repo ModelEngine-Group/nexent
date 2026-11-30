@@ -84,7 +84,7 @@ class LegacyMigrationService:
 
     @staticmethod
     async def _blocking(method, *args):
-        return await run_blocking('legacy-knowledge-migration', method, *args, lane='control-io', owner='management.knowledge.maintenance')
+        return await run_blocking('legacy-knowledge-migration', method, *args, lane='data-process', owner='management.knowledge.maintenance')
 
     def _selected(self, knowledge_id, file_id, actor, context):
         context.remaining()
@@ -180,8 +180,9 @@ class LegacyMigrationService:
             ) if bind_observed_source else None
             plan = KnowledgeIngestionIntent(knowledge_id=knowledge_id, file_id=target_id, file_version=row['source_generation'],
                 user_id=actor.user_id, attempt=row['processing_attempt']+1, filename=row['original_filename'], parser_version=self.parser_version,
-                source=finding.candidate_source, native_documents=environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED,
+                source=finding.candidate_source, native_documents=True,
                 embedding_model={'model_id': metadata.model_id, 'revision': metadata.revision},
+                extract_images=metadata.model_type == 'multi_embedding',
                 legacy_snapshot=LegacyIngestionSnapshot.capture(row, resource_revision=resource.revision,
                     legacy_quiesced=True, task_archive_sha256=archive_hash, source_binding=binding,
                     previous_file_id=file_id if map_legacy_file_id else None))
@@ -361,7 +362,8 @@ class LegacyMigrationService:
             if resource.revision != plan.legacy_snapshot.resource_revision: raise Conflict()
             await self._blocking(self._task_evidence, row, resource, actor, task_archive, context, plan.legacy_snapshot.task_archive_sha256)
             model = await self._model(plan.embedding_model.model_id, actor)
-            if model.revision != plan.embedding_model.revision: raise Conflict()
+            if (model.revision != plan.embedding_model.revision
+                or plan.extract_images and model.model_type != 'multi_embedding'): raise Conflict()
             binding = plan.legacy_snapshot.source_binding
             finding = await self._blocking(self._source_evidence, row, resource.revision, actor, context,
                 binding is not None, plan.legacy_snapshot.task_archive_sha256 is not None)

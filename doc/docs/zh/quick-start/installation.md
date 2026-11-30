@@ -173,7 +173,7 @@ Nexent 采用微服务架构，通过 Docker Compose 进行部署。
 **应用服务：**
 | 服务 | 描述 | 默认端口 |
 |---------|-------------|--------------|
-| nexent-config | 配置与管理 API | 5010 |
+| nexent-management | 配置与管理 API | 5010 |
 | nexent-runtime | 智能体运行时 API | 5014 |
 | nexent-mcp | MCP 管理与工具服务 | 5011/5015 |
 | nexent-web | Web 前端 | 3000 |
@@ -538,7 +538,7 @@ Nexent 主平台安装完成后，可以从部署包中的官方智能体资源�
 执行前请确认：
 
 1. Nexent 已完成 Docker 或 Kubernetes 部署；
-2. `nexent-config` 服务已启动并完成数据库初始化；
+2. `nexent-management` 服务已启动并完成数据库初始化；
 3. 部署包中存在 `deploy/official-agents` 目录；
 4. Docker 环境使用 Git Bash 或 WSL 执行脚本；Kubernetes 环境使用能够访问目标集群的终端执行脚本。
 
@@ -554,7 +554,7 @@ bash deploy/deploy-official-agents.sh
 
 脚本会扫描 `deploy/official-agents` 下实际存在的一级目录，并将这些目录作为可选 Profile 显示。可以输入单个 Profile、多个 Profile（例如 `2,3`），或输入 `all` 安装全部 Profile。脚本会校验目录和 `agent.json`，选择无效时不会执行复制或同步。
 
-Docker 部署时，脚本会将选中的 Profile 复制到 `nexent-config` 容器的 `/mnt/nexent/official-agents/`，然后同步到官方智能体仓库。
+Docker 部署时，脚本会将选中的 Profile 复制到 `nexent-management` 容器的 `/mnt/nexent/official-agents/`，然后同步到官方智能体仓库。
 
 Kubernetes 环境执行：
 
@@ -581,7 +581,7 @@ bash deploy/deploy-official-agents.sh \
 Docker 环境可以查看已复制的资源：
 
 ```bash
-docker exec nexent-config find /mnt/nexent/official-agents -name agent.json -print
+docker exec nexent-management find /mnt/nexent/official-agents -name agent.json -print
 ```
 
 登录 Nexent 后，打开 **智能体仓库**，切换到官方智能体列表，确认所选 Profile 中的模板已经出现。

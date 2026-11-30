@@ -113,7 +113,7 @@ async def schedule_source_reconciliation(
             try:
                 async with asyncio.timeout(30):
                     await thread_manager.run(
-                        "file-upload",
+                        "data-process",
                         ManagedTaskSpec(
                             task_name="reconcile-source-uploads",
                             owner="management.source-recovery",

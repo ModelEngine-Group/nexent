@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from contracts.knowledge_admission import KnowledgeBaseDeletionIntent
 from contracts.knowledge_collections import (
     KnowledgeCollectionAuthorization,
     KnowledgeUntrackedSourceDelete,
@@ -14,6 +15,7 @@ from contracts.knowledge_collections import (
 )
 from management.services.knowledge_base.base_deletion_public import (
     project_base_deletion,
+    project_base_deletion_status,
 )
 from management.services.knowledge_base.collection_authorization import (
     authorize_collection,
@@ -32,6 +34,7 @@ from nexent.storage.errors import Conflict, DeadlineExceeded
 from nexent.storage.models import OperationContext
 
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.knowledge_base_dispatch import read_base_deletion_status
 
 
 async def _delete_untracked_source(client, index_name, address, actor):
@@ -49,7 +52,7 @@ async def _delete_untracked_source(client, index_name, address, actor):
     try:
         async with asyncio.timeout(context.remaining()):
             request = await run_blocking('knowledge-delete-untracked-authorization', prepare,
-                                         lane='control-io', owner='management.knowledge_base')
+                                         lane='data-process', owner='management.knowledge_base')
             result = await client.delete_untracked_knowledge_source(request, actor.user_id, actor.tenant_id)
             if (not isinstance(result, KnowledgeUntrackedSourceDeleted) or result.knowledge_id != request.knowledge_id
                 or result.expected_revision != request.expected_revision or result.untracked_source != address):
@@ -65,11 +68,28 @@ async def _delete_untracked_source(client, index_name, address, actor):
 
 class KnowledgeBaseDocumentDeletionService(KnowledgeBaseManagementService):
     @staticmethod
-    async def delete_knowledge_base(index_name, *, requested_by, tenant_id):
+    async def delete_knowledge_base(index_name, *, requested_by, tenant_id, defer=False):
         actor = ServicePrincipal(requested_by, tenant_id)
         coordinator = default_base_deletion_coordinator(default_coordinator())
-        row = await coordinator.request(index_name, actor)
-        return project_base_deletion(index_name, row)
+        defer = defer and environment.MANAGEMENT_FILE_CLEANSE_ENABLED
+        if defer:
+            row = await coordinator.admit_request(index_name, actor)
+            intent = KnowledgeBaseDeletionIntent.model_validate(row['deletion_request'])
+            if intent.user_id != actor.user_id or intent.owner_cleanup is not None or intent.tenant_cleanup is not None:
+                raise Conflict()
+        else:
+            row = await coordinator.request(index_name, actor)
+        return project_base_deletion(index_name, row, allow_pending=defer)
+
+    @staticmethod
+    async def knowledge_base_deletion_status(index_name, knowledge_id, *, requested_by, tenant_id):
+        actor = ServicePrincipal(requested_by, tenant_id)
+        context = OperationContext('kb-delete-status-' + uuid4().hex, monotonic() + 5)
+        row = await run_blocking(
+            'knowledge-base-delete-status', read_base_deletion_status, actor, knowledge_id, context=context,
+            lane='data-process', owner='management.knowledge_base',
+        )
+        return project_base_deletion_status(index_name, row)
 
     @staticmethod
     async def delete_document_by_scope(
@@ -82,7 +102,7 @@ class KnowledgeBaseDocumentDeletionService(KnowledgeBaseManagementService):
                 index_name, path_or_url, scope, actor, file_id=file_id, remove_tags=remove_tags,
             )
         except DocumentLedgerNotFound:
-            if file_id is not None or scope != 'full' or not environment.KNOWLEDGE_RUNTIME_HYBRID_ENABLED:
+            if file_id is not None or scope != 'full':
                 raise
             return await _delete_untracked_source(coordinator.client, index_name, path_or_url, actor)
         return project_deletion(row)

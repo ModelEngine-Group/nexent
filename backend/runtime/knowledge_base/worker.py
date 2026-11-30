@@ -27,7 +27,7 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import OperationContext, Revision
 from runtime.knowledge_base.composition import knowledge_jobs, require_knowledge_grant
-from runtime.knowledge_base.ingestion import KnowledgeIngestor
+from runtime.knowledge_base.ingestion import KnowledgeEmbeddingConnectionError, KnowledgeIngestor
 from runtime.knowledge_base.jobs import job_state
 
 from infrastructure.knowledge_objects import bind_knowledge_image_objects
@@ -128,7 +128,7 @@ class KnowledgeUploadWorker:
             "knowledge-upload-worker",
             action,
             *args,
-            lane="control-io",
+            lane="data-process",
             owner="runtime.knowledge_base",
             **kwargs,
         )
@@ -270,12 +270,19 @@ class KnowledgeUploadWorker:
             ended = (ingestor is None or ingestor.stop_writes()) and not isinstance(
                 failure, OutcomeUnknown
             )
+            embedding_connection_failed = isinstance(error, KnowledgeEmbeddingConnectionError)
+            if embedding_connection_failed:
+                logger.warning(
+                    "knowledge_embedding_connection_failed job_id=%s model_id=%s operation_id=%s exception_type=%s",
+                    lookup.job_id, request.embedding_model.model_id, context.operation_id,
+                    type(error.__cause__).__name__,
+                )
             if handle is not None:
                 cleanup = OperationContext(
                     "knowledge-finish-" + uuid4().hex, monotonic() + 5
                 )
                 try:
-                    await self._job(
+                    recorded = await self._job(
                         actor,
                         grant,
                         "end_attempt",
@@ -289,6 +296,9 @@ class KnowledgeUploadWorker:
                         context.operation_id,
                         type(close_error).__name__,
                     )
+                else:
+                    if recorded and ended and embedding_connection_failed:
+                        return await self._job(actor, grant, "inspect", lookup, context=cleanup)
             if failure is not error:
                 raise failure from error
             raise

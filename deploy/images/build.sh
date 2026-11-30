@@ -458,6 +458,17 @@ model_assets_complete() {
   esac
 }
 
+copy_model_asset_dirs() {
+  local source_dir="$1"
+  local destination_dir="$2"
+  shift 2
+  local asset_dir
+  mkdir -p "$destination_dir"
+  for asset_dir in "$@"; do
+    cp -R "$source_dir/$asset_dir" "$destination_dir/"
+  done
+}
+
 prepare_model_assets() {
   [ "$DRY_RUN" = true ] && return 0
 
@@ -465,7 +476,13 @@ prepare_model_assets() {
   local project_model_assets="$PROJECT_ROOT/model-assets"
   local home_model_assets="${HOME:-}/model-assets"
   local model_assets_repo="${MODEL_ASSETS_REPO:-}"
-  local tmp_model_assets
+  local asset_dirs=(nltk_data)
+
+  case "$role" in
+    management) asset_dirs+=(table-transformer-structure-recognition yolox) ;;
+    runtime) asset_dirs+=(clip-vit-base-patch32) ;;
+    *) echo "Unknown model asset role: $role" >&2; return 1 ;;
+  esac
 
   if model_assets_complete "$project_model_assets" "$role"; then
     echo "Using existing model-assets at $project_model_assets"
@@ -473,9 +490,8 @@ prepare_model_assets() {
   fi
 
   if [ -n "${HOME:-}" ] && model_assets_complete "$home_model_assets" "$role"; then
-    echo "Copying cached model-assets from $home_model_assets"
-    mkdir -p "$project_model_assets"
-    cp -R "$home_model_assets"/. "$project_model_assets"/
+    echo "Copying cached $role model assets from $home_model_assets"
+    copy_model_asset_dirs "$home_model_assets" "$project_model_assets" "${asset_dirs[@]}"
     return 0
   fi
 
@@ -496,18 +512,62 @@ prepare_model_assets() {
     fi
   fi
 
-  tmp_model_assets="$PROJECT_ROOT/model-assets.tmp.$$"
-  echo "Cloning model-assets from $model_assets_repo"
-  rm -rf "$tmp_model_assets"
-  GIT_LFS_SKIP_SMUDGE=1 git clone "$model_assets_repo" "$tmp_model_assets"
+  local include_patterns
+  include_patterns="$(printf '%s/**,' "${asset_dirs[@]}")"
   (
-    cd "$tmp_model_assets"
-    git lfs pull
-    rm -rf .git .gitattributes
+    local tmp_model_assets
+    tmp_model_assets="$(mktemp -d "$PROJECT_ROOT/model-assets.tmp.XXXXXXXX")"
+    trap 'rm -rf -- "$tmp_model_assets"' EXIT
+    echo "Downloading $role model assets from $model_assets_repo"
+    GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 "$model_assets_repo" "$tmp_model_assets"
+    git -C "$tmp_model_assets" lfs pull --include="${include_patterns%,}" --exclude=""
+    if ! model_assets_complete "$tmp_model_assets" "$role"; then
+      echo "Downloaded model assets are incomplete for $role." >&2
+      exit 1
+    fi
+    copy_model_asset_dirs "$tmp_model_assets" "$project_model_assets" "${asset_dirs[@]}"
   )
-  mkdir -p "$project_model_assets"
-  cp -R "$tmp_model_assets"/. "$project_model_assets"/
-  rm -rf "$tmp_model_assets"
+}
+
+add_model_source_contexts() {
+  local asset_dir
+  for asset_dir in "$@"; do
+    model_contexts+=(--build-context "source-${asset_dir##*/}=$PROJECT_ROOT/$asset_dir")
+  done
+}
+
+model_cache_image() {
+  local dockerfile="$1"
+  local stage="$2"
+  shift 2
+  local key
+
+  key="$(
+    {
+      # Invalidate asset images when model preparation or asset content changes.
+      sed -n '/^# Prepare model layers/,/^FROM base AS litellm-models/p' "$dockerfile"
+      (
+        cd "$PROJECT_ROOT"
+        find "$@" \( -type f -o -type l \) -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+      )
+    } | sha256sum | cut -d ' ' -f 1
+  )"
+  MODEL_CACHE_IMAGE="nexent-local-cache/$stage:$key"
+
+  if docker image inspect "$MODEL_CACHE_IMAGE" >/dev/null 2>&1; then
+    echo "Using cached model image $MODEL_CACHE_IMAGE"
+  else
+    local model_contexts=()
+    add_model_source_contexts "$@"
+    run_cmd docker buildx build --pull=false --load --target "$stage" \
+      "${model_contexts[@]}" -t "$MODEL_CACHE_IMAGE" -f "$dockerfile" "$PROJECT_ROOT"
+  fi
+}
+
+can_use_local_model_cache() {
+  [ "$DRY_RUN" = false ] && [ "$PUSH" = false ] && [ "$NO_CACHE" = false ] && [ -z "$PLATFORM" ] &&
+    command -v sha256sum >/dev/null 2>&1 && sort -z </dev/null >/dev/null 2>&1 &&
+    [ "$(docker buildx inspect 2>/dev/null | awk '$1 == "Driver:" {print $2}')" = docker ]
 }
 
 build_one() {
@@ -543,8 +603,25 @@ build_selected_image() {
       local role="$1"
       local image_name="nexent-$role"
       [ "$DEPENDENCY_VARIANT" = "gpu" ] && image_name="${image_name}-gpu"
+      local dockerfile="$DOCKERFILE_DIR/main/Dockerfile"
+      local model_contexts=()
+      local MODEL_CACHE_IMAGE
+      local role_model_dirs=()
       prepare_model_assets "$role"
-      build_one "$image_name" "$DOCKERFILE_DIR/main/Dockerfile" --target "$role" \
+      if [ "$role" = management ]; then
+        role_model_dirs=(model-assets/table-transformer-structure-recognition model-assets/yolox)
+      else
+        role_model_dirs=(model-assets/clip-vit-base-patch32)
+      fi
+      if can_use_local_model_cache; then
+        model_cache_image "$dockerfile" nltk-assets model-assets/nltk_data
+        model_contexts+=(--build-context "nltk-assets=docker-image://$MODEL_CACHE_IMAGE")
+        model_cache_image "$dockerfile" "$role-model-assets" "${role_model_dirs[@]}"
+        model_contexts+=(--build-context "$role-model-assets=docker-image://$MODEL_CACHE_IMAGE")
+      else
+        add_model_source_contexts model-assets/nltk_data "${role_model_dirs[@]}"
+      fi
+      build_one "$image_name" "$dockerfile" --target "$role" "${model_contexts[@]}" \
         --build-arg MODEL_DEPENDENCY_VARIANT="$DEPENDENCY_VARIANT" "${PY_MIRROR_ARGS[@]}"
       ;;
     ops) build_one "nexent-$1" "$DOCKERFILE_DIR/$1/Dockerfile" "${PY_MIRROR_ARGS[@]}" ;;

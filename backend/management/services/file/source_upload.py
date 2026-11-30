@@ -68,7 +68,7 @@ async def upload_knowledge_source(
     try:
         async with asyncio.timeout(timeout):
             source, accounted = await manager.run(
-                "file-upload",
+                "data-process",
                 ManagedTaskSpec(
                     task_name="knowledge-source-upload",
                     owner="management",

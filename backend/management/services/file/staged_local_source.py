@@ -72,7 +72,7 @@ async def upload_staged_local_files(files, actor, root):
                     actor,
                     root,
                     context,
-                    lane="file-upload",
+                    lane="data-process",
                     owner="management.file",
                 )
             paths.append(row["local_source_path"])

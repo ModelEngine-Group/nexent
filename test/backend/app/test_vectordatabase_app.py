@@ -484,7 +484,7 @@ async def test_delete_index_success(vdb_core_mock, redis_service_mock, auth_data
         # Use ANY for the vdb_core parameter because the actual object may differ
         mock_full_delete.assert_called_once_with(
             auth_data["index_name"],
-            requested_by=auth_data["user_id"], tenant_id=auth_data["tenant_id"]
+            requested_by=auth_data["user_id"], tenant_id=auth_data["tenant_id"], defer=True
         )
         cleanup_resource.assert_not_called()
         cleanup_documents.assert_not_called()
@@ -612,7 +612,7 @@ async def test_delete_index_redis_error(vdb_core_mock, redis_service_mock, auth_
         # Use ANY for the vdb_core parameter because the actual object may differ
         mock_full_delete.assert_called_once_with(
             auth_data["index_name"],
-            requested_by=auth_data["user_id"], tenant_id=auth_data["tenant_id"]
+            requested_by=auth_data["user_id"], tenant_id=auth_data["tenant_id"], defer=True
         )
 
 
@@ -1639,7 +1639,7 @@ async def test_delete_index_exception(vdb_core_mock, auth_data):
         # Verify delete_knowledge_base was called with the correct parameters
         mock_full_delete.assert_called_once_with(
             auth_data["index_name"],
-            requested_by=auth_data["user_id"], tenant_id=auth_data["tenant_id"]
+            requested_by=auth_data["user_id"], tenant_id=auth_data["tenant_id"], defer=True
         )
 
 
@@ -2040,8 +2040,7 @@ async def test_hybrid_search_success(vdb_core_mock, auth_data):
 
 
 def test_hybrid_cutover_uses_runtime_without_legacy_provider(auth_data):
-    with patch("management.api.knowledge_base.vectordatabase.KNOWLEDGE_RUNTIME_HYBRID_ENABLED", True), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id",
+    with patch("management.api.knowledge_base.vectordatabase.get_current_user_id",
                   return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.resolve_search_index_names",
                   return_value=["actual-index"]), \
@@ -2886,13 +2885,17 @@ class TestVectordatabaseAuditEntries:
         assert '"embedding_model_id":3' in messages[0]
         assert '"quota_limit_bytes":1024' in messages[0]
 
-    def test_delete_index_emits_audit_entry(self, vdb_core_mock, auth_data, caplog):
-        """Successful index deletion records the removed index name."""
+    @pytest.mark.parametrize("status, http_status, audit_result", [
+        ("success", 200, "success"),
+        ("pending", 202, "accepted"),
+    ])
+    def test_delete_index_emits_audit_entry(self, vdb_core_mock, auth_data, caplog, status, http_status, audit_result):
+        """Deletion admission and completed deletion yield different audit results."""
         with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
                 patch("management.api.knowledge_base.vectordatabase.get_current_user_id",
                       return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
                 patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.delete_knowledge_base",
-                      new_callable=AsyncMock, return_value={"message": "deleted"}), \
+                      new_callable=AsyncMock, return_value={"status": status, "knowledge_id": 1}), \
                 patch("management.services.tag.library.TagManagementService.cleanup_resource_assignments"), \
                 patch("management.services.tag.library.TagManagementService.cleanup_document_assignments_for_knowledge_base"):
             with caplog.at_level(logging.INFO, logger="audit.security"):
@@ -2901,11 +2904,12 @@ class TestVectordatabaseAuditEntries:
                     headers=auth_data["auth_header"],
                 )
 
-        assert response.status_code == 200
+        assert response.status_code == http_status
         messages = [record.getMessage() for record in caplog.records
                     if record.name == "audit.security"]
         assert len(messages) == 1
         assert "event=kb_index_delete" in messages[0]
+        assert f"result={audit_result}" in messages[0]
         assert "user_id=test_user" in messages[0]
         assert '"index_name":"test_index"' in messages[0]
 
@@ -2955,6 +2959,23 @@ class TestVectordatabaseAuditEntries:
         assert '"index_name":"test_index"' in messages[0]
         assert '"path_or_url":"docs/a.txt"' in messages[0]
         assert '"scope":"full"' in messages[0]
+
+
+def test_delete_document_returns_conflict_for_unverified_source(auth_data):
+    from management.services.knowledge_base.deletion_selection import DeletionSourceUnverified
+
+    with patch("management.api.knowledge_base.vectordatabase.get_current_user_id",
+               return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
+            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.delete_document_by_scope",
+                  new_callable=AsyncMock, side_effect=DeletionSourceUnverified()):
+        response = client.delete(f"/indices/{auth_data['index_name']}/documents",
+                                 params={"file_id": "a" * 32}, headers=auth_data["auth_header"])
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == {
+        "code": "KNOWLEDGE_DELETION_SOURCE_UNVERIFIED",
+        "message": "The document source could not be verified for deletion.",
+    }
 
 
 @pytest.mark.parametrize("error_type", [TimeoutError, DeadlineExceeded])

@@ -22,7 +22,7 @@ case:
     environment: Minimal process environment with dotenv disabled and no infrastructure credentials.
   steps:
   - order: 1
-    action: Launch ops_service.py in a new process with business imports and outbound connections forbidden.
+    action: Launch ops.launcher in a new process with business imports and outbound connections forbidden.
     expected: The launcher starts without an import violation or outbound connection.
   - order: 2
     action: Request liveness, readiness and OpenAPI through real HTTP.

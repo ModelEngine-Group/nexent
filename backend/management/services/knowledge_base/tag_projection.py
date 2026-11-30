@@ -93,7 +93,7 @@ class LocalElasticsearchDocumentProjectionProvider:
         )
 
     def clear(self, resource_id: str) -> None:
-        self._core().delete_documents(PROJECTION_INDEX_NAME, resource_id)
+        self._core().delete_documents(PROJECTION_INDEX_NAME, resource_id, ignore_missing_index=True)
 
 
 class AidpDocumentProjectionProvider:

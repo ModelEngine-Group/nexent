@@ -11,7 +11,7 @@ from nexent.storage.errors import OutcomeUnknown, ScopeDenied
 @pytest.fixture
 def dispatch(monkeypatch):
     async def blocking(name, fn, *args, **kwargs):
-        assert kwargs == {'lane': 'control-io', 'owner': 'management.knowledge_base'}
+        assert kwargs == {'lane': 'data-process', 'owner': 'management.knowledge_base'}
         assert args[-1].remaining() <= 10
         return fn(*args)
 

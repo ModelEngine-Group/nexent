@@ -417,12 +417,14 @@ def _documents(rendered: str) -> list[dict]:
 def test_compose_sql_startup_is_owned_by_management(filename: str) -> None:
     path = PROJECT_ROOT / "deploy/docker/compose" / filename
     services = yaml.safe_load(path.read_text(encoding="utf-8"))["services"]
-    management = services["nexent-config"]
+    management = services["nexent-management"]
+    assert management["container_name"] == "nexent-management"
     assert management["environment"]["NEXENT_SQL_STARTUP_MODE"] == "migrate"
     assert any("/opt/nexent/sql" in str(volume) for volume in management["volumes"])
-    assert "healthcheck" in management
+    assert management["healthcheck"]["interval"] == "15s"
+    assert management["healthcheck"]["retries"] == 8
     for name, service in services.items():
-        if name == "nexent-config":
+        if name == "nexent-management":
             continue
         environment = service.get("environment", {})
         if isinstance(environment, list):
@@ -431,7 +433,7 @@ def test_compose_sql_startup_is_owned_by_management(filename: str) -> None:
         assert not any("/opt/nexent/sql" in str(volume) or "/docker-entrypoint-initdb.d/" in str(volume)
                        for volume in service.get("volumes", [])), name
     for name in ("nexent-runtime", "nexent-mcp"):
-        assert services[name]["depends_on"]["nexent-config"]["condition"] == "service_healthy"
+        assert services[name]["depends_on"]["nexent-management"]["condition"] == "service_healthy"
 
 
 def test_helm_sql_startup_is_owned_by_management(chart_dirs: dict[str, Path]) -> None:

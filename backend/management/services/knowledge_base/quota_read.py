@@ -118,7 +118,7 @@ async def read_tenant_quota(tenant, actor):
                 tenant,
                 actor,
                 context=context,
-                lane="control-io",
+                lane="data-process",
                 owner="management.knowledge_base",
             )
     except (TimeoutError, DeadlineExceeded) as error:

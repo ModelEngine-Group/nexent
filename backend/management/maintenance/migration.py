@@ -54,8 +54,8 @@ async def run(args, *, service=None):
     actor = ServicePrincipal(args.user_id, args.tenant_id)
     scope = RunCancellationScope()
     context = OperationContext('legacy-migration-'+uuid4().hex, monotonic()+args.timeout, cancelled=scope.stop_event)
-    manager = ThreadManager(service_name='management-legacy-migration', lane_policies={'control-io': LanePolicy(
-        'control-io', 2, 0, cancel_grace_seconds=5, shutdown_grace_seconds=15)})
+    manager = ThreadManager(service_name='management-legacy-migration', lane_policies={'data-process': LanePolicy(
+        'data-process', 2, 0, cancel_grace_seconds=5, shutdown_grace_seconds=15)})
     manager.start();set_default_thread_manager(manager)
     try:
         with os.fdopen(os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w', encoding='utf-8', newline='\n') as stream:

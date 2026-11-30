@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""UT-BE-DPR-LIST-SI-01 prove scoped catalog, display tags and cache writes."""
+"""UT-BE-DPR-LIST-SI-01 prove scoped catalog, model and tag projections."""
 
 from contextlib import contextmanager
 from datetime import datetime
@@ -26,7 +26,9 @@ from infrastructure.rdb.tenant_config_record import TenantConfig
 def storage(mocker):
     engine = sa.create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=sa.pool.StaticPool,
                               execution_options={'schema_translate_map': {'nexent': None}})
-    for table in (knowledge, tag_assignments, tag_values, TenantConfig.__table__):
+    models = sa.Table('model_record_t', sa.MetaData(), sa.Column('model_id', sa.Integer, primary_key=True),
+        *(sa.Column(name, sa.String) for name in ('tenant_id', 'model_type', 'delete_flag')), schema='nexent')
+    for table in (knowledge, tag_assignments, tag_values, TenantConfig.__table__, models):
         table.create(engine)
     actor = ServicePrincipal('reader', 'tenant-a')
     roles = ['DEV']
@@ -45,6 +47,12 @@ def storage(mocker):
         finally:
             records.close()
     with engine.begin() as conn:
+        conn.execute(models.insert(), [
+            {'model_id': 1, 'tenant_id': 'tenant-a', 'model_type': 'multi_embedding', 'delete_flag': 'N'},
+            {'model_id': 2, 'tenant_id': 'tenant-b', 'model_type': 'multi_embedding', 'delete_flag': 'N'},
+            {'model_id': 3, 'tenant_id': 'tenant-a', 'model_type': 'multi_embedding', 'delete_flag': 'Y'},
+            {'model_id': 4, 'tenant_id': 'tenant-a', 'model_type': 'embedding', 'delete_flag': 'N'},
+        ])
         for key, tenant, owner, permission, deleted, source in [(1,'tenant-a','reader','PRIVATE','N','elasticsearch'),
             (2,'tenant-a','other','PRIVATE','N','elasticsearch'), (3,'tenant-a','other','READ_ONLY','N','elasticsearch'),
             (4,'tenant-b','other','EDIT','N','elasticsearch'), (5,'tenant-a','reader','EDIT','Y','elasticsearch'),
@@ -52,7 +60,9 @@ def storage(mocker):
             conn.execute(knowledge.insert(), {'knowledge_id':key,'tenant_id':tenant,'index_name':f'kb-{key}',
                 'knowledge_name':f'Name {key}','knowledge_sources':source,'created_by':owner,'updated_by':owner,
                 'ingroup_permission':permission,'group_ids':'5' if key==3 else None,'delete_flag':deleted,'version':1,
-                'embedding_model_name':None,'update_time':datetime(2026,1,key),'preserve_source_file':False})  # noqa: DTZ001 - Legacy timestamps are naive.
+                'embedding_model_id':1 if key == 1 else None,
+                'embedding_model_name':'Displayed' if key == 1 else None,
+                'update_time':datetime(2026,1,key),'preserve_source_file':False})  # noqa: DTZ001 - Legacy timestamps are naive.
         conn.execute(TenantConfig.__table__.insert(), {'tenant_config_id':1,'tenant_id':'tenant-a',
             'config_key':'DEFAULT_GROUP_ID','config_value':'9','delete_flag':'N'})
         conn.execute(tag_values.insert(), [{'value_id':1,'tenant_id':'tenant-a','definition_id':1,'display_value':'First','delete_flag':'Y'},
@@ -84,16 +94,22 @@ def test_tags_preserve_join_order_dedup_and_legacy_deleted_value_semantics(stora
     assert rows[0]['tags']==['Second','First']
 
 
-def test_missing_name_backfill_is_scoped_and_audited_once(storage):
+@pytest.mark.parametrize('model_id, expected', [(1, True), (2, False), (3, False), (4, False), (None, False), (99, False)])
+def test_model_projection_uses_one_tenant_scoped_join(storage, model_id, expected):
     s = storage
-    row = s.reader.snapshot(s.actor, 'tenant-a', view='resources', ordered=False, context=context())[0]
-    s.reader.backfill(s.actor, row, 'repo/embed', context=context())
-    with s.engine.connect() as conn:
-        saved = conn.execute(sa.select(knowledge).where(knowledge.c.knowledge_id==row['knowledge_id'])).mappings().one()
-    assert saved['embedding_model_name']=='repo/embed' and saved['updated_by']=='reader' and saved['version']==2
-    s.reader.backfill(s.actor, row, 'must-not-overwrite', context=context())
-    with s.engine.connect() as conn:
-        assert conn.execute(sa.select(knowledge.c.embedding_model_name).where(knowledge.c.knowledge_id==row['knowledge_id'])).scalar_one()=='repo/embed'
+    with s.engine.begin() as conn:
+        conn.execute(knowledge.update().where(knowledge.c.knowledge_id == 1).values(embedding_model_id=model_id))
+    statements = []
+    sa.event.listen(s.engine, 'before_cursor_execute',
+                    lambda conn, cursor, statement, *args: statements.append(statement))
+    rows = s.reader.snapshot(s.actor, 'tenant-a', view='resources', ordered=False, context=context())
+    owned, shared = rows
+    assert (owned['embedding_model_name'], owned['is_multimodal']) == ('Displayed', expected)
+    assert (shared['embedding_model_name'], shared['is_multimodal']) == (None, False)
+    knowledge_queries = [statement for statement in statements if 'knowledge_record_t' in statement]
+    assert len(knowledge_queries) == 1 and 'LEFT OUTER JOIN' in knowledge_queries[0]
+    assert [statement for statement in statements if 'model_record_t' in statement] == knowledge_queries
+    assert 'api_key' not in knowledge_queries[0] and 'http_headers' not in knowledge_queries[0]
 
 
 def test_foreign_tenant_requires_live_su_without_changing_actor(storage):

@@ -24,6 +24,10 @@ class KnowledgeCleanseService(CleanseService):
     def _ports(self, tenant_id, user_id, *, context):
         return knowledge_cleanse_ports(tenant_id, user_id, context=context)
 
+    def cancel_file(self, reference, *, tenant_id, user_id, context):
+        with self._records(tenant_id, user_id, context) as (jobs, resources):
+            return cancel_knowledge_executions(jobs, resources, reference, user_id=user_id, context=context)
+
     def cleanup_file(self, reference, *, tenant_id, user_id, context):
         with self._records(tenant_id, user_id, context) as (jobs, resources):
             require_knowledge_cleanup(jobs, resources, reference, user_id=user_id, context=context, releasing=True)

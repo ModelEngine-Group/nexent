@@ -35,7 +35,7 @@ async def pool():
                 cancel_grace_seconds=1,
                 shutdown_grace_seconds=2,
             )
-            for name in ("model-tool-io", "control-io")
+            for name in ("model-tool-io", "data-process")
         },
     )
     manager.start()

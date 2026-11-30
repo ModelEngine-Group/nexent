@@ -13,16 +13,24 @@ from infrastructure.file_processing.root_process import CleanseProcess
 logger = logging.getLogger(__name__)
 
 
+class CleanseRootExited(RuntimeError):
+    def __init__(self, exit_code):
+        self.exit_code = exit_code
+        super().__init__(f"Cleansing root exited with status {exit_code}")
+
+
 async def _watch(process):
-    code = await process.wait()
-    raise RuntimeError(f"Cleansing root exited with status {code}")
+    raise CleanseRootExited(await process.wait())
 
 
-def _finished(task):
+def _finished(task, pid):
     if not task.cancelled():
         error = task.exception()
         logger.warning(
-            "cleanse_root_exited phase=watch exception_type=%s", type(error).__name__
+            "cleanse_root_exited phase=watch pid=%s exception_type=%s exit_code=%s",
+            pid,
+            type(error).__name__,
+            getattr(error, "exit_code", "-"),
         )
 
 
@@ -38,9 +46,12 @@ async def cleanse_lifespan(app, *, enabled=None, factory=CleanseProcess):
         return
     process = factory()
     await process.start()
+    pid = getattr(getattr(process, "process", None), "pid", None)
+    pid = pid if type(pid) is int else None
+    logger.info("cleanse_root_ready pid=%s", pid)
     app.state.cleanse_root = process
     task = asyncio.create_task(_watch(process), name="management-file-cleanse-root")
-    task.add_done_callback(_finished)
+    task.add_done_callback(lambda finished: _finished(finished, pid))
     app.state.required_background_tasks = (
         *getattr(app.state, "required_background_tasks", ()),
         task,
