@@ -13,6 +13,7 @@ from pydantic import ConfigDict, Field, WithJsonSchema, create_model
 
 from contracts.agentos import MAX_REQUEST_BYTES, ManagementOperation, NL2AgentToolCall, PreparedAgentCreatorRun
 from contracts.constants.environment import MANAGEMENT_AGENTOS_URL
+from infrastructure.agentos_client import log_agentos_response
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from runtime.agentos.agent_creator_config import create_nl2agent_agent_config
 from infrastructure.nl2agent_tool_config import (
@@ -80,6 +81,7 @@ def _invoke_tool(run_id, actor, tool, agent_id, **arguments):
                 f"{MANAGEMENT_AGENTOS_URL}/api{operation.value}", content=body,
                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
             )
+            log_agentos_response(operation, response)
             response.raise_for_status()
             output = response.json()
     except httpx.HTTPStatusError as exc:

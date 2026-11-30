@@ -6,6 +6,7 @@ from fastapi import HTTPException
 
 from contracts.agentos import ManagementOperation, WorkbenchDebugSkillLookup, WorkbenchSkillLookup, WorkbenchSkillMounts
 from contracts.constants import environment
+from infrastructure.agentos_client import log_agentos_response
 from infrastructure.agentos_identity import AgentOSIdentityError, ServicePrincipal, sign_call
 
 _TIMEOUT = httpx.Timeout(10, connect=3)
@@ -26,6 +27,7 @@ def fetch_workbench_skill_mounts(
                 f"{environment.MANAGEMENT_AGENTOS_URL}/api{operation.value}", content=body,
                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
             )
+            log_agentos_response(operation, response)
             if response.status_code == 404:
                 raise HTTPException(status_code=404, detail={"code": "AGENTOS_SKILL_NOT_FOUND"})
             if response.status_code == 409:
