@@ -52,7 +52,7 @@ journey("PW-MODEL-01", async (context) => {
       async () => {
         await loginCurrent(page, "tenant_a_admin");
         await agents.open();
-        expect(await page.getByRole("button", { name: "新建" }).isEnabled()).toBeTruthy();
+        await expect(agents.createButton()).toBeEnabled();
         return "tenant administrator can create a draft Agent through the current product entry";
       },
     ],
@@ -107,6 +107,7 @@ journey("PW-MODEL-01", async (context) => {
         });
         registerReadyAsset("agents", "d4_llm_agent_display_name", agentDisplay, "PW-MODEL-01");
         await agents.selectModel(modelName);
+        await agents.setPrompts({ duty: "按用户要求原样回复测试标记。" });
         await agents.openDebug();
         responseText = await agents.sendDebug(`只回复固定标记 ${marker}`, marker);
         expect(responseText).toContain(marker);
