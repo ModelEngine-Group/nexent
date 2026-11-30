@@ -14,11 +14,8 @@ import pytest
 _mock_nexent_utils = types.ModuleType("nexent.utils")
 _mock_nexent_utils_http = types.ModuleType("nexent.utils.http_client_manager")
 _mock_nexent_utils_http.http_client_manager = MagicMock()
-_mock_nexent = types.ModuleType("nexent")
-_mock_nexent.utils = _mock_nexent_utils
 
 _MODULE_STUBS = {
-    "nexent": _mock_nexent,
     "nexent.utils": _mock_nexent_utils,
     "nexent.utils.http_client_manager": _mock_nexent_utils_http,
 }
@@ -30,8 +27,8 @@ from management.services.knowledge_base.providers.ragflow import (  # noqa: E402
     _format_dataset_item,
     fetch_ragflow_datasets_impl,
 )
-from consts.error_code import ErrorCode  # noqa: E402
-from consts.exceptions import AppException  # noqa: E402
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AppException
 
 
 # ---------------------------------------------------------------------------

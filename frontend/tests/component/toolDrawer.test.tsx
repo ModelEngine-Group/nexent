@@ -1,6 +1,12 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { App } from "antd";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpServer, Tool, ToolParam } from "@/types/agentConfig";
@@ -98,6 +104,55 @@ vi.mock("@/app/agents/components/capability/tool/ToolConfigModal", () => ({
 }));
 
 describe("ToolDrawer shared rows", () => {
+  it("hides managed knowledge tools from the picker and preserves their configuration on confirm", async () => {
+    const knowledgeTools: Tool[] = [
+      {
+        ...state.tools[0],
+        id: "3",
+        name: "knowledge_base_search",
+        initParams: [
+          {
+            name: "index_names",
+            type: "array",
+            required: true,
+            value: ["kb-1"],
+          },
+        ],
+      },
+      {
+        ...state.tools[0],
+        id: "4",
+        name: "External knowledge search",
+        origin_name: "aidp_search",
+      },
+    ];
+    state.editedAgent.tools = knowledgeTools;
+    state.updateTools.mockClear();
+    try {
+      render(
+        <App>
+          <ToolDrawer open onClose={vi.fn()} />
+        </App>
+      );
+      const option = screen.getByRole("option", { name: "Alpha tool" });
+      fireEvent.click(option);
+      await waitFor(() =>
+        expect(option).toHaveAttribute("aria-selected", "true")
+      );
+      for (const tool of knowledgeTools) {
+        expect(screen.queryByText(tool.name)).not.toBeInTheDocument();
+      }
+      fireEvent.click(screen.getByRole("button", { name: "确认" }));
+      expect(state.updateTools).toHaveBeenCalledWith([
+        ...knowledgeTools,
+        state.tools[0],
+      ]);
+    } finally {
+      state.editedAgent.tools = [];
+      state.updateTools.mockClear();
+    }
+  });
+
   it("uses the chosen page size for tool rows and resets the current page", async () => {
     const original = state.tools;
     state.tools = Array.from({ length: 21 }, (_, index) => ({
@@ -515,4 +570,44 @@ describe("ToolDrawer MCP service groups", () => {
     expect(groupCheckbox()).toHaveAttribute("aria-checked", "false");
     expect(state.updateTools).not.toHaveBeenCalled();
   });
+});
+
+it("warns before removing a blocked existing tool chip and keeps the Agent unchanged until confirmation", async () => {
+  const previous = state.editedAgent.tools;
+  state.editedAgent.tools = [
+    {
+      id: "blocked-existing",
+      name: "retained",
+      description: "Existing blocked binding",
+      source: "local",
+      initParams: [],
+      blocked_by_denylist: true,
+    },
+  ];
+  state.confirm.mockClear();
+  state.updateTools.mockClear();
+  try {
+    render(
+      <App>
+        <ToolDrawer open onClose={vi.fn()} />
+      </App>
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "resourcePicker.remove" })
+    );
+    expect(state.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ content: "resourceDenylist.removeWarning" })
+    );
+    expect(
+      screen.getByRole("button", { name: "resourcePicker.remove" })
+    ).toBeVisible();
+    expect(state.updateTools).not.toHaveBeenCalled();
+    act(() => state.confirm.mock.calls[0][0].onOk());
+    expect(
+      screen.queryByRole("button", { name: "resourcePicker.remove" })
+    ).not.toBeInTheDocument();
+    expect(state.updateTools).not.toHaveBeenCalled();
+  } finally {
+    state.editedAgent.tools = previous;
+  }
 });

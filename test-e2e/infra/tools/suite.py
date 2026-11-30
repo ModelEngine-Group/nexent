@@ -29,20 +29,33 @@ from report_ownership import enrich as enrich_ownership
 from ext_attach import ExtKnowledgeAttach
 from launch_runtime import test_python
 from local_preflight import live_service_problems, static_config_problems
+from node_preflight import node_toolchain_problems
 from static_assets import entries as static_entries, inventory as static_inventory
 from suite_runtime import BatchLock, config_fingerprint, finalize, fingerprint, logged, now, render_report, save
 from suite_resume import prepare_resume
 from suite_services import controlled_services
+from suite_terminal import notification_text
 from test_asset_lib import repository_root
 from validate_execution import inspect
 
 STAGES = [f"D{i}" for i in range(1, 6)]
+BLOCKED_RESULTS = {"BLOCKED", "BLOCKED_BY_DEPENDENCY"}
+D4_DEFAULT_CASE_TIMEOUT_SECONDS = 600
+D4_WORKER_GRACE_SECONDS = 60
 
 
-def static_requirements(repo, records, *, daily):
+def case_timeout_seconds(record, settings):
+    default = settings["case_timeout_seconds"]
+    if record["stage"] == "D4":
+        default = min(default, D4_DEFAULT_CASE_TIMEOUT_SECONDS)
+    return record["execution"].get("timeout_seconds", default)
+
+
+def static_requirements(repo, records, *, daily, catalog=None):
     """Daily checks the full catalog; targeted runs check declared/direct references."""
     if daily:
         return None
+    catalog = static_entries() if catalog is None else catalog
     selected = set()
     for record in records:
         if not record.get("execution") or record.get("status") != "active":
@@ -50,16 +63,33 @@ def static_requirements(repo, records, *, daily):
         selected.update(record["execution"].get("required_assets") or [])
         case_path = repo / "test-e2e/cases" / record["case_id"] / "case.yaml"
         text = case_path.read_text(encoding="utf-8") if case_path.is_file() else ""
-        primary = record["execution"]["implementations"][0]
-        text += (repo / primary["file"]).read_text(encoding="utf-8")
-        for item in static_entries():
+        implementations = record["execution"].get("implementations", [])
+        if implementations:
+            text += (repo / implementations[0]["file"]).read_text(encoding="utf-8")
+        for item in catalog:
             category = item["path"].split("/", 1)[0]
             if (item["asset_id"] in text or f"assets/{item['path']}" in text or
                     f"assets/{category}/" in text):
                 selected.add(item["asset_id"])
-    catalog_ids = {item["asset_id"] for item in static_entries()}
-    catalog_paths = {item["path"] for item in static_entries()}
+    catalog_ids = {item["asset_id"] for item in catalog}
+    catalog_paths = {item["path"] for item in catalog}
     return {value for value in selected if value in catalog_ids or value in catalog_paths}
+
+
+def static_blocks(repo, records, rows):
+    """Retain unavailable fixtures as per-Case prerequisites, never as PASS."""
+    unavailable = [row for row in rows if row["destination"] != "READY"]
+    if not unavailable:
+        return {}
+    catalog = static_entries()
+    blocked = {}
+    for record in records:
+        required = static_requirements(repo, [record], daily=False, catalog=catalog)
+        problems = [f"Static asset {row['asset_id']} ({row['path']}): {row['destination']}"
+                    for row in unavailable if required & {row["asset_id"], row["path"]}]
+        if problems:
+            blocked[record["case_id"]] = problems
+    return blocked
 
 
 def config(repo, home):
@@ -74,11 +104,14 @@ def config(repo, home):
     return payload
 
 
-def selection(repo, args):
-    issues, registry = inspect(repo)
-    if issues:
+def selection(repo, args, *, daily=False, worker=False):
+    issues, registry = inspect(repo, case_ids=set(args.case or []) if worker else None)
+    if issues and not (daily or worker):
         raise ValueError(f"Invalid test assets: {len(issues)} binding issues")
     records = registry["cases"]
+    if issues:
+        from validation_policy import apply_blocks, report
+        records = apply_blocks(records, report(repo, issues, records))
     selected_ids = set(args.case or [])
     if args.change:
         found = []
@@ -104,13 +137,17 @@ def selection(repo, args):
     return sorted(result, key=lambda record: (record["stage"], record["case_id"]))
 
 
-def doctor(repo, home, records, *, live=False):
-    problems = static_config_problems(home, records, repo=repo)
+def doctor(repo, home, records, *, live=False, common_only=False):
+    problems = static_config_problems(home, records, repo=repo, common_only=common_only)
     expected_runtime = (home / "runtime/test-venv").resolve()
     if Path(sys.prefix).resolve() != expected_runtime or not test_python(home).is_file():
         problems.append("Run this suite with the dedicated <test-home>/runtime/test-venv Python")
     if sys.version_info[:2] != (3, 11):
         problems.append("Product runtime requires Python 3.11")
+    if common_only:
+        if live and not problems:
+            problems.extend(live_service_problems(home))
+        return sorted(set(problems))
     for project in ("backend", "sdk"):
         data = tomllib.loads((repo / project / "pyproject.toml").read_text(encoding="utf-8"))
         for declaration in data["project"]["dependencies"]:
@@ -125,23 +162,50 @@ def doctor(repo, home, records, *, live=False):
             except importlib.metadata.PackageNotFoundError:
                 problems.append(f"missing {project} dependency: {req.name}")
     frameworks = {record["execution"]["implementations"][0]["framework"] for record in records if record["execution"]}
+    problems.extend(node_runtime_problems(repo, home, frameworks))
+    if live and not problems:
+        problems.extend(live_service_problems(home))
+    return sorted(set(problems))
+
+
+def node_runtime_problems(repo, home, frameworks, *, environment=None):
+    """Check one selected Node toolchain once, without installing dependencies."""
+    problems = []
     if frameworks & {"vitest", "playwright", "custom"}:
         node = shutil.which("node")
         if not node:
             problems.append("Node.js >=22 is required")
         else:
-            version = subprocess.check_output([node, "--version"], text=True).strip()
-            if int(version.lstrip("v").split(".")[0]) < 22:
-                problems.append("Node.js >=22 is required")
+            try:
+                version = subprocess.check_output([node, "--version"], text=True, timeout=10).strip()
+                if int(version.lstrip("v").split(".")[0]) < 22:
+                    problems.append("Node.js >=22 is required")
+            except (OSError, ValueError, subprocess.SubprocessError):
+                problems.append("Cannot verify Node.js >=22")
+        if problems:
+            return problems
     for framework, relative in (
         ("vitest", "d1/frontend/node_modules/vitest/vitest.mjs"),
         ("playwright", "d4/node_modules/playwright/cli.js"),
     ):
         if framework in frameworks and not (repo / "test-e2e/infra/automation" / relative).is_file():
             problems.append(f"missing locked {framework} toolchain")
-    if live and not problems:
-        problems.extend(live_service_problems(home))
+    problems.extend(node_toolchain_problems(repo, home, frameworks, environment=environment))
     return sorted(set(problems))
+
+
+def runtime_blocks(repo, home, records, *, environment=None):
+    """Isolate known toolchain failures; opaque custom scripts check their own dependencies."""
+    blocked = {}
+    for framework in ("vitest", "playwright"):
+        selected = [record for record in records if record.get("status") == "active"
+                    and any(item.get("framework") == framework
+                            for item in (record.get("execution") or {}).get("implementations", []))]
+        if selected:
+            problems = node_runtime_problems(repo, home, {framework}, environment=environment)
+            for record in selected if problems else []:
+                blocked.setdefault(record["case_id"], []).extend(problems)
+    return blocked
 
 
 
@@ -197,13 +261,61 @@ def dependency_failure_outcome(directory, env, *, outcome, exc, preparation_log=
     return outcome, reason, ({'evidence': evidence} if evidence else None)
 
 
+def registered_cleanup(repo, directory, env, timeout, run_logged, *, force=False):
+    output = directory / "runtime/cleanup-results.jsonl"
+    command = [sys.executable, "-m", "shared.asset_cleanup", "--output", str(output)]
+    if force:
+        command.append("--force")
+    return run_logged(command, repo, env, directory / "logs/cleanup.log", timeout)
+
+
+def record_block_diagnostic(directory, row, record, definition, phase, sources, env):
+    """Save a case-local decision receipt before publishing the result row."""
+    reason = row.get("reason")
+    if phase == "CASE_PLAN":
+        status = record.get("status")
+        explanations = []
+        if status == "blocked":
+            explanations.append("Case definition is marked blocked")
+        if status == "manual" or record.get("automation") == "manual":
+            explanations.append("Manual case is not run by this batch")
+        if not record.get("execution"):
+            explanations.append("Batch plan has no execution binding")
+        source = definition.get("source")
+        if status == "blocked" and isinstance(source, dict) and isinstance(source.get("blocked_reason"), str):
+            explanations.append(source["blocked_reason"])
+        reason = "; ".join(explanations) or "Case is not eligible for automatic execution"
+
+    path = Path("cases") / record["case_id"] / "block-diagnostic.json"
+    diagnostic = {
+        "schema_version": 1, "case_id": record["case_id"], "stage": record["stage"], "result": row["result"],
+        "recorded_at": now(), "phase": phase,
+        "worker_started": phase in {"CASE_PREPARATION", "TEST_EXECUTION", "CASE_WORKER"},
+        "case_status": record.get("status"), "automation": record.get("automation"),
+        "has_execution_binding": bool(record.get("execution")),
+        "reason": notification_text(result_reason(reason or "No more specific reason was recorded", env), env),
+        "related_records": [name for name in sources if (directory / name).is_file()],
+    }
+    try:
+        save(directory / path, diagnostic)
+    except OSError as exc:
+        print(f"{record['case_id']}: could not save block diagnostic ({type(exc).__name__})", flush=True)
+    else:
+        row["evidence"].append(path.as_posix())
+
+
 def worker(repo, home, record, directory, settings):
     """Run one Case with its own asset registry; never clean another run's assets."""
+    case_started = time.monotonic()
     env = machine_environment(home, repo)
+    managed_tfp = os.environ.get("NEXENT_CASE_DEPLOYMENT_PROFILE") == "tfp"
+    env.pop("NEXENT_CASE_DEPLOYMENT_PROFILE", None)
+    if managed_tfp:
+        env["NEXENT_CASE_DEPLOYMENT_PROFILE"] = "tfp"
     # Keep all descendants in the worker group so the controller can terminate it.
     run_logged = partial(logged, new_session=False)
     automation = repo / "test-e2e/infra/automation"
-    env["PYTHONPATH"] = os.pathsep.join([str(automation), str(repo / "backend"), str(repo / "sdk"), env.get("PYTHONPATH", "")])
+    env["PYTHONPATH"] = os.pathsep.join([str(automation), str(repo), str(repo / "backend"), str(repo / "sdk"), env.get("PYTHONPATH", "")])
     bind_result_directory(env, directory)
     if (home / "runtime/playwright-browsers").is_dir():
         env["PLAYWRIGHT_BROWSERS_PATH"] = str(home / "runtime/playwright-browsers")
@@ -212,12 +324,14 @@ def worker(repo, home, record, directory, settings):
     # Online preparation must not be guessed from names or run every factory.
     if record["stage"] != "D1" and review is None:
         save(directory / "receipt.json", {"case_id": record["case_id"], "stage": record["stage"],
-             "result": "BLOCKED", "reason": "Missing per-case preparation declaration", "evidence": []})
+             "result": "BLOCKED", "reason": "Missing per-case preparation declaration",
+             "blocked_phase": "CASE_PREPARATION", "evidence": []})
         return 1
     outcome = "AUTOMATION_ERROR"
     reason = None
     test_details = {}
     preparation_log = None
+    test_started = False
     def preparation_failed(code, log):
         nonlocal outcome, preparation_log
         preparation_log = log
@@ -273,11 +387,21 @@ def worker(repo, home, record, directory, settings):
                     raise ValueError("Invalid prepared D4 environment")
                 key, value = parts[0].split("=", 1)
                 env[key] = value
-        _, outcome, _ = run_one(record, repo, home, env, result_dir=directory)
-        status_path = directory / "status.json"
-        if status_path.is_file():
-            test_details = json.loads(status_path.read_text(encoding="utf-8"))
-            reason = test_details.get("reason")
+        # The controller owns this worker's whole process group and Case deadline.
+        # Keep its commands in that group so outer cancellation also reclaims children.
+        if record["stage"] == "D4":
+            remaining_ms = int((case_timeout_seconds(record, settings) - (time.monotonic() - case_started)) * 1000)
+            if remaining_ms <= 0:
+                outcome, reason = "TIMEOUT", "D4 case budget exhausted during preparation"
+            else:
+                env["D4_CASE_TIMEOUT_MS"] = str(remaining_ms)
+        if outcome != "TIMEOUT":
+            test_started = True
+            _, outcome, _ = run_one(record, repo, home, env, result_dir=directory, enforce_timeout=False)
+            status_path = directory / "status.json"
+            if status_path.is_file():
+                test_details = json.loads(status_path.read_text(encoding="utf-8"))
+                reason = test_details.get("reason")
     except Exception as exc:
         outcome, reason, failure_details = dependency_failure_outcome(
             directory, env, outcome=outcome, exc=exc, preparation_log=preparation_log)
@@ -298,9 +422,8 @@ def worker(repo, home, record, directory, settings):
                 checkpoint.parent.mkdir(parents=True, exist_ok=True)
                 checkpoint.write_text(json.dumps({"case_id": record["case_id"], "result": outcome}) + "\n", encoding="utf-8")
             try:
-                registered_cleanup_code = run_logged([sys.executable, "-m", "shared.asset_cleanup", "--output",
-                                       str(directory / "runtime/cleanup-results.jsonl")], repo, env,
-                                      directory / "logs/cleanup.log", settings["command_timeout_seconds"])
+                registered_cleanup_code = registered_cleanup(repo, directory, env, settings["command_timeout_seconds"],
+                                                             run_logged, force=managed_tfp)
                 cleanup_code = cleanup_code or registered_cleanup_code
             except Exception:
                 cleanup_code = 2
@@ -311,7 +434,7 @@ def worker(repo, home, record, directory, settings):
                 services.__exit__(None, None, None)
             except Exception:
                 cleanup_code = 2
-        save(directory / "receipt.json", {"case_id": record["case_id"], "stage": record["stage"],
+        receipt = {"case_id": record["case_id"], "stage": record["stage"],
              "result": "CLEANUP_FAILED" if cleanup_code else outcome, "test_result": outcome,
              "cleanup_exit_code": cleanup_code, "reason": reason,
              "cleanup_reason": "Case cleanup failed; inspect runtime/cleanup-results.jsonl and logs/cleanup.log"
@@ -319,31 +442,57 @@ def worker(repo, home, record, directory, settings):
              "test_evidence": test_details.get("evidence", []), "evidence": [directory.name],
              "execution_status": test_details.get("execution_status", outcome),
              "acceptance_status": test_details.get("acceptance_status", "UNREVIEWED"),
-             "acceptance_semantic_review": test_details.get("acceptance_semantic_review", "UNREVIEWED")})
+             "acceptance_semantic_review": test_details.get("acceptance_semantic_review", "UNREVIEWED")}
+        if receipt["result"] in BLOCKED_RESULTS:
+            receipt["blocked_phase"] = "TEST_EXECUTION" if test_started else "CASE_PREPARATION"
+        save(directory / "receipt.json", receipt)
     return 0 if outcome == "PASS" and not cleanup_code else 1
 
 
-def execute(repo, home, records, settings, *, daily=False, resume=None, publish_latest=False):
+def execute(repo, home, records, settings, *, daily=False, resume=None, publish_latest=False, on_batch_created=None):
     from deployment_exceptions import assert_recovered, catalog, execute_campaign, groups
-    assert_recovered(home)
+    assert_recovered(home, allow_retry=daily)
+    if daily:
+        from daily_recovery import current_retry
+        retry = current_retry(home)
+    else:
+        retry = None
+    validation = None
+    if daily:
+        from validation_policy import evaluate
+        validation, all_records = evaluate(repo)
+        by_id = {record["case_id"]: record for record in all_records}
+        if len(records) != len(by_id) or {record["case_id"] for record in records} != set(by_id):
+            raise ValueError("Daily must account for the full validated registry")
+        records = [by_id[record["case_id"]] for record in records]
     rules = catalog(repo)
     if any(profile != "local" for profile in groups(records, rules)):
         if resume:
             raise RuntimeError("Resume deployment campaigns only after recovery; select unresolved Cases for a new run")
-        issues, registry = inspect(repo)
-        if issues:
-            raise ValueError("Invalid execution assets")
+        if not daily:
+            issues, registry = inspect(repo)
+            if issues:
+                raise ValueError("Invalid execution assets")
+            all_records = registry["cases"]
         return execute_campaign(repo, home, records, settings, daily=daily, publish_latest=publish_latest,
-                                execute_one=_execute, all_records=registry["cases"], hook=execute_hooks,
-                                machine_env=machine_environment)
-    return _execute(repo, home, records, settings, daily=daily, resume=resume, publish_latest=publish_latest)
+                                execute_one=partial(_execute, validation_report=validation) if daily else _execute,
+                                all_records=all_records, hook=execute_hooks,
+                                machine_env=machine_environment, validation_report=validation,
+                                on_batch_created=on_batch_created)
+    if retry is not None:
+        raise RuntimeError("Pending Daily recovery requires an enabled deployment campaign")
+    return _execute(repo, home, records, settings, daily=daily, resume=resume, publish_latest=publish_latest,
+                    validation_report=validation, on_batch_created=on_batch_created)
 
 
-def _execute(repo, home, records, settings, *, daily=False, resume=None, publish_latest=False, directory=None, on_result=None):
+def _execute(repo, home, records, settings, *, daily=False, resume=None, publish_latest=False, directory=None,
+             on_result=None, validation_report=None, on_batch_created=None, deployment_profile=None):
     directory = directory or home / "runs/repository-daily" / (now().replace(":", "").replace("+", "-") + "-" + uuid.uuid4().hex[:8])
     directory.mkdir(parents=True, exist_ok=False)
     if os.name != "nt":
         directory.chmod(0o700)
+    if on_batch_created is not None:
+        on_batch_created(directory)
     required_static = static_requirements(repo, records, daily=daily)
     provenance = {**fingerprint(repo), "config_sha256": config_fingerprint(home),
                   "batch_mode": "daily" if daily else "run", "full_static_assets": daily,
@@ -362,27 +511,34 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
     save(directory / "provenance.json", provenance)
     save(directory / "plan.json", {"cases": records})
     save(directory / "pipeline.json", settings)
+    if validation_report is not None:
+        save(directory / "asset-validation.json", validation_report)
     reused_rows = {row["case_id"]: row for row in resume["rows"]} if resume else {}
     rows, error = [], None
     previous_handler = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     state = {"status": "RUNNING", "started_at": now(), "stages": {f"D{i}": "PENDING" for i in range(7)}}
     save(directory / "status.json", state)
     print(f"Local batch: {directory}", flush=True)
+    from suite_notify import notification_environment
+    env = notification_environment(home)
     try:
         env = machine_environment(home, repo)
-        if (home / "state/deployment-guard/pending.json").exists():
-            raise RuntimeError("Pending deployment recovery exists; recover the owned environment before running")
+        env.pop("NEXENT_CASE_DEPLOYMENT_PROFILE", None)
+        if deployment_profile == "tfp":
+            env["NEXENT_CASE_DEPLOYMENT_PROFILE"] = "tfp"
+        if validation_report is not None and not validation_report.get("ready"):
+            raise RuntimeError("Global or unclassified asset validation failure")
         state["stages"]["D0"] = "RUNNING"
         save(directory / "status.json", state)
-        validation = logged([sys.executable, str(repo / "test-e2e/infra/tools/validate_test_assets.py"),
-                             "--phase", "implementation"], repo, env, directory / "logs/validate.log", 180)
+        validation = 0 if validation_report is not None else logged(
+            [sys.executable, str(repo / "test-e2e/infra/tools/validate_test_assets.py"),
+             "--phase", "implementation"], repo, env, directory / "logs/validate.log", 180)
         if validation:
             raise RuntimeError("Formal asset validation failed")
         static_rows = static_inventory(home, selected=required_static)
+        blocked_assets = static_blocks(repo, records, static_rows)
         save(directory / "d0/static-assets.json", {"scope": "full" if daily else "selected",
-                                                   "assets": static_rows})
-        if any(row["destination"] != "READY" for row in static_rows):
-            raise RuntimeError("Static assets are missing or differ from the catalog; inspect d0/static-assets.json")
+                                                   "assets": static_rows, "blocked_cases": blocked_assets})
         if daily:
             if any(not settings["hooks"].get(name) for name in ("build", "deploy", "preflight")):
                 raise RuntimeError("Daily build/deploy/preflight hooks must be explicitly configured")
@@ -392,10 +548,18 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
             for name in ("build", "deploy", "preflight"):
                 execute_hooks(name, settings, repo, home, directory, env)
         state["stages"]["D0"] = "COMPLETE"
+        blocked_runtime = runtime_blocks(repo, home, records, environment=env)
+        for case_id, problems in blocked_assets.items():
+            blocked_runtime.setdefault(case_id, []).extend(problems)
+        save(directory / "d0/runtime-preflight.json", {"blocked_cases": blocked_runtime})
         for stage in STAGES:
             state["stages"][stage] = "RUNNING"
             save(directory / "status.json", state)
-            for record in [item for item in records if item["stage"] == stage]:
+            stage_records = [item for item in records if item["stage"] == stage]
+            if stage == "D5":
+                trailing_cases = {"PERF-02": 1, "DB-MIGRATION-D5-001": 2}
+                stage_records.sort(key=lambda item: trailing_cases.get(item["case_id"], 0))
+            for record in stage_records:
                 current = fingerprint(repo)
                 if any(current.get(key) != provenance.get(key) for key in
                        ("head", "test_assets_sha256", "tracked_product_diff_sha256", "untracked_product_sha256")) or \
@@ -405,21 +569,46 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
                 case_started_at = now()
                 case_started_clock = time.monotonic()
                 reused = reused_rows.get(case_id)
-                if reused:
+                phase, sources = None, []
+                if record.get("asset_blocked"):
+                    phase, sources = "ASSET_VALIDATION", ["asset-validation.json"]
+                    codes = [issue["code"] for issue in (validation_report or {}).get("issues", [])
+                             if issue.get("case_id") == case_id and issue.get("severity") == "CASE_BLOCKED"]
+                    reason = "Case execution asset is missing or invalid; inspect asset-validation.json"
+                    if codes:
+                        reason += " (" + ", ".join(sorted(set(codes))) + ")"
+                    row = {"case_id": case_id, "stage": stage, "result": "BLOCKED",
+                           "reason": reason,
+                           "acceptance_status": "INCOMPLETE", "evidence": ["asset-validation.json"]}
+                    save(directory / "cases" / case_id / "receipt.json", row)
+                elif reused:
                     row = reused
                     if record["status"] == "active" and record.get("execution"):
                         save(directory / "cases" / case_id / "receipt.json", {
                             "case_id": case_id, "stage": record["stage"], "result": row["result"],
                             "cleanup_exit_code": 0, "reused_from": row["reused_from"]})
+                elif case_id in blocked_runtime:
+                    phase, sources = "RUNTIME_PREFLIGHT", ["d0/runtime-preflight.json"]
+                    if case_id in blocked_assets:
+                        phase = "STATIC_ASSET_PREFLIGHT"
+                        sources.insert(0, "d0/static-assets.json")
+                    row = {"case_id": case_id, "stage": stage, "result": "BLOCKED",
+                           "reason": "; ".join(blocked_runtime[case_id]),
+                           "acceptance_status": "INCOMPLETE", "evidence": [f"cases/{case_id}/receipt.json"]}
+                    save(directory / "cases" / case_id / "receipt.json", row)
                 elif record["status"] != "active" or not record["execution"]:
                     result = {"retired": "RETIRED", "skipped_by_policy": "SKIPPED_BY_POLICY"}.get(record["status"], "BLOCKED")
                     row = {"case_id": case_id, "stage": stage, "result": result, "reason": record["status"], "evidence": []}
+                    phase, sources = "CASE_PLAN", ["plan.json"]
                 else:
                     case_dir = directory / "cases" / case_id
+                    worker_timeout = case_timeout_seconds(record, settings)
+                    if stage == "D4":
+                        worker_timeout += D4_WORKER_GRACE_SECONDS
                     code = logged([sys.executable, str(Path(__file__)), "worker", "--test-home", str(home),
                                    "--case", case_id, "--batch-dir", str(directory)], repo, env,
                                   directory / "logs" / f"{case_id}.log",
-                                  record["execution"].get("timeout_seconds", settings["case_timeout_seconds"]))
+                                  worker_timeout)
                     receipt = case_dir / "receipt.json"
                     row = json.loads(receipt.read_text(encoding="utf-8")) if receipt.exists() else {
                         "case_id": case_id, "stage": stage, "result": "TIMEOUT" if code == 124 else "AUTOMATION_ERROR",
@@ -428,17 +617,31 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
                     if code and row["result"] == "PASS":
                         row["result"] = "AUTOMATION_ERROR"
                     row["evidence"] = [f"cases/{case_id}", f"logs/{case_id}.log"]
+                    if row["result"] in BLOCKED_RESULTS:
+                        phase = row.get("blocked_phase")
+                        if phase not in ("CASE_PREPARATION", "TEST_EXECUTION"):
+                            phase = "CASE_WORKER"
+                        sources = [f"cases/{case_id}/receipt.json", f"cases/{case_id}/status.json",
+                                   f"cases/{case_id}/runtime/preparation-failure.json"]
+                        sources.extend(path.relative_to(directory).as_posix()
+                                       for path in sorted((case_dir / "logs").glob("prepare-*.log")))
+                        if phase == "TEST_EXECUTION":
+                            sources.extend(path.relative_to(directory).as_posix()
+                                           for path in sorted(case_dir.glob("step-*.log")))
                 rows.append(row)
                 attribution = ownership_by_case[case_id]
                 row.update(git_last_modifier=attribution["git_last_modifier"], responsibility=attribution["responsibility"])
                 row.setdefault("executed_at", case_started_at)
                 row.setdefault("duration_seconds", round(time.monotonic() - case_started_clock, 3))
                 definition_path = repo / "test-e2e/cases" / case_id / "case.yaml"
+                definition = {}
                 if definition_path.is_file():
                     case_definition = yaml.safe_load(definition_path.read_text(encoding="utf-8"))
                     definition = case_definition.get("case", {})
                     row.update(title=definition.get("title", ""), feature_id=definition.get("feature_id", ""),
                                module=case_definition.get("module", ""))
+                if phase and row["result"] in BLOCKED_RESULTS:
+                    record_block_diagnostic(directory, row, record, definition, phase, sources, env)
                 save(directory / "progress.json", {"finished": len(rows), "planned": len(records), "last_case": case_id})
                 with (directory / "results.journal.jsonl").open("a", encoding="utf-8") as output:
                     output.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -446,10 +649,6 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
                       (" (reused)" if reused else ""), flush=True)
                 if on_result is not None:
                     on_result(dict(row))
-                if (home / "state/deployment-guard/pending.json").exists() or (
-                    stage == "D5" and row["result"] in {"TIMEOUT", "CLEANUP_FAILED"}
-                ):
-                    raise RuntimeError("Environment recovery needs verification before continuing")
             state["stages"][stage] = "COMPLETE"
         current = fingerprint(repo)
         if any(current.get(key) != provenance.get(key) for key in
@@ -461,7 +660,21 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
     except Exception as exc:
         error = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
     finally:
-        summary = finalize(directory, report_records, rows, error)
+        if deployment_profile == "tfp":
+            for record in records:
+                case_dir = directory / "cases" / record["case_id"]
+                if (case_dir / "receipt.json").exists() or not (case_dir / "runtime/resolved-assets.yaml").is_file():
+                    continue
+                cleanup_env = dict(env, RESULT_DIR=str(case_dir), PYTHONPATH=os.pathsep.join(
+                    [str(repo / "test-e2e/infra/automation"), env.get("PYTHONPATH", "")]))
+                try:
+                    cleanup = registered_cleanup(repo, case_dir, cleanup_env,
+                                                 min(120, settings["command_timeout_seconds"]), logged, force=True)
+                except Exception:
+                    cleanup = 2
+                if cleanup:
+                    error = error or "TFP worker stopped before owned asset cleanup could complete"
+        summary = finalize(directory, report_records, rows, error, environment=env)
         for stage, status in state["stages"].items():
             if status in {"PENDING", "RUNNING"}:
                 state["stages"][stage] = "NOT_EXECUTED" if status == "PENDING" else "INTERRUPTED"
@@ -481,11 +694,11 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
             except OSError:
                 print("Publication failed; could not save local publication receipt", flush=True)
         try:
-            render_report(directory, report_records, rows, summary, sharing=sharing)
+            render_report(directory, report_records, rows, summary, sharing=sharing, environment=env)
         except OSError:
             # Keep the previously finalized report and continue the existing notification path.
             print("Could not refresh publication status in the finalized report", flush=True)
-    if daily and settings.get("notify") and summary["execution_complete"]:
+    if daily and settings.get("notify"):
         from suite_notify import send_report
         send_report(directory, env)
     return 0 if summary["status"] == "PASSED" else 1
@@ -501,6 +714,7 @@ def main(argv=None):
     parser.add_argument("--change")
     parser.add_argument("--execute", action="store_true", help="Actually run tests or install dependencies")
     parser.add_argument("--live", action="store_true", help="Doctor: probe configured local HTTP services")
+    parser.add_argument("--full", action="store_true", help="Doctor: include optional Case dependencies in diagnostics")
     parser.add_argument("--batch-dir", type=Path, help="Existing local batch directory for resume")
     args = parser.parse_args(argv)
     repo, home = repository_root(), args.test_home.resolve()
@@ -526,12 +740,12 @@ def main(argv=None):
                                       "reused": len(resume["rows"]), "remaining": len(records) - len(resume["rows"])},
                                      ensure_ascii=False, indent=2))
                     return 0
-                problems = doctor(repo, home, records)
+                problems = doctor(repo, home, records, common_only=True)
                 if problems:
                     print(json.dumps({"ready": False, "problems": problems}, ensure_ascii=False, indent=2))
                     return 2
                 return execute(repo, home, records, settings, resume=resume)
-        records = selection(repo, args)
+        records = selection(repo, args, daily=args.mode in {"daily", "doctor"}, worker=args.mode == "worker")
         if args.mode == "worker":
             if not args.batch_dir or len(records) != 1:
                 parser.error("Worker requires one Case and a batch directory")
@@ -541,7 +755,7 @@ def main(argv=None):
             settings = json.loads((directory / "pipeline.json").read_text(encoding="utf-8"))
             return worker(repo, home, records[0], directory / "cases" / records[0]["case_id"], settings)
         if args.mode == "doctor":
-            problems = doctor(repo, home, records, live=args.live)
+            problems = doctor(repo, home, records, live=args.live, common_only=not args.full)
             print(json.dumps({"ready": not problems, "problems": problems}, ensure_ascii=False, indent=2))
             return 2 if problems else 0
         if args.mode == "plan" or not args.execute:
@@ -558,7 +772,7 @@ def main(argv=None):
             return 0
         if args.mode == "daily" and (args.case or args.stage or args.feature or args.change):
             parser.error("Daily must use the full registry; select cases with run")
-        problems = doctor(repo, home, records)
+        problems = doctor(repo, home, records, common_only=True)
         if problems:
             print(json.dumps({"ready": False, "problems": problems}, ensure_ascii=False, indent=2))
             return 2

@@ -1,3 +1,7 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import { BASE_PATH } from "../base-path.mjs";
+
 export function buildAgentUsageGuidePath(
   locale: string,
   agentId: number
@@ -156,9 +160,12 @@ export function reduceAgentShareGuideState<T>(
 export function buildAgentShareUrl(
   origin: string,
   locale: string,
-  agentId: number
+  agentId: number,
+  basePath: string = BASE_PATH
 ): string {
-  return `${origin.replace(/\/+$/, "")}/${locale}/newchat?agent_id=${encodeURIComponent(agentId)}`;
+  const path = `/${locale}/newchat`;
+  const prefixedPath = basePath ? `${basePath}${path}` : path;
+  return `${origin.replace(/\/+$/, "")}${prefixedPath}?agent_id=${encodeURIComponent(agentId)}`;
 }
 
 export function buildDefaultAgentVersionName(
@@ -195,12 +202,9 @@ export function isAnonymousConversationSharePath(pathname: string): boolean {
   return pathname.startsWith("/share/");
 }
 
-export function buildNorthboundRunUrl(
-  northboundBaseUrl?: string,
-  siteOrigin?: string
-): string {
-  const baseUrl = (northboundBaseUrl || siteOrigin)?.trim().replace(/\/+$/, "");
-  return `${baseUrl || "<NEXENT_BASE_URL>"}/nb/v1/chat/run`;
+export function buildNorthboundRunUrl(northboundBaseUrl?: string): string {
+  const baseUrl = northboundBaseUrl?.trim().replace(/\/+$/, "");
+  return `${baseUrl || "http://localhost:5013/api"}/nb/v1/chat/run`;
 }
 
 export function buildUserApiKeyPath(locale: string): string {

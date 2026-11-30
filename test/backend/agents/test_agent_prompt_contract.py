@@ -7,8 +7,9 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from tool_collection.mcp import nl2agent_mcp_tools as tools
-from infrastructure.agent_prompt import normalize_imported_agent_prompt
+from management.services.agent import nl2agent_tools as tools
+from contracts.agent_prompt import normalize_imported_agent_prompt
+from services.nl2agent_prompt_service import build_verified_bound_resources_context
 
 
 @pytest.mark.parametrize("fields", [
@@ -58,7 +59,7 @@ def test_import_conversion_preserves_content_and_consumes_old_sections_once(fiel
 
 
 def test_current_request_and_export_schemas_expose_only_the_unified_prompt():
-    from consts.model import AgentInfoRequest, ExportAndImportAgentInfo
+    from contracts.agent import AgentInfoRequest, ExportAndImportAgentInfo
 
     for model in (AgentInfoRequest, ExportAndImportAgentInfo):
         properties = model.model_json_schema()["properties"]
@@ -68,7 +69,7 @@ def test_current_request_and_export_schemas_expose_only_the_unified_prompt():
 
 
 def test_external_import_consolidates_old_bundle_once_and_exports_only_prompt():
-    from consts.model import AgentImportRequest, ExportAndImportAgentInfo
+    from contracts.agent import AgentImportRequest, ExportAndImportAgentInfo
 
     fields = dict(
         agent_id=1, name="test", description="Description", max_steps=5,
@@ -87,7 +88,7 @@ def test_external_import_consolidates_old_bundle_once_and_exports_only_prompt():
 
 @pytest.mark.asyncio
 async def test_verified_draft_context_exposes_only_the_unified_prompt(mocker):
-    from services import nl2agent_service
+    from management.services.agent import nl2agent as nl2agent_service
 
     mocker.patch.object(nl2agent_service, "_load_verified_nl2agent_state", return_value=({
         "prompt": "Complete prompt",
@@ -95,7 +96,7 @@ async def test_verified_draft_context_exposes_only_the_unified_prompt(mocker):
         "few_shots_prompt": "LEGACY_EXAMPLE_POISON",
         "greeting_message": "Hello",
     }, []))
-    context = await nl2agent_service._build_verified_bound_resources_context(
+    context = await build_verified_bound_resources_context(
         agent_id=157, tenant_id="tenant-a", user_id="user-a",
     )
     text = context.content["text"]
@@ -108,7 +109,7 @@ async def test_verified_draft_context_exposes_only_the_unified_prompt(mocker):
 @pytest.mark.parametrize("field", ["prompt", "constraint_prompt", "few_shots_prompt"])
 @pytest.mark.parametrize("value", [[], {"text": "wrong type"}, 7])
 def test_import_rejects_invalid_prompt_types_with_validation_error(field, value):
-    from consts.model import AgentImportRequest, ExportAndImportAgentInfo
+    from contracts.agent import AgentImportRequest, ExportAndImportAgentInfo
 
     data = dict(agent_id=1, name="test", description="Description", max_steps=5,
                 provide_run_summary=False, enabled=True, tools=[], managed_agents=[],

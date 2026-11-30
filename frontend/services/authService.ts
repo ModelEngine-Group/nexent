@@ -1,3 +1,4 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 /**
  * Authentication service
  *
@@ -7,7 +8,7 @@
  * - expires_at is readable from a non-HttpOnly cookie
  */
 import { API_ENDPOINTS } from "@/services/api";
-import { sessionService } from "@/services/sessionService";
+import { sessionService, withLocalSessionLock } from "@/services/sessionService";
 
 import { Session, SessionResponse, AuthInfoResponse } from "@/types/auth";
 import { ASSET_OWNER_TENANT_ID, STATUS_CODES, USER_ROLES } from "@/const/auth";
@@ -17,6 +18,7 @@ import { fetchWithAuth } from "@/lib/auth";
 import { authFlowState } from "@/lib/authFlow";
 import {
   removeSessionFromStorage,
+  getSessionScope,
   getSessionFromStorage,
   saveUserToStorage,
   removeUserFromStorage,
@@ -89,14 +91,17 @@ export const authService = {
   },
 
   revoke: async (): Promise<{ error: null }> => {
+    const scope = getSessionScope();
     try {
-      await fetchWithAuth(API_ENDPOINTS.user.revoke, {
-        method: "POST",
+      await withLocalSessionLock(async () => {
+        if (getSessionScope() !== scope) return;
+        const response = await fetch(API_ENDPOINTS.user.revoke, { method: "POST" });
+        if (!response.ok) throw new Error("Account revocation failed");
       });
     } catch (error) {
       log.error("Account revoke failed:", error);
     } finally {
-      removeSessionFromStorage();
+      if (getSessionScope() === scope) removeSessionFromStorage();
     }
 
     return { error: null };
@@ -199,9 +204,7 @@ export const authService = {
 
       if (!response.ok) {
         const errorPayload =
-          data?.detail && typeof data.detail === "object"
-            ? data.detail
-            : data;
+          data?.detail && typeof data.detail === "object" ? data.detail : data;
         return {
           error: {
             message:
@@ -281,12 +284,17 @@ export const authService = {
 
   signOut: async (): Promise<{ error: null }> => {
     authFlowState.beginExplicitLogout();
+    const scope = getSessionScope();
     try {
-      const response = await fetchWithAuth(API_ENDPOINTS.user.logout, {
-        method: "POST",
-        keepalive: true,
+      const response = await withLocalSessionLock(async () => {
+        if (getSessionScope() !== scope) return null;
+        return fetch(API_ENDPOINTS.user.logout, { method: "POST", keepalive: true });
       });
-      const data = await response.json().catch(() => null);
+      const data = await response?.json().catch(() => null);
+      if (getSessionScope() !== scope) {
+        authFlowState.endExplicitLogout();
+        return { error: null };
+      }
       const casLogoutUrl = data?.data?.cas_logout_url;
 
       // server.js clears HttpOnly cookies; clear local user info
@@ -301,7 +309,7 @@ export const authService = {
     } catch (error) {
       log.error("Logout failed:", error);
 
-      removeSessionFromStorage();
+      if (getSessionScope() === scope) removeSessionFromStorage();
       authFlowState.endExplicitLogout();
 
       return { error: null };
@@ -354,13 +362,14 @@ export const authService = {
           email: data.data.user.user_email,
           username: data.data.user.username,
           role: data.data.user.user_role,
+          roles: data.data.user.roles ?? [data.data.user.user_role],
           authProvider: data.data.user.auth_provider,
           avatarUrl: data.data.user.avatarUrl,
           permissions: data.data.user.permissions.map((permission: string) =>
             permission.toLowerCase()
           ),
-          accessibleRoutes: data.data.user.accessibleRoutes.map(
-            (router: string) => router.toLowerCase()
+          accessiblePages: data.data.user.accessiblePages.map(
+            (pageId: string) => pageId.toLowerCase()
           ),
         },
       };

@@ -10,7 +10,7 @@ import pytest
 
 pytestmark = pytest.mark.anyio
 
-_MODULE_PREFIXES = ("database", "backend.database", "nexent", "services")
+_MODULE_PREFIXES = ("management.db.memory", "management.services.memory", "nexent")
 _ORIGINAL_MODULES = {
     name: module
     for name, module in sys.modules.items()
@@ -25,14 +25,15 @@ sys.path.insert(
 )
 
 
-# Stub database
-database_pkg = types.ModuleType("database")
-database_pkg.memory_long_term_db = MagicMock(name="memory_long_term_db")
-database_pkg.memory_long_term_db.get_active.return_value = None
-database_pkg.memory_record_db = MagicMock(name="memory_record_db")
-database_pkg.memory_retrieval_hit_db = MagicMock(name="memory_retrieval_hit_db")
-sys.modules["database"] = database_pkg
-sys.modules["backend.database"] = database_pkg
+# Stub the current persistence boundary before importing retrieval orchestration.
+database_pkg = types.ModuleType("management.db.memory")
+database_pkg.__path__ = []
+for _name in ("long_term", "record", "retrieval_hit"):
+    _collaborator = MagicMock(name=_name)
+    setattr(database_pkg, _name, _collaborator)
+    sys.modules[f"management.db.memory.{_name}"] = _collaborator
+database_pkg.long_term.get_active.return_value = None
+sys.modules["management.db.memory"] = database_pkg
 
 
 # Stub SDK nexent memory
@@ -139,10 +140,6 @@ sys.modules["nexent.memory.policy"] = memory_policy
 nexent_pkg.memory = memory_pkg
 sys.modules["nexent"] = nexent_pkg
 sys.modules["nexent.memory"] = memory_pkg
-
-
-# Stub services package so relative imports within the package work.
-sys.modules["services"] = types.ModuleType("services")
 
 
 # Stub management.services.memory.index
@@ -446,8 +443,8 @@ async def test_search_memories_resolves_layers_embedding_and_delegates(service, 
     )
     monkeypatch.setattr(
         memory_retrieval_service,
-        "_compute_content_embedding",
-        MagicMock(return_value=[0.1, 0.2]),
+        "embed_memory_text",
+        AsyncMock(return_value=[0.1, 0.2]),
     )
     expected = [memory_retrieval_service.MemorySearchResult(memory_id=1)]
     search_mock = AsyncMock(return_value=expected)
@@ -483,10 +480,10 @@ async def test_search_memories_resolves_layers_embedding_and_delegates(service, 
 async def test_search_memories_skips_embedding_for_empty_query(service, monkeypatch):
     embedding_info = MagicMock(model_name="model")
     resolve_mock = MagicMock(return_value=embedding_info)
-    embed_mock = MagicMock(return_value=[0.1])
+    embed_mock = AsyncMock(return_value=[0.1])
     search_mock = AsyncMock(return_value=[])
     monkeypatch.setattr(memory_retrieval_service, "_resolve_tenant_embedding_model_info", resolve_mock)
-    monkeypatch.setattr(memory_retrieval_service, "_compute_content_embedding", embed_mock)
+    monkeypatch.setattr(memory_retrieval_service, "embed_memory_text", embed_mock)
     monkeypatch.setattr(service, "search", search_mock)
 
     await service.search_memories("tn", "u1", "", layers=None)
@@ -585,47 +582,22 @@ def test_vector_search_returns_empty_when_index_returns_no_hits(service):
     ) == []
 
 
-def test_vector_search_hybrid_builds_client(service, monkeypatch):
-    embedding_client = object()
-    get_client = MagicMock(return_value=embedding_client)
+def test_vector_search_hybrid_reuses_the_query_embedding(service, monkeypatch):
+    get_client = MagicMock(side_effect=AssertionError("Management must not create an embedding client"))
     embedding_module = importlib.import_module("nexent.memory.embedding_model")
     monkeypatch.setattr(embedding_module, "get_embedding_client", get_client)
     request = memory_retrieval_service.MemorySearchRequest(
         tenant_id="tn", user_id="u1", agent_id="a1", conversation_id="c1",
-        embedding=[0.1], threshold=0.5,
-        query="hello", hybrid=True, weight_accurate=0.6,
-    )
-    model_info = MagicMock(
-        model_name="model", dimension=2, base_url="url", api_key="key",
-        model_repo="repo", ssl_verify=True,
-        get_index_name=MagicMock(return_value="index"),
-    )
-
-    service._vector_search(
-        request=request, layer="agent", top_k=5, embedding_model_info=model_info
-    )
-
-    assert get_client.call_args.kwargs["model_name"] == "model"
-    assert service.index_service.search_similar.call_args.kwargs["embedding_model"] is embedding_client
-
-
-def test_vector_search_hybrid_client_failure_falls_back(service, monkeypatch):
-    get_client = MagicMock(side_effect=RuntimeError("client failure"))
-    embedding_module = importlib.import_module("nexent.memory.embedding_model")
-    monkeypatch.setattr(embedding_module, "get_embedding_client", get_client)
-    request = memory_retrieval_service.MemorySearchRequest(
-        tenant_id="tn", user_id="u1", agent_id="a1", conversation_id="c1",
-        embedding=[0.1], threshold=0.5,
-        query="hello", hybrid=True,
+        embedding=[0.1], threshold=0.5, query="hello", hybrid=True, weight_accurate=0.6,
     )
     model_info = MagicMock(get_index_name=MagicMock(return_value="index"))
+    service._vector_search(request=request, layer="agent", top_k=5, embedding_model_info=model_info)
 
-    results = service._vector_search(
-        request=request, layer="agent", top_k=5, embedding_model_info=model_info
-    )
-
-    assert results
-    assert service.index_service.search_similar.call_args.kwargs["embedding_model"] is None
+    get_client.assert_not_called()
+    options = service.index_service.search_similar.call_args.kwargs
+    assert options["embedding"] == [0.1]
+    assert options["hybrid"] is True and options["weight_accurate"] == 0.6
+    assert "embedding_model" not in options
 
 
 def test_record_hits_skips_invalid_ids_and_handles_insert_failure(service, monkeypatch):
@@ -684,3 +656,26 @@ def test_service_accessors_cache_and_reset(monkeypatch):
     assert memory_retrieval_service.get_memory_retrieval_service() is first
     constructor.assert_called_once_with()
     memory_retrieval_service.reset_memory_retrieval_service()
+
+
+@pytest.mark.parametrize("budget_remaining", [-1.0, 0.75])
+async def test_vector_lookup_passes_remaining_budget_to_index_and_skips_expired_queries(monkeypatch, budget_remaining):
+    retrieval = memory_retrieval_service
+    model = MagicMock()
+    model.get_index_name.return_value = "memory-index"
+    index = MagicMock()
+    index.search_similar.return_value = []
+    service = retrieval.MemoryRetrievalService(index_service=index)
+    request = MemorySearchRequest(
+        tenant_id="t", user_id="u", agent_id="1", conversation_id=None,
+        query="question", embedding=[0.25, 0.75], layers=[retrieval.MemoryLayer.AGENT], top_k=3,
+    )
+    monkeypatch.setattr("infrastructure.memory_io.time.monotonic", lambda: 10.0)
+
+    assert await service.search(
+        request, embedding_model_info=model, deadline=10.0 + budget_remaining, write_hits=False,
+    ) == []
+    if budget_remaining > 0:
+        assert index.search_similar.call_args.kwargs["request_timeout"] == 0.75
+    else:
+        index.search_similar.assert_not_called()

@@ -1,19 +1,15 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { Response } from "playwright/test";
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
-import { appPath, configuredModel, runToken } from "../../infra/automation/d4/runner/runtime-config";
-import { loginCurrent, loginIsolated } from "../../infra/automation/d4/runner/sessions";
-import { registerReadyAsset, resolveReadyAsset } from "../../infra/automation/d4/runner/assets";
+import { configuredModel, runToken } from "../../infra/automation/d4/runner/runtime-config";
+import { loginCurrent } from "../../infra/automation/d4/runner/sessions";
+import { resolveReadyAsset } from "../../infra/automation/d4/runner/assets";
 import { AgentPage } from "../../infra/automation/d4/pages/agent.page";
-import { ChatPage } from "../../infra/automation/d4/pages/chat.page";
-import { SkillPage } from "../../infra/automation/d4/pages/skill.page";
 import { watchGeneration, waitForGenerationProgress } from "../../infra/automation/d4/runner/generation-progress";
 
-const need = (name: string) => { const value = process.env[name] || ""; if (!value) throw new Error(`${name} is required`); return value; };
-const esc = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const setting = (name: string, fallback: string) => process.env[name] || fallback;
 
 journey("PW-NL2AGENT-01", async (context) => {
@@ -24,8 +20,29 @@ journey("PW-NL2AGENT-01", async (context) => {
   const agents = new AgentPage(page);
   let agentId = 0;
   let generatedSkill = "";
+  let completed = false;
+  const panel = page.getByTestId("agent-config-conversation-panel");
+  const coverage = panel.getByTestId("requirement_resources").last();
+  const promptApply = panel.getByTestId("prompt-generation").last()
+    .getByRole("button", { name: "确认应用", exact: true });
   const generation = watchGeneration(page, join(contract.caseDir, "generation-failure.json"));
-  contract.deferCleanup(async () => { generation.close(); });
+  const recordCompletion = async (response: Response) => {
+    if (response.request().method() !== "POST" || !new URL(response.url()).pathname.endsWith("/agent/nl2agent/run")) return;
+    const body = await response.text().catch(() => "");
+    for (const line of body.split(/\r?\n/)) {
+      if (!line.startsWith("data:")) continue;
+      try {
+        const frame = JSON.parse(line.slice(5));
+        if (frame.type === "nl2a_state" && JSON.parse(frame.content).event === "agent_generation_completed") {
+          completed = true;
+        }
+      } catch {
+        // Non-JSON protocol markers are not completion state events.
+      }
+    }
+  };
+  page.on("response", recordCompletion);
+  contract.deferCleanup(async () => { page.off("response", recordCompletion); generation.close(); });
   contract.deferCleanup(async () => { if (agentId) await agents.delete(agentId); });
   await executeFixedScenario(context, {
     preconditions: [
@@ -35,7 +52,19 @@ journey("PW-NL2AGENT-01", async (context) => {
     ],
     steps: [
       async () => { await loginCurrent(page, "tenant_a_admin"); await agents.open(); await expect(page.getByRole("button", { name: "智能生成", exact: true })).toHaveCount(0); await expect(page.locator("[data-slot='aui-requirement-clarification']")).toHaveCount(0); return "the current warehouse has no runnable generation entry without an editable Agent; configuration/generation is available only after selecting its editor"; },
-      async () => { agentId = await agents.create(name, `nl2_${token}`); await agents.selectModel(configuredModel("llm").displayName); const panel = page.getByTestId("agent-config-conversation-panel"); if (!(await panel.isVisible())) await page.getByRole("button", { name: "智能生成", exact: true }).click(); await expect(panel).toBeVisible(); await expect(panel.locator("[data-workbench-composer], .aui-lexical-input").first()).toBeEditable(); return "created and selected editable Draft with the exact configured LLM; reopened the generation panel closed by creation guidance; composer enabled"; },
+      async () => {
+        agentId = await agents.create(name, `nl2_${token}`);
+        const modelName = configuredModel("llm").displayName;
+        await agents.selectModel(modelName);
+        if (!(await panel.isVisible())) await page.getByRole("button", { name: "智能生成", exact: true }).click();
+        await expect(panel).toBeVisible();
+        const model = panel.locator('[data-slot="model-selector-trigger"]');
+        await model.click();
+        await page.locator('[data-slot="model-selector-item"]:visible').filter({ hasText: modelName }).click();
+        await expect(model).toContainText(modelName);
+        await expect(panel.locator("[data-workbench-composer], .aui-lexical-input").first()).toBeEditable();
+        return "created an editable Draft and explicitly selected the configured model in both Draft and creator";
+      },
       async () => { const panel = page.getByTestId("agent-config-conversation-panel"); const input = panel.locator("[data-workbench-composer], .aui-lexical-input").first(); await input.fill(`${setting("NEXENT_TEST_NL2AGENT_REQUIREMENT", "创建一个中文格式化助手；先澄清目标用户和输出格式")}。必须使用已安装技能 ${generatedSkill}；不得使用知识库、MCP或任何外部资源；配置中必须保留标记 ${marker}`); const started = page.waitForRequest(request => request.method() === "POST" && /\/(?:nl2agent|agent)\/run$/.test(new URL(request.url()).pathname)); await panel.getByRole("button", { name: "发送", exact: true }).click(); await started; return `sent fixed target requirement constrained to controlled Skill ${generatedSkill}`; },
       async () => {
         let answered = 0;
@@ -62,7 +91,8 @@ journey("PW-NL2AGENT-01", async (context) => {
           const previousCount = await cards.count();
           await submit.click();
           await expect(card.getByRole("button", { name: "已提交", exact: true })).toBeVisible({ timeout: 120_000 });
-          await waitForGenerationProgress(page, generation, () => page.evaluate(
+          await waitForGenerationProgress(page, generation, async () =>
+            completed || await coverage.isVisible() || await promptApply.isVisible() || await page.evaluate(
             ({ count }) => {
               const clarificationCards = document.querySelectorAll("[data-slot='aui-requirement-clarification']");
               const hasNewClarification = clarificationCards.length > count;
@@ -72,16 +102,18 @@ journey("PW-NL2AGENT-01", async (context) => {
               return hasNewClarification || hasDraft || hasInstallation || hasBinding;
             },
             { count: previousCount },
-          ), 300_000);
+            ), 300_000);
         }
         expect(answered).toBeGreaterThan(0);
         return `answered ${answered} consecutive clarification card(s), including every required rendered field`;
       },
       async () => {
-        const bindingCard = page.locator("section").filter({ has: page.getByRole("heading", { name: /绑定已安装资源/ }) }).last();
+        const bindingCard = await coverage.isVisible() ? coverage : panel.locator("section")
+          .filter({ has: page.getByRole("heading", { name: /绑定已安装资源/ }) }).last();
         const bindSelected = bindingCard.getByRole("button", { name: /^绑定所选资源(?:\s*\(\d+\))?$/ });
-        if (await bindSelected.isVisible().catch(() => false)) {
+        if (await bindingCard.isVisible()) {
           await expect(bindingCard).toContainText(generatedSkill);
+          await expect(bindingCard.getByRole("checkbox", { name: generatedSkill, exact: true }).first()).toBeVisible();
           const checkboxes = bindingCard.getByRole("checkbox");
           for (let index = 0; index < await checkboxes.count(); index += 1) {
             const checkbox = checkboxes.nth(index);
@@ -92,8 +124,10 @@ journey("PW-NL2AGENT-01", async (context) => {
               await checkbox.uncheck();
             }
           }
-          await expect(bindSelected).toBeEnabled();
-          await bindSelected.click();
+          if (await bindSelected.isVisible()) {
+            await expect(bindSelected).toBeEnabled();
+            await bindSelected.click();
+          }
           const continuation = bindingCard.getByRole("button", { name: /^(继续|跳过)$/ }).last();
           await expect(continuation).toBeEnabled({ timeout: 180_000 });
           await continuation.click();
@@ -109,13 +143,16 @@ journey("PW-NL2AGENT-01", async (context) => {
         return "the model produced no optional resource stage";
       },
       async () => {
-        const draftCard = page.locator("[data-slot='aui-agent-draft']").last();
-        const completionSummary = page.getByText(/新智能体总结|如需更新.*右侧表单/).last();
-        await waitForGenerationProgress(page, generation, () => draftCard.or(completionSummary).isVisible(), 300_000);
+        await waitForGenerationProgress(page, generation, async () => completed || await promptApply.isVisible(), 300_000);
+        if (!completed) {
+          await expect(promptApply).toBeEnabled();
+          await promptApply.click();
+          await waitForGenerationProgress(page, generation, async () => completed, 300_000);
+        }
         await expect(page.locator("button:has(svg.lucide-square)")).toHaveCount(0, { timeout: 300_000 });
         await expect(page.getByRole("textbox", { name: "智能体描述", exact: true })).not.toHaveValue("");
         generation.close();
-        return "observed the current agent_generation_completed UI (draft card or final summary), idle composer, and automatically refreshed server-backed Config";
+        return "verified the actual agent_generation_completed event, idle composer and automatically refreshed server-backed Config";
       },
       async () => { await expect(page.getByRole("textbox", { name: "智能体描述", exact: true })).not.toHaveValue(""); await agents.openSection("模型与提示词"); await expect(page.locator("#agent-primary-prompt")).not.toHaveValue(""); return "opened the generated prompt section and verified description/prompt without modifying the generated values"; },
       async () => { const alert = page.getByRole("alert").filter({ hasText: "右侧表单刷新失败" }); expect(await alert.count()).toBe(0); return "normal path had no completion sync warning"; },

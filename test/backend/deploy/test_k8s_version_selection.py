@@ -5,12 +5,15 @@
 import os
 from pathlib import Path
 import subprocess
+import shutil
 
 import pytest
 import yaml
 
 
 REPO = Path(__file__).resolve().parents[3]
+GIT_BASH = Path("C:/Program Files/Git/bin/bash.exe")
+BASH = str(GIT_BASH) if os.name == "nt" and GIT_BASH.is_file() else shutil.which("bash")
 DEPLOY = REPO / "deploy/k8s/deploy.sh"
 CURRENT_VERSION = (REPO / "VERSION").read_text().strip()
 
@@ -28,7 +31,7 @@ printf 'app_version: %s\nshared_version: %s\npersistence_mode: %s\nstorage_class
     "$APP_VERSION" "$DEPLOYMENT_APP_VERSION" "$PERSISTENCE_MODE" "$STORAGE_CLASS_NAME"
 '''
     result = subprocess.run(
-        ["bash", "-c", script, "k8s-version-test", str(DEPLOY), str(options), *arguments],
+        [BASH, "-c", script, "k8s-version-test", str(DEPLOY), str(options), *arguments],
         env=environment,
         capture_output=True,
         text=True,
@@ -69,7 +72,7 @@ def test_explicit_version_wins_over_saved_and_repository_versions(tmp_path, argu
 
 
 @pytest.mark.parametrize("exists", [False, True])
-def test_missing_or_empty_saved_options_use_current_repository_version(tmp_path, exists):
+def test_missing_or_empty_saved_options_use_current_version_and_dynamic_storage(tmp_path, exists):
     options = tmp_path / "deploy.options"
     if exists:
         options.write_text("")
@@ -78,6 +81,23 @@ def test_missing_or_empty_saved_options_use_current_repository_version(tmp_path,
 
     assert actual["app_version"] == CURRENT_VERSION
     assert actual["shared_version"] == CURRENT_VERSION
+    assert actual["persistence_mode"] == "dynamic"
+    assert actual["storage_class"] is None
+
+
+@pytest.mark.parametrize("saved,explicit,expected", [
+    ("local", (), "local"),
+    ("existing", (), "existing"),
+    ("local", ("--persistence-mode", "dynamic"), "dynamic"),
+    ("dynamic", ("--persistence-mode", "local"), "local"),
+])
+def test_explicit_and_saved_persistence_modes_override_the_default(tmp_path, saved, explicit, expected):
+    options = tmp_path / "deploy.options"
+    options.write_text(f'k8s:\n  persistenceMode: "{saved}"\n')
+
+    actual = resolve_options(options, "--runtime-replicas", "1", *explicit)
+
+    assert actual["persistence_mode"] == expected
 
 
 def test_persisted_options_do_not_pin_an_application_version(tmp_path):
@@ -98,7 +118,7 @@ VERSION_CHOICE_SAVED="speed"
 persist_deploy_options
 '''
     result = subprocess.run(
-        ["bash", "-c", script, "k8s-persist-test", str(DEPLOY), str(options)],
+        [BASH, "-c", script, "k8s-persist-test", str(DEPLOY), str(options)],
         capture_output=True,
         text=True,
         check=False,
@@ -107,5 +127,5 @@ persist_deploy_options
     persisted = yaml.safe_load(options.read_text())
     assert "appVersion" not in persisted
     assert "appVersion" not in persisted["k8s"]
-    assert persisted["k8s"]["persistenceMode"] == "local"
+    assert persisted["k8s"]["persistenceMode"] == "dynamic"
     assert persisted["components"] == ["infrastructure", "application"]

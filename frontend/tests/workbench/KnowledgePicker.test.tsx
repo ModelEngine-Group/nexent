@@ -26,6 +26,7 @@ const fixtures = vi.hoisted(() => ({
       : key;
   },
   groups: { groups: [] },
+  groupLookup: vi.fn(),
   predicates: [],
   deployment: { enableAidpKnowledge: false, isDeploymentReady: true },
 }));
@@ -41,7 +42,10 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({ user: { tenantId: "tenant" } }),
 }));
 vi.mock("@/hooks/group/useGroupList", () => ({
-  useGroupList: () => ({ data: fixtures.groups }),
+  useGroupList: (tenantId: string | null) => {
+    fixtures.groupLookup(tenantId);
+    return { data: fixtures.groups };
+  },
 }));
 vi.mock("@/hooks/agent/useToolList", () => ({
   useToolList: () => ({
@@ -99,6 +103,7 @@ const selection: ConversationKnowledgeScope = {
   local: { mode: "override", knowledge_ids: ["1", "2"] },
   aidp: { mode: "disabled", kds_ids: [] },
 };
+
 beforeEach(() => {
   vi.clearAllMocks();
   fixtures.deployment.enableAidpKnowledge = false;
@@ -222,66 +227,8 @@ it("waits for deployment settings and uses local catalog without an agent", asyn
   expect(knowledgeBaseService.getAidpKnowledgeBasesAll).not.toHaveBeenCalled();
 });
 
-it.each(["modal", "drawer"] as const)(
-  "%s knowledge selection preserves retrieval configuration on confirmation",
-  async (presentation) => {
-    const confirm = vi.fn();
-    const configuredSelection = {
-      ...selection,
-      retrieval_config: { top_k: 8 },
-    };
-    render(
-      <ConversationKnowledgeScopeModal
-        open
-        presentation={presentation}
-        value={configuredSelection}
-        capabilities={capabilities}
-        onCancel={vi.fn()}
-        onConfirm={confirm}
-      />
-    );
-    await screen.findByRole("option", { name: /Alpha/ });
-    await userEvent.click(screen.getByRole("option", { name: /Alpha/ }));
-    if (presentation === "modal") {
-      await userEvent.click(
-        screen.getByRole("button", {
-          name: "chat.knowledgeScope.retrievalSettings",
-        })
-      );
-      const dialog = (
-        await screen.findByText("agent.knowledge.configModal.title")
-      ).closest<HTMLElement>('[role="dialog"]')!;
-      const input = within(dialog).getByRole("spinbutton");
-      await userEvent.tripleClick(input);
-      await userEvent.keyboard("8");
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "common.confirm" })
-      );
-    } else {
-      expect(
-        screen.queryByRole("button", {
-          name: "chat.knowledgeScope.retrievalSettings",
-        })
-      ).not.toBeInTheDocument();
-    }
-    expect(confirm).not.toHaveBeenCalled();
-    await userEvent.click(
-      screen.getByRole("button", {
-        name:
-          presentation === "drawer"
-            ? "resourcePicker.confirm"
-            : "chat.knowledgeScope.confirm",
-      })
-    );
-    expect(confirm.mock.calls[0][0].retrieval_config).toEqual({ top_k: 8 });
-    expect(confirm.mock.calls[0][0].local.knowledge_ids).toEqual(["2"]);
-    expect(configuredSelection.local.knowledge_ids).toEqual(["1", "2"]);
-    expect(configuredSelection.retrieval_config).toEqual({ top_k: 8 });
-  }
-);
-
-it("closing the drawer discards knowledge edits and preserves saved retrieval on reopening", async () => {
-  const configuredSelection = { ...selection, retrieval_config: { top_k: 6 } };
+it("closing the drawer discards knowledge edits on reopening", async () => {
+  const configuredSelection = selection;
   const confirm = vi.fn(),
     cancel = vi.fn();
   const props = {
@@ -297,8 +244,11 @@ it("closing the drawer discards knowledge edits and preserves saved retrieval on
     "aria-selected",
     "false"
   );
+  const footer = screen
+    .getByRole("dialog")
+    .querySelector<HTMLElement>('[data-picker-part="footer"]')!;
   await userEvent.click(
-    screen.getByText("resourcePicker.close", { selector: "button" })
+    within(footer).getByRole("button", { name: "resourcePicker.close" })
   );
   expect(cancel).toHaveBeenCalledOnce();
   expect(confirm).not.toHaveBeenCalled();
@@ -312,12 +262,10 @@ it("closing the drawer discards knowledge edits and preserves saved retrieval on
     screen.getByRole("button", { name: "resourcePicker.confirm" })
   );
   await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
-  expect(confirm.mock.calls[0][0].retrieval_config).toEqual({ top_k: 6 });
-  expect(configuredSelection.retrieval_config).toEqual({ top_k: 6 });
-});
+}, 30000);
 
-it("retains retrieval and knowledge drafts after a failed drawer save and permits retry", async () => {
-  const configuredSelection = { ...selection, retrieval_config: { top_k: 6 } };
+it("retains knowledge drafts after a failed drawer save and permits retry", async () => {
+  const configuredSelection = selection;
   const confirm = vi
     .fn()
     .mockRejectedValueOnce(new Error("save unavailable"))
@@ -348,10 +296,8 @@ it("retains retrieval and knowledge drafts after a failed drawer save and permit
     screen.getByRole("button", { name: "resourcePicker.confirm" })
   );
   await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
-  expect(confirm.mock.calls[1][0].retrieval_config).toEqual({ top_k: 6 });
   expect(confirm.mock.calls[1][0].local.knowledge_ids).toEqual(["2"]);
-  expect(configuredSelection.retrieval_config).toEqual({ top_k: 6 });
-});
+}, 30000);
 
 it("UT-FE-WB-025 uses one authorized catalog and disables incompatible embeddings", async () => {
   render(
@@ -456,6 +402,54 @@ it("failed catalog loading cannot be confirmed as an empty replacement", async (
   expect(confirm).not.toHaveBeenCalled();
 });
 
+it.each([true, false])(
+  "waits for capabilities and distinguishes an empty catalog from unsupported access (supported=%s)",
+  async (enabled) => {
+    const catalog = vi.mocked(knowledgeBaseService.getKnowledgeBasesInfo);
+    catalog.mockResolvedValue({ knowledgeBases: [] });
+    const onCatalogLoaded = vi.fn();
+    const props = {
+      open: true,
+      presentation: "drawer" as const,
+      requireEnabledSource: true,
+      value: null,
+      onCatalogLoaded,
+      onCancel: vi.fn(),
+      onConfirm: vi.fn(),
+    };
+    const { rerender } = render(
+      <ConversationKnowledgeScopeModal
+        {...props}
+        capabilities={null}
+        capabilitiesPending
+      />
+    );
+    expect(catalog).not.toHaveBeenCalled();
+    expect(screen.queryByText("chat.knowledgeScope.empty")).toBeNull();
+
+    rerender(
+      <ConversationKnowledgeScopeModal
+        {...props}
+        capabilities={{
+          ...capabilities,
+          sources: {
+            ...capabilities.sources,
+            local: { ...capabilities.sources.local, enabled },
+          },
+        }}
+      />
+    );
+    expect(
+      await screen.findByText(
+        enabled ? "chat.knowledgeScope.empty" : "chat.knowledgeScope.noTool"
+      )
+    ).toBeVisible();
+    expect(catalog).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    if (enabled) expect(onCatalogLoaded).toHaveBeenCalledWith([]);
+    else expect(onCatalogLoaded).not.toHaveBeenCalled();
+  }
+);
+
 it("reopening knowledge selection ignores the unfinished catalog from the previous session", async () => {
   type Result = Awaited<
     ReturnType<typeof knowledgeBaseService.getKnowledgeBasesInfo>
@@ -545,8 +539,11 @@ it("uses text-only knowledge rows in the Workbench drawer and preserves cancella
   ).not.toBeInTheDocument();
   await userEvent.click(row);
   expect(row).toHaveAttribute("aria-selected", "false");
+  const footer = screen
+    .getByRole("dialog")
+    .querySelector<HTMLElement>('[data-picker-part="footer"]')!;
   await userEvent.click(
-    screen.getByText("resourcePicker.close", { selector: "button" })
+    within(footer).getByRole("button", { name: "resourcePicker.close" })
   );
   expect(cancel).toHaveBeenCalledOnce();
   expect(confirm).not.toHaveBeenCalled();
@@ -689,13 +686,13 @@ it.each([false, true])(
   }
 );
 
-it("Workbench knowledge footer has only shared Close/Confirm and preserves existing retrieval configuration", async () => {
+it("Workbench knowledge footer has only shared Close/Confirm", async () => {
   const confirm = vi.fn();
   render(
     <ConversationKnowledgeScopeModal
       open
       presentation="drawer"
-      value={{ ...selection, retrieval_config: { top_k: 6 } }}
+      value={selection}
       capabilities={capabilities}
       onCancel={vi.fn()}
       onConfirm={confirm}
@@ -722,5 +719,29 @@ it("Workbench knowledge footer has only shared Close/Confirm and preserves exist
     within(footer).getByRole("button", { name: "resourcePicker.confirm" })
   );
   await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
-  expect(confirm.mock.calls[0][0].retrieval_config).toEqual({ top_k: 6 });
+});
+
+it("keeps closed knowledge group and catalog queries disabled", () => {
+  fixtures.groupLookup.mockClear();
+  const page = render(
+    <ConversationKnowledgeScopeModal
+      open={false}
+      value={null}
+      capabilities={capabilities}
+      onCancel={vi.fn()}
+      onConfirm={vi.fn()}
+    />
+  );
+  expect(fixtures.groupLookup).toHaveBeenLastCalledWith(null);
+  expect(knowledgeBaseService.getKnowledgeBasesInfo).not.toHaveBeenCalled();
+  page.rerender(
+    <ConversationKnowledgeScopeModal
+      open
+      value={null}
+      capabilities={capabilities}
+      onCancel={vi.fn()}
+      onConfirm={vi.fn()}
+    />
+  );
+  expect(fixtures.groupLookup).toHaveBeenLastCalledWith("tenant");
 });

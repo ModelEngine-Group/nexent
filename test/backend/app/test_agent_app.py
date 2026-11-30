@@ -1,11 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 """
-Unit tests for backend.apps.agent_app module.
+Unit tests for management.api.agent.agent module.
 
 Tests all agent management API endpoints including runtime and configuration operations.
 """
+from contracts.authentication import AuthenticatedIdentity
 import atexit
+import json
 from http import HTTPStatus
 from unittest.mock import AsyncMock, patch, Mock, MagicMock, ANY
 
@@ -21,21 +23,20 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
-from consts.const import AGENT_PROMPTS_HIDDEN_FLAG, ASSET_OWNER_TENANT_ID
-from consts.error_code import ErrorCode
-from consts.exceptions import (
-    AppException,
-    ForbiddenError,
-    RuntimeCapacityExceededError,
-    RuntimeQueueTimeoutError,
-    TenantResourceLimitError,
-    UnauthorizedError,
-    ValidationError,
-    tenant_resource_limit_error_payload,
-)
-from consts.model import NL2AgentRunRequest
-from consts.exceptions import AgentDraftEditError
-from services.nl2agent_service import Nl2AgentDraftSaveError
+from contracts.constants.constants import AGENT_PROMPTS_HIDDEN_FLAG
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AppException, ForbiddenError, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
+from contracts.agent import NL2AgentRunRequest
+from contracts.errors.exceptions import AgentDraftEditError, AgentRunAlreadyActiveError
+from management.services.agent.nl2agent import Nl2AgentDraftSaveError
+from infrastructure.agentos_identity import ServicePrincipal
+# Load the Runtime dependencies before the local SDK stubs.
+import runtime.agentos.ephemeral
+import management.services.model.adapter
+from management.api import northbound
+from management.api.agent.creator import nl2agent_run_api, require_agent_create_permission, router as agent_creator_router
+from nexent.monitor import AgentRunMetadata, agent_monitoring_context
 
 # Filter out deprecation warnings from third-party libraries
 warnings.filterwarnings(
@@ -69,15 +70,15 @@ patch('nexent.storage.storage_client_factory.create_storage_client_from_config',
       return_value=storage_client_mock).start()
 patch('nexent.storage.minio_config.MinIOStorageConfig.validate',
       lambda self: None).start()
-patch('backend.database.client.MinioClient', return_value=minio_mock).start()
-patch('database.client.MinioClient', return_value=minio_mock).start()
-patch('backend.database.client.minio_client', minio_mock).start()
+patch('infrastructure.object_storage.client.MinioClient', return_value=minio_mock).start()
+patch('infrastructure.object_storage.client.MinioClient', return_value=minio_mock).start()
+patch('infrastructure.object_storage.client.minio_client', minio_mock).start()
 patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 
 # Apply patches before importing any app modules (similar to test_config_app.py)
 patches = [
     # Mock database sessions
-    patch('backend.database.client.get_db_session', return_value=Mock())
+    patch('infrastructure.rdb.client.get_db_session', return_value=Mock())
 ]
 
 for p in patches:
@@ -86,7 +87,7 @@ for p in patches:
 # Import target endpoints with all external dependencies patched
 
 # Mock external dependencies before importing the modules that use them
-# Stub agent model types used by consts.model and Workbench knowledge services.
+# Stub agent model types used by contracts.agent and Workbench knowledge services.
 agent_model_stub = types.ModuleType("agent_model")
 
 
@@ -111,6 +112,7 @@ def pass_through_decorator(*args, **kwargs):
 
 
 monitoring_stub = types.ModuleType("monitor")
+monitoring_stub.agent_monitoring_context = MagicMock()
 monitoring_manager_mock = MagicMock()
 monitoring_manager_mock.monitor_endpoint = pass_through_decorator
 monitoring_manager_mock.monitor_llm_call = pass_through_decorator
@@ -123,50 +125,71 @@ monitoring_stub.get_monitoring_manager = lambda: monitoring_manager_mock
 monitoring_stub.monitoring_manager = monitoring_manager_mock
 monitoring_stub.MonitoringManager = MagicMock
 monitoring_stub.MonitoringConfig = MagicMock
+monitoring_stub.AgentRunMetadata = AgentRunMetadata
+monitoring_stub.agent_monitoring_context = agent_monitoring_context
 
 # Mock all external dependencies that agent_app.py imports
-# These must be in sys.modules BEFORE we import apps.agent_app
+# These must be in sys.modules BEFORE we import management.api.agent.agent
 sys.modules['nexent'] = types.ModuleType('nexent')
 sys.modules['nexent.core'] = types.ModuleType('nexent.core')
 sys.modules['nexent.core.agents'] = types.ModuleType('nexent.core.agents')
-sys.modules['nexent.core.agents.agent_model'] = agent_model_stub
+sys.modules['nexent.core.agents.contracts.config'] = agent_model_stub
+# Route tests stub the SDK package; coordination admission has its own tests.
+runtime_sandbox_stub = types.ModuleType('runtime.sandbox_runtime')
+runtime_sandbox_stub.require_business_admission = Mock()
+sys.modules['runtime.sandbox_runtime'] = runtime_sandbox_stub
 sys.modules['nexent.monitor'] = monitoring_stub
 sys.modules['nexent.monitor.monitoring'] = monitoring_stub
-sys.modules['database.client'] = MagicMock()
-sys.modules['database.agent_db'] = MagicMock()
-sys.modules['agents.create_agent_info'] = MagicMock()
-sys.modules['nexent.core.agents.run_agent'] = MagicMock()
-sys.modules['management.services.permission.identity.authentication_helpers'] = MagicMock()
+sys.modules['infrastructure.rdb.client'] = MagicMock()
+sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
+from test.common.database_stubs import install_serialization_stub
+install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+from test.common.database_stubs import install_serialization_stub
+install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules['management.db.agent.repository'] = MagicMock()
+sys.modules["management.services.agent.preparation.run"] = MagicMock()
+sys.modules["management.services.agent.preparation.tools"] = MagicMock()
+
+sys.modules['nexent.core.agents.orchestration.entry'] = MagicMock()
+sys.modules['management.services.permission.identity.session'] = MagicMock()
+sys.modules['management.services.permission.identity.session'].get_current_user_id.return_value = ('test_user', 'test_tenant')
 sys.modules['management.services.configuration.tenant.settings'] = MagicMock()
 sys.modules['utils.thread_utils'] = MagicMock()
-sys.modules['infrastructure.observability.bootstrap'] = MagicMock()
-sys.modules['infrastructure.observability.bootstrap'].monitoring_manager = monitoring_manager_mock
-sys.modules['infrastructure.observability.bootstrap'].setup_fastapi_app = MagicMock(
+sys.modules['infrastructure.trace.bootstrap'] = MagicMock()
+sys.modules['infrastructure.trace.bootstrap'].monitoring_manager = monitoring_manager_mock
+sys.modules['infrastructure.trace.bootstrap'].setup_fastapi_app = MagicMock(
     return_value=True)
-sys.modules['agents.agent_run_manager'] = MagicMock()
+sys.modules['management.services.agent.lifecycle'] = MagicMock()
+sys.modules['management.services.agent.lifecycle'].AgentRunAlreadyActiveError = AgentRunAlreadyActiveError
 sys.modules['management.services.agent.service'] = MagicMock()
+sys.modules['management.services.agent.subscription'] = MagicMock()
 sys.modules['management.services.skill.service'] = MagicMock()
 sys.modules['management.services.conversation.service'] = MagicMock()
 sys.modules['management.services.configuration.user.memory'] = MagicMock()
 sys.modules['management.services.agent.versions'] = MagicMock()
 sys.modules['management.services.agent.prompt_generation'] = MagicMock()
 
+from importlib.machinery import ModuleSpec as _SDKModuleSpec
+from pathlib import Path as _SDKPath
+for _package in ("nexent", "nexent.core", "nexent.core.agents", "nexent.core.models", "nexent.core.agents.contracts"):
+    if _package in sys.modules:
+        sys.modules[_package].__path__ = [str(_SDKPath(__file__).resolve().parents[3] / "sdk" / _package.replace(".", "/"))]
+        sys.modules[_package].__spec__ = _SDKModuleSpec(_package, loader=None, is_package=True)
+        sys.modules[_package].__package__ = _package
+
 # Now safe to import app modules after all mocks are set up
-from apps.agent_app import (
-    agent_config_router,
-    agent_runtime_router,
-    get_workbench_bootstrap_api,
-    nl2agent_run_api,
-    require_agent_create_permission,
-)
-from apps.app_factory import register_exception_handlers
+from management.api.agent.agent import agent_config_router, get_workbench_bootstrap_api
+from management.api.agent import conversation_run
+from backend.http.server.app_factory import register_exception_handlers
 
 
 
 # Create FastAPI apps for runtime and config routers
 runtime_app = FastAPI()
-runtime_app.include_router(agent_runtime_router)
-runtime_app.dependency_overrides[require_agent_create_permission] = lambda: None
+runtime_app.include_router(conversation_run.router)
+config_creator_app = FastAPI()
+config_creator_app.include_router(agent_creator_router)
+config_creator_app.dependency_overrides[require_agent_create_permission] = lambda: None
 runtime_client = TestClient(runtime_app)
 
 config_app = FastAPI()
@@ -179,20 +202,32 @@ def mock_auth_header():
     return {"Authorization": "Bearer test_token"}
 
 
-@pytest.fixture
-def mock_conversation_id():
-    return 123
+@pytest.fixture(autouse=True)
+def conversation_identity(mocker):
+    return mocker.patch.object(conversation_run, "get_current_user_id", return_value=("test_user", "test_tenant"))
 
 
 # Agent Runtime API Tests
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(("method", "path"), [("POST", "/agent/run"), ("GET", "/agent/stop/123")])
+def test_conversation_endpoints_reject_invalid_authentication(mocker, method, path):
+    mocker.patch.object(conversation_run, "get_current_user_id", side_effect=UnauthorizedError("invalid"))
+    run = mocker.patch.object(conversation_run, "forward_conversation_run")
+    stop = mocker.patch.object(conversation_run, "forward_scoped_stop")
+    request = {"json": {"query": "hello"}} if method == "POST" else {}
+    response = runtime_client.request(method, path, headers={"Authorization": "Bearer invalid"}, **request)
+    assert response.status_code == 401
+    run.assert_not_awaited()
+    stop.assert_not_awaited()
+
+
 @pytest.mark.asyncio
 async def test_agent_run_api(mocker, mock_auth_header):
     """Test agent_run_api endpoint."""
     mock_run_agent_stream = mocker.patch(
-        "apps.agent_app.run_agent_stream", new_callable=AsyncMock)
+        "management.api.agent.conversation_run.forward_conversation_run", new_callable=AsyncMock)
 
     # Mock the streaming response
     async def mock_stream():
@@ -224,96 +259,41 @@ async def test_agent_run_api(mocker, mock_auth_header):
     assert "data: chunk2" in content
 
 
-@pytest.mark.parametrize(
-    ("error", "expected_code", "expected_retry_after"),
-    [
-        (RuntimeCapacityExceededError(), "RUNTIME_CAPACITY_FULL", "1"),
-        (RuntimeQueueTimeoutError(2.2), "RUNTIME_QUEUE_TIMEOUT", "3"),
-    ],
-)
-def test_ut_be_tlm_027_agent_run_overload_is_json_before_sse(
-    mocker,
-    mock_auth_header,
-    error,
-    expected_code,
-    expected_retry_after,
-):
-    mocker.patch("apps.agent_app.run_agent_stream", new_callable=AsyncMock, side_effect=error)
+@pytest.mark.parametrize(("expected_code", "message", "retry_after"), [
+    ("RUNTIME_CAPACITY_FULL", "Agent runtime is at capacity.", "1"),
+    ("RUNTIME_QUEUE_TIMEOUT", "Agent runtime queue wait timed out.", "3"),
+])
+def test_ut_be_tlm_027_agent_run_overload_is_json_before_sse(mocker, mock_auth_header, expected_code, message, retry_after):
+    from contracts.errors.exceptions import RuntimeUpstreamError
 
-    response = runtime_client.post(
-        "/agent/run",
-        json={"agent_id": 1, "query": "test", "is_debug": True},
-        headers=mock_auth_header,
+    body = {"code": expected_code, "message": message, "retryable": True}
+    mocker.patch.object(
+        conversation_run, "forward_conversation_run",
+        side_effect=RuntimeUpstreamError(
+            429, json.dumps(body).encode(), {"Retry-After": retry_after, "Content-Type": "application/json"},
+        ),
     )
-
+    response = runtime_client.post("/agent/run", json={"agent_id": 1, "query": "test", "is_debug": True},
+                                   headers=mock_auth_header)
     assert response.status_code == 429
-    assert response.headers["retry-after"] == expected_retry_after
+    assert response.headers["retry-after"] == retry_after
     assert response.headers["content-type"].startswith("application/json")
-    assert response.json() == {
-        "code": expected_code,
-        "message": (
-            "Agent runtime is at capacity."
-            if expected_code == "RUNTIME_CAPACITY_FULL"
-            else "Agent runtime queue wait timed out."
-        ),
-        "retryable": True,
-    }
+    assert response.json() == body
 
 
-@pytest.mark.parametrize(
-    ("route", "error_code", "reason", "expected_status"),
-    [
-        (
-            "/agent/run",
-            ErrorCode.CHAT_METADATA_TOO_LARGE,
-            "METADATA_TOO_LARGE",
-            413,
-        ),
-        (
-            "/agent/run",
-            ErrorCode.CHAT_METADATA_INVALID,
-            "INVALID_METADATA_TYPE",
-            422,
-        ),
-        (
-            "/agent/internal/northbound/run",
-            ErrorCode.CHAT_METADATA_TOO_LARGE,
-            "METADATA_TOO_LARGE",
-            413,
-        ),
-    ],
-)
-def test_agent_run_preserves_runtime_metadata_app_exceptions(
-    mocker,
-    route,
-    error_code,
-    reason,
-    expected_status,
-):
-    """Runtime metadata errors must reach the shared AppException handler."""
+@pytest.mark.parametrize(("error_code", "reason", "expected_status"), [
+    (ErrorCode.CHAT_METADATA_TOO_LARGE, "METADATA_TOO_LARGE", 413),
+    (ErrorCode.CHAT_METADATA_INVALID, "INVALID_METADATA_TYPE", 422),
+])
+def test_agent_run_preserves_runtime_metadata_app_exceptions(mocker, error_code, reason, expected_status):
     app = FastAPI()
     register_exception_handlers(app)
-    app.include_router(agent_runtime_router)
+    app.include_router(conversation_run.router)
     client = TestClient(app, raise_server_exceptions=False)
+    mocker.patch.object(conversation_run, "forward_conversation_run",
+                        side_effect=AppException(error_code, details={"reason": reason}))
 
-    mocker.patch(
-        "apps.agent_app.verify_internal_runtime_jwt",
-        return_value=("user-a", "tenant-a"),
-    )
-    mocker.patch(
-        "apps.agent_app.run_agent_stream",
-        new_callable=AsyncMock,
-        side_effect=AppException(
-            error_code,
-            details={"reason": reason},
-        ),
-    )
-
-    response = client.post(
-        route,
-        json={"agent_id": 1, "query": "test", "is_debug": True},
-        headers={"Authorization": "Bearer test-token"},
-    )
+    response = client.post("/agent/run", json={"agent_id": 1, "query": "test", "is_debug": True})
 
     assert response.status_code == expected_status
     assert response.json()["code"] == error_code.value
@@ -322,7 +302,7 @@ def test_agent_run_preserves_runtime_metadata_app_exceptions(
 
 @pytest.mark.asyncio
 async def test_workbench_bootstrap_is_unavailable_when_disabled(mocker):
-    mocker.patch("apps.agent_app.ENABLE_AGENT_WORKBENCH", False)
+    mocker.patch("management.api.agent.agent.ENABLE_AGENT_WORKBENCH", False)
 
     with pytest.raises(HTTPException) as exc_info:
         await get_workbench_bootstrap_api(authorization="Bearer test-token")
@@ -331,23 +311,35 @@ async def test_workbench_bootstrap_is_unavailable_when_disabled(mocker):
     assert exc_info.value.detail == {"code": "WORKBENCH_DISABLED"}
 
 
+@pytest.fixture(autouse=True)
+def creator_history_boundary(mocker, monkeypatch):
+    mocker.patch("permissions.resource_access.get_current_user_context", return_value=("test_user", "test_tenant", ("DEV",)))
+    from contracts.agent import SystemAgentRef
+    from management.services.conversation import creator_execution
+    mocker.patch.object(creator_execution.system_agent_provider, "get_creator_ref", return_value=SystemAgentRef("shared", "nl2agent_main", 77, 0))
+    mocker.patch.object(creator_execution, "authorize_target", side_effect=lambda target, *_: target)
+    mocker.patch.object(creator_execution, "prepare_creation_history", return_value=(42, 1))
+    from test.common.creator_runtime_boundary import isolate_creator_runtime
+    return isolate_creator_runtime(monkeypatch, creator_execution)
+
+
 @pytest.mark.asyncio
 async def test_nl2agent_run_api_streams_for_existing_draft(
     mocker, mock_auth_header
 ):
     mocker.patch(
-        "apps.agent_app.get_current_user_info",
+        "management.api.agent.creator.get_current_user_info",
         return_value=("user-a", "tenant-a", "en"),
     )
 
     async def mock_stream():
         yield 'data: {"type":"final_answer","content":"done"}\n\n'
 
-    create_stream = mocker.patch(
-        "apps.agent_app.create_nl2agent_stream",
-        new_callable=AsyncMock,
-        return_value=mock_stream(),
-    )
+    from contracts.agentos import AgentVersionReference
+
+    prepared = Mock()
+    compile_run = mocker.patch("management.api.agent.creator.prepare_nl2agent_snapshot", return_value=prepared)
+    create_stream = mocker.patch("management.api.agent.creator.create_nl2agent_stream", return_value=mock_stream())
 
     response = await nl2agent_run_api(
         nl2agent_request=NL2AgentRunRequest(
@@ -358,6 +350,7 @@ async def test_nl2agent_run_api_streams_for_existing_draft(
         ),
         http_request=MagicMock(),
         authorization=mock_auth_header["Authorization"],
+        resume=False,
     )
 
     chunks = [chunk async for chunk in response.body_iterator]
@@ -365,47 +358,34 @@ async def test_nl2agent_run_api_streams_for_existing_draft(
     assert response.status_code == 200
     assert response.media_type == "text/event-stream"
     assert "final_answer" in "".join(chunks)
-    request = create_stream.call_args.kwargs["request"]
+    request, actor, language = compile_run.call_args.args
     assert request.query == "Build a weather agent"
     assert request.agent_id == 42
-    assert (
-        create_stream.call_args.kwargs["authorization"]
-        == mock_auth_header["Authorization"]
-    )
-    assert request.conversation_id is None
-    assert request.persist_history is False
-    assert create_stream.call_args.kwargs["tenant_id"] == "tenant-a"
-    assert create_stream.call_args.kwargs["language"] == "en"
+    prepared.model_copy.assert_called_once_with(update={"system_agent": AgentVersionReference(agent_id=77, version_no=0)})
+    create_stream.assert_called_once_with(prepared.model_copy.return_value, ServicePrincipal("user-a", "tenant-a"), request=request)
+    assert prepared.model_copy.return_value.conversation_id == 42
+    assert request.conversation_id == 42
+    assert request.persist_history is True
+    assert actor == ServicePrincipal("user-a", "tenant-a")
+    assert language == "en"
 
 
 @pytest.mark.asyncio
 async def test_nl2agent_workbench_creation_returns_persistent_conversation_id(
-    mocker, mock_auth_header
+    mocker, mock_auth_header, creator_history_boundary
 ):
-    mocker.patch("apps.agent_app.ENABLE_AGENT_WORKBENCH", True)
+    mocker.patch("management.api.agent.creator.ENABLE_AGENT_WORKBENCH", True)
     mocker.patch(
-        "apps.agent_app.get_current_user_info",
+        "management.api.agent.creator.get_current_user_info",
         return_value=("user-a", "tenant-a", "en"),
     )
-    mocker.patch(
-        "apps.agent_app.get_current_user_id",
-        return_value=("user-a", "tenant-a"),
-    )
-
     async def mock_stream():
         yield 'data: {"type":"final_answer","content":"done"}\n\n'
 
-    mocker.patch(
-        "apps.agent_app.create_nl2agent_stream",
-        new_callable=AsyncMock,
-        return_value=mock_stream(),
-    )
+    mocker.patch("management.api.agent.creator.prepare_nl2agent_snapshot", return_value=Mock())
+    mocker.patch("management.api.agent.creator.create_nl2agent_stream", return_value=mock_stream())
     prepare = mocker.patch(
-        "apps.agent_app.prepare_creation_history", return_value=(42, 1)
-    )
-    persist = mocker.patch(
-        "apps.agent_app.persist_creation_stream",
-        side_effect=lambda stream, **kwargs: stream,
+        "management.services.conversation.creator_execution.prepare_creation_history", return_value=(42, 1)
     )
     response = await nl2agent_run_api(
         nl2agent_request=NL2AgentRunRequest(
@@ -420,146 +400,169 @@ async def test_nl2agent_workbench_creation_returns_persistent_conversation_id(
         ),
         http_request=MagicMock(),
         authorization=mock_auth_header["Authorization"],
+        resume=False,
     )
     assert response.headers["conversation_id"] == "42"
-    assert prepare.call_args.kwargs["agent_id"] == 17
-    assert persist.call_args.kwargs["assistant_index"] == 1
+    assert prepare.call_args.kwargs["agent_id"] == 77
+    assert prepare.call_args.kwargs["target"] == {"type": "agent", "id": 17}
+    chunks = [chunk async for chunk in response.body_iterator]
+    assert chunks
+    assistant = creator_history_boundary.save.call_args.args[0]
+    assert assistant.role == "assistant" and assistant.message_idx == 1
+    assert creator_history_boundary.save.call_args.kwargs["status"] == "streaming"
+    creator_history_boundary.checkpoint.assert_called_once()
+    assert creator_history_boundary.checkpoint.call_args.kwargs == {
+        "message_id": 101, "conversation_id": 42, "user_id": "user-a",
+    }
+    creator_history_boundary.launch.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_northbound_agent_run_api_uses_internal_identity(mocker):
-    mocker.patch(
-        "apps.agent_app.verify_internal_runtime_jwt",
-        return_value=("user-a", "tenant-a"),
-    )
-    run_agent = mocker.patch(
-        "apps.agent_app.run_agent_stream",
-        new_callable=AsyncMock,
-    )
+async def test_northbound_run_uses_authenticated_context_and_preserves_metadata(mocker):
+    context = AuthenticatedIdentity("user-a", "tenant-a")
+    auth = mocker.patch.object(northbound, "_get_northbound_context", return_value=context)
+    start = mocker.patch.object(northbound, "start_streaming_chat", return_value=StreamingResponse(iter(())))
 
-    async def mock_stream():
-        yield b"data: done\n\n"
-
-    run_agent.return_value = StreamingResponse(
-        mock_stream(),
-        media_type="text/event-stream",
-    )
-    response = runtime_client.post(
-        "/agent/internal/northbound/run",
-        json={"agent_id": 1, "conversation_id": 123, "query": "hello"},
-        headers={"Authorization": "Bearer internal-token"},
+    app = FastAPI()
+    app.include_router(northbound.router)
+    response = TestClient(app).post(
+        "/nb/v1/chat/run",
+        json={"agent_name": "test", "conversation_id": 123, "query": "hello", "metadata": {"project": "alpha"}},
+        headers={"Authorization": "Bearer key"},
     )
 
     assert response.status_code == 200
-    call_kwargs = run_agent.call_args.kwargs
-    assert call_kwargs["user_id"] == "user-a"
-    assert call_kwargs["tenant_id"] == "tenant-a"
-    assert call_kwargs["skip_user_save"] is True
-    assert call_kwargs["http_request"] is None
+    auth.assert_awaited_once()
+    options = start.await_args.kwargs
+    assert options["ctx"] is context and options["conversation_id"] == 123
+    assert options["metadata"] == {"project": "alpha"}
+    assert options["query"] == "hello" and options["final_answer_mode"] == "complete"
 
 
-@pytest.mark.asyncio
-async def test_northbound_agent_run_api_rejects_invalid_token(mocker):
-    mocker.patch(
-        "apps.agent_app.verify_internal_runtime_jwt",
-        side_effect=UnauthorizedError("Invalid internal runtime token"),
-    )
-
-    response = runtime_client.post(
-        "/agent/internal/northbound/run",
-        json={"agent_id": 1, "conversation_id": 123, "query": "hello"},
-        headers={"Authorization": "Bearer invalid"},
-    )
-
-    assert response.status_code == 401
-
-
-@pytest.mark.parametrize(
-    ("error", "expected_status"),
-    [
-        (ForbiddenError("forbidden"), 403),
-        (ValidationError("invalid"), 422),
-    ],
-)
-def test_northbound_agent_run_api_maps_domain_errors(
-    mocker,
-    error,
-    expected_status,
-):
-    mocker.patch(
-        "apps.agent_app.verify_internal_runtime_jwt",
-        return_value=("user-a", "tenant-a"),
-    )
-    mocker.patch(
-        "apps.agent_app.run_agent_stream",
-        new_callable=AsyncMock,
-        side_effect=error,
-    )
-
-    response = runtime_client.post(
-        "/agent/internal/northbound/run",
-        json={"agent_id": 1, "conversation_id": 123, "query": "hello"},
-        headers={"Authorization": "Bearer internal-token"},
+@pytest.mark.parametrize(("error", "expected_status", "detail"), [
+    (PermissionError("forbidden"), 403, "forbidden"),
+    (ValueError("invalid"), 400, "invalid"),
+    (RuntimeError("unexpected sensitive failure"), 500, "Internal Server Error"),
+    (AppException(ErrorCode.CHAT_METADATA_TOO_LARGE, details={"reason": "METADATA_TOO_LARGE"}), 413, None),
+])
+def test_northbound_run_maps_errors(mocker, error, expected_status, detail):
+    mocker.patch.object(northbound, "_get_northbound_context", return_value=AuthenticatedIdentity("user-a", "tenant-a"))
+    mocker.patch.object(northbound, "start_streaming_chat", side_effect=error)
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(northbound.router)
+    response = TestClient(app, raise_server_exceptions=False).post(
+        "/nb/v1/chat/run", json={"agent_name": "test", "query": "hello"},
     )
 
     assert response.status_code == expected_status
+    if detail is None:
+        assert response.json()["code"] == ErrorCode.CHAT_METADATA_TOO_LARGE.value
+        assert response.json()["details"] == {"reason": "METADATA_TOO_LARGE"}
+    else:
+        assert response.json()["message"] == detail
 
 
-def test_northbound_agent_run_api_maps_unexpected_error(mocker):
-    mocker.patch(
-        "apps.agent_app.verify_internal_runtime_jwt",
-        return_value=("user-a", "tenant-a"),
-    )
-    mocker.patch(
-        "apps.agent_app.run_agent_stream",
-        new_callable=AsyncMock,
-        side_effect=RuntimeError("unexpected"),
-    )
+@pytest.mark.parametrize(("method", "path"), [
+    ("POST", "/nb/v1/chat/run"), ("GET", "/nb/v1/chat/stop/123"),
+])
+def test_northbound_run_and_stop_reject_unauthenticated_requests(mocker, method, path):
+    mocker.patch.object(northbound, "_get_northbound_context", side_effect=HTTPException(401, "Invalid API key"))
+    start = mocker.patch.object(northbound, "start_streaming_chat")
+    stop = mocker.patch.object(northbound, "stop_chat")
+    app = FastAPI()
+    app.include_router(northbound.router)
+    request = {"json": {"agent_name": "test", "query": "hello"}} if method == "POST" else {}
+    response = TestClient(app).request(method, path, **request)
 
+    assert response.status_code == 401
+    start.assert_not_awaited()
+    stop.assert_not_awaited()
+
+
+def test_northbound_stop_uses_authenticated_context(mocker):
+    actor = AuthenticatedIdentity("user-a", "tenant-a")
+    mocker.patch.object(northbound, "_get_northbound_context", return_value=actor)
+    stop = mocker.patch.object(northbound, "stop_chat", return_value={"message": "stopped"})
+    app = FastAPI()
+    app.include_router(northbound.router)
+    response = TestClient(app).get("/nb/v1/chat/stop/123")
+
+    assert response.json() == {"message": "stopped"}
+    stop.assert_awaited_once_with(ctx=actor, conversation_id=123, meta_data=None)
+
+
+def test_conversation_dispatch_preserves_identity_and_request_context(mocker, mock_auth_header):
+    forward = mocker.patch.object(conversation_run, "forward_conversation_run", return_value=StreamingResponse(iter(())))
     response = runtime_client.post(
-        "/agent/internal/northbound/run",
-        json={"agent_id": 1, "conversation_id": 123, "query": "hello"},
-        headers={"Authorization": "Bearer internal-token"},
-    )
-
-    assert response.status_code == 500
-    assert response.json()["detail"] == "Agent run error."
-
-
-@pytest.mark.asyncio
-async def test_northbound_agent_stop_api_uses_internal_identity(mocker):
-    mocker.patch(
-        "apps.agent_app.verify_internal_runtime_jwt",
-        return_value=("user-a", "tenant-a"),
-    )
-    stop_agent = mocker.patch(
-        "apps.agent_app.stop_agent_tasks",
-        return_value={"message": "stopped"},
-    )
-
-    response = runtime_client.post(
-        "/agent/internal/northbound/stop/123",
-        headers={"Authorization": "Bearer internal-token"},
+        "/agent/run", json={"query": "question", "agent_id": 7, "conversation_id": 42},
+        headers={**mock_auth_header, "x-user-timezone": "Asia/Shanghai"}, cookies={"NEXT_LOCALE": "en"},
     )
 
     assert response.status_code == 200
-    assert response.json() == {"message": "stopped"}
-    stop_agent.assert_called_once_with(123, "user-a")
+    payload, owner, tenant = forward.await_args.args
+    assert (owner, tenant) == ("test_user", "test_tenant")
+    assert payload.request["conversation_id"] == 42
+    assert payload.language == "en" and payload.timezone == "Asia/Shanghai"
 
 
-def test_northbound_agent_stop_api_rejects_invalid_token(mocker):
-    mocker.patch(
-        "apps.agent_app.verify_internal_runtime_jwt",
-        side_effect=UnauthorizedError("Invalid internal runtime token"),
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_found", [False, True])
+async def test_cursorless_resume_uses_existing_projection_before_legacy_runtime(mocker, run_found):
+    from contracts.agentos import AgentLegacyResume, CompatibilityConversationRun
+    from management.services.agent import prepared_turn
+    from management.services.agent import runtime_client as forwarder
+
+    client = mocker.patch.object(forwarder, "_agentos_client").return_value
+    client.resume_legacy = AsyncMock(return_value=object())
+    existing = object() if run_found else None
+    resume = mocker.patch.object(prepared_turn, "resume_cursorless", return_value=existing)
+    payload = CompatibilityConversationRun(request={"query": "", "conversation_id": 42}, resume=True)
+    result = await forwarder.forward_conversation_run(payload, "actor", "tenant")
+
+    resume.assert_awaited_once_with(42, "actor", "tenant", client)
+    if run_found:
+        assert result is existing
+        client.resume_legacy.assert_not_awaited()
+    else:
+        assert result is client.resume_legacy.return_value
+        client.resume_legacy.assert_awaited_once_with(AgentLegacyResume(conversation_id=42), "actor", "tenant")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("conversation_id,is_debug", [(None, False), (0, False), (-1, False), (42, True)])
+async def test_invalid_resume_never_reaches_runtime(mocker, conversation_id, is_debug):
+    from contracts.agentos import CompatibilityConversationRun
+    from management.services.agent import runtime_client as forwarder
+
+    client = mocker.patch.object(forwarder, "_agentos_client")
+    payload = CompatibilityConversationRun(
+        request={"query": "", "conversation_id": conversation_id, "is_debug": is_debug}, resume=True,
     )
+    with pytest.raises(HTTPException) as error:
+        await forwarder.forward_conversation_run(payload, "actor", "tenant")
 
-    response = runtime_client.post(
-        "/agent/internal/northbound/stop/123",
-        headers={"Authorization": "Bearer invalid"},
-    )
+    assert (error.value.status_code, error.value.detail) == (422, {"code": "AGENTOS_INVALID_RESUME_REQUEST"})
+    client.assert_not_called()
 
-    assert response.status_code == 401
-    assert response.json()["detail"] == "Invalid internal runtime token"
+
+@pytest.mark.asyncio
+async def test_background_dispatch_checks_owner_before_opening_runtime(mocker):
+    from contracts.agentos import BackgroundRun
+    from management.services.agent import background
+    from management.services.agent import runtime_client as forwarder
+
+    owner = mocker.patch.object(background, "conversation_belongs_to", return_value=False)
+    client = mocker.patch.object(forwarder, "_agentos_client")
+    actor = ServicePrincipal("user-a", "tenant-a")
+    payload = BackgroundRun(run_id="a" * 32, request={"query": "hello", "agent_id": 1, "conversation_id": 123})
+
+    with pytest.raises(HTTPException) as error:
+        await background.dispatch_background(payload, actor)
+
+    assert error.value.status_code == 404
+    owner.assert_called_once_with(123, user_id="user-a", tenant_id="tenant-a")
+    client.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -567,18 +570,16 @@ async def test_nl2agent_run_api_streams_without_persistent_ids(
     mocker, mock_auth_header
 ):
     mocker.patch(
-        "apps.agent_app.get_current_user_info",
+        "management.api.agent.creator.get_current_user_info",
         return_value=("user-a", "tenant-a", "en"),
     )
 
     async def mock_stream():
         yield 'data: {"type":"final_answer","content":"done"}\n\n'
 
-    create_stream = mocker.patch(
-        "apps.agent_app.create_nl2agent_stream",
-        new_callable=AsyncMock,
-        return_value=mock_stream(),
-    )
+    prepared = object()
+    compile_run = mocker.patch("management.api.agent.creator.prepare_nl2agent_snapshot", return_value=prepared)
+    create_stream = mocker.patch("management.api.agent.creator.create_nl2agent_stream", return_value=mock_stream())
 
     response = await nl2agent_run_api(
         nl2agent_request=NL2AgentRunRequest(
@@ -586,9 +587,11 @@ async def test_nl2agent_run_api_streams_without_persistent_ids(
             history=[],
             minio_files=[],
             agent_id=42,
+            persist_history=False,
         ),
         http_request=MagicMock(),
         authorization=mock_auth_header["Authorization"],
+        resume=False,
     )
 
     chunks = [chunk async for chunk in response.body_iterator]
@@ -596,29 +599,24 @@ async def test_nl2agent_run_api_streams_without_persistent_ids(
     assert response.status_code == 200
     assert response.media_type == "text/event-stream"
     assert "final_answer" in "".join(chunks)
-    request = create_stream.call_args.kwargs["request"]
+    request, actor, language = compile_run.call_args.args
     assert request.query == "Build a weather agent"
     assert request.agent_id == 42
-    assert (
-        create_stream.call_args.kwargs["authorization"]
-        == mock_auth_header["Authorization"]
-    )
+    create_stream.assert_called_once_with(prepared, ServicePrincipal("user-a", "tenant-a"), request=request)
     assert request.conversation_id is None
     assert request.persist_history is False
-    assert create_stream.call_args.kwargs["tenant_id"] == "tenant-a"
-    assert create_stream.call_args.kwargs["language"] == "en"
+    assert "conversation_id" not in response.headers
+    assert actor == ServicePrincipal("user-a", "tenant-a")
+    assert language == "en"
 
 
 @pytest.mark.asyncio
 async def test_nl2agent_run_api_maps_authentication_failure_to_401(mocker):
     mocker.patch(
-        "apps.agent_app.get_current_user_info",
+        "management.api.agent.creator.get_current_user_info",
         side_effect=UnauthorizedError("Invalid access token"),
     )
-    create_stream = mocker.patch(
-        "apps.agent_app.create_nl2agent_stream",
-        new_callable=AsyncMock,
-    )
+    create_stream = mocker.patch("management.api.agent.creator.create_nl2agent_stream")
 
     with pytest.raises(HTTPException) as exc_info:
         await nl2agent_run_api(
@@ -628,21 +626,22 @@ async def test_nl2agent_run_api_maps_authentication_failure_to_401(mocker):
             ),
             http_request=MagicMock(),
             authorization="Bearer invalid-token",
+            resume=False,
         )
 
     assert exc_info.value.status_code == 401
     assert exc_info.value.detail == "Invalid access token"
-    create_stream.assert_not_awaited()
+    create_stream.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_nl2agent_run_api_hides_internal_startup_errors(mocker):
     mocker.patch(
-        "apps.agent_app.get_current_user_info",
+        "management.api.agent.creator.get_current_user_info",
         return_value=("user-a", "tenant-a", "en"),
     )
     mocker.patch(
-        "apps.agent_app.create_nl2agent_stream",
+        "management.api.agent.creator.prepare_nl2agent_snapshot",
         new_callable=AsyncMock,
         side_effect=RuntimeError("private model configuration"),
     )
@@ -655,6 +654,7 @@ async def test_nl2agent_run_api_hides_internal_startup_errors(mocker):
             ),
             http_request=MagicMock(),
             authorization="Bearer tenant-token",
+            resume=False,
         )
 
     assert exc_info.value.status_code == 500
@@ -684,11 +684,11 @@ async def test_nl2agent_run_api_maps_draft_identity_errors(
     expected_code,
 ):
     mocker.patch(
-        "apps.agent_app.get_current_user_info",
+        "management.api.agent.creator.get_current_user_info",
         return_value=("user-a", "tenant-a", "en"),
     )
     mocker.patch(
-        "apps.agent_app.create_nl2agent_stream",
+        "management.api.agent.creator.prepare_nl2agent_snapshot",
         new_callable=AsyncMock,
         side_effect=error,
     )
@@ -701,6 +701,7 @@ async def test_nl2agent_run_api_maps_draft_identity_errors(
             ),
             http_request=MagicMock(),
             authorization="Bearer tenant-token",
+            resume=False,
         )
 
     assert exc_info.value.status_code == expected_status
@@ -708,9 +709,11 @@ async def test_nl2agent_run_api_maps_draft_identity_errors(
 
 
 @pytest.mark.asyncio
-async def test_nl2agent_run_api_requires_agent_id():
+async def test_nl2agent_run_api_requires_target_for_new_conversation(mocker):
+    mocker.patch("management.api.agent.creator.get_current_user_info", return_value=("user", "tenant", "en"))
+    mocker.patch("management.services.conversation.creator_execution.system_agent_provider.get_creator_ref")
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=runtime_app),
+        transport=httpx.ASGITransport(app=config_creator_app),
         base_url="http://test",
     ) as client:
         response = await client.post(
@@ -718,190 +721,68 @@ async def test_nl2agent_run_api_requires_agent_id():
             json={"query": "Build an assistant"},
         )
 
-    assert response.status_code == 422
-    assert response.json()["detail"][0]["loc"][-1] == "agent_id"
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Invalid Workbench creation session."
 
 
-async def test_agent_run_api_error_debug_mode(mocker, mock_auth_header):
-    """Test agent_run_api error case in debug mode - should expose actual error."""
-    mock_run_agent_stream = mocker.patch(
-        "apps.agent_app.run_agent_stream", new_callable=AsyncMock)
-    mock_run_agent_stream.side_effect = Exception("Test error")
+@pytest.mark.parametrize("is_debug", [True, False])
+def test_agent_run_unexpected_errors_omit_exception_details(mocker, mock_auth_header, is_debug):
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(conversation_run.router)
+    client = TestClient(app, raise_server_exceptions=False)
+    mocker.patch.object(conversation_run, "forward_conversation_run", side_effect=RuntimeError("private fixture error"))
 
-    response = runtime_client.post(
-        "/agent/run",
-        json={
-            "agent_id": 1,
-            "conversation_id": 123,
-            "query": "test query",
-            "history": [],
-            "minio_files": [],
-            "is_debug": True,  # Debug mode
-        },
-        headers=mock_auth_header
+    response = client.post(
+        "/agent/run", json={"agent_id": 1, "query": "test", "is_debug": is_debug}, headers=mock_auth_header,
     )
 
     assert response.status_code == 500
-    # In debug mode, actual error should be exposed
-    assert "Test error" in response.json()["detail"]
+    assert "private fixture error" not in response.text
 
 
-async def test_agent_run_api_error_normal_mode(mocker, mock_auth_header):
-    """Test agent_run_api error case in normal mode - should show generic error."""
-    mock_run_agent_stream = mocker.patch(
-        "apps.agent_app.run_agent_stream", new_callable=AsyncMock)
-    mock_run_agent_stream.side_effect = Exception("Test internal error")
-
+@pytest.mark.parametrize(("error", "status"), [
+    (ForbiddenError("Conversation is not accessible"), 403),
+    (ValidationError("Selected knowledge bases are incompatible"), 422),
+])
+def test_agent_run_maps_scope_errors(mocker, mock_auth_header, error, status):
+    mocker.patch.object(conversation_run, "forward_conversation_run", side_effect=error)
     response = runtime_client.post(
-        "/agent/run",
-        json={
-            "agent_id": 1,
-            "conversation_id": 123,
-            "query": "test query",
-            "history": [],
-            "minio_files": [],
-            "is_debug": False,  # Normal mode
-        },
-        headers=mock_auth_header
+        "/agent/run", json={"agent_id": 1, "conversation_id": 123, "query": "test query"}, headers=mock_auth_header,
     )
-
-    assert response.status_code == 500
-    # In normal mode, generic error message should be shown
-    assert response.json()["detail"] == "Agent run error."
-    # Actual error should NOT be exposed in normal mode
-    assert "Test internal error" not in response.json()["detail"]
+    assert response.status_code == status
+    assert response.json()["detail"] == str(error)
 
 
-def test_agent_run_api_exception(mocker, mock_auth_header):
-    """Test agent_run_api exception handling."""
-    mock_run_agent_stream = mocker.patch(
-        "apps.agent_app.run_agent_stream", new_callable=AsyncMock)
-    mock_logger = mocker.patch("apps.agent_app.logger")
-    mock_run_agent_stream.side_effect = Exception("Test error")
+@pytest.mark.parametrize("cancelled", [True, False])
+def test_agent_stop_looks_up_and_stops_only_the_scoped_run(mocker, mock_auth_header, cancelled):
+    from contracts.agentos import AgentRunState, AgentStop
+    from management.services.conversation import creator_runtime
 
-    response = runtime_client.post(
-        "/agent/run",
-        json={
-            "agent_id": 1,
-            "conversation_id": 123,
-            "query": "test query",
-            "history": [],
-            "minio_files": [],
-            "is_debug": False,
-        },
-        headers=mock_auth_header
-    )
-
-    assert response.status_code == 500
-    assert "Agent run error" in response.json()["detail"]
-    mock_logger.error.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_agent_run_api_maps_forbidden_conversation_to_403(mocker):
-    from consts.exceptions import ForbiddenError
-    from consts.model import AgentRequest
-    from fastapi import HTTPException
-    from starlette.requests import Request
-
-    from apps.agent_app import agent_run_api
-
-    mock_run_agent_stream = mocker.patch(
-        "apps.agent_app.run_agent_stream",
-        new_callable=AsyncMock,
-    )
-    mock_run_agent_stream.side_effect = ForbiddenError("Conversation is not accessible")
-
-    request = AgentRequest(
-        agent_id=1,
-        conversation_id=123,
-        query="test query",
-        history=[],
-        minio_files=[],
-        is_debug=False,
-    )
-
-    with pytest.raises(HTTPException) as exc_info:
-        await agent_run_api(
-            agent_request=request,
-            http_request=Request({"type": "http", "headers": []}),
-            authorization="Bearer token",
-            resume=False,
-        )
-
-    assert exc_info.value.status_code == 403
-    assert exc_info.value.detail == "Conversation is not accessible"
-
-
-@pytest.mark.asyncio
-async def test_agent_run_api_maps_scope_validation_to_422(mocker):
-    from consts.exceptions import ValidationError
-    from consts.model import AgentRequest
-    from starlette.requests import Request
-
-    from apps.agent_app import agent_run_api
-
-    mock_run_agent_stream = mocker.patch(
-        "apps.agent_app.run_agent_stream",
-        new_callable=AsyncMock,
-        side_effect=ValidationError("Selected knowledge bases are incompatible"),
-    )
-    request = AgentRequest(
-        agent_id=1,
-        query="test query",
-        knowledge_scope={
-            "local": {"mode": "disabled", "knowledge_ids": []},
-            "aidp": {"mode": "disabled", "kds_ids": []},
-        },
-    )
-
-    with pytest.raises(HTTPException) as exc_info:
-        await agent_run_api(
-            agent_request=request,
-            http_request=Request({"type": "http", "headers": []}),
-            authorization="Bearer token",
-            resume=False,
-        )
-
-    assert exc_info.value.status_code == 422
-    assert exc_info.value.detail == "Selected knowledge bases are incompatible"
-
-
-def test_agent_stop_api_success(mocker, mock_conversation_id):
-    """Test agent_stop_api success case."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
-
-    mock_stop_tasks = mocker.patch("apps.agent_app.stop_agent_tasks")
-    mock_stop_tasks.return_value = {"status": "success"}
-
-    response = runtime_client.get(
-        f"/agent/stop/{mock_conversation_id}",
-        headers={"Authorization": "Bearer test_token"}
-    )
+    run_id = "a" * 32
+    mocker.patch.object(creator_runtime, "stop_creator", return_value=None)
+    active = mocker.patch.object(conversation_run, "forward_active_run", return_value=run_id)
+    stop = mocker.patch.object(conversation_run, "forward_scoped_stop", return_value=AgentRunState(
+        run_id=run_id, conversation_id=123, status="running" if cancelled else "completed",
+        latest_event_id=None, cancellation_requested=cancelled,
+    ))
+    response = runtime_client.get("/agent/stop/123", headers=mock_auth_header)
 
     assert response.status_code == 200
-    mock_get_user_id.assert_called_once_with("Bearer test_token")
-    mock_stop_tasks.assert_called_once_with(
-        mock_conversation_id, "test_user_id")
-    assert response.json()["status"] == "success"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["cancellation_requested"] is cancelled
+    active.assert_awaited_once_with(123, "test_user", "test_tenant")
+    stop.assert_awaited_once_with(AgentStop(run_id=run_id, conversation_id=123), "test_user", "test_tenant")
 
 
-def test_agent_stop_api_exception(mocker, mock_conversation_id):
-    """Test agent_stop_api exception handling - exception propagates without catch."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
+def test_agent_stop_hides_runtime_transport_error(mocker, mock_auth_header):
+    from contracts.errors.exceptions import RuntimeServiceUnavailableError
 
-    mock_stop_tasks = mocker.patch("apps.agent_app.stop_agent_tasks")
-    mock_stop_tasks.side_effect = Exception("Stop error")
+    mocker.patch.object(conversation_run, "forward_scoped_stop", side_effect=RuntimeServiceUnavailableError("internal address"))
+    response = runtime_client.get("/agent/stop/" + "a" * 32, headers=mock_auth_header)
 
-    # The endpoint doesn't catch exceptions, so they propagate
-    # This test verifies the function raises the exception as expected
-    with pytest.raises(Exception, match="Stop error"):
-        runtime_client.get(
-            f"/agent/stop/{mock_conversation_id}",
-            headers={"Authorization": "Bearer test_token"}
-        )
+    assert response.status_code == 503
+    assert "internal address" not in response.text
 
 
 # Agent Configuration API Tests
@@ -910,9 +791,9 @@ def test_agent_stop_api_exception(mocker, mock_conversation_id):
 
 def test_search_agent_info_api_success(mocker, mock_auth_header):
     """Test search_agent_info_api success case without tenant_id query parameter."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_agent_info = mocker.patch(
-        "apps.agent_app.get_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.get_agent_info_impl", new_callable=AsyncMock)
     mock_get_user_id.return_value = ("user_id", "auth_tenant_id")
     mock_get_agent_info.return_value = {"agent_id": 123, "name": "Test Agent"}
 
@@ -933,9 +814,9 @@ def test_search_agent_info_api_success(mocker, mock_auth_header):
 
 def test_search_agent_info_api_with_explicit_tenant_id(mocker, mock_auth_header):
     """Test search_agent_info_api success case with explicit tenant_id query parameter."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_agent_info = mocker.patch(
-        "apps.agent_app.get_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.get_agent_info_impl", new_callable=AsyncMock)
     # Mock return values - auth tenant_id is different from explicit tenant_id
     mock_get_user_id.return_value = ("user_id", "auth_tenant_id")
     mock_get_agent_info.return_value = {
@@ -962,9 +843,9 @@ def test_search_agent_info_api_with_explicit_tenant_id(mocker, mock_auth_header)
 
 def test_search_agent_info_api_exception(mocker, mock_auth_header):
     """Test search_agent_info_api exception handling."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_agent_info = mocker.patch(
-        "apps.agent_app.get_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.get_agent_info_impl", new_callable=AsyncMock)
     mock_get_user_id.return_value = ("user_id", "auth_tenant_id")
     mock_get_agent_info.side_effect = Exception("Test error")
 
@@ -987,11 +868,11 @@ def test_search_agent_info_api_maps_system_agent_forbidden_without_disclosure(
 ):
     """UT-BE-SAL-010: ordinary detail returns a non-disclosing 403 response."""
     mocker.patch(
-        "apps.agent_app.get_current_user_id",
+        "management.api.agent.agent.get_current_user_id",
         return_value=("user_id", "auth_tenant_id"),
     )
     mock_get_agent_info = mocker.patch(
-        "apps.agent_app.get_agent_info_impl",
+        "management.api.agent.agent.get_agent_info_impl",
         new_callable=AsyncMock,
     )
     mock_get_agent_info.side_effect = ForbiddenError("Agent is not accessible")
@@ -1011,9 +892,9 @@ def test_search_agent_info_api_maps_system_agent_forbidden_without_disclosure(
 def test_search_agent_info_api_exception_with_explicit_tenant_id(mocker, mock_auth_header):
     """Test search_agent_info_api exception handling with explicit tenant_id query parameter and default version_no=0."""
     # Setup mocks using pytest-mock
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_agent_info = mocker.patch(
-        "apps.agent_app.get_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.get_agent_info_impl", new_callable=AsyncMock)
     # Mock return values and exception
     mock_get_user_id.return_value = ("user_id", "auth_tenant_id")
     mock_get_agent_info.side_effect = Exception(
@@ -1039,9 +920,9 @@ def test_search_agent_info_api_exception_with_explicit_tenant_id(mocker, mock_au
 
 def test_search_agent_info_api_with_version_no(mocker, mock_auth_header):
     """Test search_agent_info_api success case with explicit version_no parameter."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_agent_info = mocker.patch(
-        "apps.agent_app.get_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.get_agent_info_impl", new_callable=AsyncMock)
     mock_get_user_id.return_value = ("user_id", "auth_tenant_id")
     mock_get_agent_info.return_value = {
         "agent_id": 123, "name": "Test Agent", "version_no": 2}
@@ -1059,9 +940,9 @@ def test_search_agent_info_api_with_version_no(mocker, mock_auth_header):
 
 def test_search_agent_info_api_masks_asset_owner_prompts(mocker, mock_auth_header):
     """Non-asset-owner callers see masked prompts for asset-owner-scoped agents."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_agent_info = mocker.patch(
-        "apps.agent_app.get_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.get_agent_info_impl", new_callable=AsyncMock)
     mock_get_user_id.return_value = ("user_id", "regular_tenant")
     mock_get_agent_info.return_value = {
         "agent_id": 1,
@@ -1089,9 +970,9 @@ def test_search_agent_info_api_masks_asset_owner_prompts(mocker, mock_auth_heade
 
 def test_get_agent_by_name_api_success(mocker, mock_auth_header):
     """Test get_agent_by_name_api success case."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_agent_by_name = mocker.patch(
-        "apps.agent_app.get_agent_by_name_impl")
+        "management.api.agent.agent.get_agent_by_name_impl")
     mock_get_user_id.return_value = ("user_id", "auth_tenant_id")
     mock_get_agent_by_name.return_value = {"agent_id": 123, "version_no": 1}
 
@@ -1110,9 +991,9 @@ def test_get_agent_by_name_api_success(mocker, mock_auth_header):
 
 def test_get_agent_by_name_api_with_explicit_tenant_id(mocker, mock_auth_header):
     """Test get_agent_by_name_api with explicit tenant_id."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_agent_by_name = mocker.patch(
-        "apps.agent_app.get_agent_by_name_impl")
+        "management.api.agent.agent.get_agent_by_name_impl")
     mock_get_user_id.return_value = ("user_id", "auth_tenant_id")
     mock_get_agent_by_name.return_value = {"agent_id": 123, "version_no": 1}
 
@@ -1130,9 +1011,9 @@ def test_get_agent_by_name_api_with_explicit_tenant_id(mocker, mock_auth_header)
 
 def test_get_agent_by_name_api_exception(mocker, mock_auth_header):
     """Test get_agent_by_name_api exception handling."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mocker.patch(
-        "apps.agent_app.get_agent_by_name_impl",
+        "management.api.agent.agent.get_agent_by_name_impl",
         side_effect=RuntimeError("database unavailable"),
     )
     mock_get_user_id.return_value = ("user_id", "auth_tenant_id")
@@ -1165,7 +1046,7 @@ def test_legacy_creating_sub_agent_endpoint_is_not_exposed():
 def test_update_agent_info_api_rejects_invalid_callable_names(mocker, mock_auth_header, name):
     """Reject invalid internal identifiers before invoking the update service."""
     update_agent = mocker.patch(
-        "apps.agent_app.update_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.update_agent_info_impl", new_callable=AsyncMock)
 
     response = config_client.post(
         "/agent/update",
@@ -1181,7 +1062,7 @@ def test_update_agent_info_api_rejects_invalid_callable_names(mocker, mock_auth_
 def test_update_agent_info_api_success(mocker, mock_auth_header):
     """Test update_agent_info_api success case."""
     mock_update_agent = mocker.patch(
-        "apps.agent_app.update_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.update_agent_info_impl", new_callable=AsyncMock)
     mock_update_agent.return_value = None
 
     response = config_client.post(
@@ -1202,7 +1083,7 @@ def test_update_agent_info_api_success(mocker, mock_auth_header):
 def test_update_agent_info_api_with_result(mocker, mock_auth_header):
     """Test update_agent_info_api returns result when provided."""
     mock_update_agent = mocker.patch(
-        "apps.agent_app.update_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.update_agent_info_impl", new_callable=AsyncMock)
     mock_update_agent.return_value = {"updated": True, "agent_id": 123}
 
     response = config_client.post(
@@ -1215,10 +1096,20 @@ def test_update_agent_info_api_with_result(mocker, mock_auth_header):
     assert response.json()["updated"] is True
 
 
+def test_update_agent_info_api_rejects_invalid_model_parameters(mocker, mock_auth_header):
+    from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
+
+    mocker.patch("management.api.agent.agent.update_agent_info_impl", new_callable=AsyncMock,
+                 side_effect=ParameterValidationError("PARAMETER_VALUE_INVALID", "/temperature"))
+    response = config_client.post("/agent/update", json={"agent_id": 1}, headers=mock_auth_header)
+    assert response.status_code == 422
+    assert response.json()["detail"] == {"code": "PARAMETER_VALUE_INVALID", "field": "/temperature"}
+
+
 def test_update_agent_info_api_exception(mocker, mock_auth_header):
     """Test update_agent_info_api exception handling."""
     mock_update_agent = mocker.patch(
-        "apps.agent_app.update_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.update_agent_info_impl", new_callable=AsyncMock)
     mock_update_agent.side_effect = Exception("Test error")
 
     response = config_client.post(
@@ -1241,7 +1132,7 @@ def test_update_agent_info_api_returns_agent_quota_error(mocker, mock_auth_heade
         current_count=1000,
     )
     mock_update_agent = mocker.patch(
-        "apps.agent_app.update_agent_info_impl", new_callable=AsyncMock,
+        "management.api.agent.agent.update_agent_info_impl", new_callable=AsyncMock,
         side_effect=limit_error,
     )
 
@@ -1262,9 +1153,9 @@ def test_update_agent_info_api_returns_agent_quota_error(mocker, mock_auth_heade
 
 def test_delete_agent_api_success(mocker, mock_auth_header):
     """Test delete_agent_api success case without tenant_id query parameter."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_delete_agent = mocker.patch(
-        "apps.agent_app.delete_agent_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.delete_agent_impl", new_callable=AsyncMock)
     # Mock return values
     mock_get_user_info.return_value = ("test_user", "test_tenant", "en")
     mock_delete_agent.return_value = None
@@ -1285,9 +1176,9 @@ def test_delete_agent_api_success(mocker, mock_auth_header):
 
 def test_delete_agent_api_with_explicit_tenant_id(mocker, mock_auth_header):
     """Test delete_agent_api success case with explicit tenant_id query parameter."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_delete_agent = mocker.patch(
-        "apps.agent_app.delete_agent_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.delete_agent_impl", new_callable=AsyncMock)
     # Mock return values - auth tenant_id is different from explicit tenant_id
     mock_get_user_info.return_value = ("test_user", "auth_tenant", "en")
     mock_delete_agent.return_value = None
@@ -1308,10 +1199,10 @@ def test_delete_agent_api_with_explicit_tenant_id(mocker, mock_auth_header):
 
 def test_delete_agent_api_exception(mocker, mock_auth_header):
     """Test delete_agent_api exception handling."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_delete_agent = mocker.patch(
-        "apps.agent_app.delete_agent_impl", new_callable=AsyncMock)
-    mock_logger = mocker.patch("apps.agent_app.logger")
+        "management.api.agent.agent.delete_agent_impl", new_callable=AsyncMock)
+    mock_logger = mocker.patch("management.api.agent.agent.logger")
     mock_get_user_info.return_value = ("test_user", "test_tenant", "en")
     mock_delete_agent.side_effect = Exception("Test error")
 
@@ -1330,10 +1221,10 @@ def test_delete_agent_api_exception(mocker, mock_auth_header):
 def test_delete_agent_api_exception_with_explicit_tenant_id(mocker, mock_auth_header):
     """Test delete_agent_api exception handling with explicit tenant_id query parameter."""
     # Setup mocks using pytest-mock
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_delete_agent = mocker.patch(
-        "apps.agent_app.delete_agent_impl", new_callable=AsyncMock)
-    mock_logger = mocker.patch("apps.agent_app.logger")
+        "management.api.agent.agent.delete_agent_impl", new_callable=AsyncMock)
+    mock_logger = mocker.patch("management.api.agent.agent.logger")
     # Mock return values and exception
     mock_get_user_info.return_value = ("test_user", "auth_tenant", "en")
     mock_delete_agent.side_effect = Exception(
@@ -1365,7 +1256,7 @@ def test_delete_agent_api_exception_with_explicit_tenant_id(mocker, mock_auth_he
 def test_export_agent_api_success(mocker, mock_auth_header):
     """Test export_agent_api success case returning JSON."""
     mock_export_agent = mocker.patch(
-        "apps.agent_app.export_agent_with_skills_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.export_agent_with_skills_impl", new_callable=AsyncMock)
     mock_export_agent.return_value = {"agent_id": 123, "name": "Test Agent"}
 
     response = config_client.post(
@@ -1376,7 +1267,7 @@ def test_export_agent_api_success(mocker, mock_auth_header):
 
     assert response.status_code == 200
     mock_export_agent.assert_called_once_with(
-        123, mock_auth_header["Authorization"])
+        123, AuthenticatedIdentity("test_user", "test_tenant"))
     assert response.json()["code"] == 0
     assert response.json()["message"] == "success"
 
@@ -1384,7 +1275,7 @@ def test_export_agent_api_success(mocker, mock_auth_header):
 def test_export_agent_api_success_with_zip(mocker, mock_auth_header):
     """Test export_agent_api success case returning ZIP file."""
     mock_export_agent = mocker.patch(
-        "apps.agent_app.export_agent_with_skills_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.export_agent_with_skills_impl", new_callable=AsyncMock)
     mock_export_agent.return_value = {
         "_zip": True,
         "data": b"PK\x03\x04test zip content",
@@ -1406,7 +1297,7 @@ def test_export_agent_api_success_with_zip(mocker, mock_auth_header):
 def test_export_agent_api_success_with_zip_default_filename(mocker, mock_auth_header):
     """Test export_agent_api ZIP response with default filename."""
     mock_export_agent = mocker.patch(
-        "apps.agent_app.export_agent_with_skills_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.export_agent_with_skills_impl", new_callable=AsyncMock)
     mock_export_agent.return_value = {
         "_zip": True,
         "data": b"PK\x03\x04minimal zip",
@@ -1428,7 +1319,7 @@ def test_export_agent_api_success_with_zip_non_ascii_filename(mocker, mock_auth_
     from urllib.parse import quote
 
     mock_export_agent = mocker.patch(
-        "apps.agent_app.export_agent_with_skills_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.export_agent_with_skills_impl", new_callable=AsyncMock)
     mock_export_agent.return_value = {
         "_zip": True,
         "data": b"PK\x03\x04zip content",
@@ -1450,7 +1341,7 @@ def test_export_agent_api_success_with_zip_non_ascii_filename(mocker, mock_auth_
 def test_export_agent_api_exception(mocker, mock_auth_header):
     """Test export_agent_api exception handling."""
     mock_export_agent = mocker.patch(
-        "apps.agent_app.export_agent_with_skills_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.export_agent_with_skills_impl", new_callable=AsyncMock)
     mock_export_agent.side_effect = Exception("Test error")
 
     response = config_client.post(
@@ -1469,7 +1360,7 @@ def test_export_agent_api_exception(mocker, mock_auth_header):
 
 def test_check_skills_api_returns_conflicts(mocker, mock_auth_header):
     """Skill conflict precheck returns service results without importing data."""
-    mock_check = mocker.patch("apps.agent_app.check_skill_conflicts_impl")
+    mock_check = mocker.patch("management.api.agent.agent.check_skill_conflicts_impl")
     mock_check.return_value = [{
         "skill_name": "SkillA",
         "suggested_new_name": "SkillA 副本",
@@ -1490,14 +1381,14 @@ def test_check_skills_api_returns_conflicts(mocker, mock_auth_header):
     }
     mock_check.assert_called_once_with(
         ["SkillA", "SkillB"],
-        mock_auth_header["Authorization"],
+        AuthenticatedIdentity("test_user", "test_tenant"),
     )
 
 
 def test_check_skills_api_error(mocker, mock_auth_header):
     """Skill conflict precheck maps unexpected failures to a server error."""
     mocker.patch(
-        "apps.agent_app.check_skill_conflicts_impl",
+        "management.api.agent.agent.check_skill_conflicts_impl",
         side_effect=Exception("database unavailable"),
     )
 
@@ -1514,7 +1405,7 @@ def test_check_skills_api_error(mocker, mock_auth_header):
 def test_import_agent_api_success_without_skills(mocker, mock_auth_header):
     """Test import_agent_api success case without skills."""
     mock_import_agent = mocker.patch(
-        "apps.agent_app.import_agent_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.import_agent_impl", new_callable=AsyncMock)
     mock_import_agent.return_value = {123: 456}
 
     response = config_client.post(
@@ -1559,7 +1450,7 @@ def test_import_agent_api_returns_agent_quota_error(mocker, mock_auth_header):
         current_count=1000,
     )
     mock_import_agent = mocker.patch(
-        "apps.agent_app.import_agent_impl",
+        "management.api.agent.agent.import_agent_impl",
         new_callable=AsyncMock,
         side_effect=limit_error,
     )
@@ -1596,7 +1487,7 @@ def test_import_agent_api_returns_agent_quota_error(mocker, mock_auth_header):
 def test_import_agent_api_success_with_skills(mocker, mock_auth_header):
     """Test import_agent_api success case with skills."""
     mock_import_with_skills = mocker.patch(
-        "apps.agent_app.import_agent_with_skills_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.import_agent_with_skills_impl", new_callable=AsyncMock)
     mock_import_with_skills.return_value = {123: 456}
 
     response = config_client.post(
@@ -1639,9 +1530,9 @@ def test_import_agent_api_success_with_skills(mocker, mock_auth_header):
 
 def test_import_agent_api_duplicate_error(mocker, mock_auth_header):
     """Test import_agent_api with SkillDuplicateError."""
-    from consts.exceptions import SkillDuplicateError
+    from contracts.errors.exceptions import SkillDuplicateError
     mock_import_agent = mocker.patch(
-        "apps.agent_app.import_agent_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.import_agent_impl", new_callable=AsyncMock)
     mock_import_agent.side_effect = SkillDuplicateError(
         duplicate_names=["skill1", "skill2"],
         skill_conflicts=[{
@@ -1683,7 +1574,7 @@ def test_import_agent_api_duplicate_error(mocker, mock_auth_header):
 def test_import_agent_api_exception(mocker, mock_auth_header):
     """Test import_agent_api exception handling."""
     mock_import_agent = mocker.patch(
-        "apps.agent_app.import_agent_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.import_agent_impl", new_callable=AsyncMock)
     mock_import_agent.side_effect = Exception("Test error")
 
     response = config_client.post(
@@ -1722,9 +1613,9 @@ def test_list_agent_page_api_forwards_filters_and_returns_paged_agents(
     mocker, mock_auth_header
 ):
     """The paged list endpoint delegates filters after resolving the caller."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_list_agent_page = mocker.patch(
-        "apps.agent_app.list_agent_page_impl", new_callable=AsyncMock, create=True
+        "management.api.agent.agent.list_agent_page_impl", new_callable=AsyncMock, create=True
     )
     mock_get_user_info.return_value = ("test_user", "auth_tenant", "en")
     mock_list_agent_page.return_value = {
@@ -1774,11 +1665,11 @@ def test_list_agent_page_api_forwards_filters_and_returns_paged_agents(
 def test_list_agent_page_api_forwards_publish_time_sort(mocker, mock_auth_header):
     """The latest-published-first selector is forwarded to the service."""
     mocker.patch(
-        "apps.agent_app.get_current_user_info",
+        "management.api.agent.agent.get_current_user_info",
         return_value=("test_user", "auth_tenant", "en"),
     )
     mock_list = mocker.patch(
-        "apps.agent_app.list_agent_page_impl", new_callable=AsyncMock
+        "management.api.agent.agent.list_agent_page_impl", new_callable=AsyncMock
     )
     mock_list.return_value = {
         "items": [],
@@ -1799,11 +1690,11 @@ def test_list_agent_page_api_forwards_creator_and_structured_tag_filters(
     mocker, mock_auth_header
 ):
     mocker.patch(
-        "apps.agent_app.get_current_user_info",
+        "management.api.agent.agent.get_current_user_info",
         return_value=("test_user", "auth_tenant", "en"),
     )
     mock_list = mocker.patch(
-        "apps.agent_app.list_agent_page_impl", new_callable=AsyncMock
+        "management.api.agent.agent.list_agent_page_impl", new_callable=AsyncMock
     )
     mock_list.return_value = {"items": [], "pagination": {"total": 0}}
 
@@ -1830,12 +1721,12 @@ def test_list_agent_page_api_forwards_creator_and_asset_owner_tenant(
     mocker, mock_auth_header
 ):
     mocker.patch(
-        "apps.agent_app.get_current_user_info",
+        "management.api.agent.agent.get_current_user_info",
         return_value=("test_user", "auth_tenant", "en"),
     )
-    mocker.patch("apps.agent_app.ASSET_OWNER_TENANT_ID", "asset_owner")
+    mocker.patch("management.api.agent.agent.ASSET_OWNER_TENANT_ID", "asset_owner")
     mock_list = mocker.patch(
-        "apps.agent_app.list_agent_page_impl", new_callable=AsyncMock
+        "management.api.agent.agent.list_agent_page_impl", new_callable=AsyncMock
     )
     mock_list.return_value = {"items": [], "pagination": {"total": 0}}
 
@@ -1855,11 +1746,11 @@ def test_list_agent_page_api_forwards_creator_and_asset_owner_tenant(
 
 def test_list_agent_page_api_rejects_invalid_tag_predicates(mocker, mock_auth_header):
     mocker.patch(
-        "apps.agent_app.get_current_user_info",
+        "management.api.agent.agent.get_current_user_info",
         return_value=("test_user", "auth_tenant", "en"),
     )
     mock_list = mocker.patch(
-        "apps.agent_app.list_agent_page_impl", new_callable=AsyncMock
+        "management.api.agent.agent.list_agent_page_impl", new_callable=AsyncMock
     )
 
     response = config_client.get(
@@ -1875,15 +1766,15 @@ def test_list_agent_page_api_rejects_invalid_tag_predicates(mocker, mock_auth_he
 
 def test_list_agent_page_api_hides_unexpected_error(mocker, mock_auth_header):
     mocker.patch(
-        "apps.agent_app.get_current_user_info",
+        "management.api.agent.agent.get_current_user_info",
         return_value=("test_user", "auth_tenant", "en"),
     )
     mock_list = mocker.patch(
-        "apps.agent_app.list_agent_page_impl",
+        "management.api.agent.agent.list_agent_page_impl",
         new_callable=AsyncMock,
         side_effect=RuntimeError("lookup failed"),
     )
-    log_error = mocker.patch("apps.agent_app.logger.error")
+    log_error = mocker.patch("management.api.agent.agent.logger.error")
 
     response = config_client.get("/agent/list/page", headers=mock_auth_header)
 
@@ -1895,9 +1786,9 @@ def test_list_agent_page_api_hides_unexpected_error(mocker, mock_auth_header):
 
 def test_list_all_agent_info_api_success(mocker, mock_auth_header):
     """Test list_all_agent_info_api success case without tenant_id."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_list_all_agent = mocker.patch(
-        "apps.agent_app.list_all_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.list_all_agent_info_impl", new_callable=AsyncMock)
     # Mock return values
     mock_get_user_info.return_value = ("test_user", "test_tenant", "en")
     mock_list_all_agent.return_value = [
@@ -1921,9 +1812,9 @@ def test_list_all_agent_info_api_success(mocker, mock_auth_header):
 
 def test_list_all_agent_info_api_with_explicit_tenant_id(mocker, mock_auth_header):
     """Test list_all_agent_info_api success case with explicit tenant_id."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_list_all_agent = mocker.patch(
-        "apps.agent_app.list_all_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.list_all_agent_info_impl", new_callable=AsyncMock)
     # Mock return values - auth tenant_id is different from explicit tenant_id
     mock_get_user_info.return_value = ("test_user", "auth_tenant", "en")
     mock_list_all_agent.return_value = [{"agent_id": 3, "name": "Agent 3"}]
@@ -1943,9 +1834,9 @@ def test_list_all_agent_info_api_with_explicit_tenant_id(mocker, mock_auth_heade
 
 def test_list_all_agent_info_api_asset_owner_tenant_single_query(mocker, mock_auth_header):
     """Asset-owner tenant callers only query their own tenant (no merge)."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_list_all_agent = mocker.patch(
-        "apps.agent_app.list_all_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.list_all_agent_info_impl", new_callable=AsyncMock)
     mock_get_user_info.return_value = ("ao_user", ASSET_OWNER_TENANT_ID, "en")
     mock_list_all_agent.return_value = [{"agent_id": 1, "name": "AO Agent"}]
 
@@ -1960,9 +1851,9 @@ def test_list_all_agent_info_api_asset_owner_tenant_single_query(mocker, mock_au
 
 def test_list_all_agent_info_api_exception(mocker, mock_auth_header):
     """Test list_all_agent_info_api exception handling."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_list_all_agent = mocker.patch(
-        "apps.agent_app.list_all_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.list_all_agent_info_impl", new_callable=AsyncMock)
     # Mock return values and exception
     mock_get_user_info.return_value = ("test_user", "test_tenant", "en")
     mock_list_all_agent.side_effect = Exception("Test error")
@@ -1979,9 +1870,9 @@ def test_list_all_agent_info_api_exception(mocker, mock_auth_header):
 def test_list_all_agent_info_api_exception_with_explicit_tenant_id(mocker, mock_auth_header):
     """Test list_all_agent_info_api exception handling with explicit tenant_id query parameter."""
     # Setup mocks using pytest-mock
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_list_all_agent = mocker.patch(
-        "apps.agent_app.list_all_agent_info_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.list_all_agent_info_impl", new_callable=AsyncMock)
     # Mock return values and exception
     mock_get_user_info.return_value = ("test_user", "auth_tenant", "en")
     mock_list_all_agent.side_effect = Exception(
@@ -2010,7 +1901,7 @@ async def test_export_agent_api_detailed(mocker, mock_auth_header):
     """Detailed testing of export_agent_api function, including ConversationResponse construction"""
     # Setup mocks using pytest-mock
     mock_export_agent = mocker.patch(
-        "apps.agent_app.export_agent_with_skills_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.export_agent_with_skills_impl", new_callable=AsyncMock)
 
     # Setup mocks - return complex JSON data
     agent_data = {
@@ -2033,7 +1924,7 @@ async def test_export_agent_api_detailed(mocker, mock_auth_header):
     # Assertions
     assert response.status_code == 200
     mock_export_agent.assert_called_once_with(
-        456, mock_auth_header["Authorization"])
+        456, AuthenticatedIdentity("test_user", "test_tenant"))
 
     # Verify correct construction of ConversationResponse
     response_data = response.json()
@@ -2047,7 +1938,7 @@ async def test_export_agent_api_empty_response(mocker, mock_auth_header):
     """Test export_agent_api handling empty response"""
     # Setup mocks using pytest-mock
     mock_export_agent = mocker.patch(
-        "apps.agent_app.export_agent_with_skills_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.export_agent_with_skills_impl", new_callable=AsyncMock)
 
     # Setup mock to return empty data
     mock_export_agent.return_value = {}
@@ -2062,7 +1953,7 @@ async def test_export_agent_api_empty_response(mocker, mock_auth_header):
     # Verify
     assert response.status_code == 200
     mock_export_agent.assert_called_once_with(
-        789, mock_auth_header["Authorization"])
+        789, AuthenticatedIdentity("test_user", "test_tenant"))
 
     # Verify empty data can also be correctly wrapped in ConversationResponse
     response_data = response.json()
@@ -2079,7 +1970,7 @@ def _alias_services_for_tests():
     import sys
     try:
         import backend.services as b_services
-        import management.services.agent.service as b_agent_service
+        from management.services.agent import service as b_agent_service
         # Map both the package and submodule for compatibility
         sys.modules['services'] = b_services
         sys.modules['management.services.agent.service'] = b_agent_service
@@ -2090,8 +1981,8 @@ def _alias_services_for_tests():
 
 def test_get_agent_call_relationship_api_success(mocker, mock_auth_header):
     """Test get_agent_call_relationship_api success case."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_impl = mocker.patch("apps.agent_app.get_agent_call_relationship_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_impl = mocker.patch("management.api.agent.agent.get_agent_call_relationship_impl")
     mock_get_user_id.return_value = ("user_id_x", "tenant_abc")
     mock_impl.return_value = {
         "agent_id": 1,
@@ -2110,8 +2001,8 @@ def test_get_agent_call_relationship_api_success(mocker, mock_auth_header):
 
 def test_get_agent_call_relationship_api_exception(mocker, mock_auth_header):
     """Test get_agent_call_relationship_api exception handling."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_impl = mocker.patch("apps.agent_app.get_agent_call_relationship_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_impl = mocker.patch("management.api.agent.agent.get_agent_call_relationship_impl")
     mock_get_user_id.return_value = ("user_id_x", "tenant_abc")
     mock_impl.side_effect = Exception("boom")
 
@@ -2129,7 +2020,7 @@ def test_get_agent_call_relationship_api_exception(mocker, mock_auth_header):
 def test_check_agent_name_batch_api_success(mocker, mock_auth_header):
     """Test check_agent_name_batch_api success case."""
     mock_impl = mocker.patch(
-        "apps.agent_app.check_agent_name_conflict_batch_impl",
+        "management.api.agent.agent.check_agent_name_conflict_batch_impl",
         new_callable=AsyncMock,
     )
     mock_impl.return_value = [{"name_conflict": True}]
@@ -2152,7 +2043,7 @@ def test_check_agent_name_batch_api_success(mocker, mock_auth_header):
 def test_check_agent_name_batch_api_bad_request(mocker, mock_auth_header):
     """Test check_agent_name_batch_api with ValueError."""
     mock_impl = mocker.patch(
-        "apps.agent_app.check_agent_name_conflict_batch_impl",
+        "management.api.agent.agent.check_agent_name_conflict_batch_impl",
         new_callable=AsyncMock,
     )
     mock_impl.side_effect = ValueError("bad payload")
@@ -2170,7 +2061,7 @@ def test_check_agent_name_batch_api_bad_request(mocker, mock_auth_header):
 def test_check_agent_name_batch_api_error(mocker, mock_auth_header):
     """Test check_agent_name_batch_api with general exception."""
     mock_impl = mocker.patch(
-        "apps.agent_app.check_agent_name_conflict_batch_impl",
+        "management.api.agent.agent.check_agent_name_conflict_batch_impl",
         new_callable=AsyncMock,
     )
     mock_impl.side_effect = Exception("unexpected")
@@ -2192,7 +2083,7 @@ def test_check_agent_name_batch_api_error(mocker, mock_auth_header):
 def test_regenerate_agent_name_batch_api_success(mocker, mock_auth_header):
     """Test regenerate_agent_name_batch_api success case."""
     mock_impl = mocker.patch(
-        "apps.agent_app.regenerate_agent_name_batch_impl",
+        "management.api.agent.agent.regenerate_agent_name_batch_impl",
         new_callable=AsyncMock,
     )
     mock_impl.return_value = [
@@ -2217,7 +2108,7 @@ def test_regenerate_agent_name_batch_api_success(mocker, mock_auth_header):
 def test_regenerate_agent_name_batch_api_bad_request(mocker, mock_auth_header):
     """Test regenerate_agent_name_batch_api with ValueError."""
     mock_impl = mocker.patch(
-        "apps.agent_app.regenerate_agent_name_batch_impl",
+        "management.api.agent.agent.regenerate_agent_name_batch_impl",
         new_callable=AsyncMock,
     )
     mock_impl.side_effect = ValueError("invalid")
@@ -2235,7 +2126,7 @@ def test_regenerate_agent_name_batch_api_bad_request(mocker, mock_auth_header):
 def test_regenerate_agent_name_batch_api_error(mocker, mock_auth_header):
     """Test regenerate_agent_name_batch_api with general exception."""
     mock_impl = mocker.patch(
-        "apps.agent_app.regenerate_agent_name_batch_impl",
+        "management.api.agent.agent.regenerate_agent_name_batch_impl",
         new_callable=AsyncMock,
     )
     mock_impl.side_effect = Exception("boom")
@@ -2256,9 +2147,9 @@ def test_regenerate_agent_name_batch_api_error(mocker, mock_auth_header):
 
 def test_clear_agent_new_mark_api_success(mocker, mock_auth_header):
     """Test clear_agent_new_mark_api success case."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_clear_agent_new_mark = mocker.patch(
-        "apps.agent_app.clear_agent_new_mark_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.clear_agent_new_mark_impl", new_callable=AsyncMock)
 
     mock_get_user_info.return_value = (
         "test_user_id", "test_tenant_id", "extra_info")
@@ -2279,10 +2170,10 @@ def test_clear_agent_new_mark_api_success(mocker, mock_auth_header):
 
 def test_clear_agent_new_mark_api_exception(mocker, mock_auth_header):
     """Test clear_agent_new_mark_api exception handling."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_clear_agent_new_mark = mocker.patch(
-        "apps.agent_app.clear_agent_new_mark_impl", new_callable=AsyncMock)
-    mock_logger = mocker.patch("apps.agent_app.logger")
+        "management.api.agent.agent.clear_agent_new_mark_impl", new_callable=AsyncMock)
+    mock_logger = mocker.patch("management.api.agent.agent.logger")
 
     mock_get_user_info.return_value = (
         "test_user_id", "test_tenant_id", "extra_info")
@@ -2305,8 +2196,8 @@ def test_clear_agent_new_mark_api_exception(mocker, mock_auth_header):
 
 def test_publish_version_api_success(mocker, mock_auth_header):
     """Test publish_version_api success case."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_publish_version = mocker.patch("apps.agent_app.publish_version_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_publish_version = mocker.patch("management.api.agent.agent.publish_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_publish_version.return_value = {
@@ -2337,8 +2228,8 @@ def test_publish_version_api_success(mocker, mock_auth_header):
 
 def test_publish_version_api_ignores_publish_as_a2a_request_field(mocker, mock_auth_header):
     """Test publish_version_api does not accept publish_as_a2a as an API option."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_publish_version = mocker.patch("apps.agent_app.publish_version_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_publish_version = mocker.patch("management.api.agent.agent.publish_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_publish_version.return_value = {"success": True, "version_no": 1}
@@ -2360,8 +2251,8 @@ def test_publish_version_api_ignores_publish_as_a2a_request_field(mocker, mock_a
 
 def test_publish_version_api_bad_request(mocker, mock_auth_header):
     """Test publish_version_api with ValueError."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_publish_version = mocker.patch("apps.agent_app.publish_version_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_publish_version = mocker.patch("management.api.agent.agent.publish_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_publish_version.side_effect = ValueError("Agent not found")
@@ -2378,8 +2269,8 @@ def test_publish_version_api_bad_request(mocker, mock_auth_header):
 
 def test_publish_version_api_exception(mocker, mock_auth_header):
     """Test publish_version_api with general exception."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_publish_version = mocker.patch("apps.agent_app.publish_version_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_publish_version = mocker.patch("management.api.agent.agent.publish_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_publish_version.side_effect = Exception("Database error")
@@ -2396,9 +2287,9 @@ def test_publish_version_api_exception(mocker, mock_auth_header):
 
 def test_compare_versions_api_success(mocker, mock_auth_header):
     """Test compare_versions_api success case."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_compare_versions = mocker.patch(
-        "apps.agent_app.compare_versions_impl")
+        "management.api.agent.agent.compare_versions_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_compare_versions.return_value = {
@@ -2421,9 +2312,9 @@ def test_compare_versions_api_success(mocker, mock_auth_header):
 
 def test_compare_versions_api_bad_request(mocker, mock_auth_header):
     """Test compare_versions_api with ValueError."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_compare_versions = mocker.patch(
-        "apps.agent_app.compare_versions_impl")
+        "management.api.agent.agent.compare_versions_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_compare_versions.side_effect = ValueError("Version not found")
@@ -2440,9 +2331,9 @@ def test_compare_versions_api_bad_request(mocker, mock_auth_header):
 
 def test_compare_versions_api_exception(mocker, mock_auth_header):
     """Test compare_versions_api with general exception."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_compare_versions = mocker.patch(
-        "apps.agent_app.compare_versions_impl")
+        "management.api.agent.agent.compare_versions_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_compare_versions.side_effect = Exception("Database error")
@@ -2459,9 +2350,9 @@ def test_compare_versions_api_exception(mocker, mock_auth_header):
 
 def test_get_version_list_api_success(mocker, mock_auth_header):
     """Test get_version_list_api success case."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_get_version_list = mocker.patch(
-        "apps.agent_app.get_version_list_impl")
+        "management.api.agent.agent.get_version_list_impl")
 
     mock_get_user_info.return_value = ("test_user_id", "test_tenant_id", "en")
     mock_get_version_list.return_value = {
@@ -2484,9 +2375,9 @@ def test_get_version_list_api_success(mocker, mock_auth_header):
 
 def test_get_version_list_api_with_explicit_tenant_id(mocker, mock_auth_header):
     """Test get_version_list_api with explicit tenant_id."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_get_version_list = mocker.patch(
-        "apps.agent_app.get_version_list_impl")
+        "management.api.agent.agent.get_version_list_impl")
 
     mock_get_user_info.return_value = ("test_user_id", "auth_tenant_id", "en")
     mock_get_version_list.return_value = {"versions": []}
@@ -2505,9 +2396,9 @@ def test_get_version_list_api_with_explicit_tenant_id(mocker, mock_auth_header):
 
 def test_get_version_list_api_exception(mocker, mock_auth_header):
     """Test get_version_list_api with exception."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_get_version_list = mocker.patch(
-        "apps.agent_app.get_version_list_impl")
+        "management.api.agent.agent.get_version_list_impl")
 
     mock_get_user_info.return_value = ("test_user_id", "test_tenant_id", "en")
     mock_get_version_list.side_effect = Exception("Database error")
@@ -2523,8 +2414,8 @@ def test_get_version_list_api_exception(mocker, mock_auth_header):
 
 def test_get_version_api_success(mocker, mock_auth_header):
     """Test get_version_api success case."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_get_version = mocker.patch("apps.agent_app.get_version_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_get_version = mocker.patch("management.api.agent.agent.get_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_get_version.return_value = {
@@ -2547,8 +2438,8 @@ def test_get_version_api_success(mocker, mock_auth_header):
 
 def test_get_version_api_not_found(mocker, mock_auth_header):
     """Test get_version_api with ValueError (not found)."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_get_version = mocker.patch("apps.agent_app.get_version_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_get_version = mocker.patch("management.api.agent.agent.get_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_get_version.side_effect = ValueError("Version not found")
@@ -2564,8 +2455,8 @@ def test_get_version_api_not_found(mocker, mock_auth_header):
 
 def test_get_version_api_exception(mocker, mock_auth_header):
     """Test get_version_api with general exception."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_get_version = mocker.patch("apps.agent_app.get_version_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_get_version = mocker.patch("management.api.agent.agent.get_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_get_version.side_effect = Exception("Database error")
@@ -2581,9 +2472,9 @@ def test_get_version_api_exception(mocker, mock_auth_header):
 
 def test_get_version_detail_api_success(mocker, mock_auth_header):
     """Test get_version_detail_api success case."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_version_detail = mocker.patch(
-        "apps.agent_app._get_version_detail_or_draft")
+        "management.api.agent.agent._get_version_detail_or_draft")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_get_version_detail.return_value = {
@@ -2608,9 +2499,9 @@ def test_get_version_detail_api_success(mocker, mock_auth_header):
 
 def test_get_version_detail_api_draft_version_success(mocker, mock_auth_header):
     """Test get_version_detail_api with draft version_no=0."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_version_detail = mocker.patch(
-        "apps.agent_app._get_version_detail_or_draft")
+        "management.api.agent.agent._get_version_detail_or_draft")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_get_version_detail.return_value = {
@@ -2637,9 +2528,9 @@ def test_get_version_detail_api_draft_version_success(mocker, mock_auth_header):
 
 def test_get_version_detail_api_not_found(mocker, mock_auth_header):
     """Test get_version_detail_api with ValueError (not found)."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_version_detail = mocker.patch(
-        "apps.agent_app._get_version_detail_or_draft")
+        "management.api.agent.agent._get_version_detail_or_draft")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_get_version_detail.side_effect = ValueError("Version not found")
@@ -2655,9 +2546,9 @@ def test_get_version_detail_api_not_found(mocker, mock_auth_header):
 
 def test_get_version_detail_api_exception(mocker, mock_auth_header):
     """Test get_version_detail_api with general exception."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_version_detail = mocker.patch(
-        "apps.agent_app._get_version_detail_or_draft")
+        "management.api.agent.agent._get_version_detail_or_draft")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_get_version_detail.side_effect = Exception("Database error")
@@ -2673,9 +2564,9 @@ def test_get_version_detail_api_exception(mocker, mock_auth_header):
 
 def test_rollback_version_api_success(mocker, mock_auth_header):
     """Test rollback_version_api success case."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_rollback_version = mocker.patch(
-        "apps.agent_app.rollback_version_impl")
+        "management.api.agent.agent.rollback_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_rollback_version.return_value = {
@@ -2698,9 +2589,9 @@ def test_rollback_version_api_success(mocker, mock_auth_header):
 
 def test_rollback_version_api_bad_request(mocker, mock_auth_header):
     """Test rollback_version_api with ValueError."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_rollback_version = mocker.patch(
-        "apps.agent_app.rollback_version_impl")
+        "management.api.agent.agent.rollback_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_rollback_version.side_effect = ValueError("Version not found")
@@ -2716,9 +2607,9 @@ def test_rollback_version_api_bad_request(mocker, mock_auth_header):
 
 def test_rollback_version_api_exception(mocker, mock_auth_header):
     """Test rollback_version_api with general exception."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_rollback_version = mocker.patch(
-        "apps.agent_app.rollback_version_impl")
+        "management.api.agent.agent.rollback_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_rollback_version.side_effect = Exception("Database error")
@@ -2734,9 +2625,9 @@ def test_rollback_version_api_exception(mocker, mock_auth_header):
 
 def test_update_version_status_api_success(mocker, mock_auth_header):
     """Test update_version_status_api success case."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_update_version_status = mocker.patch(
-        "apps.agent_app.update_version_status_impl")
+        "management.api.agent.agent.update_version_status_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_update_version_status.return_value = {
@@ -2760,9 +2651,9 @@ def test_update_version_status_api_success(mocker, mock_auth_header):
 
 def test_update_version_status_api_bad_request(mocker, mock_auth_header):
     """Test update_version_status_api with ValueError."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_update_version_status = mocker.patch(
-        "apps.agent_app.update_version_status_impl")
+        "management.api.agent.agent.update_version_status_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_update_version_status.side_effect = ValueError("Invalid status")
@@ -2779,9 +2670,9 @@ def test_update_version_status_api_bad_request(mocker, mock_auth_header):
 
 def test_update_version_status_api_exception(mocker, mock_auth_header):
     """Test update_version_status_api with general exception."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_update_version_status = mocker.patch(
-        "apps.agent_app.update_version_status_impl")
+        "management.api.agent.agent.update_version_status_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_update_version_status.side_effect = Exception("Database error")
@@ -2798,8 +2689,8 @@ def test_update_version_status_api_exception(mocker, mock_auth_header):
 
 def test_update_version_api_success(mocker, mock_auth_header):
     """Test update_version_api success case."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_update_version = mocker.patch("apps.agent_app.update_version_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_update_version = mocker.patch("management.api.agent.agent.update_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_update_version.return_value = {
@@ -2824,8 +2715,8 @@ def test_update_version_api_success(mocker, mock_auth_header):
 
 def test_update_version_api_bad_request(mocker, mock_auth_header):
     """Test update_version_api with ValueError."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_update_version = mocker.patch("apps.agent_app.update_version_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_update_version = mocker.patch("management.api.agent.agent.update_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_update_version.side_effect = ValueError("No changes to update")
@@ -2842,8 +2733,8 @@ def test_update_version_api_bad_request(mocker, mock_auth_header):
 
 def test_update_version_api_exception(mocker, mock_auth_header):
     """Test update_version_api with general exception."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_update_version = mocker.patch("apps.agent_app.update_version_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_update_version = mocker.patch("management.api.agent.agent.update_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_update_version.side_effect = Exception("Database error")
@@ -2860,8 +2751,8 @@ def test_update_version_api_exception(mocker, mock_auth_header):
 
 def test_delete_version_api_success(mocker, mock_auth_header):
     """Test delete_version_api success case."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_delete_version = mocker.patch("apps.agent_app.delete_version_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_delete_version = mocker.patch("management.api.agent.agent.delete_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_delete_version.return_value = {
@@ -2883,8 +2774,8 @@ def test_delete_version_api_success(mocker, mock_auth_header):
 
 def test_delete_version_api_bad_request(mocker, mock_auth_header):
     """Test delete_version_api with ValueError."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_delete_version = mocker.patch("apps.agent_app.delete_version_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_delete_version = mocker.patch("management.api.agent.agent.delete_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_delete_version.side_effect = ValueError("Cannot delete draft version")
@@ -2900,8 +2791,8 @@ def test_delete_version_api_bad_request(mocker, mock_auth_header):
 
 def test_delete_version_api_exception(mocker, mock_auth_header):
     """Test delete_version_api with general exception."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
-    mock_delete_version = mocker.patch("apps.agent_app.delete_version_impl")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
+    mock_delete_version = mocker.patch("management.api.agent.agent.delete_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_delete_version.side_effect = Exception("Database error")
@@ -2917,9 +2808,9 @@ def test_delete_version_api_exception(mocker, mock_auth_header):
 
 def test_get_current_version_api_success(mocker, mock_auth_header):
     """Test get_current_version_api success case."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_current_version = mocker.patch(
-        "apps.agent_app.get_current_version_impl")
+        "management.api.agent.agent.get_current_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_get_current_version.return_value = {
@@ -2941,9 +2832,9 @@ def test_get_current_version_api_success(mocker, mock_auth_header):
 
 def test_get_current_version_api_not_found(mocker, mock_auth_header):
     """Test get_current_version_api with ValueError (not found)."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_current_version = mocker.patch(
-        "apps.agent_app.get_current_version_impl")
+        "management.api.agent.agent.get_current_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_get_current_version.side_effect = ValueError(
@@ -2960,9 +2851,9 @@ def test_get_current_version_api_not_found(mocker, mock_auth_header):
 
 def test_get_current_version_api_exception(mocker, mock_auth_header):
     """Test get_current_version_api with general exception."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_get_current_version = mocker.patch(
-        "apps.agent_app.get_current_version_impl")
+        "management.api.agent.agent.get_current_version_impl")
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_get_current_version.side_effect = Exception("Database error")
@@ -2978,9 +2869,9 @@ def test_get_current_version_api_exception(mocker, mock_auth_header):
 
 def test_list_published_agents_api_success(mocker, mock_auth_header):
     """Test list_published_agents_api success case."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_list_published_agents = mocker.patch(
-        "apps.agent_app.list_published_agents_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.list_published_agents_impl", new_callable=AsyncMock)
 
     mock_get_user_info.return_value = ("test_user_id", "test_tenant_id", "en")
     mock_list_published_agents.side_effect = [
@@ -3006,9 +2897,9 @@ def test_list_published_agents_api_success(mocker, mock_auth_header):
 
 def test_list_published_agents_api_asset_owner_tenant_single_query(mocker, mock_auth_header):
     """Asset-owner tenant callers only query published agents once (no merge)."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_list_published_agents = mocker.patch(
-        "apps.agent_app.list_published_agents_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.list_published_agents_impl", new_callable=AsyncMock)
     mock_get_user_info.return_value = ("ao_user", ASSET_OWNER_TENANT_ID, "en")
     mock_list_published_agents.return_value = [
         {"agent_id": 1, "name": "AO Agent", "published_version_no": 1},
@@ -3025,9 +2916,9 @@ def test_list_published_agents_api_asset_owner_tenant_single_query(mocker, mock_
 
 def test_list_published_agents_api_exception(mocker, mock_auth_header):
     """Test list_published_agents_api with exception."""
-    mock_get_user_info = mocker.patch("apps.agent_app.get_current_user_info")
+    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
     mock_list_published_agents = mocker.patch(
-        "apps.agent_app.list_published_agents_impl", new_callable=AsyncMock)
+        "management.api.agent.agent.list_published_agents_impl", new_callable=AsyncMock)
 
     mock_get_user_info.return_value = ("test_user_id", "test_tenant_id", "en")
     mock_list_published_agents.side_effect = Exception("Database error")
@@ -3047,9 +2938,9 @@ def test_list_published_agents_api_exception(mocker, mock_auth_header):
 
 def test_get_agent_knowledge_capabilities_api_success(mocker, mock_auth_header):
     """get_agent_knowledge_capabilities_api returns the resolved capability tree."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_caps = mocker.patch(
-        "apps.agent_app.get_agent_knowledge_capabilities")
+        "management.api.agent.agent.get_agent_knowledge_capabilities")
     mock_get_user_id.return_value = ("user-1", "tenant-1")
     mock_caps.return_value = {
         "local": [{"index_name": "idx-a"}],
@@ -3072,9 +2963,9 @@ def test_get_agent_knowledge_capabilities_api_success(mocker, mock_auth_header):
 
 def test_get_agent_knowledge_capabilities_api_with_version(mocker, mock_auth_header):
     """version_no query parameter is forwarded to the resolver."""
-    mock_get_user_id = mocker.patch("apps.agent_app.get_current_user_id")
+    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_caps = mocker.patch(
-        "apps.agent_app.get_agent_knowledge_capabilities")
+        "management.api.agent.agent.get_agent_knowledge_capabilities")
     mock_get_user_id.return_value = ("user-1", "tenant-1")
     mock_caps.return_value = {}
 
@@ -3091,10 +2982,10 @@ def test_get_agent_knowledge_capabilities_api_with_version(mocker, mock_auth_hea
 
 def test_get_agent_knowledge_capabilities_api_value_error(mocker, mock_auth_header):
     """ValueError from the resolver maps to 404."""
-    mocker.patch("apps.agent_app.get_current_user_id",
+    mocker.patch("management.api.agent.agent.get_current_user_id",
                  return_value=("user-1", "tenant-1"))
     mocker.patch(
-        "apps.agent_app.get_agent_knowledge_capabilities",
+        "management.api.agent.agent.get_agent_knowledge_capabilities",
         side_effect=ValueError("agent not found"),
     )
 
@@ -3116,8 +3007,8 @@ def test_get_agent_knowledge_capabilities_api_value_error(mocker, mock_auth_head
     ],
 )
 def test_upload_agent_icon_api_error_mapping(mocker, mock_auth_header, error, expected_status, detail):
-    mocker.patch("apps.agent_app.get_current_user_id", return_value=("user-1", "tenant-1"))
-    mocker.patch("apps.agent_app.upload_agent_icon_impl", new_callable=AsyncMock, side_effect=error)
+    mocker.patch("management.api.agent.agent.get_current_user_id", return_value=("user-1", "tenant-1"))
+    mocker.patch("management.api.agent.agent.upload_agent_icon_impl", new_callable=AsyncMock, side_effect=error)
 
     response = config_client.post(
         "/agent/7/icon",
@@ -3130,9 +3021,9 @@ def test_upload_agent_icon_api_error_mapping(mocker, mock_auth_header, error, ex
 
 
 def test_upload_agent_icon_api_success(mocker, mock_auth_header):
-    mocker.patch("apps.agent_app.get_current_user_id", return_value=("user-1", "tenant-1"))
+    mocker.patch("management.api.agent.agent.get_current_user_id", return_value=("user-1", "tenant-1"))
     upload_impl = mocker.patch(
-        "apps.agent_app.upload_agent_icon_impl",
+        "management.api.agent.agent.upload_agent_icon_impl",
         new_callable=AsyncMock,
         return_value={"icon_url": "/api/agent/7/icon", "content_type": "image/png"},
     )
@@ -3157,9 +3048,9 @@ def test_upload_agent_icon_api_success(mocker, mock_auth_header):
 
 
 def test_get_agent_icon_api_success(mocker, mock_auth_header):
-    mocker.patch("apps.agent_app.get_current_user_id", return_value=("user-1", "tenant-1"))
+    mocker.patch("management.api.agent.agent.get_current_user_id", return_value=("user-1", "tenant-1"))
     get_impl = mocker.patch(
-        "apps.agent_app.get_agent_icon_impl",
+        "management.api.agent.agent.get_agent_icon_impl",
         new_callable=AsyncMock,
         return_value=(b"image-bytes", "image/webp"),
     )
@@ -3178,9 +3069,9 @@ def test_get_agent_icon_api_success(mocker, mock_auth_header):
 
 
 def test_get_agent_icon_api_not_found(mocker, mock_auth_header):
-    mocker.patch("apps.agent_app.get_current_user_id", return_value=("user-1", "tenant-1"))
+    mocker.patch("management.api.agent.agent.get_current_user_id", return_value=("user-1", "tenant-1"))
     mocker.patch(
-        "apps.agent_app.get_agent_icon_impl",
+        "management.api.agent.agent.get_agent_icon_impl",
         new_callable=AsyncMock,
         side_effect=FileNotFoundError("Agent icon not found"),
     )
@@ -3192,9 +3083,9 @@ def test_get_agent_icon_api_not_found(mocker, mock_auth_header):
 
 
 def test_get_agent_icon_api_internal_error(mocker, mock_auth_header):
-    mocker.patch("apps.agent_app.get_current_user_id", return_value=("user-1", "tenant-1"))
+    mocker.patch("management.api.agent.agent.get_current_user_id", return_value=("user-1", "tenant-1"))
     mocker.patch(
-        "apps.agent_app.get_agent_icon_impl",
+        "management.api.agent.agent.get_agent_icon_impl",
         new_callable=AsyncMock,
         side_effect=RuntimeError("storage unavailable"),
     )
@@ -3214,10 +3105,10 @@ def test_update_agent_info_api_emits_audit_entry(mocker, mock_auth_header, caplo
     """Successful agent update records an identifier-only audit line."""
     import logging
 
-    mocker.patch("apps.agent_app.update_agent_info_impl", new_callable=AsyncMock,
+    mocker.patch("management.api.agent.agent.update_agent_info_impl", new_callable=AsyncMock,
                  return_value={"updated": True})
     mocker.patch(
-        "apps.agent_app.get_current_user_id",
+        "management.api.agent.agent.get_current_user_id",
         return_value=("test_user", "test_tenant"),
     )
 
@@ -3246,12 +3137,12 @@ def test_upload_agent_icon_api_emits_audit_entry(mocker, mock_auth_header, caplo
     import logging
 
     mocker.patch(
-        "apps.agent_app.upload_agent_icon_impl",
+        "management.api.agent.agent.upload_agent_icon_impl",
         new_callable=AsyncMock,
         return_value={"icon_url": "/agent/7/icon/x"},
     )
     mocker.patch(
-        "apps.agent_app.get_current_user_id",
+        "management.api.agent.agent.get_current_user_id",
         return_value=("test_user", "test_tenant"),
     )
 
@@ -3277,10 +3168,10 @@ def test_import_agent_api_emits_audit_entry_without_payload(mocker, mock_auth_he
     """Successful import records identifiers and counts, not the agent payload."""
     import logging
 
-    mocker.patch("apps.agent_app.import_agent_impl", new_callable=AsyncMock,
+    mocker.patch("management.api.agent.agent.import_agent_impl", new_callable=AsyncMock,
                  return_value={123: 456})
     mocker.patch(
-        "apps.agent_app.get_current_user_id",
+        "management.api.agent.agent.get_current_user_id",
         return_value=("test_user", "test_tenant"),
     )
 
@@ -3326,9 +3217,9 @@ def test_publish_version_api_emits_audit_entry(mocker, mock_auth_header, caplog)
     """Successful publish records agent_id and version name."""
     import logging
 
-    mocker.patch("apps.agent_app.get_current_user_id",
+    mocker.patch("management.api.agent.agent.get_current_user_id",
                  return_value=("test_user", "test_tenant"))
-    mocker.patch("apps.agent_app.publish_version_impl", return_value={"version_no": 1})
+    mocker.patch("management.api.agent.agent.publish_version_impl", return_value={"version_no": 1})
 
     with caplog.at_level(logging.INFO, logger="audit.security"):
         response = config_client.post(

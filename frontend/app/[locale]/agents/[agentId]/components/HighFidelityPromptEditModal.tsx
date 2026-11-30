@@ -2,11 +2,9 @@
 
 "use client";
 
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { StandardModal } from "@/components/common/StandardModal";
-import { StandardButton } from "@/components/common/StandardButton";
+import { Button, Modal } from "antd";
 import HighFidelityTextArea from "./HighFidelityTextArea";
 
 interface HighFidelityPromptEditModalProps {
@@ -14,7 +12,7 @@ interface HighFidelityPromptEditModalProps {
   content: string;
   readOnly: boolean;
   onClose: () => void;
-  onSave: (content: string) => void;
+  onChange: (content: string) => void;
 }
 
 export default function HighFidelityPromptEditModal({
@@ -22,40 +20,31 @@ export default function HighFidelityPromptEditModal({
   content,
   readOnly,
   onClose,
-  onSave,
+  onChange,
 }: HighFidelityPromptEditModalProps) {
   const { t } = useTranslation("common");
-  const [editContent, setEditContent] = useState(content);
 
   return (
-    <StandardModal
+    <Modal
       open
       title={title}
       width={1000}
-      closeLabel={t("common.close")}
-      cancelText={t("common.cancel")}
-      confirmText={t("common.confirm")}
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      centered
+      closable={{ "aria-label": t("common.close") }}
+      styles={{
+        body: { maxHeight: "50vh", overflowY: "auto", paddingBlock: 16 },
       }}
-      onConfirm={() => {
-        if (readOnly) return false;
-        onSave(editContent);
-      }}
+      onCancel={onClose}
       footer={
-        readOnly ? (
-          <div className="flex justify-end">
-            <StandardButton onClick={onClose}>
-              {t("common.close")}
-            </StandardButton>
-          </div>
-        ) : undefined
+        <Button type="primary" onClick={onClose}>
+          {t("common.done")}
+        </Button>
       }
     >
       <HighFidelityTextArea
         limit={100000}
-        value={editContent}
-        onChange={(event) => setEditContent(event.target.value)}
+        value={content}
+        onChange={(event) => onChange(event.target.value)}
         disabled={readOnly}
         aria-label={title}
         classNames={{
@@ -64,6 +53,6 @@ export default function HighFidelityPromptEditModal({
           count: "!bottom-2 !right-3 !text-xs !leading-[22px] !text-[#808080]",
         }}
       />
-    </StandardModal>
+    </Modal>
   );
 }

@@ -10,8 +10,8 @@ import aiofiles
 import requests
 from fastapi import UploadFile
 from nexent.core.concurrency import run_blocking
-from consts.const import LIBREOFFICE_PROFILE_DIR
-from database.attachment_db import get_file_size_from_minio
+from contracts.constants.environment import LIBREOFFICE_PROFILE_DIR
+from management.db.file.attachment import get_file_size_from_minio
 
 logger = logging.getLogger("file_management_utils")
 
@@ -53,7 +53,7 @@ def get_file_size(source_type: str, path_or_url: str) -> int:
 
 
 
-from data_process.services.conversion import (
+from infrastructure.office_conversion import (
     ensure_secure_libreoffice_profile_dir,
     convert_office_to_pdf,
 )

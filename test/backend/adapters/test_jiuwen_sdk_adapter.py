@@ -1,4 +1,6 @@
-"""Unit tests for ``backend.adapters.jiuwen_sdk_adapter``.
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+"""Unit tests for ``adapters.jiuwen_sdk_adapter``.
 
 The adapter module has heavy module-level side effects (installing a
 ``sys.meta_path`` finder, stubbing missing optional dependencies, then doing
@@ -113,7 +115,7 @@ _ensure_openjiuwen_stub()
 # multiple times inside the same pytest session without leaking state.
 # ---------------------------------------------------------------------------
 @pytest.fixture
-def adapter_module(monkeypatch):
+def adapter_module(monkeypatch, request):
     """Import ``adapters.jiuwen_sdk_adapter`` fresh for each test.
 
     The module installs a meta-path finder and writes module-level stubs on
@@ -126,6 +128,7 @@ def adapter_module(monkeypatch):
     # Snapshot of the stub-tree entries we manage.  We re-register them
     # before every test, even if the test deleted them.
     _ensure_openjiuwen_stub()
+    monkeypatch.setattr("importlib.metadata.version", lambda name: getattr(request, "param", "0.1.13"))
 
     sys.modules.pop("adapters.jiuwen_sdk_adapter", None)
     import adapters.jiuwen_sdk_adapter as mod  # noqa: E402,WPS433
@@ -150,6 +153,12 @@ class TestModuleImport:
     def test_bypasser_installed_flag_is_true(self, adapter_module):
         # The module marks the bypasser as installed at import time.
         assert adapter_module._bypasser_installed is True
+
+    @pytest.mark.parametrize("adapter_module", ["0.1.18"], indirect=True)
+    def test_native_version_does_not_install_legacy_import_shims(self, adapter_module):
+        assert adapter_module._needs_legacy_bypass is False
+        assert adapter_module._bypasser_installed is False
+        assert not any(isinstance(finder, adapter_module._JiuwenInitBypasser) for finder in sys.meta_path)
 
     def test_install_jiuwen_bypasser_is_now_a_noop(self, adapter_module):
         # After the import-time install, calling the helper is a no-op that
@@ -444,7 +453,7 @@ class TestBuildJiuwenModelConfigs:
         return ModelRequestConfig, ModelClientConfig
 
     def test_missing_model_raises_jiuwen_error(self, adapter_module, fake_jiuwen_module):
-        from adapters.exception import JiuwenSDKError
+        from contracts.errors.capabilities import JiuwenSDKError
 
         # Give the ``database`` stub a ``__path__`` so that subsequent
         # ``from X import Y`` inside the stub's ``__init__`` resolves through
@@ -456,9 +465,9 @@ class TestBuildJiuwenModelConfigs:
             sys.modules["database"] = _db_pkg
         _db_pkg.__path__ = [str(_BACKEND_DIR / "database")]
 
-        stub = types.ModuleType("database.model_management_db")
+        stub = types.ModuleType("management.db.model.repository")
         stub.__path__ = [str(_BACKEND_DIR / "database")]
-        sys.modules["database.model_management_db"] = stub
+        sys.modules["management.db.model.repository"] = stub
         stub.get_model_by_model_id = lambda *a, **kw: None
 
         # ``from management.services.model.names import get_model_name_from_config`` is
@@ -473,10 +482,10 @@ class TestBuildJiuwenModelConfigs:
 
     def test_default_api_base_and_timeout_when_missing(self, adapter_module, fake_jiuwen_module):
         sys.modules.setdefault(
-            "database.model_management_db",
-            types.ModuleType("database.model_management_db"),
+            "management.db.model.repository",
+            types.ModuleType("management.db.model.repository"),
         )
-        sys.modules["database.model_management_db"].get_model_by_model_id = lambda *a, **kw: {
+        sys.modules["management.db.model.repository"].get_model_by_model_id = lambda *a, **kw: {
             "api_key": "k",
             "base_url": "  ",  # blank -> default
             "model_name": "m",
@@ -503,10 +512,10 @@ class TestBuildJiuwenModelConfigs:
 
     def test_ssl_verify_disabled_when_cert_missing(self, adapter_module, fake_jiuwen_module):
         sys.modules.setdefault(
-            "database.model_management_db",
-            types.ModuleType("database.model_management_db"),
+            "management.db.model.repository",
+            types.ModuleType("management.db.model.repository"),
         )
-        sys.modules["database.model_management_db"].get_model_by_model_id = lambda *a, **kw: {
+        sys.modules["management.db.model.repository"].get_model_by_model_id = lambda *a, **kw: {
             "api_key": "k",
             "base_url": "https://x",
             "model_name": "m",
@@ -528,10 +537,10 @@ class TestBuildJiuwenModelConfigs:
 
     def test_custom_timeout_and_ssl_cert_propagate(self, adapter_module, fake_jiuwen_module):
         sys.modules.setdefault(
-            "database.model_management_db",
-            types.ModuleType("database.model_management_db"),
+            "management.db.model.repository",
+            types.ModuleType("management.db.model.repository"),
         )
-        sys.modules["database.model_management_db"].get_model_by_model_id = lambda *a, **kw: {
+        sys.modules["management.db.model.repository"].get_model_by_model_id = lambda *a, **kw: {
             "api_key": "k",
             "base_url": "https://x",
             "model_name": "m",
@@ -559,7 +568,7 @@ class TestBuildJiuwenModelConfigs:
 
 class TestJiuwenSDKAdapterEnsure:
     def test_ensure_available_imports_openjiuwen(self, adapter_module, monkeypatch):
-        from adapters.exception import JiuwenSDKError
+        from contracts.errors.capabilities import JiuwenSDKError
 
         # The simplest way to simulate ``openjiuwen`` being uninstalled is
         # to delete the cached module so the ``import openjiuwen`` statement
@@ -588,7 +597,7 @@ class TestJiuwenSDKAdapterGenerate:
     def test_generate_raises_not_implemented(self, adapter_module):
         # ``generate`` is a stub: it should always raise ``JiuwenSDKError``
         # with a "not implemented" message.
-        from adapters.exception import JiuwenSDKError
+        from contracts.errors.capabilities import JiuwenSDKError
 
         adapter = adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")
         with pytest.raises(JiuwenSDKError, match="尚未实现"):
@@ -737,6 +746,27 @@ def _patch_build_configs(adapter_module):
 
 
 class TestEvaluateSemanticConsistency:
+    def test_injected_judge_does_not_create_provider_client(self, adapter_module, monkeypatch):
+        build = MagicMock(side_effect=AssertionError("Provider configuration must stay in Runtime"))
+        monkeypatch.setattr(adapter_module, "build_jiuwen_model_configs", build)
+        _build_metric_mock(adapter_module, invoke_response_content="", judge_payload={"result": True, "reason": "一致"})
+        module = types.ModuleType("openjiuwen.agent_evolving.evaluator.templates")
+        module.LLM_METRIC_TEMPLATE = MagicMock()
+        message = types.SimpleNamespace(role="user", content="judge prompt")
+        module.LLM_METRIC_TEMPLATE.format.return_value.format.return_value.to_messages.return_value = [message]
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+        invoke = MagicMock(return_value='{"result": true, "reason": "一致"}')
+        adapter = adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")
+
+        score, reason = adapter.evaluate_semantic_consistency(
+            question="q", expected_answer="a", model_answer="b", judge_invoker=invoke,
+        )
+
+        assert (score, reason) == (1.0, "一致")
+        invoke.assert_called_once_with([message])
+        assert "judge prompt" in message.content
+        build.assert_not_called()
+
     def test_result_true_string_returns_score_one(self, adapter_module):
         # LLM says result="true" → score 1.0.
         _patch_build_configs(adapter_module)
@@ -794,7 +824,7 @@ class TestEvaluateSemanticConsistency:
         assert reason == "失败"
 
     def test_non_dict_payload_raises(self, adapter_module):
-        from adapters.exception import JiuwenSDKError
+        from contracts.errors.capabilities import JiuwenSDKError
 
         _patch_build_configs(adapter_module)
         _build_metric_mock(
@@ -855,7 +885,7 @@ class TestOptimize:
         assert result == "new prompt"
 
     def test_none_result_raises(self, adapter_module):
-        from adapters.exception import JiuwenSDKError
+        from contracts.errors.capabilities import JiuwenSDKError
 
         _patch_ensure_available(adapter_module)
         _patch_lazy_builders(adapter_module, MagicMock(), MagicMock())
@@ -867,7 +897,7 @@ class TestOptimize:
             adapter.optimize(prompt="p", feedback="f")
 
     def test_exception_is_wrapped_as_jiuwen_sdk_error(self, adapter_module):
-        from adapters.exception import JiuwenSDKError
+        from contracts.errors.capabilities import JiuwenSDKError
 
         _patch_ensure_available(adapter_module)
         _patch_lazy_builders(adapter_module, MagicMock(), MagicMock())
@@ -902,7 +932,7 @@ class TestOptimizeBadcase:
         assert kwargs["language"] == "zh-CN"
 
     def test_none_result_raises(self, adapter_module):
-        from adapters.exception import JiuwenSDKError
+        from contracts.errors.capabilities import JiuwenSDKError
 
         _patch_ensure_available(adapter_module)
         _patch_lazy_builders(adapter_module, MagicMock(), MagicMock())
@@ -915,7 +945,7 @@ class TestOptimizeBadcase:
             adapter.optimize_badcase(prompt="p", bad_cases=[MagicMock()])
 
     def test_exception_is_wrapped_as_jiuwen_sdk_error(self, adapter_module):
-        from adapters.exception import JiuwenSDKError
+        from contracts.errors.capabilities import JiuwenSDKError
 
         _patch_ensure_available(adapter_module)
         _patch_lazy_builders(adapter_module, MagicMock(), MagicMock())
@@ -935,7 +965,7 @@ class TestOptimizeBadcase:
 
 class TestLazyImportJiuwen:
     def test_missing_openjiuwen_raises_jiuwen_error(self, adapter_module, monkeypatch):
-        from adapters.exception import JiuwenSDKError
+        from contracts.errors.capabilities import JiuwenSDKError
 
         # Force the import statement inside ``_lazy_import_jiuwen`` to raise
         # by overriding ``__import__`` for the duration of the call.  We
@@ -1079,7 +1109,7 @@ class TestRunAsyncLoopRunning:
 
 class TestEvaluateSemanticConsistencyLLMPath:
     def test_invoke_exception_raises_jiuwen_error(self, adapter_module):
-        from adapters.exception import JiuwenSDKError
+        from contracts.errors.capabilities import JiuwenSDKError
 
         llm_as_judge_mod = types.ModuleType(
             "openjiuwen.agent_evolving.evaluator.metrics.llm_as_judge"
@@ -1125,7 +1155,7 @@ class TestEvaluateSemanticConsistencyLLMPath:
             )
 
     def test_parse_exception_raises_jiuwen_error(self, adapter_module):
-        from adapters.exception import JiuwenSDKError
+        from contracts.errors.capabilities import JiuwenSDKError
 
         llm_as_judge_mod = types.ModuleType(
             "openjiuwen.agent_evolving.evaluator.metrics.llm_as_judge"
@@ -1432,7 +1462,7 @@ class TestJiuwenInitBypasserFindSpec:
         # Provide a fake real openjiuwen package with __path__ so the finder
         # gets past the ``import openjiuwen`` line.
         real_pkg = types.ModuleType("openjiuwen")
-        real_pkg.__path__ = [str(adapter_module.__file__).rsplit("adapters", 1)[0]]
+        real_pkg.__path__ = [str(Path(adapter_module.__file__).parent)]
         monkeypatch.setitem(sys.modules, "openjiuwen", real_pkg)
 
         finder = _JiuwenInitBypasser()
@@ -1690,7 +1720,7 @@ class TestLazyImportJiuwenBuilders:
     def test_raises_jiuwen_sdk_error_when_openjiuwen_missing(
         self, adapter_module, monkeypatch,
     ):
-        from adapters.exception import JiuwenSDKError
+        from contracts.errors.capabilities import JiuwenSDKError
 
         monkeypatch.setattr(
             adapter_module, "_install_jiuwen_bypasser", lambda: True,
@@ -1716,7 +1746,7 @@ class TestEvaluateSemanticConsistencyImportFailure:
     raises — caught and re-raised as ``JiuwenSDKError`` (line 599-604)."""
 
     def test_import_failure_raises_jiuwen_sdk_error(self, adapter_module, monkeypatch):
-        from adapters.exception import JiuwenSDKError
+        from contracts.errors.capabilities import JiuwenSDKError
 
         # Make the import of LLMAsJudgeMetric fail by injecting a broken module.
         bad_module = types.ModuleType(
