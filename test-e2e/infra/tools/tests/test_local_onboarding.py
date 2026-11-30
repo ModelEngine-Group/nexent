@@ -86,6 +86,7 @@ class LocalOnboardingTests(unittest.TestCase):
             plan = json.loads(output.getvalue())
             sdk_install = next(row for row in plan if row["argv"][:3] == ["uv", "pip", "install"])
             self.assertIn("test-venv", " ".join(sdk_install["argv"]))
+            self.assertTrue(sdk_install["argv"][-1].endswith("sdk[performance]"))
             self.assertNotIn("--no-deps", sdk_install["argv"])
             self.assertNotIn("backend-venv", output.getvalue())
             self.assertFalse(home.exists())

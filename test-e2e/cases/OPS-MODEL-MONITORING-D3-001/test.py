@@ -157,6 +157,7 @@ def test_model_attempt_publication(ops_store, upstream, monkeypatch):
         _config=SimpleNamespace(provider="local_file", export_traces=True),
         is_enabled=True, tracer=tracer_provider.get_tracer("ops-monitoring-integration"),
         add_span_event=Mock(), set_span_attributes=Mock(), set_openinference_output=Mock(), record_llm_metrics=Mock(),
+        record_model_http_request=Mock(),
     )
     manager.trace_llm_request = lambda *args, **kwargs: manager.tracer.start_as_current_span("logical")
     manager.create_token_tracker = lambda model, span: LLMTokenTracker(manager, model, span)
@@ -174,6 +175,7 @@ def test_model_attempt_publication(ops_store, upstream, monkeypatch):
         tracer_provider.shutdown()
     assert result.usage.total_tokens == 10
     assert len(requests) == 2
+    assert manager.record_model_http_request.call_count == len(requests)
     assert [row["outcome"] for row in observations] == ["started", "failed", "started", "succeeded"]
     assert observations[0]["fact_id"] != observations[2]["fact_id"]
     started = datetime.fromisoformat(observations[0]["started_at"]).astimezone(timezone.utc)

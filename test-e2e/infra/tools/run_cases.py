@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -29,8 +30,10 @@ if __name__ == "__main__" and any(arg == "--test-home" or arg.startswith("--test
         print(str(exc), file=sys.stderr)
         raise SystemExit(2) from None
     if runtime is not None:
-        raise SystemExit(subprocess.call([str(runtime), str(Path(__file__).resolve()), *sys.argv[1:]],
-                                         env=os.environ.copy()))
+        command = [str(runtime), str(Path(__file__).resolve()), *sys.argv[1:]]
+        if os.name != "nt":
+            os.execv(command[0], command)
+        raise SystemExit(subprocess.call(command))
 
 import yaml
 
@@ -77,7 +80,7 @@ def machine_environment(home: Path, repo: Path) -> dict[str, str]:
             # Per-batch parameters injected by the isolated Ops monitoring
             # runtime belong to the current run only; a stale value persisted in
             # machine config must never override the parent process injection.
-            if key.startswith(OPS_MONITORING_ENV_PREFIX):
+            if key.startswith(OPS_MONITORING_ENV_PREFIX) and key in os.environ:
                 continue
             # Export only the registered provider settings, not mock control
             # ports/secrets or arbitrary names from the optional service file.
@@ -495,6 +498,10 @@ def _ensure_ops_monitoring_runtime(module, repo: Path, home: Path, case_ids: lis
         raise
 
 
+def _interrupt_on_term(signum, frame):
+    raise KeyboardInterrupt
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case_ids", nargs="*")
@@ -540,11 +547,13 @@ def main() -> int:
             command.extend(["--case", case_id])
         return subprocess.run(command, cwd=repo, env=env, check=False).returncode
     ops_monitoring = _load_ops_monitoring_runtime()
-    runtime, runtime_error = _ensure_ops_monitoring_runtime(ops_monitoring, repo, home, args.case_ids)
     monitoring_ids = set(ops_monitoring.OPS_MONITORING_CASE_IDS)
+    runtime = None
     failed = 0
     data_files = []
+    previous_handler = signal.signal(signal.SIGTERM, _interrupt_on_term)
     try:
+        runtime, runtime_error = _ensure_ops_monitoring_runtime(ops_monitoring, repo, home, args.case_ids)
         for case_id in dict.fromkeys(args.case_ids):
             if runtime_error and case_id in monitoring_ids:
                 print(f"{case_id}: BLOCKED_BY_DEPENDENCY: {runtime_error}")
@@ -560,9 +569,12 @@ def main() -> int:
             if args.coverage and cases[case_id]["execution"]["implementations"][0]["framework"] == "pytest":
                 data_files.append(result_dir / "coverage/python/.coverage")
     finally:
-        if runtime is not None and not runtime.cleanup():
-            print("Ops monitoring runtime cleanup failed; inspect machine-local cleanup-record.json", file=sys.stderr)
-            failed += 1
+        try:
+            if runtime is not None and not runtime.cleanup():
+                print("Ops monitoring runtime cleanup failed; inspect machine-local cleanup-record.json", file=sys.stderr)
+                failed += 1
+        finally:
+            signal.signal(signal.SIGTERM, previous_handler)
     if data_files:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         directory = home / "runs/repository-local" / f"{stamp}-d1-coverage"
@@ -574,6 +586,8 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
     except ValueError as exc:
         print(f"Runner configuration error: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc

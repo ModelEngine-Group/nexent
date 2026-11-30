@@ -130,14 +130,14 @@ class EnvironmentGuardTests(unittest.TestCase):
             self.assertEqual(env["OPS_MONITORING_TEST_POSTGRES_PASSWORD"], "runtime-secret")
             self.assertEqual(env["OPS_MONITORING_TEST_ISOLATED"], "1")
 
-    def test_stale_daily_env_cannot_enable_isolation_by_itself(self):
+    def test_machine_config_remains_available_without_process_injection(self):
         with tempfile.TemporaryDirectory() as temporary:
             home = self._home(Path(temporary), "OPS_MONITORING_TEST_ISOLATED=1\n"
                                                 "OPS_MONITORING_TEST_POSTGRES_HOST=192.0.2.1\n")
             with patch.dict(os.environ, {}, clear=True):
                 env = run_cases.machine_environment(home, home)
-            self.assertNotIn("OPS_MONITORING_TEST_ISOLATED", env)
-            self.assertNotIn("OPS_MONITORING_TEST_POSTGRES_HOST", env)
+            self.assertEqual(env["OPS_MONITORING_TEST_ISOLATED"], "1")
+            self.assertEqual(env["OPS_MONITORING_TEST_POSTGRES_HOST"], "192.0.2.1")
 
 
 class RuntimeLifecycleTests(unittest.TestCase):
@@ -330,17 +330,18 @@ class RunnerIntegrationTests(unittest.TestCase):
             runtime = OpsMonitoringRuntime(repo)
             runtime.postgres_port, runtime.es_port = 32768, 32769
             runtime._isolated = True
+            machine_env = {runtime_module.ENV_ISOLATED: "1", runtime_module.ENV_POSTGRES_PORT: "54321"}
             with patch.object(sys, "argv", ["run_cases.py", d3, d5, "--test-home", str(home)]), \
                     patch.object(run_cases, "repository_root", return_value=repo), \
                     patch.object(run_cases, "inspect", return_value=([], {"cases": records})), \
-                    patch.object(run_cases, "machine_environment", return_value={}), \
+                    patch.object(run_cases, "machine_environment", return_value=machine_env), \
                     patch.object(deployment_exceptions, "catalog", return_value={"cases": {}}), \
                     patch.object(run_cases, "_ensure_ops_monitoring_runtime", return_value=(runtime, None)), \
                     patch.object(runtime, "cleanup", return_value=True), \
                     patch.object(run_cases, "run_one", return_value=(d3, "PASS", home)) as run_one:
                 self.assertEqual(run_cases.main(), 0)
-            self.assertEqual([call.args[3].get(runtime_module.ENV_ISOLATED) for call in run_one.call_args_list],
-                             ["1", None])
+            self.assertEqual(run_one.call_args_list[0].args[3][runtime_module.ENV_POSTGRES_PORT], "32768")
+            self.assertEqual(run_one.call_args_list[1].args[3], machine_env)
 
     def test_targeted_runner_skips_runtime_for_unrelated_cases(self):
         from shared import ops_monitoring_runtime as module
@@ -392,20 +393,29 @@ class RunnerIntegrationTests(unittest.TestCase):
             self.assertEqual(blocked, {}, "interrupt must not be recorded as a dependency block")
             self.assertFalse((directory / "d0/ops-monitoring-runtime.json").exists())
 
-    def test_targeted_runner_startup_interrupt_is_re_raised_after_cleanup(self):
+    def test_targeted_runner_sigterm_during_startup_cleans_up_and_restores_handler(self):
+        import signal
+        import deployment_exceptions
         from shared import ops_monitoring_runtime as module
 
+        case_id = "OPS-MODEL-MONITORING-D3-001"
+        records = [{"case_id": case_id, "stage": "D3", "status": "active", "execution": {"test": True}}]
+        previous_handler = signal.getsignal(signal.SIGTERM)
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary) / "repo"
             home = Path(temporary) / "home"
-            cleaned = []
-            with patch.object(module.OpsMonitoringRuntime, "start", side_effect=KeyboardInterrupt), \
-                    patch.object(module.OpsMonitoringRuntime, "cleanup",
-                                 side_effect=lambda: cleaned.append(True) or True):
+            with patch.object(sys, "argv", ["run_cases.py", case_id, "--test-home", str(home)]), \
+                    patch.object(run_cases, "repository_root", return_value=repo), \
+                    patch.object(run_cases, "inspect", return_value=([], {"cases": records})), \
+                    patch.object(run_cases, "machine_environment", return_value={}), \
+                    patch.object(deployment_exceptions, "catalog", return_value={"cases": {}}), \
+                    patch.object(module.OpsMonitoringRuntime, "start",
+                                 side_effect=lambda: signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)), \
+                    patch.object(module.OpsMonitoringRuntime, "cleanup", return_value=True) as cleanup:
                 with self.assertRaises(KeyboardInterrupt):
-                    run_cases._ensure_ops_monitoring_runtime(
-                        module, repo, home, list(OPS_MONITORING_CASE_IDS))
-            self.assertTrue(cleaned, "interrupt must reclaim batch resources before propagating")
+                    run_cases.main()
+            cleanup.assert_called_once_with()
+        self.assertIs(signal.getsignal(signal.SIGTERM), previous_handler)
 
 
 class MigrationHelperTests(unittest.TestCase):
