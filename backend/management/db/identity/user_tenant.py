@@ -465,38 +465,3 @@ def soft_delete_users_by_tenant_id(tenant_id: str, deleted_by: str) -> bool:
 
         logger.info(f"Soft deleted {result} user-tenant relationships for tenant {tenant_id}")
         return result > 0
-
-
-def relocate_membership(user_id: str, from_tenant_id: str, to_tenant_id: str, actor: str) -> bool:
-    """Move an existing membership to another tenant, preserving the account.
-
-    Creation quotas are deliberately not re-checked: this moves an identity
-    that already exists rather than adding one, so the platform-wide SU limit
-    would otherwise reject the move while the source membership is still active.
-    """
-    with get_db_session() as session:
-        lock_tenants(session, [from_tenant_id, to_tenant_id])
-        session.query(UserTenant).filter(
-            UserTenant.user_id == user_id,
-            UserTenant.tenant_id == from_tenant_id,
-            UserTenant.delete_flag == "N",
-        ).update(
-            {"delete_flag": "Y", "updated_by": actor, "update_time": "NOW()"},
-            synchronize_session=False,
-        )
-        # (user_id, tenant_id) is unique, so a previous membership in the target
-        # tenant must be revived instead of inserted.
-        existing = session.query(UserTenant).filter(
-            UserTenant.user_id == user_id,
-            UserTenant.tenant_id == to_tenant_id,
-        ).first()
-        if existing:
-            existing.delete_flag = "N"
-            existing.updated_by = actor
-        else:
-            session.add(
-                UserTenant(user_id=user_id, tenant_id=to_tenant_id, created_by=actor, updated_by=actor)
-            )
-        session.flush()
-        logger.info(f"Relocated membership of {user_id} from {from_tenant_id} to {to_tenant_id}")
-        return True

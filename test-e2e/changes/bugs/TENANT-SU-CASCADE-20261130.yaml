@@ -5,27 +5,27 @@ change:
   bug_id: TENANT-SU-CASCADE-20261130
   title: Deleting a tenant disabled the platform super administrator
   description: >-
-    Keep platform-scoped special identities out of the tenant-delete cascade, guard the
-    account-disable primitive itself, and relocate the surviving membership so the account
-    keeps a usable tenant context.
+    Return the super administrator to a platform-scoped, tenant-less membership so no
+    tenant cascade can select it, and guard the account-disable primitive itself.
   observed_behavior: >-
     DELETE /tenants/{id} cascaded into delete_user_and_cleanup and delete_account for every
     member including the SU, clearing password_hash, setting password_login_enabled=false and
     bumping token_version. The SU could no longer sign in (401) and the installation had no
     super administrator left. Reproduced on a local stack against the tenant hosting suadmin.
   expected_behavior: >-
-    Deleting a tenant removes its ordinary members and business resources but never disables an
-    SU or ASSET_OWNER account. The special identity keeps its credentials and is relocated to
-    another active real tenant, provisioning one when none remains.
+    The super administrator belongs to no business tenant, so it is not listed as a tenant
+    member and no tenant deletion can reach it. Deleting a tenant removes its members and
+    business resources without affecting the SU account or its ability to sign in.
   escaped_stage: D3
   coverage_gap:
     type: missing_case
     description: >-
       F-017 owns tenant-delete cascade and already requires D3, but its cases API-024 and API-025
       were read and prove tenant northbound isolation with tenant_a_admin identities. Neither
-      places a special identity inside the deleted tenant nor asserts anything about the SU
-      account afterwards, so no formal case could detect this defect. Traditional UT covered
-      delete_user_and_cleanup resource cleanup but never asserted identity-class protection.
+      asserts anything about the SU account or its tenant membership, so no formal case could
+      detect this defect. Traditional UT covered delete_user_and_cleanup resource cleanup but
+      never asserted identity-class protection, and the bootstrap CLI test actively encoded the
+      defective contract by asserting the SU joins a provisioned business tenant.
   feature_contract_changed: true
   affected_features:
     existing: []
@@ -34,36 +34,55 @@ change:
     retired: []
   affected_cases:
     existing: []
-    added: [TENANT-SU-PRESERVE-D3-001]
+    added: [TENANT-SU-TENANTLESS-D3-001]
     modified: []
     retired: []
   traditional_ut:
-    decision: add
+    decision: strengthen
     behaviors:
+    - bootstrap_super_admin writes an empty tenant_id and provisions no tenant, even when real
+      tenants already exist.
     - delete_account refuses SU and ASSET_OWNER, reading roles from the account row rather than
-      memberships the cascade already soft-deleted, and issues no disabling UPDATE.
+      memberships a cascade already soft-deleted, and issues no disabling UPDATE.
     - Ordinary ADMIN/DEV/USER/OPS accounts are still disabled by the same primitive.
-    - The tenant-wide membership sweep excludes special roles; relocation revives an existing
-      target row, inserts when absent, and locks both tenants.
-    - delete_tenant relocates SU/ASSET_OWNER and cleans only ordinary members; it provisions a
-      home when the last real tenant is deleted and keeps the bulk path for ordinary-only tenants.
+    - The tenant-wide membership sweep excludes special roles.
     reason: >-
-      The unit layer proves the guard and the partition logic directly and was demonstrated to
-      fail against the pre-fix sources. It cannot prove the real HTTP plus PostgreSQL plus
-      credential-grant path, which is the distinct boundary the new D3 case covers.
+      The bootstrap assertion is the regression that detects the defect: the previous fixture
+      asserted the SU joins a provisioned tenant, which is exactly the binding that made the
+      cascade reach it. The account guard and sweep exclusion remain as defence in depth for
+      installations whose SU membership was filled in by hand, the historical failure mode
+      recorded in PR #4364. Runtime tenant resolution for an empty membership is already proven
+      by test_tenant_sentinel_resolution.py::test_gateway_sentinel_falls_back_to_first_active_when_row_still_empty,
+      which is reused unchanged rather than duplicated.
     test_selectors:
+    - test/backend/services/test_local_account_cli.py
     - test/backend/database/test_local_account_persistence.py
     - test/backend/database/test_user_tenant_db.py
-    - test/backend/services/test_tenant_service.py
+    - test/backend/services/test_tenant_sentinel_resolution.py
   notes: >-
-    Not a Simple fix: the change alters permissions and identity state transitions. F-017 gained
-    F-017-RULE-02 because special-identity preservation was previously undefined. API-024 and
-    API-025 were inspected and are unaffected; they are not part of this change's execution
-    selection. The new D3 case is destructive by construction and declares it: ASSET_OWNER
-    invitations are hard-wired to the virtual asset_owner_tenant_id (invitations.py), so only the
-    SU can occupy a deletable business tenant; MAX_SUPER_ADMIN_COUNT defaults to 1; and
-    update_user only replaces roles, so no public API can stage or restore a tenant transfer.
-    Deployment exceptions switch startup flags without changing data roots, so they cannot supply
-    a disposable dataset. The case therefore requires a resettable environment and explicit owner
-    authorization on a shared Daily stack. Responsibility routing resolves through F-017's existing
-    租户与资源权限 category; ownership_catalog.py reports valid coverage with no new mapping.
+    Not a Simple fix: the change alters identity state transitions and adds a data migration.
+    F-017 gained F-017-RULE-02 because tenant-less platform identity was previously undefined.
+    This restores the pre-#4364 membership shape. PR #4364 shipped two independent defences for
+    the empty-tenant statistics bug: the bootstrap real-tenant binding, and
+    resolve_tenant_id_from_user_tenant_record plus _lookup_first_active_tenant. Its own
+    verification records that the resolver alone was tested with tenant_id="" and None and
+    resolved to a real UUID, so removing the binding does not reopen that bug. All four
+    sentinel-resolution sites fall through to that resolver when the stored value is empty
+    (session.py 335-336 and 393-394, authentication.py 215). Remaining direct tenant_id readers
+    either short-circuit for SU or compare snapshot against locked member, which behaves
+    identically for an empty value. ASSET_OWNER already runs this pattern in production.
+    Residual accepted behaviour: the fallback picks the first active tenant, so the SU's scoped
+    view drifts as tenants change; with no real tenant left it returns the sentinel and scoped
+    reads are empty, while the SU can still sign in and create a tenant. Migration
+    v2.9.1_001_su_tenantless_membership.sql clears historical non-empty SU/ASSET_OWNER
+    memberships and is idempotent. It is deliberately numbered above the v2.9.0 bundle:
+    that immutable bundle contains a placeholder-reconciliation section whose stated purpose
+    is to move every active empty/sentinel membership to a real tenant, excluding only
+    ASSET_OWNER and retired accounts, so it re-binds the SU. Deploying this migration as
+    v2.9.0_020 was observed to apply and then be undone 0.24s later by the runner's cascading
+    re-apply of the bundle (updated_by='system'). Sorting after the bundle makes this the last
+    word in the same session; the bundle still re-binds on each cascade re-apply before this
+    file clears it again, so the intermediate churn is expected and the final state is
+    tenant-less. API-024 and API-025 were inspected and are unaffected; they
+    are not part of this change's execution selection. Responsibility routing resolves through
+    F-017's existing 租户与资源权限 category with no new mapping.
