@@ -208,7 +208,7 @@ def runtime_blocks(repo, home, records, *, environment=None):
     return blocked
 
 
-def _ensure_ops_monitoring_runtime(repo, env, records, blocked_runtime, directory):
+def _ensure_ops_monitoring_runtime(repo, records, blocked_runtime, directory):
     """Start the shared isolated Ops monitoring environment once per batch.
 
     Returns the running runtime on success (the caller cleans it up in the
@@ -227,7 +227,7 @@ def _ensure_ops_monitoring_runtime(repo, env, records, blocked_runtime, director
         return None
     runtime = OpsMonitoringRuntime(repo, record_dir=directory / "ops-monitoring")
     try:
-        env.update(runtime.start())
+        runtime.start()
         return runtime
     except Exception as exc:
         reason = f"Isolated Ops monitoring environment unavailable: {type(exc).__name__}: {str(exc)[:500]}"
@@ -595,7 +595,7 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
         blocked_runtime = runtime_blocks(repo, home, records, environment=env)
         for case_id, problems in blocked_assets.items():
             blocked_runtime.setdefault(case_id, []).extend(problems)
-        ops_runtime = _ensure_ops_monitoring_runtime(repo, env, records, blocked_runtime, directory)
+        ops_runtime = _ensure_ops_monitoring_runtime(repo, records, blocked_runtime, directory)
         save(directory / "d0/runtime-preflight.json", {"blocked_cases": blocked_runtime})
         for stage in STAGES:
             state["stages"][stage] = "RUNNING"
@@ -650,8 +650,9 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
                     worker_timeout = case_timeout_seconds(record, settings)
                     if stage == "D4":
                         worker_timeout += D4_WORKER_GRACE_SECONDS
+                    case_env = ops_runtime.case_environment(case_id, env) if ops_runtime is not None else env
                     code = logged([sys.executable, str(Path(__file__)), "worker", "--test-home", str(home),
-                                   "--case", case_id, "--batch-dir", str(directory)], repo, env,
+                                   "--case", case_id, "--batch-dir", str(directory)], repo, case_env,
                                   directory / "logs" / f"{case_id}.log",
                                   worker_timeout)
                     receipt = case_dir / "receipt.json"

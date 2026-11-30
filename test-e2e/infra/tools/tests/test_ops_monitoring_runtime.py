@@ -159,6 +159,16 @@ class RuntimeLifecycleTests(unittest.TestCase):
                 p.start()
             try:
                 env = runtime.start()
+                base_env = {"EXISTING": "value"}
+                for case_id in OPS_MONITORING_CASE_IDS:
+                    self.assertEqual(runtime.case_environment(case_id, base_env), {**base_env, **env})
+                self.assertEqual(
+                    runtime.case_environment("OPS-MODEL-MONITORING-D5-001", base_env),
+                    {"EXISTING": "value"},
+                )
+                self.assertEqual(base_env, {"EXISTING": "value"})
+                with patch.dict(os.environ, env, clear=True):
+                    self.assertEqual(load_ops_monitoring_connection().batch_label, runtime.label)
                 cleaned = runtime.cleanup()
             finally:
                 for p in reversed(patchers):
@@ -307,6 +317,31 @@ class RuntimeLifecycleTests(unittest.TestCase):
 
 
 class RunnerIntegrationTests(unittest.TestCase):
+    def test_targeted_mixed_batch_passes_isolation_only_to_d3(self):
+        import deployment_exceptions
+
+        d3 = "OPS-MODEL-MONITORING-D3-001"
+        d5 = "OPS-MODEL-MONITORING-D5-001"
+        records = [{"case_id": case_id, "stage": stage, "status": "active", "execution": {"test": True}}
+                   for case_id, stage in ((d3, "D3"), (d5, "D5"))]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            repo, home = root / "repo", root / "home"
+            runtime = OpsMonitoringRuntime(repo)
+            runtime.postgres_port, runtime.es_port = 32768, 32769
+            runtime._isolated = True
+            with patch.object(sys, "argv", ["run_cases.py", d3, d5, "--test-home", str(home)]), \
+                    patch.object(run_cases, "repository_root", return_value=repo), \
+                    patch.object(run_cases, "inspect", return_value=([], {"cases": records})), \
+                    patch.object(run_cases, "machine_environment", return_value={}), \
+                    patch.object(deployment_exceptions, "catalog", return_value={"cases": {}}), \
+                    patch.object(run_cases, "_ensure_ops_monitoring_runtime", return_value=(runtime, None)), \
+                    patch.object(runtime, "cleanup", return_value=True), \
+                    patch.object(run_cases, "run_one", return_value=(d3, "PASS", home)) as run_one:
+                self.assertEqual(run_cases.main(), 0)
+            self.assertEqual([call.args[3].get(runtime_module.ENV_ISOLATED) for call in run_one.call_args_list],
+                             ["1", None])
+
     def test_targeted_runner_skips_runtime_for_unrelated_cases(self):
         from shared import ops_monitoring_runtime as module
 
@@ -314,7 +349,7 @@ class RunnerIntegrationTests(unittest.TestCase):
             repo = Path(temporary) / "repo"
             home = Path(temporary) / "home"
             runtime, error = run_cases._ensure_ops_monitoring_runtime(
-                module, repo, home, {}, ["UNRELATED-D3-001"])
+                module, repo, home, ["UNRELATED-D3-001"])
             self.assertIsNone(runtime)
             self.assertIsNone(error)
 
@@ -332,7 +367,7 @@ class RunnerIntegrationTests(unittest.TestCase):
             with patch.object(OpsMonitoringRuntime, "start", side_effect=RuntimeError("docker down")), \
                     patch.object(OpsMonitoringRuntime, "cleanup", return_value=True):
                 blocked: dict = {}
-                result = suite._ensure_ops_monitoring_runtime(repo, {}, records, blocked, directory)
+                result = suite._ensure_ops_monitoring_runtime(repo, records, blocked, directory)
             self.assertIsNone(result)
             self.assertEqual(set(blocked), set(OPS_MONITORING_CASE_IDS))
             self.assertNotIn("OTHER-D3-001", blocked)
@@ -352,7 +387,7 @@ class RunnerIntegrationTests(unittest.TestCase):
                                  side_effect=lambda: cleaned.append(True) or True):
                 blocked: dict = {}
                 with self.assertRaises(KeyboardInterrupt):
-                    suite._ensure_ops_monitoring_runtime(repo, {}, records, blocked, directory)
+                    suite._ensure_ops_monitoring_runtime(repo, records, blocked, directory)
             self.assertTrue(cleaned, "interrupt must reclaim batch resources before propagating")
             self.assertEqual(blocked, {}, "interrupt must not be recorded as a dependency block")
             self.assertFalse((directory / "d0/ops-monitoring-runtime.json").exists())
@@ -369,7 +404,7 @@ class RunnerIntegrationTests(unittest.TestCase):
                                  side_effect=lambda: cleaned.append(True) or True):
                 with self.assertRaises(KeyboardInterrupt):
                     run_cases._ensure_ops_monitoring_runtime(
-                        module, repo, home, {}, list(OPS_MONITORING_CASE_IDS))
+                        module, repo, home, list(OPS_MONITORING_CASE_IDS))
             self.assertTrue(cleaned, "interrupt must reclaim batch resources before propagating")
 
 
@@ -386,6 +421,7 @@ class MigrationHelperTests(unittest.TestCase):
                 postgres_host="127.0.0.1", postgres_port=32768, postgres_db="nexent_ops",
                 postgres_user="postgres", postgres_password="secret", es_host="http://127.0.0.1:32769",
                 postgres_container="nexent-ops-mt-pg-abc", docker_network="nexent-ops-mt-net-abc",
+                batch_label=f"{module.LABEL_KEY}=abc",
             )
             calls = []
             with patch.object(module.shutil, "which", return_value=None), \
@@ -394,6 +430,7 @@ class MigrationHelperTests(unittest.TestCase):
                 module.migrate_ops_database(connection, "ops_temp", repo=repo)
             command, kwargs = calls[0]
             self.assertEqual(command[command.index("--network") + 1], "nexent-ops-mt-net-abc")
+            self.assertEqual(command[command.index("--label") + 1], connection.batch_label)
             self.assertEqual(command[-1], "/repo/deploy/common/run-ops-sql-migrations.sh")
             self.assertIn(module.DEFAULT_MIGRATION_IMAGE, command)
             self.assertNotIn("postgres:16", command)

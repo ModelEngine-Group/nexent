@@ -469,7 +469,7 @@ def _load_ops_monitoring_runtime():
     return ops_monitoring_runtime
 
 
-def _ensure_ops_monitoring_runtime(module, repo: Path, home: Path, env: dict[str, str], case_ids: list[str]):
+def _ensure_ops_monitoring_runtime(module, repo: Path, home: Path, case_ids: list[str]):
     """Start the shared isolated Ops monitoring environment for the direct runner.
 
     Returns ``(runtime, error)``.  When startup fails the runtime object is
@@ -481,7 +481,7 @@ def _ensure_ops_monitoring_runtime(module, repo: Path, home: Path, env: dict[str
     record_dir = home / "runs/repository-local" / f"{stamp}-ops-monitoring"
     runtime = module.OpsMonitoringRuntime(repo, record_dir=record_dir)
     try:
-        env.update(runtime.start())
+        runtime.start()
         return runtime, None
     except Exception as exc:
         return runtime, f"{type(exc).__name__}: {str(exc)[:500]}"
@@ -540,7 +540,7 @@ def main() -> int:
             command.extend(["--case", case_id])
         return subprocess.run(command, cwd=repo, env=env, check=False).returncode
     ops_monitoring = _load_ops_monitoring_runtime()
-    runtime, runtime_error = _ensure_ops_monitoring_runtime(ops_monitoring, repo, home, env, args.case_ids)
+    runtime, runtime_error = _ensure_ops_monitoring_runtime(ops_monitoring, repo, home, args.case_ids)
     monitoring_ids = set(ops_monitoring.OPS_MONITORING_CASE_IDS)
     failed = 0
     data_files = []
@@ -553,7 +553,8 @@ def main() -> int:
             if cases[case_id]["stage"] == "D4":
                 failed += run_prepared_d4_case(case_id, repo, home, env) != 0
                 continue
-            actual_id, status, result_dir = run_one(cases[case_id], repo, home, env, coverage=args.coverage)
+            case_env = runtime.case_environment(case_id, env) if runtime is not None else env
+            actual_id, status, result_dir = run_one(cases[case_id], repo, home, case_env, coverage=args.coverage)
             print(f"{actual_id}: {status}; local evidence: {result_dir}")
             failed += status != "PASS"
             if args.coverage and cases[case_id]["execution"]["implementations"][0]["framework"] == "pytest":

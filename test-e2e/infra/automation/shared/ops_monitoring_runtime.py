@@ -54,6 +54,7 @@ ENV_ES_HOST = ENV_PREFIX + "ES_HOST"
 ENV_ISOLATED = ENV_PREFIX + "ISOLATED"
 ENV_POSTGRES_CONTAINER = ENV_PREFIX + "POSTGRES_CONTAINER"
 ENV_DOCKER_NETWORK = ENV_PREFIX + "DOCKER_NETWORK"
+ENV_BATCH_LABEL = ENV_PREFIX + "BATCH_LABEL"
 
 DEFAULT_POSTGRES_IMAGE = "postgres:15-alpine"
 # The Debian-based postgres:15 (not the alpine variant) ships GNU coreutils
@@ -88,6 +89,7 @@ class OpsMonitoringConnection:
     es_host: str
     postgres_container: str = ""
     docker_network: str = ""
+    batch_label: str = ""
 
 
 class OpsMonitoringRuntimeError(RuntimeError):
@@ -136,12 +138,13 @@ def load_ops_monitoring_connection() -> OpsMonitoringConnection | None:
     es_host = os.environ.get(ENV_ES_HOST, "").strip()
     container = os.environ.get(ENV_POSTGRES_CONTAINER, "").strip()
     network = os.environ.get(ENV_DOCKER_NETWORK, "").strip()
+    batch_label = os.environ.get(ENV_BATCH_LABEL, "").strip()
     if not (host and port.isdigit() and database and user and password and es_host):
         return None
     return OpsMonitoringConnection(
         postgres_host=host, postgres_port=int(port), postgres_db=database,
         postgres_user=user, postgres_password=password, es_host=es_host,
-        postgres_container=container, docker_network=network,
+        postgres_container=container, docker_network=network, batch_label=batch_label,
     )
 
 
@@ -197,15 +200,16 @@ def migrate_ops_database(
     # container (bash + psql + GNU mktemp) on the batch's own network, reaching
     # PostgreSQL by container name on its container port.  No host.docker.internal
     # dependency and no second PostgreSQL major version.
-    if not connection.postgres_container or not connection.docker_network:
+    if not (connection.postgres_container and connection.docker_network and connection.batch_label):
         raise OpsMonitoringRuntimeError(
-            "Cannot run Ops migrations: host psql is missing and no batch PostgreSQL "
-            "container/network is available"
+            "Cannot run Ops migrations: host psql is missing and batch Docker ownership "
+            "information is incomplete"
         )
     command = [
         docker, "run", "--rm",
+        "--label", connection.batch_label,
         "--network", connection.docker_network,
-        "-v", f"{repo}:/repo",
+        "-v", f"{repo}:/repo:ro",
         "-e", "POSTGRES_HOST", "-e", "POSTGRES_PORT", "-e", "POSTGRES_USER",
         "-e", "NEXENT_POSTGRES_PASSWORD", "-e", "OPS_POSTGRES_DB", "-e", "POSTGRES_DB",
         DEFAULT_MIGRATION_IMAGE, "bash", "/repo/deploy/common/run-ops-sql-migrations.sh",
@@ -450,6 +454,7 @@ class OpsMonitoringRuntime:
             es_host=f"http://127.0.0.1:{self.es_port}",
             postgres_container=self.pg_container,
             docker_network=self.network,
+            batch_label=self.label,
         )
 
     def environment(self) -> dict[str, str]:
@@ -462,12 +467,19 @@ class OpsMonitoringRuntime:
             ENV_ES_HOST: f"http://127.0.0.1:{self.es_port}",
             ENV_POSTGRES_CONTAINER: self.pg_container,
             ENV_DOCKER_NETWORK: self.network,
+            ENV_BATCH_LABEL: self.label,
         }
         if self.postgres_port is not None:
             values[ENV_POSTGRES_PORT] = str(self.postgres_port)
         if self._isolated:
             values[ENV_ISOLATED] = "1"
         return values
+
+    def case_environment(self, case_id: str, base_env: dict[str, str]) -> dict[str, str]:
+        """Expose the managed connection only to the monitoring D3 cases."""
+        if self._isolated and case_id in OPS_MONITORING_CASE_IDS:
+            return {**base_env, **self.environment()}
+        return base_env
 
     def start(self) -> dict[str, str]:
         """Prepare the shared environment and return the injected parameters.
