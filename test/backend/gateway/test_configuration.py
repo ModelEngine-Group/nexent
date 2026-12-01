@@ -89,7 +89,10 @@ def test_gateway_imports_only_its_package_and_declared_runtime_libraries():
         for node in ast.walk(tree):
             modules = [node.module] if isinstance(node, ast.ImportFrom) else [item.name for item in node.names] if isinstance(node, ast.Import) else []
             for module in modules:
-                assert module and module.split(".")[0] in allowed, (path, module)
+                assert module and (
+                    module.split(".")[0] in allowed
+                    or module == "backend.http.rotating_file_handler" and path == BACKEND / "gateway/launcher.py"
+                ), (path, module)
                 if module.startswith("infrastructure"):
                     assert module == "infrastructure.rdb.identity", (path, module)
                 assert module not in {f"gateway.identity.{name}" for name in downstream_modules}, (path, module)

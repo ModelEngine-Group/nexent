@@ -21,10 +21,13 @@ def test_backend_dockerfile_does_not_declare_exposed_ports():
 def test_backend_images_package_shared_file_rotation(image):
     dockerfile = (ROOT / f"deploy/images/dockerfiles/{image}/Dockerfile").read_text(encoding="utf-8")
     if image == "main":
-        dockerfile = dockerfile.split("FROM base AS backend-common\n", 1)[1].split("\nFROM ", 1)[0]
+        for service in ("management", "runtime"):
+            target = dockerfile.split(f" AS {service}\n", 1)[1].split("\nFROM ", 1)[0]
+            assert "COPY --link --from=backend-common-files /opt/ /opt/" in target.splitlines()
+        dockerfile = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
     rotate_source = "backend/http/rotating_file_handler.py"
     assert any(
-        rotate_source in line.split()[1:-1]
+        rotate_source in line.split()[1:-1] and line.split()[-1] == "/opt/backend/http/"
         for line in dockerfile.replace("\\\n", " ").splitlines()
         if line.startswith("COPY ")
     )
