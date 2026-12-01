@@ -19,7 +19,14 @@ change:
     precondition (tenant_a_admin sign-in and navigation) and settles the hover-expanded
     rail before clicking save, because protocol-driven fills leave the pointer on the
     rail overlay. (7) Machine-local daily.env gained the container-reachable controlled
-    service hosts required by anchored cases (PW-UI-01).
+    service hosts required by anchored cases (PW-UI-01). (8) The SU EN homepage-branding
+    check navigated to /en/workbench, a route SU no longer holds since the multi-role
+    rework; the guard modal and home redirect to the ops dashboard then blocked every
+    later interaction. The check now uses /en/resource-manage, which SU holds, and the
+    boot observation no longer holds any request across a reload (blocked/failed image
+    exercises the transparent-icon contract). Controlled probes verified the product
+    guard and SU grants behave correctly: stale case route assumption, not a product
+    defect.
   affected_features:
     existing: [V5-PW-UI-01]
     added: []
@@ -44,4 +51,6 @@ change:
     children navigable, localized routes, account control) are preserved. Evidence:
     local batches under runs/repository-daily/2026-12-01T03* show the progression from
     welcome-modal/authz failures to step-level assertions; PW-UI-01 steps 1-5 pass once
-    the controlled-service hosts are configured. Responsibility routing is unchanged.
+    the controlled-service hosts are configured. SYSTEM-BRANDING-D4-001 PASS at
+    2026-12-01T065737…15d0c6da after the SU route fix, completing 12/12 local passes
+    for the Nov 23 batch slice. Responsibility routing is unchanged.
