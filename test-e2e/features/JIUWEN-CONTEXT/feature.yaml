@@ -19,6 +19,9 @@ feature:
   - rule_id: JIUWEN-CONTEXT-RULE-003
     description: Failed or cancelled summarization cannot overwrite valid checkpoints,
       leak another owner history or execute historical tools.
+  - rule_id: JIUWEN-CONTEXT-RULE-004
+    description: An explicitly allowed Jiuwen context profile may compact only
+      its run-local view of authorized history through ContextEngine.
   required_test_stages:
   - D3
   - D4
@@ -26,4 +29,5 @@ feature:
   source:
     requirement_ids:
     - JIUWEN-M4-20261016
+    - JIUWEN-HARNESS-20261201
     spec_path: ../nexent-doc/docs/Developing/runtime-agent-core-factory/design.md

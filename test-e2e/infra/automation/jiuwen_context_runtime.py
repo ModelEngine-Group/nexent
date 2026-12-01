@@ -162,7 +162,7 @@ def record_output(conversation, index, output):
 
 
 async def run_context_scenario(monkeypatch, engine, original="smolagents", protocol="native", cm=False,
-                               fault=None, existing_checkpoint=False):
+                               fault=None, existing_checkpoint=False, native_pilot=False):
     from management.db.agent.repository import search_agent_info_by_agent_id
     from management.db.agent.version import query_current_version_no
     from management.db.conversation.repository import (
@@ -181,7 +181,7 @@ async def run_context_scenario(monkeypatch, engine, original="smolagents", proto
     from nexent.core.agents.context.authorized_input import build_authorized_context_input
     from smolagents import Tool
 
-    changed = "jiuwen" if original == "smolagents" else "smolagents"
+    changed = "jiuwen" if native_pilot or original == "smolagents" else "smolagents"
     seed_agent(engine)
     conversation = create_conversation("Existing Core conversation", "owner", agent_id=42)["conversation_id"]
     effects, calls, summary_requests, read_errors = [], [], [], []
@@ -200,6 +200,8 @@ async def run_context_scenario(monkeypatch, engine, original="smolagents", proto
             is_summary = any("exact seven" in str(m.get("content")) or "Produce a structured summary" in
                              str(m.get("content")) or "Update the summary keeping" in str(m.get("content"))
                              for m in body["messages"])
+            if native_pilot:
+                is_summary = any("CRITICAL: Respond with TEXT ONLY" in str(m.get("content")) for m in body["messages"])
             if is_summary:
                 summary_requests.append(body)
                 phase["summary_started"] = True
@@ -211,6 +213,8 @@ async def run_context_scenario(monkeypatch, engine, original="smolagents", proto
                 markers = sorted(set(re.findall(r"\b(?=[A-Za-z0-9-]*\d)[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+){2,}\b", source)))
                 content, tool_calls = ("" if fault == "invalid_summary" else
                                        markdown + "\nPreserved identifiers: " + " ".join(markers)), []
+                if native_pilot and fault != "invalid_summary":
+                    content = "<summary>Native pilot compacted completed earlier tasks.</summary>"
             else:
                 calls.append((phase["value"], body))
                 phase["stage_calls"] += 1
@@ -278,13 +282,13 @@ async def run_context_scenario(monkeypatch, engine, original="smolagents", proto
         for name in ("agent-run", "model-tool-io", "mcp-session", "control-io", "sandbox", "background-service")})
     manager.start()
     infos, outputs = [], []
-    def info_for(query, current_mid, core):
+    def info_for(query, current_mid, core, *, pilot=False):
         from management.services.agent.preparation.compiler import build_agent_context_policy
 
         version = query_current_version_no(42, "spike-tenant")
         saved = search_agent_info_by_agent_id(42, "spike-tenant", version)
         cm_config = ContextManagerConfig(effective_input_limit_tokens=200000,
-            compaction_trigger_threshold_tokens=35000, compaction_target_tokens=30000,
+            compaction_trigger_threshold_tokens=2500 if pilot else 35000, compaction_target_tokens=30000,
             max_summary_input_tokens=120000,
             max_summary_reduce_tokens=1000, policy_layers=build_agent_context_policy(saved["enable_context_manager"]))
         cm_config.history_summary_sink = lambda candidate: persist_history_summary_candidate(
@@ -296,6 +300,7 @@ async def run_context_scenario(monkeypatch, engine, original="smolagents", proto
             tools=[ToolConfig(name="remember", class_name="RememberTool", source="local", params={})],
         ), core)
         info = AgentRunInfo(query=query, stop_event=Event(), observer=MessageObserver(lang="en"),
+            context_backend="jiuwen_native" if pilot else "nexent",
             thread_manager=manager, tenant_id="spike-tenant", user_id="owner", conversation_id=conversation,
             history=[AgentHistory(role="user", content="UNTRUSTED_CLIENT_HISTORY")],
             model_config_list=[ModelConfig(cite_name="fixture", model_name=profile.identity.request_model_id,
@@ -325,7 +330,7 @@ async def run_context_scenario(monkeypatch, engine, original="smolagents", proto
             before = get_conversation_history(conversation, "owner")
             phase.update(value="followup", stage_calls=0)
             current_mid = message(conversation, 19, "user", "Recall the completed fact; do not repeat tools")
-            info = info_for("CURRENT_FOLLOWUP_ONLY", current_mid, changed)
+            info = info_for("CURRENT_FOLLOWUP_ONLY", current_mid, changed, pilot=native_pilot)
             async def cancel_summary():
                 for _ in range(1000):
                     if phase["summary_started"]:

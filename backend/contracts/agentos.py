@@ -669,9 +669,17 @@ class PreparedConversationHistory(RunSpecModel):
     conversation_turns: list[PreparedHistoryTurn] = Field(default_factory=list)
 
 
+class PreparedHarnessProfile(RunSpecModel):
+    """A host-selected profile carried only on a signed prepared run."""
+
+    profile_id: Literal["jiuwen_native_context"]
+    revision: Literal[1]
+
+
 class PreparedConversationScope(AgentRunReference):
     memory_enabled: Literal[True] | None = None
     automation_proposal_only: Literal[True] | None = None
+    harness_profile: PreparedHarnessProfile | None = None
     workbench_config_version: PositiveInt | None = None
     native_knowledge: Literal[True] | None = None
     historical_context: PreparedConversationHistory | None = None
@@ -697,7 +705,8 @@ class PreparedConversationScope(AgentRunReference):
     @model_serializer(mode="wrap")
     def serialize_optional_scope(self, handler):
         data = handler(self)
-        for name in ("workbench_config_version", "native_knowledge", "mcp_header_metadata", "automation_proposal_only"):
+        for name in ("workbench_config_version", "native_knowledge", "mcp_header_metadata", "automation_proposal_only",
+                     "harness_profile"):
             if data.get(name) is None:
                 data.pop(name, None)
         return data
@@ -705,6 +714,18 @@ class PreparedConversationScope(AgentRunReference):
 
 class PreparedAgentRun(AgentRunSpec, PreparedConversationScope):
     """Execute an authorized snapshot for an existing conversation."""
+
+
+def select_prepared_harness(
+    payload: PreparedAgentRun, tenant_id: str, *, core: str, pilots: frozenset[tuple[str, int, int]],
+) -> PreparedHarnessProfile | None:
+    """Select a pilot only for an eligible signed snapshot and exact persisted resource."""
+    resource = payload.resource
+    if (core == "jiuwen" and resource.origin == "PERSISTED" and payload.workbench_config_version is None
+            and not payload.automation_proposal_only and (payload.historical_context is not None or not payload.input.history)
+            and (tenant_id, resource.agent_id, resource.version_no) in pilots):
+        return PreparedHarnessProfile(profile_id="jiuwen_native_context", revision=1)
+    return None
 
 
 class PreparedEphemeralRun(AgentRunSpec):

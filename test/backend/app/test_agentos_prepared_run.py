@@ -82,9 +82,11 @@ def runtime(monkeypatch):
 
     monkeypatch.setattr(prepared_run, "run_blocking", run_blocking)
     monkeypatch.setattr(prepared_run, "runtime_state_service", SimpleNamespace(enabled=True))
+    monkeypatch.setattr(prepared_run, "version", lambda package: f"fixture-{package}")
     info = SimpleNamespace(
         attempt_outcome="completed", thread_future=None, workspace_path=None,
-        agent_config=SimpleNamespace(pre_run_tool_events=[]), observer=SimpleNamespace(),
+        agent_config=SimpleNamespace(pre_run_tool_events=[], agent_core="smolagents"), context_backend="nexent",
+        observer=SimpleNamespace(),
     )
     io = SimpleNamespace(
         begin=Mock(), track=Mock(), journal=Mock(), finish=Mock(return_value=True), mark=Mock(return_value=True),
@@ -226,6 +228,8 @@ async def test_run_journals_events_and_finishes_under_exact_identity(
     identity = runtime.begin.call_args.args[0]
     runtime.mark.assert_called_once_with(identity, {
         "agent_id": 7, "agent_version_no": 3, "model_id": 11, "model_revision": "revision-1",
+        "harness": {"profile_id": "deployment_default", "revision": 1, "core": "smolagents",
+                    "context": "nexent", "provider_version": "fixture-smolagents"},
         **({"workbench_config_version": workbench_version} if workbench_version is not None else {}),
     })
     runtime.finish.assert_called_once_with(identity, "completed")

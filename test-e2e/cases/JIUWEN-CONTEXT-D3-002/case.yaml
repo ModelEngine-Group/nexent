@@ -1,0 +1,47 @@
+schema_version: '1.0'
+stage: D3
+module: AGENT-CORE
+case:
+  case_id: JIUWEN-CONTEXT-D3-002
+  feature_id: JIUWEN-CONTEXT
+  requirement_ids: [JIUWEN-HARNESS-20261201]
+  business_rule_ids: [JIUWEN-CONTEXT-RULE-004]
+  title: Same-Core native context pilot preserves conversation facts
+  type: AGENT-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: Exercise Jiuwen ContextEngine and the existing host context on the same Core and conversation.
+  preconditions:
+  - Isolated PostgreSQL, Jiuwen 0.1.19, and a controlled model HTTP endpoint.
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: Save a conversation with a tool result and attachment using existing Jiuwen context.
+    expected: The tool effect occurs exactly once and history persists.
+  - order: 2
+    action: Continue with Jiuwen native context under adaptive compaction, then continue again on existing context.
+    expected: The pilot makes an auxiliary ModelService summary request and uses its result. The attachment, old tool evidence and current request reach the main model, and the reloaded conversation can return to existing context.
+  expected_results:
+  - Both follow-ups reach a successful terminal outcome and original storage facts remain available.
+  - The pilot's compacted view does not become a durable checkpoint.
+  forbidden_side_effects:
+  - No historical tool execution, duplicate current input, or untrusted client history sent to the provider.
+  acceptance:
+  - id: AC-01
+    description: Native-assisted compaction preserves authorized history and reversible execution.
+    steps: [1, 2]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  execution:
+    profiles:
+    - name: mock
+      required_services: [http-fixture, model-provider]
+    timeout_seconds: 240
+  integration_boundary:
+  - Real PostgreSQL conversation projection, Jiuwen Core, ContextEngine and ModelService HTTP.
+  observations:
+  - Physical provider requests, durable history, actual tool invocation count and terminal events.
+  cleanup:
+  - Dispose the fixture database, close the loopback listener, and drain workers and native sessions.

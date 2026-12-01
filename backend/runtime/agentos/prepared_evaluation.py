@@ -17,7 +17,7 @@ from contracts.agentos import (
     KNOWLEDGE_TOOL_BINDING_PREFIX,
     AgentRunReference, EvaluationAgentResult, EvaluationAnalysisTool, EvaluationFileTool, FileToolDescription,
     ParallelExecutorBinding, PreparedAgentRun, PreparedEphemeralRun, PreparedEvaluationRun,
-    WorkbenchDebugSkillLookup, WorkbenchSkillLookup,
+    WorkbenchDebugSkillLookup, WorkbenchSkillLookup, select_prepared_harness,
 )
 from contracts.constants.environment import (
     AGENT_WORKSPACE_ROOT, MCP_REQUEST_TIMEOUT_SECONDS, NEXENT_AGENT_CORE,
@@ -371,10 +371,23 @@ def _build_run_monitoring_catalog(payload, mcp: PreparedMCP, debug: bool):
     )
 
 
+def prepared_harness_profile(payload, actor):
+    """Reject an unsupported explicit profile before admitting work or allocating tools."""
+    if not isinstance(payload, PreparedAgentRun) or payload.harness_profile is None:
+        return None
+    expected = select_prepared_harness(
+        payload, actor.tenant_id, core=NEXENT_AGENT_CORE, pilots=environment.NEXENT_JIUWEN_CONTEXT_PILOTS,
+    )
+    if expected != payload.harness_profile:
+        raise HTTPException(status_code=422, detail={"code": "AGENTOS_HARNESS_PROFILE_UNSUPPORTED"})
+    return expected
+
+
 def prepare_run_snapshot(
     payload: PreparedEvaluationRun | PreparedAgentRun | PreparedEphemeralRun, actor: ServicePrincipal,
     *, sandbox_run_id: str | None = None,
 ) -> AgentRunInfo:
+    harness_profile = prepared_harness_profile(payload, actor)
     if any((
         payload.models.summary, payload.models.verifier, payload.models.embedding, payload.models.rerank,
     )):
@@ -478,6 +491,7 @@ def prepare_run_snapshot(
             history=history,
             minio_files=files or None,
             agent_config=agent_config,
+            context_backend="jiuwen_native" if harness_profile is not None else "nexent",
             workspace_path=workspace_path,
             workspace_run_id=workspace_run_id,
             capacity_snapshot=agent_config.capacity_snapshot,

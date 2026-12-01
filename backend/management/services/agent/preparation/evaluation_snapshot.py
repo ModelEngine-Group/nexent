@@ -24,7 +24,7 @@ from contracts.agentos import (
     ExternalA2AExecutionBinding, FileToolDescription, KnowledgeSearchBinding, MCPExecutionBinding, ModelBindings, ParallelExecutorBinding,
     PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun, PreparedEvaluationRun, PreparedHistoryCheckpoint, RunAttachment, RunAttachmentHistory, RunHistoryMessage, RunInput, RunModelBinding, RunModelOverrides,
     PreparedMemorySearch, SkillDerivedMCPBinding, SkillExecutionBinding, ToolBinding, ToolCallerContext, TurnModelGeneration,
-    WorkbenchSkillBinding, memory_context_requires_search,
+    WorkbenchSkillBinding, memory_context_requires_search, select_prepared_harness,
 )
 from contracts.constants import environment
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
@@ -967,7 +967,11 @@ def compile_snapshot(
             conversation = prepared_conversation.model_dump()
             if not getattr(agent, "automatic_memory_enabled", True):
                 conversation["memory_enabled"] = None
-            return PreparedAgentRun(**fields, **conversation)
+            prepared = PreparedAgentRun(**fields, **conversation)
+            profile = select_prepared_harness(
+                prepared, tenant_id, core=environment.NEXENT_AGENT_CORE, pilots=environment.NEXENT_JIUWEN_CONTEXT_PILOTS,
+            )
+            return prepared.model_copy(update={"harness_profile": profile})
         return PreparedEvaluationRun(**fields, conversation_id=conversation_id if conversation_id is not None else 0)
     except (LookupError, OSError, TypeError, ValueError, PydanticSerializationError) as exc:
         raise SnapshotCompilationError(stage, exc) from exc

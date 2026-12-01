@@ -8,6 +8,7 @@ from concurrent.futures import Future
 from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
+from importlib.metadata import version
 from typing import Callable
 
 from fastapi import APIRouter, HTTPException, Request
@@ -34,7 +35,7 @@ from nexent.monitor import AgentRunMetadata, agent_monitoring_context
 from runtime.adapters.nexent.runner import DeferredAgentRun, agent_run
 from runtime.agentos.prepared_automation import request_automation_proposal
 from runtime.agentos.prepared_evaluation import (
-    discard_prepared_workspace, load_prepared_run, prepare_run_snapshot, release_prepared_run,
+    discard_prepared_workspace, load_prepared_run, prepare_run_snapshot, prepared_harness_profile, release_prepared_run,
 )
 from runtime.agentos.history_sources import discover_summary_sources
 from runtime.executions import AgentRunConcurrencyExceededError, agent_run_manager
@@ -195,6 +196,15 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
                 for item in payload.resource.subagents
             ],
         }
+        versions["harness"] = {
+            "profile_id": payload.harness_profile.profile_id if payload.harness_profile is not None else "deployment_default",
+            "revision": payload.harness_profile.revision if payload.harness_profile is not None else 1,
+            "core": info.agent_config.agent_core,
+            "context": info.context_backend,
+        }
+        package = {"jiuwen": "openjiuwen", "smolagents": "smolagents"}.get(info.agent_config.agent_core)
+        if package is not None:
+            versions["harness"]["provider_version"] = version(package)
         if payload.runtime_metadata_version is not None:
             versions["runtime_metadata_version"] = payload.runtime_metadata_version
         if payload.workbench_config_version is not None:
@@ -208,7 +218,8 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
             user_id=actor.user_id, tenant_id=actor.tenant_id, conversation_id=identity.conversation_id,
             agent_id=payload.resource.agent_id, query=payload.input.trace_query, language=payload.language,
             is_debug=False, memory_enabled=bool(payload.memory_enabled), history_count=len(payload.input.history),
-            minio_files_count=len(payload.input.attachment_refs), extra_metadata={"agentos_run_id": identity.run_id},
+            minio_files_count=len(payload.input.attachment_refs), extra_metadata={"agentos_run_id": identity.run_id, "context_backend": info.context_backend,
+                            "harness_profile": versions["harness"]["profile_id"]},
         )
         checkpoint = payload.historical_context.history_summary if payload.historical_context is not None else None
         history = ExecutionHistory(read_conversation_result=partial(
@@ -401,6 +412,7 @@ async def start_prepared_run(payload: PreparedAgentRun, actor: ServicePrincipal)
     if not runtime_state_service.enabled:
         raise HTTPException(status_code=503, detail={"code": "AGENTOS_EVENT_STORE_UNAVAILABLE"})
 
+    prepared_harness_profile(payload, actor)
     # Settle an admitted run even if the caller drops the acknowledgement.
     admission = asyncio.create_task(_admit(payload, actor))
     try:
