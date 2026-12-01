@@ -13,9 +13,11 @@ import { useTranslation } from "react-i18next";
 import {
   aidpAllChannels,
   aidpChannels,
-  aidpDefaults,
   aidpErrors,
   aidpMethods,
+  aidpRerankMethodList,
+  aidpRerankMethods,
+  normalizeAidpRerankMethod,
   resolveAidpConfig,
 } from "@/lib/aidpRetrievalConfig";
 import { SectionChevron } from "@/components/resource-picker/ParamDialog";
@@ -55,7 +57,10 @@ function HelpTip({ helpKey, label }: { helpKey: string; label: string }) {
     top: number;
   } | null>(null);
 
-  useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setMounted(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   useLayoutEffect(() => {
     if (!open || !buttonRef.current || !popoverRef.current) return;
@@ -353,6 +358,7 @@ export function AidpRetrievalParamsForm({
   const [combinationOpen, setCombinationOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [enhancementOpen, setEnhancementOpen] = useState(false);
+  const [ontologyEnhancementOpen, setOntologyEnhancementOpen] = useState(false);
   const topKBeforeClear = useRef(c.top_k);
   const detailsHasError = [
     "hybrid_top_k",
@@ -390,6 +396,14 @@ export function AidpRetrievalParamsForm({
   const enhancementCount = ENHANCEMENT_KEYS.filter((key) =>
     Boolean(c[key])
   ).length;
+  const rerankMethods = aidpRerankMethodList(c.rerank_method);
+  const ontologyEnhancementCount = rerankMethods.length;
+  const toggleRerankMethod = (method: string, checked: boolean) => {
+    const next = aidpRerankMethods.filter((item) =>
+      item === method ? checked : rerankMethods.includes(item)
+    );
+    onChange({ rerank_method: normalizeAidpRerankMethod(next.join("|")) });
+  };
 
   const fieldLabel = (key: string): string => {
     if (key === "search_method") return t("aidpRetrieval.fields.search_method");
@@ -498,13 +512,6 @@ export function AidpRetrievalParamsForm({
       }
     />
   );
-
-  const reset = () => {
-    setCombinationOpen(false);
-    setDetailsOpen(false);
-    setEnhancementOpen(false);
-    onChange({ ...aidpDefaults });
-  };
 
   return (
     <div className={styles.form} data-testid="aidp-retrieval-form">
@@ -765,6 +772,49 @@ export function AidpRetrievalParamsForm({
             />
           ))}
         </div>
+      </Section>
+
+      <Section
+        title={t("aidpRetrieval.ontologyEnhancement")}
+        summary={t("aidpRetrieval.ontologyEnhancementCount", {
+          count: ontologyEnhancementCount,
+        })}
+        open={ontologyEnhancementOpen}
+        onToggle={() => setOntologyEnhancementOpen((current) => !current)}
+      >
+        <p className={styles.inlineNote}>
+          {t("aidpRetrieval.ontologyScopeHint")}
+        </p>
+        <div
+          role="group"
+          aria-label={t("aidpRetrieval.ontologyEnhancement")}
+          className={styles.checkList}
+        >
+          {aidpRerankMethods.map((method) => {
+            const label = t(`aidpRetrieval.rerankMethods.${method}`);
+            return (
+              <div key={method} className={styles.checkRow}>
+                <label className={styles.choice}>
+                  <input
+                    type="checkbox"
+                    checked={rerankMethods.includes(method)}
+                    disabled={disabled}
+                    onChange={(event) =>
+                      toggleRerankMethod(method, event.target.checked)
+                    }
+                  />
+                  <span>{label}</span>
+                </label>
+                <HelpTip helpKey={`rerankMethod.${method}`} label={label} />
+              </div>
+            );
+          })}
+        </div>
+        {errorText("rerank_method") ? (
+          <p role="alert" className={styles.fieldError}>
+            {errorText("rerank_method")}
+          </p>
+        ) : null}
       </Section>
 
       {errorMessages.length > 0 ? (
