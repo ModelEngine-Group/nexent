@@ -80,7 +80,8 @@ case:
       The expanded-only header control pins at240px and shrinks content; unpinning
       collapses to64px without immediate hover reopening. A0.5px right divider in
       #191919 at15% opacity remains visible in all states. Menu icons retain20px size
-      and8px label gaps. The40px logo has a4px gap to the18px bold brand title, which
+      and8px label gaps. The40px logo has a2px gap to the18px bold brand title (the
+      logo carries a2px optical offset), which
       truncates with a full-name tooltip. Header bottom spacing is8px. Selected navigation
       icons are #2673e5. Pin/PinOff, Sparkles and FolderCog identify pin, Skill and
       resource management. Pinned toggle is blue on transparent background. Popup

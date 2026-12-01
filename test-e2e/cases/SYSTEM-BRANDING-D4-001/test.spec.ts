@@ -231,7 +231,11 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
         await save();
         await expectSystemTab();
         await recordTitles(page);
+        let release!: () => void;
         let requested!: () => void;
+        const blocked = new Promise<void>((resolve) => {
+          release = resolve;
+        });
         const seen = new Promise<void>((resolve) => {
           requested = resolve;
         });
@@ -241,15 +245,15 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
         const imageSeen = new Promise<void>((resolve) => {
           imageRequested = resolve;
         });
-        // Observe the boot requests without holding them: the current app
-        // bootstrap consumes custom.json, and freezing it stalls authorization
-        // into the permission-denied modal.
+        // custom.json feeds the app bootstrap and must flow; only the system
+        // image is held pending so the transparent-icon contract is observable.
         await page.route(customJson, async (route) => {
           requested();
           await route.continue();
         });
         await page.route(systemImage, async (route) => {
           imageRequested();
+          await blocked;
           await route.continue();
         });
         try {
@@ -263,6 +267,7 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
           await expect(page).toHaveTitle("");
           await expectTransparentIcons();
         } finally {
+          release();
           await page.unroute(customJson);
           await page.unroute(systemImage);
         }

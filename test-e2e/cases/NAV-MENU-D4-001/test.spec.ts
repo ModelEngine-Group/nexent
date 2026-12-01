@@ -266,7 +266,7 @@ scenario("[NAV-MENU-D4-001] hover rail overlays content and holds account popup"
   await expect(brand).toHaveCSS('font-weight', '700');
   await expect(brand).toHaveCSS('margin-left', '0px');
   const logoGap = await brand.evaluate(el => el.getBoundingClientRect().left - el.parentElement.querySelector('img').getBoundingClientRect().right);
-  expect(logoGap).toBe(4);
+  expect(logoGap).toBe(2);
   await expect(rail.locator("img")).toHaveCSS("width", "40px");
   await expect(rail.locator("img")).toHaveCSS("height", "40px");
   await expect(brand).toHaveCSS('white-space', 'nowrap');
