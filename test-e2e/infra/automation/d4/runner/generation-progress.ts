@@ -39,7 +39,11 @@ function runStreamError(events: RunEvent[]): string | null {
 export function assertSuccessfulRunStream(body: string, step: string): RunEvent[] {
   const events = readRunEvents(body);
   const failure = runStreamError(events);
-  if (failure) throw new Error(`${step}: ${failure}`);
+  if (failure) {
+    const error = new Error(`${step}: ${failure}`);
+    error.name = "ProductFailure";
+    throw error;
+  }
   return events;
 }
 
