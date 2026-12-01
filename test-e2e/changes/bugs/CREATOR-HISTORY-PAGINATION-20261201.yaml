@@ -1,0 +1,71 @@
+schema_version: '1.0'
+change:
+  change_id: CREATOR-HISTORY-PAGINATION-20261201
+  change_type: bugfix
+  bug_id: CREATOR-HISTORY-PAGINATION-20261201
+  title: Creator history listing discarded the caller's pagination parameters
+  description: >-
+    Remove the hardcoded offset, limit = 0, 3 override in list_creator_histories so
+    GET /conversation/creator_histories honors its declared offset/limit query contract
+    within the retained set, and add a service-level UT regression.
+  observed_behavior: >-
+    Since #4358 (2f9394fa4), list_creator_histories validated offset/limit and then
+    overwrote them with 0, 3 before calling get_conversation_list_page, so every request
+    returned the first page regardless of offset. SYS-AGENT-D5-001's AC-08 pagination
+    assertions failed locally on 2026-12-01: with two owned conversations (101, 102),
+    offset=1&limit=1 returned 102 again instead of 101 (assert 102 == 101). The endpoint
+    still declares offset Query(ge=0) and limit Query(ge=1, le=100), and the pre-#4358
+    code passed both through.
+  expected_behavior: >-
+    Retention (retain_creator_histories) caps the owned set at the latest three
+    conversations; the caller's pagination window slides within that set. offset/limit
+    reach get_conversation_list_page unchanged, and invalid values are rejected before
+    any query.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: >-
+      test_creator_histories_api.py mocks the service and only asserts endpoint-to-service
+      parameter pass-through, so the in-service override was invisible to UT. No
+      service-level test asserted that offset/limit reach the page query. The formal
+      SYS-AGENT-D5-001 AC-08 pagination assertions detected the defect and are reused
+      unchanged.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SYS-AGENT-LIFECYCLE]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SYS-AGENT-D5-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - list_creator_histories passes the caller's offset and limit through to
+      get_conversation_list_page for default, single-item and offset windows, alongside
+      the creator executor and target filters.
+    - Invalid offset/limit raise ValueError before any accessibility or page query.
+    reason: >-
+      The new service-level parametrized regression failed against the unfixed code
+      (caller offset was discarded: 0 != 1, 0 != 2) and passes after removing the
+      override; the endpoint-level pass-through test and the retention suite are reused
+      unchanged. Error conversion and parameter pass-through are unit boundaries per
+      nexent-python-tests; no new formal Case is needed because SYS-AGENT-D5-001 AC-08
+      already owns the runtime pagination proof.
+    test_selectors:
+    - test/backend/services/test_creator_histories_service.py
+    - test/backend/app/test_creator_histories_api.py
+    - test/backend/database/test_creator_history_retention.py
+  notes: >-
+    Not a Simple fix: the change restores the endpoint's declared pagination contract.
+    The frontend getCreatorHistories caller sends no pagination parameters, which is why
+    the regression was invisible in the UI; the public API contract and AC-08 still
+    require paging. Verified 2026-12-01: the three creator-history UT files pass (28
+    tests) on backend/.venv Python 3.11.9, and SYS-AGENT-D5-001 passes in full through
+    run_cases.py on the local stack (evidence
+    runs/repository-local/20261201T023404130964Z-SYS-AGENT-D5-001) together with the
+    companion fixture repairs in DAILY-BATCH-CASE-REPAIRS-20261201. Responsibility
+    routing resolves through SYS-AGENT-LIFECYCLE's existing category with no new mapping.
