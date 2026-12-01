@@ -8,25 +8,6 @@ from datetime import UTC, datetime
 from contracts.errors.exceptions import ModelOutletValidationError
 
 
-def _legacy_output_limit(config):
-    """Translate the deprecated V1 ``max_tokens`` alias into an output limit.
-
-    #4336 removed the ``ModelConfig`` backfill because the SDK must not invent
-    an output capacity from a legacy value that may carry pre-W1 context-window
-    semantics. The V1 boundary keeps a different contract: clients send
-    ``max_tokens`` to express the request output budget, so the alias is
-    translated here, at the service boundary, with the same conservative
-    heuristic the removed backfill used.
-    """
-    if config.max_output_tokens is not None or config.max_tokens is None:
-        return config.max_output_tokens
-    if config.max_tokens >= 32768:
-        # A legacy value this large is a context-window size, not an output
-        # budget; keep a conservative default instead of copying it.
-        return 4096
-    return max(config.max_tokens, 1)
-
-
 def create_legacy_llm_outlet(model_data, user_id, tenant_id):
     """Save an old create request as a complete outlet; never insert a legacy row."""
     from configs.model_catalog_loader import resolve_reasoning_capability
@@ -82,7 +63,12 @@ def update_legacy_llm_outlet(record, changes, user_id, tenant_id):
         config = ModelConfig(cite_name=profile.identity.display_name, model_name=profile.identity.request_model_id,
             url=profile.connection.base_url, max_output_tokens=changes.get("max_output_tokens"),
             max_tokens=changes.get("max_tokens"))
-        values["max_output_tokens"] = _legacy_output_limit(config)
+        if config.max_output_tokens is not None or config.max_tokens is None:
+            values["max_output_tokens"] = config.max_output_tokens
+        elif config.max_tokens < 32768:
+            values["max_output_tokens"] = max(config.max_tokens, 1)
+        # Larger legacy values represent context size. Omit the output budget
+        # from the patch so the saved value remains in effect.
     patch = {"expected_revision": changes.get("config_revision", profile.config_revision), "parameter_values": values}
     for field in ("display_name", "api_key"):
         if field in changes:

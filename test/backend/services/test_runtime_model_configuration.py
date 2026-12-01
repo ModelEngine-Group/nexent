@@ -78,8 +78,8 @@ def test_runtime_non_llm_configuration_keeps_existing_storage(monkeypatch):
     update.assert_called_once_with(42, {"display_name": "renamed"}, "owner", "tenant")
 
 
-def _saved_outlet_row():
-    profile = build_legacy_outlet_snapshot(row(), legacy_capability=None, migrated_at="controlled-time")
+def _saved_outlet_row(**overrides):
+    profile = build_legacy_outlet_snapshot(row(**overrides), legacy_capability=None, migrated_at="controlled-time")
     record = encode_resolved_model_profile(profile, registered_references=model_service_references())
     return profile, record
 
@@ -108,14 +108,19 @@ def test_runtime_update_translates_legacy_max_tokens_alias(monkeypatch):
     assert result["config_revision"] == 2
 
 
-def test_runtime_update_legacy_alias_with_context_window_size_stays_conservative(monkeypatch):
-    # A legacy max_tokens at or above 32768 carries pre-W1 context-window
-    # semantics; the boundary must not copy it as an output budget.
-    profile, record = _saved_outlet_row()
+@pytest.mark.parametrize("context_window,output_limit", [(32768, 8192), (131072, 2048)])
+def test_runtime_update_context_sized_legacy_alias_preserves_output_budget(monkeypatch, context_window, output_limit):
+    profile, record = _saved_outlet_row(context_window_tokens=context_window, max_output_tokens=output_limit)
     update = _patch_outlet_writer(monkeypatch, profile, record)
-    configuration.update_model_configuration(42, {"max_tokens": 131072}, "owner", "tenant")
+    result = configuration.update_model_configuration(
+        42, {"max_tokens": context_window, "temperature": 0.3}, "owner", "tenant"
+    )
     proposed = update.call_args.args[0]
-    assert proposed.parameter_values["max_output_tokens"] == 4096
+    assert proposed.parameter_values["temperature"] == 0.3
+    assert proposed.parameter_values["max_output_tokens"] == output_limit
+    assert proposed.capabilities.context.output_limit == output_limit
+    assert proposed.capabilities.context.combined_window == context_window
+    assert result["config_revision"] == 2
 
 
 def test_runtime_update_explicit_output_limit_wins_over_legacy_alias(monkeypatch):
