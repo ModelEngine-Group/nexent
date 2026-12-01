@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 Docker container client implementation
 """
@@ -11,6 +13,8 @@ from typing import Dict, List, Optional, Any
 
 import docker
 from docker.errors import APIError, DockerException, NotFound
+
+from nexent.utils.docker_logging import bounded_docker_log_config
 
 from .container_client_base import ContainerClient, ContainerConfig
 from .docker_config import DockerContainerConfig
@@ -381,6 +385,7 @@ class DockerContainerClient(ContainerClient):
             "environment": container_env,
             "network": self.DEFAULT_NETWORK_NAME,
             "restart_policy": {"Name": "unless-stopped"},
+            "log_config": bounded_docker_log_config(),
             "detach": True,
             "remove": False,
             "stdin_open": True,  # Keep stdin open for stdio-based services

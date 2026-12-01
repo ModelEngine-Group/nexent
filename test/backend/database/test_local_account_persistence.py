@@ -8,7 +8,8 @@ from uuid import UUID
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from contracts.errors.exceptions import AccountConflictError
+from contracts.errors.exceptions import AccountConflictError, ForbiddenError
+from contracts.roles import SPECIAL_ROLES
 from management.utils.account_passwords import hash_password
 from management.db.identity import account
 from management.db.models import UserAccount
@@ -132,6 +133,30 @@ def test_delete_account_disables_login_and_invalidates_existing_tokens(session):
     assert query.params["updated_by"] == "identity"
     assert "token_version=(nexent.user_account_t.token_version +" in str(query)
     assert query.params["delete_flag_1"] == "N"
+
+
+@pytest.mark.parametrize("role", sorted(SPECIAL_ROLES))
+def test_delete_account_refuses_special_identities_without_consulting_memberships(session, role):
+    """A tenant cascade soft-deletes memberships first, so the guard must read the account row."""
+    session.execute.return_value.scalars.return_value.all.return_value = [
+        UserAccount(user_id="identity", user_email="root@example.com", user_roles=[role])
+    ]
+    with pytest.raises(ForbiddenError, match="Special identities"):
+        account.delete_account("identity", session)
+    assert session.execute.call_count == 1
+    lookup = str(compiled(session.execute.call_args.args[0]))
+    assert "user_account_t" in lookup
+    assert "user_tenant_t" not in lookup
+
+
+@pytest.mark.parametrize("role", ["ADMIN", "DEV", "USER", "OPS"])
+def test_delete_account_still_disables_ordinary_identities(session, mocker, role):
+    mocker.patch.object(account, "get_account", return_value={"user_id": "identity", "user_roles": [role]})
+    account.delete_account("identity", session)
+    query = compiled(session.execute.call_args.args[0])
+    assert query.params["delete_flag"] == "Y"
+    assert query.params["password_hash"] is None
+    assert query.params["password_login_enabled"] is False
 
 
 @pytest.mark.parametrize("rowcount,changed", [(1, True), (0, False)])

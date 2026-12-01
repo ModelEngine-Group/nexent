@@ -44,6 +44,18 @@ feature:
       Jiuwen's client with the authorized endpoint, authentication and TLS configuration. A failed, stopped or
       incomplete response does not become a successful child answer. Live and restored child cards share the existing
       Nexent output events, with isolated invocation identifiers and no native envelopes exposed publicly.
+  - rule_id: JIUWEN-RESOURCES-RULE-009
+    description: Authorized Skill and workspace scripts in a native Jiuwen parallel batch use Docker workspaces
+      with separate writable files and artifact ownership. A single script uses the current run workspace.
+      Script failures do not publish parallel outputs. Runs without a supported Docker workspace stay serial.
+  - rule_id: JIUWEN-RESOURCES-RULE-010
+    description: Jiuwen native chat overlaps authorized Skill reads, independent workspace/storage operations,
+      independent MCP requests and A2A calls. Conflicting paths, objects and same-server MCP writes execute in
+      model-emitted order. Direct parent Python is an exclusive step.
+  - rule_id: JIUWEN-RESOURCES-RULE-011
+    description: Authorized A2A calls in one native Jiuwen batch use the Nexent per-batch default and available
+      shared workers, including repeated calls to one endpoint. Dependent steps use the results of earlier batches.
+      Each call owns its result, deadline and cancellation, including when its peer fails.
   required_test_stages:
   - D3
   - D5
@@ -55,4 +67,7 @@ feature:
     - JIUWEN-STORAGE-UNIFY-20261116
     - JIUWEN-NATIVE-PARALLEL-20261123
     - JIUWEN-NATIVE-COLLABORATION-20261123
+    - JIUWEN-PARALLEL-SKILL-SCRIPTS-20261130
+    - JIUWEN-PARALLEL-RESOURCES-20261130
+    - JIUWEN-A2A-SAME-ENDPOINT-PARALLEL-20261130
     spec_path: ../nexent-doc/docs/Developing/runtime-agent-core-factory/design.md

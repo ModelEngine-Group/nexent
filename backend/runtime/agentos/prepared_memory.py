@@ -9,6 +9,7 @@ import httpx
 from contracts.agentos import AgentMemoryStore, AgentMemoryStored, ManagementOperation, memory_context_requires_search
 from contracts.constants import environment
 from infrastructure.agent_tool_config import STORE_MEMORY_TOOL, build_store_memory_tool
+from infrastructure.agentos_client import log_agentos_response
 from infrastructure.agentos_identity import AgentOSIdentityError, ServicePrincipal, sign_call
 from infrastructure.memory_io import memory_write_deadline, remaining_time
 from nexent.memory.service import MemoryService
@@ -28,6 +29,7 @@ async def notify_memory_stored(notice: AgentMemoryStored, actor: ServicePrincipa
                 f"{environment.MANAGEMENT_AGENTOS_URL.rstrip('/')}/api{operation.value}", content=body,
                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
             )
+            log_agentos_response(operation, response)
             response.raise_for_status()
     except (AgentOSIdentityError, httpx.HTTPError) as exc:
         logger.warning("External Memory notification failed memory_id=%s error=%s", notice.memory_id, type(exc).__name__)

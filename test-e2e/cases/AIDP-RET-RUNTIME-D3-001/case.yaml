@@ -11,8 +11,8 @@
     "title": "Historical conversation and configured Agent runtime retrieval",
     "type": "INTEGRATION",
     "priority": "P1",
-    "status": "blocked",
-    "automation": "manual",
+    "status": "active",
+    "automation": "automated",
     "objective": "Historical conversation and configured Agent runtime retrieval",
     "preconditions": [
       "SDK/frontend dependencies available; use isolated run-owned resources.",

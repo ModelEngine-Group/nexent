@@ -8,9 +8,10 @@ Nexent supports multiple MCP service integration methods:
 
 | Method | Use Case | Prerequisites |
 |--------|----------|---------------|
-| **Remote URL** | Independently deployed MCP services (HTTP/SSE) | Service URL is accessible |
+| **Remote URL** | Independently deployed MCP services (SSE / Streamable HTTP) | Service URL is accessible |
 | **Container** | MCP services running in containers | Docker environment or image |
 | **API-to-MCP** | Convert REST API to MCP tools | OpenAPI specification document |
+| **Upload MCP Image** | MCP services already packaged as a Docker image (.tar file) | Admin enables the "Upload Image" feature |
 
 ## Method 1: Remote URL Integration
 
@@ -20,18 +21,29 @@ Suitable for independently deployed MCP services, such as MCP services provided 
 
 1. Navigate to **MCP Repository** → **My MCP** page
 2. Click "Add MCP Service"
-3. Select integration type as "Remote"
+3. In the dialog, switch to the "Add MCP Server" tab
 4. Fill in service configuration:
 
 | Config Item | Description | Example |
 |-------------|-------------|---------|
-| **Service Name** | Display name for the MCP service | `modelscope-github` |
-| **Service URL** | HTTP/SSE endpoint address of the MCP service | `https://api.modelscope.cn/mcp/sse` |
-| **Authorization Token** | Authentication token (if needed) | `Bearer xxx` |
-| **Custom Headers** | Additional HTTP headers (JSON format) | `{"X-API-Key": "xxx"}` |
+| **Server Name** | Display name for the MCP service | `modelscope-github` |
+| **Server URL** | MCP service endpoint address (SSE or Streamable HTTP) | `https://api.modelscope.cn/mcp/sse` |
+| **Service Description** | Optional service description | `GitHub repository management tools` |
+| **Custom HTTP Headers** | Additional HTTP headers (JSON format) | `{"X-API-Key": "xxx"}` |
+| **Server Bearer Token** | Authentication token (optional) | `Bearer xxx` |
+| **Verify SSL certificate** | HTTPS certificate verification toggle for the remote service, enabled by default | Checked / unchecked |
 
-5. Click "Connectivity Test" to confirm the service is accessible
-6. Click "Save" to complete the addition
+5. Click "Save and Add" to complete the addition
+
+The screenshot below shows the full "Add MCP Server" tab form, with "Verify SSL certificate" checked by default:
+
+![Add MCP Service — "Add MCP Server" tab](./../assets/mcp-add-remote-form.png)
+
+> After saving, you can run "Connectivity Test" on the service card, which fully fetches the service's tool list. The form also supports a service description, and lets you add the service to user groups with in-group permissions.
+
+### SSL Certificate Verification
+
+If the remote MCP service uses an HTTPS certificate signed by a self-signed or internal CA, uncheck "Verify SSL Certificate". This option is enabled by default and applies to service discovery, health checks, and Agent runtime invocation; it can be changed later in the service detail/edit dialog.
 
 ### Example: Integrate ModelScope GitHub MCP
 
@@ -59,7 +71,7 @@ Suitable for MCP services running as Docker containers, such as services deploye
 
 1. Navigate to **MCP Repository** → **My MCP** page
 2. Click "Add MCP Service"
-3. Select integration type as "Container"
+3. In the dialog, switch to the "Add Containerized MCP Service" tab
 4. Fill in container configuration JSON:
 
 ```json
@@ -78,8 +90,10 @@ Suitable for MCP services running as Docker containers, such as services deploye
 
 ### Port Explanation
 
-- **Docker/Kubernetes deployment**: Container port is automatically allocated by the system
-- **Local deployment**: Use recommended port or manually specify an available port
+Port behavior is determined automatically by how Nexent itself is deployed:
+
+- **Docker/Kubernetes deployment**: The container port is a unified default port, allocated and locked automatically by the system
+- **Local deployment**: The port is set by the user; click "Suggested Port" to get an available port in one click, and the system automatically detects port usage
 
 ## Method 3: API-to-MCP
 
@@ -93,17 +107,19 @@ This is a powerful feature provided by Nexent that can quickly convert existing 
 
 ### Steps
 
-1. Navigate to **Agent Development** → **MCP Configuration**
-2. Select integration type as "API to MCP"
-3. Fill in configuration:
+There are two entry points: **MCP Repository** → **My MCP** → click "Add MCP Service" and switch to the "API to MCP" tab; or open "MCP Configuration" on the **Agent Development** page.
+
+1. Select the "API to MCP" tab
+2. Fill in configuration:
 
 | Config Item | Description | Example |
 |-------------|-------------|---------|
 | **Service Name** | Display name for MCP service | `company-crm-api` |
-| **OpenAPI JSON** | JSON content of OpenAPI 3.x specification | (Paste JSON) |
-| **Base Service URL** | Base address of the API service | `https://api.example.com` |
+| **OpenAPI JSON Config** | JSON content of OpenAPI 3.x specification | (Paste JSON) |
+| **Service URL** | Base address of the API service | `https://api.example.com` |
+| **Custom Headers** | HTTP headers attached when calling the API (JSON format) | `{"Authorization": "Bearer xxx"}` |
 
-4. Click "Add" to complete conversion
+3. Click "Add" to complete conversion
 
 ### OpenAPI Specification Support
 
@@ -112,7 +128,7 @@ The conversion feature supports the following OpenAPI 3.x features:
 - HTTP methods: GET/POST/PUT/DELETE
 - Path, Query, and Header parameters
 - Request Body (JSON format)
-- Authentication info (Bearer Token, API Key, etc.)
+- Authentication: provided via "Custom Headers" (e.g. `Authorization: Bearer ...`, `X-API-Key: ...`)
 
 ### Example: Convert Internal Ticket System to MCP
 
@@ -153,6 +169,16 @@ Suppose you have a ticket system with the following OpenAPI definition:
 
 After conversion to MCP, Agents can call these interfaces through natural language, such as "Query all pending tickets".
 
+## Method 4: Upload MCP Image
+
+If a third party provides a packaged Docker image (.tar file), you can upload the image directly to deploy it as an MCP service:
+
+1. In the "Add MCP Service" dialog, switch to the "Upload MCP Image" tab
+2. Upload the `.tar` image file and fill in the port number
+3. After submission, the system automatically creates the container and registers the service
+
+> This feature is disabled by default; an administrator must enable "Upload Image" (`ENABLE_UPLOAD_IMAGE`) in the deployment configuration. For Kubernetes deployments, the image must be published to a cluster-accessible registry in advance, and the digest-to-reference mapping registered in `.env`. See [MCP Repository](../../user-guide/resource-repository/mcp-repository) for details.
+
 ## Managing Integrated MCP Services
 
 ### Viewing Service Status
@@ -166,6 +192,8 @@ Each service card displays the following status:
 | **Published** | Shared in repository with same tenant |
 | **Rejected** | Publication application not approved |
 
+> The status label shown in the UI for rejected applications is "Rejected" (已驳回).
+
 ### Common Operations
 
 - **Edit**: Modify service configuration
@@ -177,10 +205,11 @@ Each service card displays the following status:
 
 ### Assigning to Agents
 
-1. Open the agent you want to edit and go to **Configuration**.
-2. Under **Tools**, click **Add a tool** and switch to **MCP Service**.
-3. Expand the connected service and select the tools you need.
-4. Fill in the required parameters, confirm the selection, and check the agent's tool list. For details, see [Add MCP tools](../../user-guide/local-tools/index.md#configure-mcp-tools).
+1. Navigate to **Agent Development** page
+2. In "Select Agent's Tools", switch to **MCP** tab
+3. Find the added MCP service and expand to view tool list
+4. Select needed tools and configure necessary parameters
+5. Save Agent configuration
 
 ### Tool Testing
 
@@ -219,12 +248,19 @@ When assigning tools, you can click the "Test" button on the tool card to verify
 3. Verify authentication info is correct
 4. Check if the service is running normally
 
-### Q: What authentication methods does API-to-MCP support?
+### Q: How do I configure authentication for API-to-MCP?
 
-Currently supported:
-- Bearer Token
-- API Key (Query/Header)
-- Basic Auth
+Pass authentication information via "Custom Headers", for example:
+
+```json
+{"Authorization": "Bearer xxx"}
+```
+
+When using an API Key header:
+
+```json
+{"X-API-Key": "xxx"}
+```
 
 ### Q: How to develop my own MCP service?
 

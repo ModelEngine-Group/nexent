@@ -316,7 +316,10 @@ def create_agent(agent_info, tenant_id: str, user_id: str):
     :return: Created agent object
     """
     info_with_metadata = dict(agent_info)
-    info_with_metadata.setdefault("max_steps", 15)
+    if info_with_metadata.get("max_steps") is None:
+        info_with_metadata["max_steps"] = 15
+    if info_with_metadata.get("provide_run_summary") is None:
+        info_with_metadata["provide_run_summary"] = False
     info_with_metadata.setdefault("is_main_agent", True)
     info_with_metadata.setdefault("verification_config", None)
     info_with_metadata.setdefault("context_policy", None)

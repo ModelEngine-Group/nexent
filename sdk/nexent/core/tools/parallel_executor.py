@@ -7,7 +7,7 @@ from typing import Any, Dict
 
 from smolagents.tools import Tool
 
-from ..concurrency import ManagedTaskSpec, get_current_thread_manager
+from ..concurrency import DEFAULT_PARALLEL_TASK_WORKERS, ManagedTaskSpec, get_current_thread_manager
 
 
 class ParallelExecutorTool(Tool):
@@ -58,11 +58,11 @@ class ParallelExecutorTool(Tool):
         "max_workers": {
             "type": "integer",
             "description": (
-                "Maximum number of threads for parallel execution (default 4).  "
+                f"Maximum number of threads for parallel execution (default {DEFAULT_PARALLEL_TASK_WORKERS}). "
                 "Set higher when you have many independent tasks."
             ),
-            "description_zh": "并行执行的最大线程数（默认4）。任务较多时可调高。",
-            "default": 4,
+            "description_zh": f"并行执行的最大线程数（默认{DEFAULT_PARALLEL_TASK_WORKERS}）。任务较多时可调高。",
+            "default": DEFAULT_PARALLEL_TASK_WORKERS,
             "nullable": True,
         },
     }
@@ -90,7 +90,7 @@ class ParallelExecutorTool(Tool):
         self.inputs = self.inputs_for_timeout(default_timeout_seconds)
         self.description_zh = self.description_zh.replace("默认120秒", f"默认{default_timeout_seconds}秒")
 
-    def forward(self, tasks, timeout: float | None = None, max_workers: int = 4):
+    def forward(self, tasks, timeout: float | None = None, max_workers: int = DEFAULT_PARALLEL_TASK_WORKERS):
         """Execute the tasks in parallel.
 
         ``tasks`` is a list where each element is a 2-tuple
@@ -196,7 +196,8 @@ def _execute_tasks(tasks, names, timeout, max_workers, *, lane="model-tool-io"):
     return results
 
 
-def _parallel_executor(tasks, timeout: float = 120, max_workers: int = 4, *, lane="model-tool-io"):
+def _parallel_executor(tasks, timeout: float = 120, max_workers: int = DEFAULT_PARALLEL_TASK_WORKERS,
+                       *, lane="model-tool-io"):
     names, has_names = _validate_tasks(tasks)
     if not tasks:
         return []

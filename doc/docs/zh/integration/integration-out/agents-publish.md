@@ -16,12 +16,12 @@ Nexent 支持将 Agent 智能体发布为外部可调用的服务，发布后可
 1. 进入 **智能体开发** 页面，创建或编辑 Agent
 2. 完成 Agent 配置并保存
 3. 点击「发布」按钮
-4. 在发布选项中确认默认发布（不勾选 A2A）
-5. 确认发布，生成 API Key 后即可调用
+4. 确认发布（默认开放北向 RESTful API 调用）
+5. 发布成功后，平台会生成新的 Agent 版本；调用前请先在「个人信息」中生成 API 密钥（见下文）
 
 ### 获取 API Key
 
-发布成功后，需要为调用方生成 API Key：
+API 密钥与发布操作相互独立，需要在「个人信息」页面生成：
 
 1. 登录 Nexent 平台
 2. 进入「个人信息」页面
@@ -31,7 +31,7 @@ Nexent 支持将 Agent 智能体发布为外部可调用的服务，发布后可
 ### 调用示例
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
+curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -44,13 +44,13 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
 
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| `/nb/v1/chat/run` | POST | 启动对话（流式响应） |
-| `/nb/v1/chat/stop/{conversation_id}` | GET | 停止对话 |
-| `/nb/v1/chat/attachments/upload` | POST | 上传对话附件 |
-| `/nb/v1/conversations` | GET | 列出对话 |
-| `/nb/v1/conversations/{conversation_id}` | GET | 获取对话历史 |
-| `/nb/v1/generate_title` | POST | 生成对话标题 |
-| `/nb/v1/conversations/{conversation_id}/title` | PUT | 更新对话标题 |
+| `/api/nb/v1/chat/run` | POST | 启动对话（流式响应） |
+| `/api/nb/v1/chat/stop/{conversation_id}` | GET | 停止对话 |
+| `/api/nb/v1/chat/attachments/upload` | POST | 上传对话附件 |
+| `/api/nb/v1/conversations` | GET | 列出对话 |
+| `/api/nb/v1/conversations/{conversation_id}` | GET | 获取对话历史 |
+| `/api/nb/v1/generate_title` | POST | 生成对话标题 |
+| `/api/nb/v1/conversations/{conversation_id}/title` | PUT | 更新对话标题 |
 
 > 完整的接口定义、请求/响应示例、错误码说明，请参阅 [调用 Agent 北向 API](./northbound-api)。
 
@@ -58,11 +58,11 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
 
 | 部署方式 | 路径前缀 |
 |----------|----------|
-| Docker 部署 | 替换为 `http://localhost:5013/nb/v1` |
-| Kubernetes 部署 | 替换为 `http://localhost:30013/nb/v1` |
+| Docker 部署 | 替换为 `http://localhost:5013/api/nb/v1` |
+| Kubernetes 部署 | 替换为 `http://localhost:30013/api/nb/v1` |
 | 生产环境 | 替换为实际服务器域名或公网 IP |
 
-## 🌐 方式二：发布为 A2A Agent {#publish-as-a2a}
+## 🌐 方式二：发布为 A2A Agent
 
 将已发布的 Agent 进一步暴露为 A2A 服务，供外部系统通过 A2A 1.0 协议发现并调用。
 
@@ -70,9 +70,9 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
 
 1. 进入 **智能体开发** 页面，创建或编辑 Agent
 2. 完成 Agent 配置并保存
-3. 点击「发布」按钮
-4. 在发布选项中勾选「发布为 A2A Agent」
-5. 确认发布
+3. 点击「发布」按钮，先完成普通发布
+4. 在发布弹窗的 A2A 页签中启用「发布为 A2A Agent」
+5. 启用后系统生成 A2A 调用信息
 
 ### 获取调用信息
 
@@ -92,10 +92,10 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
 
 ```bash
 # 获取 Agent Card
-GET /nb/a2a/{endpoint_id}/.well-known/agent-card.json
+GET /api/nb/a2a/{endpoint_id}/.well-known/agent-card.json
 
 # 发送同步消息
-POST /nb/a2a/{endpoint_id}/message:send
+POST /api/nb/a2a/{endpoint_id}/message:send
 Content-Type: application/json
 
 {
@@ -106,7 +106,7 @@ Content-Type: application/json
 }
 
 # 发送流式消息（SSE）
-POST /nb/a2a/{endpoint_id}/message:stream
+POST /api/nb/a2a/{endpoint_id}/message:stream
 Content-Type: application/json
 
 {
@@ -120,7 +120,7 @@ Content-Type: application/json
 #### JSON-RPC 2.0
 
 ```bash
-POST /nb/a2a/{endpoint_id}/v1
+POST /api/nb/a2a/{endpoint_id}/v1
 Content-Type: application/json
 
 {
@@ -138,8 +138,8 @@ Content-Type: application/json
 
 ### 本地开发注意事项
 
-- **Docker 部署**：路径前缀 `/nb/a2a` 替换为 `http://localhost:5013/nb/a2a`
-- **Kubernetes 部署**：路径前缀 `/nb/a2a` 替换为 `http://localhost:30013/nb/a2a`
+- **Docker 部署**：路径前缀 `/api/nb/a2a` 替换为 `http://localhost:5013/api/nb/a2a`
+- **Kubernetes 部署**：路径前缀 `/api/nb/a2a` 替换为 `http://localhost:30013/api/nb/a2a`
 - **生产环境**：替换为实际服务器域名或公网 IP 地址
 
 ## 🔒 认证与安全
@@ -184,7 +184,7 @@ Authorization: Bearer {access_key}
 
 ### Q: 普通发布和 A2A 发布可以同时开启吗？
 
-可以。在发布时既默认开放北向 RESTful API，又勾选「发布为 A2A Agent」，即可同时支持两种调用方式。
+可以。发布后北向 RESTful API 默认开放，再在发布弹窗的 A2A 页签中启用「发布为 A2A Agent」，即可同时支持两种调用方式。
 
 ### Q: A2A 调用返回 401 错误
 
@@ -200,5 +200,6 @@ Authorization: Bearer {access_key}
 
 ## 🔗 相关资源
 
+- [发布为 A2A Agent](../../user-guide/agent-configuration#debug-and-publish) — 发布和调用 A2A Agent 的完整操作指南
 - [调用 Agent 北向 API](./northbound-api) — 北向 RESTful API 详细参考
 - [智能体配置](../../user-guide/agent-configuration) — Agent 配置详解

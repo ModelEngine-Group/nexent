@@ -1,0 +1,30 @@
+schema_version: '1.0'
+change:
+  change_id: JIUWEN-A2A-SAME-ENDPOINT-PARALLEL-20261130
+  change_type: requirement
+  requirement_id: JIUWEN-A2A-SAME-ENDPOINT-PARALLEL-20261130
+  title: Align Jiuwen same-endpoint A2A batches with Nexent's existing scheduler
+  description: Allow calls to an authorized A2A endpoint to share the default batch and platform worker budgets.
+  affected_features:
+    existing: []
+    added: []
+    modified: [JIUWEN-RESOURCES]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [JIUWEN-RESOURCES-D3-002, JIUWEN-RESOURCES-D5-003]
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Preserve the prepared A2A binding authorization and revision.
+    - Share the default batch limit and runtime workers, and release queued or active calls on cancellation.
+    reason: Use isolated tests for queue boundaries and the existing D3 Case for actual HTTP requests.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_native_a2a.py
+    - test/sdk/core/tools/test_parallel_executor.py
+    - test/backend/app/test_agentos_prepared_evaluation.py::test_external_a2a_binding_rebuilds_only_authorized_revision
+  notes: >-
+    Runtime owns the existing Case. The self-contained protocol fixture starts and closes its loopback model and A2A
+    server and drains the thread manager. D5 retains its existing cancellation and recovery obligations.
