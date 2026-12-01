@@ -5,6 +5,7 @@ import sys
 import warnings
 from runpy import run_module
 from types import ModuleType, SimpleNamespace
+from unittest.mock import call
 
 import dotenv
 import pytest
@@ -42,8 +43,8 @@ def test_launcher_initializes_logging_and_only_serves_as_main(monkeypatch, start
     startup.load_env.assert_called_once_with()
     startup.configure_logging.assert_called_once_with(startup.config)
     startup.configure_elasticsearch.assert_called_once_with()
-    assert startup.uvicorn_config.call_count == (2 if execute else 1)
-    assert all(call.kwargs == {"categories": categories} for call in startup.uvicorn_config.call_args_list)
+    expected = call(categories=categories, interface_error_service=service)
+    assert startup.uvicorn_config.call_args_list == [expected] * (2 if execute else 1)
     if execute:
         startup.serve.assert_called_once_with(
             application.app, host="0.0.0.0", port=port, log_level="info", log_config=startup.config,

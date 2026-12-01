@@ -92,13 +92,14 @@ def test_child_returns_only_published_artifact_references(mocker):
 
 
 @pytest.mark.asyncio
-async def test_rejected_sandbox_submission_returns_slot_and_resets_dispatch_context():
+async def test_rejected_sandbox_submission_returns_slot_and_resets_dispatch_context(mocker):
     adapter = JiuwenAdapter(run_info())
     adapter.scope = RunCancellationScope(adapter.run_info.stop_event)
     adapter.manager = Mock()
     adapter.manager.submit.side_effect = RuntimeError("worker rejected")
     adapter._native_call_names = {"call": "child"}
-    adapter._parallel_child_calls = {"call": "sandbox"}
+    adapter._parallel_children = {"child": "sandbox"}
+    mocker.patch("nexent.core.agents.cores.jiuwen.collaboration.is_parallel_dispatch", return_value=True)
     handler = adapter._business_handler("child", Mock(), lane="control-io", collaborator=True, local_child=True)
     with pytest.raises(RuntimeError, match="worker rejected"):
         await handler({"task": "Read file"}, provider_call_id="call")
@@ -111,14 +112,15 @@ async def test_rejected_sandbox_submission_returns_slot_and_resets_dispatch_cont
 
 
 @pytest.mark.asyncio
-async def test_one_native_child_timeout_keeps_parent_and_later_sibling_alive():
+async def test_one_native_child_timeout_keeps_parent_and_later_sibling_alive(mocker):
     adapter = JiuwenAdapter(run_info(collaboration_timeout_seconds=0.6))
     adapter.scope = RunCancellationScope(adapter.run_info.stop_event)
     adapter.manager = ThreadManager("child-timeout", {"control-io": LanePolicy(name="control-io", max_workers=2,
                                                                               max_queue_size=2)})
     adapter.manager.start()
-    adapter._parallel_child_calls = {"slow": "sandbox", "peer": "sandbox"}
-    adapter._native_call_names = dict.fromkeys(adapter._parallel_child_calls, "child")
+    adapter._parallel_children = {"child": "sandbox"}
+    adapter._native_call_names = dict.fromkeys(("slow", "peer"), "child")
+    mocker.patch("nexent.core.agents.cores.jiuwen.collaboration.is_parallel_dispatch", return_value=True)
     slow_started, slow_stopped = Event(), Event()
 
     def forward(task):
@@ -150,7 +152,7 @@ async def test_one_native_child_timeout_keeps_parent_and_later_sibling_alive():
 
 
 @pytest.mark.asyncio
-async def test_native_python_batch_respects_the_parent_slot_limit(tmp_path):
+async def test_native_python_batch_respects_the_parent_slot_limit(tmp_path, mocker):
     adapter = JiuwenAdapter(run_info(
         collaboration_timeout_seconds=4, workspace_path=str(tmp_path / "parent"),
         sandbox_config=SandboxConfig(level=SandboxLevel.DOCKER),
@@ -160,7 +162,8 @@ async def test_native_python_batch_respects_the_parent_slot_limit(tmp_path):
                                                                                max_queue_size=4)})
     adapter.manager.start()
     call_ids = [f"child-{index}" for index in range(5)]
-    adapter._parallel_child_calls = dict.fromkeys(call_ids, "sandbox")
+    adapter._parallel_children = {"child": "sandbox"}
+    mocker.patch("nexent.core.agents.cores.jiuwen.collaboration.is_parallel_dispatch", return_value=True)
     adapter._native_call_names = dict.fromkeys(call_ids, "child")
     release, full = Event(), Event()
     starts = []

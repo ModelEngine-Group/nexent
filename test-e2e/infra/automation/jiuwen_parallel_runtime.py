@@ -22,7 +22,7 @@ from nexent.core.utils.observer import MessageObserver
 
 
 async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox_workspace=None, sandbox_timeout=False,
-                             sandbox_ready=None, repeat_sandbox_child=False):
+                             sandbox_ready=None, repeat_sandbox_child=False, skill_fixture=None):
     import nexent.core.tools as tools
     from openjiuwen.core.runner import Runner
 
@@ -72,9 +72,13 @@ async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox
 
     class Echo:
         name, description = ("read_file" if protocol == "native" else "echo"), "Return one read-only fixture value"
-        inputs = {"label": {"type": "string"}}
+        inputs = {"file_path" if protocol == "native" else "label": {"type": "string"}}
 
-        def forward(self, label):
+        def _validate_path(self, file_path):
+            return Path.cwd() / file_path.replace(":", "-")
+
+        def forward(self, label=None, file_path=None):
+            label = file_path or label
             if protocol == "native":
                 key = label.rsplit(":", 1)[0]
                 with read_batch_lock:
@@ -150,12 +154,25 @@ async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox
             else:
                 name, args = None, None
             calls, text = [], f"DONE_{route}"
+            if skill_fixture is not None and first:
+                calls = [
+                    {"id": f"skill-{index}", "type": "function", "function": {
+                        "name": "run_skill_script", "arguments": json.dumps({
+                            "skill_name": "sample", "script_path": script, "source": source,
+                            "params": f'"{sandbox_workspace / route / "inputs" / "attached.txt"}"',
+                        }),
+                    }}
+                    for index, (script, source) in enumerate((
+                        ("scripts/bundled.py", "skill"), ("outputs/generated.py", "workspace"),
+                    ))
+                ]
+                name, text = None, ""
             if name and protocol == "native":
                 text = ""
                 actions = [(task["tool_name"], task["arguments"]) for task in args["tasks"]] if (
                     name == "parallel_executor"
                 ) else [(name, args)] if use_sandbox else [
-                    (name, {"label": f"{args['label']}:{side}"}) for side in ("L", "R")
+                    (name, {"file_path": f"{args['label']}:{side}"}) for side in ("L", "R")
                 ]
                 calls = [{"id": f"call-{route}-{len(state['requests'][route])}-{i}", "type": "function",
                           "function": {"name": tool_name, "arguments": json.dumps(arguments)}}
@@ -215,6 +232,21 @@ async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox
                     config = AgentConfig(name=f"root{root}", description="Parallel fixture", model_name=f"root{root}",
                         agent_core="jiuwen", max_steps=3, worker_agents=children,
                         tools=[helper, uploader] if use_sandbox else [helper])
+                    if skill_fixture is not None:
+                        library, generated = skill_fixture
+                        (workspace / "outputs").mkdir(parents=True)
+                        (workspace / "outputs" / "generated.py").write_text(generated, encoding="utf-8")
+                        (workspace / "outputs" / "previous.txt").write_text("prepared", encoding="utf-8")
+                        (workspace / "inputs").mkdir()
+                        (workspace / "inputs" / "attached.txt").write_text("authorized input", encoding="utf-8")
+                        config.worker_agents = []
+                        config.tools.append(ToolConfig(
+                            name="run_skill_script", class_name="RunSkillScriptTool", source="builtin",
+                            params={"local_skills_dir": str(library), "workspace_path": str(workspace),
+                                    "authorized_skill_names": ["sample"], "isolated_skills_root": True,
+                                    "publish_file_artifacts": True},
+                            metadata={"tenant_id": "spike-tenant"},
+                        ))
                     current.append(AgentRunInfo(query=f"Run batch {batch}", agent_config=config,
                         model_config_list=models, observer=MessageObserver(lang="en"), stop_event=Event(),
                         thread_manager=manager, tenant_id="spike-tenant", user_id="fixture",

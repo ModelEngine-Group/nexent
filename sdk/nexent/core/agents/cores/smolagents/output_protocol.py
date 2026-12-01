@@ -17,8 +17,9 @@ from pydantic import ValidationError
 
 from nexent.core.agents.contracts.adapter import ModelOutputProtocolExhaustedError as ModelOutputProtocolExhaustedError
 from nexent.core.agents.contracts.clarification import ClarificationForm, parse_clarification_call
-from nexent.core.agents.output.answer import EXECUTION_RECORD_TAGS, contains_provider_tool_markup
+from nexent.core.agents.output.answer import EXECUTION_RECORD_TAGS, PublicTextFilter, contains_provider_tool_markup
 from nexent.core.agents.prompt.clarification import CLARIFICATION_SCHEMA_GUIDANCE
+from nexent.core.utils.constants import THINK_PREFIX_PATTERN
 
 
 OutputProtocol = Literal["code_action", "final_envelope"]
@@ -377,6 +378,20 @@ def _classify_code_action(
     if re.search(r"</?(?:think|tool_call|display:python)\b", text, re.I):
         _raise_protocol_error(ProtocolErrorReason.UNSUPPORTED_OR_TAG_ONLY_OUTPUT, protocol, logger)
     return NonterminalThought()
+
+
+def extract_max_step_summary(output: Any) -> str:
+    """Project the summary as public text without interpreting it as an Agent action."""
+    if not isinstance(output, str):
+        return ""
+    projection = PublicTextFilter(preserve_final=True, hidden_tags=EXECUTION_RECORD_TAGS | {"think", "tool_call"})
+    text = projection.push(output) + projection.flush_visible_tail()
+    text = _MODEL_CONTROL_TOKEN_RE.sub("", text)
+    text = strip_protocol_padding(re.sub(THINK_PREFIX_PATTERN, "", text, flags=re.DOTALL))
+    envelope = _FINAL_ENVELOPE_RE.fullmatch(text)
+    if envelope and text.lower().count("<final_answer>") == 1 and text.lower().count("</final_answer>") == 1:
+        return strip_protocol_padding(envelope.group("body"))
+    return strip_protocol_padding(re.sub(r"</?final_answer>", "", text, flags=re.IGNORECASE))
 
 
 def _classify_final_envelope(

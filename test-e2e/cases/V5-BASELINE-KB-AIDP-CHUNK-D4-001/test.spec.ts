@@ -40,7 +40,10 @@ journey("V5-BASELINE-KB-AIDP-CHUNK-D4-001", async (context) => {
   type InfoRows = Awaited<ReturnType<AidpKnowledgePage["readInformationChunkRows"]>>;
 
   let observedDefaults: Defaults;
+  let infoRowsCreated: InfoRows;
   let infoRowsAfterEdit: InfoRows;
+  let chunkModeEditorOpened = false;
+  let ownershipCleaned = false;
 
   // The contract framework consumes precondition IDs in queue order and
   // requires every authored precondition to be recorded, so all four clauses
@@ -122,6 +125,7 @@ journey("V5-BASELINE-KB-AIDP-CHUNK-D4-001", async (context) => {
   await contract.step(contract.expectedIds("steps")[3], async () => {
     await aidp.openInformationTab();
     const rows = await aidp.readInformationChunkRows();
+    infoRowsCreated = rows;
     if (!rows.chunkToken.includes(EXPECTED_CHUNK_TOKENS)) {
       throw new Error(
         `Information tab must show chunk tokens ${EXPECTED_CHUNK_TOKENS}, got ${JSON.stringify(rows.chunkToken)}`
@@ -141,6 +145,7 @@ journey("V5-BASELINE-KB-AIDP-CHUNK-D4-001", async (context) => {
   // Step 5 — the chunk-mode edit modal reuses the create page mode cards.
   await contract.step(contract.expectedIds("steps")[4], async () => {
     await aidp.openChunkModeEditor();
+    chunkModeEditorOpened = true;
     return "the chunk-mode edit modal offers the same chunk mode cards";
   });
 
@@ -191,6 +196,7 @@ journey("V5-BASELINE-KB-AIDP-CHUNK-D4-001", async (context) => {
     await aidp.returnToListAndSearch(kbName);
     await aidp.deleteKnowledgeBase(kbName);
     await aidp.expectKnowledgeBaseAbsent(kbName);
+    ownershipCleaned = true;
     return `knowledge base ${kbName} deleted`;
   });
 
@@ -199,4 +205,54 @@ journey("V5-BASELINE-KB-AIDP-CHUNK-D4-001", async (context) => {
     await aidp.expectKnowledgeBaseAbsent(kbName);
     return `no residual knowledge base named ${kbName}`;
   });
-});
+
+  // Assertions are the six authored expected_results in case.yaml. They are
+  // evaluated after the journey and reuse the values captured by its steps.
+  await contract.assertion(contract.expectedIds("assertions")[0], async () => {
+    if (observedDefaults.chunkTokens !== EXPECTED_CHUNK_TOKENS
+      || observedDefaults.overlapPercent !== EXPECTED_OVERLAP_PERCENT
+      || observedDefaults.topk !== EXPECTED_TOPK
+      || Number(observedDefaults.similarity) !== 0) {
+      throw new Error(`create defaults drifted: ${JSON.stringify(observedDefaults)}`);
+    }
+    return `create page defaults are ${EXPECTED_CHUNK_TOKENS}/${EXPECTED_OVERLAP_PERCENT}%/${EXPECTED_TOPK}/0`;
+  });
+
+  await contract.assertion(contract.expectedIds("assertions")[1], async () => {
+    if (!infoRowsCreated
+      || !infoRowsCreated.chunkToken.includes(EXPECTED_CHUNK_TOKENS)
+      || !infoRowsCreated.chunkOverlap.includes(EXPECTED_OVERLAP_PERCENT)
+      || infoRowsCreated.chunkToken.includes("--")) {
+      throw new Error(`Information tab values are not the stored detail values: ${JSON.stringify(infoRowsCreated)}`);
+    }
+    return "Information tab listed stored chunk token and overlap values";
+  });
+
+  await contract.assertion(contract.expectedIds("assertions")[2], async () => {
+    if (!chunkModeEditorOpened) throw new Error("the chunk-mode edit modal never rendered the shared mode cards");
+    return "the chunk-mode editor reused the create page mode cards";
+  });
+
+  await contract.assertion(contract.expectedIds("assertions")[3], async () => {
+    if (!infoRowsAfterEdit
+      || !infoRowsAfterEdit.chunkToken.includes(String(EDIT_TO_CHUNK_TOKENS))
+      || !infoRowsAfterEdit.chunkOverlap.includes(EXPECTED_OVERLAP_PERCENT)) {
+      throw new Error(`reload did not preserve the edit: ${JSON.stringify(infoRowsAfterEdit)}`);
+    }
+    return `reload read back chunk=${EDIT_TO_CHUNK_TOKENS} and overlap=${EXPECTED_OVERLAP_PERCENT}%`;
+  });
+
+  await contract.assertion(contract.expectedIds("assertions")[4], async () => {
+    if (!infoRowsAfterEdit
+      || !infoRowsAfterEdit.chunkToken.includes(String(EDIT_TO_CHUNK_TOKENS))
+      || !infoRowsAfterEdit.chunkOverlap.includes(EXPECTED_OVERLAP_PERCENT)) {
+      throw new Error("the constrained overlap editor changed the stored configuration");
+    }
+    return "out-of-range overlap was constrained and no invalid write occurred";
+  });
+
+  await contract.assertion(contract.expectedIds("assertions")[5], async () => {
+    if (!ownershipCleaned) throw new Error("the run-owned knowledge base was not removed");
+    return `run-owned knowledge base ${kbName} is absent`;
+  });
+})

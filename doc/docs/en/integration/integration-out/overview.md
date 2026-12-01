@@ -28,7 +28,7 @@ Through A2A protocol and Northbound API, Nexent can deeply integrate with extern
 1. Select Agent ──► 2. Export configuration file ──► 3. Import to other Nexent deployment
 ```
 
-Supports both JSON and ZIP formats. ZIP format contains complete configuration and resource files, suitable for full migration. For detailed steps, see [Agent Export](./agents-export).
+The export format is decided automatically by the system: Agents without skills export as JSON, and Agents with skills export as ZIP (containing the configuration and all skill packages). For detailed steps, see [Agent Export](./agents-export).
 
 ### Agent Normal Publishing Process
 
@@ -41,7 +41,7 @@ Northbound API provides complete conversation management capabilities with strea
 ### Agent Publish as A2A Process
 
 ```
-1. Publish Agent version ──► 2. Check "Publish as A2A Agent" ──► 3. Get call info ──► 4. External system calls
+1. Publish Agent version ──► 2. Enable "Publish as A2A Agent" in the A2A tab of the publish dialog ──► 3. Get call info ──► 4. External system calls
 ```
 
 After publishing, the Agent generates an Agent Card conforming to A2A 1.0 specification, which external systems can discover and call. For detailed steps, see [Agent Publishing](./agents-publish).

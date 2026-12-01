@@ -11,8 +11,8 @@
     "title": "Real AIDP graph fallback and score contract",
     "type": "INTEGRATION",
     "priority": "P1",
-    "status": "blocked",
-    "automation": "manual",
+    "status": "active",
+    "automation": "automated",
     "objective": "Real AIDP graph fallback and score contract",
     "preconditions": [
       "SDK/frontend dependencies available; use isolated run-owned resources.",

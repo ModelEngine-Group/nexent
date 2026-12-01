@@ -44,6 +44,9 @@ with (
     from management.services.agent import system_initialize as initialize_module
     from management.db.skill import repository as skill_db
     from management.db.tool import repository as tool_db
+    from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
+    from infrastructure.rdb.trajectory import repository as trajectory_db
+    from infrastructure.rdb.account_record import UserTenant
 
 pytestmark = [pytest.mark.case_id("SYS-AGENT-D5-001"), pytest.mark.stage("D5")]
 HISTORY_MODELS = (ConversationRecord, ConversationMessage, ConversationMessageUnit, ConversationSourceSearch, ConversationSourceImage)
@@ -67,7 +70,8 @@ def release_database(monkeypatch):
         connection.execute(CreateSchema(schema))
         AgentInfo.__table__.create(connection)
         AgentVersion.__table__.create(connection)
-        for model in (*HISTORY_MODELS, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation, AgentRelation):
+        for model in (*HISTORY_MODELS, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation, AgentRelation,
+                      TrajectoryExecution, TrajectoryStatistics, UserTenant):
             model.__table__.create(connection)
     with engine.begin() as connection:
         connection.execute(text(f"CREATE TABLE {schema}.schema_migrations (migration_id text PRIMARY KEY, checksum text NOT NULL, status text DEFAULT 'applied', source_file text)"))
@@ -77,6 +81,7 @@ def release_database(monkeypatch):
     monkeypatch.setattr(skill_db, "get_db_session", transaction)
     monkeypatch.setattr(repository, "get_db_session", transaction)
     monkeypatch.setattr(history_db, "get_db_session", transaction)
+    monkeypatch.setattr(trajectory_db, "get_db_session", transaction)
     with engine.begin() as connection:
         connection.execute(insert(ToolInfo).values(tool_id=1, name="knowledge_base_search", class_name="KnowledgeBaseSearchTool", author=ASSET_OWNER_TENANT_ID, source="local", params=[], is_available=True))
         connection.execute(insert(SkillInfo).values(skill_id=1, skill_name="pdf", tenant_id=ASSET_OWNER_TENANT_ID, source="official"))
@@ -510,7 +515,7 @@ def test_standalone_creator_history_does_not_persist_workbench_config(release_da
         actor = identities[f"nl2{kind}_main"]
         target = {"type": kind, "id": 201}
         for configured in (False, True):
-            config = {"schema_version": 3, "mode": f"{kind}_create", "agent_mounts": [], "skill_mounts": []} if configured else None
+            config = {"schema_version": 4, "mode": f"{kind}_create", "agent_mounts": [], "skill_mounts": []} if configured else None
             conversation_id, index = creation_history.prepare_creation_history(
                 conversation_id=None, mode=f"{kind}_create", query="create", minio_files=None,
                 workbench_config=config, agent_id=actor, target=target, user_id="user-a", tenant_id="tenant-a",

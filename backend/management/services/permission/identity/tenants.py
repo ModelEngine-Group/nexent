@@ -30,6 +30,8 @@ from contracts.constants.environment import CONTAINER_SKILLS_PATH
 from contracts.errors.exceptions import (
     ForbiddenError,
     NotFoundException,
+    RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError,
     TenantResourceLimitError,
     UserRegistrationException,
     ValidationError,
@@ -631,6 +633,12 @@ async def delete_tenant(tenant_id: str, deleted_by: Optional[str] = None) -> boo
             f"Successfully deleted tenant {tenant_id} and all associated resources")
         return True
 
+    except (RuntimeServiceUnavailableError, RuntimeServiceTimeoutError) as e:
+        # Transient Runtime transport failure: the local cascade has not started,
+        # so propagate the domain error for the API to map to 503/504 with its
+        # real cause instead of disguising it as a client-error 400.
+        logger.error(f"Tenant deletion aborted before local cascade for tenant {tenant_id}: {str(e)}")
+        raise
     except Exception as e:
         logger.error(f"Failed to delete tenant {tenant_id}: {str(e)}")
         raise ValidationError(f"Failed to delete tenant: {str(e)}")

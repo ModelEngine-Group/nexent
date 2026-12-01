@@ -12,16 +12,18 @@ preparation:
 notes: >-
   The fixed journey runs the product frontend from the configured base URL
   with private HTTP fixtures, cookies and a Playwright browser context. Deferred
-  cleanup releases held responses, unregisters routes and clears cookies.
+  cleanup releases held list, facet, snapshot, body and cleanup responses,
+  unregisters routes and clears cookies.
   Playwright releases the context even on failure. The Case provisions no shared
   tenant, Agent, model, file or backend resources. The partial script covers
   calendar filters and sorting, keyboard row activation, historical versions,
-  model input and output modes, UTF-8 body loading and segment navigation, delayed
-  list cancellation, explicit refresh, unavailable records, locale and role
-  checks, and tenant-scoped cleanup. The schedule save failure registers the
-  specific intercepted request and injected HTTP 503 before checking that the
-  UI retains the input and supports retry. The Case remains blocked pending the
-  remaining assertions listed in its blocked reason and a full audited run.
+  model input and output modes, UTF-8 body loading and segment navigation,
+  stale requests, explicit refresh, unavailable records, locale and role
+  checks, and tenant-scoped cleanup. Storage and schedule save failures
+  register the intercepted HTTP 503 before checking recovery. Manual cleanup
+  verifies cumulative results, interrupted continuation and empty completion.
+  The Case remains blocked pending the assertions in its blocked reason and a
+  full audited run.
 acceptance_bindings:
   AC-01:
   - CHAT-TRAJECTORY-JOURNEY-D4-001

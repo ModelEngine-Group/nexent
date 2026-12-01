@@ -10,6 +10,10 @@ feature:
   business_rules:
   - rule_id: F-017-RULE-01
     description: 删除租户级联用户/组/模型/KB/Agent/MCP/邀请码/配置
+  - rule_id: F-017-RULE-02
+    description: 平台超管不归属任何业务租户（成员关系 tenant_id 为空），故不出现在租户成员列表、也不被租户删除级联选中；其租户上下文在读取时回落到活跃真实租户
+  - rule_id: F-017-RULE-03
+    description: 删除租户时若 Runtime 暂时不可达或超时，本地级联不启动，接口返回 503/504 并携带真实原因，不得伪装成 400/500；调用方可在 Runtime 恢复后安全重试
   required_test_stages:
   - D3
   source:

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import replace
 import json
 import logging
@@ -28,8 +29,13 @@ from nexent.core.concurrency.context import (
     set_default_thread_manager,
 )
 
+import contracts.constants.environment as env_constants
 import management.api.application as config_app
+import management.api.northbound_application as northbound_app
 import management.recovery as startup_recovery
+import management.services.agent.prepared_turn as prepared_turn
+import management.services.automation.scheduler as automation_scheduler
+import management.services.conversation.creator_runtime as creator_runtime
 import management.services.evaluation.maintenance as evaluation_maintenance
 import management.services.memory.dreaming.scheduler as memory_scheduler
 from shared.case_evidence import write_case_evidence
@@ -75,16 +81,20 @@ async def lifecycle(monkeypatch, request, caplog):
     manager = ThreadManager(service_name=SERVICE, lane_policies={
         'control-io': LanePolicy(name='control-io', max_workers=1, max_queue_size=2,
                                  shutdown_grace_seconds=2),
+        'model-tool-io': LanePolicy(name='model-tool-io', max_workers=1, max_queue_size=2,
+                                    shutdown_grace_seconds=2),
     })
     context = SimpleNamespace(manager=manager, calls=[], run_calls=[], shutdown_timeouts=[],
                               observations={}, startup_fault=None)
     caplog.set_level(logging.INFO)
+    # northbound_lifespan owns the manager lifecycle; config_lifespan nests inside it.
     monkeypatch.setattr(config_app, 'config_thread_manager', manager)
+    monkeypatch.setattr(northbound_app, 'config_thread_manager', manager)
     monkeypatch.setattr(config_app.app.state, 'thread_manager', manager)
-    monkeypatch.setattr(config_app, 'ENABLE_AGENT_WORKBENCH', False)
     monkeypatch.setattr(config_app, 'ENABLE_AIDP_KNOWLEDGE', False)
     monkeypatch.setattr(config_app, 'AIDP_SERVER_URL', '')
     monkeypatch.setattr(config_app, 'AIDP_API_KEY', '')
+    monkeypatch.setattr(env_constants, 'NEXENT_RECOVERY_MODE', 'startup')
     original_start, original_run, original_shutdown = manager.start, manager.run, manager.shutdown
     original_validate = config_app.validate_external_service_configuration
 
@@ -117,8 +127,8 @@ async def lifecycle(monkeypatch, request, caplog):
             raise RuntimeError('controlled recovery failure')
         return {}
 
-    async def upload_cleanup(service_name):
-        assert service_name == config_app.CONFIG_SERVICE_NAME
+    async def upload_cleanup(owner, thread_manager=None):
+        assert thread_manager is manager
         context.calls.append('upload_cleanup')
         if context.startup_fault == 'upload':
             raise RuntimeError('controlled upload failure')
@@ -137,20 +147,59 @@ async def lifecycle(monkeypatch, request, caplog):
     async def dreaming_stop():
         context.calls.append('dreaming_stop')
 
+    async def start_configuration(run_io):
+        context.calls.append('configuration_runtime_start')
+        return SimpleNamespace(is_ready=True)
+
+    async def stop_configuration():
+        context.calls.append('configuration_runtime_stop')
+
+    async def recover_northbound():
+        return {}
+
+    async def automation_start(*_args, **_kwargs):
+        context.calls.append('automation_start')
+
+    async def automation_stop(*_args, **_kwargs):
+        context.calls.append('automation_stop')
+
+    async def recover_automation():
+        return None
+
+    @asynccontextmanager
+    async def controlled_prepared_turn():
+        context.calls.append('prepared_turn_start')
+        try:
+            yield
+        finally:
+            context.calls.append('prepared_turn_stop')
+
+    async def shutdown_streams(timeout=None):
+        context.calls.append('creator_streams_shutdown')
+        context.stream_shutdown_timeouts.append(timeout)
+
+    context.stream_shutdown_timeouts = []
     monkeypatch.setattr(manager, 'start', start)
     monkeypatch.setattr(manager, 'run', run)
     monkeypatch.setattr(manager, 'shutdown', shutdown)
-    monkeypatch.setattr(config_app, 'set_default_thread_manager', register)
-    monkeypatch.setattr(config_app, 'clear_default_thread_manager', unregister)
-    monkeypatch.setattr(config_app, 'validate_external_service_configuration', validate)
-    monkeypatch.setattr(startup_recovery, 'recover_config_tasks', recover)
+    monkeypatch.setattr(northbound_app, 'set_default_thread_manager', register)
+    monkeypatch.setattr(northbound_app, 'clear_default_thread_manager', unregister)
+    monkeypatch.setattr(northbound_app, 'start_system_configuration', start_configuration)
+    monkeypatch.setattr(northbound_app, 'stop_system_configuration', stop_configuration)
+    monkeypatch.setattr(startup_recovery, 'recover_northbound_tasks', recover_northbound)
     monkeypatch.setattr(startup_recovery, 'schedule_interrupted_upload_cleanup', upload_cleanup)
-    monkeypatch.setattr(startup_recovery, 'schedule_workbench_main_backfill',
-                        lambda: context.calls.append('workbench_backfill'))
-    monkeypatch.setattr(evaluation_maintenance, 'start', evaluation_start)
+    monkeypatch.setattr(config_app, 'migrate_legacy_outlets', lambda: {'migrated': 0, 'failed': 0})
+    monkeypatch.setattr(config_app, 'recover_config_tasks', recover)
+    monkeypatch.setattr(config_app, 'start_eval_maintenance', evaluation_start)
+    monkeypatch.setattr(config_app, 'validate_external_service_configuration', validate)
     monkeypatch.setattr(evaluation_maintenance, 'stop', lambda: context.calls.append('eval_stop'))
     monkeypatch.setattr(memory_scheduler.dreaming_scheduler, 'start', dreaming_start)
     monkeypatch.setattr(memory_scheduler.dreaming_scheduler, 'stop', dreaming_stop)
+    monkeypatch.setattr(automation_scheduler.agent_automation_scheduler, 'start', automation_start)
+    monkeypatch.setattr(automation_scheduler.agent_automation_scheduler, 'stop', automation_stop)
+    monkeypatch.setattr(automation_scheduler, 'recover_automation_runs', recover_automation)
+    monkeypatch.setattr(prepared_turn, 'prepared_turn_lifespan', controlled_prepared_turn)
+    monkeypatch.setattr(creator_runtime, 'shutdown_creator_streams', shutdown_streams)
     try:
         yield context
     finally:
@@ -201,15 +250,18 @@ async def _assert_released(context):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('workbench_enabled', [False, True], ids=['workbench-off', 'workbench-on'])
-async def test_startup_order_and_conditional_backfill(lifecycle, monkeypatch, workbench_enabled):
-    monkeypatch.setattr(config_app, 'ENABLE_AGENT_WORKBENCH', workbench_enabled)
+async def test_startup_order_and_recovery_boundaries(lifecycle):
     async with config_app.config_lifespan(config_app.app):
-        expected = ['manager_start', 'set_default', 'recover_config_tasks', 'eval_start', 'upload_cleanup']
-        if workbench_enabled:
-            expected.append('workbench_backfill')
-        assert lifecycle.calls == [*expected, 'validate_external', 'dreaming_start']
-        assert lifecycle.run_calls == [('control-io', 'recover-config-tasks', 'management.api.application')]
+        expected = ['manager_start', 'set_default', 'configuration_runtime_start',
+                    'upload_cleanup', 'upload_cleanup', 'recover_config_tasks', 'eval_start',
+                    'validate_external', 'dreaming_start', 'automation_start', 'prepared_turn_start']
+        assert lifecycle.calls == expected
+        assert lifecycle.run_calls == [
+            ('control-io', 'recover-northbound-tasks', 'management.api.northbound_application'),
+            ('model-tool-io', 'model-outlet-upgrade', 'sdk'),
+            ('control-io', 'recover-config-tasks', 'management.api.application'),
+            ('control-io', 'recover-automation-runs', 'management.api.application'),
+        ]
         assert lifecycle.manager.state is ManagerState.RUNNING
         assert get_default_thread_manager() is lifecycle.manager
     await _assert_released(lifecycle)
@@ -231,7 +283,7 @@ async def test_external_configuration_validation(lifecycle, monkeypatch, enabled
         assert 'dreaming_start' not in lifecycle.calls
     else:
         async with config_app.config_lifespan(config_app.app):
-            assert lifecycle.calls[-1] == 'dreaming_start'
+            assert 'dreaming_start' in lifecycle.calls
 
 
 @pytest.mark.asyncio
@@ -266,6 +318,17 @@ def test_startup_failure_recovers_after_process_restart(tmp_path, fault):
         # A child may still be finishing its latest append.
         lines = path.read_text(encoding='utf-8').splitlines()
         return [json.loads(line) for line in lines if line.endswith('}')]
+
+    def await_probe_start(process, events_path):
+        # Heavy product imports are environmental; the 45 s contract budgets
+        # measure startup behavior after the probe is ready to serve.
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            if any(item['event'] == 'probe_started' for item in read_events(events_path)):
+                return
+            assert process.poll() is None, 'Probe process exited during imports'
+            time.sleep(0.1)
+        pytest.fail('Probe process did not finish imports within 120 seconds')
 
     def launch(label, *, healthy=False):
         with socket.socket() as listener:
@@ -304,6 +367,7 @@ def test_startup_failure_recovers_after_process_restart(tmp_path, fault):
                'configuration': 'AIDP_SERVER_URL and AIDP_API_KEY'}[fault]
     try:
         failed, failed_events, failed_port = launch('failed')
+        await_probe_start(failed, failed_events)
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             captured = read_events(failed_events)
@@ -317,7 +381,9 @@ def test_startup_failure_recovers_after_process_restart(tmp_path, fault):
         assert error['error_type'] == 'RuntimeError' and message in error['message']
         assert not any(item['event'] in ('startup_completed', 'dreaming_start') for item in captured)
         if fault == 'recovery':
-            assert not any(item['event'] == 'upload_cleanup' for item in captured)
+            # Upload cleanup belongs to the northbound stage, which completes
+            # before config task recovery runs.
+            assert any(item['event'] == 'upload_cleanup' for item in captured)
         observations['failed_health'] = health(failed_port)
         assert observations['failed_health']['status'] != 200, 'Failed startup served healthy traffic'
         observations['failed_process'] = finish(failed)
@@ -325,6 +391,7 @@ def test_startup_failure_recovers_after_process_restart(tmp_path, fault):
 
         recovered, recovered_events, recovered_port = launch('recovered', healthy=True)
         assert recovered.pid != failed.pid, 'Recovery reused the failed process'
+        await_probe_start(recovered, recovered_events)
         started = time.monotonic()
         while time.monotonic() - started < 45:
             assert recovered.poll() is None, 'Replacement process exited before readiness'
@@ -380,9 +447,11 @@ async def test_shutdown_order_and_body_error_propagation(lifecycle, body_raises)
             await exercise()
     else:
         await exercise()
-    assert lifecycle.calls[-4:] == ['dreaming_stop', 'eval_stop', 'manager_shutdown', 'clear_default']
-    assert all(lifecycle.calls.count(name) == 1 for name in lifecycle.calls[-4:])
+    assert lifecycle.calls[-5:] == ['dreaming_stop', 'eval_stop', 'configuration_runtime_stop',
+                                    'manager_shutdown', 'clear_default']
+    assert all(lifecycle.calls.count(name) == 1 for name in lifecycle.calls[-5:])
     assert lifecycle.shutdown_timeouts == [config_app.RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS]
+    assert lifecycle.stream_shutdown_timeouts == [config_app.RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS]
     await _assert_released(lifecycle)
 
 

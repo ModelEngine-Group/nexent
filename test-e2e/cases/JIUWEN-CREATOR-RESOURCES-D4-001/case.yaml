@@ -19,7 +19,7 @@ case:
   steps:
   - order: 1
     action: Start an owned Workbench Agent creation request for the selected existing no-configuration Skill and answer any required initial clarification.
-    expected: The real search and recommendation tools resolve the Skill; its original config empty list is retained in wrapper arguments and in the binding card.
+    expected: Real search and candidate verification resolve the Skill. The verified Skill is recommended on the unified resource card with its original config empty list.
   - order: 2
     action: Select the recommended Skill, submit the binding card and continue generation.
     expected: The existing Skill instance API saves exactly that Skill to the owned draft; real generation completes without missing-config validation errors.
@@ -27,7 +27,7 @@ case:
     action: Reopen and refresh the conversation, then clean owned data.
     expected: The binding and matching generated-result card remain, history loading starts no run, original records are unchanged, and only the new draft and conversation are deleted.
   expected_results:
-  - The actual no-configuration recommendation and native wrapper retain config=[], and the shared UI renders the Skill binding card.
+  - Native verification accepts the actual Skill, and the unified resource card renders the recommended Skill with config=[].
   - Submitting the card binds the exact existing Skill to the generated draft and produces a verified completion result.
   - History refresh does not replay generation; original Skill/Agent/history records are protected and owned cleanup succeeds.
   forbidden_side_effects:

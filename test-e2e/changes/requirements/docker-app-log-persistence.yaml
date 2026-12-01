@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: DOCKER-APP-LOG-PERSISTENCE
+  change_type: requirement
+  requirement_id: DOCKER-APP-LOG-PERSISTENCE
+  title: Persist Docker Gateway and Web application logs
+  description: Make the Gateway and Web file log destinations part of the standard and production Docker deployments, using the common application log rotation settings while keeping existing console output.
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-173]
+    retired: []
+  affected_cases:
+    existing: [DEPLOY-COLLECTOR-LOGGING-D5-001]
+    added: [DEPLOY-APP-LOG-PERSISTENCE-D5-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Write Gateway logs to the configured directory and rotate on the configured local-midnight interval or size threshold, applying the backup limit while continuing console output.
+    - Write Web logs to the configured directory and rotate on the configured local-midnight interval or size threshold, applying the backup limit while continuing console output.
+    - Package the shared Python log rotation module with each backend image that uses it.
+    reason: Existing unit behavior does not cover these application log writers. The D5 Case covers deployed Compose wiring separately.
+    test_selectors:
+    - test/backend/deploy/test_gateway_image.py
+    - test/backend/deploy/test_service_image_sources.py::test_backend_images_package_shared_file_rotation
+    - test/backend/gateway/test_configuration.py
+    - test/backend/gateway/test_logging.py
+    - frontend/tests/serverFileLogging.test.mjs
+  notes: >-
+    F-173 is routed to deployment. The canonical sibling SPEC checkout was unavailable.
+    DEP-02 exercises conversation recovery and REL-12 inspects existing log files.
+    The new deployment Case covers both Compose variants, including default application log settings and overrides in a synthetic deployment .env.
+    The existing Docker rotation Case verifies rotation policies for all rendered services.
