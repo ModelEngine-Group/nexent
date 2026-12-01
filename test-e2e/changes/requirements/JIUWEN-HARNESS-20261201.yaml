@@ -12,7 +12,7 @@ change:
     retired: []
   affected_cases:
     existing: [JIUWEN-CONTEXT-D3-001, JIUWEN-CONTEXT-D4-001, JIUWEN-CONTEXT-D5-001]
-    added: [JIUWEN-CONTEXT-D3-002, JIUWEN-CONTEXT-D5-002]
+    added: [JIUWEN-CONTEXT-D3-002, JIUWEN-CONTEXT-D5-002, JIUWEN-CONTEXT-D5-003]
     modified: []
     retired: []
   traditional_ut:
@@ -21,8 +21,10 @@ change:
     - Allowlisted explicit profile and default legacy payload selection.
     - Native compaction preserves protected history, falls back inside the hard budget and refuses excess.
     - Runtime checks exact pilot identity and rejects unsupported combinations before resources execute.
+    - An authoritative pre-model context-budget rejection remains visible in UI history without poisoning new model context.
     test_selectors:
     - test/backend/app/test_agentos_harness_profile.py
+    - test/backend/database/test_conversation_history_stopped.py::test_budget_rejected_history_matches_owned_root_terminal_before_model_steps
     - test/sdk/core/agents/test_jiuwen_native_context.py
     reason: Isolate profile selection and unsupported input from provider and database effects.
   notes: Pilot stays on Jiuwen and reuses current public web projection. Existing D4 is compatibility regression.

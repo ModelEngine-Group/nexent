@@ -21,7 +21,9 @@ feature:
       leak another owner history or execute historical tools.
   - rule_id: JIUWEN-CONTEXT-RULE-004
     description: An explicitly allowed Jiuwen context profile may compact only
-      its run-local view of authorized history through ContextEngine.
+      its run-local view of authorized history through ContextEngine. A persisted
+      input rejected before the first model step remains visible in conversation
+      history and is omitted from later model inputs.
   required_test_stages:
   - D3
   - D4
