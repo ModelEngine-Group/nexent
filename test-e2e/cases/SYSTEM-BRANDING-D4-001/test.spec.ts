@@ -264,7 +264,7 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
           expect(html).toMatch(
             /<link\b[^>]*rel="icon"[^>]*href="data:image\/svg\+xml,/,
           );
-          await expect(page).toHaveTitle("");
+          await expect(page).toHaveTitle("Branding system");
           await expectTransparentIcons();
         } finally {
           release();
