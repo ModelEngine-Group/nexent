@@ -162,6 +162,19 @@ def _build_otlp_headers(headers_str, authorization, x_api_key, langsmith_api_key
 
     return OTLP_HEADERS
 
+def parse_jiuwen_context_pilots(value: str) -> frozenset[tuple[str, int, int]]:
+    """Read the deployment allowlist of exact tenant, Agent, and published version triples."""
+    pilots: set[tuple[str, int, int]] = set()
+    for entry in value.split(",") if value.strip() else ():
+        tenant, separator, identity = entry.strip().partition(":")
+        agent, version_separator, version = identity.partition(":")
+        if (not tenant or len(tenant) > 128 or any(char.isspace() for char in tenant) or not separator
+                or not version_separator or not agent.isascii() or not version.isascii()
+                or not agent.isdecimal() or not version.isdecimal() or not int(agent) or not int(version)):
+            raise ValueError("NEXENT_JIUWEN_CONTEXT_PILOTS requires tenant:agent_id:published_version")
+        pilots.add((tenant, int(agent), int(version)))
+    return frozenset(pilots)
+
 
 def parse_agent_core(value: str) -> str:
     """Validate the deployment Core without reading process configuration."""

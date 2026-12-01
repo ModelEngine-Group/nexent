@@ -7,7 +7,7 @@ from contextlib import nullcontext
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Sequence, Set
 
-from sqlalchemy import and_, asc, desc, func, insert, or_, select, text, update
+from sqlalchemy import and_, asc, case, desc, func, insert, or_, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -3400,6 +3400,59 @@ def _history_turn(user, assistant_text: str, assistant_id=None,
     }
 
 
+def _is_pre_model_budget_rejection(content: str) -> bool:
+    try:
+        terminal = json.loads(content)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(terminal, dict):
+        return False
+    turn_id = terminal.get("turn_id")
+    error = terminal.get("error")
+    return (
+        terminal.get("schema_version") == 1
+        and terminal.get("type") == "run_terminal"
+        and terminal.get("runtime_mode") == "native_agent"
+        and terminal.get("agent_core") == "jiuwen"
+        and terminal.get("status") == "failed"
+        and terminal.get("invocation_id") is None
+        and isinstance(turn_id, str) and bool(turn_id)
+        and isinstance(error, dict)
+        and error.get("category") == "JIUWEN_CONTEXT_LIMIT"
+        and error.get("request_id") == turn_id
+    )
+
+
+def _pre_model_budget_rejected_ids(session: Session, conversation_id: int, failed_ids: list[int]) -> set[int]:
+    if not failed_ids:
+        return set()
+    units = session.execute(select(
+        ConversationMessageUnit.message_id, ConversationMessageUnit.unit_type,
+        case((ConversationMessageUnit.unit_type == "run_terminal", ConversationMessageUnit.unit_content))
+        .label("terminal_content"), ConversationMessageUnit.invocation_id,
+    ).where(
+        ConversationMessageUnit.conversation_id == conversation_id,
+        ConversationMessageUnit.message_id.in_(failed_ids),
+        ConversationMessageUnit.unit_status == "completed",
+        ConversationMessageUnit.delete_flag == "N",
+        ConversationMessageUnit.unit_type.in_((
+            "run_terminal", "step_count", "tool_result", "execution_result", "file_artifact", "subagent_start",
+        )),
+    )).all()
+    root_terminals: dict[int, list[str]] = {}
+    execution_ids = set()
+    # A prepared model step or resource evidence can predate a later budget rejection in the same run.
+    for unit in units:
+        if unit.unit_type != "run_terminal" or unit.invocation_id is not None:
+            execution_ids.add(unit.message_id)
+        else:
+            root_terminals.setdefault(unit.message_id, []).append(unit.terminal_content)
+    return {
+        message_id for message_id, terminals in root_terminals.items()
+        if message_id not in execution_ids and len(terminals) == 1 and _is_pre_model_budget_rejection(terminals[0])
+    }
+
+
 def get_historical_context(
     conversation_id: int,
     current_user_message_id: int | None,
@@ -3503,12 +3556,22 @@ def get_historical_context(
                 ConversationMessage.conversation_id == conversation_id,
                 ConversationMessage.message_index > boundary_index,
                 ConversationMessage.message_index < before_message_index,
-                ConversationMessage.status.in_(["completed", "stopped"]),
+                or_(ConversationMessage.status.in_(["completed", "stopped"]), and_(
+                    ConversationMessage.message_role == "assistant", ConversationMessage.status == "failed",
+                )),
                 ConversationMessage.delete_flag == "N",
                 ConversationMessage.message_role.in_(["user", "assistant"]),
             )
             .order_by(asc(ConversationMessage.message_index), desc(ConversationMessage.message_id))
         ).all()
+
+        rejected_ids = _pre_model_budget_rejected_ids(
+            session, conversation_id, [message.message_id for message in messages if message.status == "failed"],
+        )
+        retained_answer_indices = {
+            message.message_index for message in messages
+            if message.message_role == "assistant" and message.message_id not in rejected_ids
+        }
 
         # Fetch reply-annotation units for the historical user messages so the
         # model keeps seeing quoted excerpts on later turns while the stored
@@ -3550,6 +3613,14 @@ def get_historical_context(
                         )
                     )
                 pending_user = message
+            elif message.status == "failed":
+                # Exclude a pre-model rejection from future prompts while keeping its saved turn visible.
+                if (
+                    pending_user is not None and message.message_id in rejected_ids
+                    and message.message_index == pending_user.message_index + 1
+                    and message.message_index not in retained_answer_indices
+                ):
+                    pending_user = None
             elif pending_user is not None:
                 answer = (
                     _stopped_history_text(message, session, conversation_id)

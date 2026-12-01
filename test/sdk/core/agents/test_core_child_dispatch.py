@@ -34,6 +34,7 @@ def test_child_keeps_own_binding_and_has_no_parent_history_or_workspace_ownershi
     child.runtime_model_config = ModelConfig(cite_name="shared", model_name="child-model", url="http://child",
                                            api_key="child-only", temperature=0.2, extra_body={"nested": {"a": 1}})
     parent = AgentRunInfo(query="parent", agent_config=configuration(), observer=MessageObserver(), stop_event=Event(),
+        context_backend="jiuwen_native",
         model_config_list=[ModelConfig(cite_name="shared", model_name="parent-model", url="http://parent",
                                       api_key="parent-only", temperature=0.9)],
         history=[{"role": "user", "content": "parent-secret"}], workspace_run_id="parent-owned")
@@ -41,6 +42,7 @@ def test_child_keeps_own_binding_and_has_no_parent_history_or_workspace_ownershi
     info = child_run_info(parent, child, scope)
     selected = info.model_config_list[0]
     assert info.agent_config.agent_core == core
+    assert parent.context_backend == "jiuwen_native" and info.context_backend == "nexent"
     assert (selected.model_name, selected.url, selected.api_key, selected.temperature) == (
         "child-model", "http://child", "child-only", 0.2)
     assert info.history is None and info.context_input is None and info.workspace_run_id is None

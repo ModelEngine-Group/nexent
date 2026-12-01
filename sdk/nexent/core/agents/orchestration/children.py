@@ -30,6 +30,7 @@ def child_run_info(parent, config, scope, *, parallel_mode=None):
         models.append(binding.model_copy(deep=True))
     updates = {
         "run_role": "subagent",
+        "context_backend": "nexent",
         "parallel_child_mode": parallel_mode,
         "published_child_files": [],
         "run_timing": None,

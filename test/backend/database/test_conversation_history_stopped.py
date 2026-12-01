@@ -312,3 +312,59 @@ def test_legacy_checkpoint_extras_are_ignored_without_rewriting_rows_or_granting
         store.read('new', 'message:41/user-message')
     with module.get_db_session() as session:
         assert session.execute(text('SELECT unit_content FROM nexent.conversation_message_unit_t WHERE unit_id=11')).scalar_one() == raw
+
+
+@pytest.mark.parametrize(
+    "mode, retain_rejected_prompt",
+    [
+        ("pre_model", False), ("earlier_step", True), ("earlier_result", True),
+        ("different_error", True), ("display_error_only", True),
+        ("successful_sibling", True), ("failed_sibling_with_action", True), ("different_request_id", True),
+        ("second_terminal", True),
+    ],
+)
+def test_budget_rejected_history_matches_owned_root_terminal_before_model_steps(history_db, mode, retain_rejected_prompt):
+    module, message, unit = history_db
+    message(1, "user", "completed input", index=0)
+    message(2, "assistant", "completed output", index=1)
+    unit(1, 2, "execution_logs", "known completed action")
+    message(3, "user", "large stored rejected input", index=2)
+    message(5, "assistant", "", status="failed", index=3)
+    message(10, "user", "short follow-up", index=4)
+    terminal = {
+        "schema_version": 1, "runtime_mode": "native_agent", "agent_core": "jiuwen",
+        "type": "run_terminal", "turn_id": "native-failed-turn", "status": "failed", "invocation_id": None,
+        "error": {
+            "category": "MODEL_TIMEOUT" if mode == "different_error" else "JIUWEN_CONTEXT_LIMIT",
+            "request_id": "unrelated-turn" if mode == "different_request_id" else "native-failed-turn",
+        },
+    }
+    unit(2, 5, "error" if mode == "display_error_only" else "run_terminal", json.dumps(terminal))
+    if mode == "pre_model":
+        unit(3, 5, "tool", "search_memory")
+        unit(4, 5, "execution_logs", "host memory lookup completed before the model step")
+    if mode == "earlier_step":
+        unit(3, 5, "step_count", "1")
+    if mode == "earlier_result":
+        unit(3, 5, "execution_result", "side effect evidence")
+    if mode == "successful_sibling":
+        message(4, "assistant", "answer from successful branch", index=3)
+    if mode == "failed_sibling_with_action":
+        message(4, "assistant", "", status="failed", index=3)
+        unit(3, 4, "execution_result", "side effect evidence from earlier attempt")
+    if mode == "second_terminal":
+        unit(3, 5, "run_terminal", json.dumps(terminal))
+
+    result = module.get_historical_context(1, 10, "owner", "tenant")["conversation_turns"]
+
+    assert [turn["user_message_id"] for turn in result] == ([1, 3] if retain_rejected_prompt else [1])
+    assert result[0]["execution_records"][0]["content"] == "known completed action"
+    if mode == "successful_sibling":
+        assert result[1]["assistant_message_id"] == 4
+    with module.get_db_session() as session:
+        assert session.execute(text(
+            "SELECT message_content FROM nexent.conversation_message_t WHERE message_id=3"
+        )).scalar_one() == "large stored rejected input"
+        assert session.execute(text(
+            "SELECT status FROM nexent.conversation_message_t WHERE message_id=5"
+        )).scalar_one() == "failed"

@@ -1,0 +1,14 @@
+schema_version: '1.0'
+case_id: JIUWEN-CONTEXT-D3-002
+implementations:
+- framework: pytest
+  file: test_context.py
+  selector: test_same_core_native_context_and_legacy_rollback
+timeout_seconds: 240
+acceptance_bindings:
+  AC-01: [test_same_core_native_context_and_legacy_rollback]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []

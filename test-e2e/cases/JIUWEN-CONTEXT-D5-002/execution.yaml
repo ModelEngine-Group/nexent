@@ -1,0 +1,14 @@
+schema_version: '1.0'
+case_id: JIUWEN-CONTEXT-D5-002
+implementations:
+- framework: pytest
+  file: test_context.py
+  selector: test_native_context_fault_preserves_prior_checkpoint
+timeout_seconds: 240
+acceptance_bindings:
+  AC-01: [test_native_context_fault_preserves_prior_checkpoint]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []

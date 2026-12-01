@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 from dotenv import load_dotenv
-from ..configuration import _build_otlp_headers, _require_choice, _require_positive, _resolve_app_version, parse_agent_core, parse_port, parse_positive_float, parse_positive_int, parse_similarity_threshold, validate_deployment_version
+from ..configuration import _build_otlp_headers, _require_choice, _require_positive, _resolve_app_version, parse_agent_core, parse_jiuwen_context_pilots, parse_port, parse_positive_float, parse_positive_int, parse_similarity_threshold, validate_deployment_version
 
 # Environment initialization
 # Repository-root callers import this module through the backend namespace.
@@ -15,6 +15,7 @@ _CONFIG_DIRECTORY = Path(__file__).resolve().parents[2] / 'configs'
 
 # One deployment owns the execution Core; persisted Agent fields are legacy metadata.
 NEXENT_AGENT_CORE = parse_agent_core(os.getenv('NEXENT_AGENT_CORE', 'smolagents'))
+NEXENT_JIUWEN_CONTEXT_PILOTS = parse_jiuwen_context_pilots(os.getenv('NEXENT_JIUWEN_CONTEXT_PILOTS', ''))
 
 # Operations service configuration
 OPS_PORT = parse_port(os.getenv('OPS_PORT'), 'OPS_PORT', 5016)

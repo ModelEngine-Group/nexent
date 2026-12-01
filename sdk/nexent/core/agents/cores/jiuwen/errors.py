@@ -27,6 +27,10 @@ _PROTOCOL_MESSAGES = {
         "上下文维护资源繁忙，等待执行名额超时，请稍后重试。",
         "Context maintenance resources are busy; admission timed out. Try again later.",
     ),
+    "JIUWEN_CONTEXT_LIMIT": (
+        "当前请求及需要保留的历史超出模型输入限制。请减少附件或对话内容。",
+        "This request and its required history exceed the model input limit. Reduce attachments or conversation content.",
+    ),
     "JIUWEN_UNAUTHORIZED_TOOL": (
         "模型尝试调用未授权的工具，请检查模型生成的工具名称。",
         "The model requested an unauthorized tool. Check the generated tool name.",

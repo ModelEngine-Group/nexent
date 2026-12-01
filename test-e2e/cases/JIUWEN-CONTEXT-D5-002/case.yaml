@@ -1,0 +1,50 @@
+schema_version: '1.0'
+stage: D5
+module: AGENT-CORE
+case:
+  case_id: JIUWEN-CONTEXT-D5-002
+  feature_id: JIUWEN-CONTEXT
+  requirement_ids: [JIUWEN-HARNESS-20261201]
+  business_rule_ids: [JIUWEN-CONTEXT-RULE-003, JIUWEN-CONTEXT-RULE-004]
+  title: Native context summary failure and cancellation preserve old checkpoint
+  type: RELIABILITY
+  priority: P0
+  status: active
+  automation: automated
+  objective: Guard old conversation data when the opt-in compactor fails or is stopped.
+  preconditions:
+  - Isolated PostgreSQL and controlled model HTTP with an existing host context checkpoint.
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: Return an invalid native summary while the uncompressed host view fits the outlet.
+    expected: The original view is used and the conversation continues successfully.
+  - order: 2
+    action: Block the native summary response and stop the run, then continue from the saved conversation.
+    expected: The provider read closes in ten seconds, the cancelled run never sends its main request, and the fresh authorized turn reaches a successful terminal outcome.
+  expected_results:
+  - The prior checkpoint remains unchanged and owned workers drain.
+  forbidden_side_effects:
+  - No writes of native summary state, tool replay, or additional main model sends during the blocked run.
+  acceptance:
+  - id: AC-01
+    description: Invalid and cancelled native summarization protect prior storage and effects.
+    steps: [1, 2]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  execution:
+    profiles:
+    - name: mock
+      required_services: [http-fixture, model-provider]
+    timeout_seconds: 240
+  risk_type: RELIABILITY
+  risk: Failed native summary invalidates the last recoverable conversation view.
+  condition:
+  - Native summary output is invalid or the run is cancelled during the summary read.
+  metrics:
+  - Old checkpoint contents, physical request count, worker drain and response close time.
+  thresholds:
+  - No old checkpoint changes or historical effects; stopped read closes within ten seconds.
+  recovery_expectations:
+  - An authorized fresh turn continues from the stored history.

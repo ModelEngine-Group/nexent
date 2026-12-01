@@ -20,6 +20,7 @@ class AgentHistory(BaseModel):
 
 
 class AgentRunInfo(BaseModel):
+    context_backend: Literal["nexent", "jiuwen_native"] = Field(default="nexent", exclude=True)
     run_timing: RunTiming | None = Field(default=None, exclude=True, repr=False)
     run_role: RunRole = Field(default="root", exclude=True,
         description="Internal caller-owned run identity; children cannot initiate user clarification")

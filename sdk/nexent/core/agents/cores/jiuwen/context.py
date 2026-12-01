@@ -17,6 +17,7 @@ from nexent.core.agents.context.usage import ContextUsageBaseline
 from nexent.core.agents.contracts.context import ContextItemInput
 from nexent.core.agents.contracts.output import ContextCapacityObservation
 from nexent.core.agents.cores.jiuwen.messages import _mapping, resource_view
+from nexent.core.agents.cores.jiuwen.native_context import NativeHistoryWindow
 from nexent.core.concurrency import ManagedTaskSpec
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.concurrency.errors import ThreadCapacityExceeded
@@ -93,6 +94,7 @@ class JiuwenContextBridge:
                                               message_format=message_format,
                                               request_token_estimator=self._estimate_wire)
         self.summary_model = SummaryModel(model)
+        self.native_history = NativeHistoryWindow(self) if info.context_backend == "jiuwen_native" else None
         self.context_timeout = 6 * model.profile.connection.timeout_seconds + info.mcp_close_timeout_seconds
         self.executions = []
         self.last_evidence = None
@@ -171,9 +173,15 @@ class JiuwenContextBridge:
             raise RunTerminated()
         self._current_items, self._tools = current, definitions
         local_estimate = self._estimate(context.messages, definitions)
+        if self.native_history is not None:
+            context, local_estimate = self.native_history.assemble(
+                self.run_context, current, definitions, context, local_estimate,
+            )
         model_key = self._model_key()
         self.usage_baseline.capture(local_estimate, model_key)
-        self.summary_model.model._agent_context = self.context_manager.agent_history_boundary()
+        self.summary_model.model._agent_context = (
+            self.context_manager.agent_history_boundary() if self.native_history is None else None
+        )
         self.last_evidence = context.evidence
         summary = self.context_manager.consume_history_summary_event()
         if summary:
@@ -241,6 +249,12 @@ class JiuwenContextBridge:
         if self.scope.cancelled:
             return
         response, usage = self._accepted_context_response, self._pending_usage
+        if self.native_history is not None:
+            self.usage_baseline.accept(usage)
+            if hasattr(response, "_agent_input"):
+                response._agent_input = None
+            return
+
         def work():
             try:
                 if self.scope.cancelled:
@@ -342,7 +356,7 @@ class JiuwenContextBridge:
 
     def finish_run(self, final_output):
         """Finalize through the owned bounded lane after all native work completed."""
-        if self._finalization_blocked or self._pending_calls or self.scope.cancelled:
+        if self.native_history is not None or self._finalization_blocked or self._pending_calls or self.scope.cancelled:
             return None
         abandoned = False
         def work():
