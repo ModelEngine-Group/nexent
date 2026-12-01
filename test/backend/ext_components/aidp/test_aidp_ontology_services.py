@@ -152,9 +152,6 @@ def test_metadata_operations(transport):
         SERVER, KEY, "1", metadata_id="2", new_field_name="new"
     )
     module.delete_ontology_metadata_field_impl(SERVER, KEY, "1", "2")
-    module.batch_unbind_metadata_impl(
-        SERVER, KEY, "1", metadata_ids=[2], creator="admin"
-    )
     module.export_chunk_metadata_impl(SERVER, KEY, "1", kds_id=3, chunk_id=4)
     module.import_chunk_metadata_impl(
         SERVER,
@@ -165,4 +162,4 @@ def test_metadata_operations(transport):
         chunk_id_list=[4],
     )
     module.batch_unbind_metadata_sync_impl(SERVER, KEY, "1", metadata_ids=[2])
-    assert len(transport) >= 8
+    assert len(transport) >= 7

@@ -326,7 +326,6 @@ def update_chunk_metadata_impl(
     tag: List[str] | None = None,
     chunk_id_list: List[int] | None = None,
     file_uuid_list: List[str] | None = None,
-    async_mode: bool = False,
     tenant_id: str | None = None,
 ) -> Dict[str, Any]:
     """Batch-apply user metadata or entity tags to chunks of one knowledge base.
@@ -334,9 +333,7 @@ def update_chunk_metadata_impl(
     Exactly one payload kind is expected from the caller: ``metadata_json``
     carries field values (``None`` deletes the field), while ``tag`` replaces
     the complete tag set (an empty list clears it). The sync route caps
-    ``chunk_id_list`` at 300 ids; ``file_uuid_list`` stays capped at 100 on
-    both variants; the async variant lifts the chunk-id cap and answers with
-    an acceptance snapshot instead of per-chunk counts.
+    ``chunk_id_list`` at 300 ids; ``file_uuid_list`` stays capped at 100.
     """
     body: Dict[str, Any] = {"od_id": od_id}
     if metadata_json is not None:
@@ -351,9 +348,7 @@ def update_chunk_metadata_impl(
         server_url,
         api_key,
         "PATCH",
-        _get_batch_metadata_path(
-            kds_id, async_mode=async_mode, tenant_id=tenant_id
-        ),
+        _get_batch_metadata_path(kds_id, tenant_id=tenant_id),
         context="batch-chunk-metadata",
         json_body=body,
         retry=False,

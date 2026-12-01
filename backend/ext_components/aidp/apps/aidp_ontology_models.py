@@ -153,12 +153,6 @@ class OntologyRelationRequest(BaseModel):
     object_id: NumericId
 
 
-class OntologyMetadataUnbindRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    metadata_ids: list[str] = Field(..., min_length=1)
-
-
 class OntologyMetadataFieldRenameRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

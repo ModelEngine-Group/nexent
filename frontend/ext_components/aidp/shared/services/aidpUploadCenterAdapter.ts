@@ -9,8 +9,10 @@ import {
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import { getAidpUploadErrorMessage } from "@/ext_components/aidp/shared/services/aidpUploadUtils";
 import { isAidpNameConflictError } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
+import { joinFolderPath } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpFolderUtils";
 import type { AidpUploadFailedItem } from "@/ext_components/aidp/shared/types/management";
 import type {
+  UploadBatchContext,
   UploadBatchFile,
   UploadBatchResult,
   UploadCapabilities,
@@ -129,6 +131,7 @@ const relativeDirectory = (relativePath: string): string => {
 const uploadBatch = async (
   files: UploadBatchFile[],
   context: UploadContext,
+  batch: UploadBatchContext,
   signal: AbortSignal,
   onProgress: (loaded: number, total: number) => void
 ): Promise<UploadBatchResult> => {
@@ -155,6 +158,14 @@ const uploadBatch = async (
     /已存在|already exists|启动入库失败|Failed to initiate file ingestion/i.test(
       reason
     );
+  const createDirectory = batch.mode === "create" && Boolean(batch.directory);
+  const targetFolder = createDirectory
+    ? (context.targetFolder ?? "/")
+    : joinFolderPath(context.targetFolder ?? "/", batch.directory);
+  const relativePaths =
+    createDirectory || batch.directory === ""
+      ? files.map((file) => file.relativePath)
+      : undefined;
   let response;
   try {
     response = await aidpKnowledgeService.uploadDocsWithProgress(
@@ -163,8 +174,8 @@ const uploadBatch = async (
       onProgress,
       signal,
       {
-        targetFolder: context.targetFolder ?? "/",
-        relativePaths: files.map((file) => file.relativePath),
+        targetFolder,
+        relativePaths,
       }
     );
   } catch (error) {
@@ -182,6 +193,7 @@ const uploadBatch = async (
         reason,
         retryable,
       })),
+      requestFailed: true,
     };
   }
 

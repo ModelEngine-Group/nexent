@@ -291,11 +291,6 @@ def test_metadata_routes(monkeypatch):
         headers=_bearer(),
         json={"new_field_name": "g"},
     ).status_code == 200
-    assert client.post(
-        "/aidp-mgmt/ontology/domains/1/metadata-fields/batch-unbind",
-        headers=_bearer(),
-        json={"metadata_ids": ["2"]},
-    ).status_code == 200
     assert client.delete(
         "/aidp-mgmt/ontology/domains/1/metadata-fields/2", headers=_bearer()
     ).status_code == 200
@@ -1093,7 +1088,7 @@ def test_common_error_and_envelope_fallbacks(client):
     assert fallback["has_more"] is True
 
 
-def test_metadata_unbind_and_duplicate_rename(monkeypatch):
+def test_duplicate_rename(monkeypatch):
     from ext_components.aidp.apps import aidp_ontology_metadata_routes as routes
 
     _allow_manager(monkeypatch)
@@ -1115,11 +1110,6 @@ def test_metadata_unbind_and_duplicate_rename(monkeypatch):
         ),
     )
     client = _client()
-    assert client.post(
-        "/aidp-mgmt/ontology/domains/1/metadata-fields/batch-unbind",
-        headers=_bearer(),
-        json={"metadata_ids": ["missing"]},
-    ).status_code == 400
     assert client.patch(
         "/aidp-mgmt/ontology/domains/1/metadata-fields/1",
         headers=_bearer(),

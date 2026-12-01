@@ -23,7 +23,6 @@ from ext_components.aidp.apps.aidp_ontology_models import (
     OntologyMetadataBatchUnbindSyncRequest,
     OntologyMetadataFieldRenameRequest,
     OntologyMetadataFieldRequest,
-    OntologyMetadataUnbindRequest,
     OntologyTagSyncRequest,
 )
 from ext_components.aidp.apps.aidp_ontology_validation import (
@@ -34,7 +33,6 @@ from ext_components.aidp.apps.aidp_ontology_validation import (
 from ext_components.aidp.services import aidp_permission_service as perms
 from ext_components.aidp.services.aidp_ontology_common import METADATA_FIELD_LIMIT
 from ext_components.aidp.services.aidp_ontology_metadata_service import (
-    batch_unbind_metadata_impl,
     batch_unbind_metadata_sync_impl,
     create_ontology_metadata_field_impl,
     delete_ontology_metadata_field_impl,
@@ -43,10 +41,6 @@ from ext_components.aidp.services.aidp_ontology_metadata_service import (
     list_ontology_metadata_fields_impl,
     rename_ontology_metadata_field_impl,
     sync_ontology_tags_impl,
-)
-from ext_components.aidp.services.aidp_ontology_transform import (
-    async_task_summary,
-    is_async_task_payload,
 )
 
 
@@ -174,11 +168,6 @@ async def rename_metadata_field(
         lane="control-io",
         owner="config",
     )
-    if is_async_task_payload(result):
-        acknowledged = async_task_summary(result)
-        acknowledged["field_name"] = body.new_field_name
-        acknowledged["id"] = metadata_id
-        return JSONResponse(status_code=HTTPStatus.OK, content=acknowledged)
     return JSONResponse(
         status_code=HTTPStatus.OK,
         content={
@@ -189,40 +178,6 @@ async def rename_metadata_field(
             "field_type": result.get("fieldType") or current.get("field_type"),
         },
     )
-
-
-@aidp_ontology_metadata_router.post("/domains/{domain_id}/metadata-fields/batch-unbind")
-async def batch_unbind_metadata_fields(
-    request: Request,
-    domain_id: Annotated[str, _domain_id_path()],
-    body: OntologyMetadataUnbindRequest,
-) -> JSONResponse:
-    user_id, tenant_id = await _auth(request)
-    _require_ontology_manager(user_id, tenant_id)
-    fields = await _load_metadata_fields(domain_id)
-    resolved: list[int] = []
-    for field_ref in body.metadata_ids:
-        current = _find_metadata_field(fields, field_ref)
-        if current is None or current.get("id") is None:
-            raise _bad_request("some fields have no MetadataId; cannot unbind")
-        resolved.append(int(current["id"]))
-    server_url, api_key = _credentials()
-    result = await run_blocking(
-        "aidp-ontology-metadata-unbind",
-        batch_unbind_metadata_impl,
-        server_url,
-        api_key,
-        domain_id,
-        metadata_ids=resolved,
-        creator=user_id,
-        lane="control-io",
-        owner="config",
-    )
-    if is_async_task_payload(result):
-        return JSONResponse(
-            status_code=HTTPStatus.OK, content=async_task_summary(result)
-        )
-    return JSONResponse(status_code=HTTPStatus.OK, content={"success": True})
 
 
 @aidp_ontology_metadata_router.delete(
@@ -253,11 +208,6 @@ async def delete_metadata_field(
         lane="control-io",
         owner="config",
     )
-    if is_async_task_payload(result):
-        acknowledged = async_task_summary(result)
-        acknowledged["id"] = metadata_id
-        acknowledged["field_name"] = current.get("field_name")
-        return JSONResponse(status_code=HTTPStatus.OK, content=acknowledged)
     failed_kbs = result.get("failed_kbs") or []
     dropped_kbs = result.get("dropped_kbs") or []
     return JSONResponse(

@@ -436,6 +436,9 @@ class ScopedSharedAidpMetadataFilter(RunSpecModel):
 
 # AgentOS validates signed retrieval options independently of the execution SDK.
 _SCOPED_AIDP_CHANNELS = frozenset({"vector_search", "full_text_search", "graph_search"})
+_SCOPED_AIDP_RERANK_METHODS = frozenset(
+    {"doc_name", "ontology_entity_enhance", "ontology_rule_enhance"}
+)
 
 
 class ScopedSharedAidpOptions(RunSpecModel):
@@ -446,6 +449,7 @@ class ScopedSharedAidpOptions(RunSpecModel):
     search_method: str | None = None
     reranking_enable: bool | None = None
     reranking_mode: Literal["performance", "high_accuracy", "jargon_coverage"] | None = None
+    rerank_method: str | None = None
     rewrite_enable: bool | None = None
     related_search_enable: bool | None = None
     score_threshold: float | None = Field(default=None, ge=0, le=1)
@@ -469,6 +473,20 @@ class ScopedSharedAidpOptions(RunSpecModel):
             channel not in _SCOPED_AIDP_CHANNELS for channel in value.split("|")
         ):
             raise ValueError("Unknown AIDP search method")
+        return value
+
+    @field_validator("rerank_method")
+    @classmethod
+    def validate_rerank_method(cls, value: str | None) -> str | None:
+        if not value:
+            return value
+        tokens = value.split("|")
+        if (
+            any(not token for token in tokens)
+            or len(tokens) != len(set(tokens))
+            or any(token not in _SCOPED_AIDP_RERANK_METHODS for token in tokens)
+        ):
+            raise ValueError("Unknown AIDP rerank method")
         return value
 
     @model_serializer(mode="wrap")

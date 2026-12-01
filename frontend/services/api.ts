@@ -571,8 +571,6 @@ export const API_ENDPOINTS = {
         `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/metadata-fields`,
       metadataField: (domainId: string, fieldRef: string | number) =>
         `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/metadata-fields/${encodeURIComponent(fieldRef)}`,
-      metadataBatchUnbind: (domainId: string) =>
-        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/metadata-fields/batch-unbind`,
       metadataBatchUnbindSync: (domainId: string) =>
         `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/metadata/batch-unbind-sync`,
       chunkMetadataExport: (domainId: string) =>

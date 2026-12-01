@@ -109,6 +109,18 @@ export interface AidpOntologyMetadataField {
   column_index?: number | null;
 }
 
+export interface AidpOntologyMetadataUnbindSyncResult {
+  cleared_rows?: number;
+  failed_kds?: string[];
+  failed_unbind?: unknown[];
+  od_id?: string | number;
+  partial_failure?: boolean;
+  results?: unknown[];
+  status?: string;
+  succeeded_unbind?: number;
+  total_unbind?: number;
+}
+
 export interface AidpOntologyMetadataFieldListResponse {
   value: AidpOntologyMetadataField[];
   total_count: number;

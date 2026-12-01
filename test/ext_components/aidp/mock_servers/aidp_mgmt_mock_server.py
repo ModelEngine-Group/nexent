@@ -1954,6 +1954,12 @@ class GraphSearchConfig(BaseModel):
     graph_reranking_enable: bool = True
 
 
+class FusionRerankParam(BaseModel):
+    """Fusion reranking methods accepted by the current AIDP contract."""
+
+    rerank_method: str = ""
+
+
 class FusionSearchRequest(BaseModel):
     """FusionSearch request mirroring the current AIDP wire contract.
 
@@ -1977,8 +1983,7 @@ class FusionSearchRequest(BaseModel):
     hybrid_search_config: Optional[HybridSearchConfig] = None
     graph_search_config: Optional[GraphSearchConfig] = None
     metadata_condition: Optional[MetadataCondition] = None
-    ontology_enhance_enable: bool = False
-    rule_enable: bool = False
+    fusion_rerank_param: Optional[FusionRerankParam] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -5470,7 +5475,7 @@ def _mock_metadata_field(domain_id: str, metadata_id: str) -> Optional[Dict[str,
     return None
 
 
-@app.post(f"{_ONTOLOGY_PREFIX}/{{domain_id}}/Metadata/BatchUnbindAsync")
+@app.post(f"{_ONTOLOGY_PREFIX}/{{domain_id}}/Metadata/BatchUnbind")
 def batch_unbind_ontology_metadata(
     domain_id: str,
     body: Dict[str, Any] = Body(...),
@@ -5479,23 +5484,62 @@ def batch_unbind_ontology_metadata(
     _check_auth(authorization)
     _ontology_domain_or_404(domain_id)
     ids = body.get("metadata_id_list") or []
-    creator = str(body.get("creator") or "").strip()
     if not isinstance(ids, list) or not ids:
         raise HTTPException(status_code=400, detail="metadata_id_list is required")
-    if not creator:
-        raise HTTPException(status_code=400, detail="creator is required")
     fields = _ONTOLOGY_METADATA.get(str(domain_id), [])
-    known = {str(item.get("id")) for item in fields}
-    if not {str(value) for value in ids}.issubset(known):
+    by_id = {str(item.get("id")): item for item in fields}
+    if not {str(value) for value in ids}.issubset(by_id):
         raise HTTPException(status_code=404, detail="Metadata field not found")
+    kbs = [
+        binding["kds_id"]
+        for binding in _ONTOLOGY_BINDINGS
+        if str(binding.get("od_id")) == str(domain_id)
+    ]
+    results = []
+    cleared_rows = 0
+    for metadata_id in ids:
+        field = by_id[str(metadata_id)]
+        field_name = field.get("fieldName") or field.get("field_name")
+        rows = 0
+        cleared_kbs: List[int] = []
+        for kb_id in kbs:
+            kb_rows = 0
+            for chunk in _DOCUMENT_CHUNKS_BY_KB.get(str(kb_id), []):
+                metadata = chunk.get("metadata_json") or {}
+                if field_name in metadata:
+                    metadata.pop(field_name, None)
+                    kb_rows += 1
+            if kb_rows:
+                cleared_kbs.append(int(kb_id) if str(kb_id).isdigit() else 0)
+            rows += kb_rows
+        cleared_rows += rows
+        results.append(
+            {
+                "metadata_id": int(metadata_id)
+                if str(metadata_id).isdigit()
+                else metadata_id,
+                "field_name": field_name,
+                "column_index": field.get("columnIndex"),
+                "cleared_kds": cleared_kbs,
+                "cleared_rows": rows,
+                "failed_kds": [],
+                "partial_failure": False,
+                "success": True,
+            }
+        )
     _save_state()
     return JSONResponse(
         status_code=200,
         content={
-            "task_id": "mock-unbind-001",
-            "status": "RUNNING",
-            "progress": 0,
-            "creator": creator,
+            "cleared_rows": cleared_rows,
+            "failed_kds": [],
+            "failed_unbind": [],
+            "od_id": str(domain_id),
+            "partial_failure": False,
+            "results": results,
+            "status": "ok",
+            "succeeded_unbind": len(results),
+            "total_unbind": len(ids),
         },
     )
 

@@ -71,7 +71,8 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
   const scope = useAidpQueryScope();
   const queryClient = useQueryClient();
   const { user, isAuthzReady } = useAuthorizationContext();
-  const canManage = !!user && AIDP_ONTOLOGY_MANAGER_ROLES.has(user.role) && isAuthzReady;
+  const canManage =
+    !!user && AIDP_ONTOLOGY_MANAGER_ROLES.has(user.role) && isAuthzReady;
   const [editForm] = Form.useForm<MetadataFieldFormValues>();
   const [createForm] = Form.useForm<MetadataFieldFormValues>();
   const [createOpen, setCreateOpen] = useState(autoOpenCreate);
@@ -213,21 +214,12 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
     setErrorMessage(null);
     try {
       if (values.field_name.trim() !== editing.field_name) {
-        const renamed = await aidpOntologyService.renameMetadataField(
+        await aidpOntologyService.renameMetadataField(
           domainId,
           editing.id ?? editing.field_name,
           values.field_name.trim()
         );
-        if (renamed.accepted) {
-          message.info(
-            t("aidpKnowledge.ontologyMetadataFieldRenameAccepted", {
-              taskId: renamed.task_id ?? "",
-            }),
-            8
-          );
-        } else {
-          message.success(t("aidpKnowledge.ontologyMetadataFieldRenamed"));
-        }
+        message.success(t("aidpKnowledge.ontologyMetadataFieldRenamed"));
       }
       message.success(t("aidpKnowledge.ontologyMetadataUpdated"));
       // Refresh the list before closing so reopening the editor immediately
@@ -267,14 +259,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
             domainId,
             field.id ?? field.field_name
           );
-          if (result.accepted) {
-            message.info(
-              t("aidpKnowledge.ontologyMetadataFieldDeleteAccepted", {
-                taskId: result.task_id ?? "",
-              }),
-              8
-            );
-          } else if ((result.failed_kbs ?? []).length > 0) {
+          if ((result.failed_kbs ?? []).length > 0) {
             message.warning(
               t("aidpKnowledge.ontologyMetadataDeletePartial", {
                 count: result.failed_kbs?.length ?? 0,
@@ -305,6 +290,11 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       message.warning(t("aidpKnowledge.ontologyMetadataSelectDeleteRequired"));
       return;
     }
+    const metadataIds = selectedFields.map((field) => Number(field.id));
+    if (metadataIds.some((id) => !Number.isInteger(id))) {
+      message.warning(t("aidpKnowledge.ontologyMetadataUnbindMissingId"));
+      return;
+    }
     confirm({
       title: t("aidpKnowledge.ontologyMetadataBatchUnbindTitle"),
       width: 520,
@@ -321,14 +311,15 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
         try {
           const result = await aidpOntologyService.batchUnbindMetadata(
             domainId,
-            selectedFields.map((field) => field.id ?? field.field_name)
+            metadataIds
           );
-          if (result.accepted) {
-            message.info(
-              t("aidpKnowledge.ontologyMetadataUnbindAccepted", {
-                taskId: result.task_id ?? "",
-              }),
-              8
+          if (result.partial_failure) {
+            message.warning(
+              t("aidpKnowledge.ontologyMetadataUnbindPartial", {
+                succeeded: result.succeeded_unbind ?? 0,
+                total: result.total_unbind ?? selectedFields.length,
+                failed: result.failed_kds?.length ?? 0,
+              })
             );
           } else {
             message.success(t("aidpKnowledge.ontologyMetadataUnbindDone"));
@@ -380,31 +371,17 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
               )
             )
           );
-          const acceptedNames: string[] = [];
-          let taskId: string | null = null;
-          let failed = 0;
+          const failed = outcomes.filter(
+            (outcome) => outcome.status === "rejected"
+          ).length;
           const failedKbs = new Set<string>();
-          outcomes.forEach((outcome, index) => {
-            if (outcome.status === "rejected") {
-              failed += 1;
-              return;
-            }
+          outcomes.forEach((outcome) => {
+            if (outcome.status === "rejected") return;
             for (const kbs of outcome.value.failed_kbs ?? []) {
               failedKbs.add(kbs);
             }
-            if (outcome.value.accepted) {
-              acceptedNames.push(selectedFields[index].field_name);
-              taskId = taskId ?? outcome.value.task_id ?? null;
-            }
           });
-          if (acceptedNames.length > 0) {
-            message.info(
-              t("aidpKnowledge.ontologyMetadataFieldDeleteAccepted", {
-                taskId: taskId ?? "",
-              }),
-              8
-            );
-          } else if (failed === 0) {
+          if (failed === 0 && failedKbs.size === 0) {
             message.success(t("aidpKnowledge.ontologyMetadataFieldDeleted"));
           }
           if (failed > 0) {

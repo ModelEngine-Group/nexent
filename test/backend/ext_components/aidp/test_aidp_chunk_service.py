@@ -51,7 +51,6 @@ def test_chunk_crud_and_metadata(chunk):
         tag=["t"],
         chunk_id_list=[1],
         file_uuid_list=["u"],
-        async_mode=True,
     )
     assert len(calls) == 6
 

@@ -15,6 +15,9 @@ import {
   aidpChannels,
   aidpErrors,
   aidpMethods,
+  aidpRerankMethodList,
+  aidpRerankMethods,
+  normalizeAidpRerankMethod,
   resolveAidpConfig,
 } from "@/lib/aidpRetrievalConfig";
 import { SectionChevron } from "@/components/resource-picker/ParamDialog";
@@ -25,11 +28,6 @@ const ENHANCEMENT_KEYS = [
   "query_expansion_enable",
   "related_search_enable",
   "multi_modal",
-] as const;
-
-const ONTOLOGY_ENHANCEMENT_KEYS = [
-  "ontology_enhance_enable",
-  "rule_enable",
 ] as const;
 
 const CANDIDATE_KEYS = {
@@ -398,10 +396,18 @@ export function AidpRetrievalParamsForm({
   const enhancementCount = ENHANCEMENT_KEYS.filter((key) =>
     Boolean(c[key])
   ).length;
-  const ontologyEnhancementCount = ONTOLOGY_ENHANCEMENT_KEYS.filter((key) =>
-    Boolean(c[key])
-  ).length;
-  const jargonConflict = Boolean(errors.ontology_enhance_enable);
+  const rerankMethods = aidpRerankMethodList(c.rerank_method);
+  const rerankEnabled = rerankMethods.length > 0;
+  const ontologyEnhancementCount = rerankMethods.length;
+  const defaultRerankMethod = aidpRerankMethods.join("|");
+  const toggleRerank = (checked: boolean) =>
+    onChange({ rerank_method: checked ? defaultRerankMethod : "" });
+  const toggleRerankMethod = (method: string, checked: boolean) => {
+    const next = aidpRerankMethods.filter((item) =>
+      item === method ? checked : rerankMethods.includes(item)
+    );
+    onChange({ rerank_method: normalizeAidpRerankMethod(next.join("|")) });
+  };
 
   const fieldLabel = (key: string): string => {
     if (key === "search_method") return t("aidpRetrieval.fields.search_method");
@@ -783,38 +789,37 @@ export function AidpRetrievalParamsForm({
         <p className={styles.inlineNote}>
           {t("aidpRetrieval.ontologyScopeHint")}
         </p>
-        <p className={styles.inlineNote}>
-          {t("aidpRetrieval.ontologyBackendDependency")}
-        </p>
         <div className={styles.fields}>
           <SwitchControl
-            label={t("aidpRetrieval.fields.ontology_enhance_enable")}
-            helpKey="ontology_enhance_enable"
-            checked={Boolean(c.ontology_enhance_enable)}
+            label={t("aidpRetrieval.fields.rerank_method")}
+            helpKey="rerank_method"
+            checked={rerankEnabled}
             disabled={disabled}
-            stateText={switchState(Boolean(c.ontology_enhance_enable))}
-            onChange={(checked) =>
-              onChange({ ontology_enhance_enable: checked })
-            }
+            stateText={switchState(rerankEnabled)}
+            error={errorText("rerank_method")}
+            onChange={toggleRerank}
             note={
-              jargonConflict ? (
-                <p className={styles.inlineError}>
-                  {t("aidpRetrieval.errors.jargon_conflict")}
-                </p>
+              rerankEnabled ? (
+                <div
+                  role="group"
+                  aria-label={t("aidpRetrieval.fields.rerank_method")}
+                  className={styles.choices}
+                >
+                  {aidpRerankMethods.map((method) => (
+                    <label key={method} className={styles.choice}>
+                      <input
+                        type="checkbox"
+                        checked={rerankMethods.includes(method)}
+                        disabled={disabled}
+                        onChange={(event) =>
+                          toggleRerankMethod(method, event.target.checked)
+                        }
+                      />
+                      <span>{t(`aidpRetrieval.rerankMethods.${method}`)}</span>
+                    </label>
+                  ))}
+                </div>
               ) : undefined
-            }
-          />
-          <SwitchControl
-            label={t("aidpRetrieval.fields.rule_enable")}
-            helpKey="rule_enable"
-            checked={Boolean(c.rule_enable)}
-            disabled={disabled}
-            stateText={switchState(Boolean(c.rule_enable))}
-            onChange={(checked) => onChange({ rule_enable: checked })}
-            note={
-              <p className={styles.inlineNote}>
-                {t("aidpRetrieval.ruleEnhancementHint")}
-              </p>
             }
           />
         </div>

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-705-rows",
+  "revision": "generated-703-rows",
   "routes": [
     {
       "method": "GET",
@@ -1081,17 +1081,6 @@
       ]
     },
     {
-      "method": "PATCH",
-      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/chunks/batch-metadata-async",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/ext_components/aidp/apps/aidp_chunk_routes.py",
-      "route_id": "route-039daca5fc85e893",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
       "method": "GET",
       "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/chunks/search",
       "transport": "http",
@@ -1593,17 +1582,6 @@
       "target": "management",
       "source": "backend/ext_components/aidp/apps/aidp_ontology_app.py",
       "route_id": "route-7ca279af853c70c0",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
-      "method": "POST",
-      "path": "/api/aidp-mgmt/ontology/domains/{domain_id}/metadata-fields/batch-unbind",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/ext_components/aidp/apps/aidp_ontology_app.py",
-      "route_id": "route-313d35269d0b90d7",
       "credential_kinds": [
         "session"
       ]

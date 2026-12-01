@@ -4377,12 +4377,11 @@ class TestChunkImpls:
             metadata_json={"部门": "研发"},
             tag=["示例实体"],
             chunk_id_list=[1, 2, 3],
-            async_mode=True,
         )
 
         assert captured["method"] == "PATCH"
         assert captured["path"].endswith(
-            "/KnowledgeBases/2/Chunks/BatchMetadataJsonAsync"
+            "/KnowledgeBases/2/Chunks/BatchMetadataJson"
         )
         assert captured["json"] == {
             "od_id": 5,

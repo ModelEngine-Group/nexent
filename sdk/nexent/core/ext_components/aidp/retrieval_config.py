@@ -7,14 +7,15 @@ CHANNELS = ("vector_search", "full_text_search", "graph_search")
 ALL_CHANNELS = "|".join(CHANNELS)
 SEARCH_METHODS = frozenset((*CHANNELS, *("|".join(c) for c in combinations(CHANNELS, 2)), ALL_CHANNELS))
 RERANK_MODES = frozenset({"performance", "high_accuracy", "jargon_coverage"})
+RERANK_METHODS = ("doc_name", "ontology_entity_enhance", "ontology_rule_enhance")
 DEFAULTS = {
     "search_method": ALL_CHANNELS, "top_k": 10, "score_threshold": 0.0,
-    "reranking_enable": True, "reranking_mode": "performance", "rewrite_enable": False,
+    "reranking_enable": True, "reranking_mode": "performance", "rerank_method": "",
+    "rewrite_enable": False,
     "query_expansion_enable": False, "related_search_enable": False, "multi_modal": True,
     "vector_candidates": 10, "full_text_candidates": 10, "hybrid_top_k": 5,
     "graph_top_k": 5, "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0,
     "graph_score_threshold": 0.0, "graph_reranking_enable": True,
-    "ontology_enhance_enable": False, "rule_enable": False,
 }
 CONFIG_KEYS = frozenset(DEFAULTS)
 INTEGER_RANGES = {"top_k": (1, 100), "vector_candidates": (1, 500),
@@ -41,6 +42,22 @@ def normalize_method(value):
         return ALL_CHANNELS
     tokens = set(value.split("|"))
     return "|".join(c for c in CHANNELS if c in tokens)
+
+
+def normalize_rerank_method(value):
+    """Return the canonical rerank method combination, or an empty string."""
+    if not value:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("rerank_method: expected string")
+    tokens = value.split("|")
+    if (
+        any(not token for token in tokens)
+        or len(tokens) != len(set(tokens))
+        or any(token not in RERANK_METHODS for token in tokens)
+    ):
+        raise ValueError("rerank_method: invalid method combination")
+    return "|".join(method for method in RERANK_METHODS if method in tokens)
 
 
 def active_channels(method):
@@ -73,8 +90,7 @@ def resolve_config(config):
 
 
 BOOLEAN_KEYS = frozenset({"reranking_enable", "rewrite_enable", "query_expansion_enable",
-                          "related_search_enable", "multi_modal", "graph_reranking_enable",
-                          "ontology_enhance_enable", "rule_enable"})
+                          "related_search_enable", "multi_modal", "graph_reranking_enable"})
 THRESHOLD_KEYS = frozenset({"score_threshold", "vector_score_threshold",
                             "full_text_score_threshold", "graph_score_threshold"})
 
@@ -91,6 +107,11 @@ def validate_config(config, inherited=None):
     hybrid = bool(channels & {"vector_search", "full_text_search"})
     graph = "graph_search" in channels
     for key, value in config.items():
+        if key == "rerank_method":
+            if value in (None, ""):
+                continue
+            normalize_rerank_method(value)
+            continue
         if value is None:
             raise ValueError(f"{key}: fixed value required")
         if key == "search_method":
@@ -124,14 +145,6 @@ def validate_config(config, inherited=None):
     ):
         raise ValueError("graph_reranking_enable: requires reranking_enable")
     result = resolve_config(merged)
-    if (
-        result["ontology_enhance_enable"]
-        and result["reranking_enable"]
-        and result["reranking_mode"] == "jargon_coverage"
-    ):
-        raise ValueError(
-            "ontology_enhance_enable: change reranking_mode before enabling entity enhancement"
-        )
     h, g, k = result["hybrid_top_k"], result["graph_top_k"], result["top_k"]
     if hybrid and h > k:
         raise ValueError("hybrid_top_k: must not exceed top_k")
@@ -160,14 +173,6 @@ def prepare_config(config, inherited):
 
 
 def build_payload(config, query, kds_list, metadata_condition=None):
-    if (
-        config.get("ontology_enhance_enable") is True
-        and config.get("reranking_enable") is True
-        and config.get("reranking_mode") == "jargon_coverage"
-    ):
-        raise ValueError(
-            "ontology_enhance_enable: change reranking_mode before enabling entity enhancement"
-        )
     channels = active_channels(config["search_method"])
     payload = {key: config[key] for key in (
         "search_method", "score_threshold", "reranking_enable", "rewrite_enable",
@@ -194,8 +199,7 @@ def build_payload(config, query, kds_list, metadata_condition=None):
         payload["graph_search_config"] = graph
     if metadata_condition:
         payload["metadata_condition"] = metadata_condition
-    if config.get("ontology_enhance_enable") is True:
-        payload["ontology_enhance_enable"] = True
-    if config.get("rule_enable") is True:
-        payload["rule_enable"] = True
+    rerank_method = normalize_rerank_method(config.get("rerank_method"))
+    if rerank_method:
+        payload["fusion_rerank_param"] = {"rerank_method": rerank_method}
     return payload

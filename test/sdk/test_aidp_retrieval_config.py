@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from nexent.core.ext_components.aidp.retrieval_config import (
-    ALL_CHANNELS, CHANNELS, SEARCH_METHODS, active_channels, build_payload, merge_config, normalize_method, prepare_config, resolve_config, validate_config,
+    ALL_CHANNELS, CHANNELS, SEARCH_METHODS, active_channels, build_payload, merge_config, normalize_method, normalize_rerank_method, prepare_config, resolve_config, validate_config,
 )
 
 
@@ -150,82 +150,69 @@ def test_partial_submission_checks_relations_against_trusted_inheritance():
     assert prepare_config({"vector_candidates": 10}, inherited) == {"vector_candidates": 10}
 
 
-@pytest.mark.parametrize("entity,rule", [
-    (False, False), (True, False), (False, True), (True, True),
+@pytest.mark.parametrize("method", [
+    "doc_name",
+    "ontology_entity_enhance",
+    "ontology_rule_enhance",
+    "doc_name|ontology_rule_enhance",
+    "doc_name|ontology_entity_enhance|ontology_rule_enhance",
 ])
-def test_ontology_enhancement_payload_sends_only_enabled_flags(entity, rule):
+def test_rerank_method_payload_sends_only_the_method(method):
     payload = build_payload(
-        validate_config({
-            "ontology_enhance_enable": entity,
-            "rule_enable": rule,
-        }),
+        validate_config({"rerank_method": method}),
         "q",
         ["kb"],
     )
-    assert ("ontology_enhance_enable" in payload) is entity
-    assert ("rule_enable" in payload) is rule
-    if entity:
-        assert payload["ontology_enhance_enable"] is True
-    if rule:
-        assert payload["rule_enable"] is True
-
-
-def test_ontology_enhancement_old_config_defaults_off_without_payload_fields():
-    resolved = resolve_config({"top_k": 10})
-    assert resolved["ontology_enhance_enable"] is False
-    assert resolved["rule_enable"] is False
-    payload = build_payload(validate_config({}), "q", ["kb"])
+    assert payload["fusion_rerank_param"] == {"rerank_method": method}
     assert "ontology_enhance_enable" not in payload
     assert "rule_enable" not in payload
 
 
-def test_entity_enhancement_conflicts_only_with_effective_jargon():
-    with pytest.raises(ValueError, match="ontology_enhance_enable"):
+def test_rerank_method_defaults_off_without_payload_fields():
+    resolved = resolve_config({"top_k": 10})
+    assert resolved["rerank_method"] == ""
+    payload = build_payload(validate_config({}), "q", ["kb"])
+    assert "fusion_rerank_param" not in payload
+
+
+def test_rerank_method_is_independent_from_reranking_enable():
+    payload = build_payload(
         validate_config({
-            "ontology_enhance_enable": True,
-            "reranking_mode": "jargon_coverage",
-        })
-    validate_config({
-        "ontology_enhance_enable": True,
-        "reranking_enable": False,
-        "reranking_mode": "jargon_coverage",
-    })
-    validate_config({
-        "rule_enable": True,
-        "reranking_mode": "jargon_coverage",
-    })
+            "reranking_enable": False,
+            "rerank_method": "ontology_entity_enhance",
+        }),
+        "q",
+        ["kb"],
+    )
+    assert payload["fusion_rerank_param"] == {
+        "rerank_method": "ontology_entity_enhance"
+    }
 
 
-@pytest.mark.parametrize("patch", [
-    {"ontology_enhance_enable": 1},
-    {"rule_enable": "true"},
+@pytest.mark.parametrize("method", [
+    "bogus",
+    "doc_name|",
+    "doc_name|doc_name",
+    "doc_name|bogus",
 ])
-def test_ontology_enhancement_flags_require_boolean(patch):
-    with pytest.raises(ValueError, match=next(iter(patch))):
-        validate_config(patch)
+def test_rerank_method_rejects_invalid_combinations(method):
+    with pytest.raises(ValueError, match="rerank_method"):
+        validate_config({"rerank_method": method})
 
 
-def test_prepare_config_keeps_ontology_flags_sparse():
-    assert prepare_config({"rule_enable": True}, {}) == {"rule_enable": True}
-    assert prepare_config({}, {"rule_enable": True}) == {}
+def test_rerank_method_empty_is_not_validated():
+    assert validate_config({"rerank_method": ""})["rerank_method"] == ""
+    assert validate_config({"rerank_method": None})["rerank_method"] == ""
 
 
-def test_payload_rejects_entity_enhancement_with_effective_jargon():
-    with pytest.raises(ValueError, match="ontology_enhance_enable"):
-        build_payload(
-            resolve_config({
-                "ontology_enhance_enable": True,
-                "reranking_enable": True,
-                "reranking_mode": "jargon_coverage",
-            }),
-            "q",
-            ["kb"],
-        )
+def test_prepare_config_keeps_rerank_method_sparse():
+    assert prepare_config({"rerank_method": "doc_name"}, {}) == {
+        "rerank_method": "doc_name"
+    }
+    assert prepare_config({}, {"rerank_method": "doc_name"}) == {}
 
 
-def test_prepare_config_rejects_entity_enhancement_with_inherited_jargon():
-    with pytest.raises(ValueError, match="ontology_enhance_enable"):
-        prepare_config(
-            {"ontology_enhance_enable": True},
-            {"reranking_enable": True, "reranking_mode": "jargon_coverage"},
-        )
+def test_normalize_rerank_method_uses_canonical_order():
+    assert normalize_rerank_method(
+        "ontology_rule_enhance|doc_name|ontology_entity_enhance"
+    ) == "doc_name|ontology_entity_enhance|ontology_rule_enhance"

@@ -306,15 +306,15 @@ const AidpOntologyImportDrawer: React.FC<AidpOntologyImportDrawerProps> = ({
             </div>
             <dl className={styles.counts}>
               <div>
-                <dt>Type</dt>
+                <dt>{t("aidpKnowledge.ontologyImportCountType")}</dt>
                 <dd>{preview.typeCount}</dd>
               </div>
               <div>
-                <dt>Entity</dt>
+                <dt>{t("aidpKnowledge.ontologyImportCountEntity")}</dt>
                 <dd>{preview.entityCount}</dd>
               </div>
               <div>
-                <dt>Relation</dt>
+                <dt>{t("aidpKnowledge.ontologyImportCountRelation")}</dt>
                 <dd>{preview.relationCount}</dd>
               </div>
             </dl>

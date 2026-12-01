@@ -168,27 +168,6 @@ class TestChunkMetadataBatchEndpoints:
             )
         assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
-    def test_batch_metadata_async_accepts_large_chunk_list(self):
-        from ext_components.aidp.apps import aidp_chunk_routes
-
-        result = {"task_id": 9, "task_type": "metadata_edit", "status": "pending"}
-        with patch.object(self._perms(), "require_permission",
-                          return_value=MagicMock(permission="EDIT")), \
-             patch.object(aidp_chunk_routes, "update_chunk_metadata_impl",
-                          return_value=result) as edit_metadata:
-            response = _client().patch(
-                "/aidp-mgmt/knowledge-bases/kb-1/chunks/batch-metadata-async",
-                headers=_bearer(),
-                json={
-                    "od_id": 2,
-                    "metadata_json": {"部门": "研发"},
-                    "chunk_id_list": list(range(1, 302)),
-                },
-            )
-        assert response.status_code == HTTPStatus.OK
-        assert edit_metadata.call_args.kwargs["async_mode"] is True
-        assert response.json() == result
-
 
 class TestOntologyChunkMetadataEndpoints:
     """Ontology-domain chunk metadata export/import/unbind/tag-sync proxies."""

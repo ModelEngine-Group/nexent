@@ -145,6 +145,10 @@ class AidpSearchTool(Tool):
         "reranking_mode": {
             "description_zh": "重排策略：性能优先、精度优先或术语覆盖",
         },
+        "rerank_method": {
+            "description": "Fusion rerank methods: doc_name, ontology_entity_enhance, ontology_rule_enhance",
+            "description_zh": "本体增强检索方式：文件名、实体、规则，可用竖线分隔组合",
+        },
         "rewrite_enable": {
             "description": "Whether to enable query rewrite",
             "description_zh": "是否启用黑话改写",
@@ -174,14 +178,6 @@ class AidpSearchTool(Tool):
         "graph_score_threshold": {"description_zh": "图谱检索分数阈值，范围 0–1"},
         "graph_reranking_enable": {"description_zh": "图谱是否参与统一重排；固定布尔值"},
         "query_expansion_enable": {"description_zh": "是否启用查询扩展"},
-        "ontology_enhance_enable": {
-            "description": "Use the bound ontology's entities and relations to enhance retrieval",
-            "description_zh": "使用已关联本体库的实体及同义、上位、下位关系增强检索",
-        },
-        "rule_enable": {
-            "description": "Use enabled ontology rules to adjust candidate scores",
-            "description_zh": "使用本体库中已启用的规则调整候选结果分数",
-        },
     }
 
     output_type = "string"
@@ -202,6 +198,7 @@ class AidpSearchTool(Tool):
         search_method: str = Field(default=ALL_CHANNELS, description="Retrieval channels: vector_search, full_text_search, graph_search or a pipe-separated combination"),
         reranking_enable: bool = Field(default=True, description="Enable reranking"),
         reranking_mode: str = Field(default="performance", description="Reranking strategy: performance, high_accuracy or jargon_coverage"),
+        rerank_method: str = Field(default="", description="Fusion rerank methods: doc_name, ontology_entity_enhance, ontology_rule_enhance, pipe-separated"),
         rewrite_enable: bool = Field(default=False, description="Enable query rewrite"),
         related_search_enable: bool = Field(default=False, description="Enable related search"),
         score_threshold: float = Field(default=0.0, description="Score threshold 0-1", ge=0.0, le=1.0),
@@ -216,8 +213,6 @@ class AidpSearchTool(Tool):
         graph_score_threshold: float = Field(default=0.0, ge=0.0, le=1.0, description="Graph threshold"),
         graph_reranking_enable: bool = Field(default=True, description="Include graph results in unified reranking"),
         query_expansion_enable: bool = Field(default=False, description="Enable query expansion"),
-        ontology_enhance_enable: bool = Field(default=False, description="Enable ontology entity enhancement"),
-        rule_enable: bool = Field(default=False, description="Enable ontology rule enhancement"),
         metadata_filter: dict = Field(
             default_factory=dict,
             exclude=True,
@@ -244,6 +239,7 @@ class AidpSearchTool(Tool):
             "search_method": search_method,
             "reranking_mode": reranking_mode,
             "reranking_enable": reranking_enable,
+            "rerank_method": rerank_method,
             "rewrite_enable": rewrite_enable,
             "related_search_enable": related_search_enable,
             "score_threshold": score_threshold,
@@ -258,8 +254,6 @@ class AidpSearchTool(Tool):
             "graph_score_threshold": graph_score_threshold,
             "graph_reranking_enable": graph_reranking_enable,
             "query_expansion_enable": query_expansion_enable,
-            "ontology_enhance_enable": ontology_enhance_enable,
-            "rule_enable": rule_enable,
         }
         config = {key: _resolve_field_default(value, DEFAULTS[key]) for key, value in config.items()}
         if not config.get("reranking_enable", DEFAULTS["reranking_enable"]):
