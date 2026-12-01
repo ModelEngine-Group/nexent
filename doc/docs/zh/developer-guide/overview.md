@@ -4,23 +4,52 @@
 
 ## 🏗️ 整体架构
 
+![Nexent 架构总览](../../assets/architecture_zh.png)
+
 ```text
 nexent/
 ├── frontend/          # Web 应用（Next.js + TypeScript）
-├── backend/           # HTTP 接口与业务服务（FastAPI + Python）
+├── backend/           # Gateway、Management、Runtime 与 Ops 服务（FastAPI + Python）
 ├── sdk/nexent/        # 智能体运行框架与数据处理能力
+├── infrastructure/    # 共享技术适配
 ├── deploy/            # Docker、Kubernetes 与数据库部署配置
 ├── doc/               # VitePress 文档站点
 ├── test/              # 后端与 SDK 测试
+├── test-e2e/          # D1-D5 正式测试资产
+├── docs/              # 补充技术文档
+├── scripts/           # 仓库维护脚本
 └── assets/            # 项目静态资源
 ```
 
 一次典型请求会经过以下边界：
 
-1. 前端调用 FastAPI 接口。
-2. `backend/apps/` 解析请求，并把业务处理交给 `backend/services/`。
-3. 服务层读取数据库、对象存储或配置，并将运行参数传给 `sdk/nexent/`。
-4. SDK 负责模型调用、工具执行、智能体协作和沙箱工作区；运行结果再以普通响应或流式事件返回前端。
+1. 前端调用独立网关 Gateway（`backend/gateway/`），网关执行统一鉴权并把请求转发给后端服务。
+2. Management（`backend/management/`）提供模型、智能体、知识库等配置接口；Runtime（`backend/runtime/`）提供智能体运行与流式问答接口。Management 与 Runtime 通过 AgentOS 通信。
+3. Ops（`backend/ops/`）提供面向平台运维的健康检查、系统配置、访问控制和监控接口。
+4. 服务层读取数据库、对象存储或配置，并将运行参数传给 `sdk/nexent/`。
+5. SDK 负责模型调用、工具执行、智能体协作和沙箱工作区；运行结果再经 Runtime 以普通响应或流式事件返回前端。
+
+```mermaid
+flowchart LR
+    FE["前端<br/>frontend/"]
+    GW["Gateway<br/>backend/gateway/"]
+    MG["Management<br/>backend/management/"]
+    RT["Runtime<br/>backend/runtime/"]
+    OPS["Ops<br/>backend/ops/"]
+    SDK["SDK<br/>sdk/nexent/"]
+    ST[("PostgreSQL<br/>Redis<br/>Elasticsearch<br/>MinIO")]
+
+    FE --> GW
+    GW -->|"统一鉴权 + 代理"| MG
+    GW -->|"统一鉴权 + 代理"| RT
+    MG <-.->|"AgentOS"| RT
+    MG --> ST
+    RT --> ST
+    RT --> SDK
+    SDK --> LLM["模型服务"]
+    SDK --> TB["沙箱 / MCP 工具"]
+    OPS --> ST
+```
 
 后端异常也遵循同一边界：服务层抛出领域异常，接口层再转换为对应的 HTTP 状态码。新增业务逻辑时，不要把数据库操作和业务编排直接写进接口函数。
 
@@ -28,7 +57,7 @@ nexent/
 
 ### 前端技术栈
 
-- **框架**：Next.js 15（App Router）
+- **框架**：Next.js 16（App Router）
 - **语言**：TypeScript
 - **界面**：React、Tailwind CSS、Ant Design
 - **对话界面**：Assistant UI
@@ -43,7 +72,7 @@ nexent/
 - **数据库与缓存**：PostgreSQL、Redis
 - **检索与向量存储**：Elasticsearch
 - **文件存储**：MinIO
-- **后台任务**：Celery、Ray
+- **后台任务**：Celery
 - **智能体框架**：Nexent SDK、smolagents
 - **运行隔离**：默认启用系统级沙箱，并为每次运行提供独立工作区
 
@@ -77,9 +106,10 @@ nexent/
 ### 🔧 后端开发
 
 - **目录**：`backend/`
-- **接口层**：`backend/apps/` 负责请求解析、鉴权和 HTTP 错误映射
-- **服务层**：`backend/services/` 负责编排业务逻辑并抛出领域异常
-- **配置入口**：环境变量统一在 `backend/consts/const.py` 中读取，其他模块应从该文件导入配置
+- **服务划分**：Gateway（`backend/gateway/`）、Management（`backend/management/`）、Runtime（`backend/runtime/`）与 Ops（`backend/ops/`），共享契约位于 `backend/contracts/`，技术适配位于 `backend/infrastructure/`
+- **接口层**：各服务的 `api/` 包负责请求解析、鉴权和 HTTP 错误映射；可运行的服务入口位于 `backend/http/`
+- **服务层**：各服务的 `services/` 包负责编排业务逻辑并抛出领域异常
+- **配置入口**：环境变量统一在 `backend/contracts/constants/environment.py` 中读取，其他模块应从 `contracts.constants.environment` 导入配置
 - **详细信息**：查看 [后端概览](../backend/overview)
 
 ### 🤖 AI 智能体开发
@@ -87,6 +117,7 @@ nexent/
 - **目录**：`sdk/nexent/core/agents/`
 - **核心功能**：智能体运行、工具调用、多智能体协作、记忆、流式输出和沙箱工作区
 - **配置方式**：后端服务读取平台配置，再通过参数传给 SDK；SDK 不直接读取部署环境变量
+- **智能体内核**：`NEXENT_AGENT_CORE` 选择运行内核，默认 `smolagents`，可选 `jiuwen`
 - **系统提示词**：内置资源位于 `sdk/nexent/core/prompts/`，Backend 传入业务参数
 - **详细信息**：查看 [智能体模块](../sdk/core/agents)
 
@@ -142,7 +173,7 @@ nexent/
 
 ### 重要开发注意事项
 
-1. **环境变量**：只在 `backend/consts/const.py` 中新增环境变量读取逻辑。
+1. **环境变量**：只在 `backend/contracts/constants/environment.py` 中新增环境变量读取逻辑。
 2. **SDK 边界**：SDK 通过函数参数接收配置，不应直接读取环境变量。
 3. **数据库迁移**：已合入目标分支的 SQL 文件不可修改；新增数据库变更应创建新的版本化迁移文件。
 4. **服务依赖**：运行应用前，确认 PostgreSQL、Redis、Elasticsearch 和 MinIO 已就绪。

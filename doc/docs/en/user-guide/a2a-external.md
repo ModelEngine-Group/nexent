@@ -11,10 +11,10 @@ Nexent provides two ways to discover external A2A agents: **URL discovery** and 
 If you know the Agent Card address of the target agent, use the URL discovery method.
 
 <div style="display: flex; justify-content: left;">
-  <img src="./assets/agent-development/a2a-url-discovery.jpg" style="width: 80%; height: auto;" />
+  <img src="./assets/agent-development/a2a-url-discovery.jpg" alt="A2A Agent Discovery dialog with the URL Discovery tab selected" style="width: 80%; height: auto;" />
 </div>
 
-1. In the **Collaborative Agents** tab, click **Add External Agent**
+1. In the **Collaborative Agents** configuration, click **A2A Discover** to open the **A2A Agent Discovery** dialog
 2. Select the **URL Discovery** tab
 3. Fill in the Agent Card URL, for example: `https://example.com/.well-known/agent.json`
 4. If the Agent Card requires authentication, fill in a JSON object in **Custom Request Headers**, for example: `{"Authorization": "Bearer <token>"}`
@@ -31,10 +31,10 @@ If you know the Agent Card address of the target agent, use the URL discovery me
 If your agents are registered in the Nacos service discovery platform, use Nacos discovery to integrate them in batches.
 
 <div style="display: flex; justify-content: left;">
-  <img src="./assets/agent-development/a2a-nacos-discovery.jpg" style="width: 80%; height: auto;" />
+  <img src="./assets/agent-development/a2a-nacos-discovery.jpg" alt="A2A Agent Discovery dialog with the Nacos Discovery tab and connection settings" style="width: 80%; height: auto;" />
 </div>
 
-1. In the **Collaborative Agents** tab, click **Add External Agent**
+1. In the **Collaborative Agents** configuration, click **A2A Discover** to open the **A2A Agent Discovery** dialog
 2. Select the **Nacos Discovery** tab
 3. On first use, configure the Nacos connection info:
    - **Nacos Server Address**: e.g. `http://127.0.0.1:8848`
@@ -53,7 +53,7 @@ If your agents are registered in the Nacos service discovery platform, use Nacos
 In the **External A2A Agent** list you can view and manage every discovered agent:
 
 <div style="display: flex; justify-content: left;">
-  <img src="./assets/agent-development/a2a-discovery-list.jpg" style="width: 80%; height: auto;" />
+  <img src="./assets/agent-development/a2a-discovery-list.jpg" alt="External A2A agent list with view, test, chat, and configuration options" style="width: 80%; height: auto;" />
 </div>
 
 1. **View Agent Details**: click the agent card to see the full info: name, description, URL, capability list, etc.
@@ -80,7 +80,7 @@ In the **External A2A Agent** list you can view and manage every discovered agen
    > Nexent does not currently support agents that require authentication. Do not set `auth-token` when starting DataAgent.
 
    <div style="display: flex; justify-content: left;">
-     <img src="./assets/agent-development/dataagent_deploy.png" style="width: 80%; height: auto;" />
+     <img src="./assets/agent-development/dataagent_deploy.png" alt="DataAgent started in A2A service mode" style="width: 80%; height: auto;" />
    </div>
 
 2. In Nexent, choose **URL Discovery**, fill in `http://<IP>:9999/.well-known/agent-card.json`, and click **Discover**

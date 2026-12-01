@@ -1,11 +1,11 @@
 # Nexent Agent 可观测性（OTLP）
 
-基于 OpenTelemetry OTLP 协议的 AI Agent 企业级可观测性方案。支持对接 Arize Phoenix、Langfuse、LangSmith、Grafana Tempo、Zipkin 等可观测性平台。
+基于 OpenTelemetry OTLP 协议的 AI Agent 企业级可观测性方案。内置对接 Arize Phoenix、Langfuse、LangSmith 三类平台，也可通过原生 OTLP 转发到任意兼容后端。
 
 ## 系统架构
 
 ```
-NexentAgent ──► OpenTelemetry SDK ──► OTLP Collector ──► Arize Phoenix / Langfuse / LangSmith / Grafana Tempo / Zipkin / OTLP Backend
+NexentAgent ──► OpenTelemetry SDK ──► OTLP Collector ──► Arize Phoenix / Langfuse / LangSmith / OTLP Backend
      │                                        │
      │   OpenInference 语义约定                │
      │   (llm.*, agent.* 属性)                 │
@@ -29,14 +29,14 @@ Docker 部署脚本通过 `--monitoring-provider` 支持多种形态，均以 Op
 | `phoenix` | `bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider phoenix` | Collector + Phoenix | 本地 trace 调试、OpenInference 属性查看、实验分析 |
 | `langfuse` | `bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider langfuse` | Collector + Langfuse Web/Worker + Postgres + ClickHouse + MinIO + Redis | 本地完整 LLMOps 体验、会话/用户/反馈/成本分析 |
 | `langsmith` | `bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider langsmith` | OpenTelemetry Collector | 转发 traces 到在线 LangSmith 平台 |
-| `grafana` | `bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider grafana` | Collector + Grafana + Tempo | 本地 Tempo trace 查询 |
-| `zipkin` | `bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider zipkin` | Collector + Zipkin | 本地 trace 查询 |
 
 也可以在 `deploy/env/monitoring.env` 中设置默认形态：
 
 ```bash
 MONITORING_PROVIDER=phoenix
 ```
+
+> 另有 `local_file` 形态：`MONITORING_PROVIDER=local_file` 时由后端注入本地 span 采集器，trace 落盘到本地，无需外部 OTLP 平台；该模式下 OTLP metrics 导出自动关闭，开关由 `LOCAL_FILE_MONITORING_ENABLED`（默认 `true`）控制，适合无外部平台时的本地排查。
 
 ### 本地 Phoenix
 
@@ -110,56 +110,7 @@ OTEL_EXPORTER_OTLP_METRICS_ENABLED=false
 
 LangSmith 当前配置只转发 traces，OTLP metrics 会留在 Collector debug pipeline。若需要后端直接写入 LangSmith，可设置 `OTEL_EXPORTER_OTLP_ENDPOINT=https://api.smith.langchain.com/otel`、`LANGSMITH_API_KEY` 和可选的 `LANGSMITH_PROJECT`。
 
-### 本地 Grafana + Tempo
-
-Grafana 本地部署使用 Grafana Tempo 存储 traces，并启用 Tempo `metrics-generator` 的 `local-blocks` processor 支持 Grafana trace breakdown 中的 TraceQL metrics 查询。Collector 接收 Nexent 后端的 OTLP traces/metrics，其中 traces 通过 OTLP gRPC 转发到 Tempo；OTLP metrics 只进入 Collector debug pipeline，不提供独立指标存储或指标 dashboard。
-
-```bash
-cd deploy
-bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider grafana
-```
-
-`deploy/env/monitoring.env` 中的 `MONITORING_DASHBOARD_URL` 控制前端顶栏监控入口地址，`MONITORING_DASHBOARD_ALLOWED_ROLES` 控制入口对哪些角色可见。默认值 `SU,SPEED` 保持标准模式下超级管理员可见、speed 模式下可见的现有行为。
-
-```bash
-ENABLE_TELEMETRY=true
-MONITORING_PROVIDER=grafana
-MONITORING_DASHBOARD_URL=http://localhost:3002/d/nexent-llm-agent/nexent-agent-trace-monitoring?orgId=1
-MONITORING_DASHBOARD_ALLOWED_ROLES=SU,ADMIN,SPEED
-OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
-```
-
-访问地址：
-
-- Grafana UI：`http://localhost:3002`
-- 默认管理员：`admin` / `nexent@4321`
-- Tempo API：`http://localhost:3200`
-
-Grafana 会自动预置 Tempo datasource，并加载 `Nexent Agent Trace Monitoring` dashboard。Trace 查询入口在 Grafana Explore 中选择 `Tempo` datasource，示例 TraceQL 为 `{ resource.service.name = "nexent-backend" }`。
-
-### 本地 Zipkin
-
-Zipkin 本地部署使用 `openzipkin/zipkin` 镜像。Collector 接收 Nexent 后端的 OTLP traces/metrics，其中 traces 转发到 Zipkin v2 spans endpoint；OTLP metrics 当前只进入 Collector debug pipeline。
-
-```bash
-cd deploy
-bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider zipkin
-```
-
-`deploy/env/monitoring.env`：
-
-```bash
-ENABLE_TELEMETRY=true
-MONITORING_PROVIDER=zipkin
-OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
-OTEL_EXPORTER_OTLP_PROTOCOL=http
-OTEL_EXPORTER_OTLP_METRICS_ENABLED=false
-MONITORING_DASHBOARD_URL=http://localhost:9411
-```
-
-访问地址：
-
-- Zipkin UI：`http://localhost:9411`
+前端顶栏的监控入口地址由 `MONITORING_DASHBOARD_URL` 控制，可见角色由 `MONITORING_DASHBOARD_ALLOWED_ROLES` 控制（详见下文环境变量表）。
 
 ## AI 可观测性平台对接
 
@@ -221,10 +172,10 @@ echo -n "$LANGFUSE_PUBLIC_KEY:$LANGFUSE_SECRET_KEY" | base64
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `ENABLE_TELEMETRY` | `false` | 启用/禁用监控 |
-| `MONITORING_PROVIDER` | `otlp` | 平台配置和本地部署形态：`otlp`、`phoenix`、`langfuse`、`langsmith`、`grafana`、`zipkin` |
+| `MONITORING_PROVIDER` | `otlp` | 平台配置和本地部署形态：`otlp`、`phoenix`、`langfuse`、`langsmith`；另有 `local_file`（本地落盘采集，见下文 local_file 说明） |
 | `MONITORING_DASHBOARD_URL` | （空） | 前端顶栏监控入口跳转 URL，需配置为浏览器可访问地址 |
-| `MONITORING_DASHBOARD_ALLOWED_ROLES` | `SU,SPEED` | 可看到监控入口的角色，使用逗号分隔；配置为空时对所有角色隐藏 |
-| `MONITORING_PROJECT_NAME` | `nexent` | 监控平台项目名 |
+| `MONITORING_DASHBOARD_ALLOWED_ROLES` | `SU` | 允许看到监控入口的角色（逗号分隔；为空时对所有角色隐藏）。前端会硬性排除 `SPEED` 角色，即使配置中包含也不会展示入口 |
+| `MONITORING_PROJECT_NAME` | （空） | 监控平台项目名；未设置时不写入项目名属性 |
 | `MONITORING_TRACE_CONTENT_MODE` | `summary` | Trace payload 记录模式：`summary` 写入有界预览和结构元数据，`metrics` 只写结构/大小元数据，`full` 在 `MONITORING_TRACE_MAX_CHARS` 限制内保留完整 payload |
 | `MONITORING_TRACE_MAX_CHARS` | `4000` | 每个 payload 预览最多写入的字符数 |
 | `MONITORING_TRACE_MAX_ITEMS` | `20` | dict/list 预览最多写入的 key 或 item 数 |
@@ -250,15 +201,14 @@ echo -n "$LANGFUSE_PUBLIC_KEY:$LANGFUSE_SECRET_KEY" | base64
 | `LANGFUSE_POSTGRES_VERSION` | `15-alpine` | 本地 Langfuse Postgres 镜像版本 |
 | `LANGFUSE_CLICKHOUSE_VERSION` | `26.3-alpine` | 本地 Langfuse ClickHouse 镜像版本 |
 | `LANGFUSE_REDIS_VERSION` | `alpine` | 本地 Langfuse Redis 镜像版本 |
-| `GRAFANA_VERSION` | `12.4` | 本地 Grafana 镜像版本 |
-| `GRAFANA_PORT` | `3002` | 本地 Grafana UI 端口 |
-| `GRAFANA_ADMIN_USER` | `admin` | 本地 Grafana 管理员用户名 |
-| `GRAFANA_ADMIN_PASSWORD` | `nexent@4321` | 本地 Grafana 管理员密码 |
-| `GRAFANA_DEFAULT_LANGUAGE` | `zh-Hans` | 本地 Grafana 默认界面语言 |
-| `TEMPO_VERSION` | `2.10.5` | 本地 Tempo 镜像版本，避免浮动 tag 带来的配置兼容性漂移 |
-| `TEMPO_PORT` | `3200` | 本地 Tempo HTTP API 端口 |
-| `ZIPKIN_VERSION` | `latest` | 本地 Zipkin 镜像版本 |
-| `ZIPKIN_PORT` | `9411` | 本地 Zipkin UI/API 端口 |
+| `LOCAL_FILE_MONITORING_ENABLED` | `true` | `MONITORING_PROVIDER=local_file` 时控制本地 trace 采集开关 |
+| `MONITORING_FASTAPI_INCLUDED_URLS` | （空） | FastAPI 自动埋点仅包含的 URL（逗号分隔正则），优先于排除列表 |
+| `MONITORING_EXCLUDED_ELASTICSEARCH_OPERATIONS` | `search,indices.stats,…` | 按操作排除的 Elasticsearch span（显式置空可关闭过滤） |
+| `MONITORING_EXCLUDED_SPAN_NAMES` | `knowledge.process.submit,knowledge.upload.batch` | 按名称排除的 span（显式置空可关闭过滤） |
+| `TELEMETRY_SAMPLE_RATE` | `1.0` | span 采样率（0-1） |
+| `ENABLE_MODEL_MONITORING` | `true` | 启用模型调用记录（DB 记录 + OpenAI 客户端拦截） |
+| `MODEL_MONITORING_BATCH_SIZE` | `100` | 模型调用记录批量写入大小 |
+| `MODEL_MONITORING_FLUSH_INTERVAL_SECONDS` | `30` | 模型调用记录刷新间隔（秒） |
 
 ## 代码集成
 
@@ -268,7 +218,8 @@ echo -n "$LANGFUSE_PUBLIC_KEY:$LANGFUSE_SECRET_KEY" | base64
 
 ```python
 from nexent.monitor.agent_observability import AgentRunMetadata
-from utils.monitoring import monitoring_manager
+# 后端服务从基础设施引导层获取已配置的 monitoring_manager
+from infrastructure.trace.bootstrap import monitoring_manager
 
 monitoring_manager.bind_agent_context(AgentRunMetadata(
     tenant_id=tenant_id,
@@ -288,6 +239,10 @@ monitoring_manager.bind_agent_context(AgentRunMetadata(
 工具输入输出、检索输出，以及 OpenInference 的 `input.value` / `output.value` 属性统一使用同一套 payload 策略。默认写入有界预览，并额外写入 `type`、`size_chars`、`item_count`、`truncated`、`keys` 等结构化属性。记忆检索 span 只记录结果摘要和统计信息，不写完整 memory 正文。
 
 Agent 上下文指标由 SDK 生命周期自动写入。每个 action step 会产生 `agent.step.metrics` event，包含上下文 token 估算、压缩调用数、缓存命中、压缩率和 token 阈值。Agent 结束时还会在顶层 span 写入聚合 step 数、最大上下文 token、平均压缩率、压缩调用总数和缓存命中总数。
+
+### 模型调用记录
+
+除 OTLP trace 外，SDK 还会把每次模型调用写入数据库记录（受 `ENABLE_MODEL_MONITORING` 控制，默认开启）：通过 OpenAI 客户端拦截器采集请求/响应指纹与逐次尝试（attempt）信息，经 `MonitoringRecordBuffer` 批量落库，供后端监控 API 查询。批量大小与刷新间隔由 `MODEL_MONITORING_BATCH_SIZE`、`MODEL_MONITORING_FLUSH_INTERVAL_SECONDS` 控制。
 
 ### LLM 调用监控
 
@@ -349,7 +304,7 @@ with monitoring_manager.start_agent_run(metadata):
 
 Phoenix 左侧的 `agent`、`chain`、`llm`、`retriever`、`tool` 标签来自 `openinference.span.kind`。span 必须通过嵌套 `with` 创建，Phoenix 才会显示成树形结构。
 
-同一套方法只写入通用 OpenInference / Nexent 属性，不再写入 Langfuse 专用 span 字段。Langfuse provider 仍通过 OTLP endpoint 接收 trace，但展示和过滤以通用 OTLP/OpenInference 属性为准。
+同一套方法只写入通用 OpenInference / Nexent 属性，除 trace 命名传播所需的 `langfuse.trace.name` 外不写入其他 Langfuse 专用 span 字段。Langfuse provider 仍通过 OTLP endpoint 接收 trace，但展示和过滤以通用 OTLP/OpenInference 属性为准。
 
 ## OpenInference 语义属性
 
@@ -372,7 +327,7 @@ Phoenix 左侧的 `agent`、`chain`、`llm`、`retriever`、`tool` 标签来自 
 |------|------|
 | `agent.name` | Agent 标识 |
 | `agent.step.name` | 步骤名称（如 `web_search`） |
-| `agent.step.type` | 步骤类型：`tool_call`、`reasoning`、`action_selection` |
+| `agent.step.type` | 步骤类型：`tool_call`、`retriever`、`agent_loop`、`protocol`、`verification`、`sandbox_warmup` |
 | `agent.tool.name` | 工具名称 |
 | `agent.tool.input` | 按 trace payload 策略处理后的工具输入预览 |
 | `agent.tool.input.*` | 工具输入结构化元数据：类型、大小、item 数、截断状态、keys |
@@ -403,8 +358,8 @@ Phoenix 左侧的 `agent`、`chain`、`llm`、`retriever`、`tool` 标签来自 
 | `llm.token_count.prompt` | 输入 Token |
 | `llm.token_count.completion` | 输出 Token |
 | `agent.step.count` | Agent 步骤数 |
-| `agent.execution.duration` | Agent 执行时间 |
 | `agent.error.count` | Agent 错误数 |
+| `llm.error.count` | LLM 请求错误数 |
 
 ## Collector 配置
 

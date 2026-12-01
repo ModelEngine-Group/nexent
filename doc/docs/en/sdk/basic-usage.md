@@ -2,7 +2,9 @@
 
 This guide provides a comprehensive introduction to using the Nexent SDK for building intelligent agents.
 
-> Installation options for both full-stack and SDK-only workflows are documented in [Environment Preparation](../developer-guide/environment-setup).
+## 🚀 Installation and Environment
+
+Full-stack and SDK-only installation paths are consolidated in the [Environment Preparation](../developer-guide/environment-setup) guide. Complete the environment setup before continuing with the quick start below.
 
 ## ⚡ Quick Start
 
@@ -10,8 +12,7 @@ This guide provides a comprehensive introduction to using the Nexent SDK for bui
 
 ```python
 from nexent.core.utils.observer import MessageObserver, ProcessType
-from nexent.core.agents.core_agent import CoreAgent
-from nexent.core.agents.nexent_agent import NexentAgent
+from nexent.core.agents.cores.smolagents.core_agent import CoreAgent
 from nexent.core.models.openai_llm import OpenAIModel
 from nexent.core.tools import ExaSearchTool, KnowledgeBaseSearchTool
 ```
@@ -80,8 +81,9 @@ import json
 import asyncio
 from threading import Event
 
-from nexent.core.agents.run_agent import agent_run
-from nexent.core.agents.agent_model import AgentRunInfo, AgentConfig, ModelConfig
+from nexent.core.agents.orchestration.entry import agent_run
+from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
+from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.utils.observer import MessageObserver
 
 async def main():
@@ -131,7 +133,7 @@ Each yielded JSON string typically contains:
 Pass history to keep context:
 
 ```python
-from nexent.core.agents.agent_model import AgentHistory
+from nexent.core.agents.contracts.run import AgentHistory
 
 history = [
     AgentHistory(role="user", content="Hi"),
