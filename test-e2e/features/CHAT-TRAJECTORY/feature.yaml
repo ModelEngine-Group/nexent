@@ -37,6 +37,7 @@ feature:
       单个/批量删除会话确认成功后立即向受管文件线程提交定向清理；会话与执行摘要在同一PG事务软删除；只清理实际删除会话的全部轮次，失败/占用重试且独立于定期清理开关。
   - rule_id: TRJ-RULE-007
     description: 后端注入导出目标及文件依赖，默认启用本地采集，由LOCAL_FILE_MONITORING_ENABLED控制。部署脚本的monitoring组件只提供OTLP、Phoenix、Langfuse和LangSmith。旧本地部署配置加载后关闭远端导出。两路可同时开启，沿用远端预览、采样和过滤，本地专用字段仅用于归档。历史读取独立，默认目录/mnt/nexent-data/trajectory，查询固定30秒，启动自动初始化且无需根UUID，SDK仅接参数，单节点/共享卷验证。
+      Docker Compose 的 Config、Runtime 和 Ops 将同一宿主机轨迹目录挂载到固定的容器路径 /mnt/nexent-data/trajectory，并以该路径覆盖外部 TRAJECTORY_ROOT_DIR 值。
   - rule_id: TRJ-RULE-008
     description: trace_id=conversation_id；先PG确定owner，再有界定位固定会话目录，返回全部保留执行和覆盖；查找预算耗尽返回503，未采集判断须完成归属查找。
   - rule_id: TRJ-RULE-009
