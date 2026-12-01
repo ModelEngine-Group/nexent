@@ -27,7 +27,7 @@ patch('nexent.storage.minio_config.MinIOStorageConfig.validate',
 patch('infrastructure.object_storage.client.MinioClient',
       return_value=minio_client_mock).start()
 
-from contracts.errors.exceptions import ForbiddenError, NotFoundException, TenantResourceLimitError, ValidationError
+from contracts.errors.exceptions import ForbiddenError, NotFoundException, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, TenantResourceLimitError, ValidationError
 from management.services.permission.identity.tenants import (
     get_tenant_info,
     get_tenant_info_for_user,
@@ -1162,3 +1162,38 @@ class TestCheckTenantNameExists:
 
             # Assert
             assert result is False
+
+
+class TestDeleteTenantRuntimeTransport:
+    """Runtime transport failures abort before the local cascade and propagate unwrapped."""
+
+    @pytest.mark.parametrize("error", [
+        RuntimeServiceUnavailableError("Runtime service is unavailable"),
+        RuntimeServiceTimeoutError("AgentOS request timed out"),
+    ])
+    async def test_runtime_transport_error_propagates_without_local_cascade(self, error):
+        with patch(
+            'management.services.permission.identity.tenants.get_single_config_info',
+            return_value={"config_value": "Tenant"},
+        ), patch(
+            'management.services.permission.identity.tenants.deactivate_tenant_models',
+            side_effect=error,
+        ) as mock_deactivate, patch(
+            'management.services.permission.identity.tenants.get_users_by_tenant_id',
+        ) as mock_users:
+            with pytest.raises(type(error)):
+                await delete_tenant("tenant-1", deleted_by="user-1")
+            mock_deactivate.assert_awaited_once()
+            # The local cascade must not start when Runtime cannot confirm model cleanup.
+            mock_users.assert_not_called()
+
+    async def test_unexpected_error_still_wraps_as_validation_error(self):
+        with patch(
+            'management.services.permission.identity.tenants.get_single_config_info',
+            return_value={"config_value": "Tenant"},
+        ), patch(
+            'management.services.permission.identity.tenants.deactivate_tenant_models',
+            side_effect=RuntimeError("database down"),
+        ):
+            with pytest.raises(ValidationError):
+                await delete_tenant("tenant-1", deleted_by="user-1")
