@@ -74,7 +74,7 @@ async def test_unrelated_http_request_returns_while_aidp_work_waits(boundary, fa
     else:
         collaborator = mocker.patch.object(tool_service, "_validate_local_tool", side_effect=slow_service)
         method, path, body = "POST", "/tool/validate", {
-            "name": "knowledge_base_search", "source": "local", "inputs": {"query": "hello"}, "params": {},
+            "name": "aidp_search", "source": "local", "inputs": {"query": "hello"}, "params": {},
         }
 
     pending = None

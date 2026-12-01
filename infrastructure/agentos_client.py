@@ -5,29 +5,27 @@ import asyncio
 import logging
 
 import httpx
-from pydantic import ValidationError
-from starlette.background import BackgroundTask
-from starlette.responses import StreamingResponse
-
 from contracts.agentos import (
     MAX_REQUEST_BYTES,
     RECOVERY_STATUS_ACTOR,
-    ManagementOperation,
     AgentActiveRun,
+    AgentLegacyResume,
     AgentMemoryReceipt,
     AgentMemoryStore,
     AgentMessageRunLookup,
     AgentOperation,
+    AgentResume,
     AgentRunLookup,
     AgentRunReference,
-    AgentStop,
-    BackgroundRun,
-    DebugRunReference,
-    AgentLegacyResume, AgentResume,
     AgentRunState,
+    AgentStop,
+    AgentToolResult,
     CompatibilityStop,
+    DebugRunReference,
     EvaluationAgentResult,
+    ManagementOperation,
     MemoryOperation,
+    ModelCatalogPage,
     ModelInvocation,
     ModelMetadata,
     ModelOperation,
@@ -38,18 +36,69 @@ from contracts.agentos import (
     PreparedEphemeralRun,
     PreparedEvaluationRun,
     PreparedSkillCreatorRun,
-    TrackedBackgroundResult,
     RunSpecModel,
     RuntimeRecoveryStatus,
 )
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from contracts.agentos_knowledge import (
+    FileCleanseReleased,
+    FileCleanseState,
+    KnowledgeBaseState,
+    KnowledgeChunksGrant,
+    KnowledgeChunksResult,
+    KnowledgeContentGrant,
+    KnowledgeFileGrant,
+    KnowledgeJobState,
+    KnowledgeLegacyImageRequest,
+    KnowledgeOperation,
+    KnowledgeSampleResult,
+    KnowledgeSearchGrant,
+    KnowledgeSearchResult,
+)
 from contracts.constants import environment
-from infrastructure.agentos_identity import AgentOSIdentityError, ServicePrincipal, sign_call
+from contracts.errors.exceptions import (
+    RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError,
+    RuntimeUpstreamError,
+)
+from contracts.knowledge_base_deletion import (
+    KnowledgeBaseDeleteGrant,
+    KnowledgeBaseDeleteState,
+)
+from contracts.knowledge_chunk_mutation import (
+    ChunkMutationGrant,
+    ChunkMutationState,
+    ChunkMutationTarget,
+)
+from contracts.knowledge_collections import (
+    KnowledgeCollectionEnsured,
+    KnowledgeCollectionGrant,
+    KnowledgeCollectionsDescribed,
+    KnowledgeCollectionsGrant,
+    KnowledgeCollectionStatus,
+    KnowledgeCollectionsUsageResult,
+    KnowledgeUntrackedSourceDeleted,
+)
+from contracts.knowledge_documents import KnowledgeDocumentsAppended
+from contracts.knowledge_sources import KnowledgeSourcesResult
 from nexent.monitor import get_monitoring_manager
+from pydantic import ValidationError
+from starlette.background import BackgroundTask
+from starlette.responses import StreamingResponse
+
+from infrastructure.agentos_identity import (
+    AgentOSIdentityError,
+    ServicePrincipal,
+    sign_call,
+)
 
 _STREAM_TIMEOUT = httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0)
 _REQUEST_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=30.0, pool=10.0)
 _MODEL_TIMEOUT = httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0)
+_KNOWLEDGE_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=5.0)
+_KNOWLEDGE_DEADLINE_SECONDS = 10.0
+_KNOWLEDGE_SEARCH_DEADLINE_SECONDS = 180.0
+_COLLECTION_USAGE_DEADLINE_SECONDS = 40.0
+_TOOL_DEADLINE_SECONDS = 600.0
 logger = logging.getLogger(__name__)
 _HOP_HEADERS = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
@@ -66,6 +115,154 @@ class AgentOSClient:
     def __init__(self, runtime_url, create_client):
         self.runtime_url = runtime_url.rstrip("/")
         self.create_client = create_client
+
+    async def runtime_ready(self):
+        try:
+            async with self.create_client(timeout=httpx.Timeout(2.0), follow_redirects=False) as client:
+                response = await client.get(f"{self.runtime_url}/health/ready")
+        except httpx.RequestError:
+            return False
+        return response.status_code == httpx.codes.OK
+
+    async def invoke_tool(self, payload, user_id, tenant_id):
+        try:
+            async with asyncio.timeout(_TOOL_DEADLINE_SECONDS):
+                response = await self._post_json(
+                    AgentOperation.INVOKE_TOOL, payload, user_id, tenant_id,
+                    timeout=httpx.Timeout(connect=5, read=600, write=30, pool=5),
+                )
+                return self._validate_result(AgentToolResult, response)
+        except (TimeoutError, RuntimeServiceTimeoutError) as error:
+            logger.warning("agentos_tool_timeout run_id=%s phase=request threshold_seconds=%s exception_type=%s",
+                           payload.run_id, _TOOL_DEADLINE_SECONDS, type(error).__name__)
+            raise RuntimeServiceTimeoutError("AgentOS tool invocation timed out") from error
+
+    async def submit_file_cleanse(self, payload, user_id, tenant_id):
+        return await self._record_json(ManagementOperation.FILE_CLEANSE, payload, user_id, tenant_id, FileCleanseState)
+
+    async def inspect_file_cleanse(self, payload, user_id, tenant_id):
+        return await self._record_json(ManagementOperation.FILE_CLEANSE_STATUS, payload, user_id, tenant_id, FileCleanseState)
+
+    async def cancel_file_cleanse(self, payload, user_id, tenant_id):
+        return await self._record_json(ManagementOperation.FILE_CLEANSE_CANCEL, payload, user_id, tenant_id, FileCleanseState)
+
+    async def release_file_cleanse(self, payload, user_id, tenant_id):
+        return await self._record_json(ManagementOperation.FILE_CLEANSE_RELEASE, payload, user_id, tenant_id, FileCleanseReleased)
+
+    async def authorize_knowledge(self, payload, user_id, tenant_id):
+        return await self._record_json(ManagementOperation.KNOWLEDGE_AUTHORIZE, payload, user_id, tenant_id, KnowledgeFileGrant)
+
+    async def authorize_knowledge_collection(self, payload, user_id, tenant_id):
+        return await self._record_json(ManagementOperation.KNOWLEDGE_COLLECTION_AUTHORIZE, payload, user_id, tenant_id, KnowledgeCollectionGrant)
+
+    async def authorize_collection_metadata(self, payload, user_id, tenant_id):
+        return await self._record_json(ManagementOperation.KNOWLEDGE_COLLECTION_METADATA_AUTHORIZE, payload,
+                                       user_id, tenant_id, KnowledgeCollectionsGrant)
+
+    async def describe_knowledge_collections(self, payload, user_id, tenant_id):
+        return await self._knowledge_request(KnowledgeOperation.DESCRIBE_COLLECTIONS, payload,
+                                             user_id, tenant_id, KnowledgeCollectionsDescribed)
+
+    async def knowledge_collection_usage(self, payload, user_id, tenant_id):
+        return await self._knowledge_request(KnowledgeOperation.COLLECTION_USAGE,payload,
+                                             user_id,tenant_id,KnowledgeCollectionsUsageResult,
+                                             deadline_seconds=_COLLECTION_USAGE_DEADLINE_SECONDS)
+
+    async def ensure_knowledge_collection(self, payload, user_id, tenant_id):
+        return await self._knowledge_request(KnowledgeOperation.ENSURE_COLLECTION, payload, user_id, tenant_id, KnowledgeCollectionEnsured)
+
+    async def inspect_knowledge_collection(self, payload, user_id, tenant_id):
+        return await self._knowledge_request(KnowledgeOperation.INSPECT_COLLECTION, payload, user_id, tenant_id, KnowledgeCollectionStatus)
+
+    async def authorize_knowledge_search(self, payload, user_id, tenant_id):
+        return await self._record_json(ManagementOperation.KNOWLEDGE_SEARCH_AUTHORIZE, payload, user_id, tenant_id, KnowledgeSearchGrant)
+
+    async def authorize_knowledge_chunks(self, payload, user_id, tenant_id):
+        return await self._record_json(ManagementOperation.KNOWLEDGE_CHUNKS_AUTHORIZE, payload, user_id, tenant_id, KnowledgeChunksGrant)
+
+    async def authorize_knowledge_chunk_mutation(self, payload, user_id, tenant_id):
+        return await self._record_json(ManagementOperation.KNOWLEDGE_CHUNK_MUTATION_AUTHORIZE, payload, user_id, tenant_id, ChunkMutationGrant)
+
+    async def mutate_knowledge_chunk(self, payload, user_id, tenant_id):
+        return await self._knowledge_request(KnowledgeOperation.MUTATE_CHUNK, payload, user_id, tenant_id, ChunkMutationState)
+
+    async def delete_untracked_knowledge_source(self, payload, user_id, tenant_id):
+        return await self._knowledge_request(KnowledgeOperation.DELETE_UNTRACKED_SOURCE, payload, user_id, tenant_id,
+                                             KnowledgeUntrackedSourceDeleted)
+
+    async def append_knowledge_documents(self, payload, user_id, tenant_id):
+        return await self._knowledge_request(KnowledgeOperation.APPEND_DOCUMENTS, payload, user_id, tenant_id, KnowledgeDocumentsAppended)
+
+    async def inspect_knowledge_chunk(self, payload, user_id, tenant_id):
+        return await self._record_json(KnowledgeOperation.INSPECT_CHUNK, payload, user_id, tenant_id, ChunkMutationTarget)
+
+    async def authorize_legacy_knowledge_image(self, payload, user_id, tenant_id):
+        return await self._record_json(ManagementOperation.KNOWLEDGE_LEGACY_IMAGE_AUTHORIZE, payload,
+                                       user_id, tenant_id, KnowledgeLegacyImageRequest)
+
+    async def authorize_knowledge_content(self, payload, user_id, tenant_id):
+        return await self._record_json(ManagementOperation.KNOWLEDGE_CONTENT_AUTHORIZE, payload, user_id, tenant_id, KnowledgeContentGrant)
+
+    async def authorize_knowledge_base_deletion(self, payload, user_id, tenant_id):
+        return await self._record_json(ManagementOperation.KNOWLEDGE_BASE_DELETION_AUTHORIZE, payload, user_id, tenant_id, KnowledgeBaseDeleteGrant)
+
+    async def delete_knowledge_base(self, payload, user_id, tenant_id):
+        return await self._record_json(KnowledgeOperation.DELETE_BASE, payload, user_id, tenant_id, KnowledgeBaseDeleteState)
+
+    async def inspect_knowledge_base_deletion(self, payload, user_id, tenant_id):
+        return await self._record_json(KnowledgeOperation.INSPECT_BASE_DELETION, payload, user_id, tenant_id, KnowledgeBaseDeleteState)
+
+    async def search_knowledge(self, payload, user_id, tenant_id):
+        return await self._knowledge_request(KnowledgeOperation.SEARCH, payload, user_id, tenant_id, KnowledgeSearchResult)
+
+    async def sample_knowledge(self, payload, user_id, tenant_id):
+        return await self._knowledge_request(KnowledgeOperation.SAMPLE, payload, user_id, tenant_id, KnowledgeSampleResult)
+
+    async def knowledge_chunks(self, payload, user_id, tenant_id):
+        return await self._knowledge_request(KnowledgeOperation.CHUNKS, payload, user_id, tenant_id, KnowledgeChunksResult)
+
+    async def list_knowledge_sources(self, payload, user_id, tenant_id):
+        return await self._knowledge_request(KnowledgeOperation.SOURCES, payload, user_id, tenant_id, KnowledgeSourcesResult)
+
+    async def inspect_knowledge_base(self, payload, user_id, tenant_id):
+        return await self._knowledge_request(KnowledgeOperation.INSPECT_BASE, payload, user_id, tenant_id, KnowledgeBaseState)
+
+    async def _knowledge_request(self, operation, payload, user_id, tenant_id, schema, *, deadline_seconds=None):
+        seconds = _KNOWLEDGE_SEARCH_DEADLINE_SECONDS if deadline_seconds is None else deadline_seconds
+        try:
+            async with asyncio.timeout(seconds):
+                result = await self._post_json(operation, payload, user_id, tenant_id, timeout=_MODEL_TIMEOUT)
+                return self._validate_result(schema, result)
+        except (TimeoutError, RuntimeServiceTimeoutError) as error:
+            name = operation.name.lower()
+            logger.warning("agentos_knowledge_%s_timeout phase=request threshold_seconds=%s exception_type=%s",
+                           name, seconds, type(error).__name__)
+            raise RuntimeServiceTimeoutError(f"AgentOS knowledge {name} timed out") from error
+
+    async def upload_knowledge_file(self, payload, user_id, tenant_id):
+        return await self._record_json(KnowledgeOperation.UPLOAD, payload, user_id, tenant_id, KnowledgeJobState)
+
+    async def inspect_knowledge_file(self, payload, user_id, tenant_id):
+        return await self._record_json(KnowledgeOperation.INSPECT, payload, user_id, tenant_id, KnowledgeJobState)
+
+    async def delete_knowledge_file(self, payload, user_id, tenant_id):
+        return await self._record_json(KnowledgeOperation.DELETE, payload, user_id, tenant_id, KnowledgeJobState)
+
+    async def _record_json(self, operation, payload, user_id, tenant_id, schema):
+        try:
+            async with asyncio.timeout(_KNOWLEDGE_DEADLINE_SECONDS):
+                result = await self._post_json(operation, payload, user_id, tenant_id, timeout=_KNOWLEDGE_TIMEOUT)
+                return self._validate_result(schema, result)
+        except (TimeoutError, RuntimeServiceTimeoutError) as exc:
+            event = "agentos_file_cleanse_timeout" if operation in {
+                ManagementOperation.FILE_CLEANSE, ManagementOperation.FILE_CLEANSE_STATUS,
+                ManagementOperation.FILE_CLEANSE_CANCEL, ManagementOperation.FILE_CLEANSE_RELEASE,
+            } else "agentos_knowledge_timeout"
+            logger.warning(
+                "%s operation=%s phase=request threshold_seconds=%s exception_type=%s",
+                event, operation.name, _KNOWLEDGE_DEADLINE_SECONDS, type(exc).__name__,
+            )
+            raise RuntimeServiceTimeoutError("AgentOS record request timed out") from exc
 
     def _request(self, operation, payload, user_id, tenant_id):
         body = payload.model_dump_json().encode("utf-8")
@@ -188,6 +385,10 @@ class AgentOSClient:
         payload = ModelReference(model_id=model_id)
         result = await self._post_json(ModelOperation.GET, payload, user_id, tenant_id)
         return self._validate_result(ModelMetadata, result)
+
+    async def list_models(self, payload, user_id: str, tenant_id: str):
+        result = await self._post_json(ModelOperation.LIST, payload, user_id, tenant_id)
+        return self._validate_result(ModelCatalogPage, result)
 
     async def invoke_model(self, payload: ModelInvocation, user_id: str, tenant_id: str) -> ModelResult:
         result = await self._post_json(ModelOperation.INVOKE, payload, user_id, tenant_id, _MODEL_TIMEOUT)

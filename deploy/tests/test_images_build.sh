@@ -69,11 +69,11 @@ for workflow in "$MAINLAND_WORKFLOW" "$OVERSEAS_WORKFLOW"; do
   done
 done
 
-output="$(bash "$BUILD_SCRIPT" --images management,web,mcp,data-process --version latest --registry general --dry-run)"
+output="$(bash "$BUILD_SCRIPT" --images management,runtime,web,mcp --version latest --registry general --dry-run)"
 assert_contains "$output" "nexent/nexent-management:latest" "image list should build Management with latest tag"
 assert_contains "$output" "nexent/nexent-web:latest" "image list should build web image with latest tag"
 assert_contains "$output" "nexent/nexent-mcp:latest" "image list should build mcp image with latest tag"
-assert_contains "$output" "nexent/nexent-data-process:latest" "image list should build data-process image with latest tag"
+assert_contains "$output" "nexent/nexent-runtime:latest" "image list should build Runtime with latest tag"
 assert_not_contains "$output" "nexent/nexent-ubuntu-terminal:latest" "terminal image should not be built when terminal image is absent"
 assert_not_contains "$output" "--platform" "default build should use local architecture"
 
@@ -179,20 +179,20 @@ if bash "$BUILD_SCRIPT" --images management,unknown --dry-run >/tmp/nexent-image
 fi
 assert_contains "$(cat /tmp/nexent-image-build-invalid.log)" "Unsupported image: unknown" "unknown image should explain the error"
 
-if bash "$BUILD_SCRIPT" --data-process --variant slim --dry-run >/tmp/nexent-image-build-variant.log 2>&1; then
+if bash "$BUILD_SCRIPT" --data-process --dry-run >/tmp/nexent-image-build-variant.log 2>&1; then
   fail "deprecated data-process variant option should fail"
 fi
-assert_contains "$(cat /tmp/nexent-image-build-variant.log)" "Unknown option: --variant" "deprecated data-process variant option should be rejected"
+assert_contains "$(cat /tmp/nexent-image-build-variant.log)" "Unknown option: --data-process" "deprecated data-process variant option should be rejected"
 
 output="$(
-  printf 'management,web,mcp,data-process\n1\n1\n' | \
+  printf 'management,runtime,web,mcp\n1\n1\n' | \
     bash "$BUILD_SCRIPT" --interactive --dry-run
 )"
 assert_contains "$output" "Nexent image build configuration" "interactive mode should show configuration prompt"
 assert_contains "$output" "nexent/nexent-management:latest" "interactive mode should accept latest version selection"
 assert_contains "$output" "nexent/nexent-web:latest" "interactive image selection should include web image"
 assert_contains "$output" "nexent/nexent-mcp:latest" "interactive image selection should include mcp image"
-assert_contains "$output" "nexent/nexent-data-process:latest" "interactive image selection should include data-process image"
+assert_contains "$output" "nexent/nexent-runtime:latest" "interactive image selection should include Runtime"
 assert_not_contains "$output" "nexent/nexent-ubuntu-terminal:latest" "interactive image selection should exclude unselected terminal image"
 assert_not_contains "$output" "--platform" "interactive mode should use local architecture by default"
 

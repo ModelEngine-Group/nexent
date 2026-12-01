@@ -78,7 +78,6 @@ bash deploy.sh k8s --release-scope nexent
 | --- | --- | --- |
 | `infrastructure` | 必选 | Elasticsearch、PostgreSQL、Redis、MinIO |
 | `application` | 选中 | Gateway、配置管理服务、Runtime、MCP、Web 和运维服务（Ops） |
-| `data-process` | 选中 | 数据处理服务 |
 | `terminal` | 可选 | OpenSSH 终端 |
 | `monitoring` | 可选 | 向选定的观测平台导出数据 |
 
@@ -183,7 +182,6 @@ Nexent 采用微服务架构，通过 Helm Chart 进行部署：
 | nexent-gateway | Gateway，提供北向 API 和 Web 请求入口 | 5013 |
 | nexent-ops | 运维 API，提供运行指标和历史轨迹查询 | 5016 |
 | nexent-web | Web 前端 | 3000 |
-| nexent-data-process | 数据处理服务 | 5012 |
 
 **基础设施服务**
 
@@ -307,10 +305,10 @@ bash deploy.sh k8s --release-scope infrastructure
 bash deploy.sh k8s --release-scope nexent
 
 # 非交互式部署默认组件
-bash deploy.sh k8s --defaults --components infrastructure,application,data-process --port-policy development --image-source general
+bash deploy.sh k8s --defaults --components infrastructure,application --port-policy development --image-source general
 
-# 部署应用、数据处理和终端工具
-bash deploy.sh k8s --components infrastructure,application,data-process,terminal
+# 同时启用终端工具
+bash deploy.sh k8s --components infrastructure,application,terminal
 
 # 使用中国大陆镜像源部署
 bash deploy.sh k8s --image-source mainland
@@ -351,7 +349,7 @@ bash deploy.sh k8s --persistence-mode dynamic --sc fast-storage
 需要同时向第三方平台上报时，添加 `monitoring` 组件并指定目标。脚本会生成 Helm 配置并安装 Collector，本地采集仍由自己的开关控制。例如，以下命令在默认组件的基础上添加 Phoenix。
 
 ```bash
-bash deploy.sh k8s --components infrastructure,application,data-process,monitoring --monitoring-provider phoenix
+bash deploy.sh k8s --components infrastructure,application,monitoring --monitoring-provider phoenix
 ```
 
 | 目标 | 部署后的访问方式 |

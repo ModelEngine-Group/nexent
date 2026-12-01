@@ -196,11 +196,20 @@ export default function KnowledgeList({
   };
 
   const handleDelete = async (knowledgeId: string) => {
+    const key = `knowledge-delete-${knowledgeId}`;
+    const pending = t("knowledgeBase.message.deletePending");
     try {
-      await knowledgeBaseService.deleteKnowledgeBase(knowledgeId);
-      message.success(t("tenantResources.knowledgeBase.deleted"));
+      const status = await knowledgeBaseService.deleteKnowledgeBase(knowledgeId, () => {
+        message.loading({ key, content: pending, duration: 0 });
+      });
+      if (status === "pending") {
+        message.info({ key, content: pending });
+        return;
+      }
+      message.success({ key, content: t("tenantResources.knowledgeBase.deleted") });
       handleRefetch();
     } catch (error: any) {
+      message.destroy(key);
       message.error(
         formatKnowledgeBaseDeleteError(
           error,

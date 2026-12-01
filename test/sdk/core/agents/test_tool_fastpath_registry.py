@@ -7,10 +7,9 @@ import pytest
 
 from nexent.core.agents.cores.smolagents.tool_fastpath import OFFICIAL_FASTPATH_TOOL_CLASSES, official_fastpath_tools
 from nexent.core.ext_components.aidp.aidp_search_tool import AidpSearchTool
-from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
 from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
 from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
-
+from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
 
 OFFICIAL_CLASSES = (KnowledgeBaseSearchTool, ReadSkillMdTool, ReadSkillConfigTool, AidpSearchTool)
 

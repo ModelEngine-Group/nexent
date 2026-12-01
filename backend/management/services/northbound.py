@@ -1,5 +1,4 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.authentication import NorthboundContext
 import asyncio
 import hashlib
 import json
@@ -13,50 +12,94 @@ from typing import Any, Dict, List, Literal, Optional
 from anyio import CancelScope
 from fastapi import UploadFile
 from fastapi.responses import StreamingResponse
-from nexent.core.concurrency import ManagedTaskSpec
 
-
-from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, NORTHBOUND_IDEMPOTENCY_TTL_SECONDS, NORTHBOUND_RATE_LIMIT_ENABLED, NORTHBOUND_RATE_LIMIT_PER_MINUTE
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.errors.exceptions import AppException, RuntimeMetadataValidationError, LimitExceededError, NorthboundStopInProgressError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, UnauthorizedError, ConversationNotFoundError
-from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
 from contracts.agent import AgentRequest
-from contracts.agentos import AgentResume
+from contracts.authentication import NorthboundContext
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from contracts.constants.environment import (
+    AIDP_API_KEY,
+    AIDP_SERVER_URL,
+    NORTHBOUND_IDEMPOTENCY_TTL_SECONDS,
+    NORTHBOUND_RATE_LIMIT_ENABLED,
+    NORTHBOUND_RATE_LIMIT_PER_MINUTE,
+)
+from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
+from contracts.errors.exceptions import (
+    AppException,
+    ConversationNotFoundError,
+    LimitExceededError,
+    NorthboundStopInProgressError,
+    RuntimeMetadataValidationError,
+    RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError,
+    RuntimeUpstreamError,
+    UnauthorizedError,
+)
+from contracts.object_tickets import InvalidObjectTicket, issue_download_url
+from contracts.runtime_metadata import (
+    runtime_metadata_hash,
+    validate_runtime_metadata,
+)
 from contracts.tool import ToolParamsRequest
+from management.db.conversation.repository import (
+    get_conversation_list,
+    get_conversation_messages,
+)
+from management.db.identity.token import log_token_usage
+from contracts.agentos import AgentResume
 from management.db.knowledge_base.repository import get_knowledge_info_by_tenant_id
-from management.db.conversation.repository import get_conversation_list, get_conversation_messages
-from management.db.identity.token import get_latest_usage_metadata, log_token_usage
 from management.services.agent.management import get_agent_by_name_impl
-from management.services.agent.runtime_client import forward_agent_stop, forward_conversation_resume, forward_northbound_run
-from management.thread_management import config_thread_manager
-from infrastructure.redis.run_state import runtime_state_service
+from management.services.agent.runtime_client import (
+    forward_agent_stop,
+    forward_conversation_resume,
+    forward_northbound_run,
+)
 from management.services.agent.versions import list_published_agents_impl
+from management.services.conversation.service import (
+    create_new_conversation,
+    generate_conversation_title_service,
+    get_conversation_service,
+)
+from management.services.conversation.service import (
+    update_conversation_title as update_conversation_title_service,
+)
+from management.services.file.service import (
+    resolve_minio_upload_folder,
+    upload_to_minio,
+    validate_urls_access,
+)
 from management.services.knowledge_base.scope import (
     AIDP_TOOL_CLASS,
     LOCAL_TOOL_CLASS,
     get_agent_knowledge_capabilities,
 )
 from management.services.knowledge_base.service import ElasticSearchService
-from management.services.model.resolver import get_model_descriptor
-from management.services.conversation.service import (
-    create_new_conversation,
-    generate_conversation_title_service,
-    get_conversation_service,
-    update_conversation_title as update_conversation_title_service,
-)
 from management.services.model.management import list_models_for_tenant
-from contracts.runtime_metadata import (
-    runtime_metadata_hash,
-    validate_runtime_metadata,
-)
-from management.services.file.service import upload_to_minio, resolve_minio_upload_folder, validate_urls_access
-from management.db.file.attachment import get_file_url, get_file_size_from_minio
+from management.services.model.resolver import get_model_descriptor
+from management.thread_management import config_thread_manager
+from nexent.core.concurrency import ManagedTaskSpec, run_blocking
 from nexent.multi_modal.utils import parse_s3_url
+
+from infrastructure.file_reads import read_attachment_size
+from infrastructure.object_storage.read_access import can_read_object
+from infrastructure.redis.run_state import runtime_state_service
 
 logger = logging.getLogger("northbound_service")
 
 _SSE_HEARTBEAT_INTERVAL_SECONDS = 30.0
 _SSE_HEARTBEAT = b": keep-alive\n\n"
+
+
+async def search_hybrid_for_northbound(ctx, payload):
+    from management.services.knowledge_base.hybrid import search_runtime_hybrid
+    from management.services.knowledge_base.names import resolve_search_index_names
+
+    from infrastructure.agentos_identity import ServicePrincipal
+
+    actor = ServicePrincipal(ctx.user_id, ctx.tenant_id)
+    resolved = await resolve_search_index_names(payload.index_names, actor)
+    return await search_runtime_hybrid(resolved, payload.query, actor,
+        top_k=payload.top_k, weight_accurate=payload.weight_accurate, northbound=True)
 
 
 # Runtime metadata validation reason -> northbound API error code.
@@ -69,6 +112,97 @@ _RUNTIME_METADATA_ERROR_CODE_MAP = {
     RuntimeMetadataValidationCode.MCP_HEADER_ROUTE_NOT_FOUND: ErrorCode.CHAT_MCP_HEADER_ROUTE_NOT_FOUND,
 }
 
+
+
+async def create_knowledge_base_for_northbound(*, ctx, knowledge_name, embedding_dim=None,
+    embedding_model_id, ingroup_permission=None, group_ids=None, preserve_source_file=None):
+    """Preserve the Northbound creation contract with the actual API-key actor."""
+    from management.services.knowledge_base.creation import create_knowledge_base
+
+    from infrastructure.agentos_identity import ServicePrincipal
+
+    return await create_knowledge_base(knowledge_name, ServicePrincipal(ctx.user_id, ctx.tenant_id),
+        embedding_dim=embedding_dim, embedding_model_id=embedding_model_id, ingroup_permission=ingroup_permission,
+        group_ids=group_ids, preserve_source_file=preserve_source_file)
+
+
+async def list_knowledge_indices_for_northbound(*, ctx, pattern='*'):
+    """Preserve the public northbound list while using the authorized catalog."""
+    from management.services.knowledge_base.inventory import list_knowledge_indices
+
+    from infrastructure.agentos_identity import ServicePrincipal
+
+    return await list_knowledge_indices(ServicePrincipal(ctx.user_id, ctx.tenant_id), ctx.tenant_id,
+                                        pattern=pattern, include_stats=True)
+
+
+async def list_knowledge_files_for_northbound(*, ctx, index_name):
+    """Keep the northbound file contract while supplying the current actor."""
+    from management.services.knowledge_base.file_listing import list_knowledge_files
+
+    from infrastructure.agentos_identity import ServicePrincipal
+
+    return await list_knowledge_files(index_name, ServicePrincipal(ctx.user_id, ctx.tenant_id))
+
+
+async def list_knowledge_chunks_for_northbound(*, ctx, index_name, page=None, page_size=None, path_or_url=None):
+    """Keep Northbound chunk responses while signing AgentOS calls as the actual user."""
+    from management.services.knowledge_base.chunk_browser import KnowledgeChunkBrowser
+
+    from infrastructure.agentos_identity import ServicePrincipal
+
+    return await KnowledgeChunkBrowser().browse(index_name, ServicePrincipal(ctx.user_id, ctx.tenant_id),
+        page=page, page_size=page_size, path_or_url=path_or_url)
+
+
+async def delete_knowledge_document_for_northbound(*, ctx, index_name, path_or_url, scope):
+    """Preserve Northbound's public response while using the standard deletion owner."""
+    from management.services.knowledge_base.deletion_public import with_cleanup_summary
+
+    result = await ElasticSearchService.delete_document_by_scope(
+        index_name, path_or_url, scope, requested_by=ctx.user_id, tenant_id=ctx.tenant_id,
+    )
+    return with_cleanup_summary(result) if scope == 'full' else result
+
+
+async def delete_knowledge_base_for_northbound(*, ctx, index_name):
+    """Keep the public Northbound result while passing the actual actor scope."""
+    return await ElasticSearchService.delete_knowledge_base(
+        index_name, requested_by=ctx.user_id, tenant_id=ctx.tenant_id,
+    )
+
+
+async def process_uploaded_knowledge_for_northbound(*, ctx, index_name, upload_result):
+    """Adapt standard ingestion to the existing northbound upload response contract."""
+    from management.services.knowledge_base.ingestion import submit_knowledge_files
+
+    from infrastructure.agentos_identity import ServicePrincipal
+
+    _, paths, names = upload_result
+    identities = {row["object_name"]: row.get("file_id") for row in getattr(upload_result, "file_records", [])}
+    files = [{"path_or_url": path, "filename": name, "file_id": identities.get(path)}
+             for path, name in zip(paths, names)]
+    result = await submit_knowledge_files(files, index_name, ServicePrincipal(ctx.user_id, ctx.tenant_id),
+                                          destination="minio", chunking_strategy="basic")
+    if len(paths) == 1:
+        if result and result.get("task_id"):
+            return {"task_id": result["task_id"]}
+        failures = (result or {}).get("results") or [{}]
+        return {"status": "error", "code": "INTERNAL_ERROR", "error_code": failures[0].get("error_code"),
+                "message": "Data process service failed"}
+    if result is None:
+        return None
+    # Northbound upload has never exposed lifecycle file IDs in its batch task results.
+    projected = []
+    for row, submitted in zip(result["results"], files):
+        item = {"file_id": None, "source": submitted["path_or_url"], "original_filename": submitted["filename"], "status": row["status"]}
+        if row["status"] == "SUBMITTED":
+            item["task_id"] = row["task_id"]
+        else:
+            item.update(error_code=row["error_code"], error_message=row.get("error_message"))
+        projected.append(item)
+    return {"status": result["status"], "task_ids": result["task_ids"], "results": projected,
+            "submitted_count": result["submitted_count"], "failed_count": result["failed_count"]}
 
 
 def _build_northbound_file_descriptor(
@@ -161,8 +295,6 @@ def _normalize_northbound_attachments(
     1. List of S3 URL strings (backward compatible): ["s3://nexent/...", "/nexent/...", "attachments/..."]
     2. List of attachment objects (full metadata): [{"object_name": "...", "name": "...", ...}]
     """
-    from management.db.file.attachment import _build_mcp_presigned_url
-
     if attachments is None:
         return None
     if not isinstance(attachments, list):
@@ -184,12 +316,12 @@ def _normalize_northbound_attachments(
             # Add presigned_url if available, or generate one if we have object_name
             if "presigned_url" in attachment:
                 normalized_file["presigned_url"] = attachment["presigned_url"]
-            elif normalized_file.get("object_name"):
+            elif isinstance(normalized_file["object_name"], str) and can_read_object(
+                normalized_file["object_name"], user_id, tenant_id,
+            ):
                 try:
-                    presigned_result = get_file_url(object_name=normalized_file["object_name"], expires=86400)
-                    if presigned_result.get("success") and presigned_result.get("url"):
-                        normalized_file["presigned_url"] = _build_mcp_presigned_url(presigned_result["url"])
-                except Exception:
+                    normalized_file["presigned_url"] = issue_download_url(normalized_file["object_name"])
+                except InvalidObjectTicket:
                     pass
             normalized_files.append(normalized_file)
             continue
@@ -221,7 +353,6 @@ def _normalize_northbound_attachments(
 
         try:
             validate_urls_access([validate_url], user_id, tenant_id)
-            presigned_result = get_file_url(object_name=object_name, expires=86400)
         except PermissionError as exc:
             detail = str(exc)
             if "Invalid S3 URL format" in detail:
@@ -230,7 +361,7 @@ def _normalize_northbound_attachments(
 
         # Get file size from MinIO
         try:
-            file_size = get_file_size_from_minio(object_name)
+            file_size = read_attachment_size(object_name)
         except Exception:
             file_size = 0
 
@@ -245,9 +376,10 @@ def _normalize_northbound_attachments(
             "url": f"/nexent/{object_name}",
             "description": "",
         }
-        # Use MCP proxy URL for presigned_url (same as frontend format)
-        if presigned_result.get("success") and presigned_result.get("url"):
-            normalized_file["presigned_url"] = _build_mcp_presigned_url(presigned_result["url"])
+        try:
+            normalized_file["presigned_url"] = issue_download_url(object_name)
+        except InvalidObjectTicket:
+            pass
         normalized_files.append(normalized_file)
 
     return normalized_files
@@ -450,11 +582,13 @@ async def start_streaming_chat(
 
         # Get history according to internal_conversation_id
         history_resp = await get_conversation_history_internal(ctx, internal_conversation_id)
-        normalized_attachments = _normalize_northbound_attachments(
-            attachments=attachments,
-            user_id=ctx.user_id,
-            tenant_id=ctx.tenant_id,
-        )
+        normalized_attachments = None
+        if attachments is not None:
+            normalized_attachments = await run_blocking(
+                "northbound-attachments", _normalize_northbound_attachments,
+                attachments=attachments, user_id=ctx.user_id, tenant_id=ctx.tenant_id,
+                lane="control-io", owner="management.northbound",
+            )
         # Idempotency: only prevent concurrent duplicate starts
         metadata_key = "inherit" if metadata is None else runtime_metadata_hash(metadata)
         composed_key = idempotency_key or _build_idempotency_key(

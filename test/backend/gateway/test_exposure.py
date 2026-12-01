@@ -81,6 +81,8 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     ("POST", "/api/agent/automations/runs/42/cancel", "management"),
     ("GET", "/api/conversation/42/automation", "management"),
     ("POST", "/api/file/storage", "management"), ("GET", "/api/file/storage", "management"),
+    ("GET", "/api/file/knowledge/content", "management"),
+    ("POST", "/api/file/knowledge/content", "management"),
     ("POST", "/nb/v1/chat/run", "management"), ("GET", "/nb/v1/chat/run", None),
     ("HEAD", "/api/model/list", None), ("GET", "/api/not-registered", None),
 ])
@@ -148,6 +150,8 @@ def test_conversation_snapshot_target_matches_the_mounting_service():
     ("GET", "/api/ops/authorization"),
     ("GET", "/api/ops/scope"),
     ("GET", "/api/indices/kb/documents/error-info"),
+    ("POST", "/api/indices/catalog/statistics"),
+    ("GET", "/api/indices/kb/deletion"),
 ])
 def test_web_features_are_exposed_only_to_sessions(method, path):
     match = default_registry().match(method, path)
@@ -360,6 +364,39 @@ def test_registry_cannot_be_changed_by_mutating_its_input():
     data["routes"].clear()
     assert registry.match("GET", "/api/models/test").credential_kinds == ("session",)
 
+
+@pytest.mark.asyncio
+async def test_file_fetch_routes_ticket_and_optional_api_key_without_opening_other_routes():
+    calls, identities = [], []
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"delegated"
+
+    def downstream(request):
+        calls.append(request)
+        return httpx.Response(200, stream=Body())
+
+    async def lookup(query):
+        identities.append(query)
+        return {"user_id": "u", "tenant_id": "t", "kind": "api_key"}
+
+    app = create_gateway_app(authentication=True, transport=httpx.MockTransport(downstream),
+                             settings=GatewaySettings(jwt_secret="fixture"), identity_lookup=lookup)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://edge",
+    ) as client:
+        for path in ("/api/nb/v1/file/fetch", "/nb/v1/file/fetch"):
+            response = await client.get(path, params={"presigned_url": "nxo1.opaque"})
+            assert response.status_code == 200
+            assert calls[-1].url.path == path
+            assert calls[-1].url.params["presigned_url"] == "nxo1.opaque"
+        assert identities == []
+        response = await client.get("/api/nb/v1/file/fetch", params={"presigned_url": "legacy"},
+                                    headers={"Authorization": "Bearer supplied-api-key"})
+        assert response.status_code == 200
+        assert [identity["access_key"] for identity in identities] == ["supplied-api-key"]
+        assert (await client.get("/api/nb/v1/models")).status_code == 401
 
 @pytest.mark.parametrize("method", ["GET", "PUT"])
 def test_tenant_memory_switch_has_precise_session_exposure(method):

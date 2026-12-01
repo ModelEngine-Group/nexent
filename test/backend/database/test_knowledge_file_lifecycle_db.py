@@ -4,30 +4,9 @@
 
 import contextlib
 import importlib
-import sys
 import types
-from datetime import datetime
 from unittest.mock import MagicMock
 
-import pytest
-
-
-def _install_storage_import_stubs() -> None:
-    """Keep database tests independent from the SDK's optional model stack."""
-    nexent_pkg = importlib.import_module("nexent")
-    storage_pkg = sys.modules.setdefault("nexent.storage", types.ModuleType("nexent.storage"))
-    storage_pkg.__path__ = []
-    factory = sys.modules.setdefault(
-        "nexent.storage.storage_client_factory",
-        types.ModuleType("nexent.storage.storage_client_factory"),
-    )
-    factory.create_storage_client_from_config = lambda *_args, **_kwargs: MagicMock()
-    factory.MinIOStorageConfig = type("MinIOStorageConfig", (), {})
-    setattr(nexent_pkg, "storage", storage_pkg)
-    setattr(storage_pkg, "storage_client_factory", factory)
-
-
-_install_storage_import_stubs()
 lifecycle_db = importlib.import_module("management.db.knowledge_base.file_lifecycle")
 
 
@@ -37,124 +16,6 @@ def _session_context(session):
         yield session
 
     return _context
-
-
-def test_create_file_record_persists_uploading_row(monkeypatch):
-    session = MagicMock()
-    row = MagicMock(file_id="fid-1")
-    monkeypatch.setattr(lifecycle_db, "KnowledgeFileLifecycle", MagicMock(return_value=row))
-    monkeypatch.setattr(lifecycle_db, "as_dict", lambda value: {"file_id": value.file_id})
-    monkeypatch.setattr(lifecycle_db, "get_db_session", _session_context(session))
-
-    result = lifecycle_db.create_file_record(
-        file_id="fid-1",
-        tenant_id="tenant-1",
-        knowledge_id=10,
-        index_name="kb-1",
-        original_filename="broken.pdf",
-        object_name="knowledge_base/object.pdf",
-    )
-
-    assert result == {"file_id": "fid-1"}
-    session.add.assert_called_once_with(row)
-    session.flush.assert_called_once_with()
-
-
-def test_create_file_records_uses_one_transaction_for_the_whole_batch(monkeypatch):
-    session = MagicMock()
-    rows = [MagicMock(file_id="fid-1"), MagicMock(file_id="fid-2")]
-    lifecycle_model = MagicMock(side_effect=rows)
-    monkeypatch.setattr(lifecycle_db, "KnowledgeFileLifecycle", lifecycle_model)
-    monkeypatch.setattr(
-        lifecycle_db,
-        "as_dict",
-        lambda value: {"file_id": value.file_id},
-    )
-    monkeypatch.setattr(lifecycle_db, "get_db_session", _session_context(session))
-
-    result = lifecycle_db.create_file_records([
-        {
-            "file_id": "fid-1",
-            "tenant_id": "tenant-1",
-            "knowledge_id": 10,
-            "index_name": "kb-1",
-            "original_filename": "a.pdf",
-            "upload_owner_service": "nexent-config",
-        },
-        {
-            "file_id": "fid-2",
-            "tenant_id": "tenant-1",
-            "knowledge_id": 10,
-            "index_name": "kb-1",
-            "original_filename": "b.pdf",
-        },
-    ])
-
-    assert result == [{"file_id": "fid-1"}, {"file_id": "fid-2"}]
-    session.add_all.assert_called_once_with(rows)
-    session.add.assert_not_called()
-    session.flush.assert_called_once_with()
-    assert lifecycle_model.call_args_list[0].kwargs[
-        "upload_owner_service"
-    ] == "nexent-config"
-    assert lifecycle_model.call_args_list[1].kwargs[
-        "upload_owner_service"
-    ] is None
-
-
-def test_create_file_records_returns_empty_for_empty_batch(monkeypatch):
-    """Empty uploads should not open a database transaction."""
-    session = MagicMock()
-    monkeypatch.setattr(lifecycle_db, "get_db_session", _session_context(session))
-
-    assert lifecycle_db.create_file_records([]) == []
-    session.add_all.assert_not_called()
-    session.flush.assert_not_called()
-
-
-def test_delete_tombstone_updates_existing_row(monkeypatch):
-    existing = {"file_id": "fid-2", "status": "FAILED"}
-    transition = MagicMock(return_value={"file_id": "fid-2", "status": "DELETE_REQUESTED"})
-    monkeypatch.setattr(lifecycle_db, "get_file_record", MagicMock(return_value=existing))
-    monkeypatch.setattr(lifecycle_db, "transition_file_record", transition)
-
-    result = lifecycle_db.create_delete_tombstone(
-        tenant_id="tenant-1",
-        knowledge_id=10,
-        index_name="kb-1",
-        object_name="knowledge_base/object.pdf",
-        requested_by="user-1",
-    )
-
-    assert result["status"] == "DELETE_REQUESTED"
-    transition.assert_called_once()
-    assert transition.call_args.kwargs["updated_by"] == "user-1"
-    assert "delete_requested_at" not in transition.call_args.kwargs
-    assert "delete_requested_by" not in transition.call_args.kwargs
-
-
-def test_delete_tombstone_keeps_existing_deleted_row(monkeypatch):
-    """Repeated legacy deletion must not transition an already hidden row."""
-    existing = {"file_id": "fid-deleted", "status": "DELETED"}
-    transition = MagicMock()
-    monkeypatch.setattr(lifecycle_db, "get_file_record", MagicMock(return_value=existing))
-    monkeypatch.setattr(lifecycle_db, "transition_file_record", transition)
-
-    result = lifecycle_db.create_delete_tombstone(
-        tenant_id="tenant-1",
-        knowledge_id=10,
-        index_name="kb-1",
-        object_name="knowledge_base/object.pdf",
-    )
-
-    assert result == existing
-    transition.assert_not_called()
-
-
-def test_new_file_id_is_opaque_and_stable_length():
-    file_id = lifecycle_db.new_file_id()
-    assert len(file_id) == 32
-    assert file_id.isalnum()
 
 
 def test_get_file_record_by_id_applies_tenant_index_and_visibility_filters(monkeypatch):
@@ -252,49 +113,9 @@ def test_fail_interrupted_file_tasks_reuses_failed_state(monkeypatch):
     assert forwarding.status == "FAILED"
     assert forwarding.error_stage == "FORWARD"
     assert forwarding.version == 5
-    recovery_filter = query.filter.call_args.args[1]
+    _, ownership_filter, recovery_filter = query.filter.call_args.args
+    assert ownership_filter.compare(lifecycle_db.KnowledgeFileLifecycle.ingestion_request.is_(None))
     assert "forward_task_id IS NOT NULL" in str(recovery_filter)
-
-
-def test_list_uploading_files_created_before_scopes_recovery_to_owner(monkeypatch):
-    session = MagicMock()
-    query = session.query.return_value
-    query.filter.return_value = query
-    query.order_by.return_value = query
-    query.all.return_value = [types.SimpleNamespace(file_id="uploading")]
-    monkeypatch.setattr(lifecycle_db, "get_db_session", _session_context(session))
-    monkeypatch.setattr(lifecycle_db, "as_dict", lambda value: {"file_id": value.file_id})
-
-    rows = lifecycle_db.list_uploading_files_created_before(
-        datetime(2026, 9, 1),
-        "nexent-config",
-    )
-
-    assert rows == [{"file_id": "uploading"}]
-    query.order_by.assert_called_once()
-    owner_filter = next(
-        argument
-        for argument in query.filter.call_args.args
-        if getattr(argument.left, "name", None) == "upload_owner_service"
-    )
-    assert owner_filter.right.value == "nexent-config"
-
-
-@pytest.mark.parametrize("upload_owner_service", [None, ""])
-def test_list_uploading_files_created_before_rejects_missing_owner(
-    monkeypatch,
-    upload_owner_service,
-):
-    session = MagicMock()
-    monkeypatch.setattr(lifecycle_db, "get_db_session", _session_context(session))
-
-    with pytest.raises(ValueError, match="upload_owner_service is required"):
-        lifecycle_db.list_uploading_files_created_before(
-            datetime(2026, 9, 1),
-            upload_owner_service,
-        )
-
-    session.query.assert_not_called()
 
 
 def test_transition_file_record_updates_allowed_fields_and_version(monkeypatch):
@@ -391,26 +212,3 @@ def test_delete_file_records_for_knowledge_base_only_removes_eligible_statuses(m
     ) == 3
     assert query.filter.call_count == 3
     query.delete.assert_called_once_with(synchronize_session=False)
-
-
-def test_delete_tombstone_creates_and_finalizes_missing_row(monkeypatch):
-    monkeypatch.setattr(lifecycle_db, "get_file_record", MagicMock(return_value=None))
-    created = {"file_id": "fid-6", "status": "DELETE_REQUESTED"}
-    monkeypatch.setattr(lifecycle_db, "create_file_record", MagicMock(return_value=created))
-    transition = MagicMock(return_value={"file_id": "fid-6", "status": "DELETE_REQUESTED"})
-    monkeypatch.setattr(lifecycle_db, "transition_file_record", transition)
-
-    result = lifecycle_db.create_delete_tombstone(
-        tenant_id="tenant-1",
-        knowledge_id=10,
-        index_name="kb-1",
-        object_name="knowledge_base/missing.txt",
-        original_filename="missing.txt",
-        requested_by="user-1",
-    )
-
-    assert result == {"file_id": "fid-6", "status": "DELETE_REQUESTED"}
-    assert lifecycle_db.create_file_record.call_args.kwargs["status"] == "DELETE_REQUESTED"
-    transition.assert_called_once()
-    assert transition.call_args.args == ("fid-6",)
-    assert "deleted_at" not in transition.call_args.kwargs

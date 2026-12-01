@@ -1,5 +1,4 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
 """Observe only owned runtime keys; never mutate Redis or global run state."""
 from __future__ import annotations
 
@@ -19,7 +18,7 @@ class StopObservation:
         self.identity, self.case_id = identity, case_id
         runtime_name = next(name for name, service in HTTP_SERVICES.items() if service == 'runtime')
         runtime = _inspect(runtime_name)
-        config = _inspect(os.environ.get('NEXENT_TEST_CONFIG_CONTAINER', 'nexent-config'))
+        config = _inspect(os.environ.get('NEXENT_TEST_CONFIG_CONTAINER', 'nexent-management'))
         runtime_env = dict(item.split('=', 1) for item in runtime['Config']['Env'] if '=' in item)
         config_env = dict(item.split('=', 1) for item in config['Config']['Env'] if '=' in item)
         runtime_url = runtime_env.get('RUNTIME_STATE_REDIS_URL') or runtime_env.get('REDIS_URL')

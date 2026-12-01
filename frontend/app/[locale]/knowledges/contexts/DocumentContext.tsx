@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import {
@@ -12,7 +14,11 @@ import { useTranslation } from "react-i18next";
 
 import { DOCUMENT_ACTION_TYPES } from "@/const/knowledgeBase";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
-import { DocumentState, DocumentAction } from "@/types/knowledgeBase";
+import type {
+  DocumentState,
+  DocumentAction,
+  DocumentDeletionStatus,
+} from "@/types/knowledgeBase";
 import type { QuotaStatusResponse } from "@/types/quota";
 import log from "@/lib/logger";
 import { areDocumentsEqual } from "@/lib/documentStateUtils";
@@ -160,7 +166,7 @@ export const DocumentContext = createContext<{
     kbId: string,
     docId: string,
     fileId?: string
-  ) => Promise<void>;
+  ) => Promise<DocumentDeletionStatus>;
 }>({
   state: {
     documentsMap: {},
@@ -174,7 +180,9 @@ export const DocumentContext = createContext<{
   dispatch: () => {},
   fetchDocuments: async () => {},
   uploadDocuments: async () => undefined,
-  deleteDocument: async () => {},
+  deleteDocument: async () => {
+    throw new Error("DocumentProvider is required to delete documents");
+  },
 });
 
 // Custom hook for using the context
@@ -349,17 +357,25 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
   const deleteDocument = useCallback(
     async (kbId: string, docId: string, fileId?: string) => {
       try {
-        await knowledgeBaseService.deleteDocument(docId, kbId, fileId);
-        dispatch({
-          type: DOCUMENT_ACTION_TYPES.DELETE_DOCUMENT,
-          payload: { kbId, docId },
-        });
+        const status = await knowledgeBaseService.deleteDocument(
+          docId,
+          kbId,
+          fileId
+        );
+        if (status === "success") {
+          dispatch({
+            type: DOCUMENT_ACTION_TYPES.DELETE_DOCUMENT,
+            payload: { kbId, docId },
+          });
+        }
+        return status;
       } catch (error) {
         log.error(t("document.error.delete"), error);
         dispatch({
           type: DOCUMENT_ACTION_TYPES.ERROR,
           payload: `${t("document.error.delete")}. ${t("document.error.retry")}`,
         });
+        throw error;
       }
     },
     [t]

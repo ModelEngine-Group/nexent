@@ -42,7 +42,7 @@ spec:
             - /opt/nexent/scripts/start-ops.sh
             - python
             - -m
-            - backend.http.ops_service
+            - ops.launcher
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}

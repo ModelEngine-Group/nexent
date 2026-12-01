@@ -531,11 +531,9 @@ render_k8s_runtime_config_values() {
     # Web does not load the backend env Secret; keep its Northbound proxy URL.
     echo "    services:"
     printf '      northboundServer: %s\n' "$(yaml_quote "$(effective_northbound_api_server)")"
-    # These inputs also supply defaults for runtime state and worker concurrency.
+    # Redis also supplies the default Runtime state store.
     echo "    redis:"
     printf '      url: %s\n' "$(yaml_quote "$(env_or_default REDIS_URL "redis://nexent-redis:6379/0")")"
-    echo "    dataProcess:"
-    printf '      partProcessorCount: %s\n' "$(yaml_quote "$(env_or_default DP_PART_PROCESSOR_COUNT "3")")"
     echo "nexent-web:"
     echo "  config:"
     printf '    fileUploadSizeLimit: %s\n' "$(yaml_quote "$(env_or_default FILE_UPLOAD_SIZE_LIMIT "10")")"
@@ -925,7 +923,7 @@ run_system_agent_bootstrap() {
     require_runtime_deploy_lock || return 1
     sync_official_skills_to_workspace "$pod" || { bootstrap_job_failed "$job"; return 1; }
     require_runtime_deploy_lock || return 1
-    deployment_run_visible kubectl exec -n "$NAMESPACE" "$pod" -c nexent-config -- \
+    deployment_run_visible kubectl exec -n "$NAMESPACE" "$pod" -c nexent-management -- \
         sh -c ': > /tmp/nexent-bootstrap-start' || { bootstrap_job_failed "$job"; return 1; }
     elapsed=0
     while true; do
@@ -1121,7 +1119,7 @@ publish_shared_workbench() {
 
     # A Ready config pod has completed SQL migrations; use its release environment.
     echo "Initializing and publishing shared Workbench..."
-    if ! kubectl exec -n "$NAMESPACE" "$config_pod" -c nexent-config -- sh -c \
+    if ! kubectl exec -n "$NAMESPACE" "$config_pod" -c nexent-management -- sh -c \
         'cd /opt/backend && python -m management.services.agent.system_initialize && python -m management.services.agent.system_release'; then
         echo "Error: shared Workbench initialization or publication failed." >&2
         return 1
@@ -1292,9 +1290,6 @@ wait_for_nexent_ready() {
 
     if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
         deployments="nexent-config nexent-runtime nexent-mcp nexent-gateway nexent-web nexent-ops"
-    fi
-    if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "data-process"; then
-        deployments="$deployments nexent-data-process"
     fi
     if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "terminal"; then
         deployments="$deployments nexent-openssh"

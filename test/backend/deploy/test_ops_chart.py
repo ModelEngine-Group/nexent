@@ -110,7 +110,7 @@ def test_ops_chart_mounts_trajectory_when_capture_or_reads_are_enabled(
     spec = deployment["spec"]["template"]["spec"]
     container = spec["containers"][0]
     assert container["command"] == [
-        "/opt/nexent/scripts/start-ops.sh", "python", "-m", "backend.http.ops_service",
+        "/opt/nexent/scripts/start-ops.sh", "python", "-m", "ops.launcher",
     ]
     mounts = {mount["name"]: mount for mount in container["volumeMounts"]}
     volumes = {volume["name"]: volume for volume in spec["volumes"]}
@@ -163,7 +163,7 @@ def test_docker_ops_uses_monitoring_configuration_and_same_archive_as_runtime():
         "services"
     ]["nexent-ops"]
     assert ops["entrypoint"] == [
-        "/opt/nexent/scripts/start-ops.sh", "python", "-m", "backend.http.ops_service",
+        "/opt/nexent/scripts/start-ops.sh", "python", "-m", "ops.launcher",
     ]
     assert ops["env_file"] == ["../../env/.env", "../../env/monitoring.env"]
     archive_source = "${ROOT_DIR}/trajectory"
@@ -174,7 +174,7 @@ def test_docker_ops_uses_monitoring_configuration_and_same_archive_as_runtime():
         ("docker-compose.prod.yml", "${TRAJECTORY_ROOT_DIR:-/mnt/nexent-data/trajectory}"),
     ):
         services = yaml.safe_load((directory / filename).read_text())["services"]
-        for name in ("nexent-config", "nexent-runtime"):
+        for name in ("nexent-management", "nexent-runtime"):
             assert f"{archive_source}:{target}" in services[name]["volumes"]
         assert (
             services["nexent-gateway"]["environment"]["GATEWAY_OPS_URL"]

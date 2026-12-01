@@ -131,6 +131,10 @@ domains:
     feature_id_patterns: []
 # Explicit exceptions outrank broad categories; ambiguous unmatched work stays unassigned.
 feature_overrides:
+  DPR-WEB-IMAGE: runtime
+  DPR-CLEANSE: knowledge
+  DPR-KNOWLEDGE: runtime
+
   NEXENT-SERVICE-REPLICAS: deployment
   AOS-MODEL: model
   AOS-TRANSPORT: runtime
@@ -296,6 +300,8 @@ feature_overrides:
   V5-UT-BE-023: system
   V5-UT-FE-039: runtime
 case_overrides:
+  DPR-CHUNK-D3-001: runtime
+
   NEXENT-CONFIG-JOBS-D3-001: system
   NEXENT-CONFIG-STATE-D3-001: system
   NEXENT-NORTHBOUND-STATE-D3-001: runtime

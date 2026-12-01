@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-643-rows",
+  "revision": "generated-647-rows",
   "routes": [
     {
       "method": "GET",
@@ -1973,6 +1973,28 @@
     },
     {
       "method": "GET",
+      "path": "/api/file/knowledge/content",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/file/knowledge_content.py",
+      "route_id": "route-7147bc392c5ca688",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/file/knowledge/content",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/file/knowledge_content.py",
+      "route_id": "route-b32ab582efb8cf36",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/file/preview/{object_name:path}",
       "transport": "http",
       "target": "management",
@@ -2270,6 +2292,17 @@
     },
     {
       "method": "POST",
+      "path": "/api/indices/catalog/statistics",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/knowledge_base/vectordatabase.py",
+      "route_id": "knowledge-catalog-statistics",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/indices/check_exist",
       "transport": "http",
       "target": "management",
@@ -2396,6 +2429,17 @@
       "target": "management",
       "source": "backend/management/api/knowledge_base/vectordatabase.py",
       "route_id": "route-c22c5d12c37eef47",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/indices/{index_name}/deletion",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/knowledge_base/vectordatabase.py",
+      "route_id": "route-af335b585bb32dc1",
       "credential_kinds": [
         "session"
       ]

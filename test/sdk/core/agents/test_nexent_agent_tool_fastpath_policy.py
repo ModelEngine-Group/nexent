@@ -13,9 +13,10 @@ from nexent.core.agents.sandbox import execution as sandbox
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from nexent.core.agents.cores.smolagents.tool_fastpath import DeferredToolExecutor
-from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
+from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
 from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
 from nexent.core.utils.observer import MessageObserver
+from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
 
 
 @pytest.fixture

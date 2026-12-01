@@ -35,7 +35,7 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
-          command: ["python", "-m", "backend.http.gateway_service"]
+          command: ["python", "-m", "gateway.launcher"]
           env:
             - name: TZ
               valueFrom:

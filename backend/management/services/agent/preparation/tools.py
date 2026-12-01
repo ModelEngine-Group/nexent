@@ -13,19 +13,9 @@ from contracts.constants.environment import (
     AIDP_API_KEY,
     AIDP_SERVER_URL,
     AIDP_TENANT_ID,
-    DATA_PROCESS_SERVICE,
 )
 from contracts.errors.exceptions import ValidationError
 from contracts.tool import ToolParamsRequest
-from infrastructure.agent_tool_config import PLAN_TOOL_NAMES, build_plan_tool_configs
-from infrastructure.ind_aidp_images import create_ind_aidp_image_url_builder
-from infrastructure.local_tool_execution import (
-    LOCAL_PARAMETER_OVERRIDES_METADATA, LOCAL_RERANK_TOOL_CLASSES, LOCAL_SDK_CLASS_NAMES,
-    LOCAL_SEARCH_TUNING_FIELDS, LOCAL_SEARCH_TUNING_METADATA,
-)
-from infrastructure.mcp_execution import MCP_ARGUMENT_OVERRIDES
-from infrastructure.object_storage.client import minio_client
-from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID, restrict_aidp_access, shared_aidp_parameters
 from management.db.agent.repository import search_agent_info_by_agent_id
 from management.db.knowledge_base.repository import (
     get_knowledge_name_map_by_index_names,
@@ -37,11 +27,30 @@ from management.services.knowledge_base.service import (
     get_embedding_model_by_index_name,
     get_vector_db_core,
 )
-from management.services.model.adapter import get_llm_adapter, get_vlm_adapter
+from management.services.model.adapter import get_vlm_adapter
 from management.services.model.resolver import get_rerank_model
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.prompt import get_builtin_tool_descriptions
 from nexent.core.concurrency import run_blocking
+
+from infrastructure.agent_tool_config import PLAN_TOOL_NAMES, build_plan_tool_configs
+from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.ind_aidp_images import create_ind_aidp_image_url_builder
+from infrastructure.local_tool_execution import (
+    LOCAL_PARAMETER_OVERRIDES_METADATA,
+    LOCAL_RERANK_TOOL_CLASSES,
+    LOCAL_SDK_CLASS_NAMES,
+    LOCAL_SEARCH_TUNING_FIELDS,
+    LOCAL_SEARCH_TUNING_METADATA,
+)
+from infrastructure.mcp_execution import MCP_ARGUMENT_OVERRIDES
+from infrastructure.object_storage.analysis_files import AnalysisFileStorage
+from infrastructure.object_storage.client import minio_client
+from infrastructure.shared_aidp_tool import (
+    SCOPED_SHARED_AIDP_CATALOG_ID,
+    restrict_aidp_access,
+    shared_aidp_parameters,
+)
 
 logger = logging.getLogger("create_agent_info")
 logger.setLevel(logging.INFO)
@@ -508,19 +517,26 @@ async def create_tool_config_list(
             if kb_overrides and "document_paths" in kb_overrides:
                 document_paths = kb_overrides.get("document_paths")
 
-        if portable_evaluation and EvaluationAnalysisTool.for_class_name(tool_config.class_name) is not None:
-            from management.services.agent.preparation.analysis import prepare_analysis_tool
+        analysis_kind = EvaluationAnalysisTool.for_class_name(tool_config.class_name)
+        if analysis_kind is not None and (portable_evaluation or analysis_kind is EvaluationAnalysisTool.TEXT):
+            from management.services.agent.preparation.analysis import (
+                prepare_analysis_tool,
+            )
 
             if prepare_analysis_tool(tool_config, tenant_id):
                 tool_config_list.append(tool_config)
                 continue
+            if tool_config.class_name == "AnalyzeTextFileTool":
+                raise ValidationError("Unsupported text analysis configuration")
 
         # special logic for search tools that may use reranking models
         if tool_config.class_name == "KnowledgeBaseSearchTool":
             if portable_evaluation:
-                from management.services.agent.preparation.knowledge_search import prepare_knowledge_search
+                from management.services.agent.preparation.knowledge_search import (
+                    prepare_knowledge_search,
+                )
 
-                if prepare_knowledge_search(tool_config, user_id, tenant_id, document_paths):
+                if await prepare_knowledge_search(tool_config, user_id, tenant_id, document_paths):
                     tool_config_list.append(tool_config)
                     continue
             rerank = tool_config.params.get("rerank", False)
@@ -609,35 +625,11 @@ async def create_tool_config_list(
             tool_config.metadata = {
                 "rerank_model": rerank_model,
             }
-        elif tool_config.class_name == "AnalyzeTextFileTool":
+        elif analysis_kind is not None:
             selected_model_id = param_dict.get("selected_model_id")
             tool_config.metadata = {
-                "llm_model": get_llm_adapter(
-                    tenant_id, selected_model_id, modality="llm_long_context"
-                ),
-                "storage_client": minio_client,
-                "data_process_service_url": DATA_PROCESS_SERVICE,
-                "validate_url_access": lambda urls: validate_urls_access(urls, user_id),
-            }
-        elif tool_config.class_name == "AnalyzeImageTool":
-            selected_model_id = param_dict.get("selected_model_id")
-            tool_config.metadata = {
-                "vlm_model": get_vlm_adapter(tenant_id, selected_model_id, slot="vlm"),
-                "storage_client": minio_client,
-                "validate_url_access": lambda urls: validate_urls_access(urls, user_id),
-            }
-        elif tool_config.class_name == "AnalyzeAudioTool":
-            selected_model_id = param_dict.get("selected_model_id")
-            tool_config.metadata = {
-                "vlm_model": get_vlm_adapter(tenant_id, selected_model_id, slot="vlm4"),
-                "storage_client": minio_client,
-                "validate_url_access": lambda urls: validate_urls_access(urls, user_id),
-            }
-        elif tool_config.class_name == "AnalyzeVideoTool":
-            selected_model_id = param_dict.get("selected_model_id")
-            tool_config.metadata = {
-                "vlm_model": get_vlm_adapter(tenant_id, selected_model_id, slot="vlm3"),
-                "storage_client": minio_client,
+                "vlm_model": get_vlm_adapter(tenant_id, selected_model_id, slot=analysis_kind.slot),
+                "storage_client": AnalysisFileStorage(ServicePrincipal(user_id, tenant_id), role="management"),
                 "validate_url_access": lambda urls: validate_urls_access(urls, user_id),
             }
         elif tool_config.class_name in ["DownloadFromS3Tool", "UploadToS3Tool"] and not portable_evaluation:

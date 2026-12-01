@@ -1,11 +1,34 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import json
+import asyncio
 import logging
-import re
 from http import HTTPStatus
+from threading import Event
+from time import monotonic
 from typing import Annotated, Any, Dict, List, Optional
+from uuid import uuid4
 
+from contracts.constants.constants import (
+    ASSET_OWNER_TENANT_ID,
+    INTERNAL_INDEX_NAME_DESC,
+    SUMMARY_FREQUENCY_OPTIONS_FOR_API,
+    VALID_SUMMARY_FREQUENCIES,
+)
+from contracts.errors.exceptions import (
+    AppException,
+    DuplicateError,
+    RuntimeServiceTimeoutError,
+    TokenExpiredError,
+)
+from contracts.knowledge import (
+    ChunkCreateRequest,
+    ChunkUpdateRequest,
+    HybridSearchRequest,
+    IndexingResponse,
+    VectorDatabaseType,
+)
+from contracts.knowledge_collections import KnowledgeListStatisticsRequest
+from contracts.roles import has_any_role
 from fastapi import (
     APIRouter,
     Body,
@@ -17,56 +40,71 @@ from fastapi import (
     Request,
 )
 from fastapi.responses import JSONResponse
-
-from contracts.constants.constants import (
-    ASSET_OWNER_TENANT_ID,
-    INTERNAL_INDEX_NAME_DESC,
-    SUMMARY_FREQUENCY_OPTIONS_FOR_API,
-    VALID_SUMMARY_FREQUENCIES,
-)
-from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, DuplicateError, TokenExpiredError
-from contracts.knowledge import (
-    ChunkCreateRequest,
-    ChunkUpdateRequest,
-    HybridSearchRequest,
-    IndexingResponse,
-)
-from contracts.roles import has_any_role
-from permissions.resource_access import resource_read_tenant
-from management.services.permission.identity.session import get_current_user_context, get_current_user_id
-from management.db.knowledge_base.file_lifecycle import get_file_record
 from management.db.knowledge_base.repository import (
-    get_index_name_by_knowledge_name,
     get_knowledge_record,
-    update_summary_frequency,
 )
 from management.db.model.repository import get_model_by_model_id
 from management.services.file.service import check_file_access
-from management.services.knowledge_base.quota import QuotaService
+from management.services.knowledge_base.chunk_browser import KnowledgeChunkBrowser
+from management.services.knowledge_base.chunk_creation import create_manual_chunk
+from management.services.knowledge_base.chunk_deletion import delete_manual_chunk
+from management.services.knowledge_base.chunk_update import update_manual_chunk
+from management.services.knowledge_base.creation import create_knowledge_base
+from management.services.knowledge_base.deletion_public import with_cleanup_summary
+from management.services.knowledge_base.deletion_selection import DeletionSourceUnverified
+from management.services.knowledge_base.document_admission import (
+    prepare_document_admission,
+)
+from management.services.knowledge_base.documents import index_documents
+from management.services.knowledge_base.file_reader import read_document_error
+from management.services.knowledge_base.health import check_knowledge_health
+from management.services.knowledge_base.inventory import (
+    KnowledgeInventory,
+    knowledge_listing_operation,
+    list_knowledge_indices,
+    resolve_listing_view,
+)
+from management.services.knowledge_base.listing import (
+    merge_list_indices_results,
+    merge_paginated_list_indices_results,
+)
+from management.services.knowledge_base.names import check_knowledge_name, resolve_search_index_names
 from management.services.knowledge_base.service import (
     ElasticSearchService,
     KnowledgeBaseNeedsModelConfigError,
-    check_knowledge_base_exist_impl,
     get_vector_db_core,
 )
-from management.services.knowledge_base.status import get_all_files_status
-from management.services.knowledge_base.task_state import get_redis_service
-from management.services.model.resolver import get_embedding_model_by_id
+from management.services.knowledge_base.summary_settings import (
+    configure_summary_schedule,
+)
 from management.services.monitor.audit import record_security_event
-from management.services.file.service import check_file_access
-from management.services.knowledge_base.quota import QuotaService
-from management.services.knowledge_base.task_state import get_redis_service
-from management.services.permission.identity.session import get_current_user_context, get_current_user_id
-from management.services.tag.library import TagManagementService
-from management.services.tag.projection import project_authorized_document_tags
-from management.utils.knowledge_permission import require_knowledge_base_edit_permission, require_knowledge_base_read_permission
-from nexent.core.concurrency import run_blocking
+from management.services.permission.identity.session import (
+    get_current_user_context,
+    get_current_user_id,
+)
+from management.services.tag.document_projection import project_authorized_document_tags
+from management.utils.knowledge_permission import (
+    require_knowledge_base_edit_permission,
+    require_knowledge_base_read_permission,
+)
+from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
+from nexent.storage.errors import (
+    Conflict,
+    DeadlineExceeded,
+    InvalidInput,
+    NotFound,
+    ScopeDenied,
+)
+from nexent.storage.models import OperationContext
 from nexent.vector_database.base import VectorDatabaseCore
+
+from backend.http.server.knowledge_errors import knowledge_error
+from infrastructure.agentos_identity import ServicePrincipal
 
 router = APIRouter(prefix="/indices")
 service = ElasticSearchService()
 logger = logging.getLogger("vectordatabase_app")
+DOCUMENT_INDEX_SECONDS = 180
 
 
 @router.get("/summary_frequency_options")
@@ -87,7 +125,6 @@ async def get_summary_frequency_options():
 @router.post("/check_exist")
 async def check_knowledge_base_exist(
     request: Dict[str, str] = Body(..., description="Request body containing knowledge base name"),
-    vdb_core: VectorDatabaseCore = Depends(get_vector_db_core),
     authorization: Optional[str] = Header(None),
 ):
     """Check if a knowledge base name exists in the current tenant."""
@@ -97,9 +134,12 @@ async def check_knowledge_base_exist(
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail="Knowledge base name is required")
 
         user_id, tenant_id = get_current_user_id(authorization)
-        return check_knowledge_base_exist_impl(
-            knowledge_name=knowledge_name, vdb_core=vdb_core, user_id=user_id, tenant_id=tenant_id
-        )
+        return await check_knowledge_name(knowledge_name, ServicePrincipal(user_id, tenant_id))
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as e:
+        return knowledge_error(e)
+    except (TimeoutError, DeadlineExceeded):
+        return JSONResponse(status_code=HTTPStatus.GATEWAY_TIMEOUT,
+                            content={"message": "Knowledge base existence check timed out"})
     except TokenExpiredError as e:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
@@ -112,14 +152,13 @@ async def check_knowledge_base_exist(
 
 
 @router.post("/{index_name}")
-def create_new_index(
+async def create_new_index(
     http_request: Request,
     index_name: str = Path(..., description="Name of the index to create"),
     embedding_dim: Optional[int] = Query(None, description="Dimension of the embedding vectors"),
     request: Dict[str, Any] = Body(
         None, description="Request body containing embedding_model_id and optional knowledge-base settings"
     ),
-    vdb_core: VectorDatabaseCore = Depends(get_vector_db_core),
     authorization: Optional[str] = Header(None),
 ):
     """Create a new vector index and store it in the knowledge table"""
@@ -143,12 +182,10 @@ def create_new_index(
             raise ValueError("embedding_model_id must be an integer")
 
         # Treat path parameter as user-facing knowledge base name for new creations
-        result = ElasticSearchService.create_knowledge_base(
+        result = await create_knowledge_base(
             knowledge_name=index_name,
             embedding_dim=embedding_dim,
-            vdb_core=vdb_core,
-            user_id=user_id,
-            tenant_id=tenant_id,
+            actor=ServicePrincipal(user_id, tenant_id),
             ingroup_permission=ingroup_permission,
             group_ids=group_ids,
             embedding_model_id=embedding_model_id,
@@ -183,6 +220,8 @@ def create_new_index(
     except TokenExpiredError as e:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as e:
+        return knowledge_error(e)
     except Exception as e:
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Error creating index: {str(e)}")
 
@@ -202,7 +241,10 @@ async def get_knowledge_base_bound_agents(
     if target_tenant_id != auth_tenant_id and not has_any_role(role, {'SU'}):
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Not authorized to access this tenant")
     try:
-        require_knowledge_base_edit_permission(index_name, user_id, target_tenant_id)
+        await run_blocking(
+            "knowledge-base-edit-permission", require_knowledge_base_edit_permission,
+            index_name, user_id, target_tenant_id, lane="data-process", owner=__name__,
+        )
     except HTTPException as exc:
         if exc.status_code != HTTPStatus.NOT_FOUND:
             raise
@@ -210,47 +252,74 @@ async def get_knowledge_base_bound_agents(
     preview = await run_blocking(
         "preview-kb-deletion", ElasticSearchService.get_bound_agents, [index_name],
         tenant_id=target_tenant_id,
-        lane="control-io", owner="management.api.knowledge_base.vectordatabase",
+        lane="data-process", owner="management.api.knowledge_base.vectordatabase",
     )
     return JSONResponse(status_code=HTTPStatus.OK, content=preview)
 
 
-@router.delete("/{index_name}")
+@router.delete("/{index_name}", responses={202: {"description": "Deletion accepted"}})
 async def delete_index(
     http_request: Request,
     index_name: str = Path(..., description="Name of the index to delete"),
-    vdb_core: VectorDatabaseCore = Depends(get_vector_db_core),
     authorization: Optional[str] = Header(None),
 ):
     """Delete an index and all its related data by calling the centralized service."""
     logger.debug(f"Received request to delete knowledge base: {index_name}")
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        require_knowledge_base_edit_permission(index_name, user_id, tenant_id)
+        await run_blocking(
+            "knowledge-base-edit-permission", require_knowledge_base_edit_permission,
+            index_name, user_id, tenant_id, lane="data-process", owner=__name__,
+        )
         # Call the centralized full deletion service
-        result = await ElasticSearchService.full_delete_knowledge_base(index_name, vdb_core, user_id)
-
-        TagManagementService.cleanup_resource_assignments(tenant_id, "knowledge_base", index_name, user_id)
-        TagManagementService.cleanup_document_assignments_for_knowledge_base(tenant_id, "local", index_name, user_id)
+        result = await ElasticSearchService.delete_knowledge_base(
+            index_name, requested_by=user_id, tenant_id=tenant_id, defer=True,
+        )
+        pending = result["status"] == "pending"
         record_security_event(
             "kb_index_delete",
             request=http_request,
             user_id=user_id,
             tenant_id=tenant_id,
             details={"index_name": index_name},
+            result="accepted" if pending else "success",
         )
+        if pending:
+            return JSONResponse(status_code=HTTPStatus.ACCEPTED, content=result)
         return result
     except AppException:
         # Preserve the EDS code/details for the common application handler.
         raise
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail='No permission to modify this knowledge base') from exc
+    except Conflict as exc:
+        return knowledge_error(exc)
     except HTTPException:
         raise
     except TokenExpiredError as e:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as e:
+        return knowledge_error(e)
     except Exception as e:
         logger.error(f"Error during API call to delete index '{index_name}': {str(e)}", exc_info=True)
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Error deleting index: {str(e)}")
+
+
+@router.get("/{index_name}/deletion")
+async def get_index_deletion_status(
+    index_name: str,
+    knowledge_id: Annotated[int, Query(gt=0, le=2**31 - 1)],
+    authorization: Optional[str] = Header(None),
+):
+    user_id, tenant_id = get_current_user_id(authorization)
+    try:
+        result = await ElasticSearchService.knowledge_base_deletion_status(
+            index_name, knowledge_id, requested_by=user_id, tenant_id=tenant_id,
+        )
+        return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
+    except Exception as error:
+        return knowledge_error(error)
 
 
 @router.patch("/{index_name}")
@@ -266,7 +335,10 @@ async def update_index(
         user_id, auth_tenant_id, user_role = get_current_user_context(authorization)
         # Use explicit tenant_id if provided, otherwise fall back to auth tenant_id
         tenant_id = request.get("tenant_id") or auth_tenant_id
-        require_knowledge_base_edit_permission(index_name, user_id, auth_tenant_id)
+        await run_blocking(
+            "knowledge-base-edit-permission", require_knowledge_base_edit_permission,
+            index_name, user_id, auth_tenant_id, lane="data-process", owner=__name__,
+        )
 
         # Extract update fields
         knowledge_name = request.get("knowledge_name")
@@ -285,7 +357,10 @@ async def update_index(
         if "quota_limit_bytes" in request:
             update_kwargs["quota_limit_bytes"] = request["quota_limit_bytes"]
 
-        result = ElasticSearchService.update_knowledge_base(**update_kwargs)
+        result = await run_blocking(
+            "knowledge-base-update", ElasticSearchService.update_knowledge_base,
+            lane="data-process", owner=__name__, **update_kwargs,
+        )
 
         if result:
             return JSONResponse(
@@ -301,6 +376,8 @@ async def update_index(
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+        return knowledge_error(exc)
     except Exception as exc:
         logger.error(f"Error updating index '{index_name}': {str(exc)}", exc_info=True)
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Error updating index: {str(exc)}")
@@ -315,33 +392,28 @@ async def update_summary_frequency_endpoint(
     """Update the auto-summary frequency for a knowledge base."""
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        require_knowledge_base_edit_permission(index_name, user_id, tenant_id)
         summary_frequency = request.get("summary_frequency")
-
-        valid_frequencies = VALID_SUMMARY_FREQUENCIES
-        if summary_frequency not in valid_frequencies:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail=f"Invalid summary_frequency. Must be one of: {valid_frequencies}",
-            )
-
-
-        success = update_summary_frequency(
-            index_name=index_name, summary_frequency=summary_frequency, _tenant_id=tenant_id, user_id=user_id
+        await configure_summary_schedule(
+            index_name=index_name, summary_frequency=summary_frequency, tenant_id=tenant_id, user_id=user_id
         )
-
-        if success:
-            return JSONResponse(
-                status_code=HTTPStatus.OK,
-                content={"message": "Summary frequency updated successfully", "status": "success"},
-            )
-        else:
-            raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=f"Knowledge base '{index_name}' not found")
+        return JSONResponse(status_code=HTTPStatus.OK,
+                            content={"message": "Summary frequency updated successfully", "status": "success"})
     except HTTPException:
         raise
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except NotFound:
+        raise HTTPException(status_code=404, detail=f"Knowledge base '{index_name}' not found") from None
+    except ScopeDenied:
+        raise HTTPException(status_code=403, detail="No permission to modify this knowledge base") from None
+    except InvalidInput:
+        raise HTTPException(status_code=400,
+            detail=f"Invalid summary_frequency. Must be one of: {VALID_SUMMARY_FREQUENCIES}") from None
+    except DeadlineExceeded:
+        raise HTTPException(status_code=500, detail="Error updating summary frequency: timed out") from None
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+        return knowledge_error(exc)
     except Exception as exc:
         logger.exception("Error updating summary frequency")
         raise HTTPException(
@@ -350,7 +422,7 @@ async def update_summary_frequency_endpoint(
 
 
 @router.get("/{index_name}/embedding-model-status")
-def get_embedding_model_status(
+async def get_embedding_model_status(
     index_name: str = Path(..., description="Name of the index to check"), authorization: Optional[str] = Header(None)
 ):
     """
@@ -363,6 +435,16 @@ def get_embedding_model_status(
 
     Note: The path parameter is the internal index_name.
     """
+    try:
+        return await run_blocking(
+            "knowledge-base-embedding-status", _get_embedding_model_status,
+            index_name, authorization, lane="data-process", owner=__name__,
+        )
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as error:
+        return knowledge_error(error)
+
+
+def _get_embedding_model_status(index_name, authorization):
     try:
         user_id, tenant_id = get_current_user_id(authorization)
         require_knowledge_base_read_permission(index_name, user_id, tenant_id)
@@ -438,7 +520,7 @@ def get_embedding_model_status(
 
 
 @router.put("/{index_name}/embedding-model")
-def update_embedding_model(
+async def update_embedding_model(
     http_request: Request,
     index_name: str = Path(..., description="Internal index name of the knowledge base to update"),
     request: Dict[str, Any] = Body(..., description="Update payload with model_id"),
@@ -449,6 +531,16 @@ def update_embedding_model(
     This is used when a user selects an embedding model from the dialog
     for knowledge bases that don't have a model configured.
     """
+    try:
+        return await run_blocking(
+            "knowledge-base-update-embedding", _update_embedding_model,
+            http_request, index_name, request, authorization, lane="data-process", owner=__name__,
+        )
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as error:
+        return knowledge_error(error)
+
+
+def _update_embedding_model(http_request, index_name, request, authorization):
     try:
         user_id, tenant_id = get_current_user_id(authorization)
         require_knowledge_base_edit_permission(index_name, user_id, tenant_id)
@@ -489,80 +581,89 @@ def update_embedding_model(
 
 
 @router.get("")
-def get_list_indices(
+async def get_list_indices(
     pattern: str = Query("*", description="Pattern to match index names"),
     include_stats: bool = Query(False, description="Whether to include index stats"),
+    include_details: bool = Query(False, description="Include basic knowledge base information"),
     tenant_id: Optional[str] = Query(None, description="Tenant ID for filtering (uses auth if not provided)"),
     offset: int = Query(0, ge=0, description="Number of visible knowledge bases to skip"),
     limit: Optional[int] = Query(None, ge=1, le=100, description="Maximum knowledge bases to return"),
     keyword: Optional[str] = Query(None, description="Search knowledge base name and description"),
     sources: Optional[List[str]] = Query(None, description="Knowledge base sources to include"),
     models: Optional[List[str]] = Query(None, description="Embedding model names to include"),
-    vdb_core: VectorDatabaseCore = Depends(get_vector_db_core),
     authorization: Optional[str] = Header(None),
     request: Request = None,
 ):
     """List all user indices with optional stats"""
     try:
-        user_id, auth_tenant_id = get_current_user_id(authorization)
-        pagination_enabled = limit is not None
-        pagination_args = {}
-        if limit is not None or keyword or sources or models:
-            pagination_args = {
-                "pagination_enabled": pagination_enabled,
-                "offset": offset,
-                "limit": limit,
-                "keyword": keyword,
-                "sources": sources,
-                "models": models,
-            }
-        if authorized_tenant := resource_read_tenant(request, shared=True):
-            return ElasticSearchService.list_indices(
-                pattern, include_stats, authorized_tenant, user_id, vdb_core,
-                inventory_read=True, **pagination_args,
+        async with knowledge_listing_operation() as context:
+            user_id, auth_tenant_id = get_current_user_id(authorization)
+            pagination_enabled = limit is not None
+            pagination_args = {}
+            if limit is not None or keyword or sources or models:
+                pagination_args = {
+                    "pagination_enabled": pagination_enabled,
+                    "offset": offset,
+                    "limit": limit,
+                    "keyword": keyword,
+                    "sources": sources,
+                    "models": models,
+                }
+            if include_details is True:
+                pagination_args["include_details"] = True
+            actor = ServicePrincipal(user_id, auth_tenant_id)
+            view = await resolve_listing_view(actor, request, context=context)
+            if view == 'inventory':
+                authorized_tenant = auth_tenant_id
+                return await list_knowledge_indices(
+                    actor, authorized_tenant, pattern=pattern, include_stats=include_stats, context=context,
+                    inventory_read=True, **pagination_args,
+                )
+            if tenant_id is None:
+                if limit is not None and auth_tenant_id != ASSET_OWNER_TENANT_ID:
+                    if include_stats or include_details is True:
+                        return await list_knowledge_indices(
+                            actor, auth_tenant_id, pattern=pattern, include_stats=include_stats,
+                            include_assets=True, context=context, **pagination_args,
+                        )
+                    prefix_limit = offset + limit
+                    result = await list_knowledge_indices(
+                        actor, auth_tenant_id, pattern=pattern, include_stats=include_stats, context=context,
+                        pagination_enabled=True,
+                        offset=0,
+                        limit=prefix_limit,
+                        keyword=keyword,
+                        sources=sources,
+                        models=models,
+                    )
+                    asset_result = await list_knowledge_indices(
+                        actor, ASSET_OWNER_TENANT_ID, pattern=pattern, include_stats=include_stats, context=context,
+                        pagination_enabled=True,
+                        offset=0,
+                        limit=prefix_limit,
+                        keyword=keyword,
+                        sources=sources,
+                        models=models,
+                    )
+                    return merge_paginated_list_indices_results(result, asset_result, offset, limit)
+                result = await list_knowledge_indices(
+                    actor, auth_tenant_id, pattern=pattern, include_stats=include_stats, context=context, **pagination_args
+                )
+                if auth_tenant_id != ASSET_OWNER_TENANT_ID:
+                    asset_result = await list_knowledge_indices(
+                        actor, ASSET_OWNER_TENANT_ID, pattern=pattern, include_stats=include_stats, context=context, **pagination_args
+                    )
+                    return merge_list_indices_results(result, asset_result)
+                return result
+            return await list_knowledge_indices(
+                actor, tenant_id, pattern=pattern, include_stats=include_stats, context=context, **pagination_args
             )
-        if tenant_id is None:
-            if limit is not None and auth_tenant_id != ASSET_OWNER_TENANT_ID:
-                prefix_limit = offset + limit
-                result = ElasticSearchService.list_indices(
-                    pattern,
-                    include_stats,
-                    auth_tenant_id,
-                    user_id,
-                    vdb_core,
-                    pagination_enabled=True,
-                    offset=0,
-                    limit=prefix_limit,
-                    keyword=keyword,
-                    sources=sources,
-                    models=models,
-                )
-                asset_result = ElasticSearchService.list_indices(
-                    pattern,
-                    include_stats,
-                    ASSET_OWNER_TENANT_ID,
-                    user_id,
-                    vdb_core,
-                    pagination_enabled=True,
-                    offset=0,
-                    limit=prefix_limit,
-                    keyword=keyword,
-                    sources=sources,
-                    models=models,
-                )
-                return ElasticSearchService.merge_paginated_list_indices_results(result, asset_result, offset, limit)
-            result = ElasticSearchService.list_indices(
-                pattern, include_stats, auth_tenant_id, user_id, vdb_core, **pagination_args
-            )
-            if auth_tenant_id != ASSET_OWNER_TENANT_ID:
-                asset_result = ElasticSearchService.list_indices(
-                    pattern, include_stats, ASSET_OWNER_TENANT_ID, user_id, vdb_core, **pagination_args
-                )
-                return ElasticSearchService.merge_list_indices_results(result, asset_result)
-            return result
-        return ElasticSearchService.list_indices(
-            pattern, include_stats, tenant_id, user_id, vdb_core, **pagination_args
-        )
+    except ScopeDenied as e:
+        raise HTTPException(status_code=403, detail="No permission to list knowledge bases") from e
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as e:
+        return knowledge_error(e)
+    except (TimeoutError, DeadlineExceeded, RuntimeServiceTimeoutError):
+        return JSONResponse(status_code=504, content={"message": "Knowledge base list timed out"})
     except TokenExpiredError as e:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
@@ -572,126 +673,122 @@ def get_list_indices(
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Error get index: {str(e)}")
 
 
+@router.post("/catalog/statistics")
+async def get_page_statistics(
+    payload: KnowledgeListStatisticsRequest, request: Request, authorization: Optional[str] = Header(None),
+):
+    try:
+        async with knowledge_listing_operation(phase='page_statistics') as context:
+            user_id, tenant_id = get_current_user_id(authorization)
+            actor = ServicePrincipal(user_id, tenant_id)
+            view = await resolve_listing_view(actor, request, context=context)
+            return await KnowledgeInventory().page_statistics(actor, payload.knowledge_ids, view=view, context=context)
+    except TokenExpiredError as error:
+        raise HTTPException(status_code=401, detail=str(error)) from error
+    except HTTPException:
+        raise
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as error:
+        return knowledge_error(error)
+    except (TimeoutError, RuntimeServiceTimeoutError):
+        return knowledge_error(DeadlineExceeded())
+    except Exception as error:
+        return knowledge_error(error)
+
+
 # Document Operations
 
 
-def _check_personal_kb_quota_before_indexing(
-    data: List[Dict[str, Any]],
-    knowledge_record: Optional[Dict[str, Any]],
-    tenant_id: str,
-    user_id: str,
-) -> None:
-    """Validate personal quota before indexing documents into a private KB."""
-    if not knowledge_record or knowledge_record.get("ingroup_permission") != "PRIVATE":
-        return
-
+def _prepare_document_admission(index_name, data, actor, *, context):
+    """Map current-reader DAC errors while the service owns SI quota policy."""
     try:
-        quota_service = QuotaService(tenant_id, user_id)
-        quota_service.check_personal_kb_quota(
-            user_id,
-            quota_service.get_pending_personal_upload_bytes(data, knowledge_record),
-            kb_record=knowledge_record,
-        )
-    except AppException:
-        raise
-    except Exception as exc:
-        logger.exception("Personal KB quota check failed")
-        raise AppException(
-            ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE,
-            f"Personal KB quota service unavailable: {str(exc)}",
-        ) from exc
+        prepare_document_admission(index_name, data, actor, context=context)
+    except ScopeDenied as error:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN,
+                            detail="No permission to modify this knowledge base") from error
+    except ValueError as error:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(error)) from error
 
 
 @router.post("/{index_name}/documents", response_model=IndexingResponse)
-def create_index_documents(
+async def create_index_documents(
     index_name: str = Path(..., description="Name of the index"),
     data: List[Dict[str, Any]] = Body(..., description="Document List to process"),
-    vdb_core: VectorDatabaseCore = Depends(get_vector_db_core),
     authorization: Optional[str] = Header(None),
     task_id: Optional[str] = Header(None, alias="X-Task-Id", description="Task ID for progress tracking"),
     large_mode: bool = Query(
         False, description="Force large-batch path when current request chunk count is below threshold"
     ),
 ):
-    """
-    Index documents with embeddings, creating the index if it doesn't exist.
-    Accepts a document list from data processing.
-    """
+    """Index documents through AgentOS while retaining the public request contract."""
+    cancelled = Event()
+    context = OperationContext("knowledge-documents-public-" + uuid4().hex,
+                               monotonic() + DOCUMENT_INDEX_SECONDS, cancelled=cancelled)
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        require_knowledge_base_edit_permission(index_name, user_id, tenant_id)
-
-        # Get the knowledge base record to retrieve the saved embedding model
-        knowledge_record = get_knowledge_record({"index_name": index_name})
-        saved_embedding_model_id = None
-        if knowledge_record:
-            saved_embedding_model_id = knowledge_record.get("embedding_model_id")
-
-        _check_personal_kb_quota_before_indexing(
-            data,
-            knowledge_record,
-            tenant_id,
-            user_id,
-        )
-
-        # Use the saved model from knowledge base by model_id
-        embedding_model, _ = (
-            get_embedding_model_by_id(tenant_id, saved_embedding_model_id)
-            if saved_embedding_model_id
-            else (None, None)
-        )
-
-        return ElasticSearchService.index_documents(
-            embedding_model=embedding_model,
-            index_name=index_name,
-            data=data,
-            vdb_core=vdb_core,
-            task_id=task_id,
-            large_mode=large_mode,
-            model_id=saved_embedding_model_id,
-        )
+        actor = ServicePrincipal(user_id, tenant_id)
+        logger.info("knowledge_documents_public index_name=%r task_id=%r large_mode=%s", index_name, task_id, large_mode)
+        async with asyncio.timeout(context.remaining()):
+            await run_blocking("knowledge-documents-admission", _prepare_document_admission, index_name, data, actor,
+                               context=context, lane="data-process", owner="management.knowledge_base")
+            return await index_documents(index_name, data, actor, context=context)
     except AppException:
         raise
     except HTTPException:
         raise
-    except TokenExpiredError as e:
+    except TokenExpiredError as error:
         logger.warning("Session expired")
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
-    except Exception as e:
-        error_msg = str(e)
-        logger.error(f"Error indexing documents: {error_msg}")
-
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Error indexing documents: {error_msg}"
-        )
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(error)) from error
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as error:
+        return knowledge_error(error)
+    except (TimeoutError, DeadlineExceeded, RuntimeServiceTimeoutError) as error:
+        logger.warning("knowledge_documents_public_timeout operation_id=%s threshold_seconds=%s exception_type=%s",
+                       context.operation_id, DOCUMENT_INDEX_SECONDS, type(error).__name__)
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                            detail=f"Error indexing documents: {error!s}") from error
+    except Exception as error:
+        logger.error("Error indexing documents: %s", error)
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                            detail=f"Error indexing documents: {error!s}") from error
+    finally:
+        cancelled.set()
 
 
 @router.get("/{index_name}/files")
 async def get_index_files(
     index_name: str = Path(..., description="Name of the index"),
-    vdb_core: VectorDatabaseCore = Depends(get_vector_db_core),
     authorization: Optional[str] = Header(None),
 ):
     """Get all files from an index, including those that are not yet stored in ES"""
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        require_knowledge_base_read_permission(index_name, user_id, tenant_id)
-        result = await ElasticSearchService.list_files(index_name, include_chunks=False, vdb_core=vdb_core)
+        from management.services.knowledge_base.file_listing import list_knowledge_files
+
+        result = await list_knowledge_files(index_name, ServicePrincipal(user_id, tenant_id))
 
         # The read permission check above authorized this page; project tags in
         # one batch so each row never issues its own assignment request.
-        files = project_authorized_document_tags(
+        files = await project_authorized_document_tags(
             result.get("files", []),
             index_name=index_name,
-            tenant_id=tenant_id,
+            actor=ServicePrincipal(user_id, tenant_id),
         )
         # Transform result to match frontend expectations
         return {"status": "success", "files": files}
+    except Conflict as error:
+        raise HTTPException(status_code=HTTPStatus.CONFLICT,
+                            detail="Document list changed while loading. Refresh and try again.") from error
+    except ScopeDenied as error:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN,
+                            detail="No permission to access this knowledge base") from error
     except HTTPException:
         raise
     except TokenExpiredError as e:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as e:
+        return knowledge_error(e)
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Error indexing documents: {exc}") from None
     except Exception as e:
         error_msg = str(e)
         logger.error(f"Error indexing documents: {error_msg}")
@@ -713,102 +810,23 @@ async def delete_documents(
             "full: delete ES documents, MinIO source, and Redis task records"
         ),
     ),
-    vdb_core: VectorDatabaseCore = Depends(get_vector_db_core),
     authorization: Optional[str] = Header(None),
 ):
     """Delete a document by scope: source file only or full removal from the index."""
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        require_knowledge_base_edit_permission(index_name, user_id, tenant_id)
-        if file_id:
-            try:
-
-                lifecycle_record = get_file_record(
-                    file_id=file_id,
-                    index_name=index_name,
-                    tenant_id=tenant_id,
-                    include_hidden=True,
-                )
-            except Exception as lifecycle_exc:
-                logger.warning("Lifecycle file ID lookup unavailable: %s", lifecycle_exc)
-                lifecycle_record = None
-            if lifecycle_record and lifecycle_record.get("object_name"):
-                path_or_url = lifecycle_record["object_name"]
-            elif lifecycle_record and not lifecycle_record.get("object_name"):
-                if scope != "full":
-                    raise HTTPException(
-                        status_code=HTTPStatus.BAD_REQUEST,
-                        detail="A file without a storage object can only use full deletion",
-                    )
-                record_security_event(
-                    "kb_document_delete",
-                    request=http_request,
-                    user_id=user_id,
-                    tenant_id=tenant_id,
-                    details={"index_name": index_name, "file_id": file_id, "scope": scope},
-                )
-                return ElasticSearchService.delete_lifecycle_record_without_object(
-                    lifecycle_record,
-                    requested_by=user_id,
-                )
-        if not path_or_url:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail="Either path_or_url or file_id is required",
-            )
-        # Pass the durable ID when available so deletion cannot select an older
-        # tombstone that happens to reuse the same object path.  The optional
-        # arguments keep path-only clients on the legacy contract.
-        delete_kwargs = {}
-        if file_id:
-            delete_kwargs = {"file_id": file_id, "requested_by": user_id}
-        result = await ElasticSearchService.delete_document_by_scope(
-            index_name, path_or_url, scope, vdb_core, **delete_kwargs
+        await run_blocking(
+            "knowledge-base-edit-permission", require_knowledge_base_edit_permission,
+            index_name, user_id, tenant_id, lane="data-process", owner=__name__,
         )
-
-        if scope == "full":
-
-            TagManagementService.cleanup_document_assignments(tenant_id, "local", index_name, path_or_url, user_id)
-            # The deletion service performs Redis cleanup for new callers. Keep
-            # the legacy fallback only when an older service implementation did
-            # not include that result, and avoid duplicate deletion calls.
-            if "redis_cleanup" not in result and not result.get("deletion_pending"):
-                try:
-                    redis_service = get_redis_service()
-                    redis_cleanup_result = redis_service.delete_document_records(index_name, path_or_url)
-                    result["redis_cleanup"] = redis_cleanup_result
-                    if redis_cleanup_result.get("errors"):
-                        result["redis_warnings"] = redis_cleanup_result["errors"]
-                except Exception as redis_error:
-                    logger.warning(
-                        "Redis cleanup failed for document %s in index %s: %s",
-                        path_or_url,
-                        index_name,
-                        redis_error,
-                    )
-                    result["redis_cleanup_error"] = str(redis_error)
-
-            # Preserve the response message contract used by existing clients.
-            # The new deletion service may already provide redis_cleanup, while
-            # the fallback above adds it for older service implementations.
-            # Only terminal responses receive the summary; pending responses
-            # must keep their retry-oriented message.
-            if not result.get("deletion_pending"):
-                original_message = result.get("message", "Documents deleted successfully")
-                if result.get("redis_cleanup_error"):
-                    if "Redis cleanup encountered an error" not in original_message:
-                        result["message"] = (
-                            f"{original_message}, but Redis cleanup encountered an error: "
-                            f"{result['redis_cleanup_error']}"
-                        )
-                elif result.get("redis_cleanup") and "Cleaned up" not in original_message:
-                    redis_cleanup = result["redis_cleanup"]
-                    result["message"] = (
-                        f"{original_message}. "
-                        f"Cleaned up {redis_cleanup.get('total_deleted', 0)} Redis records "
-                        f"({redis_cleanup.get('celery_tasks_deleted', 0)} tasks, "
-                        f"{redis_cleanup.get('cache_keys_deleted', 0)} cache keys)."
-                    )
+        if not path_or_url and not file_id:
+            raise ValueError("Either path_or_url or file_id is required")
+        result = await ElasticSearchService.delete_document_by_scope(
+            index_name, path_or_url, scope, requested_by=user_id, tenant_id=tenant_id,
+            file_id=file_id, remove_tags=True,
+        )
+        if scope == "full" and not result.get("deletion_pending"):
+            result = with_cleanup_summary(result)
 
         record_security_event(
             "kb_document_delete",
@@ -819,15 +837,22 @@ async def delete_documents(
         )
         return result
 
+    except DeletionSourceUnverified as exc:
+        raise HTTPException(status_code=HTTPStatus.CONFLICT,
+                            detail={"code": exc.code, "message": str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
-    except PermissionError as exc:
+    except (PermissionError, ScopeDenied) as exc:
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc))
     except HTTPException:
         raise
     except TokenExpiredError as e:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as e:
+        return knowledge_error(e)
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=str(exc)) from None
     except Exception as e:
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -853,125 +878,62 @@ async def get_document_error_info(
     file_id: Optional[str] = Query(None, description="Durable lifecycle file ID"),
     authorization: Optional[str] = Header(None),
 ):
-    """Get error information for a document"""
+    """Get persisted error information under the current reader's KB permission."""
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        require_knowledge_base_read_permission(index_name, user_id, tenant_id)
-        try:
-
-            lifecycle_record = get_file_record(
-                file_id=file_id,
-                index_name=index_name,
-                tenant_id=tenant_id,
-                object_name=None if file_id else path_or_url,
-                include_hidden=True,
-            )
-        except Exception as lifecycle_exc:
-            logger.warning("Lifecycle error lookup unavailable: %s", lifecycle_exc)
-            lifecycle_record = None
-        lifecycle_has_error = bool(
-            lifecycle_record
-            and any(
-                lifecycle_record.get(field) for field in ("error_code", "error_message", "error_stage", "failed_at")
-            )
-        )
-        lifecycle_stage = (
-            (lifecycle_record.get("error_stage") or lifecycle_record.get("stage")) if lifecycle_record else None
-        )
-        if lifecycle_has_error:
-            return {
-                "status": "success",
-                "error_code": lifecycle_record.get("error_code"),
-                "error_message": lifecycle_record.get("error_message"),
-                "error_stage": lifecycle_record.get("error_stage") or lifecycle_record.get("stage"),
-                "failed_at": lifecycle_record.get("failed_at"),
-            }
-        celery_task_files = await get_all_files_status(index_name)
-        file_status = celery_task_files.get(path_or_url)
-
-        if not file_status:
-            if lifecycle_record:
-                return {
-                    "status": "success",
-                    "error_code": None,
-                    "error_message": None,
-                    "error_stage": lifecycle_stage,
-                    "failed_at": lifecycle_record.get("failed_at") if lifecycle_record else None,
-                }
-            raise HTTPException(
-                status_code=HTTPStatus.NOT_FOUND, detail=f"Document {path_or_url} not found in index {index_name}"
-            )
-
-        task_id = file_status.get("latest_task_id", "")
-        if not task_id:
-            return {
-                "status": "success",
-                "error_code": None,
-                "error_message": None,
-                "error_stage": lifecycle_stage,
-                "failed_at": lifecycle_record.get("failed_at") if lifecycle_record else None,
-            }
-
-        redis_service = get_redis_service()
-        raw_error = redis_service.get_error_info(task_id)
-        error_code = None
-
-        if raw_error:
-            # Try to parse JSON (new format with error_code only)
-            try:
-                parsed = json.loads(raw_error)
-                if isinstance(parsed, dict) and "error_code" in parsed:
-                    error_code = parsed.get("error_code")
-            except Exception:
-                # Fallback: regex extraction if JSON parsing fails
-                try:
-                    match = re.search(r'["\']error_code["\']\s*:\s*["\']([^"\']+)["\']', raw_error)
-                    if match:
-                        error_code = match.group(1)
-                except Exception:
-                    pass
-
-        return {
-            "status": "success",
-            "error_code": error_code,
-            "error_message": raw_error,
-            "error_stage": file_status.get("stage") or lifecycle_stage,
-            "failed_at": lifecycle_record.get("failed_at") if lifecycle_record else None,
-        }
+        return await read_document_error(index_name, path_or_url, ServicePrincipal(user_id, tenant_id), file_id=file_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc)) from None
+    except NotFound:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND,
+                            detail=f"Document {path_or_url} not found in index {index_name}") from None
+    except ScopeDenied:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="No permission to access this knowledge base") from None
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as e:
+        return knowledge_error(e)
+    except (TimeoutError, DeadlineExceeded):
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                            detail="Error getting error info: Knowledge file lookup timed out") from None
     except HTTPException:
         raise
     except TokenExpiredError as e:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
     except Exception as e:
-        logger.error(f"Error getting error info for document {path_or_url}: {str(e)}")
+        logger.error("Knowledge file error lookup failed error_type=%s", type(e).__name__)
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Error getting error info: {str(e)}")
 
 
 # Health check
 @router.get("/health")
-def health_check(vdb_core: VectorDatabaseCore = Depends(get_vector_db_core)):
+async def health_check(db_type: VectorDatabaseType = VectorDatabaseType.ELASTICSEARCH,
+                       tenant_id: str | None = None):
     """Check API and Elasticsearch health"""
     try:
-        # Try to list indices as a health check
-        return ElasticSearchService.health_check(vdb_core)
+        return await check_knowledge_health(db_type, tenant_id)
+    except (DeadlineExceeded, RuntimeServiceTimeoutError) as error:
+        # Preserve the application's 500 envelope without re-logging a reported timeout.
+        return JSONResponse(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, content={'message': str(error)})
     except Exception as e:
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"{str(e)}")
 
 
 @router.post("/{index_name}/chunks")
-def get_index_chunks(
+async def get_index_chunks(
     index_name: str = Path(..., description=INTERNAL_INDEX_NAME_DESC),
     page: int = Query(None, description="Page number (1-based) for pagination"),
     page_size: int = Query(None, description="Number of records per page for pagination"),
     path_or_url: Optional[str] = Query(None, description="Filter chunks by document path_or_url"),
     vdb_core: VectorDatabaseCore = Depends(get_vector_db_core),
     authorization: Optional[str] = Header(None),
+    db_type: VectorDatabaseType = Query(VectorDatabaseType.ELASTICSEARCH),
 ):
     """Get chunks from the specified index, with optional pagination support"""
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        require_knowledge_base_read_permission(index_name, user_id, tenant_id)
+        if db_type == VectorDatabaseType.DATAMATE:
+            await run_blocking('knowledge-external-chunks-authorize', require_knowledge_base_read_permission,
+                index_name, user_id, tenant_id, lane='data-process', owner='management.knowledge_base')
 
         if path_or_url is not None and not check_file_access(path_or_url, user_id, tenant_id):
             raise HTTPException(
@@ -979,18 +941,20 @@ def get_index_chunks(
                 detail="You don't have permission to access this file",
             )
 
-        result = ElasticSearchService.get_index_chunks(
-            index_name=index_name,
-            page=page,
-            page_size=page_size,
-            path_or_url=path_or_url,
-            vdb_core=vdb_core,
-        )
+        if db_type == VectorDatabaseType.DATAMATE:
+            result = await run_blocking('knowledge-external-file-chunks', ElasticSearchService.get_external_file_chunks,
+                index_name=index_name, page=page, page_size=page_size, path_or_url=path_or_url,
+                vdb_core=vdb_core, lane='data-process', owner='management.knowledge_base')
+        else:
+            result = await KnowledgeChunkBrowser().browse(index_name, ServicePrincipal(user_id, tenant_id),
+                page=page, page_size=page_size, path_or_url=path_or_url)
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
     except ValueError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
     except HTTPException:
         raise
+    except ScopeDenied:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="You don't have permission to access this knowledge base") from None
     except TokenExpiredError as e:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
@@ -1000,28 +964,24 @@ def get_index_chunks(
 
 
 @router.post("/{index_name}/chunk")
-def create_chunk(
+async def create_chunk(
     index_name: str = Path(..., description=INTERNAL_INDEX_NAME_DESC),
     payload: ChunkCreateRequest = Body(..., description="Chunk data"),
-    vdb_core: VectorDatabaseCore = Depends(get_vector_db_core),
     authorization: Optional[str] = Header(None),
 ):
     """Create a manual chunk."""
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        require_knowledge_base_edit_permission(index_name, user_id, tenant_id)
-        result = ElasticSearchService.create_chunk(
-            index_name=index_name,
-            chunk_request=payload,
-            vdb_core=vdb_core,
-            user_id=user_id,
-            tenant_id=tenant_id,
-        )
+        result = await create_manual_chunk(index_name, payload, ServicePrincipal(user_id, tenant_id))
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
     except ValueError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
     except HTTPException:
         raise
+    except ScopeDenied:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="No permission to modify this knowledge base") from None
+    except DeadlineExceeded:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Error creating chunk: storage operation timed out") from None
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
@@ -1031,30 +991,25 @@ def create_chunk(
 
 
 @router.put("/{index_name}/chunk/{chunk_id}")
-def update_chunk(
+async def update_chunk(
     index_name: str = Path(..., description=INTERNAL_INDEX_NAME_DESC),
     chunk_id: str = Path(..., description="Chunk identifier"),
     payload: ChunkUpdateRequest = Body(..., description="Chunk update payload"),
-    vdb_core: VectorDatabaseCore = Depends(get_vector_db_core),
     authorization: Optional[str] = Header(None),
 ):
     """Update an existing chunk."""
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        require_knowledge_base_edit_permission(index_name, user_id, tenant_id)
-        result = ElasticSearchService.update_chunk(
-            index_name=index_name,
-            chunk_id=chunk_id,
-            chunk_request=payload,
-            vdb_core=vdb_core,
-            user_id=user_id,
-            tenant_id=tenant_id,
-        )
+        result = await update_manual_chunk(index_name, chunk_id, payload, ServicePrincipal(user_id, tenant_id))
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
     except ValueError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
     except HTTPException:
         raise
+    except ScopeDenied:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="No permission to modify this knowledge base") from None
+    except DeadlineExceeded:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Error updating chunk: storage operation timed out") from None
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
@@ -1070,26 +1025,24 @@ def update_chunk(
 
 
 @router.delete("/{index_name}/chunk/{chunk_id}")
-def delete_chunk(
+async def delete_chunk(
     index_name: str = Path(..., description=INTERNAL_INDEX_NAME_DESC),
     chunk_id: str = Path(..., description="Chunk identifier"),
-    vdb_core: VectorDatabaseCore = Depends(get_vector_db_core),
     authorization: Optional[str] = Header(None),
 ):
     """Delete a chunk."""
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        require_knowledge_base_edit_permission(index_name, user_id, tenant_id)
-        result = ElasticSearchService.delete_chunk(
-            index_name=index_name,
-            chunk_id=chunk_id,
-            vdb_core=vdb_core,
-        )
+        result = await delete_manual_chunk(index_name, chunk_id, ServicePrincipal(user_id, tenant_id))
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
     except ValueError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
     except HTTPException:
         raise
+    except ScopeDenied:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="No permission to modify this knowledge base") from None
+    except DeadlineExceeded:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Error deleting chunk: storage operation timed out") from None
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
@@ -1107,38 +1060,38 @@ def delete_chunk(
 @router.post("/search/hybrid")
 async def hybrid_search(
     payload: HybridSearchRequest,
-    vdb_core: VectorDatabaseCore = Depends(get_vector_db_core),
     authorization: Optional[str] = Header(None),
 ):
     """Run a hybrid (accurate + semantic) search across indices."""
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        resolved_index_names: List[str] = []
-        for requested_name in payload.index_names:
-            try:
-                resolved_name = get_index_name_by_knowledge_name(requested_name, tenant_id)
-            except Exception:
-                resolved_name = requested_name
-            # Enforce per-KB read permission before searching. The permission layer
-            # maps ValueError (KB not found) -> 404 and PermissionError (no access) -> 403.
-            require_knowledge_base_read_permission(
-                index_name=resolved_name,
-                user_id=user_id,
-                tenant_id=tenant_id,
+        actor = ServicePrincipal(user_id, tenant_id)
+        resolved_index_names = await resolve_search_index_names(payload.index_names, actor)
+        for index_name in resolved_index_names:
+            await run_blocking(
+                "knowledge-base-read-permission", require_knowledge_base_read_permission,
+                index_name, user_id, tenant_id, lane="data-process", owner=__name__,
             )
-            resolved_index_names.append(resolved_name)
-        search_kwargs = {
-            "index_names": resolved_index_names,
-            "query": payload.query,
-            "tenant_id": tenant_id,
-            "top_k": payload.top_k,
-            "weight_accurate": payload.weight_accurate,
-            "vdb_core": vdb_core,
-        }
+        from management.services.knowledge_base.hybrid import search_runtime_hybrid
+
+        result = await search_runtime_hybrid(resolved_index_names, payload.query, actor,
+            top_k=payload.top_k, weight_accurate=payload.weight_accurate)
         if payload.tag_predicates:
-            search_kwargs["tag_predicates"] = payload.tag_predicates
-        result = ElasticSearchService.search_hybrid(**search_kwargs)
+            from management.services.knowledge_base.hybrid_tags import (
+                filter_hybrid_tags,
+            )
+
+            result["results"] = await run_blocking(
+                "filter-hybrid-document-tags", filter_hybrid_tags,
+                result["results"], resolved_index_names, payload.tag_predicates,
+                actor, lane="data-process", owner=__name__,
+            )
+            result["total"] = len(result["results"])
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
+    except Conflict as exc:
+        raise HTTPException(status_code=HTTPStatus.CONFLICT, detail="Knowledge bases are not ready for hybrid search") from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="No access to the selected knowledge bases") from exc
     except KnowledgeBaseNeedsModelConfigError as exc:
         # Return a specific error that frontend can detect to show the config dialog
         raise HTTPException(

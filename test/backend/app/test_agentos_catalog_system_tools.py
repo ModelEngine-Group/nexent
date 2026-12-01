@@ -51,7 +51,11 @@ async def test_catalog_system_class_keeps_actual_sdk_state_and_bound_scope(mocke
     else:
         assert actual.workspace_path == old.workspace_path
         assert (actual.user_id, actual.tenant_id) == (old.user_id, old.tenant_id) == ("user-a", "tenant-a")
-        assert actual.minio_client is old.minio_client is client
+        from infrastructure.object_storage.run_files import RunFileStorage
+
+        assert old.minio_client is client
+        assert isinstance(actual.minio_client, RunFileStorage)
+        assert actual.minio_client._actor == ServicePrincipal("user-a", "tenant-a")
         if class_name == "DownloadFromS3Tool":
             assert actual._check_access("attachments/user-a/file") == old._check_access("attachments/user-a/file") is True
             assert actual._check_access("attachments/user-b/file") == old._check_access("attachments/user-b/file") is False

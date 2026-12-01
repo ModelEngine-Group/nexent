@@ -299,6 +299,7 @@ export const API_ENDPOINTS = {
     ws: `${API_BASE_URL}/voice/tts/ws`,
   },
   storage: {
+    knowledgeContent: `${API_BASE_URL}/file/knowledge/content`,
     upload: `${API_BASE_URL}/file/storage`,
     files: `${API_BASE_URL}/file/storage`,
     file: (
@@ -434,6 +435,8 @@ export const API_ENDPOINTS = {
     listFiles: (indexName: string) =>
       `${API_BASE_URL}/indices/${indexName}/files`,
     indexDetail: (indexName: string) => `${API_BASE_URL}/indices/${indexName}`,
+    deletionStatus: (indexName: string, knowledgeId: number) =>
+      `${API_BASE_URL}/indices/${encodeURIComponent(indexName)}/deletion?knowledge_id=${knowledgeId}`,
     chunks: (indexName: string) =>
       `${API_BASE_URL}/indices/${indexName}/chunks`,
     chunk: (indexName: string) => `${API_BASE_URL}/indices/${indexName}/chunk`,

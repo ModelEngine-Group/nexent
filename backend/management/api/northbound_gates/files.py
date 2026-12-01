@@ -47,16 +47,13 @@ def _partner_file_access(object_name: str, user_id: str, tenant_id: str) -> bool
     (fail closed when unmapped), categories without an ownership model are
     denied outright, and owner-scoped categories keep the shared check.
     """
-    from management.services.file.access import check_file_access
+    from management.services.file.access import check_file_access, partner_owns_knowledge_source
 
     if object_name.startswith("knowledge_base/"):
-        from management.services.knowledge_base.storage import resolve_storage_object_knowledge
-
         try:
-            ownership = resolve_storage_object_knowledge(object_name=object_name, tenant_id=tenant_id)
+            return partner_owns_knowledge_source(object_name, user_id, tenant_id)
         except Exception:
             return False
-        return ownership is not None
     if object_name.startswith("images_in_attachments/"):
         # Legacy shared rendering category: no owner or tenant in the key and
         # no ledger to resolve one from, so partners cannot be authorized.

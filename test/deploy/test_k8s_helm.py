@@ -18,7 +18,6 @@ OFFICIAL_SKILLS_DIR = PROJECT_ROOT / "deploy" / "docker" / "assets" / "official-
 
 APPLICATION_DEPLOYMENTS = {
     "nexent-config",
-    "nexent-data-process",
     "nexent-mcp",
     "nexent-gateway",
     "nexent-ops",
@@ -37,7 +36,6 @@ THREE_REPLICA_APPLICATIONS = {
 APPLICATION_SINGLE_REPLICA = {
     "nexent-mcp",
     "nexent-config",
-    "nexent-data-process",
     "nexent-gateway",
     "nexent-runtime",
     "nexent-supabase-kong",
@@ -46,7 +44,6 @@ APPLICATION_SINGLE_REPLICA = {
 }
 STARTUP_RECOVERY_DEPLOYMENTS = {
     "nexent-config",
-    "nexent-data-process",
     "nexent-runtime",
 }
 APPLICATION_PVCS = {
@@ -420,12 +417,14 @@ def _documents(rendered: str) -> list[dict]:
 def test_compose_sql_startup_is_owned_by_management(filename: str) -> None:
     path = PROJECT_ROOT / "deploy/docker/compose" / filename
     services = yaml.safe_load(path.read_text(encoding="utf-8"))["services"]
-    management = services["nexent-config"]
+    management = services["nexent-management"]
+    assert management["container_name"] == "nexent-management"
     assert management["environment"]["NEXENT_SQL_STARTUP_MODE"] == "migrate"
     assert any("/opt/nexent/sql" in str(volume) for volume in management["volumes"])
-    assert "healthcheck" in management
+    assert management["healthcheck"]["interval"] == "15s"
+    assert management["healthcheck"]["retries"] == 8
     for name, service in services.items():
-        if name == "nexent-config":
+        if name == "nexent-management":
             continue
         environment = service.get("environment", {})
         if isinstance(environment, list):
@@ -433,8 +432,8 @@ def test_compose_sql_startup_is_owned_by_management(filename: str) -> None:
         assert environment.get("NEXENT_SQL_STARTUP_MODE", "off") == "off", name
         assert not any("/opt/nexent/sql" in str(volume) or "/docker-entrypoint-initdb.d/" in str(volume)
                        for volume in service.get("volumes", [])), name
-    for name in ("nexent-runtime", "nexent-mcp", "nexent-data-process"):
-        assert services[name]["depends_on"]["nexent-config"]["condition"] == "service_healthy"
+    for name in ("nexent-runtime", "nexent-mcp"):
+        assert services[name]["depends_on"]["nexent-management"]["condition"] == "service_healthy"
 
 
 def test_helm_sql_startup_is_owned_by_management(chart_dirs: dict[str, Path]) -> None:
@@ -450,7 +449,7 @@ def test_helm_sql_startup_is_owned_by_management(chart_dirs: dict[str, Path]) ->
         document["metadata"]["name"]: document for document in _documents(rendered.stdout)
         if document.get("kind") == "Deployment"
     }
-    for name in ("nexent-config", "nexent-runtime", "nexent-mcp", "nexent-data-process"):
+    for name in ("nexent-config", "nexent-runtime", "nexent-mcp"):
         pod = deployments[name]["spec"]["template"]["spec"]
         container = pod["containers"][0]
         env = {item["name"]: item.get("value") for item in container["env"]}
@@ -646,7 +645,6 @@ def test_nodeport_service_defaults_render_without_explicit_ports(chart_dirs: dic
     application_args = [*_application_dynamic_args()]
     for component in (
         "nexent-config",
-        "nexent-data-process",
         "nexent-mcp",
         "nexent-runtime",
         "nexent-supabase-auth",
@@ -1146,7 +1144,7 @@ def test_deploy_without_application_component_skips_official_skills_sync(
     project, env, mock_log = isolated_k8s_project
     env["MOCK_INFRA_EXISTS"] = "true"
     command = _deploy_command(project, "nexent")
-    command[command.index("--components") + 1] = "data-process"
+    command[command.index("--components") + 1] = "infrastructure"
 
     result = _run(command, check=False, env=env)
 

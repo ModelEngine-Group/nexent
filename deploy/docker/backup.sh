@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 set -euo pipefail
 
@@ -166,10 +167,10 @@ validate_docker() {
   docker info >/dev/null 2>&1 || fail "Docker daemon is not available."
 
   local config_running
-  config_running="$(docker inspect --format '{{.State.Running}}' nexent-config 2>/dev/null || true)"
-  [ "$config_running" = "true" ] || fail "The nexent-config container is not running."
+  config_running="$(docker inspect --format '{{.State.Running}}' nexent-management 2>/dev/null || true)"
+  [ "$config_running" = "true" ] || fail "The nexent-management container is not running."
 
-  BACKUP_HELPER_IMAGE="$(docker inspect --format '{{.Config.Image}}' nexent-config)"
+  BACKUP_HELPER_IMAGE="$(docker inspect --format '{{.Config.Image}}' nexent-management)"
   [ -n "$BACKUP_HELPER_IMAGE" ] || fail "Cannot determine the deployed backend image."
   docker image inspect "$BACKUP_HELPER_IMAGE" >/dev/null 2>&1 \
     || fail "The deployed backend image is not available locally: $BACKUP_HELPER_IMAGE"

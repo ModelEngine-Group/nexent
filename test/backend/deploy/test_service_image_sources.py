@@ -21,10 +21,13 @@ def test_backend_dockerfile_does_not_declare_exposed_ports():
 def test_backend_images_package_shared_file_rotation(image):
     dockerfile = (ROOT / f"deploy/images/dockerfiles/{image}/Dockerfile").read_text(encoding="utf-8")
     if image == "main":
-        dockerfile = dockerfile.split("FROM base AS backend-common\n", 1)[1].split("\nFROM ", 1)[0]
+        for service in ("management", "runtime"):
+            target = dockerfile.split(f" AS {service}\n", 1)[1].split("\nFROM ", 1)[0]
+            assert "COPY --link --from=backend-common-files /opt/ /opt/" in target.splitlines()
+        dockerfile = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
     rotate_source = "backend/http/rotating_file_handler.py"
     assert any(
-        rotate_source in line.split()[1:-1]
+        rotate_source in line.split()[1:-1] and line.split()[-1] == "/opt/backend/http/"
         for line in dockerfile.replace("\\\n", " ").splitlines()
         if line.startswith("COPY ")
     )
@@ -43,7 +46,7 @@ def test_backend_images_do_not_declare_ssh_key_volumes():
 def test_compose_preserves_explicit_read_only_ssh_key_bind(filename):
     services = yaml.safe_load((ROOT / "deploy/docker/compose" / filename).read_text(encoding="utf-8"))["services"]
 
-    for service in ("nexent-config", "nexent-runtime", "nexent-mcp"):
+    for service in ("nexent-management", "nexent-runtime", "nexent-mcp"):
         assert "${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro" in services[service]["volumes"]
 
 
@@ -69,7 +72,7 @@ def test_independent_images_do_not_package_other_service_implementations():
             for source in parts[1:-1]
         )
     runtime = dockerfile.split("FROM backend-common AS runtime\n", 1)[1].split("\nFROM ", 1)[0]
-    common = dockerfile.split("FROM base AS backend-common\n", 1)[1].split("\nFROM ", 1)[0]
+    common = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
     sql_sources = [source for line in (runtime + common).splitlines() if line.startswith("COPY deploy/sql/")
                    for source in line.split()[1:-1]]
     assert not sql_sources
@@ -110,13 +113,16 @@ def test_management_packages_creator_imports_without_sharing_them_with_runtime()
 
 def test_only_ops_image_packages_ops_initializer_and_sql():
     dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
-    common = dockerfile.split("FROM base AS backend-common\n", 1)[1].split("\nFROM ", 1)[0]
+    base = dockerfile.split(" AS base\n", 1)[1].split("\nFROM ", 1)[0]
+    common = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
     sources = {source for line in common.replace("\\\n", " ").splitlines() if line.startswith("COPY ")
                for source in line.split()[1:-1]}
     assert "infrastructure" in sources
     assert not any(source.startswith("backend/ops") for source in sources)
     ops = (ROOT / "deploy/images/dockerfiles/ops/Dockerfile").read_text(encoding="utf-8")
     assert "COPY infrastructure/monitoring /opt/infrastructure/monitoring" in ops
+    for target in (base, ops):
+        assert "postgresql-client" in target
     for source in ("deploy/common/start-ops.sh", "deploy/common/run-ops-sql-migrations.sh",
                    "deploy/sql/ops-init.sql", "deploy/sql/migrations/ops/"):
         assert source not in common
@@ -126,18 +132,80 @@ def test_only_ops_image_packages_ops_initializer_and_sql():
     assert "ln -s start-ops.sh /opt/nexent/scripts/start-backend.sh" in ops
 
 
-def test_data_process_image_excludes_ops_sql_initialization():
-    dockerfile = (ROOT / "deploy/images/dockerfiles/data-process/Dockerfile").read_text(encoding="utf-8")
-    assert "COPY deploy/common/start-backend.sh" in dockerfile
-    assert "run-ops-sql-migrations.sh" not in dockerfile
-    assert "deploy/sql/ops-init.sql" not in dockerfile
+
+@pytest.mark.parametrize("image", ["gateway", "main", "mcp", "ops", "sandbox", "sandbox-full"])
+def test_debian_image_uses_https_before_refreshing_apt_indexes(image):
+    dockerfile = (ROOT / f"deploy/images/dockerfiles/{image}/Dockerfile").read_text(encoding="utf-8")
+    commands = dockerfile.replace("\\\n", " ").splitlines()
+    updates = [line for line in commands if "apt-get update" in line]
+    assert updates
+    assert all("apt-get update --error-on=any &&" in command for command in updates)
+    if image in {"sandbox", "sandbox-full"}:
+        base = dockerfile.split(" AS debian-base\n", 1)[1].split("\nFROM ", 1)[0]
+        assert "http://deb.debian.org/|https://deb.debian.org/" in base
+        assert "https://mirrors.tuna.tsinghua.edu.cn/debian" in base
+        assert "https://security.debian.org/debian-security" in base
+        assert 'Acquire::Retries "4"' in base
+        for stage in ("builder", "runtime"):
+            assert f"FROM debian-base AS {stage}\n" in dockerfile
+        return
+    # The Management stage in the main Dockerfile inherits the configured sources.
+    for command in updates[:1] if image == "main" else updates:
+        sources, _ = command.split("apt-get update", 1)
+        assert "/etc/apt/sources.list.d/debian.sources" in sources
+        assert "s|^URIs: http://|URIs: https://|" in sources
+        if "ARG APT_MIRROR" in dockerfile:
+            assert "|URIs: https://mirrors.tuna.tsinghua.edu.cn/debian|" in sources
+            assert "|URIs: https://security.debian.org/debian-security|" in sources
 
 
-@pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
-def test_data_process_compose_keeps_generic_startup(filename):
-    services = yaml.safe_load((ROOT / "deploy/docker/compose" / filename).read_text(encoding="utf-8"))["services"]
-    assert services["nexent-data-process"]["environment"]["NEXENT_SQL_STARTUP_MODE"] == "off"
-    assert "OPS_MONITORING_ENABLED" not in services["nexent-data-process"]["environment"]
+def test_main_image_refreshes_apt_indexes_once_per_package_group():
+    dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
+    base = dockerfile.split(" AS base\n", 1)[1].split("\nFROM ", 1)[0]
+    common_base = dockerfile.split("FROM base AS backend-common\n", 1)[1].split("\nFROM ", 1)[0]
+    management_base = dockerfile.split("FROM backend-common AS management-base\n", 1)[1].split("\nFROM ", 1)[0]
+
+    assert dockerfile.count("apt-get update") == dockerfile.count("apt-get install") == 2
+    assert 'Acquire::Retries "5";' in base
+    assert "FROM management-base AS management\n" in dockerfile
+    assert "FROM backend-common AS runtime\n" in dockerfile
+    assert "COPY " not in common_base + management_base
+    package_groups = (
+        (base, {"curl", "tzdata", "postgresql-client"}),
+        (management_base, {"fontconfig", "fonts-noto-cjk", "libreoffice-writer"}),
+    )
+    for stage, packages in package_groups:
+        command = next(line for line in stage.replace("\\\n", " ").splitlines() if "apt-get install" in line)
+        assert command.startswith("RUN ")
+        update, install = command.split("apt-get install -y --no-install-recommends", 1)
+        assert "apt-get update --error-on=any &&" in update
+        assert packages <= set(install.split("&&", 1)[0].split())
+
+
+@pytest.mark.parametrize(
+    "role,sdk_source,selection",
+    [
+        ("management", "sdk-source", "--group management --extra management-cleanse"),
+        ("runtime", "runtime-sdk-source", "--extra runtime-knowledge --extra runtime-images"),
+    ],
+)
+def test_service_dependency_layer_is_independent_of_sdk_and_backend_source(role, sdk_source, selection):
+    dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
+    builder = dockerfile.split("FROM base AS builder\n", 1)[1].split("\nFROM ", 1)[0]
+    dependencies = dockerfile.split(f"FROM builder AS {role}-deps\n", 1)[1].split("\nFROM ", 1)[0]
+    image = dockerfile.split(f" AS {role}\n", 1)[1].split("\nFROM ", 1)[0]
+
+    local_inputs = [line.split()[1] for line in builder.splitlines() if line.startswith("COPY ")
+                    and not line.startswith("COPY --from=")]
+    assert local_inputs == ["backend/pyproject.toml", "sdk/pyproject.toml"]
+    assert "COPY " not in dependencies
+    assert "--no-install-project --no-install-package nexent" in dependencies
+    assert selection in dependencies
+    assert '--index "$dependency_index"' in dependencies
+    venv_copy = f"COPY --link --from={role}-deps /opt/backend/.venv /opt/backend/.venv"
+    assert image.index(venv_copy) < image.index(f"from={sdk_source},source=/opt/sdk")
+    assert image.index("pip install --no-deps") < image.index("COPY --link --from=backend-common-files")
+    assert "uv sync" not in image
 
 
 def test_runtime_packages_aidp_search_without_management_extensions():
@@ -191,11 +259,11 @@ def test_service_flags_combine_and_deduplicate():
 @pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
 def test_compose_uses_independent_service_images(filename):
     services = yaml.safe_load((ROOT / "deploy/docker/compose" / filename).read_text(encoding="utf-8"))["services"]
-    for name, service in (("nexent-config", "management"), ("nexent-runtime", "runtime")):
+    for name, service in (("nexent-management", "management"), ("nexent-runtime", "runtime")):
         assert services[name]["image"] == f"${{NEXENT_{service.upper()}_IMAGE:-nexent/nexent-{service}:latest}}"
         assert "NEXENT_IMAGE}" not in services[name]["image"]
-    assert services["nexent-mcp"]["image"] == services["nexent-config"]["image"]
-    assert services["nexent-mcp"]["entrypoint"][1:] == ["python", "-m", "backend.http.mcp_service"]
+    assert services["nexent-mcp"]["image"] == services["nexent-management"]["image"]
+    assert services["nexent-mcp"]["entrypoint"][1:] == ["python", "-m", "backend.mcp.launcher"]
     assert services["nexent-mcp"]["environment"]["NEXENT_SQL_STARTUP_MODE"] == "off"
     assert services["nexent-mcp"]["environment"]["OPS_MONITORING_ENABLED"] == "false"
     assert services["nexent-ops"]["extends"]["service"] == "nexent-ops"
@@ -208,12 +276,12 @@ def test_compose_uses_independent_service_images(filename):
 @pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
 def test_helm_management_launcher_matches_compose_module_entrypoint(filename):
     compose = ROOT / "deploy/docker/compose" / filename
-    management = yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]["nexent-config"]
+    management = yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]["nexent-management"]
     helm = ROOT / "deploy/k8s/helm/nexent/charts/nexent-config/templates/_pod-spec.tpl"
     command = helm.read_text(encoding="utf-8").split("    command:\n", 1)[1].split("    envFrom:", 1)[0]
 
     assert yaml.safe_load(command) == management["entrypoint"]
-    assert management["entrypoint"][1:] == ["python", "-m", "backend.http.config_service"]
+    assert management["entrypoint"][1:] == ["python", "-m", "management.launcher"]
 
 
 @pytest.mark.parametrize("mode,tag,prefix", [
@@ -279,13 +347,16 @@ def test_ops_dockerfile_includes_dependencies_without_other_launchers():
     assert "backend/contracts/constants/environment.py" in files
     assert "infrastructure/rdb/client.py" in files
     assert "infrastructure/rdb/agent_monitoring.py" in files
-    assert "backend/http/config_service.py" not in files
-    assert "backend/http/runtime_service.py" not in files
+    assert "infrastructure/rdb/knowledge_search_records.py" in files
+    assert "backend/management/db/knowledge_base/models.py" not in files
+    assert "infrastructure/rdb/knowledge_file_record.py" not in files
+    assert "backend/management/launcher.py" not in files
+    assert "backend/runtime/launcher.py" not in files
     assert not any(path.startswith("backend/data_process/") for path in files)
-    assert "backend/http/ops_service.py" in files
+    assert "backend/ops/launcher.py" in files
     assert "backend/ops/scripts/backfill_trajectory_summaries.py" in files
     assert "backend/ops/services/trajectory/lifecycle.py" in files
-    assert "backend/http/mcp_service.py" not in files
+    assert "backend/mcp/launcher.py" not in files
     assert "backend/management/db/models/__init__.py" not in files
     # exception_handlers imports get_request_id from the shared request_context
     # module; the ops image copies handlers file-by-file, so it must carry that
@@ -301,7 +372,7 @@ def test_management_image_packages_mcp_sources_without_runtime():
         "FROM backend-common AS runtime\n", 1,
     )
     runtime = runtime.split("\nFROM ", 1)[0]
-    for path in ("backend/http/mcp_service.py", "backend/mcp", "backend/tool_collection/mcp"):
+    for path in ("backend/mcp", "backend/tool_collection/mcp"):
         assert path in management
         assert path not in runtime
 

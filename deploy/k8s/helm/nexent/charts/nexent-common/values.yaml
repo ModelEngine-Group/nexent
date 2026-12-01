@@ -28,16 +28,20 @@ envFiles:
 # ConfigMap data - this will be used by nexent-config ConfigMap
 config:
   timezone: "Asia/Shanghai"
+  fileCleanse:
+    enabled: "true"
+    parseThreadsPerProcess: "2"
+    preloadModels: "unstructured_default"
+  fileStream:
+    timeoutSeconds: "900"
   # Service URLs (internal)
   services:
     gatewayUrl: "http://nexent-gateway:5013"
     configUrl: "http://nexent-gateway:5013"
-    elasticsearchService: "http://nexent-gateway:5013/api"
     runtimeUrl: "http://nexent-runtime:5014"
     managementAgentosUrl: "http://nexent-config:5010"
     mcpServer: "http://nexent-mcp:5011"
     mcpManagementServer: "http://nexent-mcp:5015"
-    dataProcessService: "http://nexent-data-process:5012/api"
     northboundServer: "http://nexent-gateway:5013/api"
     northboundExternalUrl: "" # Set this to the public-facing URL for external A2A clients. Example: https://api.yourdomain.com/api or http://your-public-ip:5013/api
   postgres:
@@ -97,25 +101,7 @@ config:
     jwtExpiry: "7200"
     debugJwtExpireSeconds: "0"
     inviteCode: "nexent2025"
-  dataProcess:
-    flowerPort: "5555"
-    partProcessorCount: "3"
-    fileSplitSizeMb: "5"
-    disableCeleryFlower: "true"
-    dockerEnvironment: "false"
-    enableUploadImage: "false"
-    celeryWorkerPrefetchMultiplier: "1"
-    celeryTaskTimeLimit: "3600"
-    elasticsearchRequestTimeout: "30"
-    queues: "process_q,parse_q,forward_q,forward_part_q,forward_aggregate_q"
-    parseMaxProcesses: "3"
-    parseMinProcesses: "1"
-    parseThreadsPerProcess: "2"
-    parseMaxTasksPerChild: "1000"
-    preloadModels: "unstructured_default"
-    parserStartupTimeout: "300"
-    workerName: ""
-    workerConcurrency: ""
+  enableUploadImage: "false"
   telemetry:
     enabled: "false"
     provider: "otlp"

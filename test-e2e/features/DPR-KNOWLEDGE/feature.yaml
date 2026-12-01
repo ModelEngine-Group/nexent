@@ -1,0 +1,25 @@
+schema_version: '1.0'
+module:
+  id: RUNTIME-KNOWLEDGE
+  name: Runtime KnowledgeBase
+feature:
+  feature_id: DPR-KNOWLEDGE
+  name: Runtime knowledge execution and authoritative visibility
+  status: active
+  description: Runtime-owned ingestion jobs, writer fencing, visible versions and deletion high-water marks through StorageInterface.
+  business_rules:
+  - rule_id: DPR-KNOWLEDGE-RULE-01
+    description: Admission binds immutable request identity to its tenant, user and file version.
+  - rule_id: DPR-KNOWLEDGE-RULE-02
+    description: Only the current live attempt can publish visibility; unconfirmed execution cannot be replayed automatically.
+  - rule_id: DPR-KNOWLEDGE-RULE-03
+    description: Deletion removes logical visibility before cleanup, and unended writers prevent physical completion.
+  - rule_id: DPR-KNOWLEDGE-RULE-04
+    description: Multi-embedding ingests verified manifest image references through Model.invoke and exact read-only ObjectStore, preserving block identity without persisting image bytes.
+  - rule_id: DPR-KNOWLEDGE-RULE-05
+    description: Bound knowledge tool retrieval groups immutable model versions, fixes file scope, rechecks resource revisions and invokes one optional final rerank without replay.
+  - rule_id: DPR-KNOWLEDGE-RULE-06
+    description: Bounded typed file/image source identities survive message persistence and history without URL guessing; deployment preserves legacy rows and invalid snapshots roll back atomically.
+  - rule_id: DPR-KNOWLEDGE-RULE-07
+    description: Management persists a credential-free source/model/chunking intent and reserves each deterministic child identity through lifecycle CAS before submitting; late or unknown outcomes do not trigger replay.
+  required_test_stages: [D3, D4, D5]

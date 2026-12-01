@@ -17,7 +17,7 @@ from test_k8s_helm import (
     chart_dirs as _chart_dirs,
 )
 
-BUSINESS = {"nexent-config", "nexent-runtime", "nexent-mcp", "nexent-gateway", "nexent-web", "nexent-data-process"}
+BUSINESS = {"nexent-config", "nexent-runtime", "nexent-mcp", "nexent-gateway", "nexent-web"}
 BOOTSTRAP_RUN_ID = "3134807a-85c2-46e4-b75e-063c0eeee25b"
 AUTH_ARGS = ["--set", "nexent-common.secrets.jwtSecret=helm-test-fixture-not-a-deployment-secret"]
 chart_dirs = _chart_dirs
@@ -32,6 +32,7 @@ def test_paused_release_creates_isolated_job_with_shared_environment_and_storage
     docs = _documents(result.stdout)
     deployments = {doc["metadata"]["name"]: doc for doc in docs if doc.get("kind") == "Deployment"}
     assert all(deployments[name]["spec"]["replicas"] == 0 for name in BUSINESS)
+    assert "nexent-data-process" not in deployments
     assert all(doc["spec"]["replicas"] == 1 for name, doc in deployments.items() if name.startswith("nexent-supabase"))
     job, = [doc for doc in docs if doc.get("kind") == "Job"]
     assert job["spec"]["backoffLimit"] == 0
@@ -44,8 +45,13 @@ def test_paused_release_creates_isolated_job_with_shared_environment_and_storage
     assert pod["spec"]["serviceAccountName"] == config["serviceAccountName"]
     container = pod["spec"]["containers"][0]
     original = config["containers"][0]
-    for key in ("image", "env", "envFrom", "volumeMounts", "resources"):
+    for key in ("image", "envFrom", "volumeMounts", "resources"):
         assert container[key] == original[key]
+    job_env = {item["name"]: item for item in container["env"]}
+    original_env = {item["name"]: item for item in original["env"]}
+    assert job_env.pop("NEXENT_SQL_SKIP_IF_CURRENT")["value"] == "false"
+    assert original_env.pop("NEXENT_SQL_SKIP_IF_CURRENT")["value"] == "true"
+    assert job_env == original_env
     assert container["image"].endswith(":review-new")
     assert "ports" not in container and "livenessProbe" not in container and "startupProbe" not in container
     assert "exec" in container["readinessProbe"]
@@ -96,8 +102,7 @@ def test_invalid_runtime_target_is_rejected_even_while_paused(chart_dirs, replic
 
 @pytest.mark.parametrize("overrides,error", [
     (["--set", "global.sharedStorage.mode=local"], "requires dynamic or existing shared RWX storage"),
-    (["--set", "global.sharedStorage.storageClassName="], "requires an explicit RWX StorageClass"),
-    (["--set", "global.sharedStorage.storageClassName=nexent-local"], "requires an explicit RWX StorageClass"),
+    (["--set", "global.sharedStorage.storageClassName=nexent-local"], "requires an RWX StorageClass"),
     (["--set", "global.sharedStorage.accessModes={ReadWriteOnce}"], "requires ReadWriteMany"),
 ])
 def test_runtime_chart_rejects_unqualified_multi_replica_configuration(chart_dirs, overrides, error):

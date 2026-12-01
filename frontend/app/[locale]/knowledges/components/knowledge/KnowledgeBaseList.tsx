@@ -1074,19 +1074,29 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                     <span aria-hidden="true" className="text-gray-300">
                       |
                     </span>
-                    <span className="whitespace-nowrap">
-                      {t("knowledgeBase.tag.documents", {
-                        count: kb.documentCount || 0,
-                      })}
-                    </span>
-                    <span aria-hidden="true" className="text-gray-300">
-                      |
-                    </span>
-                    <span className="whitespace-nowrap">
-                      {t("knowledgeBase.tag.chunks", {
-                        count: kb.chunkCount || 0,
-                      })}
-                    </span>
+                    {kb.statisticsState ? (
+                      <span className="whitespace-nowrap">
+                        {t(kb.statisticsState === "pending"
+                          ? "knowledgeBase.tag.statisticsPending"
+                          : "knowledgeBase.tag.statisticsUnavailable")}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="whitespace-nowrap">
+                          {t("knowledgeBase.tag.documents", {
+                            count: kb.documentCount || 0,
+                          })}
+                        </span>
+                        <span aria-hidden="true" className="text-gray-300">
+                          |
+                        </span>
+                        <span className="whitespace-nowrap">
+                          {t("knowledgeBase.tag.chunks", {
+                            count: kb.chunkCount || 0,
+                          })}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </article>
               );

@@ -5,8 +5,8 @@ from sqlalchemy import func, literal, select, union_all
 
 from infrastructure.rdb.agent_monitoring import monitored_agent_predicate
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
 from management.db.agent.models import AgentInfo
-from management.db.knowledge_base.models import KnowledgeRecord
 from management.db.mcp.models import McpRecord
 from management.db.model.models import ModelRecord
 from management.utils.serialization import convert_string_to_list

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 # Deploy official Agent bundles bundled with the Nexent repository.
 # Run this script after Nexent itself is installed and ready.
@@ -8,7 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 SOURCE_ROOT="$ROOT_DIR/deploy/official-agents"
-TARGET_CONTAINER="nexent-config"
+TARGET_CONTAINER="nexent-management"
 TARGET_CONTAINER_DIR="/mnt/nexent/official-agents"
 NAMESPACE="nexent"
 DEPLOY_OFFICIAL_K8S=false

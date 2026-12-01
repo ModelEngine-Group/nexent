@@ -641,19 +641,8 @@ def test_convert_state_request():
     assert req.forward_state == ""
 
 
-def test_process_params():
-    """Test ProcessParams model"""
-    params = model_consts_knowledge.ProcessParams(
-        chunking_strategy="basic",
-        source_type="minio",
-        index_name="test-index",
-        authorization="Bearer token123"
-    )
-    assert params.chunking_strategy == "basic"
-    assert params.source_type == "minio"
-    assert params.authorization == "Bearer token123"
-
-
+def test_retired_data_process_request_is_not_a_public_contract():
+    assert not hasattr(model_consts_knowledge, "ProcessParams")
 
 
 def test_generate_title_request():

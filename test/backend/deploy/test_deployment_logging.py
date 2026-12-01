@@ -196,7 +196,7 @@ def test_workbench_publication_output_stays_in_deploy_log(tmp_path, monkeypatch,
     monkeypatch.setenv("FIXTURE_COMPOSE_STATUS", str(compose_status))
     result = run_shell(shell_function("docker", "publish_shared_workbench") + r'''
 docker_compose_command='docker compose'
-DEPLOYMENT_SELECTED_DOCKER_SERVICES=nexent-config
+DEPLOYMENT_SELECTED_DOCKER_SERVICES=nexent-management
 ROOT_ENV_FILE=/deployment/.env
 COMPOSE_DIR=/deployment/compose
 COMPOSE_FILE_SUFFIX=.yml
@@ -219,31 +219,28 @@ publish_shared_workbench
         assert detail in contents and detail not in output
 
 
-def test_compose_cleanup_output_is_visible_after_stop_failure(tmp_path, monkeypatch):
+def test_legacy_northbound_cleanup_stop_failure_is_visible(tmp_path, monkeypatch):
     log = tmp_path / "deployment.log"
-    (tmp_path / "docker-compose.yml").write_text("", encoding="utf-8")
     monkeypatch.setenv("NEXENT_DEPLOY_LOG_FILE", log.as_posix())
-    monkeypatch.setenv("COMPOSE_DIR", tmp_path.as_posix())
-    result = run_shell(shell_function("docker", "stop_unselected_data_process_service") + r'''
-docker_compose_command='docker compose'
-DEPLOYMENT_COMPONENTS=infrastructure
-ROOT_ENV_FILE=/deployment/.env
-COMPOSE_FILE_SUFFIX=.yml
+    result = run_shell(shell_function("docker", "retire_legacy_northbound_container") + r'''
 docker() {
-  [ "$1" = compose ] || return 9
-  case "$8:${9:-}:${10:-}" in
-    stop:nexent-data-process:) echo 'Compose could not stop data-process' >&2; return 17 ;;
-    rm:-f:nexent-data-process) echo 'Compose removed data-process' ;;
+  case "$1" in
+    inspect) echo 'nexent/nexent-northbound' ;;
+    update) echo 'Disabled legacy restart policy' ;;
+    stop) echo 'Docker could not stop the legacy container' >&2; return 17 ;;
+    rm) echo 'Unexpected container removal' ;;
     *) return 9 ;;
   esac
 }
-stop_unselected_data_process_service
+retire_legacy_northbound_container
 ''')
 
     output = result.stdout + result.stderr
-    assert result.returncode == 0, output
+    assert result.returncode == 1, output
     for destination in (output, log.read_text(encoding="utf-8")):
-        assert destination.index("Compose could not stop data-process") < destination.index("Compose removed data-process")
+        assert "Disabled legacy restart policy" in destination
+        assert "Docker could not stop the legacy container" in destination
+        assert "Unexpected container removal" not in destination
 
 
 def test_rollout_diagnostics_are_visible_on_failure(tmp_path, monkeypatch):

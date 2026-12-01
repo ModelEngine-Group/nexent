@@ -193,7 +193,7 @@ async def fetch_ind_aidp_image_impl(
     payload = _decode_image_ref(image_ref)
     base_url, api_key, aidp_tenant_id, image_path = await run_blocking(
         "independent-aidp-image-credentials", _resolve_image_credentials, payload, actor,
-        lane="control-io", owner="management",
+        lane="data-process", owner="management",
     )
     cache_control = "no-store" if "workbench" in payload else "private, max-age=3600"
     base_parsed = urlparse(base_url)

@@ -37,7 +37,7 @@ logger = logging.getLogger("official_agent_service")
 # Tool classes that reference a knowledge base by params.index_names.
 _KB_TOOL_CLASS_NAMES = frozenset({"KnowledgeBaseSearchTool", "DataMateSearchTool"})
 
-# KB seed file suffixes treated as plain text (embedded via index_documents).
+# KB seed file suffixes treated as plain text for standard AgentOS document append.
 _TEXT_DOC_SUFFIXES = frozenset({".md", ".txt", ".markdown"})
 
 
@@ -565,16 +565,12 @@ async def _create_knowledge_bases(
     from management.db.identity.group import query_groups_by_tenant
     from management.db.knowledge_base.repository import get_knowledge_record, update_knowledge_record
     from management.utils.serialization import convert_string_to_list
-    from management.services.knowledge_base.service import ElasticSearchService
-    from management.services.knowledge_base.common import (
-        get_vector_db_core,
-    )
-    from management.services.model.resolver import (
-        get_embedding_model_by_id,
-    )
+    from management.services.knowledge_base.creation import create_knowledge_base
+    from management.services.knowledge_base.seed_documents import index_seed_texts, get_seed_model_name
+    from infrastructure.agentos_identity import ServicePrincipal
 
-    vdb_core = get_vector_db_core()
-    embedding_model, _ = get_embedding_model_by_id(tenant_id, embedding_model_id)
+    actor = ServicePrincipal(user_id, tenant_id)
+    model_name = await get_seed_model_name(embedding_model_id, actor)
     mapping: Dict[str, str] = {}
     resolution_map = {
         item.knowledge_name: item.action
@@ -644,12 +640,10 @@ async def _create_knowledge_bases(
                 suffix += 1
             kb_name = candidate
 
-        created = ElasticSearchService.create_knowledge_base(
+        created = await create_knowledge_base(
             knowledge_name=kb_name,
             embedding_dim=None,
-            vdb_core=vdb_core,
-            user_id=user_id,
-            tenant_id=tenant_id,
+            actor=actor,
             embedding_model_id=embedding_model_id,
             ingroup_permission="READ_ONLY",
             group_ids=[
@@ -666,22 +660,9 @@ async def _create_knowledge_bases(
             text_docs = [doc for doc in kb.documents if doc.content]
             file_docs = [doc for doc in kb.documents if doc.file_path]
             if text_docs:
-                data = [
-                    {
-                        "content": doc.content,
-                        "path_or_url": doc.file_name,
-                        "source_type": "local",
-                        "filename": doc.file_name,
-                        "metadata": {"title": doc.file_name},
-                    }
-                    for doc in text_docs
-                ]
-                ElasticSearchService.index_documents(
-                    embedding_model=embedding_model,
-                    index_name=actual_index,
-                    data=data,
-                    vdb_core=vdb_core,
-                    model_id=embedding_model_id,
+                await index_seed_texts(
+                    actual_index, text_docs, ServicePrincipal(user_id, tenant_id),
+                    embedding_model_name=model_name,
                 )
                 logger.info(
                     "Indexed %d text seed document(s) into knowledge base '%s'",
@@ -694,8 +675,6 @@ async def _create_knowledge_bases(
                     file_docs,
                     tenant_id=tenant_id,
                     user_id=user_id,
-                    embedding_model_id=embedding_model_id,
-                    authorization=authorization,
                 )
                 logger.info(
                     "Uploaded %d file seed document(s) for processing into "
@@ -714,8 +693,6 @@ async def _index_binary_docs(
     *,
     tenant_id: str,
     user_id: str,
-    embedding_model_id: int,
-    authorization: str,
 ) -> None:
     """Upload binary seed docs (docx/pdf/...) and trigger the platform pipeline.
 
@@ -728,9 +705,9 @@ async def _index_binary_docs(
 
     from starlette.datastructures import UploadFile
 
-    from contracts.knowledge import ProcessParams
     from management.services.file.service import upload_files_impl
-    from management.services.knowledge_base.ingestion import trigger_data_process
+    from management.services.knowledge_base.ingestion import submit_knowledge_files
+    from infrastructure.agentos_identity import ServicePrincipal
 
     files_to_process: List[Dict[str, str]] = []
     for doc in docs:
@@ -740,7 +717,7 @@ async def _index_binary_docs(
             filename=os.path.basename(doc.file_path),
             file=BytesIO(file_bytes),
         )
-        _, uploaded_file_paths, _ = await upload_files_impl(
+        upload_result = await upload_files_impl(
             destination="minio",
             file=[upload_file],
             folder="knowledge_base",
@@ -748,6 +725,7 @@ async def _index_binary_docs(
             user_id=user_id,
             uploader_tenant_id=tenant_id,
         )
+        _, uploaded_file_paths, _ = upload_result
         if not uploaded_file_paths:
             logger.warning(
                 "Failed to upload KB seed file '%s' for index %s",
@@ -759,20 +737,15 @@ async def _index_binary_docs(
             {
                 "path_or_url": uploaded_file_paths[0],
                 "filename": doc.file_name,
+                "file_id": next((row["file_id"] for row in getattr(upload_result, "file_records", [])
+                                 if row["object_name"] == uploaded_file_paths[0]), None),
             }
         )
 
     if files_to_process:
-        await trigger_data_process(
-            files_to_process,
-            ProcessParams(
-                chunking_strategy="basic",
-                source_type="minio",
-                index_name=index_name,
-                model_id=embedding_model_id,
-                authorization=authorization,
-            ),
-            tenant_id=tenant_id,
+        await submit_knowledge_files(
+            files_to_process, index_name, ServicePrincipal(user_id, tenant_id),
+            destination="minio", chunking_strategy="basic",
         )
 
 

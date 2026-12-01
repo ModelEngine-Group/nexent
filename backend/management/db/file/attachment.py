@@ -4,48 +4,22 @@ import io
 import os
 import uuid
 from datetime import datetime
-from typing import Any, BinaryIO, Dict, List, Optional, Tuple
+from typing import Any, BinaryIO, Dict, Optional
 
-from infrastructure.object_storage.client import minio_client
+from contracts import file_types
 from contracts.constants.constants import S3_URL_PREFIX
-from contracts.constants.environment import NORTHBOUND_EXTERNAL_URL
-from infrastructure.object_storage.read_access import build_attachment_proxy_url
+from contracts.object_tickets import InvalidObjectTicket, issue_download_url
+from nexent.storage.errors import StorageError
 
-from infrastructure.trace.knowledge import set_span_attributes, trace_knowledge_operation
-
-
-def upload_file_bytes(content: bytes, object_name: str) -> Tuple[bool, str]:
-    """Upload bytes to an exact object key without generating attachment metadata."""
-    return minio_client.upload_fileobj(io.BytesIO(content), object_name)
-
-
-def _normalize_object_and_bucket(object_name: str, bucket: Optional[str] = None) -> Tuple[str, Optional[str]]:
-    """
-    Normalize object_name + bucket from supported URL styles.
-
-    Supports:
-    - s3://bucket/key
-    - /bucket/key
-    - key (uses provided bucket or default bucket)
-    """
-    if not object_name:
-        return object_name, bucket
-
-    if object_name.startswith(S3_URL_PREFIX):
-        s3_path = object_name[len(S3_URL_PREFIX) :]
-        parts = s3_path.split("/", 1)
-        parsed_bucket = parts[0] if parts[0] else None
-        parsed_key = parts[1] if len(parts) > 1 else ""
-        return parsed_key, parsed_bucket or bucket
-
-    if object_name.startswith("/"):
-        path = object_name.lstrip("/")
-        parts = path.split("/", 1)
-        parsed_bucket = parts[0] if parts[0] else None
-        parsed_key = parts[1] if len(parts) > 1 else ""
-        return parsed_key, parsed_bucket or bucket
-
-    return object_name, bucket
+from infrastructure.attachment_upload import put_attachment
+from infrastructure.object_storage.client import minio_client
+from infrastructure.object_storage.read_access import (
+    normalize_object_location,
+)
+from infrastructure.trace.knowledge import (
+    set_span_attributes,
+    trace_knowledge_operation,
+)
 
 
 def build_s3_url(object_name: str, bucket: Optional[str] = None) -> str:
@@ -69,19 +43,6 @@ def build_s3_url(object_name: str, bucket: Optional[str] = None) -> str:
     if resolved_bucket:
         return f"{S3_URL_PREFIX}{resolved_bucket}/{object_name}"
     return f"{S3_URL_PREFIX}{object_name}"
-
-
-def _build_mcp_presigned_url(presigned_url: str) -> str:
-    """
-    Build northbound API proxy URL for MCP tools.
-
-    Args:
-        presigned_url: Original MinIO presigned URL
-
-    Returns:
-        str: URL wrapped with northbound API proxy, with presigned_url URL-encoded
-    """
-    return build_attachment_proxy_url(presigned_url, NORTHBOUND_EXTERNAL_URL)
 
 
 def generate_object_name(file_name: str, prefix: str = "attachments") -> str:
@@ -139,7 +100,7 @@ def upload_file(
         "object_name": object_name,
         "file_name": os.path.basename(file_path),
         "file_size": os.path.getsize(file_path) if os.path.exists(file_path) else 0,
-        "content_type": get_content_type(file_path),
+        "content_type": file_types.get_content_type(file_path),
         "upload_time": datetime.now().isoformat(),
     }
 
@@ -147,10 +108,10 @@ def upload_file(
         response["url"] = result
         # Generate presigned URL for external access if requested
         if generate_presigned_url:
-            presigned_result = get_file_url(object_name, bucket, presigned_url_expires)
-            if presigned_result.get("success"):
-                # Only expose MCP URL (with proxy prefix), not raw MinIO URL
-                response["presigned_url"] = _build_mcp_presigned_url(presigned_result["url"])
+            try:
+                response["presigned_url"] = issue_download_url(object_name, presigned_url_expires, bucket=bucket)
+            except InvalidObjectTicket:
+                pass
     else:
         response["error"] = result
 
@@ -198,7 +159,12 @@ def upload_fileobj(
             file_obj.seek(0)  # Try to seek to beginning anyway
 
     # Upload file
-    success, result = minio_client.upload_fileobj(file_obj, object_name, bucket)
+    content_type = file_types.get_content_type(file_name)
+    try:
+        result = put_attachment(file_obj, object_name, bucket, content_type="application/octet-stream", size=file_size)
+        success = True
+    except StorageError as error:
+        success, result = False, str(error)
     set_span_attributes(file_size_bytes=file_size, stage="minio.upload")
 
     # Restore original position (if file is still open)
@@ -213,7 +179,7 @@ def upload_fileobj(
         "object_name": object_name,
         "file_name": file_name,
         "file_size": file_size,
-        "content_type": get_content_type(file_name),
+        "content_type": content_type,
         "upload_time": datetime.now().isoformat(),
     }
 
@@ -221,35 +187,11 @@ def upload_fileobj(
         response["url"] = result
         # Generate presigned URL for external access if requested
         if generate_presigned_url:
-            presigned_result = get_file_url(object_name, bucket, presigned_url_expires)
-            if presigned_result.get("success"):
-                # Only expose MCP URL (with proxy prefix), not raw MinIO URL
-                response["presigned_url"] = _build_mcp_presigned_url(presigned_result["url"])
+            try:
+                response["presigned_url"] = issue_download_url(object_name, presigned_url_expires, bucket=bucket)
+            except InvalidObjectTicket:
+                pass
     else:
-        response["error"] = result
-
-    return response
-
-
-def download_file(object_name: str, file_path: str, bucket: Optional[str] = None) -> Dict[str, Any]:
-    """
-    Download file from MinIO to local
-
-    Args:
-        object_name: Object name
-        file_path: Local save path
-        bucket: Bucket name, if not specified will use default bucket
-
-    Returns:
-        Dict[str, Any]: Download result, containing success flag and error message (if any)
-    """
-    # Download file
-    success, result = minio_client.download_file(object_name, file_path, bucket)
-
-    # Build response
-    response = {"success": success, "object_name": object_name, "file_path": file_path}
-
-    if not success:
         response["error"] = result
 
     return response
@@ -293,7 +235,7 @@ def get_file_size_from_minio(object_name: str, bucket: Optional[str] = None) -> 
     """
     Get file size by object name
     """
-    object_name, bucket = _normalize_object_and_bucket(object_name, bucket)
+    object_name, bucket = normalize_object_location(object_name, bucket)
     # Ensure minio_client is initialized before accessing storage_config
     minio_client._ensure_initialized()
     bucket = bucket or minio_client.storage_config.default_bucket
@@ -305,8 +247,15 @@ def get_file_size_from_minio_strict(
     bucket: Optional[str] = None,
 ) -> Optional[int]:
     """Return authoritative size, ``None`` only when MinIO confirms the object is missing."""
-    object_name, bucket = _normalize_object_and_bucket(object_name, bucket)
+    object_name, bucket = normalize_object_location(object_name, bucket)
     return minio_client.get_file_size_strict(object_name, bucket)
+
+
+def get_file_stream_raw(object_name: str, bucket: Optional[str] = None) -> Optional[Any]:
+    """Return the storage stream without buffering the object in memory."""
+    object_name, bucket = normalize_object_location(object_name, bucket)
+    success, result = minio_client.get_file_stream(object_name, bucket)
+    return result if success else None
 
 
 def file_exists(object_name: str, bucket: Optional[str] = None) -> bool:
@@ -321,57 +270,10 @@ def file_exists(object_name: str, bucket: Optional[str] = None) -> bool:
         bool: True if file exists, False otherwise
     """
     try:
-        object_name, bucket = _normalize_object_and_bucket(object_name, bucket)
+        object_name, bucket = normalize_object_location(object_name, bucket)
         return minio_client.file_exists(object_name, bucket)
     except Exception:
         return False
-
-
-def copy_file(source_object: str, dest_object: str, bucket: Optional[str] = None) -> Dict[str, Any]:
-    """
-    Copy a file within the same bucket (atomic operation in MinIO).
-
-    Args:
-        source_object: Source object name
-        dest_object: Destination object name
-        bucket: Bucket name, if not specified will use default bucket
-
-    Returns:
-        Dict[str, Any]: Result containing success flag and error message (if any)
-    """
-    source_object, bucket = _normalize_object_and_bucket(source_object, bucket)
-    dest_object, bucket = _normalize_object_and_bucket(dest_object, bucket)
-    success, result = minio_client.copy_file(source_object, dest_object, bucket)
-    if success:
-        return {"success": True, "object_name": result}
-    else:
-        return {"success": False, "error": result}
-
-
-def list_files(prefix: str = "", bucket: Optional[str] = None) -> List[Dict[str, Any]]:
-    """
-    List files in bucket
-
-    Args:
-        prefix: Prefix filter
-        bucket: Bucket name, if not specified will use default bucket
-
-    Returns:
-        List[Dict[str, Any]]: List of file information
-    """
-    # Get file list
-    files = minio_client.list_files(prefix, bucket)
-
-    # Enhance file information
-    for file in files:
-        file["content_type"] = get_content_type(file["key"])
-
-        # Get presigned URL (valid for 24 hours)
-        success, url = minio_client.get_file_url(file["key"], bucket, 86400)
-        if success:
-            file["url"] = url
-
-    return files
 
 
 def delete_file(object_name: str, bucket: Optional[str] = None) -> Dict[str, Any]:
@@ -385,7 +287,7 @@ def delete_file(object_name: str, bucket: Optional[str] = None) -> Dict[str, Any
     Returns:
         Dict[str, Any]: Delete result, containing success flag and error message (if any)
     """
-    object_name, bucket = _normalize_object_and_bucket(object_name, bucket)
+    object_name, bucket = normalize_object_location(object_name, bucket)
     if not bucket:
         minio_client._ensure_initialized()
         bucket = minio_client.storage_config.default_bucket
@@ -410,7 +312,7 @@ def get_file_stream(object_name: str, bucket: Optional[str] = None) -> Optional[
     Returns:
         Optional[BinaryIO]: Standard BinaryIO stream object, or None if failed
     """
-    object_name, bucket = _normalize_object_and_bucket(object_name, bucket)
+    object_name, bucket = normalize_object_location(object_name, bucket)
     success, result = minio_client.get_file_stream(object_name, bucket)
     if not success:
         return None
@@ -422,87 +324,3 @@ def get_file_stream(object_name: str, bucket: Optional[str] = None) -> Optional[
         return io.BytesIO(binary_data)
     except Exception:
         return None
-
-
-def get_file_stream_raw(object_name: str, bucket: Optional[str] = None) -> Optional[Any]:
-    """
-    Get raw stream object from MinIO storage without reading it into memory.
-
-    Args:
-        object_name: Object name in MinIO
-        bucket: Bucket name, if not specified use default bucket
-
-    Returns:
-        Raw boto3 Body stream on success, or None if failed
-    """
-    success, result = minio_client.get_file_stream(object_name, bucket)
-    return result if success else None
-
-
-def get_file_range(object_name: str, start: int, end: int, bucket: Optional[str] = None) -> Optional[Any]:
-    """
-    Get a byte-range stream from MinIO storage.
-
-    Args:
-        object_name: Object name in MinIO
-        start: Start byte offset (inclusive)
-        end: End byte offset (inclusive), matching HTTP Range semantics.
-        bucket: Bucket name, if not specified use default bucket
-
-    Returns:
-        Raw boto3 Body stream on success, or None if failed
-    """
-    success, result = minio_client.get_file_range(object_name, start, end, bucket)
-    return result if success else None
-
-
-def get_content_type(file_path: str) -> str:
-    """
-    Get content type based on file extension
-
-    Args:
-        file_path: File path or name
-
-    Returns:
-        str: Content type
-    """
-    # File extension to MIME type mapping
-    mime_types = {
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".png": "image/png",
-        ".gif": "image/gif",
-        ".bmp": "image/bmp",
-        ".webp": "image/webp",
-        ".svg": "image/svg+xml",
-        ".pdf": "application/pdf",
-        ".doc": "application/msword",
-        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        ".xls": "application/vnd.ms-excel",
-        ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        ".ppt": "application/vnd.ms-powerpoint",
-        ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        ".txt": "text/plain",
-        ".csv": "text/csv",
-        ".md": "text/markdown",
-        ".html": "text/html",
-        ".htm": "text/html",
-        ".json": "application/json",
-        ".epub": "application/epub",
-        ".xml": "application/xml",
-        ".zip": "application/zip",
-        ".rar": "application/x-rar-compressed",
-        ".tar": "application/x-tar",
-        ".gz": "application/gzip",
-        ".mp3": "audio/mpeg",
-        ".mp4": "video/mp4",
-        ".avi": "video/x-msvideo",
-        ".mov": "video/quicktime",
-        ".wmv": "video/x-ms-wmv",
-    }
-
-    # Get file extension
-    _, ext = os.path.splitext(file_path.lower())
-
-    # Return corresponding MIME type, if no match return generic binary type
-    return mime_types.get(ext, "application/octet-stream")

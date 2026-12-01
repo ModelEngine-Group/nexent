@@ -6,8 +6,6 @@ Unit tests for northbound_base_app module.
 Tests cover FastAPI application configuration, CORS middleware, router inclusion,
 and basic A2A endpoint routing and error handling.
 """
-from test.common.contract_stubs import install_shared_contract_stub
-from test.common.contract_stubs import install_business_constant_stubs, install_business_contract_stubs
 import asyncio
 import os
 import sys
@@ -16,9 +14,15 @@ import unittest
 from dataclasses import dataclass
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
+
+from test.common.contract_stubs import (
+    install_business_constant_stubs,
+    install_business_contract_stubs,
+    install_shared_contract_stub,
+)
 
 # ---------------------------------------------------------------------------
 # Path setup
@@ -47,6 +51,7 @@ class NorthboundContext:
 # Stub the Northbound service operations used by the router.
 northbound_service_module = types.ModuleType("management.services.northbound")
 northbound_service_module.NorthboundContext = NorthboundContext
+northbound_service_module.search_hybrid_for_northbound = AsyncMock()
 northbound_service_module.get_conversation_history = MagicMock()
 northbound_service_module.list_conversations = MagicMock()
 northbound_service_module.resume_streaming_chat = AsyncMock()
@@ -59,6 +64,13 @@ northbound_service_module.generate_conversation_title = MagicMock()
 northbound_service_module.list_configured_models = MagicMock()
 northbound_service_module.update_conversation_title = MagicMock()
 northbound_service_module.upload_files_for_northbound = MagicMock()
+northbound_service_module.process_uploaded_knowledge_for_northbound = AsyncMock()
+northbound_service_module.create_knowledge_base_for_northbound = AsyncMock()
+northbound_service_module.list_knowledge_chunks_for_northbound = AsyncMock()
+northbound_service_module.delete_knowledge_base_for_northbound = AsyncMock()
+northbound_service_module.list_knowledge_files_for_northbound = AsyncMock()
+northbound_service_module.list_knowledge_indices_for_northbound = AsyncMock()
+northbound_service_module.delete_knowledge_document_for_northbound = AsyncMock()
 sys.modules['management.services.northbound'] = northbound_service_module
 
 # management.services.agent.a2a.service - stub with a2a_server_service object and exceptions
@@ -83,20 +95,25 @@ file_mgmt_module = types.ModuleType("management.services.file.service")
 file_mgmt_module.upload_to_minio = AsyncMock()
 file_mgmt_module.upload_files_impl = AsyncMock()
 file_mgmt_module.get_file_url_impl = AsyncMock()
-file_mgmt_module.get_file_stream_impl = AsyncMock()
-file_mgmt_module.delete_file_impl = AsyncMock()
 file_mgmt_module.list_files_impl = AsyncMock()
 file_mgmt_module.check_file_access = MagicMock(return_value=True)
 file_mgmt_module.check_file_access_batch = MagicMock(return_value={})
-file_mgmt_module.resolve_preview_file = AsyncMock()
-file_mgmt_module.get_preview_stream = MagicMock()
 file_mgmt_module.resolve_minio_upload_folder = MagicMock(return_value="attachments")
 sys.modules["management.services.file.service"] = file_mgmt_module
 
-# management.services.knowledge_base.task_state - stub to avoid importing redis dependency
-redis_service_module = types.ModuleType("management.services.knowledge_base.task_state")
+file_download_module = types.ModuleType("management.services.file.download")
+file_download_module.read_download = AsyncMock()
+file_download_module.byte_chunks = MagicMock()
+sys.modules["management.services.file.download"] = file_download_module
+
+file_reads_module = types.ModuleType("infrastructure.file_reads")
+file_reads_module.read_attachment_size = MagicMock(return_value=0)
+sys.modules[file_reads_module.__name__] = file_reads_module
+
+# infrastructure.redis.legacy_task_state - stub to avoid importing redis dependency
+redis_service_module = types.ModuleType("infrastructure.redis.legacy_task_state")
 redis_service_module.get_redis_service = MagicMock()
-sys.modules["management.services.knowledge_base.task_state"] = redis_service_module
+sys.modules["infrastructure.redis.legacy_task_state"] = redis_service_module
 
 # management.services.knowledge_base.service - stub to avoid heavy SDK imports
 vectordb_service_module = types.ModuleType("management.services.knowledge_base.service")
@@ -219,6 +236,7 @@ class _NorthboundThreadManager:
 
 
 concurrency_module = types.ModuleType("nexent.core.concurrency")
+concurrency_module.run_blocking = AsyncMock()
 concurrency_module.ManagedTaskSpec = _ManagedTaskSpec
 concurrency_module.ManagerState = _ManagerState
 concurrency_module.set_default_thread_manager = MagicMock()
@@ -274,15 +292,17 @@ app_factory_module = types.ModuleType("backend.http.server.app_factory")
 
 # Import real register_exception_handlers to apply to the app
 try:
-    from backend.http.server.app_factory import register_exception_handlers as _real_register_exception_handlers
+    from backend.http.server.app_factory import (
+        register_exception_handlers as _real_register_exception_handlers,
+    )
 except Exception:
     _real_register_exception_handlers = None
 
 def register_exception_handlers(app):
     """Mock register_exception_handlers that adds exception handlers."""
     from fastapi import HTTPException
-    from starlette.exceptions import HTTPException as StarletteHTTPException
     from fastapi.responses import JSONResponse
+    from starlette.exceptions import HTTPException as StarletteHTTPException
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request, exc):
@@ -365,13 +385,11 @@ sys.modules["management.db.identity.user_tenant"] = MagicMock()
 sys.modules["management.services.permission.api_keys"] = MagicMock()
 sys.modules["management.services.monitor.audit"] = MagicMock()
 auth_utils_module.get_user_language = lambda request: "en"
-sys.modules["management.services.knowledge_base.task_state"] = MagicMock()
+sys.modules["infrastructure.redis.legacy_task_state"] = MagicMock()
 
-from management.api import northbound_application as northbound_base_app_module
 from contracts.a2a import GatewayA2AServerSettings as A2AServerSettings
+from management.api import northbound_application as northbound_base_app_module
 from management.api.northbound_application import northbound_app as app
-from fastapi import HTTPException  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
 
 
 class TestNorthboundBaseApp(unittest.TestCase):

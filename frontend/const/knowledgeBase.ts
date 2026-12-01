@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 // Knowledge base related constants
 
 // Document status constants
@@ -37,6 +39,8 @@ export const DOCUMENT_ACTION_TYPES = {
 // Knowledge base action type constants
 export const KNOWLEDGE_BASE_ACTION_TYPES = {
   FETCH_SUCCESS: "FETCH_SUCCESS",
+  APPEND_PAGE: "APPEND_PAGE",
+  MERGE_STATISTICS: "MERGE_STATISTICS",
   SELECT_KNOWLEDGE_BASE: "SELECT_KNOWLEDGE_BASE",
   SET_ACTIVE: "SET_ACTIVE",
   SET_MODEL: "SET_MODEL",
