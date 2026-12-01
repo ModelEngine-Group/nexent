@@ -43,7 +43,7 @@ case:
     - en
   steps:
   - order: 1
-    action: Render/open the sidebar with authorized children in speed mode. Click
+    action: Render/open the sidebar as an authenticated user with granted routes. Click
       chat and agent child menus; inspect account and notification controls.
     expected: Both inert section buttons are absent; authorized children remain and
       denied routes stay hidden. Localized pages open and only functional controls
@@ -80,7 +80,8 @@ case:
       The expanded-only header control pins at240px and shrinks content; unpinning
       collapses to64px without immediate hover reopening. A0.5px right divider in
       #191919 at15% opacity remains visible in all states. Menu icons retain20px size
-      and8px label gaps. The40px logo has a4px gap to the18px bold brand title, which
+      and8px label gaps. The40px logo has a2px gap to the18px bold brand title (the
+      logo carries a2px optical offset), which
       truncates with a full-name tooltip. Header bottom spacing is8px. Selected navigation
       icons are #2673e5. Pin/PinOff, Sparkles and FolderCog identify pin, Skill and
       resource management. Pinned toggle is blue on transparent background. Popup
@@ -92,7 +93,9 @@ case:
   expected_results:
   - Both inert section buttons are absent; authorized children remain and denied routes
     stay hidden. Chat navigates to localized newchat and child pages remain usable.
-    Speed notification is absent and account control remains.
+    The authenticated notification bell and account control remain. Speed mode was
+    retired by the product (isSpeedMode is always false), so speed-specific absence
+    is no longer accepted.
   - Enabled permitted workbench follows Home and precedes Start Chat; localized label
     is 工作台 / Workbench.
   - Enabled permitted workbench follows Home and precedes Start Chat; localized label
@@ -110,7 +113,7 @@ case:
     profiles:
     - name: mock
       required_services: []
-  actor: Authorized speed-mode user
+  actor: Authorized authenticated user
   journey:
   - Open agent list
   - Inspect permitted menus and hidden placeholders

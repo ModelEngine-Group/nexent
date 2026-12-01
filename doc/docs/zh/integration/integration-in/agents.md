@@ -34,7 +34,7 @@ Nexent 支持两种发现外部 A2A Agent 的方式：
 
 #### Agent Card 示例
 
-符合 A2A 1.0 规范的 Agent Card 如下：
+符合 A2A 1.0 规范的 Agent Card 如下（端点地址优先从 `supportedInterfaces` 读取）：
 
 ```json
 {
@@ -58,32 +58,46 @@ Nexent 支持两种发现外部 A2A Agent 的方式：
       "description": "根据数据生成各种类型的图表"
     }
   ],
-  "endpoints": {
-    "http": "https://agent.example.com/nb/a2a/agent-123"
+  "supportedInterfaces": [
+    {
+      "url": "https://agent.example.com/nb/a2a/agent-123",
+      "protocolVersion": "1.0",
+      "capabilities": {"streaming": true}
+    }
+  ],
+  "securitySchemes": {
+    "bearer": {
+      "type": "httpAuthSecurityScheme",
+      "scheme": "bearer"
+    }
   }
 }
 ```
 
+> 兼容旧版卡片：若无 `supportedInterfaces`，系统会依次尝试 `endpoints`（优先 `http-streaming`/`http-polling`）、`provider.url` 与顶层 `url` 字段。
+
 #### 操作步骤
 
-1. 进入 **智能体开发** → **协作 Agent** 页面
-2. 在「外部 A2A Agent」页签下，点击「添加外部 Agent」
+1. 进入 **智能体开发** 页面的「协作智能体」配置
+2. 点击「接入第三方智能体」（或「A2A发现」按钮），打开「A2A Agent 发现」窗口
 3. 选择「URL 发现」页签
-4. 填写 Agent Card URL，例如：`https://example.com/.well-known/agent.json`
-5. 如需认证，填写自定义请求头（JSON 格式）：
+4. 填写 Agent Card URL，例如：`https://example.com/.well-known/agent-card.json`
+5. 如目标服务使用自签名或内部 CA 的 HTTPS 证书，可取消勾选「校验 SSL 证书」（默认开启，作用于发现、刷新与调用）
+6. 如需认证，填写自定义请求头（JSON 格式）：
 
 ```json
 {"Authorization": "Bearer <token>"}
 ```
 
-6. 点击「发现」按钮
-7. 系统获取 Agent 信息后，展示 Agent 详情
-8. 确认无误后点击「添加到列表」
+7. 点击「A2A发现」按钮
+8. 系统获取 Agent 信息后自动保存到「已发现列表」，并展示 Agent 详情
+9. 在「已发现列表」中对 Agent 执行「添加为子 Agent」等操作
 
 #### 注意事项
 
 - 自定义请求头仅用于获取和刷新 Agent Card，不会用于后续调用
 - 再次发现同一 URL 时，留空会保留现有配置，填写 `{}` 可清空配置
+- 外部 Agent 名称不能包含空白字符
 
 ### 📡 方式二：Nacos 发现
 
@@ -91,74 +105,52 @@ Nexent 支持两种发现外部 A2A Agent 的方式：
 
 #### 操作步骤
 
-1. 进入 **智能体开发** → **协作 Agent** 页面
-2. 在「外部 A2A Agent」页签下，点击「添加外部 Agent」
+1. 进入 **智能体开发** 页面的「协作智能体」配置
+2. 打开「A2A Agent 发现」窗口（「接入第三方智能体」/「A2A发现」按钮）
 3. 选择「Nacos 发现」页签
 4. 首次使用时，配置 Nacos 连接信息：
 
 | 配置项 | 说明 | 示例 |
 |--------|------|------|
-| **Nacos 服务器地址** | Nacos 服务地址 | `http://127.0.0.1:8848` |
-| **命名空间 ID** | Nacos 命名空间（可选） | `dev` |
-| **分组名** | 服务分组名（默认 DEFAULT_GROUP） | `DEFAULT_GROUP` |
+| **配置名称** | 本次 Nacos 配置的名称 | `prod-nacos` |
+| **Nacos 地址** | Nacos 服务地址 | `http://127.0.0.1:8848` |
+| **命名空间** | Nacos 命名空间（默认 `public`） | `dev` |
 | **用户名/密码** | Nacos 访问凭证（可选） | `nacos` / `nacos` |
 
-5. 点击「保存配置」
-6. 填写要扫描的 Agent 服务名称
-7. 点击「扫描」，系统从 Nacos 获取匹配的 Agent 列表
-8. 选择需要的 Agent，点击「添加」
+5. 点击「测试连接」验证连通性，然后点击「保存并使用」
+6. 填写要扫描的 Agent 服务名称（支持多个）
+7. 点击「扫描」，系统从 Nacos 的 A2A 注册信息中获取匹配的 Agent 列表
+8. 选择需要的 Agent，确认后加入「已发现列表」
+
+> 系统固定使用 Nacos 默认分组 `DEFAULT_GROUP`。支持保存多套 Nacos 配置，并可对已有配置进行编辑、删除和连接测试。
 
 #### 前提条件
 
 - Nacos 服务正常运行
-- 目标 Agent 已正确注册到 Nacos
-- 服务元数据中包含 Agent Card 地址
+- 目标 Agent 已注册到 Nacos 的 A2A 注册接口（Nacos v3 管理 API `/nacos/v3/admin/ai/a2a`），注册信息中包含 Agent 服务地址
+- 系统会按 Agent Card 的 well-known 路径（`agent-card.json` / `agent.json`）自动探测卡片
 
 ## 🛠️ 管理外部 Agent
 
-在外部 A2A Agent 列表中，您可以执行以下操作：
+在「已发现列表」中，每个外部 Agent 支持以下操作：
 
-### 查看 Agent 详情
+| 操作 | 说明 |
+|------|------|
+| **刷新** | 重新获取最新 Agent Card |
+| **协议设置** | 选择调用协议：JSON-RPC（默认）或 HTTP + JSON |
+| **Agent 认证** | 按 Agent Card 的 `securitySchemes` 填写认证凭证，凭证会注入后续每次调用（发现与刷新除外） |
+| **对话** | 打开对话窗口，实时与 Agent 交互验证（兼做连通性与功能测试） |
+| **添加为子 Agent** | 将 Agent 加入当前智能体的协作列表 |
+| **删除** | 从已发现列表中移除 |
 
-点击 Agent 卡片，可以查看完整信息：
-- 名称、描述、版本
-- URL 端点
-- 支持的能力列表（Skills）
-- 调用协议支持
+点击 Agent 卡片可查看完整信息：名称、描述、版本、URL 端点、能力列表（Skills）、调用协议支持。列表还会显示每个 Agent 的可用性状态（可用/不可用），便于在调用前发现服务异常。
 
-### 测试 Agent
+### 支持的认证方式
 
-点击「测试」按钮，向 Agent 发送测试消息，验证其是否正常工作。
+Agent Card 声明的 `securitySchemes` 支持以下类型，在「Agent 认证」中填写对应凭证即可：
 
-### 与 Agent 对话
-
-点击「对话」按钮，打开对话窗口，与 Agent 进行实时交互测试。
-
-### 配置调用协议
-
-点击「协议配置」按钮，选择该 Agent 的调用协议：
-
-| 协议 | 说明 | 适用场景 |
-|------|------|----------|
-| **HTTP + JSON** | REST API 风格调用 | 通用场景 |
-| **JSON-RPC** | JSON-RPC 2.0 协议调用 | 标准化 RPC 调用 |
-
-### 配置认证
-
-如果 Agent Card 声明了 `securitySchemes`，点击「Agent 认证」填写认证信息。
-
-支持的认证方式：
-- Bearer Token
-- API Key（Header/Query）
-- Basic Auth
-
-### 刷新 Agent 信息
-
-Agent 信息变更后，点击「刷新」重新获取最新的 Agent Card。
-
-### 移除 Agent
-
-点击「移除」将 Agent 从已发现列表中删除。
+- HTTP 认证（`httpAuthSecurityScheme`）：Bearer Token、Basic Auth 等（`bearerFormat: JWT` 时按 Bearer 处理）
+- API Key（`apiKeySecurityScheme`）：可放置在 Header / Query / Cookie
 
 ## 👥 与外部 Agent 协作
 
@@ -166,10 +158,12 @@ Agent 信息变更后，点击「刷新」重新获取最新的 Agent Card。
 
 ### 操作步骤
 
-1. 在 **智能体开发** 页面，进入「协作 Agent」配置
-2. 在「外部 A2A Agent」列表中，点击选择目标 Agent
-3. Agent 会出现在「已选择的协作 Agent」列表中
+1. 在 **智能体开发** 页面，进入「协作智能体」配置
+2. 切换到「外部智能体」页签，在列表中选择目标外部 Agent
+3. Agent 会出现在「已选择的协作智能体」列表中
 4. 保存智能体配置
+
+被选中的外部 Agent 会作为可调用的工具暴露给主智能体（以调用名称区分），主智能体在执行任务时自主决定何时调用。
 
 ### 协作调用示例
 
@@ -190,9 +184,9 @@ Agent 信息变更后，点击「刷新」重新获取最新的 Agent Card。
 
 #### 1. 部署 DataAgent
 
-参考 DataAgent 文档，以 A2A 服务模式启动：
+参考 DataAgent 文档，以 A2A 服务模式启动。
 
-> 注意：当前 Nexent 不支持带认证的 Agent，启动时请勿设置 auth-token
+> 如果 DataAgent 的 Agent Card 声明了 `securitySchemes`，可在添加后通过「Agent 认证」配置凭证；启动时未启用认证则无需额外配置。
 
 #### 2. 获取 Agent Card 地址
 
@@ -223,14 +217,14 @@ http://<IP>:9999/.well-known/agent-card.json
 
 ### Q: 调用协议应该如何选择？
 
-- **HTTP + JSON**：大多数场景首选，兼容性更好
-- **JSON-RPC**：如 Agent 端明确要求 JSON-RPC 协议
+- **JSON-RPC**：系统默认协议，符合 A2A 标准调用方式
+- **HTTP + JSON**：如 Agent 端明确要求 REST 风格调用时选择
 
 ### Q: 如何开发支持 A2A 的 Agent？
 
-请参阅 [A2A 协议规范](https://github.com/model-context-protocol/specification)，或参考 Nexent 的实现方式。
+请参阅 [A2A 协议规范](https://a2a-protocol.org/)，或参考 Nexent 的实现方式。
 
 ## 🔗 相关资源
 
-- [添加外部 A2A Agent](../../user-guide/a2a-external) — 在协作 Agent 中添加外部 A2A Agent 的完整操作指南
-- [A2A 协议规范](https://github.com/model-context-protocol/specification) — 官方协议文档
+- [添加外部 A2A Agent](../../user-guide/a2a-external) — 在协作智能体中添加外部 A2A Agent 的完整操作指南
+- [A2A 协议规范](https://a2a-protocol.org/) — 官方协议文档
