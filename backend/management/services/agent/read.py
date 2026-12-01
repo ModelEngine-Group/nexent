@@ -145,9 +145,14 @@ def apply_deleted_model_reason(
     unavailable_reasons: list[str],
     deleted_model_ids: frozenset[int],
 ) -> tuple[bool, list[str]]:
-    """Merge the configured-model deletion reason without duplicates."""
+    """Explain model deletion when no configured chat model remains."""
+    model_blocked = (
+        AgentUnavailableReason.MODEL_NOT_CONFIGURED in unavailable_reasons
+        or AgentUnavailableReason.MODEL_UNAVAILABLE in unavailable_reasons
+    )
     if (
         deleted_model_ids
+        and model_blocked
         and AgentUnavailableReason.MODEL_DELETED not in unavailable_reasons
     ):
         unavailable_reasons.append(AgentUnavailableReason.MODEL_DELETED)

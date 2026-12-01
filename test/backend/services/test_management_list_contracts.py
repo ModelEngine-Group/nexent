@@ -64,13 +64,43 @@ def test_draft_list_visibility_deletion_duplicates_and_metadata(mocker, sources,
     assert result[0]["model_ids"] == [1]
     assert result[0]["model_names"] == ["LLM"]
     assert result[0]["is_a2a_server"] is True
-    assert result[0]["is_available"] is False
-    assert result[0]["unavailable_reasons"] == [Reason.MODEL_DELETED]
+    assert result[0]["is_available"] is True
+    assert result[0]["unavailable_reasons"] == []
     assert result[1]["unavailable_reasons"] == [Reason.DUPLICATE_NAME, Reason.DUPLICATE_DISPLAY_NAME]
     assert all("version_label" not in row for row in result)
     assert all(row["tags"] == [] for row in result)
     sources[3].assert_called_once_with(expected_ids, "a")
     sources[4].assert_called_once()
+
+
+def test_draft_list_reports_deletion_when_all_models_are_deleted(mocker, sources):
+    sources[0][0]["model_ids"] = [2]
+    mocker.patch.object(management, "get_user_tenant_by_user_id", return_value={"user_role": "ADMIN"})
+
+    result = management._list_all_agent_info_sync("a", "reader")
+
+    assert result[0]["model_ids"] == []
+    assert result[0]["is_available"] is False
+    assert result[0]["unavailable_reasons"] == [Reason.MODEL_NOT_CONFIGURED, Reason.MODEL_DELETED]
+
+
+def test_draft_list_preserves_unavailable_tool_when_another_model_survives(mocker, sources):
+    instances = [{"agent_id": 1, "tool_id": 3, "params": {"selected_model_id": 2}}]
+    definitions = {
+        3: {
+            "params": [{"name": "selected_model_id", "default": 1}],
+            "delete_flag": "N",
+            "is_available": True,
+        },
+    }
+    sources[3].return_value = instances, definitions
+    mocker.patch.object(management, "get_user_tenant_by_user_id", return_value={"user_role": "ADMIN"})
+
+    result = management._list_all_agent_info_sync("a", "reader")
+
+    assert result[0]["model_ids"] == [1]
+    assert result[0]["is_available"] is False
+    assert result[0]["unavailable_reasons"] == [Reason.TOOL_UNAVAILABLE]
 
 
 def test_opt_in_label_changes_only_optional_metadata(mocker, sources):
