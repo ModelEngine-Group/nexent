@@ -1,0 +1,22 @@
+schema_version: '1.0'
+change:
+  change_id: STT-BROWSER-CER-20261201
+  change_type: test-fix
+  title: Assert character error rate in the real browser STT journey
+  description: Check all required keywords and measure the normalized transcript against the fixed recording reference before accepting the journey.
+  affected_features:
+    existing: [V5-PW-MEDIA-STT-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [PW-MEDIA-STT-01]
+    retired: []
+  notes: >-
+    Model management owns the case. The original contract mentioned CER
+    without a numeric limit or executable assertion. The case uses a 30%
+    normalized CER limit to allow provider variation on the brand name and
+    independently requires the complete number and label. The fixed WAV,
+    real provider preflight, prepared agent and conversation cleanup are reused.

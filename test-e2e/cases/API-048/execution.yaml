@@ -9,7 +9,9 @@ implementations:
   selector: API-048
 notes: >-
   The test creates its own tenant, administrator and provider models using the
-  configured super administrator and real LLM provider. The isolation fixture
+  configured super administrator and real LLM provider. The provider must
+  expose a second distinct LLM; a single-model catalog blocks the case as a
+  dependency failure before any provider models are saved. The isolation fixture
   deletes the tenant before checking that the temporary administrator is gone.
 preparation:
   families: []

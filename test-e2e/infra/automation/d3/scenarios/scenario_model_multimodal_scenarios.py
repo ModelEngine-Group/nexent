@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from d3.assets import asset_path, model_request, get_test_asset
+from shared.asset_registry import AssetDependencyError
 from shared.cases import case_params
 from shared.audio import stt_transport_audio
 from shared.config import load_secret_env, load_yaml, service_url
@@ -80,7 +81,11 @@ async def _provider_core(identity) -> None:
         retained_id = payload["model_name"]
         assert retained_id in discovered_ids, "The provider did not discover the configured LLM"
         other_ids = discovered_ids - {retained_id}
-        assert other_ids, "Authoritative sync requires a second model to omit"
+        if not other_ids:
+            raise AssetDependencyError(
+                "models", "llm", consumer_case_id="API-048",
+                detail="The configured provider must expose a second LLM to verify authoritative removal",
+            )
         omitted_id = min(other_ids)
 
         initial = await api.post("/model/provider/list", json=provider_request)

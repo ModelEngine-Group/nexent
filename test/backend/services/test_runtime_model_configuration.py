@@ -108,7 +108,7 @@ def test_runtime_update_translates_legacy_max_tokens_alias(monkeypatch):
     assert result["config_revision"] == 2
 
 
-@pytest.mark.parametrize("context_window,output_limit", [(32768, 8192), (131072, 2048)])
+@pytest.mark.parametrize("context_window,output_limit", [(8192, 2048), (16384, 2048), (32768, 8192), (131072, 2048)])
 def test_runtime_update_context_sized_legacy_alias_preserves_output_budget(monkeypatch, context_window, output_limit):
     profile, record = _saved_outlet_row(context_window_tokens=context_window, max_output_tokens=output_limit)
     update = _patch_outlet_writer(monkeypatch, profile, record)
@@ -121,6 +121,32 @@ def test_runtime_update_context_sized_legacy_alias_preserves_output_budget(monke
     assert proposed.capabilities.context.output_limit == output_limit
     assert proposed.capabilities.context.combined_window == context_window
     assert result["config_revision"] == 2
+
+
+def test_runtime_update_large_legacy_output_budget(monkeypatch):
+    profile, record = _saved_outlet_row(context_window_tokens=131072, max_output_tokens=65536)
+    update = _patch_outlet_writer(monkeypatch, profile, record)
+    configuration.update_model_configuration(42, {"max_tokens": 2048}, "owner", "tenant")
+    profile = update.call_args.args[0]
+    assert profile.parameter_values["max_output_tokens"] == 2048
+    update = _patch_outlet_writer(monkeypatch, profile, record)
+
+    configuration.update_model_configuration(42, {"max_tokens": 65536}, "owner", "tenant")
+
+    proposed = update.call_args.args[0]
+    assert proposed.parameter_values["max_output_tokens"] == 65536
+    assert proposed.capabilities.context.combined_window == 131072
+
+
+def test_runtime_update_legacy_output_above_saved_cap_is_rejected(monkeypatch):
+    profile, record = _saved_outlet_row(context_window_tokens=131072, max_output_tokens=2048)
+    update = _patch_outlet_writer(monkeypatch, profile, record)
+
+    with pytest.raises(ModelOutletValidationError) as error:
+        configuration.update_model_configuration(42, {"max_tokens": 65536}, "owner", "tenant")
+
+    assert error.value.category == "PARAMETER_LIMIT_EXCEEDED"
+    update.assert_not_called()
 
 
 def test_runtime_update_explicit_output_limit_wins_over_legacy_alias(monkeypatch):

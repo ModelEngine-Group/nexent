@@ -20,5 +20,8 @@ change:
     discovery left the isolated tenant's persisted list empty. The D3 proof
     creates and reads actual model records and checks their identities after
     synchronization. No product code changes or additional cases are needed.
+    Discovery must expose the configured LLM and a second distinct LLM. A
+    healthy provider with only the configured model blocks the case before
+    any provider models are saved.
     The temporary tenant and administrator are owned by the isolation fixture,
     which releases them through tenant-first cleanup.

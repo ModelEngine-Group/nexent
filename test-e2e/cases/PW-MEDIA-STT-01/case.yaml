@@ -21,7 +21,7 @@ case:
   steps:
   - order: 1
     action: 在/models确认STT已配置并通过真实连通性检查。
-    expected: 真实STT被调用且转写包含语音预期文件中的必需关键词。
+    expected: 真实STT被调用且转写满足语音预期文件中的关键词与字符错误率要求。
   - order: 2
     action: 打开/newchat选择测试Agent。
     expected: 转写可直接作为消息发送。
@@ -35,8 +35,8 @@ case:
     action: 等待停止/转写完成，确认Composer文本被填充。
     expected: 连接结束后UI无悬挂。
   - order: 6
-    action: 按 stt_expected.json 检查转写含「测试编号」和 92831，允许标点和数字表示差异。
-    expected: 连接结束后UI无悬挂。
+    action: 按 stt_expected.json 检查「测试编号」、92831 和归一化字符错误率，允许标点、大小写和数字表示差异。
+    expected: 必需关键词全部命中，归一化字符错误率不超过 30%。
   - order: 7
     action: 点击发送并等待Chat完成。
     expected: 连接结束后UI无悬挂。
@@ -44,12 +44,12 @@ case:
     action: 关闭/重新打开语音入口，确认状态可恢复。
     expected: 连接结束后UI无悬挂。
   expected_results:
-  - 真实STT被调用且转写包含语音预期文件中的必需关键词。
+  - 真实STT被调用且转写包含全部必需关键词，归一化字符错误率不超过 30%。
   - 转写可直接作为消息发送。
   - 连接结束后UI无悬挂。
   acceptance:
   - id: AC-TRANSCRIPT
-    description: 真实语音转写从固定音频中识别出必需关键词。
+    description: 真实语音转写从固定音频中识别出必需关键词，且归一化字符错误率不超过 30%。
     steps: [1, 3, 4, 5, 6]
     expected_results: [1]
   - id: AC-SEND
@@ -72,11 +72,11 @@ case:
   - 点击Composer语音/麦克风入口。
   - 用绑定固定WAV的虚拟麦克风播放stt_zh_number.wav，等待wire和Composer均出现完整92831后再停止。
   - 等待停止/转写完成，确认Composer文本被填充。
-  - 按 stt_expected.json 检查转写含「测试编号」和 92831，允许标点和数字表示差异。
+  - 按 stt_expected.json 检查「测试编号」、92831 和归一化字符错误率，允许标点、大小写和数字表示差异。
   - 点击发送并等待Chat完成。
   - 关闭/重新打开语音入口，确认状态可恢复。
   final_business_result:
-  - 真实STT被调用且转写包含语音预期文件中的必需关键词。
+  - 真实STT被调用且转写包含全部必需关键词，归一化字符错误率不超过 30%。
   - 转写可直接作为消息发送。
   - 连接结束后UI无悬挂。
   failure_evidence:

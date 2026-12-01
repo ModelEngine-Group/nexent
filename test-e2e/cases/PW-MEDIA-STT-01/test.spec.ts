@@ -11,6 +11,29 @@ import { ChatPage } from "../../infra/automation/d4/pages/chat.page";
 
 const root = () => process.env.TEST_ROOT || "";
 const spokenDigits = "零一二三四五六七八九";
+// Allow provider variation on the brand name while requiring the full number separately.
+const maxCer = 0.30;
+
+function normalizeTranscript(text: string): string {
+  return text.normalize("NFKC").toLowerCase()
+    .replace(/[零一二三四五六七八九]/g, digit => String(spokenDigits.indexOf(digit)))
+    .replace(/[\s\p{P}]/gu, "");
+}
+
+function characterErrorRate(reference: string, transcript: string): number {
+  const expected = Array.from(reference);
+  const actual = Array.from(transcript);
+  let previous = Array.from({ length: actual.length + 1 }, (_, index) => index);
+  for (const [index, character] of expected.entries()) {
+    const current = [index + 1];
+    for (const [position, received] of actual.entries()) {
+      current.push(Math.min(previous[position + 1] + 1, current[position] + 1,
+        previous[position] + Number(character !== received)));
+    }
+    previous = current;
+  }
+  return previous[actual.length] / expected.length;
+}
 
 journey("PW-MEDIA-STT-01", async (context) => {
   const { page, expect, contract } = context;
@@ -18,7 +41,9 @@ journey("PW-MEDIA-STT-01", async (context) => {
   const wav = process.env.NEXENT_TEST_STT_WAV || join(root(), "assets", "audio", "stt_zh_number.wav");
   const oracle = JSON.parse(readFileSync(testAssetPath("assets/expected/stt_expected.json"), "utf8"));
   const keywords = oracle.required_keywords as string[];
+  const reference = normalizeTranscript(oracle.transcript_hint);
   expect(keywords.length).toBeGreaterThan(0);
+  expect(reference.length).toBeGreaterThan(0);
   let agent = "";
   let transcript = "";
   let normalizedTranscript = "";
@@ -73,9 +98,7 @@ journey("PW-MEDIA-STT-01", async (context) => {
       },
       async () => { const stop = page.locator("button:has(svg.lucide-mic-off)"); if (await stop.isVisible()) await stop.click(); await expect(page.locator("button:has(svg.lucide-mic)")).toBeEnabled(); try { await expect.poll(async () => chat.composerText(), { timeout: 180_000 }).not.toBe(""); } catch { throw new Error(`STT returned no Composer text; websocket evidence=${JSON.stringify(sttSocketEvents)}`); } transcript = await chat.composerText(); return `transcription completed: ${transcript}; websocket events=${sttSocketEvents.length}`; },
       async () => {
-        normalizedTranscript = transcript.normalize("NFKC")
-          .replace(/[零一二三四五六七八九]/g, digit => String(spokenDigits.indexOf(digit)))
-          .replace(/[\s\p{P}]/gu, "");
+        normalizedTranscript = normalizeTranscript(transcript);
         const missing = keywords.filter(keyword => !normalizedTranscript.includes(keyword));
         if (missing.length) {
           const error = new Error(`STT Composer transcript is missing ${missing.join(", ")}: ${JSON.stringify(transcript)}`);
@@ -99,7 +122,12 @@ journey("PW-MEDIA-STT-01", async (context) => {
       async () => { await page.locator("button:has(svg.lucide-mic)").click(); await expect(page.locator("button:has(svg.lucide-mic-off)")).toBeVisible(); await page.locator("button:has(svg.lucide-mic-off)").click(); await expect(page.locator("button:has(svg.lucide-mic)")).toBeEnabled(); return "voice input reopened and returned to an enabled Mic state without a stale session"; },
     ],
     assertions: [
-      async () => { for (const keyword of keywords) expect(normalizedTranscript).toContain(keyword); return "the configured real STT produced all required oracle keywords"; },
+      async () => {
+        for (const keyword of keywords) expect(normalizedTranscript).toContain(keyword);
+        const cer = characterErrorRate(reference, normalizedTranscript);
+        expect(cer, `CER for ${JSON.stringify(transcript)} (reference: ${oracle.transcript_hint})`).toBeLessThanOrEqual(maxCer);
+        return `the real STT produced all required keywords with CER ${cer.toFixed(3)} (limit ${maxCer})`;
+      },
       async () => { await expect(chat.userMessages().last()).toContainText(transcript.trim()); return "the sent user message contains the transcript"; },
       async () => { await expect(page.locator("button:has(svg.lucide-mic)")).toBeEnabled(); return "voice connection terminated and Composer is not hung"; },
     ],
