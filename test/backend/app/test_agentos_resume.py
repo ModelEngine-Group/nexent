@@ -438,22 +438,39 @@ async def test_stop_denial_has_no_conversation_wide_fallback(journal, owned, ena
 
 
 @pytest.mark.asyncio
-async def test_durable_status_returns_resolved_versions_without_redis(journal):
-    from contracts.agentos import AgentRunLookup
+@pytest.mark.parametrize("with_harness", [False, True])
+@pytest.mark.parametrize("request_stop", [False, True])
+async def test_durable_status_returns_resolved_versions_without_redis(journal, with_harness, request_stop):
+    from contracts.agentos import AgentRunLookup, AgentRunState
 
     resume.runtime_state_service.enabled = False
+    harness = {
+        "profile_id": "jiuwen_native_context", "revision": 1, "core": "jiuwen",
+        "context": "jiuwen_native", "provider_version": "0.1.19",
+    }
     resume.read_execution.return_value = {
         "conversation_id": 42, "status": "completed", "assistant_message_id": 97,
         "cancellation_requested": False,
-        "resource_versions": {"agent_id": 9, "agent_version_no": 3, "model_id": 8, "model_revision": "2026-11-10"},
+        "resource_versions": {
+            "agent_id": 9, "agent_version_no": 3, "model_id": 8, "model_revision": "2026-11-10",
+            **({"harness": harness} if with_harness else {}),
+        },
     }
 
-    result = await resume.run_state(AgentRunLookup(run_id=RUN_ID), ACTOR)
+    result = await resume.run_state(AgentRunLookup(run_id=RUN_ID), ACTOR, request_stop=request_stop)
 
     assert (result.conversation_id, result.status, result.latest_event_id, result.assistant_message_id) == (
         42, "completed", None, 97,
     )
     assert result.resource_versions.agent_version_no == 3
     assert result.resource_versions.model_revision == "2026-11-10"
-    resume.read_execution.assert_called_once_with(RUN_ID, "actor", "tenant", None, request_stop=False, prevent_start=False)
+    assert (result.resource_versions.harness is not None) == with_harness
+    if with_harness:
+        assert result.resource_versions.harness.model_dump() == harness
+    # Older Management replicas must continue to receive the established v1 fields.
+    assert "harness" not in result.model_dump()["resource_versions"]
+    assert AgentRunState.model_validate_json(result.model_dump_json()).resource_versions.harness is None
+    resume.read_execution.assert_called_once_with(
+        RUN_ID, "actor", "tenant", None, request_stop=request_stop, prevent_start=False,
+    )
     journal.run_state.assert_not_called()

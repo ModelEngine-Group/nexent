@@ -148,6 +148,16 @@ class AgentVersionReference(RunSpecModel):
     version_no: int = Field(ge=0)
 
 
+class AgentHarnessResourceVersion(RunSpecModel):
+    """Runtime-owned execution metadata stored with the admitted run."""
+
+    profile_id: str = Field(min_length=1)
+    revision: PositiveInt
+    core: str = Field(min_length=1)
+    context: str = Field(min_length=1)
+    provider_version: str | None = None
+
+
 class AgentResourceVersions(RunSpecModel):
     agent_id: PositiveInt | None = None
     agent_version_no: int | None = Field(default=None, ge=0)
@@ -156,6 +166,9 @@ class AgentResourceVersions(RunSpecModel):
     mounted_agents: list[AgentVersionReference] = Field(default_factory=list)
     runtime_metadata_version: int | None = Field(default=None, ge=0)
     workbench_config_version: int | None = Field(default=None, ge=0)
+    # Admit the persisted diagnostic metadata while keeping AgentOS v1 responses
+    # readable by older Management replicas that reject unknown wire fields.
+    harness: AgentHarnessResourceVersion | None = Field(default=None, exclude=True)
 
 
 class AgentRunState(AgentRunReference):
