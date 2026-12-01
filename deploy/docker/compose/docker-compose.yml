@@ -108,6 +108,7 @@ services:
       NEXENT_SQL_STARTUP_MODE: migrate
       NEXENT_SQL_SKIP_IF_CURRENT: "true"
       NEXENT_SQL_FILES_CHECKSUM: ${NEXENT_SQL_FILES_CHECKSUM:-}
+      TRAJECTORY_ROOT_DIR: /mnt/nexent-data/trajectory
       # Always use the container path. A developer's backend/.env may contain
       # a host-only Windows path, which is not valid inside this container.
       OFFICIAL_AGENTS_PATH: /mnt/nexent/official-agents
@@ -150,6 +151,7 @@ services:
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*minio-vars, *es-vars]
       NEXENT_SQL_STARTUP_MODE: "off"
+      TRAJECTORY_ROOT_DIR: /mnt/nexent-data/trajectory
       skip_proxy: "true"
       UMASK: "0022"
     env_file:
