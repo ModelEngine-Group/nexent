@@ -67,14 +67,14 @@ class ResourceAccess:
     kind: str
     key: object
     write: bool = False
-    snapshot: bool = False
+    shared_execution: bool = False
 
     def conflicts(self, other):
         if self.kind != other.kind or not (self.write or other.write):
             return False
         if self.kind == "workspace":
-            if self.snapshot and other.snapshot:
-                # Parallel Skill calls already serialize copying the shared snapshot.
+            if self.shared_execution and other.shared_execution:
+                # Independent scripts and child kernels may overlap in the same run.
                 return False
             return self.key.is_relative_to(other.key) or other.key.is_relative_to(self.key)
         return self.key == other.key
@@ -93,8 +93,8 @@ def remote_endpoint(url):
     return None
 
 
-def workspace_access(path, *, write=False, snapshot=False):
-    return ResourceAccess("workspace", Path(path).resolve(), write, snapshot)
+def workspace_access(path, *, write=False, shared_execution=False):
+    return ResourceAccess("workspace", Path(path).resolve(), write, shared_execution)
 
 
 def file_accesses(class_name, tool, arguments, resources):
