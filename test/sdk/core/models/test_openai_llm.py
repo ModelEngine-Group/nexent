@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import sys
+import traceback
 import types
 import importlib.util
 from pathlib import Path
@@ -708,8 +709,9 @@ def test_check_connectivity_success(openai_model_instance):
         mock_to_thread.assert_awaited_once()
 
 
-def test_check_connectivity_failure(openai_model_instance):
+def test_check_connectivity_failure(openai_model_instance, caplog):
     """check_connectivity should return False when an exception is raised inside to_thread."""
+    openai_model_instance.client.api_key = "synthetic-provider-key"
     with patch.object(
             openai_model_instance,
             "_prepare_completion_kwargs",
@@ -717,10 +719,13 @@ def test_check_connectivity_failure(openai_model_instance):
     ), patch(
         "nexent.core.models.openai_llm.run_blocking",
         new_callable=AsyncMock,
-        side_effect=Exception("connection error"),
+        side_effect=_StatusErr(401, "Invalid credential synthetic-provider-key"),
     ):
         result = __import__("asyncio").run(openai_model_instance.check_connectivity())
         assert result is False
+    assert "synthetic-provider-key" not in caplog.text
+    assert "Invalid credential [redacted]" in caplog.text
+    assert "401" in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -977,8 +982,7 @@ def test_call_context_length_exceeded_error(openai_model_instance):
         openai_model_instance.client.chat.completions.create.side_effect = Exception(
             "context_length_exceeded: token limit exceeded")
 
-        # Call the method and expect the original Exception (since client.create error is not wrapped)
-        with pytest.raises(Exception, match="context_length_exceeded: token limit exceeded"):
+        with pytest.raises(openai_llm_module.ModelInvocationTerminalError, match="cannot be safely rebuilt"):
             openai_model_instance.__call__(messages)
 
 
@@ -1048,14 +1052,14 @@ def test_provider_context_overflow_does_not_recover_unrelated_error(openai_model
     )
 
     with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}):
-        with pytest.raises(Exception, match="authentication failed"):
+        with pytest.raises(openai_llm_module.ModelInvocationTerminalError, match="authentication failed"):
             openai_model_instance.__call__(messages, context_rebuild=rebuild)
 
     rebuild.assert_not_called()
 
 
 def test_call_general_exception(openai_model_instance):
-    """Test __call__ method re-raises general exceptions"""
+    """Unknown provider failures use a stable terminal error code."""
 
     messages = [{"role": "user", "content": [{"text": "Hello"}]}]
 
@@ -1064,8 +1068,7 @@ def test_call_general_exception(openai_model_instance):
         openai_model_instance.client.chat.completions.create.side_effect = Exception(
             "General error")
 
-        # Call the method and expect the same exception
-        with pytest.raises(Exception, match="General error"):
+        with pytest.raises(openai_llm_module.ModelInvocationTerminalError, match="General error"):
             openai_model_instance.__call__(messages)
 
 
@@ -1673,17 +1676,23 @@ def test_call_exception_with_token_tracker(openai_model_instance):
 
     # Create mock token_tracker
     mock_token_tracker = MagicMock()
+    openai_model_instance.client.api_key = "synthetic-provider-key"
 
     with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}):
         # Mock the client to raise an exception
-        openai_model_instance.client.chat.completions.create.side_effect = Exception("API Error")
+        openai_model_instance.client.chat.completions.create.side_effect = _StatusErr(
+            401, "Invalid credential synthetic-provider-key"
+        )
 
         # Call the method with token_tracker and expect exception
-        with pytest.raises(Exception, match="API Error"):
+        with pytest.raises(openai_llm_module.ModelInvocationTerminalError, match=r"Invalid credential \[redacted\]"):
             openai_model_instance.__call__(messages, _token_tracker=mock_token_tracker)
 
         # Verify error event was added
-        monitoring_manager_mock.add_span_event.assert_any_call("error_occurred", ANY)
+        monitoring_manager_mock.add_span_event.assert_any_call(
+            "error_occurred",
+            {"error_type": "_StatusErr", "http_status": 401, "error_message": "Invalid credential [redacted]"},
+        )
 
 
 def test_call_context_length_exceeded_with_token_tracker(openai_model_instance):
@@ -1700,7 +1709,7 @@ def test_call_context_length_exceeded_with_token_tracker(openai_model_instance):
             "context_length_exceeded: token limit exceeded")
 
         # Call the method with token_tracker and expect exception
-        with pytest.raises(Exception, match="context_length_exceeded"):
+        with pytest.raises(openai_llm_module.ModelInvocationTerminalError, match="cannot be safely rebuilt"):
             openai_model_instance.__call__(messages, _token_tracker=mock_token_tracker)
 
         # Verify error event was added
@@ -1763,7 +1772,7 @@ def test_call_invalid_message_type_raises_type_error(openai_model_instance):
 
 
 def test_call_api_returns_string_raises_value_error(openai_model_instance):
-    """API returning a string (error message) should raise ValueError with the error content."""
+    """A provider error string is classified without exposing its content."""
     messages = [{"role": "user", "content": [{"text": "Hello"}]}]
 
     with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}):
@@ -2493,14 +2502,15 @@ def test_retry_succeeds_after_transient_failure(openai_model_instance):
     assert result is not None
 
 
-def test_retry_exhausts_after_max_attempts(openai_model_instance):
-    """Repeated 503 must exhaust retries and re-raise the last error."""
+def test_retry_exhausts_after_max_attempts(openai_model_instance, caplog):
+    """Repeated 503 responses exhaust retries without logging provider text."""
     calls = {"n": 0}
     max_attempts = 3
+    openai_model_instance.client.api_key = "synthetic-provider-key"
 
     def fake_create(stream=True, **kwargs):
         calls["n"] += 1
-        raise _StatusErr(503, "Service Unavailable")
+        raise _StatusErr(503, "Service unavailable for synthetic-provider-key")
 
     openai_model_instance.retry_config = _retry_model_config(max_attempts=max_attempts)
     openai_model_instance.client.chat.completions.create.side_effect = fake_create
@@ -2512,6 +2522,11 @@ def test_retry_exhausts_after_max_attempts(openai_model_instance):
     assert exc_info.value.attempts == max_attempts
     assert calls["n"] == max_attempts
     assert openai_model_instance.last_retry_count == max_attempts - 1
+    assert "event=model_retry_exhausted" in caplog.text
+    assert "synthetic-provider-key" not in caplog.text
+    assert "Service unavailable for [redacted]" in caplog.text
+    assert str(exc_info.value) == "Service unavailable for [redacted]"
+    assert "synthetic-provider-key" not in "".join(traceback.format_exception(exc_info.value))
 
 
 def test_cmsr_001_default_retry_budget_makes_exactly_five_physical_calls(
