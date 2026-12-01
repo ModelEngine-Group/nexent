@@ -24,6 +24,8 @@ def test_defaults_are_authenticated_and_ignore_unrelated_business_configuration(
     assert settings.auth_enabled is True
     assert settings.port == 5013
     assert settings.northbound_url == settings.management_url
+    assert settings.log_dir == ""
+    assert (settings.log_rotation_interval, settings.log_max_bytes, settings.log_backup_count) == (1, 52428800, 30)
     assert not settings.is_speed_mode
     with pytest.raises(IdentityError):
         settings.signing_key()
@@ -32,12 +34,16 @@ def test_defaults_are_authenticated_and_ignore_unrelated_business_configuration(
 def test_explicit_configuration_preserves_issuer_key_and_listener_contract():
     values = {"GATEWAY_HOST": "127.0.0.1", "GATEWAY_PORT": "5099", "GATEWAY_AUTH_ENABLED": "FALSE",
               "GATEWAY_MANAGEMENT_URL": "https://management.test/", "JWT_ISSUER": "custom-issuer",
-              "JWT_SECRET": "secret-fixture", "GATEWAY_SIGNING_SECRET": "signing-fixture", "DEPLOYMENT_VERSION": "speed"}
+              "JWT_SECRET": "secret-fixture", "GATEWAY_SIGNING_SECRET": "signing-fixture", "DEPLOYMENT_VERSION": "speed",
+              "GATEWAY_LOG_DIR": "/mnt/nexent-data/logs/gateway", "LOG_ROTATION_INTERVAL": "3",
+              "LOG_MAX_BYTES": "4096", "LOG_BACKUP_COUNT": "7"}
     settings = load_settings(values)
     assert (settings.host, settings.port, settings.auth_enabled) == ("127.0.0.1", 5099, False)
     assert settings.northbound_url == "https://management.test"
     assert settings.jwt_issuer == "custom-issuer"
     assert settings.signing_key() == "signing-fixture"
+    assert settings.log_dir == "/mnt/nexent-data/logs/gateway"
+    assert (settings.log_rotation_interval, settings.log_max_bytes, settings.log_backup_count) == (3, 4096, 7)
     assert settings.is_speed_mode
     assert "secret-fixture" not in repr(settings) and "signing-fixture" not in repr(settings)
 
@@ -46,6 +52,8 @@ def test_explicit_configuration_preserves_issuer_key_and_listener_contract():
     ("GATEWAY_PORT", "0"), ("GATEWAY_PORT", "65536"), ("GATEWAY_PORT", "1.2"),
     ("GATEWAY_AUTH_ENABLED", "yes"), ("GATEWAY_HOST", " "), ("JWT_ISSUER", ""),
     ("DEPLOYMENT_VERSION", "unknown"),
+    ("LOG_ROTATION_INTERVAL", "0"), ("LOG_ROTATION_INTERVAL", "1.5"),
+    ("LOG_MAX_BYTES", "invalid"), ("LOG_BACKUP_COUNT", "invalid"),
 ])
 def test_invalid_configuration_fails_before_startup(name, value):
     with pytest.raises(ValueError):
@@ -134,12 +142,16 @@ print(json.dumps({'imported':True,'routes':len(app.routes)}))
 def test_launcher_uses_injected_settings_and_does_not_trust_forwarded_headers(monkeypatch):
     from backend.http import gateway_service
 
-    settings = GatewaySettings(host="127.0.0.1", port=5099, jwt_secret="launcher-fixture")
+    settings = GatewaySettings(host="127.0.0.1", port=5099, jwt_secret="launcher-fixture", log_dir="/gateway-logs")
     calls = []
     monkeypatch.setattr(gateway_service, "load_settings", lambda: settings)
+    monkeypatch.setattr(gateway_service, "configure_logging", calls.append)
     monkeypatch.setattr(gateway_service.uvicorn, "run", lambda app, **kwargs: calls.append(kwargs))
     gateway_service.main()
-    assert calls == [{"host": "127.0.0.1", "port": 5099, "log_level": "info", "proxy_headers": False}]
+    assert calls == [
+        settings,
+        {"host": "127.0.0.1", "port": 5099, "log_config": None, "log_level": "info", "proxy_headers": False},
+    ]
 
 
 def test_healthcheck_uses_the_service_listener_port(monkeypatch):

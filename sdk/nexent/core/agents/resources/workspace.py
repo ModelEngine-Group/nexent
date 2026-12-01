@@ -513,7 +513,7 @@ class WorkspaceResources:
                 )
 
 
-    def _pull_file_workspace_from_sandbox(self) -> None:
+    def _pull_file_workspace_from_sandbox(self, *, strict: bool = False) -> None:
         """Copy outputs from every Docker sandbox back to the host workspace."""
         containers = self._sandbox_containers()
         if not containers or not self.workspace_path:
@@ -535,12 +535,14 @@ class WorkspaceResources:
                             raise RuntimeError("Sandbox workspace archive contains an unsupported entry")
                         target = (extraction_root / member.name).resolve()
                         try:
-                            target.relative_to(extraction_root)
+                            target.relative_to(workspace if strict else extraction_root)
                         except ValueError as exc:
                             raise RuntimeError("Sandbox workspace archive escapes the run root") from exc
                         members.append(member)
                     tar.extractall(extraction_root, members=members)
             except Exception as exc:
+                if strict:
+                    raise
                 logger.warning("Failed to copy sandbox workspace back to host: %s", exc)
 
 

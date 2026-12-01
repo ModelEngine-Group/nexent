@@ -216,8 +216,14 @@ services:
     restart: always
     ports:
       - "5013:5013"
+    volumes:
+      - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
     environment:
       TZ: "${TZ:-Asia/Shanghai}"
+      GATEWAY_LOG_DIR: "/mnt/nexent-data/logs/gateway"
+      LOG_ROTATION_INTERVAL: "${LOG_ROTATION_INTERVAL:-1}"
+      LOG_MAX_BYTES: "${LOG_MAX_BYTES:-52428800}"
+      LOG_BACKUP_COUNT: "${LOG_BACKUP_COUNT:-30}"
       POSTGRES_HOST: "${POSTGRES_HOST:-nexent-postgresql}"
       POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
       POSTGRES_DB: "${POSTGRES_DB:-nexent}"
@@ -262,10 +268,15 @@ services:
       - "${NEXENT_WEB_PORT:-3000}:3000"
     volumes:
       - ${ROOT_DIR}/project-config:/mnt/nexent-data/project-config
+      - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
     env_file:
       - ../../env/.env
     environment:
       - TZ=${TZ:-Asia/Shanghai}
+      - WEB_LOG_DIR=/mnt/nexent-data/logs/web
+      - LOG_ROTATION_INTERVAL=${LOG_ROTATION_INTERVAL:-1}
+      - LOG_MAX_BYTES=${LOG_MAX_BYTES:-52428800}
+      - LOG_BACKUP_COUNT=${LOG_BACKUP_COUNT:-30}
       - HTTP_BACKEND=http://nexent-gateway:5013
       - WS_BACKEND=ws://nexent-gateway:5013
       - RUNTIME_HTTP_BACKEND=http://nexent-gateway:5013
@@ -355,6 +366,11 @@ services:
     restart: always
     networks:
       - nexent
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   nexent-minio:
     image: ${MINIO_IMAGE}

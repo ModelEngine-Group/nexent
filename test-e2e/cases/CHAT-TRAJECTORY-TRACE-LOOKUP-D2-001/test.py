@@ -5,6 +5,7 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from secrets import token_hex
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from uuid import uuid4
@@ -12,8 +13,12 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import insert
 from sqlalchemy.schema import CreateSchema
 
+from contracts.constants import environment
+from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
+from gateway.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.rdb.account_record import UserAccount, UserTenant
 from infrastructure.rdb.base import SCHEMA, TableBase
 from infrastructure.rdb.client import db_client, get_db_session
@@ -21,6 +26,9 @@ from infrastructure.rdb.conversation_record import ConversationMessage, Conversa
 from infrastructure.rdb.trajectory.capture import CaptureCatalog
 from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
 from management.db.agent.models import AgentInfo
+from management.db.conversation.models import (
+    ConversationMessageUnit, ConversationShare, ConversationSourceImage, ConversationSourceSearch,
+)
 from nexent.core.concurrency import LanePolicy, ThreadManager
 from ops.api import trajectory as api
 from ops.db.trajectory.catalog import TrajectoryCatalog
@@ -65,8 +73,10 @@ def update_row(model, row_id, **values):
 @pytest.fixture
 def lookup(tmp_path, monkeypatch):
     with isolated_product_database(), TemporaryDirectory(dir=tmp_path) as directory:
-        root = Path(directory)
-        models = (AgentInfo, UserAccount, UserTenant, ConversationRecord, ConversationMessage)
+        workspace = Path(directory)
+        root = workspace / "trajectory"
+        models = (AgentInfo, UserAccount, UserTenant, ConversationRecord, ConversationMessage,
+                  ConversationMessageUnit, ConversationShare, ConversationSourceImage, ConversationSourceSearch)
         tables = [model.__table__ for model in models]
         with db_client.engine.begin() as connection:
             connection.execute(CreateSchema(SCHEMA, if_not_exists=True))
@@ -101,22 +111,26 @@ def lookup(tmp_path, monkeypatch):
         manager.start()
         try:
             with TestClient(app) as client:
-                yield SimpleNamespace(client=client, store=store, root=root, now=now)
+                yield SimpleNamespace(client=client, manager=manager, store=store, root=root,
+                                      upload_dir=workspace / "uploads", now=now)
         finally:
             asyncio.run(manager.shutdown(timeout=5))
             assert manager.state.value == "closed"
+            assert manager.snapshot().active_count == 0
+    assert not workspace.exists()
 
 
-def archive_run(lookup, conversation, message, *, agent="101", gap=False):
+def archive_run(lookup, conversation, message, *, agent="101", gap=False, output="fixture answer", extra_outputs=()):
     identity = CaptureIdentity("tenant-a", "owner", conversation, agent)
     run, root, child, nested, sibling = (str(uuid4()) for _ in range(5))
     trace_id = uuid4().hex
     start = lookup.now[0] - timedelta(seconds=2)
     start_ns = int(start.timestamp() * 1e9)
     spans = []
-    for index, (node, parent, kind) in enumerate(
-        ((root, None, "AGENT"), (child, 1, "AGENT"), (nested, 2, "LLM"), (sibling, 1, "LLM")), start=1
-    ):
+    entries = [(root, None, "AGENT", output), (child, 1, "AGENT", "child result"),
+               (nested, 2, "LLM", "child result"), (sibling, 1, "LLM", "child result")]
+    entries.extend((str(uuid4()), 1, "LLM", extra) for extra in extra_outputs)
+    for index, (node, parent, kind, body) in enumerate(entries, start=1):
         values = {
             "tenant.id": identity.tenant_id,
             "nexent.owner_user_id": identity.owner_user_id,
@@ -125,14 +139,19 @@ def archive_run(lookup, conversation, message, *, agent="101", gap=False):
             "nexent.trace_id": conversation,
             "nexent.trajectory_id": run,
             "nexent.record_id": node,
+            "nexent.invocation_id": child if node in {child, nested} else root,
             "openinference.span.kind": kind,
-            "output.value": "fixture answer" if node == root else "child result",
+            "output.value": body,
         }
+        if node in {child, nested}:
+            values["nexent.parent_invocation_id"] = root
+        if kind == "LLM":
+            values["nexent.attempt_id"] = node
         span = {
             "traceId": trace_id,
             "spanId": f"{index:016x}",
             "name": "Fixture Agent" if kind == "AGENT" else "Fixture model",
-            "startTimeUnixNano": str(start_ns),
+            "startTimeUnixNano": str(start_ns + index * 1000),
             "endTimeUnixNano": str(start_ns + 1_000_000_000),
             "kind": 1,
             "status": {"code": 1},
@@ -149,7 +168,8 @@ def archive_run(lookup, conversation, message, *, agent="101", gap=False):
         if gap:
             writer.mark_incomplete("queue_full")
         writer.finish("completed", finished_at=lookup.now[0])
-    return SimpleNamespace(id=run, identity=identity, parents={root: None, child: root, nested: child, sibling: root})
+    parents = {node: entries[parent - 1][0] if parent is not None else None for node, parent, _, _ in entries}
+    return SimpleNamespace(id=run, identity=identity, parents=parents, root=root, child=child, nested=nested)
 
 
 def get(lookup, conversation, suffix="", *, actor="ops", **params):
@@ -166,6 +186,8 @@ def data(response):
 
 
 def test_trace_lookup_keeps_pg_identity_and_first_archive_directory(lookup):
+    with get_db_session() as session:
+        session.add(AgentInfo(agent_id=101, tenant_id="tenant-a", name="Deleted fixture Agent", delete_flag="Y"))
     conversation = add_conversation()
     first = archive_run(lookup, conversation, add_message(conversation, "first"))
     update_row(ConversationRecord, conversation, agent_id=202)
@@ -186,6 +208,15 @@ def test_trace_lookup_keeps_pg_identity_and_first_archive_directory(lookup):
     nodes = data(get(lookup, conversation, "/snapshot", trajectory_id=first.id))["nodes"]
     assert {node["id"]: node["parent_id"] for node in nodes} == first.parents
     assert sum(node["kind"] == "model" for node in nodes) == 2
+    by_id = {node["id"]: node for node in nodes}
+    assert by_id[first.nested]["attributes"] == {
+        "nexent.invocation_id": first.child,
+        "nexent.parent_invocation_id": first.root,
+        "nexent.attempt_id": first.nested,
+    }
+    assert {node["attributes"]["nexent.attempt_id"] for node in nodes if node["kind"] == "model"} == {
+        node["id"] for node in nodes if node["kind"] == "model"
+    }
 
     unknown = add_conversation(agent=None)
     no_agent = archive_run(lookup, unknown, add_message(unknown, "without a root agent"), agent=None)
@@ -247,6 +278,213 @@ def test_trace_lookup_pg_message_cursor_and_content_version(lookup):
     assert get(lookup, conversation, reference, limit=1048577).status_code == 422
 
 
+def test_trace_lookup_long_messages_enforce_page_and_body_budgets(lookup):
+    conversation = add_conversation()
+    body = "首😀\n" * 150_000
+    large = add_message(conversation, body)
+    with get_db_session() as session:
+        session.execute(insert(ConversationMessage), [
+            {"conversation_id": int(conversation), "message_role": "user", "message_content": "汉😀" * 900}
+            for _ in range(405)
+        ])
+        expected = [str(message_id) for message_id, in session.query(ConversationMessage.message_id)
+                    .filter_by(conversation_id=int(conversation)).order_by(ConversationMessage.message_id)]
+
+    default = get(lookup, conversation, include="messages")
+    default_page = data(default)
+    assert len(default_page["messages"]) == 50
+    assert len(default.content) <= 2 * 1024 * 1024
+    content_id = default_page["messages"][0]["content_id"]
+    assert default_page["messages"][0]["message_id"] == large
+    assert default_page["messages"][0]["byte_count"] == len(body.encode())
+
+    cursor, seen = None, []
+    for expected_count in (200, 200, 6):
+        params = {"message_cursor": cursor} if cursor else {}
+        response = get(lookup, conversation, include="messages", limit=200, **params)
+        page = data(response)
+        assert len(response.content) <= 2 * 1024 * 1024
+        assert len(page["messages"]) == expected_count
+        assert all(len(message["preview"].encode()) <= 4096 for message in page["messages"])
+        assert page["coverage"]["chat"]["message_id_upper"] == expected[-1]
+        seen.extend(message["message_id"] for message in page["messages"])
+        cursor = page["message_cursor"]
+    assert cursor is None and seen == expected
+
+    offset, chunks = 0, []
+    for _ in range(2):
+        part = data(get(lookup, conversation, "/contents/" + content_id, offset=offset))
+        text = part["text"]
+        chunks.append(text)
+        assert 0 < len(text.encode()) <= 1024 * 1024
+        offset += len(text.encode())
+        assert part["next_offset"] == offset
+    assert "".join(chunks) == body
+
+    with get_db_session() as session:
+        session.query(ConversationMessage).filter_by(conversation_id=int(conversation)).filter(
+            ConversationMessage.message_id != int(large)
+        ).update({ConversationMessage.message_content: "\x01" * 4096})
+    escaped = get(lookup, conversation, include="messages", limit=200)
+    assert escaped.status_code == 503
+    assert escaped.headers["retry-after"] == "2"
+    assert escaped.json() == {"detail": {"code": "conversation_page_budget_exceeded"}}
+    smaller = get(lookup, conversation, include="messages", limit=50)
+    assert len(smaller.content) <= 2 * 1024 * 1024
+    assert [message["message_id"] for message in data(smaller)["messages"]] == expected[:50]
+
+
+def test_trace_lookup_run_pages_keep_publication_and_invalidate_after_cleanup(lookup):
+    conversation = add_conversation()
+    old = archive_run(lookup, conversation, add_message(conversation, "about to expire"))
+    lookup.now[0] += timedelta(days=29)
+    published = [old, *[archive_run(lookup, conversation, add_message(conversation, f"turn {index}"))
+                        for index in range(1, 203)]]
+    default = get(lookup, conversation)
+    first = data(default)
+    assert len(first["executions"]) == 50
+    assert len(default.content) <= 2 * 1024 * 1024
+    page_response = get(lookup, conversation, limit=200)
+    page = data(page_response)
+    assert len(page["executions"]) == 200
+    assert len(page_response.content) <= 2 * 1024 * 1024
+    newest = archive_run(lookup, conversation, add_message(conversation, "outside the snapshot"))
+    next_page = data(get(lookup, conversation, limit=200, cursor=page["next_cursor"]))
+    assert next_page["next_cursor"] is None
+    assert [run["trajectory_id"] for run in page["executions"] + next_page["executions"]] == [
+        run.id for run in published
+    ]
+    fresh_page = data(get(lookup, conversation, limit=200))
+    fresh_tail = data(get(lookup, conversation, limit=200, cursor=fresh_page["next_cursor"]))
+    assert fresh_tail["executions"][-1]["trajectory_id"] == newest.id
+
+    archived = data(get(lookup, conversation, "/snapshot", trajectory_id=old.id))
+    root = next(node for node in archived["nodes"] if node["id"] == old.root)
+    content = "/contents/" + root["output"]["content_id"]
+    lookup.now[0] += timedelta(days=2)
+    assert lookup.store.cleanup(old.identity)["deleted_runs"] == 1
+    stale = get(lookup, conversation, cursor=page["next_cursor"])
+    assert stale.status_code == 409 and stale.json() == {"detail": {"code": "snapshot_reset"}}
+    assert get(lookup, conversation, content).status_code == 410
+    refreshed = data(get(lookup, conversation, include="messages"))
+    assert refreshed["messages"][0]["preview"] == "about to expire"
+    assert refreshed["coverage"]["chat"]["complete"]
+
+
+@pytest.mark.parametrize("wide", [False, True], ids=["node-count", "node-bytes"])
+def test_trace_lookup_snapshot_segments_respect_count_and_byte_budgets(lookup, wide):
+    conversation = add_conversation()
+    message = add_message(conversation, "archive budget input")
+    outputs = ["汉" * 5461] * 270 if wide else ["child output"] * 505
+    body = "档😀\n" * 150_000 if wide else "fixture answer"
+    recorded = archive_run(lookup, conversation, message, output=body, extra_outputs=outputs)
+    suffix = "/snapshot"
+    params = {"trajectory_id": recorded.id}
+    assert get(lookup, conversation, suffix, limit=501, **params).status_code == 422
+
+    cursor, seen = None, []
+    for _ in range(4):
+        response = get(lookup, conversation, suffix, limit=500,
+                       **params, **({"cursor": cursor} if cursor else {}))
+        page = data(response)
+        assert len(response.content) <= 8 * 1024 * 1024
+        assert len(page["nodes"]) + len(page["context_nodes"]) <= 500
+        if not cursor:
+            assert page["next_cursor"]
+            if wide:
+                assert len(response.content) > 7 * 1024 * 1024
+                root = next(node for node in page["nodes"] if node["id"] == recorded.root)
+                body_ref = "/contents/" + root["output"]["content_id"]
+                first = data(get(lookup, conversation, body_ref))
+                tail = data(get(lookup, conversation, body_ref, offset=first["next_offset"]))
+                assert not first["complete"] and tail["complete"]
+                assert 0 < len(first["text"].encode()) <= 1024 * 1024
+                assert 0 < len(tail["text"].encode()) <= 1024 * 1024
+                assert first["text"] + tail["text"] == body
+        else:
+            root, = [node for node in page["context_nodes"] if node["parent_id"] is None]
+            assert root["id"] == page["root_node_id"]
+        seen.extend(node["id"] for node in page["nodes"])
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+    assert cursor is None
+    assert len(seen) == len(recorded.parents) and set(seen) == set(recorded.parents)
+
+
+def test_trace_lookup_signed_share_cannot_read_private_trajectory(lookup, monkeypatch):
+    # The file service creates its upload directory when the routes are imported.
+    monkeypatch.setattr(environment, "UPLOAD_FOLDER", str(lookup.upload_dir))
+    from management.api.conversation import conversation_management, conversation_share
+    from management.services.permission.identity.session import get_current_user_context
+
+    monkeypatch.setattr(environment, "GATEWAY_AUTH_ENABLED", True)
+    monkeypatch.setattr(environment, "GATEWAY_SIGNING_SECRET", token_hex(32))
+    monkeypatch.setattr(api, "get_current_user_context", get_current_user_context)
+    management = FastAPI()
+    management.include_router(conversation_management.router)
+    management.include_router(conversation_share.router)
+    management.add_middleware(GatewayIdentityMiddleware, audience="management")
+    ops = FastAPI()
+    ops.include_router(api.router)
+    ops.state.thread_manager = lookup.manager
+    ops.add_middleware(GatewayIdentityMiddleware, audience="ops")
+
+    conversation = add_conversation()
+    message = add_message(conversation, "private conversation message")
+    recorded = archive_run(lookup, conversation, message)
+    token = uuid4().hex
+    frozen = {"message": [{"role": "user", "message": "public snapshot"}]}
+    with get_db_session() as session:
+        session.add(ConversationShare(share_token=token, conversation_id=int(conversation), tenant_id="tenant-a",
+                                      snapshot_json=frozen, status="active"))
+    archive = next(lookup.root.rglob(f"{recorded.id}.otlp.jsonl"))
+    original_archive = archive.read_bytes()
+
+    owner = {"user_id": "owner", "tenant_id": "tenant-a", "kind": "session", "user_roles": ["USER"]}
+    admin = {"user_id": "ops", "tenant_id": "tenant-a", "kind": "session", "user_roles": ["OPS"]}
+    legacy_path = f"/conversation/{conversation}"
+    share_path = f"/share/{token}"
+    trajectory_path = f"/trajectory/conversations/{conversation}"
+    share_headers = {IDENTITY_HEADER: sign_identity(None, "management", "GET", share_path, b"")}
+
+    def signed_get(client, audience, path, identity, **params):
+        request = client.build_request("GET", path, params=params)
+        request.headers[IDENTITY_HEADER] = sign_identity(identity, audience, "GET", path, request.url.query)
+        return client.send(request)
+
+    with TestClient(management) as legacy, TestClient(ops) as trajectories:
+        before = data(signed_get(legacy, "management", legacy_path, owner))
+        history, = before
+        assert history["conversation_id"] == conversation
+        row, = history["message"]
+        assert row["message_id"] == int(message) and row["message"] == "private conversation message"
+        public = data(legacy.get(share_path, headers=share_headers))
+        assert public["conversation_id"] == int(conversation) and public["snapshot"] == frozen
+
+        detail = data(signed_get(trajectories, "ops", trajectory_path, admin, include="messages"))
+        assert detail["trace_id"] == detail["conversation_id"] == history["conversation_id"]
+        reference = detail["messages"][0]["content_id"]
+        for suffix, params in (("", {}), ("/snapshot", {"trajectory_id": recorded.id}),
+                               (f"/contents/{reference}", {})):
+            path = trajectory_path + suffix
+            for headers in (share_headers, {"Authorization": f"Bearer {token}"}):
+                denied = trajectories.get(path, headers=headers, params=params)
+                assert denied.status_code == 401
+                assert denied.json() == {"message": "Gateway identity required or invalid"}
+            denied = signed_get(trajectories, "ops", path, owner, **params)
+            assert denied.status_code == 403 and denied.json() == {"detail": {"code": "administrator_required"}}
+        assert data(signed_get(legacy, "management", legacy_path, owner)) == before
+
+        unarchived = add_conversation()
+        add_message(unarchived, "legacy history without a capture")
+        legacy_history, = data(signed_get(legacy, "management", f"/conversation/{unarchived}", owner))
+        unarchived_detail = data(signed_get(trajectories, "ops", f"/trajectory/conversations/{unarchived}", admin))
+        assert unarchived_detail["availability"] == "not_captured"
+        assert unarchived_detail["trace_id"] == legacy_history["conversation_id"] == unarchived
+    assert archive.read_bytes() == original_archive
+
+
 def test_trace_lookup_retention_reports_separate_archive_and_chat_coverage(lookup):
     conversation = add_conversation()
     first = archive_run(lookup, conversation, add_message(conversation, "first"))
@@ -302,6 +540,8 @@ def test_trace_lookup_rechecks_committed_owner_and_preserves_other_conversations
     wrong_actor = get(lookup, own, reference, actor="other")
     assert wrong_actor.status_code == 422
     assert wrong_actor.json() == get(lookup, own, reference + "x").json()
+    invalid_source = get(lookup, own, "/contents/" + view["snapshot_id"])
+    assert invalid_source.status_code == 422 and invalid_source.json() == wrong_actor.json()
     for actor in ("owner", "dev"):
         assert get(lookup, own, reference, actor=actor).status_code == 403
     assert get(lookup, canary, reference).status_code == 404

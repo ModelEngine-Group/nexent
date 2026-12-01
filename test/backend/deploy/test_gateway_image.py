@@ -90,7 +90,12 @@ def test_compose_gateway_has_no_business_dependencies(filename):
     assert gateway["environment"]["GATEWAY_AUTH_ENABLED"] == "true"
     assert "JWT_ISSUER" in gateway["environment"]
     assert "JWT_SECRET" in gateway["environment"]
-    assert not {"env_file", "volumes", "user", "command"} & gateway.keys()
+    assert gateway["environment"].get("GATEWAY_LOG_DIR") == "/mnt/nexent-data/logs/gateway"
+    assert gateway["environment"].get("LOG_ROTATION_INTERVAL") == "${LOG_ROTATION_INTERVAL:-1}"
+    assert gateway["environment"].get("LOG_MAX_BYTES") == "${LOG_MAX_BYTES:-52428800}"
+    assert gateway["environment"].get("LOG_BACKUP_COUNT") == "${LOG_BACKUP_COUNT:-30}"
+    assert gateway["volumes"] == ["${ROOT_DIR}/logs:/mnt/nexent-data/logs"]
+    assert not {"env_file", "user", "command"} & gateway.keys()
     assert set(gateway["depends_on"]) == {"nexent-config", "nexent-runtime"}
     assert gateway["healthcheck"]["test"] == ["CMD", "python", "-m", "gateway.healthcheck"]
     mcp = compose["services"]["nexent-mcp"]
