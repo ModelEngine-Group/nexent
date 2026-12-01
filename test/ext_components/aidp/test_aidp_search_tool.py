@@ -139,6 +139,8 @@ def aidp_tool(aidp_module, mock_observer):
         related_search_enable=True,
         score_threshold=0.7,
         top_k=2,
+        hybrid_top_k=1,
+        graph_top_k=1,
         multi_modal=True,
         observer=mock_observer,
     )
@@ -246,13 +248,9 @@ class TestAidpSearchToolInit:
 
         assert "kds_list must be a valid JSON array" in str(exc_info.value)
 
-    def test_init_reads_official_legacy_method_without_revalidation(self, aidp_module, mock_observer, monkeypatch):
+    def test_init_reads_official_legacy_method(self, aidp_module, mock_observer):
         mock_client = MagicMock()
         aidp_module.http_client_manager.get_sync_client.return_value = mock_client
-
-        def unexpected(*args, **kwargs):
-            raise AssertionError("Persisted retrieval configuration must not be revalidated")
-        monkeypatch.setattr(aidp_module, "validate_config", unexpected, raising=False)
         tool = aidp_module.AidpSearchTool(
                 server_url="https://aidp.example.com",
                 api_key="jwt-token",
@@ -304,8 +302,8 @@ class TestAidpSearchToolForward:
                 "topk": 2,
                 "multi_modal_enable": True,
                 "query_expansion_enable": False,
-                "hybrid_search_config": {"hybrid_top_k": 0, "vector_candidates": 10, "full_text_candidates": 10, "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0},
-                "graph_search_config": {"graph_top_k": 0, "graph_score_threshold": 0.0, "graph_reranking_enable": True},
+                "hybrid_search_config": {"hybrid_top_k": 1, "vector_candidates": 10, "full_text_candidates": 10, "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0},
+                "graph_search_config": {"graph_top_k": 1, "graph_score_threshold": 0.0, "graph_reranking_enable": True},
                 "reranking_mode": "high_accuracy",
             },
         )
@@ -540,6 +538,90 @@ class TestAidpBuildImageUrl:
         assert model_results[0]["text"] == "Description "
         assert ui_results[0]["text"] == "Description "
         assert images_url == []
+
+
+class TestAidpFileIdentityAndNorthboundDownload:
+    """Original-file identity and the northbound-only model download link."""
+
+    FILE_UUID = "11111111-2222-4333-8444-555555555555"
+
+    @classmethod
+    def _records(cls):
+        identity = {"kds_id": "kb-42", "file_uuid": cls.FILE_UUID}
+        return [
+            {
+                "id": "chunk-1",
+                "chunk_type": "text",
+                "title": "Manual.pdf",
+                "text": "first chunk",
+                "file_url": "",
+                "metadata": dict(identity),
+            },
+            {
+                "id": "chunk-2",
+                "chunk_type": "text",
+                "title": "Manual.pdf",
+                "text": "second chunk of the same file",
+                "file_url": "",
+                "metadata": dict(identity),
+            },
+            {
+                "id": "chunk-3",
+                "chunk_type": "text",
+                "title": "No identity.pdf",
+                "text": "the metadata has no locator",
+                "file_url": "kb-42/data/picture.png",
+                "metadata": {"source": "doc"},
+            },
+        ]
+
+    def test_identity_is_projected_to_the_page_reference_only(self, aidp_tool):
+        aidp_tool.top_k = 3
+        ui_results, model_results, _ = aidp_tool._process_records(self._records())
+
+        assert ui_results[0]["score_details"]["kds_id"] == "kb-42"
+        assert ui_results[0]["score_details"]["file_uuid"] == self.FILE_UUID
+        assert "kds_id" not in ui_results[2]["score_details"]
+        assert "file_uuid" not in ui_results[2]["score_details"]
+        assert all("northbound_api_download_url" not in item for item in model_results)
+        assert all("northbound_api_download_url" not in item for item in ui_results)
+
+    def test_northbound_link_is_model_only_and_stable_per_file(self, aidp_tool):
+        aidp_tool.top_k = 3
+        aidp_tool.set_northbound_download("https://api.example.com/api/")
+        ui_results, model_results, _ = aidp_tool._process_records(self._records())
+
+        expected = (
+            "https://api.example.com/api/nb/v1/knowledge-bases/kb-42/files/"
+            f"{self.FILE_UUID}/download"
+        )
+        assert model_results[0]["northbound_api_download_url"] == expected
+        assert model_results[1]["northbound_api_download_url"] == expected
+        assert "northbound_api_download_url" not in model_results[2]
+        assert all("northbound_api_download_url" not in item for item in ui_results)
+
+    def test_invalid_northbound_base_degrades_to_no_link(self, aidp_tool):
+        aidp_tool.set_northbound_download("not-a-url")
+        _, model_results, _ = aidp_tool._process_records(self._records())
+
+        assert all("northbound_api_download_url" not in item for item in model_results)
+
+    def test_path_segments_are_encoded(self, aidp_tool):
+        aidp_tool.set_northbound_download("https://api.example.com")
+        _, model_results, _ = aidp_tool._process_records(
+            [
+                {
+                    "id": "chunk-1",
+                    "title": "x",
+                    "text": "x",
+                    "metadata": {"kds_id": "kb/42", "file_uuid": "uuid 1"},
+                }
+            ]
+        )
+
+        assert model_results[0]["northbound_api_download_url"].endswith(
+            "/knowledge-bases/kb%2F42/files/uuid%201/download"
+        )
 
 
 class TestAidpSearchToolWhitelist:

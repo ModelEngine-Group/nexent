@@ -5,6 +5,8 @@
 from pathlib import Path
 
 import pytest
+
+from nexent.core.agents.prompt.policies import common_behavior_guidance
 from nexent.core.agents.prompt import AgentPromptComposer
 from nexent.core.prompts import load_prompt
 
@@ -53,7 +55,8 @@ def test_ut_be_dpr_001_fixed_sections_are_complete_and_localized(language, is_ma
         if language == "zh" else
         "Follow the user's requested response format strictly; do not add headings, paragraphs, or fields the user did not request.\n"
     )
-    assert format_override in composer.render_system_section("final_answer_guidance")
+    assert format_override in common_behavior_guidance(language)
+    assert format_override not in composer.render_system_section("final_answer_guidance")
     assert composer.render_system_section("sandbox_workspace_guidance")
     assert composer.render_system_section("self_verification_guidance")
     assert composer.render_system_section("skill_usage")
@@ -152,7 +155,7 @@ def test_ut_be_cftp_002_production_prompts_use_only_the_final_tag_contract():
     prompt_paths = [
         *template_dir.glob("*/agent/agent_manager.yaml"),
         *template_dir.glob("*/agent/agent_worker.yaml"),
-        *template_dir.glob("*/meta/nl2agent.yaml"),
+        *template_dir.glob("*/core/nl2agent.yaml"),
         *template_dir.glob("*/meta/nl2skill_*.yaml"),
         *template_dir.glob("*/meta/generate_prompt.yaml"),
     ]
@@ -164,6 +167,12 @@ def test_ut_be_cftp_002_production_prompts_use_only_the_final_tag_contract():
         assert "<final>" not in content, path
         assert "</final>" not in content, path
         assert "final_answer(" not in content, path
+    for language in ("en", "zh"):
+        business = load_prompt(language, "meta/nl2agent")["system_prompt"]
+        protocol = load_prompt(language, "core/nl2agent")
+        assert "<final_answer>" in protocol["smolagents_final"]
+        for content in (business, protocol["native"], protocol["native_examples"], protocol["jiuwen_final"]):
+            assert "<final_answer>" not in content
 
 
 def test_ut_be_dpr_004_orphan_yaml_field_is_rejected():
@@ -323,7 +332,7 @@ def test_ut_be_dpr_008_final_stage_and_verifier_keep_their_runtime_contract(
 
     verification_source = (
         Path(__file__).parents[3]
-        / "sdk" / "nexent" / "core" / "agents" / "verification.py"
+        / "sdk" / "nexent" / "core" / "agents" / "cores" / "smolagents" / "verification.py"
     ).read_text(encoding="utf-8")
     assert "def _build_verifier_messages(" in verification_source
     assert 'load_prompt("en", "agent/answer_verifier")' in verification_source

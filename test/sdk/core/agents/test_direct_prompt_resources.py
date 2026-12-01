@@ -112,7 +112,10 @@ def test_ut_sdk_fps_009_special_names_and_no_redundant_automation_path():
     assert not (PROMPTS / "en/memory/dreaming_user_memory.yaml").exists()
     resources = list(PROMPTS.rglob("*.yaml"))
     expected = json.loads((ROOT / "test/assets/sdk_prompt_migration_hashes.json").read_text(encoding="utf-8"))
-    assert {path.relative_to(PROMPTS).as_posix() for path in resources} == set(expected)
+    shared_response_resources = {
+        f"{language}/agent/response_style.yaml" for language in ("zh", "en")
+    }
+    assert {path.relative_to(PROMPTS).as_posix() for path in resources} == set(expected) | shared_response_resources
     for resource in resources:
         if resource.stem.startswith(("nl2agent", "nl2skill", "agent_manager", "agent_worker")):
             continue
@@ -123,7 +126,7 @@ def test_ut_sdk_fps_010_meta_and_agent_paths_replace_old_layout():
     """UT-SDK-FPS-010: renamed resources are unique and the old folders vanish."""
     expected = {
         "meta/generate_greeting", "meta/generate_prompt", "meta/optimize_prompt",
-        "meta/nl2agent", "meta/nl2skill",
+        "meta/nl2agent", "core/nl2agent", "meta/nl2skill",
         "agent/generate_chat_title", "agent/agent_worker", "agent/agent_manager",
     }
     from nexent.core.prompts import load_prompt
@@ -144,8 +147,7 @@ def test_ut_sdk_fps_011_languages_have_matching_paths_fields_and_jinja_variables
     en_paths = {p.relative_to(PROMPTS / "en") for p in (PROMPTS / "en").rglob("*.yaml")}
     zh_paths = {p.relative_to(PROMPTS / "zh") for p in (PROMPTS / "zh").rglob("*.yaml")}
     assert en_paths == zh_paths
-    assert len(en_paths) == 36
-    assert en_paths == zh_paths
+    assert len(en_paths) == 38
 
     def flatten(value, prefix=""):
         if isinstance(value, dict):
@@ -212,7 +214,7 @@ def test_ut_sdk_fps_012_tool_policy_registry_is_active_not_a_prompt_alias():
     assert set(result.execution_tools) == {"visible", "hidden"}
     assert result.audit["policy_version"] == "p1"
     assert "prompt_registry" in (ROOT / "backend/management/services/agent/preparation/compiler.py").read_text(encoding="utf-8")
-    assert "prompt_registry" in (ROOT / "sdk/nexent/core/agents/nexent_agent.py").read_text(encoding="utf-8")
+    assert "prompt_registry" in (ROOT / "sdk/nexent/core/agents/cores/smolagents/agent.py").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("source", ["Heading\n", "\nHeading\n\n", "Text {{ value }}\n"])

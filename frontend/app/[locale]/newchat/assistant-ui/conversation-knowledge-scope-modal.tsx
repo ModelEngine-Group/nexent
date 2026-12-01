@@ -3,7 +3,6 @@
 "use client";
 
 import { ResourcePickerPresentation } from "@/features/workbench/components/ResourcePickerPresentation";
-import { ResourceTagFilter } from "@/features/workbench/components/ResourceTagFilter";
 import { useResourceTags } from "@/features/workbench/hooks/useResourceTags";
 
 import { ResourceSelectionActions } from "@/features/workbench/components/ResourceSelectionActions";
@@ -34,12 +33,21 @@ import type {
   KnowledgeCapabilities,
   KnowledgeScopeEffectivePreview,
 } from "@/types/knowledgeScope";
-import { DEFAULT_CONVERSATION_KNOWLEDGE_SCOPE } from "@/types/knowledgeScope";
+import {
+  DEFAULT_CONVERSATION_KNOWLEDGE_SCOPE,
+  EMPTY_AIDP_METADATA_FILTER,
+  normalizeAidpMetadataFilter,
+  withAidpMetadataFilter,
+} from "@/types/knowledgeScope";
+import { AdvancedMetadataFilter } from "./advanced-metadata-filter";
 import { ResourceCard } from "@/features/workbench";
 import { KnowledgeSelectionList } from "@/components/resource-picker/KnowledgeSelectionList";
+import { ResourceTagFilterControl } from "@/components/resource-picker/ResourceTagFilterControl";
+import drawerStyles from "@/components/resource-picker/ResourcePickerDrawer.module.css";
 import { WorkbenchResourceDrawer } from "@/features/workbench/components/WorkbenchResourceDrawer";
 import { RESOURCE_PAGE_SIZE } from "@/features/workbench/components/ResourcePagination";
 import { RestoreDefaultsButton } from "@/features/workbench/components/RestoreDefaultsButton";
+import type { ComposerKnowledgeBase } from "@/hooks/chat/useComposerResources";
 
 interface ConversationKnowledgeScopeModalProps {
   open: boolean;
@@ -47,6 +55,11 @@ interface ConversationKnowledgeScopeModalProps {
   disabled?: boolean;
   value: ConversationKnowledgeScope | null;
   capabilities: KnowledgeCapabilities | null;
+  onRetryCapabilities?: () => void;
+  capabilitiesPending?: boolean;
+  capabilitiesUnavailable?: boolean;
+  requireEnabledSource?: boolean;
+  onCatalogLoaded?: (bases: ComposerKnowledgeBase[]) => void;
   onCancel: () => void;
   onConfirm: (
     scope: ConversationKnowledgeScope,
@@ -56,14 +69,21 @@ interface ConversationKnowledgeScopeModalProps {
 
 const copyScope = (
   value: ConversationKnowledgeScope | null
-): ConversationKnowledgeScope =>
-  JSON.parse(
+): ConversationKnowledgeScope => {
+  const scope = JSON.parse(
     JSON.stringify({
       schema_version: 1,
       local: (value || DEFAULT_CONVERSATION_KNOWLEDGE_SCOPE).local,
       aidp: (value || DEFAULT_CONVERSATION_KNOWLEDGE_SCOPE).aidp,
     })
   ) as ConversationKnowledgeScope;
+  if (scope.aidp.metadata_filter) {
+    scope.aidp.metadata_filter = normalizeAidpMetadataFilter(
+      scope.aidp.metadata_filter
+    );
+  }
+  return scope;
+};
 
 const normalizeScopeForSource = (
   value: ConversationKnowledgeScope | null,
@@ -74,32 +94,29 @@ const normalizeScopeForSource = (
   if (scope.local.mode === "disabled" && scope.aidp.mode === "disabled") {
     return scope;
   }
-  if (source === "local" && scope.local.mode === "inherit") {
-    return {
-      schema_version: 1,
-      local: { mode: "inherit", knowledge_ids: [] },
-      aidp: { mode: "disabled", kds_ids: [] },
-    };
+  if (source === "local") {
+    if (scope.local.mode === "override") {
+      return { ...scope, aidp: { mode: "disabled", kds_ids: [] } };
+    }
+    if (scope.local.mode === "inherit") {
+      return {
+        schema_version: 1,
+        local: { mode: "inherit", knowledge_ids: [] },
+        aidp: { mode: "disabled", kds_ids: [] },
+      };
+    }
   }
-  if (source === "aidp" && scope.aidp.mode === "inherit") {
-    return {
-      ...scope,
-      schema_version: 1,
-      local: { mode: "disabled", knowledge_ids: [] },
-      aidp: { mode: "inherit", kds_ids: [] },
-    };
-  }
-  if (source === "local" && scope.local.mode === "override") {
-    return {
-      ...scope,
-      aidp: { mode: "disabled", kds_ids: [] },
-    };
-  }
-  if (source === "aidp" && scope.aidp.mode === "override") {
-    return {
-      ...scope,
-      local: { mode: "disabled", knowledge_ids: [] },
-    };
+  if (source === "aidp") {
+    if (scope.aidp.mode === "override") {
+      return { ...scope, local: { mode: "disabled", knowledge_ids: [] } };
+    }
+    if (scope.aidp.mode === "inherit") {
+      return {
+        ...scope,
+        local: { mode: "disabled", knowledge_ids: [] },
+        aidp: { mode: "inherit", kds_ids: [] },
+      };
+    }
   }
   return {
     schema_version: 1,
@@ -114,6 +131,11 @@ export const ConversationKnowledgeScopeModal: FC<
   open,
   value,
   capabilities,
+  onRetryCapabilities,
+  capabilitiesPending = false,
+  capabilitiesUnavailable = false,
+  requireEnabledSource = false,
+  onCatalogLoaded,
   onCancel,
   onConfirm,
   presentation = "modal",
@@ -123,7 +145,9 @@ export const ConversationKnowledgeScopeModal: FC<
   const router = useRouter();
   const { enableAidpKnowledge, isDeploymentReady } = useDeployment();
   const { user } = useAuthorizationContext();
-  const { data: groupListData } = useGroupList(user?.tenantId ?? null);
+  const { data: groupListData } = useGroupList(
+    open ? (user?.tenantId ?? null) : null
+  );
   const groupNameById = useMemo(
     () =>
       new Map(
@@ -134,11 +158,13 @@ export const ConversationKnowledgeScopeModal: FC<
       ),
     [groupListData]
   );
-  const configuredSource: "local" | "aidp" | null = !isDeploymentReady
-    ? null
-    : enableAidpKnowledge
-      ? "aidp"
-      : "local";
+  const deploymentSource = enableAidpKnowledge ? "aidp" : "local";
+  const configuredSource: "local" | "aidp" | null =
+    !isDeploymentReady ||
+    (requireEnabledSource &&
+      capabilities?.sources[deploymentSource].enabled === false)
+      ? null
+      : deploymentSource;
   const [draft, setDraft] = useState<ConversationKnowledgeScope>(() =>
     normalizeScopeForSource(value, configuredSource)
   );
@@ -149,6 +175,7 @@ export const ConversationKnowledgeScopeModal: FC<
     []
   );
   const [listError, setListError] = useState(false);
+  const resourceError = listError || capabilitiesUnavailable;
   const [saving, setSaving] = useState(false);
   const [initialSelectedIds, setInitialSelectedIds] = useState<string[]>([]);
   const [initialSelectionWasFiltered, setInitialSelectionWasFiltered] =
@@ -160,7 +187,11 @@ export const ConversationKnowledgeScopeModal: FC<
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(RESOURCE_PAGE_SIZE);
   const tags = useResourceTags(
-    open && presentation === "drawer" && configuredSource === "local",
+    open &&
+      presentation === "drawer" &&
+      configuredSource === "local" &&
+      !capabilitiesPending &&
+      !capabilitiesUnavailable,
     "knowledge_base",
     localKnowledgeBases.map((kb) => String(kb.id))
   );
@@ -179,8 +210,10 @@ export const ConversationKnowledgeScopeModal: FC<
   >(null);
   const loading =
     open &&
-    Boolean(configuredSource) &&
-    settledCatalogRequest !== catalogLoadRequest;
+    !capabilitiesUnavailable &&
+    (capabilitiesPending ||
+      (Boolean(configuredSource) &&
+        settledCatalogRequest !== catalogLoadRequest));
   const [previousInputs, setPreviousInputs] = useState({
     open,
     search,
@@ -217,7 +250,13 @@ export const ConversationKnowledgeScopeModal: FC<
   useEffect(() => {
     const { catalogRequest } = catalogLoadRequest;
     const configuredSource = catalogRequest.source;
-    if (!open || !configuredSource) return;
+    if (
+      !open ||
+      !configuredSource ||
+      capabilitiesPending ||
+      capabilitiesUnavailable
+    )
+      return;
     const { value, capabilities, t } = catalogRequest;
     const normalized = normalizeScopeForSource(value, configuredSource);
     let cancelled = false;
@@ -248,6 +287,16 @@ export const ConversationKnowledgeScopeModal: FC<
           );
         setLocalKnowledgeBases(localItems);
         setAidpKnowledgeBases(aidpItems);
+        onCatalogLoaded?.(
+          (configuredSource === "local" ? localItems : aidpItems).map((kb) => ({
+            id: String(configuredSource === "local" ? kb.knowledge_id : kb.id),
+            name: kb.display_name || kb.name,
+            description: kb.description || "",
+            embeddingModel: String(
+              kb.embeddingModelId ?? kb.embeddingModel ?? ""
+            ),
+          }))
+        );
         if (initializedCatalogRequest.current === catalogRequest) return;
         initializedCatalogRequest.current = catalogRequest;
         const availableIds = new Set(
@@ -299,6 +348,9 @@ export const ConversationKnowledgeScopeModal: FC<
                   aidp: {
                     mode: "override",
                     kds_ids: visibleSelected.map(String),
+                    ...(normalized.aidp.metadata_filter
+                      ? { metadata_filter: normalized.aidp.metadata_filter }
+                      : {}),
                   },
                 }
               : normalized
@@ -316,7 +368,13 @@ export const ConversationKnowledgeScopeModal: FC<
     return () => {
       cancelled = true;
     };
-  }, [open, catalogLoadRequest]);
+  }, [
+    open,
+    catalogLoadRequest,
+    capabilitiesPending,
+    capabilitiesUnavailable,
+    onCatalogLoaded,
+  ]);
 
   const localOptions = useMemo(
     () =>
@@ -355,19 +413,25 @@ export const ConversationKnowledgeScopeModal: FC<
   const updateSelectedValues = (source: "local" | "aidp", values: string[]) => {
     setSelectionTouched(true);
     setRestoreDefaultClicked(false);
-    setDraft((current) =>
-      source === "local"
-        ? {
-            ...current,
-            local: { mode: "override", knowledge_ids: values },
-            aidp: { mode: "disabled", kds_ids: [] },
-          }
-        : {
-            ...current,
-            local: { mode: "disabled", knowledge_ids: [] },
-            aidp: { mode: "override", kds_ids: values },
-          }
-    );
+    setDraft((current) => {
+      const filter = current.aidp.metadata_filter;
+      if (source === "local") {
+        return {
+          ...current,
+          local: { mode: "override", knowledge_ids: values },
+          aidp: { mode: "disabled", kds_ids: [] },
+        };
+      }
+      return {
+        ...current,
+        local: { mode: "disabled", knowledge_ids: [] },
+        aidp: {
+          mode: "override",
+          kds_ids: values,
+          ...(filter ? { metadata_filter: filter } : {}),
+        },
+      };
+    });
   };
 
   const sameSelection = (left: string[], right: string[]) => {
@@ -378,20 +442,48 @@ export const ConversationKnowledgeScopeModal: FC<
       left.every((id) => rightIds.has(id))
     );
   };
-
   const buildScopeForSelection = (
     source: "local" | "aidp",
     selectedIds: string[]
   ): ConversationKnowledgeScope => {
-    if (selectedIds.length === 0) {
-      return {
-        schema_version: 1,
-        local: { mode: "disabled", knowledge_ids: [] },
-        aidp: { mode: "disabled", kds_ids: [] },
-      };
-    }
-    if (sameSelection(selectedIds, defaultSelectedIds)) {
-      return source === "local"
+    const base: ConversationKnowledgeScope =
+      selectedIds.length === 0
+        ? {
+            schema_version: 1,
+            local: { mode: "disabled", knowledge_ids: [] },
+            aidp: { mode: "disabled", kds_ids: [] },
+          }
+        : sameSelection(selectedIds, defaultSelectedIds)
+          ? source === "local"
+            ? {
+                schema_version: 1,
+                local: { mode: "inherit", knowledge_ids: [] },
+                aidp: { mode: "disabled", kds_ids: [] },
+              }
+            : {
+                schema_version: 1,
+                local: { mode: "disabled", knowledge_ids: [] },
+                aidp: { mode: "inherit", kds_ids: [] },
+              }
+          : source === "local"
+            ? {
+                schema_version: 1,
+                local: { mode: "override", knowledge_ids: selectedIds },
+                aidp: { mode: "disabled", kds_ids: [] },
+              }
+            : {
+                schema_version: 1,
+                local: { mode: "disabled", knowledge_ids: [] },
+                aidp: { mode: "override", kds_ids: selectedIds },
+              };
+    return withAidpMetadataFilter(base, draft.aidp.metadata_filter);
+  };
+
+  const buildInheritScope = (
+    source: "local" | "aidp"
+  ): ConversationKnowledgeScope => {
+    const base: ConversationKnowledgeScope =
+      source === "local"
         ? {
             schema_version: 1,
             local: { mode: "inherit", knowledge_ids: [] },
@@ -402,34 +494,8 @@ export const ConversationKnowledgeScopeModal: FC<
             local: { mode: "disabled", knowledge_ids: [] },
             aidp: { mode: "inherit", kds_ids: [] },
           };
-    }
-    return source === "local"
-      ? {
-          schema_version: 1,
-          local: { mode: "override", knowledge_ids: selectedIds },
-          aidp: { mode: "disabled", kds_ids: [] },
-        }
-      : {
-          schema_version: 1,
-          local: { mode: "disabled", knowledge_ids: [] },
-          aidp: { mode: "override", kds_ids: selectedIds },
-        };
+    return withAidpMetadataFilter(base, draft.aidp.metadata_filter);
   };
-
-  const buildInheritScope = (
-    source: "local" | "aidp"
-  ): ConversationKnowledgeScope =>
-    source === "local"
-      ? {
-          schema_version: 1,
-          local: { mode: "inherit", knowledge_ids: [] },
-          aidp: { mode: "disabled", kds_ids: [] },
-        }
-      : {
-          schema_version: 1,
-          local: { mode: "disabled", knowledge_ids: [] },
-          aidp: { mode: "inherit", kds_ids: [] },
-        };
 
   const toggleKnowledgeBase = (source: "local" | "aidp", id: string) => {
     const currentValues =
@@ -472,7 +538,21 @@ export const ConversationKnowledgeScopeModal: FC<
   };
 
   const handleConfirm = async () => {
-    if (!configuredSource || loading || saving || listError) return;
+    if (!configuredSource || loading || saving || resourceError) return;
+    const draftFilter = draft.aidp.metadata_filter;
+    if (
+      configuredSource === "aidp" &&
+      !graphSearchEnabled &&
+      draftFilter?.enabled &&
+      (draftFilter.conditions.length === 0 ||
+        draftFilter.conditions.some((condition) => !condition.value.trim()))
+    ) {
+      message.warning(t("chat.knowledgeScope.advancedFilterNeedsValue"));
+      return;
+    }
+    const aidpNamesById = new Map(
+      aidpOptions.map((option) => [String(option.value), String(option.label)])
+    );
     const selectedIds =
       configuredSource === "local"
         ? draft.local.knowledge_ids
@@ -484,6 +564,7 @@ export const ConversationKnowledgeScopeModal: FC<
       sameSelection(selectedIds, initialSelectedIds)
     ) {
       nextScope = normalizeScopeForSource(value, configuredSource);
+      nextScope = withAidpMetadataFilter(nextScope, draftFilter);
     }
     if (restoreDefaultClicked) {
       nextScope = buildInheritScope(configuredSource);
@@ -491,9 +572,6 @@ export const ConversationKnowledgeScopeModal: FC<
     if (!validateLocalEmbeddingModels()) return;
     const localNamesById = new Map(
       localOptions.map((option) => [String(option.value), String(option.label)])
-    );
-    const aidpNamesById = new Map(
-      aidpOptions.map((option) => [String(option.value), String(option.label)])
     );
     const preview: KnowledgeScopeEffectivePreview = {
       local: {
@@ -517,6 +595,7 @@ export const ConversationKnowledgeScopeModal: FC<
           nextScope.aidp.mode === "override"
             ? nextScope.aidp.kds_ids.map((id) => aidpNamesById.get(id) ?? id)
             : [],
+        metadata_filter: nextScope.aidp.metadata_filter,
       },
     };
     setSaving(true);
@@ -667,20 +746,6 @@ export const ConversationKnowledgeScopeModal: FC<
                 ? t("chat.knowledgeScope.embeddingMismatch")
                 : undefined,
           }}
-          slots={{
-            renderTags: (item) => (
-              <>
-                {(item.tags ?? []).map((tag) => (
-                  <span
-                    key={tag}
-                    className="rounded bg-muted px-1.5 text-xs text-muted-foreground"
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </>
-            ),
-          }}
         />
       );
     }
@@ -708,7 +773,7 @@ export const ConversationKnowledgeScopeModal: FC<
                 pageOnly={false}
                 allSelected={allSelected}
                 hasSelection={values.length > 0}
-                disabled={loading || saving || listError}
+                disabled={loading || saving || resourceError}
                 empty={selectableIds.length === 0}
                 onToggleAll={handleSelectAll}
                 onClear={() => updateSelectedValues(source, [])}
@@ -870,7 +935,7 @@ export const ConversationKnowledgeScopeModal: FC<
   const drawerFooter = (
     <div className="flex items-center gap-3">
       <RestoreDefaultsButton
-        disabled={loading || listError || saving || !configuredSource}
+        disabled={loading || resourceError || saving || !configuredSource}
         onClick={() => {
           if (!configuredSource) return;
           setDraft(
@@ -901,6 +966,40 @@ export const ConversationKnowledgeScopeModal: FC<
     </div>
   );
   const drawerSelection = source ? getSourceSelection(source) : null;
+  const draftFilter = draft.aidp.metadata_filter;
+  const aidpCapabilities = capabilities?.sources.aidp;
+  const graphSearchEnabled = Boolean(aidpCapabilities?.graph_search_enabled);
+  const filterAvailable = source === "aidp" && !graphSearchEnabled;
+  const filterIncomplete = Boolean(
+    filterAvailable &&
+    draftFilter?.enabled &&
+    (draftFilter.conditions.length === 0 ||
+      draftFilter.conditions.some((condition) => !condition.value.trim()))
+  );
+  const aidpLabelById = new Map(
+    aidpOptions.map((option) => [String(option.value), String(option.label)])
+  );
+  const filterSearchTargets = Array.from(
+    new Set(
+      (draft.aidp.mode === "override"
+        ? draft.aidp.kds_ids
+        : (aidpCapabilities?.default_knowledge_ids ?? [])
+      ).map(String)
+    )
+  ).map((id) => ({ id, name: aidpLabelById.get(id) ?? id }));
+  const filterContent = filterAvailable ? (
+    <AdvancedMetadataFilter
+      value={draftFilter ?? EMPTY_AIDP_METADATA_FILTER}
+      targets={filterSearchTargets}
+      disabled={disabled || saving}
+      onChange={(nextFilter) =>
+        setDraft((current) => ({
+          ...current,
+          aidp: { ...current.aidp, metadata_filter: nextFilter },
+        }))
+      }
+    />
+  ) : undefined;
   const scopeDrawer = (
     <WorkbenchResourceDrawer
       open={open}
@@ -913,11 +1012,13 @@ export const ConversationKnowledgeScopeModal: FC<
       disabled={disabled}
       confirmDisabled={
         loading ||
-        listError ||
+        resourceError ||
         !source ||
-        (!!tags.predicates.length && tags.loading)
+        (!!tags.predicates.length && tags.loading) ||
+        filterIncomplete
       }
       picker={{
+        bodyClassName: `${drawerStyles.drawer} ${drawerStyles.knowledge}`,
         keyword: search,
         searchPlaceholder: t(
           "resourcePicker.search.knowledge",
@@ -926,7 +1027,10 @@ export const ConversationKnowledgeScopeModal: FC<
         onSearch: setSearch,
         tagFilter:
           source === "local" ? (
-            <ResourceTagFilter filter={tags} onChange={() => setPage(1)} />
+            <ResourceTagFilterControl
+              filter={tags}
+              onChange={() => setPage(1)}
+            />
           ) : undefined,
         listTitle: t("resourcePicker.list.knowledge", "知识库列表"),
         selected: drawerKnowledge
@@ -962,24 +1066,25 @@ export const ConversationKnowledgeScopeModal: FC<
         selectAllDisabled:
           loading ||
           saving ||
-          listError ||
+          resourceError ||
           !drawerSelection?.selectableIds.length,
         onRefresh: () => {
           if (loading || saving) return;
+          if (capabilitiesUnavailable) onRetryCapabilities?.();
           setListError(false);
           tags.retry?.();
           setRefreshRevision((value) => value + 1);
         },
         refreshDisabled: loading || saving || !source,
         controlsContent:
-          listError ||
+          resourceError ||
           capabilities?.legacy_prompt_warning?.detected ||
           (value &&
             ((value.local.mode === "override" && source === "aidp") ||
               (value.aidp.mode === "override" && source === "local"))) ? (
             <>
               {knowledgeWarnings}
-              {listError && (
+              {resourceError && (
                 <Alert
                   type="error"
                   title={t("chat.knowledgeScope.listLoadFailed")}
@@ -987,13 +1092,18 @@ export const ConversationKnowledgeScopeModal: FC<
               )}
             </>
           ) : undefined,
+        filterContent,
       }}
       listContent={
         <Spin spinning={loading || !isDeploymentReady}>
-          {source ? (
+          {(loading || resourceError) && !drawerKnowledge.length ? (
+            <div className="min-h-32" />
+          ) : !source ? (
+            <Empty description={t("chat.knowledgeScope.noTool")} />
+          ) : drawerSelection?.knowledgeBases.length ? (
             renderSource(source, "list")
           ) : (
-            <Empty description={t("chat.knowledgeScope.noTool")} />
+            <Empty description={t("chat.knowledgeScope.empty")} />
           )}
         </Spin>
       }
@@ -1021,9 +1131,10 @@ export const ConversationKnowledgeScopeModal: FC<
           okButtonProps={{
             disabled:
               loading ||
-              listError ||
+              resourceError ||
               !configuredSource ||
-              (!!tags.predicates.length && tags.loading),
+              (!!tags.predicates.length && tags.loading) ||
+              filterIncomplete,
           }}
           width={920}
           centered
@@ -1041,11 +1152,11 @@ export const ConversationKnowledgeScopeModal: FC<
           <Spin spinning={loading || !isDeploymentReady}>
             {configuredSource ? (
               <div className="space-y-3 py-2">
-                <ResourceTagFilter
-                  filter={tags}
-                  onChange={() => setPage(1)}
-                  showFilter={false}
-                  search={
+                <div
+                  className="flex min-w-0 items-center gap-2"
+                  data-resource-search-row
+                >
+                  <div className="min-w-0 flex-1">
                     <Input.Search
                       aria-label={t("workbench.controls.searchKnowledgeLabel")}
                       value={search}
@@ -1053,9 +1164,10 @@ export const ConversationKnowledgeScopeModal: FC<
                       placeholder={t("workbench.controls.searchKnowledge")}
                       allowClear
                     />
-                  }
-                />
+                  </div>
+                </div>
                 {renderSource(configuredSource, "all")}
+                {configuredSource === "aidp" && filterContent}
               </div>
             ) : (
               <Empty description={t("chat.knowledgeScope.noTool")} />

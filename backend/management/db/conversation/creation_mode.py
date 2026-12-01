@@ -9,9 +9,25 @@ from sqlalchemy import desc, select
 from contracts.clarification import ClarificationResponse
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ConversationNotFoundError
-from management.db.client import get_db_session
+from infrastructure.rdb.client import get_db_session
 from management.db.models import ConversationMessage, ConversationMessageUnit, ConversationRecord
 from management.db.conversation.repository import create_conversation_message
+
+
+def read_creation_response(message_id: int, user_id: str):
+    """Look up the stored user response and its originating conversation."""
+    with get_db_session() as session:
+        return session.execute(select(ConversationMessage.conversation_id, ConversationMessageUnit.unit_content)
+            .join(ConversationMessageUnit, ConversationMessageUnit.message_id == ConversationMessage.message_id)
+            .where(
+                ConversationMessage.message_id == message_id,
+                ConversationMessage.created_by == user_id,
+                ConversationMessage.message_role == "user",
+                ConversationMessage.delete_flag == "N",
+                ConversationMessageUnit.conversation_id == ConversationMessage.conversation_id,
+                ConversationMessageUnit.unit_type == "clarification_response",
+                ConversationMessageUnit.delete_flag == "N",
+            )).one_or_none()
 
 
 def save_creation_response(conversation_id: int, response: ClarificationResponse, readable: str, user_id: str) -> dict:

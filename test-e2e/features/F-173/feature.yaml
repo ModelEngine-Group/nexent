@@ -20,6 +20,12 @@ feature:
     description: Document-processing and developer installations use CPU PyTorch by default; the preset pytorch-nvidia index selects CUDA PyTorch with the same extra.
       The SDK distribution is nexent with the nexent import namespace; Torch remains transitive and test installations retain the complete SDK dev extra. Development, CI and image build installations use uv and share the dependency profiles; sandbox dynamic package-installation security behavior
       remains unchanged.
+  - rule_id: F-173-RULE-05
+    description: Docker uninstall deletes host data directories only after its Docker teardown and requested resource cleanup succeed.
+  - rule_id: F-173-RULE-06
+    description: Docker Compose services have explicit json-file log rotation and retain three files including the active log. Redis and each monitoring service rotate at 10 MB.
+  - rule_id: F-173-RULE-07
+    description: Standard and production Docker deployments retain Gateway and Web application logs in separate service directories under the host log directory. File rotation follows the common deployment settings for local-midnight interval, maximum bytes, and backup count. Both continue to emit console logs through their existing Docker logging policy.
   required_test_stages: []
   source:
     notes: Migrated from V5 01_代码功能清单 without changing the functional description.

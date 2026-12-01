@@ -6,6 +6,7 @@ import { API_ENDPOINTS, ApiError, fetchWithErrorHandling } from "./api";
 
 import { chatConfig } from "@/const/chatConfig";
 import type {
+  ApiMessageAnnotation,
   ConversationListResponse,
   ConversationListPage,
   ConversationListParams,
@@ -43,14 +44,11 @@ const getWebSocketUrl = (endpoint: string): string => {
 export const conversationService = {
   async getCreatorHistories(
     kind: ConversationTarget["type"],
-    targetId: number,
-    offset = 0
+    targetId: number
   ): Promise<CreatorHistoryPage> {
     const query = new URLSearchParams({
       kind,
       target_id: String(targetId),
-      offset: String(offset),
-      limit: "20",
     });
     const response = await fetchWithErrorHandling(
       `${API_ENDPOINTS.conversation.creatorHistories}?${query}`,
@@ -345,6 +343,41 @@ export const conversationService = {
     throw new ApiError(data.code, data.message);
   },
 
+  // Branch a conversation into a new one up to and including the given turn
+  // (1-based). Returns the new conversation payload.
+  async branch(
+    conversationId: number,
+    turnIndex: number,
+    assistantMessageId?: string,
+    answerIndex?: number
+  ) {
+    // Restored messages carry database IDs; live messages carry runtime UUIDs.
+    const sourceMessageId =
+      assistantMessageId && /^[1-9]\d*$/.test(assistantMessageId)
+        ? Number(assistantMessageId)
+        : undefined;
+    const response = await fetch(API_ENDPOINTS.conversation.branch, {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        conversation_id: conversationId,
+        turn_index: turnIndex,
+        source_message_id: Number.isSafeInteger(sourceMessageId)
+          ? sourceMessageId
+          : undefined,
+        answer_index: answerIndex,
+      }),
+    });
+
+    const data = await response.json();
+
+    if (data.code === 0) {
+      return data.data;
+    }
+
+    throw new ApiError(data.code, data.message);
+  },
+
   // Get conversation details
   async getDetail(
     conversationId: number,
@@ -475,11 +508,15 @@ export const conversationService = {
   },
 
   // Stop conversation agent
-  async stop(runId: string | number) {
-    const response = await fetch(API_ENDPOINTS.agent.stop(runId), {
-      method: "GET",
-      headers: getAuthHeaders(),
-    });
+  async stop(runId: string | number, generation?: string) {
+    const url = API_ENDPOINTS.agent.stop(runId);
+    const response = await fetch(
+      generation ? `${url}?generation=${encodeURIComponent(generation)}` : url,
+      {
+        method: "GET",
+        headers: getAuthHeaders(),
+      }
+    );
 
     const data = await response.json();
 
@@ -537,6 +574,77 @@ export const conversationService = {
     // TODO: explain why we need to create a WebSocket connection for TTS
     createWebSocket(): WebSocket {
       return new WebSocket(getWebSocketUrl(API_ENDPOINTS.tts.ws));
+    },
+
+    /** Use the authenticated tenant's default TTS model and collect its audio frames. */
+    synthesize(text: string, signal: AbortSignal): Promise<Blob> {
+      return new Promise((resolve, reject) => {
+        signal.throwIfAborted();
+        const socket = this.createWebSocket();
+        socket.binaryType = "arraybuffer";
+        const chunks: ArrayBuffer[] = [];
+        let timer: ReturnType<typeof setTimeout>;
+
+        const cleanup = () => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", abort);
+          socket.onopen = null;
+          socket.onmessage = null;
+          socket.onerror = null;
+          socket.onclose = null;
+          socket.close();
+        };
+        const fail = (error: unknown) => {
+          cleanup();
+          reject(error);
+        };
+        const abort = () => fail(signal.reason);
+        const resetTimeout = () => {
+          clearTimeout(timer);
+          timer = setTimeout(
+            () => fail(new Error("TTS response timed out")),
+            60_000
+          );
+        };
+
+        signal.addEventListener("abort", abort, { once: true });
+        resetTimeout();
+        socket.onopen = () => {
+          try {
+            socket.send(JSON.stringify({ text }));
+          } catch (error) {
+            fail(error);
+          }
+        };
+        socket.onmessage = ({ data }) => {
+          if (data instanceof ArrayBuffer) {
+            if (data.byteLength) {
+              chunks.push(data);
+              resetTimeout();
+            }
+            return;
+          }
+          try {
+            const event = JSON.parse(data);
+            if (event.error) {
+              fail(new Error("TTS service returned an error"));
+            } else if (event.status === "completed") {
+              if (!chunks.length) {
+                fail(new Error("TTS service returned no audio"));
+                return;
+              }
+              cleanup();
+              resolve(new Blob(chunks, { type: "audio/mpeg" }));
+            }
+          } catch (error) {
+            fail(error);
+          }
+        };
+        socket.onerror = () =>
+          fail(new Error("TTS WebSocket connection failed"));
+        socket.onclose = () =>
+          fail(new Error("TTS WebSocket closed before completion"));
+      });
     },
 
     // TTS playback status management
@@ -1186,6 +1294,7 @@ export const conversationService = {
     params: {
       query: string;
       clarification_response?: ClarificationResponse;
+      annotations?: ApiMessageAnnotation[];
       conversation_id?: number;
       history: Array<{ role: string; content: string }>;
       files?: File[];
@@ -1205,15 +1314,18 @@ export const conversationService = {
       version_no?: number; // Optional version override
       is_debug?: boolean; // Add debug mode parameter
       is_resume?: boolean; // Add resume mode parameter for streaming recovery
+      resume_message_id?: number;
       enable_plan?: boolean;
       knowledge_scope?: ConversationKnowledgeScope;
       metadata?: Record<string, unknown> | null;
       expected_metadata_version?: number;
-      entrypoint?: "workbench";
+      entrypoint?: "workbench" | "automation";
       workbench?: import("@/features/workbench").WorkbenchSessionConfig;
       expected_workbench_config_version?: number;
       runtime_mode?: "nl2agent" | "nl2skill";
       persist_history?: boolean;
+      creation_confirmation_message_id?: number;
+      request_id?: string;
       retry_message_index?: number;
       retry_user_message_id?: number;
       workbench_config?: import("@/features/workbench").WorkbenchSessionConfig;
@@ -1224,7 +1336,8 @@ export const conversationService = {
     onConversationId?: (id: string) => void,
     onRuntimeMetadataVersion?: (version: number) => void,
     onRunId?: (id: string) => void,
-    onWorkbenchConfigVersion?: (version: number) => void
+    onWorkbenchConfigVersion?: (version: number) => void,
+    onUserMessage?: (id: number, index: number) => void
   ): Promise<
     ReadableStreamDefaultReader<Uint8Array> | { type: "json"; data: unknown }
   > {
@@ -1245,21 +1358,29 @@ export const conversationService = {
       ) {
         requestParams.clarification_response = params.clarification_response;
       }
+      if (
+        !params.is_resume &&
+        !params.runtime_mode &&
+        params.annotations?.length
+      ) {
+        requestParams.annotations = params.annotations;
+      }
       if (params.runtime_mode === "nl2skill") {
         requestParams.draft_snapshot = params.draft_snapshot;
         requestParams.language = params.language;
       }
       if (params.runtime_mode) {
+        if (!params.is_resume && params.request_id)
+          requestParams.request_id = params.request_id;
         requestParams.persist_history = true;
         requestParams.workbench_config = params.workbench_config;
-        if (params.retry_message_index !== undefined) {
-          requestParams.retry_message_index = params.retry_message_index;
-        }
-        if (params.retry_user_message_id !== undefined) {
-          requestParams.retry_user_message_id = params.retry_user_message_id;
-        }
       }
-
+      if (params.retry_message_index !== undefined) {
+        requestParams.retry_message_index = params.retry_message_index;
+      }
+      if (params.retry_user_message_id !== undefined) {
+        requestParams.retry_user_message_id = params.retry_user_message_id;
+      }
       // Only include conversation_id if it has a value
       if (
         params.conversation_id !== undefined &&
@@ -1269,6 +1390,10 @@ export const conversationService = {
       }
 
       if (params.target) requestParams.target = params.target;
+      if (params.creation_confirmation_message_id !== undefined) {
+        requestParams.creation_confirmation_message_id =
+          params.creation_confirmation_message_id;
+      }
 
       // Only include agent_id if it has a value
       if (params.agent_id !== undefined && params.agent_id !== null) {
@@ -1315,6 +1440,9 @@ export const conversationService = {
       const queryParams = new URLSearchParams();
       if (params.is_resume) {
         queryParams.append("resume", "true");
+        if (params.resume_message_id !== undefined) {
+          requestParams.resume_message_id = params.resume_message_id;
+        }
       }
       if (queryParams.toString()) {
         url = `${url}?${queryParams.toString()}`;
@@ -1337,6 +1465,20 @@ export const conversationService = {
         onConversationId(conversationId);
       }
       const runId = response.headers.get("run_id");
+      const userId = response.headers.get("X-User-Message-Id");
+      const userIndex = response.headers.get("X-User-Message-Index");
+      if (response.ok && userId !== null && userIndex !== null) {
+        const id = Number(userId),
+          index = Number(userIndex);
+        if (
+          Number.isSafeInteger(id) &&
+          id > 0 &&
+          Number.isSafeInteger(index) &&
+          index >= 0
+        ) {
+          onUserMessage?.(id, index);
+        }
+      }
       if (runId && onRunId) {
         onRunId(runId);
       }
@@ -1369,7 +1511,11 @@ export const conversationService = {
           const payload =
             detail && typeof detail === "object" && !Array.isArray(detail)
               ? detail
-              : errorData;
+              : errorData.message &&
+                  typeof errorData.message === "object" &&
+                  !Array.isArray(errorData.message)
+                ? errorData.message
+                : errorData;
           const payloadCode = payload?.code ?? errorData?.code;
           if (
             typeof payloadCode === "string" ||
@@ -1409,6 +1555,17 @@ export const conversationService = {
 
       return response.body.getReader();
     } catch (error: any) {
+      if (error instanceof ApiError && error.code === "model_not_available") {
+        // The shared request interceptor rejects HTTP errors before response parsing.
+        const agentName = error.details?.agent_name;
+        throw new ApiError(
+          error.code,
+          typeof agentName === "string" && agentName.trim()
+            ? translate("agent.error.noAvailableModel", { agentName })
+            : translate("agent.error.modelUnavailable"),
+          error.details
+        );
+      }
       // If the error is caused by canceling the request, return a specific response instead of throwing an error
       if (error instanceof Error && error.name === "AbortError") {
         log.log("Agent请求已被取消");

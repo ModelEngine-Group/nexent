@@ -15,11 +15,15 @@ import Link from "next/link";
 import { Button, Tooltip } from "antd";
 import {
   Bell,
+  Activity,
+  Archive,
   BookOpen,
   Blocks,
   Bot,
+  Boxes,
   Building2,
   CalendarClock,
+  ClipboardCheck,
   Code,
   Database,
   Globe,
@@ -34,7 +38,7 @@ import {
   Zap,
 } from "lucide-react";
 
-import { isOperationsOnly } from "@/lib/roles";
+import { hasRole, isOperationsOnly } from "@/lib/roles";
 import { AvatarDropdown } from "@/components/auth/avatarDropdown";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
@@ -43,6 +47,7 @@ import { NotificationBell } from "@/components/navigation/NotificationBell";
 import { NavigationRailLabel } from "@/components/navigation/NavigationRailLabel";
 import { useGlobalConfigStore } from "@/stores/global";
 import { AUTH_EVENTS } from "@/const/auth";
+import { OPS_PAGES } from "@/const/navigationPages";
 import {
   useMarkAllNotificationsRead,
   useMarkNotificationRead,
@@ -54,6 +59,7 @@ import { publicAsset } from "@/lib/publicAsset";
 import { getHomeLogo, getHomeTitle } from "@/lib/projectBranding";
 
 interface RouteConfig {
+  pageId?: string;
   path: string;
   Icon: ComponentType<{ className?: string }>;
   labelKey: string;
@@ -65,14 +71,14 @@ interface RouteConfig {
 
 const ROUTE_CONFIG: RouteConfig[] = [
   {
-    path: "/ops/dashboard",
+    ...OPS_PAGES.dashboard,
     Icon: LineChart,
     labelKey: "ops.dashboard",
     order: 12.5,
     parentKey: null,
   },
   {
-    path: "/ops/configuration",
+    ...OPS_PAGES.configuration,
     Icon: Settings,
     labelKey: "ops.configuration",
     order: 12.6,
@@ -129,6 +135,13 @@ const ROUTE_CONFIG: RouteConfig[] = [
     parentKey: "/agent-dev",
   },
   {
+    path: "/knowledges/ontology",
+    Icon: Boxes,
+    labelKey: "sidebar.ontology",
+    order: 5.5,
+    parentKey: "/agent-dev",
+  },
+  {
     path: "/agents",
     Icon: Bot,
     labelKey: "sidebar.agentConfig",
@@ -144,7 +157,7 @@ const ROUTE_CONFIG: RouteConfig[] = [
   },
   {
     path: "/evaluation",
-    Icon: LineChart,
+    Icon: ClipboardCheck,
     labelKey: "sidebar.agentEvaluation",
     order: 8,
     parentKey: "/agent-dev",
@@ -159,7 +172,7 @@ const ROUTE_CONFIG: RouteConfig[] = [
   },
   {
     path: "/agent-space",
-    Icon: Bot,
+    Icon: Archive,
     labelKey: "sidebar.agentSpace",
     order: 10,
     parentKey: "/resource-space",
@@ -177,6 +190,13 @@ const ROUTE_CONFIG: RouteConfig[] = [
     labelKey: "sidebar.skillSpace",
     order: 12,
     parentKey: "/resource-space",
+  },
+  {
+    path: "/observability",
+    Icon: Activity,
+    labelKey: "sidebar.observability",
+    order: 12.5,
+    parentKey: null,
   },
   {
     path: "/resource-manage",
@@ -202,14 +222,21 @@ const ROUTE_PREFETCH_DELAY_MS = 50;
 
 function isRouteAccessible(
   route: RouteConfig,
-  accessibleRoutes: string[],
-  enableAgentWorkbench: boolean
+  canAccessRoute: (route: string) => boolean,
+  enableAgentWorkbench: boolean,
+  enableAidpKnowledge: boolean
 ) {
   if (route.path === "/workbench" && !enableAgentWorkbench) {
     return false;
   }
 
-  return accessibleRoutes.includes(route.path);
+  // The ontology entry is an AIDP-mode child of the knowledge configuration
+  // permission. It must not appear in the local knowledge-base deployment.
+  if (route.path === "/knowledges/ontology") {
+    return enableAidpKnowledge && canAccessRoute("/knowledges");
+  }
+
+  return canAccessRoute(route.path);
 }
 
 interface SideNavigationProps {
@@ -224,9 +251,14 @@ export function SideNavigation({
   isNavigating = false,
 }: SideNavigationProps = {}) {
   const { t } = useTranslation("common");
-  const { accessibleRoutes, user } = useAuthorizationContext();
+  const { accessibleRoutes, user, canAccessRoute } = useAuthorizationContext();
   const { isAuthenticated, openAuthPromptModal } = useAuthenticationContext();
-  const { isSpeedMode, enableAgentWorkbench, hideHomePage } = useDeployment();
+  const {
+    isSpeedMode,
+    enableAgentWorkbench,
+    enableAidpKnowledge,
+    hideHomePage,
+  } = useDeployment();
   const router = useRouter();
   const pathname = usePathname();
   const params = useParams<{ locale: string }>();
@@ -347,10 +379,23 @@ export function SideNavigation({
     return ROUTE_CONFIG.filter(
       (route) =>
         !route.isSection &&
+        (route.path !== "/observability" || hasRole(user, "OPS", "SU")) &&
         !(route.path === "/" && hideHomePage) &&
-        isRouteAccessible(route, accessibleRoutes, enableAgentWorkbench)
+        isRouteAccessible(
+          route,
+          canAccessRoute,
+          enableAgentWorkbench,
+          enableAidpKnowledge
+        )
     ).sort((a, b) => a.order - b.order);
-  }, [accessibleRoutes, enableAgentWorkbench, hideHomePage]);
+  }, [
+    accessibleRoutes,
+    canAccessRoute,
+    enableAgentWorkbench,
+    enableAidpKnowledge,
+    hideHomePage,
+    user,
+  ]);
 
   const getRouteNavigationPath = (route: RouteConfig) => {
     const routePath = route.navigationPath || route.path;

@@ -20,6 +20,11 @@ scenarios:
     fault:
       delay_ms: 305000
 
+  retry-timeout:
+    description: Exceed the three-second client deadline in the A2A retry deployment profile.
+    fault:
+      delay_ms: 12000
+
   forbidden:
     description: Return an injected authorization-policy failure.
     fault:

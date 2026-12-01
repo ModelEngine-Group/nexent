@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import EmailStr
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select
 
 from contracts.constants.constants import (
@@ -30,17 +31,14 @@ from contracts.roles import (
     primary_role,
     roles_from_record,
 )
-from gateway.authentication.auth import (
-    calculate_expires_at,
-    ensure_cas_session_active_from_authorization,
-    generate_session_jwt,
+from management.services.permission.identity.session import (
     get_current_user_id,
-    get_jwt_expiry_seconds,
     require_active_account,
     resolve_tenant_id_from_user_tenant_record,
 )
-from infrastructure.security.passwords import hash_password, verify_password
-from management.db.client import get_db_session
+from management.services.permission.identity.local_session import issue_local_session, rotate_local_session
+from management.utils.account_passwords import hash_password, verify_password
+from infrastructure.rdb.client import get_db_session
 from management.db.identity.account import (
     change_password,
     create_account,
@@ -66,7 +64,6 @@ from management.db.identity.user_tenant import (
     get_user_tenant_by_user_id,
     insert_user_tenant,
 )
-from management.db.model.repository import create_model_record
 from management.db.models import RolePermission, UserAccount
 from management.services.permission.asset_owner import (
     filter_accessible_routes_for_asset_owner_feature,
@@ -83,7 +80,7 @@ from management.services.permission.identity.registration import (
 )
 from management.services.skill.transfer import init_skill_list_for_tenant
 from management.services.tool.configuration import init_tool_list_for_tenant
-from management.utils.orm import as_dict
+from infrastructure.rdb.orm import as_dict
 
 logging.getLogger("user_management_service").setLevel(logging.INFO)
 
@@ -107,11 +104,8 @@ def get_provider_username(user_id: str, provider: str) -> Optional[str]:
     return None
 
 
-def build_token_response(user_id: str) -> dict:
-    """Keep the existing response object without a server-side session store."""
-    token = generate_session_jwt(user_id)
-    return {"access_token": token, "refresh_token": "", "expires_at": calculate_expires_at(token),
-            "expires_in_seconds": get_jwt_expiry_seconds(token)}
+def build_token_response(user_id: str, token_version: int | None = None) -> dict:
+    return issue_local_session(user_id, token_version)
 
 
 async def check_auth_service_health():
@@ -184,13 +178,12 @@ async def signin_user(email: EmailStr, password: str):
         require_asset_owner_enabled()
     return {"message": "Login successful", "data": {
         "user": {"id": account["user_id"], "email": account["email"], "role": membership["user_role"], "roles": list(roles_from_record(membership))},
-        "session": build_token_response(account["user_id"]),
+        "session": build_token_response(account["user_id"], account["token_version"]),
     }}
 
 
-async def refresh_user_token(authorization, refresh_token: str):
-    # Preserve the route, but never exchange legacy refresh tokens for local JWTs.
-    raise UnauthorizedError("Token refresh is unavailable; please log in again")
+async def refresh_user_token(authorization, refresh_token: str, request_id: str | None = None):
+    return await run_in_threadpool(rotate_local_session, authorization, refresh_token, request_id)
 
 
 async def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
@@ -203,7 +196,7 @@ async def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
 
     Returns:
         Optional[Dict[str, Any]]: User information dictionary containing:
-            - user: User object with user_id, group_ids, tenant_id, user_email, user_role, permissions, accessibleRoutes
+            - user: User object with user_id, group_ids, tenant_id, user_email, user_role, permissions, accessiblePages
         Returns None if user not found
     """
     try:
@@ -238,7 +231,7 @@ async def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
                 "user_role": user_role,
                 "roles": list(roles_from_record(user_tenant)),
                 "permissions": permissions_data["permissions"],
-                "accessibleRoutes": permissions_data["accessibleRoutes"],
+                "accessiblePages": permissions_data["accessiblePages"],
             }
         }
 
@@ -250,19 +243,19 @@ async def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
 
 def format_role_permissions(permissions: List[Dict[str, Any]]) -> Dict[str, List[str]]:
     """
-    Format role permissions into permissions and accessibleRoutes lists.
+    Format role permissions into permissions and accessiblePages lists.
 
     - permissions: List of permission strings (permission_type:permission_subtype for RESOURCE category)
-    - accessibleRoutes: List of accessible route subtypes (permission_subtype for LEFT_NAV_MENU permission_type)
+    - accessiblePages: Stored LEFT_NAV_MENU identifiers, resolved into routes by the frontend
 
     Args:
         permissions (List[Dict[str, Any]]): Raw permission records from database
 
     Returns:
-        Dict[str, List[str]]: Dictionary containing permissions and accessibleRoutes lists
+        Dict[str, List[str]]: Dictionary containing permissions and accessiblePages lists
     """
     formatted_permissions = []
-    accessible_routes = []
+    accessible_pages = []
 
     for perm in permissions:
         permission_category = perm.get("permission_category", "")
@@ -275,16 +268,16 @@ def format_role_permissions(permissions: List[Dict[str, Any]]) -> Dict[str, List
             formatted_permissions.append(
                 f"{permission_type}:{permission_subtype}".lower())
         elif permission_type == "LEFT_NAV_MENU" and permission_subtype:
-            # Add permission_subtype to accessible routes for LEFT_NAV_MENU type
-            accessible_routes.append(permission_subtype)
+            # The frontend owns page identifier to route resolution.
+            accessible_pages.append(permission_subtype)
 
-    accessible_routes = filter_accessible_routes_for_asset_owner_feature(
-        accessible_routes
+    accessible_pages = filter_accessible_routes_for_asset_owner_feature(
+        accessible_pages
     )
 
     return {
         "permissions": list(dict.fromkeys(formatted_permissions)),
-        "accessibleRoutes": list(dict.fromkeys(accessible_routes)),
+        "accessiblePages": list(dict.fromkeys(accessible_pages)),
     }
 
 

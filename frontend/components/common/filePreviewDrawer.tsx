@@ -101,6 +101,9 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
   // AIDP documents open as a page-sized surface: the document is the whole
   // task, so it gets the viewport and a back arrow instead of a side drawer.
   const fullscreen = props.presentation === "fullscreen";
+  // Inline mode contributes only the preview surface; the surrounding page owns
+  // the chrome and shares the viewport with another panel.
+  const inline = props.presentation === "inline";
   const fileName =
     isLocalSource && localFile
       ? localFile.name
@@ -238,7 +241,7 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
       return "stream";
     }
 
-    const mime = providedFileType?.toLowerCase() || "";
+    const mime = providedFileType?.split(";")[0]?.trim().toLowerCase() || "";
 
     if (mime === "application/pdf") return "pdf";
 
@@ -250,11 +253,12 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
 
     if (mime === "text/csv") return "csv";
 
-    if (mime === "text/html") return "html";
+    const extension = getFileExtension(fileName);
+    if (mime === "text/html" || ["html", "htm"].includes(extension)) {
+      return "html";
+    }
 
     if (mime === "text/plain") return "text";
-
-    const extension = getFileExtension(fileName);
 
     if (extension === "pdf") return "pdf";
     if (isOfficeExtension(extension)) return officeDetectedType;
@@ -262,7 +266,6 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
       return "image";
     if (["md", "markdown"].includes(extension)) return "markdown";
     if (extension === "csv") return "csv";
-    if (["html", "htm"].includes(extension)) return "html";
     if (["txt", "log", "json", "xml", "yaml", "yml"].includes(extension))
       return "text";
 
@@ -707,7 +710,25 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
           return;
         }
 
-        let localPreviewUrl: string | null = null;
+        if (detectedFileType === "html") {
+          resetTextPreviewState();
+          if (isTooLargeToPreview) {
+            setLoading(false);
+            return;
+          }
+          const file =
+            localFile ??
+            (await fetchPreviewBlob(
+              providedPreviewUrl ||
+                storageService.getPreviewUrl(objectName, fileName),
+              signal
+            ));
+          const html = await decodeLocalTextFile(file);
+          if (cancelled) return;
+          setTextContent(html);
+          setLoading(false);
+          return;
+        }
 
         if (isLocalSource && localFile) {
           resetTextPreviewState();
@@ -719,14 +740,14 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
 
           if (
             isTooLargeToPreview &&
-            ["text", "markdown", "csv", "html"].includes(detectedFileType)
+            ["text", "markdown", "csv"].includes(detectedFileType)
           ) {
             setLoading(false);
             return;
           }
 
           if (detectedFileType === "image" || detectedFileType === "pdf") {
-            localPreviewUrl = URL.createObjectURL(localFile);
+            const localPreviewUrl = URL.createObjectURL(localFile);
             setPreviewUrl(localPreviewUrl);
             previewUrlRef.current = localPreviewUrl;
             setLoading(false);
@@ -746,13 +767,6 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
 
           if (detectedFileType === "markdown") {
             setTextContent(await decodeLocalTextFile(localFile));
-            setLoading(false);
-            return;
-          }
-
-          if (detectedFileType === "html") {
-            const html = await decodeLocalTextFile(localFile);
-            setTextContent(html);
             setLoading(false);
             return;
           }
@@ -777,7 +791,7 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
           providedPreviewUrl ||
           storageService.getPreviewUrl(objectName, fileName);
 
-        if (["markdown", "csv", "text", "html"].includes(detectedFileType)) {
+        if (["markdown", "csv", "text"].includes(detectedFileType)) {
           if (cancelled) return;
           textFetchSessionRef.current += 1;
           const sessionId = textFetchSessionRef.current;
@@ -1019,6 +1033,8 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
   const renderStreamViewer = () => (
     <RawStreamPreviewViewer
       url={previewUrl}
+      loadOriginal={!isLocalSource ? props.loadOriginal : undefined}
+      pdfRenderer={!isLocalSource ? props.pdfRenderer : undefined}
       fileName={fileName}
       fileType={providedFileType}
       onAccessError={handleKnowledgePreviewAccessError}
@@ -1220,36 +1236,15 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
     </div>
   );
 
-  const renderHtmlViewer = () => {
-    return (
-      <div
-        className="h-full w-full overflow-auto bg-white"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          if (
-            !isLocalSource &&
-            el.scrollTop + el.clientHeight >=
-              el.scrollHeight - el.clientHeight * 0.5 &&
-            !isFetchingRef.current &&
-            (totalBytesRef.current === null ||
-              byteOffsetRef.current < totalBytesRef.current)
-          ) {
-            fetchNextTextChunk();
-          }
-        }}
-      >
-        <div
-          className="html-preview-content px-6 py-4"
-          dangerouslySetInnerHTML={{ __html: textContent }}
-        />
-        {loadingMore && (
-          <div className="flex justify-center py-4">
-            <Spin size="small" />
-          </div>
-        )}
-      </div>
-    );
-  };
+  const renderHtmlViewer = () => (
+    <iframe
+      className="block h-full w-full border-0 bg-white"
+      title={fileName}
+      sandbox=""
+      referrerPolicy="no-referrer"
+      srcDoc={`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer">${textContent}`}
+    />
+  );
 
   const renderCsvViewer = () => {
     if (csvRows.length === 0) {
@@ -1425,6 +1420,20 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
         return renderUnsupported();
     }
   };
+
+  // Inline presentation renders the preview surface only: no drawer, no
+  // portal, no header. The parent decides where the surface lives.
+  if (inline) {
+    if (!open) return null;
+    return (
+      <div
+        data-slot="inline-file-preview"
+        className="h-full min-h-0 w-full overflow-hidden"
+      >
+        {renderContent()}
+      </div>
+    );
+  }
 
   // Full-screen presentation: the document owns the viewport and the back arrow
   // returns to whatever opened it. It is portalled into `document.body` because

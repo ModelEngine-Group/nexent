@@ -10,8 +10,9 @@ feature:
     Agent chat.
   business_rules:
   - rule_id: WB-CONTROLS-RULE-001
-    description: Direct controls open draft resource drawers with Mine/Repository and structured filtering; cancel never mounts
-      resources.
+    description: Direct controls open draft resource drawers with Mine/Repository and structured filtering.
+      Closing with the close control or mask cancels pending resource mounts. Confirmed resources
+      appear above the composer attachments as removable labels while the controls show counts.
   - rule_id: WB-CONTROLS-RULE-002
     description: Manual creation actions select isolated modes. Ordinary Workbench intent is interpreted by the main AI using
       conversation context, without frontend keyword classification or a separate classification model call. AI asks a versioned
@@ -42,6 +43,9 @@ feature:
       accessible label. Ordinary-chat knowledge actions and editable mounts require the current Agent version's active-source
       retrieval capability; absent, pending, failed or stale capabilities and saved scopes cannot expose the picker. Workbench
       retains its existing independent knowledge entry, and creation modes hide resources.
+      Composer renders actions in a common order from the available runtime operations. Agent, Skill and Knowledge buttons
+      show counts for confirmed selections, and open their drawers to edit or remove selections. Knowledge details and
+      catalogs load when the eligible picker opens. Draft attachment cards show the file type and available file size.
   - rule_id: WB-CONTROLS-RULE-006
     description: Workbench reuses configuration resource controls and knowledge presentation; Agent/Skill tabs remain Mine/Repository,
       AIDP knowledge selectors hide document/chunk counts across configuration, chat and Workbench; local selectors retain
@@ -49,13 +53,25 @@ feature:
       default to 10 with exactly 10/20/50, tag management is absent, and AIDP string KDS scope, per-scene local identities
       and persistence remain intact.
   - rule_id: WB-CONTROLS-RULE-007
-    description: Workbench shows unified loading until conversation, models, capabilities and resource restoration settle;
-      transient initialization warnings never appear in the composer. Completed empty or failed loads leave loading and expose
-      persistent feedback.
+    description: Workbench renders its conversation and composer independently of model, bootstrap and resource-catalog loading.
+      Candidate Agent, Skill and Knowledge catalogs and their auxiliary metadata load only after the corresponding drawer opens;
+      Repository catalogs load only when that tab is selected. Pending or failed catalogs affect only their drawer. Sending remains
+      blocked until required model, bootstrap and saved resource validation settle, without transient unavailable warnings or draft loss.
+      Saved mounts retain their IDs, pinned versions and configuration when catalogs are unavailable. Skill mount catalogs opt into
+      view=mount, omit full content and tool associations, and retain authorized metadata and configuration forms; full list and
+      runtime resolution contracts remain unchanged.
+  - rule_id: WB-CONTROLS-RULE-008
+    description: Authorized explicit Skill mounts replace same-name published defaults as complete resources before configuration,
+      file capture and tool resolution. Ambiguous same-priority names and conflicting effective tool identifiers fail safely;
+      snapshot materialization rejects duplicate names before writing. Removing an override restores defaults without mutating definitions.
   required_test_stages:
+  - D1
   - D4
   source:
     requirement_ids:
+    - WB-SKILL-PRECEDENCE-20261113
+    - WB-SKILL-SUMMARY-20261113
+    - WB-RESOURCE-LAZY-20261113
     - WB-CREATION-INTENT-20261103
     - WB-GENERAL-EXAMPLES-20261020
     - WB-MEDICAL-EXAMPLES-20261019
@@ -76,4 +92,5 @@ feature:
     - COMPOSER-HIDE-CHAT-SKILL-20261019
     - COMPOSER-KNOWLEDGE-CAPABILITY-20261020
     - AIDP-PICKER-HIDE-COUNTS-20261020
+    - COMPOSER-RESOURCE-LABELS-20261126
     spec_path: ../nexent-doc/nexent/agent-workbench/changes/chat-workbench-resource-controls/proposal.md

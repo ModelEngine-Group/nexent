@@ -14,8 +14,9 @@ from contracts.constants.constants import (
     PERMISSION_PRIVATE,
     PERMISSION_READ,
 )
-from contracts.roles import has_any_role, normalize_roles
+from contracts.roles import has_any_role, normalize_roles, roles_from_record
 from permissions.models import Resource, ResourceAccess
+
 
 MANAGEMENT_ROLES = {"SU", "ADMIN", "ASSET_OWNER"}
 ASSET_OWNER_READER_ROLES = {"SU", "ADMIN", "DEV"}
@@ -57,7 +58,9 @@ class ResourceAccessControl:
 
         Tenant and USER ownership boundaries apply before source-specific
         behavior. DataMate resources remain read-only after those boundaries.
-        Creator-first semantics then apply to regular knowledge bases.
+        USER callers may read group-shared regular knowledge bases, but the
+        result is capped at read-only. Creator-first semantics then apply to
+        regular knowledge bases.
 
         ``asset_owner_tenant_id`` is injectable for callers that override the
         default tenant marker (for example in tests or for deployment configs).
@@ -66,6 +69,7 @@ class ResourceAccessControl:
         normalized_user_id = str(user_id or "")
         record_tenant_id = str(resource.tenant_id or "")
         normalized_user_tenant_id = str(user_tenant_id or "")
+        is_user_role = has_any_role(normalized_role, {'USER'})
         effective_asset_owner_tenant_id = (
             asset_owner_tenant_id
             if asset_owner_tenant_id is not None
@@ -78,9 +82,10 @@ class ResourceAccessControl:
             return _check_asset_owner_access(normalized_role)
         if record_tenant_id and record_tenant_id != normalized_user_tenant_id:
             return ResourceAccess.deny()
-        if has_any_role(normalized_role, {'USER'}) and str(resource.created_by or "") != normalized_user_id:
-            return ResourceAccess.deny()
         if str(resource.knowledge_sources or "") == "datamate":
+            # DataMate remains read-only, but the USER ownership boundary still applies.
+            if is_user_role and str(resource.created_by or "") != normalized_user_id:
+                return ResourceAccess.deny()
             return ResourceAccess.read_only()
 
         resource_groups = _normalize_group_ids(resource.group_ids)
@@ -91,7 +96,22 @@ class ResourceAccessControl:
             return ResourceAccess.creator(matched_groups=matched_groups)
         if has_any_role(normalized_role, MANAGEMENT_ROLES):
             return _check_management_access(resource)
-        return _check_group_access(resource, normalized_role, matched_groups, resource_groups, normalized_user_groups)
+        access = _check_group_access(
+            resource,
+            normalized_role,
+            matched_groups,
+            resource_groups,
+            normalized_user_groups,
+        )
+        if is_user_role and access.can_read:
+            # USER callers may read group-shared knowledge bases, but never
+            # gain edit rights from the group permission. Unlike DEV, USER
+            # must match a real group; the legacy empty/empty fallback is not
+            # a share.
+            if not matched_groups:
+                return ResourceAccess.deny()
+            return ResourceAccess.read_only(matched_groups=matched_groups)
+        return access
 
 
 def _normalize_group_ids(group_ids: Optional[List[object]]) -> List[object]:
@@ -161,3 +181,36 @@ def _matched_groups(user_groups: List[object], resource_groups: List[object]) ->
     normalized_user_groups = {str(item) for item in user_groups}
     normalized_resource_groups = {str(item) for item in resource_groups}
     return sorted(normalized_user_groups & normalized_resource_groups)
+
+
+def resolve_knowledge_permissions(
+    records: list[dict], user_id: str, tenant_id: str | None,
+    user_tenant: dict | None, groups: list[int], *, speed_mode: bool,
+    asset_owner_tenant_id: str = ASSET_OWNER_TENANT_ID,
+) -> dict[str, str | None]:
+    """Apply knowledge-base DAC to the supplied membership and resource records."""
+    if not user_tenant and not speed_mode:
+        return {record["index_name"]: None for record in records}
+    role = roles_from_record(user_tenant or {})
+    user_tenant_id = str((user_tenant or {}).get("tenant_id") or tenant_id or "")
+    permissions = {}
+    for record in records:
+        index_name = record["index_name"]
+        effective_tenant = user_tenant_id
+        if speed_mode and not effective_tenant:
+            effective_tenant = str(record.get("tenant_id") or tenant_id or "")
+        access = ResourceAccessControl.check(
+            Resource(
+                resource_type="knowledge_base",
+                resource_id=index_name,
+                tenant_id=record.get("tenant_id"),
+                created_by=record.get("created_by"),
+                ingroup_permission=record.get("ingroup_permission"),
+                group_ids=record.get("group_ids"),
+                knowledge_sources=record.get("knowledge_sources"),
+            ),
+            user_id=user_id, role=role, user_groups=groups,
+            user_tenant_id=effective_tenant, asset_owner_tenant_id=asset_owner_tenant_id,
+        )
+        permissions[index_name] = access.permission_label
+    return permissions

@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 import { hasRole } from "@/lib/roles";
+import { describeConversationRunError } from "@/lib/conversationRunError";
 
 import {
   useState,
@@ -67,6 +68,7 @@ interface SkillBuildModalProps {
   isOpen: boolean;
   onCancel: () => void;
   onSuccess: () => void | Promise<void>;
+  onCreated?: (skillId: number) => void;
   editingSkill?: MyEditableSkillItem | null;
   onBeforeEditSave?: (skill: MyEditableSkillItem) => Promise<boolean>;
   zIndex?: number;
@@ -153,6 +155,7 @@ export default function SkillBuildModal({
   isOpen,
   onCancel,
   onSuccess,
+  onCreated,
   editingSkill,
   onBeforeEditSave,
   zIndex = 1000,
@@ -563,7 +566,8 @@ export default function SkillBuildModal({
         allSkills,
         onSuccess,
         closeModal,
-        t
+        t,
+        onCreated
       );
     } finally {
       setIsSubmitting(false);
@@ -727,7 +731,10 @@ export default function SkillBuildModal({
       } else if (event.type === "error") {
         targetedFilesRef.current = null;
         rollbackDraftStream();
-        message.error(t("skillManagement.message.chatError"));
+        message.error(
+          describeConversationRunError(event)?.text ??
+            t("skillManagement.message.chatError")
+        );
       } else if (event.type === "stream_closed") {
         if (streamHasDraftRef.current) rollbackDraftStream();
         setIsStreaming(false);
@@ -902,6 +909,7 @@ export default function SkillBuildModal({
     );
   };
   const bindSavedSkill = async (id: number) => {
+    if (!editingSkill && !savedCreatorSkillId.current) onCreated?.(id);
     savedCreatorSkillId.current = id;
     if (creationConversationId.current) {
       await conversationService.bindTarget(

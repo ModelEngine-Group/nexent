@@ -10,6 +10,7 @@ export type AgentConfigUpdate = Partial<
   Pick<
     Agent,
     | "name"
+    | "enable_context_manager"
     | "display_name"
     | "author"
     | "model"
@@ -19,7 +20,9 @@ export type AgentConfigUpdate = Partial<
     | "is_main_agent"
     | "provide_run_summary"
     | "allow_chat_metadata"
+    | "allow_mcp_header_passthrough"
     | "enable_protocol_repair_retry"
+    | "enable_memory"
     | "description"
     | "prompt"
     | "business_description"
@@ -111,6 +114,7 @@ export const DEFAULT_AGENT_VERIFICATION_CONFIG: AgentVerificationConfig = {
 
 export interface PublishedAgent {
   id: string;
+  knowledge_sources?: Agent["knowledge_sources"];
   agent_id: number;
   name: string;
   display_name?: string;
@@ -130,9 +134,11 @@ export interface PublishedAgent {
   greeting_message?: string;
   example_questions?: string[];
   allow_chat_metadata?: boolean;
+  allow_mcp_header_passthrough?: boolean;
   /** Agent-owned model inference snapshots used by the chat runtime. */
   model_params_override?: Record<string, ModelParamsOverrideEntry> | null;
   enable_protocol_repair_retry?: boolean;
+  enable_memory?: boolean;
   icon_url?: string;
   tags?: string[];
 }
@@ -176,11 +182,15 @@ export interface Agent {
   is_main_agent?: boolean;
   provide_run_summary: boolean;
   allow_chat_metadata?: boolean;
+  allow_mcp_header_passthrough?: boolean;
   enable_protocol_repair_retry?: boolean;
+  enable_memory?: boolean;
   enable_context_manager?: boolean;
   is_a2a?: boolean;
   verification_config?: AgentVerificationConfig;
   tools: Tool[];
+  /** Configuration-only retrieval flags for the published version, including worker and Skill tools. */
+  knowledge_sources?: { local: boolean; aidp: boolean };
   skills?: Skill[]; // Skills configured for this agent
   prompt?: string;
   business_description?: string;
@@ -225,6 +235,7 @@ export interface Tool {
   initParams: ToolParam[];
   is_available?: boolean;
   is_user_selectable?: boolean;
+  blocked_by_denylist?: boolean;
   create_time?: string;
   usage?: string;
   inputs?: string;
@@ -291,6 +302,8 @@ export interface AidpKnowledgeBaseItem {
   embedding_model?: string;
   /** Whether this AIDP knowledge base supports multimodal content. */
   is_multimodal?: boolean;
+  /** Sensitive word interception for files ingested after it is enabled. */
+  sensitive_intercept_enable?: number | null;
 }
 
 export interface AidpKnowledgeBaseListResponse {
@@ -338,6 +351,7 @@ export interface ToolSubGroup {
 
 // Skill interface for skill management
 export interface Skill {
+  blocked_by_denylist?: boolean;
   skill_id: number;
   tenant_id?: string;
   name: string;
@@ -631,55 +645,4 @@ export interface McpContainer {
    * EDIT: editable, READ_ONLY: read-only.
    */
   permission?: "EDIT" | "READ_ONLY";
-}
-
-// ========== Prompt Service Interfaces ==========
-
-export interface OptimizePromptSectionParams {
-  agent_id: number;
-  task_description: string;
-  model_id: number;
-  section_type: "duty" | "constraint" | "few_shots";
-  section_title: string;
-  current_content: string;
-  feedback: string;
-  mode?: "general" | "insert" | "select";
-  start_pos?: number;
-  end_pos?: number;
-  tool_ids?: number[];
-  sub_agent_ids?: number[];
-  knowledge_base_display_names?: string[];
-}
-
-export interface OptimizePromptSectionResponse {
-  section_type: "duty" | "constraint" | "few_shots";
-  section_title: string;
-  original_content: string;
-  optimized_content: string;
-}
-
-export interface BadCaseItem {
-  question: string;
-  answer: string;
-  label?: string;
-  reason?: string;
-}
-
-export interface OptimizePromptBadCaseParams {
-  agent_id: number;
-  model_id: number;
-  current_content: string;
-  bad_cases: BadCaseItem[];
-  section_type: string;
-  section_title: string;
-  tool_ids?: number[];
-  sub_agent_ids?: number[];
-  knowledge_base_display_names?: string[];
-}
-
-export interface OptimizePromptBadCaseResponse {
-  section_type: string;
-  section_title: string;
-  original_content: string;
-  optimized_content: string;
 }

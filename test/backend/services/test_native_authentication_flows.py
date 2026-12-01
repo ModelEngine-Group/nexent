@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from contracts.errors.exceptions import OAuthProviderError, UnauthorizedError
-from gateway.authentication import auth as gateway
+from management.services.permission.identity import session as gateway
 from management.db.identity import user_tenant
 from management.services.permission.identity import authentication as auth
 
@@ -31,9 +31,10 @@ def signup(mocker):
     )
     tools = mocker.patch.object(auth, "init_tool_list_for_tenant", new_callable=AsyncMock)
     skills = mocker.patch.object(auth, "init_skill_list_for_tenant", new_callable=AsyncMock)
-    mint = mocker.patch.object(auth, "generate_session_jwt", return_value="signed-jwt")
-    mocker.patch.object(auth, "calculate_expires_at", return_value=12345)
-    mocker.patch.object(auth, "get_jwt_expiry_seconds", return_value=3600)
+    mint = mocker.patch.object(auth, "issue_local_session", return_value={
+        "access_token": "signed-jwt", "refresh_token": "new-refresh",
+        "expires_at": 12345, "expires_in_seconds": 3600,
+    })
     return SimpleNamespace(register=register, tools=tools, skills=skills, mint=mint)
 
 
@@ -51,11 +52,11 @@ async def test_signup_uses_atomic_registration_and_optional_session(signup, auto
     if auto_login:
         assert result["session"] == {
             "access_token": "signed-jwt",
-            "refresh_token": "",
+            "refresh_token": "new-refresh",
             "expires_at": 12345,
             "expires_in_seconds": 3600,
         }
-        signup.mint.assert_called_once_with("native")
+        signup.mint.assert_called_once_with("native", None)
     else:
         assert result["session"] is None
         signup.mint.assert_not_called()
@@ -105,6 +106,7 @@ async def test_asset_owner_signin_checks_feature_before_minting_jwt(mocker):
             "password_hash": "stored",
             "password_login_enabled": True,
             "email_confirmed_at": "confirmed",
+            "token_version": 0,
         },
     )
     mocker.patch.object(auth, "verify_password", return_value=True)
@@ -168,13 +170,16 @@ def test_pending_token_verification_requires_signing_key(mocker):
 
 @pytest.mark.parametrize("exists", [False, True])
 def test_membership_upsert_writes_profile_and_refreshes_read_projection(mocker, exists):
-    session = MagicMock()
-    row = (
-        SimpleNamespace(tenant_id="tenant", user_role="USER", user_id="native", updated_by="before")
-        if exists
-        else None
+    from test.backend.configuration.helpers import system_config_snapshot
+
+    mocker.patch.object(
+        user_tenant,
+        "get_config_snapshot",
+        return_value=system_config_snapshot(),
     )
-    session.query.return_value.filter.return_value.first.return_value = row
+    session = MagicMock()
+    row = SimpleNamespace(tenant_id="tenant", user_role="USER", user_id="native", updated_by="before") if exists else None
+    session.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = row
     mocker.patch.object(user_tenant, "get_db_session", return_value=nullcontext(session))
     profile = mocker.patch.object(user_tenant, "set_account_profile")
     mocker.patch.object(
@@ -187,3 +192,24 @@ def test_membership_upsert_writes_profile_and_refreshes_read_projection(mocker, 
     session.expire.assert_called_once()
     assert session.expire.call_args.args[0] is (row if exists else session.add.call_args.args[0])
     assert result["user_role"] == "USER"
+
+
+def test_membership_migration_revokes_archive_projection_in_same_transaction(mocker):
+    session = MagicMock()
+    row = SimpleNamespace(tenant_id="old", user_role="USER", user_id="native")
+    session.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = row
+    mocker.patch.object(user_tenant, "get_db_session", return_value=nullcontext(session))
+    mocker.patch.object(
+        user_tenant, "get_user_tenant_by_user_id", side_effect=lambda _: {"tenant_id": row.tenant_id}
+    )
+    mocker.patch.object(user_tenant, "_validate_user_tenant_limit")
+    mocker.patch.object(user_tenant, "set_account_profile")
+    mocker.patch.object(user_tenant, "as_dict", return_value={})
+    revoke = mocker.patch("management.db.identity.user_tenant.detach_owner")
+    user_tenant.upsert_user_tenant("native", "new")
+    revoke.assert_called_once_with(session, "native", "old", "new")
+    assert row.tenant_id == "new"
+    revoke.side_effect = RuntimeError("controlled database failure")
+    with pytest.raises(RuntimeError):
+        user_tenant.upsert_user_tenant("native", "another")
+    assert row.tenant_id == "new"

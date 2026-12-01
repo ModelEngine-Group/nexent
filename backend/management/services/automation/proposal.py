@@ -20,16 +20,14 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
 from management.db.automation import repository as agent_automation_db
-from nexent.core.agents.agent_model import ToolConfig
+from nexent.core.agents.contracts.config import ToolConfig
 from nexent.core.concurrency import ManagedTaskSpec, get_current_thread_manager
-from nexent.core.tools.create_scheduled_task_tool import (
-    CreateScheduledTaskProposalTool,
-)
+from infrastructure.agent_tool_config import build_automation_proposal_tool
 
 from contracts.errors.exceptions import AgentAutomationError, AutomationConversationAlreadyBoundError, AutomationScheduleInvalidError
 from management.services.automation.service import agent_automation_facade
 from contracts.automation import AutomationProposalCreateRequest
-from management.services.automation.prompt import detect_instruction_language
+from management.services.automation.prompt import PROPOSAL_CONFIRMATION_QUESTIONS, detect_instruction_language
 
 
 logger = logging.getLogger("agent_automation.tool_adapter")
@@ -45,7 +43,7 @@ def _run_coroutine(coro):
         return asyncio.run(coro)
     manager = get_current_thread_manager()
     if manager is None:
-        from nexent.core.agents.run_agent import _get_default_agent_thread_manager
+        from nexent.core.agents.orchestration.entry import _get_default_agent_thread_manager
 
         manager = _get_default_agent_thread_manager()
     return manager.run_sync(
@@ -72,6 +70,10 @@ class AutomationToolRuntimeContext:
     tool_params: Optional[Dict[str, Any]] = None
     timezone: str = DEFAULT_AUTOMATION_TIMEZONE
     has_attachments: bool = False
+    confirm_from_chat: bool = False
+    confirmation_proposal_id: int | None = None
+    confirmation_action: str | None = None
+    confirmation_before_index: int | None = None
 
 
 class AgentLoopAutomationToolAdapter:
@@ -109,21 +111,7 @@ class AgentLoopAutomationToolAdapter:
             tool_params=tool_params,
             has_attachments=has_attachments,
         )
-        return ToolConfig(
-            class_name=CreateScheduledTaskProposalTool.__name__,
-            name=CreateScheduledTaskProposalTool.name,
-            description=CreateScheduledTaskProposalTool.description,
-            description_zh=CreateScheduledTaskProposalTool.description_zh,
-            inputs=json.dumps(
-                CreateScheduledTaskProposalTool.inputs,
-                ensure_ascii=False,
-            ),
-            output_type=CreateScheduledTaskProposalTool.output_type,
-            params={},
-            source="builtin",
-            usage="builtin",
-            metadata={"create_proposal": self.build_callback(context)},
-        )
+        return build_automation_proposal_tool(self.build_callback(context))
 
     def build_callback(
         self,
@@ -231,6 +219,8 @@ class AgentLoopAutomationToolAdapter:
             if language == "zh"
             else "The scheduled-task proposal is ready. Review its task and schedule, then confirm it."
         )
+        if proposal.get("executable"):
+            message = PROPOSAL_CONFIRMATION_QUESTIONS[language]
         return {
             "status": "proposal_ready",
             "proposal": proposal,
