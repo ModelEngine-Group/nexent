@@ -5,6 +5,8 @@ export interface AidpKbDetail {
   kds_name: string;
   description?: string;
   document_count?: number | null;
+  /** Optional upstream count; not every AIDP detail response returns it. */
+  chunk_count?: number | null;
   embedding_model?: string;
   is_multimodal?: boolean;
   caption_enable?: number | null;

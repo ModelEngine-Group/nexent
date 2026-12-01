@@ -2981,3 +2981,207 @@ _install_module_stubs = capture_module_stubs(_modules_before_stubs)
 @pytest.fixture(autouse=True)
 def _isolated_imports(monkeypatch):
     _install_module_stubs(monkeypatch)
+
+
+class TestAidpGraphRoutes:
+    """Graph routes proxy to the graph service with KB READ / EDIT checks."""
+
+    def test_subgraph_route_requires_read_and_delegates(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_mgmt_app as module
+
+        lookup = MagicMock(return_value={"nodes": [], "edges": []})
+        required = []
+        monkeypatch.setattr(module, "get_graph_subgraph_impl", lookup)
+        monkeypatch.setattr(
+            module.perms,
+            "require_permission",
+            lambda *args, **kwargs: required.append(kwargs.get("required")),
+        )
+
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/subgraph",
+            headers=_bearer(),
+            json={
+                "seed_node_ids": ["entity:a"],
+                "hop": 2,
+                "edge_limit_begin": 0,
+                "edge_limit_count": 120,
+            },
+        )
+
+        assert response.status_code == HTTPStatus.OK
+        assert response.json() == {"nodes": [], "edges": []}
+        lookup.assert_called_once_with(
+            SERVER_URL, API_KEY, "kb-1", ["entity:a"], 2, 0, 120, None
+        )
+        assert required == ["READ"]
+
+    def test_nodes_route_requires_read_and_forwards_fixed_fields(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_mgmt_app as module
+
+        lookup = MagicMock(return_value={"nodes": [], "total_count": 0})
+        required = []
+        monkeypatch.setattr(module, "get_graph_nodes_impl", lookup)
+        monkeypatch.setattr(
+            module.perms,
+            "require_permission",
+            lambda *args, **kwargs: required.append(kwargs.get("required")),
+        )
+
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/nodes",
+            headers=_bearer(),
+            json={
+                "node_ids": ["entity:a"],
+                "name": "A",
+                "node_type": "entity",
+                "limit_begin": 0,
+                "limit_count": 20,
+            },
+        )
+
+        assert response.status_code == HTTPStatus.OK
+        assert response.json()["total_count"] == 0
+        lookup.assert_called_once_with(
+            SERVER_URL, API_KEY, "kb-1",
+            ["entity:a"], "A", "entity", 0, 20,
+        )
+        assert required == ["READ"]
+
+    def test_edges_route_requires_read_and_forwards_paging(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_mgmt_app as module
+
+        lookup = MagicMock(return_value={"nodes": [], "edges": []})
+        required = []
+        monkeypatch.setattr(module, "query_graph_edges_impl", lookup)
+        monkeypatch.setattr(
+            module.perms,
+            "require_permission",
+            lambda *args, **kwargs: required.append(kwargs.get("required")),
+        )
+
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/edges",
+            headers=_bearer(),
+            json={
+                "head_node_id": "entity:a",
+                "relation_filter": ["rel"],
+                "edge_limit_begin": 20,
+                "edge_limit_count": 30,
+                "contains_count": True,
+            },
+        )
+
+        assert response.status_code == HTTPStatus.OK
+        lookup.assert_called_once_with(
+            SERVER_URL, API_KEY, "kb-1", 30, "entity:a", None,
+            20, ["rel"], True,
+        )
+        assert required == ["READ"]
+
+    def test_add_triples_route_requires_edit_and_delegates(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_mgmt_app as module
+
+        lookup = MagicMock(return_value={"status": "success", "added_count": 1})
+        required = []
+        monkeypatch.setattr(module, "add_graph_triples_impl", lookup)
+        monkeypatch.setattr(
+            module.perms,
+            "require_permission",
+            lambda *args, **kwargs: required.append(kwargs.get("required")),
+        )
+        items = [
+            {
+                "source": {"term": "企业开办"},
+                "relation": "办理部门",
+                "target": {"term": "市场监督管理局"},
+            }
+        ]
+
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples",
+            headers=_bearer(),
+            json={"type": "terminology", "items": items},
+        )
+
+        assert response.status_code == HTTPStatus.OK
+        assert response.json()["added_count"] == 1
+        lookup.assert_called_once_with(
+            SERVER_URL, API_KEY, "kb-1", "terminology", items
+        )
+        assert required == ["EDIT"]
+
+    def test_triple_query_route_requires_read_and_forwards_paging(
+        self, monkeypatch
+    ):
+        from ext_components.aidp.apps import aidp_mgmt_app as module
+
+        lookup = MagicMock(
+            return_value={
+                "terminology": [],
+                "ordinary": [],
+                "mappings": [],
+                "counts": {"terminology": 0, "ordinary": 0, "mappings": 0},
+            }
+        )
+        required = []
+        monkeypatch.setattr(module, "query_graph_triples_impl", lookup)
+        monkeypatch.setattr(
+            module.perms,
+            "require_permission",
+            lambda *args, **kwargs: required.append(kwargs.get("required")),
+        )
+
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples/query",
+            headers=_bearer(),
+            json={"page": 2, "page_size": 50},
+        )
+
+        assert response.status_code == HTTPStatus.OK
+        assert response.json()["counts"]["terminology"] == 0
+        lookup.assert_called_once_with(
+            SERVER_URL, API_KEY, "kb-1", 2, 50
+        )
+        assert required == ["READ"]
+
+    def test_graph_subgraph_rejects_out_of_range_hop(self):
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/subgraph",
+            headers=_bearer(),
+            json={"seed_node_ids": [], "hop": 4, "edge_limit_count": 100},
+        )
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+    def test_delete_triples_route_rejects_empty_items(self):
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples/delete",
+            headers=_bearer(),
+            json={"items": []},
+        )
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+    def test_alias_route_requires_edit(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_mgmt_app as module
+
+        lookup = MagicMock(return_value={"status": "success", "action": "reject"})
+        required = []
+        monkeypatch.setattr(module, "update_graph_alias_mapping_impl", lookup)
+        monkeypatch.setattr(
+            module.perms,
+            "require_permission",
+            lambda *args, **kwargs: required.append(kwargs.get("required")),
+        )
+
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/alias-mappings",
+            headers=_bearer(),
+            json={"action": "reject", "entity": "市民中心", "standard": "市政务服务中心"},
+        )
+
+        assert response.status_code == HTTPStatus.OK
+        lookup.assert_called_once_with(
+            SERVER_URL, API_KEY, "kb-1",
+            "reject", "市民中心", "市政务服务中心", None,
+        )
+        assert required == ["EDIT"]

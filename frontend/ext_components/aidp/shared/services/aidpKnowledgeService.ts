@@ -17,7 +17,16 @@ import type { AidpKnowledgeBaseListResponse } from "@/ext_components/aidp/shared
 import { getAuthHeaders } from "@/lib/auth";
 import log from "@/lib/logger";
 import { parseAidpGraphTemplate } from "../utils/parseAidpGraphTemplate";
-import type { AidpGraphTemplate } from "@/ext_components/aidp/shared/types/graph";
+import type {
+  AidpGraphNodeSearchResult,
+  AidpGraphStatistics,
+  AidpGraphSubgraph,
+  AidpGraphTemplate,
+  AidpGraphTripleQueryResult,
+  AidpGraphTripleItem,
+  AidpGraphTripleMutationResult,
+  AidpGraphTripleType,
+} from "@/ext_components/aidp/shared/types/graph";
 import { handleSessionExpired } from "@/lib/session";
 import { ErrorCode, isSessionExpired } from "@/const/errorCode";
 import { parseAidpUploadError } from "@/ext_components/aidp/shared/services/aidpUploadUtils";
@@ -251,6 +260,190 @@ class AidpKnowledgeService {
       { method: "GET", headers: getAuthHeaders() }
     );
     return parseAidpGraphTemplate(await response.json());
+  }
+
+  /**
+   * Send one authenticated JSON request to a graph endpoint.
+   *
+   * Every graph operation is a POST except metadata; the backend unwraps the
+   * AIDP envelope, so the caller receives the normalized graph payload.
+   */
+  private async postGraph<T>(url: string, body: unknown): Promise<T> {
+    const response = await fetchWithErrorHandling(url, {
+      method: "POST",
+      headers: {
+        ...getAuthHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    return (await response.json()) as T;
+  }
+
+  /**
+   * Expand seed nodes into a sub-graph. Empty seeds and no chunk id ask AIDP
+   * for a random initial preview; the caller must not promise a fixed rule.
+   */
+  async getGraphSubgraph(
+    id: string,
+    payload: {
+      seed_node_ids: string[];
+      chunk_id?: string;
+      hop: number;
+      edge_limit_begin: number;
+      edge_limit_count: number;
+    }
+  ): Promise<AidpGraphSubgraph> {
+    return this.postGraph<AidpGraphSubgraph>(
+      API_ENDPOINTS.aidpMgmt.kbGraphSubgraph(id),
+      payload
+    );
+  }
+
+  /**
+   * Read nodes by id or fuzzy name through the fixed 2026-11-20 contract.
+   */
+  async getGraphNodes(
+    id: string,
+    payload: {
+      node_ids?: string[];
+      name?: string;
+      node_type?: "entity" | "original_text" | "event";
+      limit_begin?: number;
+      limit_count?: number;
+    }
+  ): Promise<AidpGraphNodeSearchResult> {
+    return this.postGraph<AidpGraphNodeSearchResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphNodes(id),
+      payload
+    );
+  }
+
+  /**
+   * Read whole-graph counts. The type/relation maps are top-k only.
+   */
+  async getGraphStatistics(
+    id: string,
+    nodeStatisticsTopk = 3,
+    edgeStatisticsTopk = 20
+  ): Promise<AidpGraphStatistics> {
+    return this.postGraph<AidpGraphStatistics>(
+      API_ENDPOINTS.aidpMgmt.kbGraphStatistics(id),
+      {
+        node_statistics_topk: nodeStatisticsTopk,
+        edge_statistics_topk: edgeStatisticsTopk,
+      }
+    );
+  }
+
+  /**
+   * Search entity nodes by name. AIDP ranks by vector similarity, so this is
+   * not a substring search across every node attribute.
+   */
+  async searchGraphNodes(
+    id: string,
+    nodeName: string,
+    topk = 10
+  ): Promise<AidpGraphNodeSearchResult> {
+    return this.postGraph<AidpGraphNodeSearchResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphSearchNodes(id),
+      { node_name: nodeName, topk }
+    );
+  }
+
+  /**
+   * Read a paged edge slice. `total_count` is returned only when
+   * `contains_count` is requested; it is not a full triple inventory.
+   */
+  async queryGraphEdges(
+    id: string,
+    edgeLimit = 50,
+    filters: {
+      headNodeId?: string;
+      tailNodeId?: string;
+      relationFilter?: string[];
+      edgeLimitBegin?: number;
+      containsCount?: boolean;
+    } = {}
+  ): Promise<AidpGraphSubgraph> {
+    return this.postGraph<AidpGraphSubgraph>(
+      API_ENDPOINTS.aidpMgmt.kbGraphEdges(id),
+      {
+        edge_limit_begin: filters.edgeLimitBegin ?? 0,
+        edge_limit_count: edgeLimit,
+        contains_count: filters.containsCount ?? false,
+        relation_filter: filters.relationFilter,
+        head_node_id: filters.headNodeId,
+        tail_node_id: filters.tailNodeId,
+      }
+    );
+  }
+
+  /**
+   * Read the three triple record groups through the temporary AIDP adapter.
+   * Paging/order and which upstream query returns each group are not confirmed.
+   */
+  async queryGraphTriples(
+    id: string,
+    page = 1,
+    pageSize = 200
+  ): Promise<AidpGraphTripleQueryResult> {
+    return this.postGraph<AidpGraphTripleQueryResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriplesQuery(id),
+      { page, page_size: pageSize }
+    );
+  }
+
+  /**
+   * Add terminology or alias triples in one atomic batch. The JSON import is
+   * parsed by this frontend and submitted through the same operation.
+   */
+  async addGraphTriples(
+    id: string,
+    type: AidpGraphTripleType,
+    items: AidpGraphTripleItem[]
+  ): Promise<AidpGraphTripleMutationResult> {
+    return this.postGraph<AidpGraphTripleMutationResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriples(id),
+      { type, items }
+    );
+  }
+
+  /**
+   * Delete terminology triples by exact source term + relation + target term.
+   * Alias mappings are rejected through `updateGraphAliasMapping` instead.
+   */
+  async deleteGraphTriples(
+    id: string,
+    items: {
+      source: { term: string };
+      relation: string;
+      target: { term: string };
+    }[]
+  ): Promise<AidpGraphTripleMutationResult> {
+    return this.postGraph<AidpGraphTripleMutationResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriplesDelete(id),
+      { items }
+    );
+  }
+
+  /**
+   * Confirm, reject or re-point one alias mapping. Reject is the only delete
+   * path for an alias triple.
+   */
+  async updateGraphAliasMapping(
+    id: string,
+    payload: {
+      action: "confirm" | "reject" | "edit";
+      entity: string;
+      standard: string;
+      new_standard?: string;
+    }
+  ): Promise<AidpGraphTripleMutationResult> {
+    return this.postGraph<AidpGraphTripleMutationResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphAliasMapping(id),
+      payload
+    );
   }
 
   /**

@@ -22,6 +22,26 @@ Simulates the AIDP native API endpoints consumed by backend/services/aidp_servic
   - GET    /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/OcrAnnotate/{file_uuid}  (preview doc)
   - POST   /KnowledgeBase/Tenants/{tenant}/Retrieval/FusionSearch  (search - preserved from reference)
 
+Knowledge graph (TEMPORARY paths, mirrored from
+``backend/ext_components/aidp/consts/aidp_graph_paths.py``; AIDP has fixed the
+2026-11-20 fields but has not published official graph URLs yet):
+  - POST   /kg_get_nodes
+  - POST   /kg_get_entity_nodes_by_name
+  - POST   /kg_get_edges
+  - POST   /kg_get_subgraph
+  - POST   /kg_get_graph_statistics
+  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Graph/Triples/Query
+  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Graph/Triples/Add
+  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Graph/Triples/Delete
+  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Graph/AliasMappings/Update
+  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Graph/AliasMappings/Query
+
+  Graph responses use the documented ``{success, error_code, error_msg, data}``
+  envelope. A graph is created lazily for any knowledge base whose
+  ``is_exist_graph`` flag is true; the Chinese demo KB has the rich sample and
+  other graph-enabled KBs get a smaller deterministic template. Terminology
+  mutations are persisted next to the KB state.
+
 Document status simulation (drives the "processing status" UI):
   * Uploads are immediately visible in the completed-files list by default, so
     a successful upload followed by the drawer's one-time refresh has an
@@ -57,6 +77,7 @@ import json
 import logging
 import mimetypes
 import os
+import random
 import re
 import time
 import uuid
@@ -144,6 +165,9 @@ _STATE_DIR = _STATE_FILE.parent
 # =============================================================================
 _KNOWLEDGE_BASES: Dict[str, Dict[str, Any]] = {}
 _DOCUMENTS_BY_KB: Dict[str, List[Dict[str, Any]]] = {}
+# Knowledge graphs keyed by kds_id. Built lazily for graph-enabled KBs and
+# persisted with the KB state so triple add/delete survives a mock restart.
+_GRAPHS: Dict[str, Dict[str, Any]] = {}
 # Uploaded file payloads keyed by ``file_uuid``.
 #
 # Real AIDP hands the original file back on download and preview, which is what
@@ -310,6 +334,7 @@ def _save_state() -> None:
     payload = {
         "knowledge_bases": _KNOWLEDGE_BASES,
         "documents_by_kb": _DOCUMENTS_BY_KB,
+        "graphs": _GRAPHS,
     }
     tmp_path = _STATE_FILE.with_suffix(".json.tmp")
     try:
@@ -334,8 +359,11 @@ def _load_state() -> None:
                 payload = json.load(f)
             kb_data = payload.get("knowledge_bases", {})
             doc_data = payload.get("documents_by_kb", {})
+            graph_data = payload.get("graphs", {})
             if not isinstance(kb_data, dict) or not isinstance(doc_data, dict):
                 raise ValueError("state file payload is not {dict, dict}")
+            if isinstance(graph_data, dict):
+                _GRAPHS.update(graph_data)
             _KNOWLEDGE_BASES.update(kb_data)
             _DOCUMENTS_BY_KB.update(doc_data)
             for kb in _KNOWLEDGE_BASES.values():
@@ -2244,6 +2272,1087 @@ def fusion_search(
 
 
 # =============================================================================
+# Knowledge graph — TEMPORARY AIDP paths
+#
+# These routes mirror backend/ext_components/aidp/consts/aidp_graph_paths.py.
+# They are placeholders invented for mock-based frontend/backend development;
+# AIDP has not published official graph URLs. Replace both copies together when
+# the real contract arrives.
+# =============================================================================
+
+_GRAPH_PREFIX = f"{_KB_PREFIX}/{{kds_id}}/Graph"
+_GRAPH_EMPTY_BATCH_LIMIT = 3000
+_GRAPH_EXISTING_BATCH_LIMIT = 1500
+
+
+def _graph_ok(data: Any) -> JSONResponse:
+    return JSONResponse(content={
+        "success": True,
+        "error_code": 0,
+        "error_msg": "",
+        "data": data,
+    })
+
+
+def _graph_fail(error_code: int, message: str) -> JSONResponse:
+    return JSONResponse(content={
+        "success": False,
+        "error_code": error_code,
+        "error_msg": message,
+        "data": None,
+    })
+
+
+_CLUSTER_CATEGORY = {
+    "service": "服务事项",
+    "department": "部门",
+    "material": "材料与证照",
+    "emergency": "城市运行与应急",
+    "online": "线上服务",
+    "text": "目录与文本",
+    "platform": "数据与平台",
+    "alias": "别名",
+}
+
+
+def _node(
+    name: str,
+    node_type: str = "entity",
+    **properties: Any,
+) -> Dict[str, Any]:
+    # Edges address nodes by the same stable id, so the seed graph uses the
+    # literal name as id; the type stays a separate attribute.
+    node_id = properties.pop("node_id", None) or name
+    cluster = properties.get("cluster")
+    if isinstance(cluster, str) and "category" not in properties:
+        properties["category"] = _CLUSTER_CATEGORY.get(cluster, cluster)
+    node = {
+        "node_id": node_id,
+        "node_type": node_type,
+        "name": name,
+        "term": name,
+    }
+    node.update(properties)
+    return node
+
+
+def _edge(
+    head: str,
+    relation: str,
+    tail: str,
+    *,
+    kind: str = "fact",
+    **properties: Any,
+) -> Dict[str, Any]:
+    edge_id = properties.pop("edge_id", None) or f"{head}|{relation}|{tail}"
+    edge = {
+        "edge_id": edge_id,
+        "head_node_id": head,
+        "tail_node_id": tail,
+        "relation": relation,
+        "edge_kind": kind,
+    }
+    edge.update(properties)
+    return edge
+
+
+def _seed_demo_graph_base(kds_id: str) -> Dict[str, Any]:
+    """Build the rich Chinese demo graph used by the KB detail canvas."""
+    nodes = [
+        _node("居民身份证办理", description="居民首次申领、换领、补领居民身份证的政务服务事项。"),
+        _node("企业开办", description="企业设立登记及配套事项的一站式办理服务。"),
+        _node("房屋租赁备案", description="房屋租赁合同备案登记服务。"),
+        _node("不动产登记", description="国有建设用地使用权及房屋所有权登记。"),
+        _node("婚姻登记", description="内地居民结婚登记与离婚登记服务。"),
+        _node("机动车驾驶证", description="驾驶证申领、换证、补证服务。"),
+        _node("政务热线", description="统一政务服务便民热线。"),
+        _node("城市防汛", node_type="event", description="汛期城市运行保障与应急处置事件。"),
+        _node("公共卫生事件", node_type="event", description="突发公共卫生事件应急响应。"),
+        _node("公安局", description="户籍和身份证件管理责任部门。"),
+        _node("市场监督管理局", description="企业登记注册责任部门。"),
+        _node("住房和城乡建设局", description="房屋租赁备案责任部门。"),
+        _node("自然资源和规划局", description="不动产登记责任部门。"),
+        _node("民政局", description="婚姻登记责任部门。"),
+        _node("应急管理局", description="城市应急事件责任单位。"),
+        _node("市政务服务中心", description="市级政务服务线下大厅。"),
+        _node("线上申报平台", description="统一政务服务网上申报入口。"),
+        _node("电子证照库", description="电子证照共享与核验平台。"),
+        _node("数据共享交换平台", description="跨部门数据共享基础设施。"),
+        _node("居民户口簿", description="证明居民身份与户籍关系的证件。"),
+        _node("营业执照", description="企业合法经营的登记凭证。"),
+        _node("居民身份证", description="中华人民共和国居民身份证。"),
+        _node("身份证", description="居民身份证的常用简称。"),
+        _node("市民中心", description="市政务服务中心的常用别称。"),
+        _node("政务服务事项清单", node_type="original_text", description="对外公布的政务服务事项目录。"),
+        _node("12345", description="政务服务便民热线号码。"),
+        _node("一窗受理", description="政务服务中心的综合受理窗口。"),
+    ]
+    edges = [
+        _edge("居民身份证办理", "办理部门", "公安局", kind="terminology"),
+        _edge("居民身份证办理", "所需材料", "居民户口簿", kind="terminology"),
+        _edge("企业开办", "办理部门", "市场监督管理局", kind="terminology"),
+        _edge("企业开办", "所需材料", "营业执照", kind="terminology"),
+        _edge("房屋租赁备案", "办理部门", "住房和城乡建设局", kind="terminology"),
+        _edge("不动产登记", "办理部门", "自然资源和规划局", kind="terminology"),
+        _edge("婚姻登记", "办理部门", "民政局", kind="terminology"),
+        _edge("机动车驾驶证", "办理部门", "公安局", kind="terminology"),
+        _edge("政务热线", "服务号码", "12345", kind="terminology"),
+        _edge("城市防汛", "责任单位", "应急管理局", kind="terminology"),
+        _edge("公共卫生事件", "责任单位", "应急管理局", kind="terminology"),
+        _edge("居民身份证办理", "办理地点", "市政务服务中心"),
+        _edge("企业开办", "办理地点", "市政务服务中心"),
+        _edge("不动产登记", "办理地点", "市政务服务中心"),
+        _edge("市政务服务中心", "提供", "一窗受理"),
+        _edge("线上申报平台", "支撑", "电子证照库"),
+        _edge("线上申报平台", "支撑", "数据共享交换平台"),
+        _edge("电子证照库", "包含", "居民身份证"),
+        _edge("电子证照库", "包含", "营业执照"),
+        _edge("居民身份证办理", "关联事项", "婚姻登记"),
+        _edge("企业开办", "关联事项", "不动产登记"),
+        _edge("城市防汛", "关联事件", "公共卫生事件"),
+        _edge("政务服务事项清单", "列出", "居民身份证办理"),
+        _edge("政务服务事项清单", "列出", "企业开办"),
+        _edge("政务服务事项清单", "列出", "房屋租赁备案"),
+        _edge("居民身份证", "alias_of", "身份证", kind="alias", confirmed=True, score=1.0),
+        _edge("市政务服务中心", "alias_of", "市民中心", kind="alias", confirmed=False, score=1.0),
+    ]
+    return {
+        "kds_id": kds_id,
+        "state": 4,
+        "create_time": int(time.time()) - 45 * 24 * 60 * 60,
+        "update_time": int(time.time()) - 24 * 60 * 60,
+        "nodes": nodes,
+        "edges": edges,
+    }
+
+
+_BASE_CATEGORY_GROUPS = {
+    "服务事项": {
+        "居民身份证办理", "企业开办", "房屋租赁备案", "不动产登记", "婚姻登记",
+        "机动车驾驶证",
+    },
+    "部门": {
+        "公安局", "市场监督管理局", "住房和城乡建设局", "自然资源和规划局",
+        "民政局", "应急管理局",
+    },
+    "材料与证照": {
+        "居民户口簿", "营业执照", "居民身份证", "电子证照库", "数据共享交换平台",
+    },
+    "城市运行与应急": {"城市防汛", "公共卫生事件", "政务热线", "12345"},
+    "线上服务": {"市政务服务中心", "线上申报平台", "一窗受理"},
+    "目录与文本": {"政务服务事项清单"},
+    "别名": {"身份证", "市民中心"},
+}
+
+
+def _apply_base_categories(graph: Dict[str, Any]) -> None:
+    """Backfill categories on the original seed nodes that predate ``cluster``."""
+    for node in graph.get("nodes", []):
+        if node.get("category"):
+            continue
+        for category, names in _BASE_CATEGORY_GROUPS.items():
+            if node.get("name") in names:
+                node["category"] = category
+                break
+        else:
+            node["category"] = "其他"
+
+
+def _seed_demo_graph(kds_id: str) -> Dict[str, Any]:
+    """Extend the base sample with extra communities for canvas demonstration.
+
+    The base graph already covers the core service/department/material flow; the
+    additional nodes add enough density and separate communities to exercise
+    clustering, zooming and panning without turning the canvas into a sparse
+    scatter plot.
+    """
+    graph = _seed_demo_graph_base(kds_id)
+    graph["nodes"].extend([
+        # ---- 服务事项（第二组） ----
+        _node("护照办理", cluster="service", description="普通护照首次申请、换发和补发。"),
+        _node("港澳通行证", cluster="service", description="往来港澳通行证及签注办理。"),
+        _node("生育登记", cluster="service", description="生育服务登记与相关证明办理。"),
+        _node("社会保障卡申领", cluster="service", description="社会保障卡申领、补换和激活。"),
+        _node("住房公积金提取", cluster="service", description="住房公积金提取业务。"),
+        _node("失业保险金申领", cluster="service", description="失业保险待遇申领服务。"),
+        _node("税务登记", cluster="service", description="新办企业税务登记信息确认。"),
+        _node("居住证办理", cluster="service", description="流动人口居住登记与居住证办理。"),
+        _node("机动车年检", cluster="service", description="机动车安全技术检验合格标志申领。"),
+        _node("医保参保登记", cluster="service", description="城乡居民基本医疗保险参保登记。"),
+
+        # ---- 责任部门（第二组） ----
+        _node("人力资源和社会保障局", cluster="department", description="社保、就业和人才服务责任部门。"),
+        _node("税务局", cluster="department", description="税费征缴和税务登记责任部门。"),
+        _node("医疗保障局", cluster="department", description="医疗保险和医疗救助责任部门。"),
+        _node("交通运输局", cluster="department", description="道路运输和交通设施责任部门。"),
+        _node("教育局", cluster="department", description="教育入学和学籍管理责任部门。"),
+        _node("卫生健康委员会", cluster="department", description="卫生健康和生育服务责任部门。"),
+        _node("住房公积金管理中心", cluster="department", description="住房公积金管理责任单位。"),
+
+        # ---- 材料与证照（第二组） ----
+        _node("结婚证", cluster="material", description="婚姻登记机关颁发的婚姻关系证明。"),
+        _node("驾驶证", cluster="material", description="机动车驾驶人准予驾驶机动车的证件。"),
+        _node("社会保障卡", cluster="material", description="社会保障和就医结算凭证。"),
+        _node("不动产权证书", cluster="material", description="不动产权利归属和内容的证明。"),
+        _node("房屋租赁合同", cluster="material", description="房屋租赁双方签订的合同。"),
+        _node("出生医学证明", cluster="material", description="新生儿出生状态和血亲关系证明。"),
+        _node("学历证书", cluster="material", description="国家承认的学历教育证明。"),
+
+        # ---- 城市运行与应急（第二组） ----
+        _node("火灾事故", node_type="event", cluster="emergency", description="城市火灾事故应急处置事件。"),
+        _node("燃气泄漏", node_type="event", cluster="emergency", description="燃气管线泄漏应急处置事件。"),
+        _node("道路塌陷", node_type="event", cluster="emergency", description="城市道路塌陷应急处置事件。"),
+        _node("大面积停电", node_type="event", cluster="emergency", description="区域性停电应急处置事件。"),
+        _node("应急预案", cluster="emergency", description="城市运行突发事件应急预案。"),
+        _node("应急指挥中心", cluster="emergency", description="城市应急统一指挥调度中心。"),
+        _node("城市运行管理中心", cluster="emergency", description="城市运行态势监测与调度中心。"),
+
+        # ---- 线上服务（第二组） ----
+        _node("自助服务终端", cluster="online", description="政务服务大厅自助办理终端。"),
+        _node("政务APP", cluster="online", description="移动端政务服务应用。"),
+        _node("政务微信小程序", cluster="online", description="微信端政务服务小程序。"),
+        _node("电子签章", cluster="online", description="电子文档签章与验签服务。"),
+        _node("统一身份认证", cluster="online", description="政务服务统一身份认证平台。"),
+        _node("办件进度查询", cluster="online", description="办件受理和办理进度查询服务。"),
+        _node("好差评系统", cluster="online", description="政务服务满意度评价系统。"),
+
+        # ---- 目录、平台与别名 ----
+        _node("政策法规库", node_type="original_text", cluster="text", description="政务服务相关政策法规知识库。"),
+        _node("办件数据看板", node_type="original_text", cluster="text", description="政务服务办件量及满意度数据看板。"),
+        _node("数据治理平台", cluster="platform", description="政务数据治理和质量监控平台。"),
+        _node("视频监控平台", cluster="platform", description="城市公共视频监控汇聚平台。"),
+        _node("社保卡", cluster="alias", description="社会保障卡的常用简称。"),
+        _node("政务服务APP", cluster="alias", description="政务APP的常用别称。"),
+    ])
+    graph["edges"].extend([
+        # 第二组服务事项
+        _edge("护照办理", "办理部门", "公安局", kind="terminology"),
+        _edge("护照办理", "所需材料", "居民身份证", kind="terminology"),
+        _edge("护照办理", "线上入口", "线上申报平台"),
+        _edge("护照办理", "关联事项", "港澳通行证"),
+        _edge("港澳通行证", "办理部门", "公安局", kind="terminology"),
+        _edge("港澳通行证", "所需材料", "居民身份证", kind="terminology"),
+        _edge("港澳通行证", "线上入口", "政务APP"),
+        _edge("港澳通行证", "关联事项", "护照办理"),
+        _edge("生育登记", "办理部门", "卫生健康委员会", kind="terminology"),
+        _edge("生育登记", "所需材料", "出生医学证明", kind="terminology"),
+        _edge("生育登记", "线上入口", "线上申报平台"),
+        _edge("生育登记", "关联事项", "社会保障卡申领"),
+        _edge("社会保障卡申领", "办理部门", "人力资源和社会保障局", kind="terminology"),
+        _edge("社会保障卡申领", "所需材料", "社会保障卡", kind="terminology"),
+        _edge("社会保障卡申领", "办理地点", "市政务服务中心"),
+        _edge("社会保障卡申领", "关联事项", "医保参保登记"),
+        _edge("住房公积金提取", "办理部门", "住房公积金管理中心", kind="terminology"),
+        _edge("住房公积金提取", "所需材料", "居民身份证", kind="terminology"),
+        _edge("住房公积金提取", "线上入口", "线上申报平台"),
+        _edge("住房公积金提取", "关联事项", "不动产登记"),
+        _edge("失业保险金申领", "办理部门", "人力资源和社会保障局", kind="terminology"),
+        _edge("失业保险金申领", "所需材料", "居民身份证", kind="terminology"),
+        _edge("失业保险金申领", "线上入口", "线上申报平台"),
+        _edge("失业保险金申领", "关联事项", "社会保障卡申领"),
+        _edge("税务登记", "办理部门", "税务局", kind="terminology"),
+        _edge("税务登记", "所需材料", "营业执照", kind="terminology"),
+        _edge("税务登记", "线上入口", "线上申报平台"),
+        _edge("居住证办理", "办理部门", "公安局", kind="terminology"),
+        _edge("居住证办理", "所需材料", "居民户口簿", kind="terminology"),
+        _edge("居住证办理", "线上入口", "线上申报平台"),
+        _edge("机动车年检", "办理部门", "公安局", kind="terminology"),
+        _edge("机动车年检", "所需材料", "驾驶证", kind="terminology"),
+        _edge("机动车年检", "办理地点", "市政务服务中心"),
+        _edge("医保参保登记", "办理部门", "医疗保障局", kind="terminology"),
+        _edge("医保参保登记", "所需材料", "社会保障卡", kind="terminology"),
+        _edge("医保参保登记", "线上入口", "线上申报平台"),
+
+        # 部门协同与平台支撑
+        _edge("市场监督管理局", "协同部门", "税务局"),
+        _edge("自然资源和规划局", "协同部门", "住房和城乡建设局"),
+        _edge("人力资源和社会保障局", "协同部门", "医疗保障局"),
+        _edge("公安局", "协同部门", "交通运输局"),
+        _edge("教育局", "协同部门", "人力资源和社会保障局"),
+        _edge("卫生健康委员会", "协同部门", "医疗保障局"),
+        _edge("应急管理局", "协同部门", "城市运行管理中心"),
+        _edge("税务局", "协同部门", "医疗保障局"),
+        _edge("数据共享交换平台", "支撑部门", "公安局"),
+        _edge("数据共享交换平台", "支撑部门", "市场监督管理局"),
+        _edge("数据共享交换平台", "支撑部门", "民政局"),
+        _edge("数据共享交换平台", "支撑部门", "人力资源和社会保障局"),
+        _edge("电子证照库", "包含", "结婚证"),
+        _edge("电子证照库", "包含", "驾驶证"),
+        _edge("电子证照库", "包含", "不动产权证书"),
+        _edge("电子证照库", "包含", "社会保障卡"),
+        _edge("统一身份认证", "支撑", "线上申报平台"),
+        _edge("统一身份认证", "支撑", "政务APP"),
+        _edge("统一身份认证", "支撑", "政务微信小程序"),
+        _edge("电子签章", "支撑", "线上申报平台"),
+        _edge("电子签章", "支撑", "电子证照库"),
+        _edge("线上申报平台", "提供", "办件进度查询"),
+        _edge("政务APP", "提供", "办件进度查询"),
+        _edge("政务微信小程序", "提供", "办件进度查询"),
+        _edge("市政务服务中心", "提供", "自助服务终端"),
+        _edge("一窗受理", "受理", "居民身份证办理"),
+        _edge("一窗受理", "受理", "企业开办"),
+        _edge("自助服务终端", "受理", "不动产登记"),
+        _edge("好差评系统", "评价", "市政务服务中心"),
+        _edge("好差评系统", "评价", "线上申报平台"),
+
+        # 城市运行与应急
+        _edge("火灾事故", "责任单位", "应急管理局", kind="terminology"),
+        _edge("燃气泄漏", "责任单位", "住房和城乡建设局", kind="terminology"),
+        _edge("道路塌陷", "责任单位", "交通运输局", kind="terminology"),
+        _edge("大面积停电", "责任单位", "应急管理局", kind="terminology"),
+        _edge("火灾事故", "处置依据", "应急预案"),
+        _edge("燃气泄漏", "处置依据", "应急预案"),
+        _edge("道路塌陷", "处置依据", "应急预案"),
+        _edge("大面积停电", "处置依据", "应急预案"),
+        _edge("应急指挥中心", "调度", "城市防汛"),
+        _edge("应急指挥中心", "调度", "公共卫生事件"),
+        _edge("应急指挥中心", "调度", "火灾事故"),
+        _edge("城市运行管理中心", "监测", "视频监控平台"),
+        _edge("城市运行管理中心", "监测", "办件数据看板"),
+        _edge("12345", "受理", "城市防汛"),
+        _edge("12345", "受理", "公共卫生事件"),
+        _edge("12345", "受理", "居民身份证办理"),
+        _edge("城市防汛", "关联事件", "公共卫生事件"),
+        _edge("火灾事故", "关联事件", "燃气泄漏"),
+        _edge("道路塌陷", "关联事件", "大面积停电"),
+
+        # 目录、数据与别名
+        _edge("政策法规库", "依据", "居民身份证办理"),
+        _edge("政策法规库", "依据", "企业开办"),
+        _edge("政策法规库", "依据", "婚姻登记"),
+        _edge("办件数据看板", "统计", "政务服务事项清单"),
+        _edge("数据治理平台", "治理", "数据共享交换平台"),
+        _edge("数据治理平台", "治理", "办件数据看板"),
+        _edge("视频监控平台", "支撑", "城市运行管理中心"),
+        _edge("社会保障卡", "alias_of", "社保卡", kind="alias", confirmed=True, score=1.0),
+        _edge("政务APP", "alias_of", "政务服务APP", kind="alias", confirmed=False, score=1.0),
+    ])
+    _apply_base_categories(graph)
+    return graph
+
+
+def _seed_minimal_graph(kds_id: str) -> Dict[str, Any]:
+    """Small deterministic graph for any other graph-enabled knowledge base."""
+    kb = _KNOWLEDGE_BASES.get(kds_id, {})
+    topic = kb.get("kds_name") or kds_id
+    nodes = [
+        _node(topic, node_type="entity", description="知识库主题实体。"),
+        _node(f"{topic}-关键流程"),
+        _node(f"{topic}-负责部门"),
+        _node(f"{topic}-支撑材料", node_type="original_text"),
+        _node(f"{topic}-关联事项"),
+    ]
+    edges = [
+        _edge(topic, "包含流程", f"{topic}-关键流程"),
+        _edge(topic, "责任主体", f"{topic}-负责部门"),
+        _edge(topic, "依据材料", f"{topic}-支撑材料"),
+        _edge(topic, "关联事项", f"{topic}-关联事项"),
+        _edge(f"{topic}-关键流程", "负责部门", f"{topic}-负责部门", kind="terminology"),
+    ]
+    return {
+        "kds_id": kds_id,
+        "state": 4,
+        "create_time": int(time.time()) - 24 * 60 * 60,
+        "update_time": int(time.time()),
+        "nodes": nodes,
+        "edges": edges,
+    }
+
+
+def _ensure_graph(kds_id: str) -> Optional[Dict[str, Any]]:
+    """Return the graph for a KB, creating the demo sample on first use."""
+    kb = _KNOWLEDGE_BASES.get(kds_id)
+    if not isinstance(kb, dict) or not kb.get("is_exist_graph"):
+        return None
+    graph = _GRAPHS.get(kds_id)
+    if graph is None:
+        graph = (
+            _seed_demo_graph(kds_id)
+            if kds_id == "aidp-kb-faq"
+            else _seed_minimal_graph(kds_id)
+        )
+        _GRAPHS[kds_id] = graph
+        _save_state()
+    return graph
+
+
+def _graph_nodes_by_id(graph: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    return {node["node_id"]: node for node in graph.get("nodes", [])}
+
+
+_GRAPH_NODE_META_KEYS = {"node_id", "node_type", "name", "term"}
+_GRAPH_EDGE_META_KEYS = {
+    "edge_id",
+    "head_node_id",
+    "tail_node_id",
+    "relation",
+    "edge_kind",
+}
+
+
+def _graph_node_payload(node: Dict[str, Any]) -> Dict[str, Any]:
+    attrs = {
+        key: value
+        for key, value in node.items()
+        if key not in _GRAPH_NODE_META_KEYS
+    }
+    attrs.setdefault("type", node.get("node_type"))
+    return {
+        "id": node.get("node_id"),
+        "node_type": node.get("node_type"),
+        "name": node.get("name"),
+        "attrs": attrs,
+    }
+
+
+def _graph_edge_payload(edge: Dict[str, Any]) -> Dict[str, Any]:
+    attrs = {
+        key: value
+        for key, value in edge.items()
+        if key not in _GRAPH_EDGE_META_KEYS
+    }
+    attrs.setdefault("weight", 1.0)
+    attrs["is_terminology"] = edge.get("edge_kind") == "terminology"
+    if edge.get("edge_kind") == "alias":
+        attrs.setdefault(
+            "confirm_source",
+            "manual" if edge.get("confirmed") else "auto",
+        )
+    return {
+        "id": edge.get("edge_id"),
+        "relation": edge.get("relation"),
+        "attrs": attrs,
+    }
+
+
+def _graph_edge_rows(
+    graph: Dict[str, Any],
+    edges: List[Dict[str, Any]],
+    total_count: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    nodes = _graph_nodes_by_id(graph)
+    rows = []
+    for edge in edges:
+        head = nodes.get(edge.get("head_node_id"))
+        tail = nodes.get(edge.get("tail_node_id"))
+        if head is None or tail is None:
+            continue
+        rows.append({
+            "head": _graph_node_payload(head),
+            "edge": _graph_edge_payload(edge),
+            "tail": _graph_node_payload(tail),
+            "total_count": total_count,
+        })
+    return rows
+
+
+class GraphNodesBody(BaseModel):
+    # The mock keeps human-readable KB ids, while the real contract requires int.
+    kds_id: Any
+    node_ids: Optional[List[str]] = None
+    name: Optional[str] = None
+    node_type: Optional[Literal["entity", "original_text", "event"]] = None
+    limit_begin: int = Field(0, ge=0, le=100000)
+    limit_count: int = Field(20, ge=1, le=1000)
+
+
+class GraphSubgraphBody(BaseModel):
+    kds_id: Any
+    seed_node_ids: Optional[List[str]] = None
+    chunk_id: Optional[str] = None
+    hop: int = Field(1, ge=1, le=3)
+    edge_limit_begin: int = Field(0, ge=0, le=100000)
+    edge_limit_count: int = Field(100, ge=1, le=1000)
+
+
+class GraphStatisticsBody(BaseModel):
+    kds_id: Any
+    node_statistics_topk: int = Field(3, ge=1, le=10)
+    edge_statistics_topk: int = Field(20, ge=1, le=100)
+
+
+class GraphSearchBody(BaseModel):
+    kds_id: Any
+    node_name: str = Field(..., min_length=1, max_length=512)
+    topk: int = Field(10, ge=1, le=100)
+
+
+class GraphEdgesBody(BaseModel):
+    kds_id: Any
+    head_node_id: Optional[str] = None
+    tail_node_id: Optional[str] = None
+    relation_filter: Optional[List[str]] = None
+    edge_limit_begin: int = Field(0, ge=0, le=100000)
+    edge_limit_count: int = Field(50, ge=1, le=1000)
+    contains_count: bool = False
+
+
+class GraphTriplesAddBody(BaseModel):
+    type: Literal["terminology", "alias"]
+    items: List[Dict[str, Any]] = Field(..., min_length=1)
+
+
+class GraphTriplesDeleteBody(BaseModel):
+    items: List[Dict[str, Any]] = Field(..., min_length=1)
+
+
+class GraphAliasUpdateBody(BaseModel):
+    action: Literal["confirm", "reject", "edit"]
+    entity: str = Field(..., min_length=1)
+    standard: str = Field(..., min_length=1)
+    new_standard: Optional[str] = None
+
+
+class GraphMappingsQueryBody(BaseModel):
+    entity: Optional[str] = None
+    term: Optional[str] = None
+    confirmed: Optional[bool] = None
+
+
+@app.post("/kg_get_graph_statistics")
+def graph_statistics(
+    body: GraphStatisticsBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    _check_auth(authorization)
+    graph = _ensure_graph(str(body.kds_id))
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    node_counts: Dict[str, int] = {}
+    for node in graph.get("nodes", []):
+        node_type = str(node.get("node_type") or "unknown")
+        node_counts[node_type] = node_counts.get(node_type, 0) + 1
+    edge_counts: Dict[str, int] = {}
+    for edge in graph.get("edges", []):
+        relation = str(edge.get("relation") or "related_to")
+        edge_counts[relation] = edge_counts.get(relation, 0) + 1
+    top_nodes = dict(sorted(
+        node_counts.items(), key=lambda item: item[1], reverse=True,
+    )[: body.node_statistics_topk])
+    top_edges = dict(sorted(
+        edge_counts.items(), key=lambda item: item[1], reverse=True,
+    )[: body.edge_statistics_topk])
+    return _graph_ok({
+        "total_node_count": len(graph.get("nodes", [])),
+        "total_edge_count": len(graph.get("edges", [])),
+        "node_statistics": top_nodes,
+        "edge_statistics": top_edges,
+    })
+
+
+@app.post("/kg_get_subgraph")
+def graph_subgraph(
+    body: GraphSubgraphBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    """Expand seed nodes; empty seeds/chunk return a random 10-node preview."""
+    _check_auth(authorization)
+    graph = _ensure_graph(str(body.kds_id))
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    all_nodes = graph.get("nodes", [])
+    node_ids = {node["node_id"] for node in all_nodes}
+    seeds = [
+        node_id for node_id in (body.seed_node_ids or []) if node_id in node_ids
+    ]
+    if body.chunk_id:
+        seeds.extend(
+            node["node_id"]
+            for node in all_nodes
+            if node.get("chunk_id") == body.chunk_id
+        )
+    seeds = list(dict.fromkeys(seeds))
+    if not seeds:
+        candidates = [
+            node["node_id"] for node in all_nodes
+            if node.get("node_type") in {"entity", "event"}
+        ] or [node["node_id"] for node in all_nodes]
+        seeds = random.sample(candidates, min(10, len(candidates)))
+
+    adjacency: Dict[str, List[Dict[str, Any]]] = {}
+    for edge in graph.get("edges", []):
+        adjacency.setdefault(edge.get("head_node_id"), []).append(edge)
+        adjacency.setdefault(edge.get("tail_node_id"), []).append(edge)
+
+    visited = set(seeds)
+    frontier = list(seeds)
+    selected_edges: Dict[str, Dict[str, Any]] = {}
+    for _ in range(body.hop):
+        next_frontier: List[str] = []
+        for node_id in frontier:
+            for edge in adjacency.get(node_id, []):
+                selected_edges.setdefault(edge["edge_id"], edge)
+                other = (
+                    edge["tail_node_id"]
+                    if edge["head_node_id"] == node_id
+                    else edge["head_node_id"]
+                )
+                if other not in visited:
+                    visited.add(other)
+                    next_frontier.append(other)
+        frontier = next_frontier
+
+    all_edges = list(selected_edges.values())
+    page = all_edges[
+        body.edge_limit_begin : body.edge_limit_begin + body.edge_limit_count
+    ]
+    nodes_by_id = _graph_nodes_by_id(graph)
+    return _graph_ok({
+        "nodes": [
+            _graph_node_payload(nodes_by_id[node_id])
+            for node_id in visited
+            if node_id in nodes_by_id
+        ],
+        "edges": [
+            {
+                **_graph_edge_payload(edge),
+                "source": edge.get("head_node_id"),
+                "target": edge.get("tail_node_id"),
+            }
+            for edge in page
+        ],
+        "total_edge_count": len(all_edges),
+    })
+
+
+@app.post("/kg_get_nodes")
+def graph_get_nodes(
+    body: GraphNodesBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    """Read nodes by id or fuzzy name, with total_count and pagination."""
+    _check_auth(authorization)
+    graph = _ensure_graph(str(body.kds_id))
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    nodes = list(graph.get("nodes", []))
+    if body.node_ids:
+        wanted = set(body.node_ids)
+        nodes = [node for node in nodes if node.get("node_id") in wanted]
+    if body.name:
+        query = body.name.strip().lower()
+        nodes = [
+            node for node in nodes
+            if query in str(node.get("name") or "").lower()
+            or query in str(node.get("term") or "").lower()
+        ]
+    if body.node_type:
+        nodes = [
+            node for node in nodes if node.get("node_type") == body.node_type
+        ]
+    total = len(nodes)
+    page = nodes[
+        body.limit_begin : body.limit_begin + body.limit_count
+    ]
+    return _graph_ok({
+        "nodes": [_graph_node_payload(node) for node in page],
+        "total_count": total,
+    })
+
+
+@app.post("/kg_get_entity_nodes_by_name")
+def graph_search_nodes(
+    body: GraphSearchBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    """Name similarity search; the real service embeds the name and queries vectors."""
+    _check_auth(authorization)
+    graph = _ensure_graph(str(body.kds_id))
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    query = body.node_name.strip().lower()
+    matches: List[tuple[float, Dict[str, Any]]] = []
+    for node in graph.get("nodes", []):
+        if node.get("node_type") != "entity":
+            continue
+        name = str(node.get("name") or "").lower()
+        term = str(node.get("term") or "").lower()
+        candidates = {name, term}
+        score = 0.0
+        for candidate in candidates:
+            if not candidate:
+                continue
+            if candidate == query:
+                score = max(score, 1.0)
+            elif query in candidate:
+                score = max(score, 0.85 if candidate.startswith(query) else 0.7)
+            elif candidate in query:
+                score = max(score, 0.6)
+        if score > 0:
+            matches.append((score, node))
+    matches.sort(key=lambda item: item[0], reverse=True)
+    return _graph_ok({
+        "nodes": [
+            {**_graph_node_payload(node), "score": round(score, 2)}
+            for score, node in matches[: body.topk]
+        ],
+    })
+
+
+@app.post("/kg_get_edges")
+def graph_query_edges(
+    body: GraphEdgesBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    """Read paged edges; total_count is emitted only when requested."""
+    _check_auth(authorization)
+    graph = _ensure_graph(str(body.kds_id))
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    edges = list(graph.get("edges", []))
+    if body.head_node_id:
+        edges = [
+            edge for edge in edges
+            if edge.get("head_node_id") == body.head_node_id
+        ]
+    if body.tail_node_id:
+        edges = [
+            edge for edge in edges
+            if edge.get("tail_node_id") == body.tail_node_id
+        ]
+    if body.relation_filter:
+        allowed = set(body.relation_filter)
+        edges = [edge for edge in edges if edge.get("relation") in allowed]
+    total_count = len(edges) if body.contains_count else None
+    page = edges[
+        body.edge_limit_begin : body.edge_limit_begin + body.edge_limit_count
+    ]
+    return _graph_ok({
+        "edges": _graph_edge_rows(graph, page, total_count=total_count),
+    })
+
+
+def _find_node_by_name(graph: Dict[str, Any], name: str) -> Optional[Dict[str, Any]]:
+    for node in graph.get("nodes", []):
+        if node.get("name") == name or node.get("term") == name:
+            return node
+    return None
+
+
+def _add_entity_node(graph: Dict[str, Any], name: str) -> Dict[str, Any]:
+    node = _find_node_by_name(graph, name)
+    if node is not None:
+        return node
+    node = _node(name)
+    graph["nodes"].append(node)
+    return node
+
+
+class GraphTriplesQueryBody(BaseModel):
+    page: int = Field(1, ge=1)
+    page_size: int = Field(20, ge=1, le=200)
+
+
+@app.post(f"{_GRAPH_PREFIX}/Triples/Query")
+def graph_query_triples(
+    kds_id: str,
+    body: GraphTriplesQueryBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    """Return the three 2026-11-18 sample record groups from the mock graph.
+
+    The real query, pagination and chunk-jump contract is not confirmed; this
+    endpoint exists so the Nexent read models can be developed and demonstrated.
+    """
+    _check_auth(authorization)
+    graph = _ensure_graph(kds_id)
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    nodes = _graph_nodes_by_id(graph)
+    terminology: List[Dict[str, Any]] = []
+    ordinary: List[Dict[str, Any]] = []
+    mappings: List[Dict[str, Any]] = []
+    for index, edge in enumerate(graph.get("edges", [])):
+        head = nodes.get(edge.get("head_node_id"))
+        tail = nodes.get(edge.get("tail_node_id"))
+        if head is None or tail is None:
+            continue
+        kind = edge.get("edge_kind")
+        if kind == "terminology":
+            terminology.append({
+                "source": {
+                    "term": head.get("name"),
+                    "term_code": head.get("term_code"),
+                },
+                "relation": edge.get("relation"),
+                "target": {
+                    "term": tail.get("name"),
+                    "term_code": tail.get("term_code"),
+                },
+                "group_id": edge.get("group_id"),
+                "is_terminoligy": True,
+            })
+        elif kind == "alias":
+            mappings.append({
+                "entity": tail.get("name"),
+                "relation": edge.get("relation") or "alias_of",
+                "standard": head.get("name"),
+                "score": edge.get("score"),
+                "is_confirmed": edge.get("confirmed"),
+                "confirm_source": edge.get("confirm_source") or "mock",
+                "confrim_source": edge.get("confirm_source") or "mock",
+            })
+        elif kind == "fact":
+            chunk_ids = edge.get("chunk_ids")
+            if not isinstance(chunk_ids, list) or not chunk_ids:
+                chunk_ids = [f"mock-chunk-{index:04d}"]
+            ordinary.append({
+                "source": head.get("name"),
+                "relation": edge.get("relation"),
+                "target": tail.get("name"),
+                "chunk_ids": chunk_ids,
+            })
+    return _graph_ok({
+        "terminology": terminology,
+        "ordinary": ordinary,
+        "mappings": mappings,
+        "counts": {
+            "terminology": len(terminology),
+            "ordinary": len(ordinary),
+            "mappings": len(mappings),
+        },
+        "pagination_supported": False,
+        "source": "mock",
+    })
+
+
+@app.post(f"{_GRAPH_PREFIX}/Triples/Add")
+def graph_add_triples(
+    kds_id: str,
+    body: GraphTriplesAddBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    """Add terminology or alias triples atomically (all-or-nothing in this mock)."""
+    _check_auth(authorization)
+    graph = _ensure_graph(kds_id)
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+
+    limit = (
+        _GRAPH_EXISTING_BATCH_LIMIT
+        if graph.get("edges")
+        else _GRAPH_EMPTY_BATCH_LIMIT
+    )
+    if len(body.items) > limit:
+        return _graph_fail(40001, f"at most {limit} triples can be submitted at once")
+
+    prepared: List[Dict[str, Any]] = []
+    for item in body.items:
+        if not isinstance(item, dict):
+            return _graph_fail(40002, "triple item must be an object")
+        source = item.get("source") if isinstance(item.get("source"), dict) else {}
+        target = item.get("target") if isinstance(item.get("target"), dict) else {}
+        if body.type == "terminology":
+            source_term = str(source.get("term") or "").strip()
+            target_term = str(target.get("term") or "").strip()
+            relation = str(item.get("relation") or "").strip()
+            if not source_term or not target_term or not relation:
+                return _graph_fail(40003, "terminology triple requires source.term, relation and target.term")
+            if source_term == target_term:
+                return _graph_fail(40004, "terminology triple cannot link a term to itself")
+            prepared.append({"source_term": source_term, "target_term": target_term, "relation": relation})
+        else:
+            standard = str(source.get("term") or "").strip()
+            alias = str(target.get("alias") or "").strip()
+            if not standard or not alias:
+                return _graph_fail(40005, "alias triple requires source.term and target.alias")
+            if standard == alias:
+                return _graph_fail(40006, "alias triple cannot map a term to itself")
+            if _find_node_by_name(graph, standard) is None:
+                return _graph_fail(40007, f"alias standard term {standard!r} does not exist")
+            prepared.append({"source_term": standard, "target_term": alias, "relation": "alias_of"})
+
+    added = 0
+    for item in prepared:
+        head = _add_entity_node(graph, item["source_term"])
+        tail = _add_entity_node(graph, item["target_term"])
+        kind = "terminology" if body.type == "terminology" else "alias"
+        duplicate = any(
+            edge.get("head_node_id") == head["node_id"]
+            and edge.get("tail_node_id") == tail["node_id"]
+            and edge.get("relation") == item["relation"]
+            and edge.get("edge_kind") == kind
+            for edge in graph.get("edges", [])
+        )
+        if duplicate:
+            continue
+        graph["edges"].append(_edge(
+            head["node_id"], item["relation"], tail["node_id"],
+            kind=kind,
+            **({"confirmed": True, "score": 1.0} if kind == "alias" else {}),
+        ))
+        added += 1
+    graph["update_time"] = int(time.time())
+    _save_state()
+    return _graph_ok({
+        "status": "success",
+        "message": f"added {added} triple(s)",
+        "added_count": added,
+    })
+
+
+@app.post(f"{_GRAPH_PREFIX}/Triples/Delete")
+def graph_delete_triples(
+    kds_id: str,
+    body: GraphTriplesDeleteBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    """Delete terminology triples only; other graph facts are left untouched."""
+    _check_auth(authorization)
+    graph = _ensure_graph(kds_id)
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    if len(body.items) > _GRAPH_EXISTING_BATCH_LIMIT:
+        return _graph_fail(40001, "triple batch is too large")
+
+    targets = []
+    for item in body.items:
+        if not isinstance(item, dict):
+            return _graph_fail(40002, "triple item must be an object")
+        source = item.get("source") if isinstance(item.get("source"), dict) else {}
+        target = item.get("target") if isinstance(item.get("target"), dict) else {}
+        source_term = str(source.get("term") or "").strip()
+        target_term = str(target.get("term") or "").strip()
+        relation = str(item.get("relation") or "").strip()
+        if not source_term or not target_term or not relation:
+            return _graph_fail(40003, "triple deletion requires source.term, relation and target.term")
+        targets.append((source_term, relation, target_term))
+
+    remaining = []
+    deleted = 0
+    for edge in graph.get("edges", []):
+        head = next(
+            (node for node in graph.get("nodes", [])
+             if node.get("node_id") == edge.get("head_node_id")),
+            None,
+        )
+        tail = next(
+            (node for node in graph.get("nodes", [])
+             if node.get("node_id") == edge.get("tail_node_id")),
+            None,
+        )
+        key = (
+            head.get("name") if head else None,
+            edge.get("relation"),
+            tail.get("name") if tail else None,
+        )
+        if edge.get("edge_kind") == "terminology" and key in targets:
+            deleted += 1
+            continue
+        remaining.append(edge)
+    graph["edges"] = remaining
+    graph["update_time"] = int(time.time())
+    _save_state()
+    return _graph_ok({
+        "status": "success",
+        "message": f"deleted {deleted} triple(s)",
+        "deleted_count": deleted,
+    })
+
+
+@app.post(f"{_GRAPH_PREFIX}/AliasMappings/Update")
+def graph_update_alias_mapping(
+    kds_id: str,
+    body: GraphAliasUpdateBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    _check_auth(authorization)
+    graph = _ensure_graph(kds_id)
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    mapping = None
+    for edge in graph.get("edges", []):
+        if edge.get("edge_kind") != "alias":
+            continue
+        head = next(
+            (node for node in graph.get("nodes", [])
+             if node.get("node_id") == edge.get("head_node_id")),
+            None,
+        )
+        tail = next(
+            (node for node in graph.get("nodes", [])
+             if node.get("node_id") == edge.get("tail_node_id")),
+            None,
+        )
+        if (
+            head and tail
+            and head.get("name") == body.standard
+            and tail.get("name") == body.entity
+        ):
+            mapping = (edge, head, tail)
+            break
+    if mapping is None:
+        return _graph_fail(40403, "alias mapping does not exist")
+    edge, head, tail = mapping
+    if body.action == "reject":
+        graph["edges"] = [item for item in graph["edges"] if item is not edge]
+    elif body.action == "confirm":
+        edge["confirmed"] = True
+    else:
+        new_standard = (body.new_standard or "").strip()
+        if not new_standard:
+            return _graph_fail(40008, "new_standard is required for action=edit")
+        new_node = _find_node_by_name(graph, new_standard)
+        if new_node is None:
+            return _graph_fail(40009, f"new standard term {new_standard!r} does not exist")
+        edge["head_node_id"] = new_node["node_id"]
+        edge["confirmed"] = True
+    graph["update_time"] = int(time.time())
+    _save_state()
+    return _graph_ok({
+        "status": "success",
+        "message": body.action,
+        "action": body.action,
+    })
+
+
+@app.post(f"{_GRAPH_PREFIX}/AliasMappings/Query")
+def graph_query_mappings(
+    kds_id: str,
+    body: GraphMappingsQueryBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    _check_auth(authorization)
+    graph = _ensure_graph(kds_id)
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    mappings = []
+    for edge in graph.get("edges", []):
+        if edge.get("edge_kind") != "alias":
+            continue
+        head = next(
+            (node for node in graph.get("nodes", [])
+             if node.get("node_id") == edge.get("head_node_id")),
+            None,
+        )
+        tail = next(
+            (node for node in graph.get("nodes", [])
+             if node.get("node_id") == edge.get("tail_node_id")),
+            None,
+        )
+        if not head or not tail:
+            continue
+        entity = tail.get("name")
+        standard = head.get("name")
+        if body.entity and entity != body.entity:
+            continue
+        if body.term and standard != body.term:
+            continue
+        confirmed = bool(edge.get("confirmed"))
+        if body.confirmed is not None and confirmed != body.confirmed:
+            continue
+        mappings.append({
+            "entity": entity,
+            "standard": standard,
+            "score": float(edge.get("score", 1.0)),
+            "is_confirmed": confirmed,
+            "confrim_source": "mock",
+            "chunks": [],
+        })
+    return _graph_ok({"mappings": mappings})
+
+
+# =============================================================================
 # ModelService — lists VLM/LLM models applicable to AIDP applications
 # =============================================================================
 
@@ -2368,6 +3477,7 @@ def reset_state() -> Dict[str, str]:
     _KNOWLEDGE_BASES.clear()
     _DOCUMENTS_BY_KB.clear()
     _DOCUMENT_PAYLOADS.clear()
+    _GRAPHS.clear()
     _seed_initial_data()
     _save_state()
     logger.info("RESET  state restored to seeds, persisted to %s", _STATE_FILE)

@@ -60,12 +60,14 @@ import AidpResizableTitle from "@/ext_components/aidp/pages/knowledge-list/AidpR
 import { AidpDetailField } from "@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeDetailInformation";
 import AidpKnowledgeTasksTab from "@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeTasksTab";
 import AidpKnowledgeInformationTab from "@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeInformationTab";
+import AidpKnowledgeGraphTab from "@/ext_components/aidp/pages/knowledge-graph/AidpKnowledgeGraphTab";
 import {
   AIDP_DETAIL_PAGE_SIZE,
   FILE_COLUMN_MIN_WIDTHS,
   fileDeleteStatusCode,
   formatDetailDateTime,
   formatFileSize,
+  graphConfigOf,
   sumColumnWidths,
   withResizableHeaders,
 } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpKnowledgeDetailUtils";
@@ -78,7 +80,7 @@ interface AidpKnowledgeFilesPageProps {
   pollingPaused?: boolean;
 }
 
-type DetailTab = "files" | "tasks" | "information";
+type DetailTab = "files" | "tasks" | "graph" | "information";
 
 // AIDP caps a single batch document removal request at 10 files.
 const AIDP_BATCH_DELETE_MAX = 10;
@@ -109,6 +111,10 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
     () => ({ ...knowledgeBase, ...detailQuery.data }),
     [knowledgeBase, detailQuery.data]
   );
+  const knowledgeScope = useMemo(() => {
+    const domain = graphConfigOf(detail).domain;
+    return typeof domain === "string" && domain.trim() ? domain : null;
+  }, [detail]);
   const [activeTab, setActiveTab] = useState<DetailTab>("files");
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [editingKbMode, setEditingKbMode] = useState<
@@ -671,6 +677,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
             key: "information",
             label: t("aidpKnowledge.detailTabInformation"),
           },
+          { key: "graph", label: t("aidpKnowledge.detailTabGraph") },
         ]}
       />
 
@@ -772,6 +779,17 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
           // Tab-level dialogs mask the tab bar, so only the page-level edit
           // modal can be open while the tasks tab is mounted.
           pollingPaused={pollingPaused || editingKbMode !== null}
+        />
+      )}
+
+      {activeTab === "graph" && (
+        <AidpKnowledgeGraphTab
+          knowledgeBaseId={knowledgeBase.kds_id}
+          graphEnabled={Boolean(detail.is_exist_graph)}
+          canEdit={canEdit}
+          documentCount={detail.document_count ?? null}
+          chunkCount={detail.chunk_count ?? null}
+          knowledgeScope={knowledgeScope}
         />
       )}
 

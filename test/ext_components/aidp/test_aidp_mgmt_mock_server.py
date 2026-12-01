@@ -484,3 +484,268 @@ def test_chinese_demo_failure_reasons_are_json_without_top_level_code(
         assert "error_code" not in doc
         parsed = json.loads(doc["extraction_failure_reason"])
         assert parsed["error_code"] and parsed["msg"]
+
+
+# ---------------------------------------------------------------------------
+# Knowledge graph (temporary AIDP graph paths)
+# ---------------------------------------------------------------------------
+
+_GRAPH_HEADERS = {"Authorization": "Bearer mock-aidp-key"}
+
+
+def _graph_url(kds_id: str, suffix: str) -> str:
+    return f"/KnowledgeBase/Tenants/aidp/KnowledgeBases/{kds_id}/Graph/{suffix}"
+
+
+def _kg_url(path: str) -> str:
+    return f"/{path}"
+
+
+def test_graph_subgraph_returns_a_bounded_random_preview(mock_aidp_server):
+    server = mock_aidp_server
+    client = TestClient(server.app)
+
+    response = client.post(
+        _kg_url("kg_get_subgraph"),
+        json={
+            "kds_id": "aidp-kb-faq",
+            "seed_node_ids": [],
+            "hop": 1,
+            "edge_limit_begin": 0,
+            "edge_limit_count": 6,
+        },
+        headers=_GRAPH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["success"] is True and body["error_code"] == 0
+    data = body["data"]
+    rows = data["edges"]
+    assert 0 < len(rows) <= 6
+    assert data["total_edge_count"] >= len(rows)
+    assert data["nodes"]
+    for row in rows:
+        assert row["id"]
+        assert row["relation"]
+        assert row["source"] and row["target"]
+        assert "attrs" in row
+    for node in data["nodes"]:
+        assert node["id"] and node["node_type"] and "attrs" in node
+
+
+def test_graph_add_and_delete_terminology_triple(mock_aidp_server):
+    server = mock_aidp_server
+    client = TestClient(server.app)
+    item = {
+        "source": {"term": "测试事项"},
+        "relation": "办理部门",
+        "target": {"term": "测试部门"},
+    }
+
+    added = client.post(
+        _graph_url("aidp-kb-faq", "Triples/Add"),
+        json={"type": "terminology", "items": [item]},
+        headers=_GRAPH_HEADERS,
+    ).json()
+    assert added["success"] is True
+    assert added["data"]["added_count"] == 1
+
+    edges = client.post(
+        _kg_url("kg_get_edges"),
+        json={
+            "kds_id": "aidp-kb-faq",
+            "edge_limit_begin": 0,
+            "edge_limit_count": 1000,
+            "contains_count": True,
+        },
+        headers=_GRAPH_HEADERS,
+    ).json()["data"]["edges"]
+    assert any(
+        row["head"]["name"] == "测试事项"
+        and row["edge"]["relation"] == "办理部门"
+        and row["tail"]["name"] == "测试部门"
+        for row in edges
+    )
+
+    deleted = client.post(
+        _graph_url("aidp-kb-faq", "Triples/Delete"),
+        json={"items": [item]},
+        headers=_GRAPH_HEADERS,
+    ).json()
+    assert deleted["data"]["deleted_count"] == 1
+
+    deleted_again = client.post(
+        _graph_url("aidp-kb-faq", "Triples/Delete"),
+        json={"items": [item]},
+        headers=_GRAPH_HEADERS,
+    ).json()
+    assert deleted_again["data"]["deleted_count"] == 0
+
+
+def test_graph_alias_requires_an_existing_standard_term(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+
+    response = client.post(
+        _graph_url("aidp-kb-faq", "Triples/Add"),
+        json={
+            "type": "alias",
+            "items": [
+                {"source": {"term": "不存在的术语"}, "target": {"alias": "简称"}}
+            ],
+        },
+        headers=_GRAPH_HEADERS,
+    ).json()
+
+    assert response["success"] is False
+    assert response["error_code"] == 40007
+
+
+def test_graph_statistics_reports_counts_and_respects_topk(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+
+    response = client.post(
+        _kg_url("kg_get_graph_statistics"),
+        json={
+            "kds_id": "aidp-kb-faq",
+            "node_statistics_topk": 1,
+            "edge_statistics_topk": 1,
+        },
+        headers=_GRAPH_HEADERS,
+    ).json()
+
+    data = response["data"]
+    assert data["total_node_count"] > 0
+    assert data["total_edge_count"] > 0
+    assert len(data["node_statistics"]) <= 1
+    assert len(data["edge_statistics"]) <= 1
+
+
+def test_graph_triple_query_returns_three_record_groups(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+
+    response = client.post(
+        _graph_url("aidp-kb-faq", "Triples/Query"),
+        json={"page": 1, "page_size": 20},
+        headers=_GRAPH_HEADERS,
+    ).json()
+
+    assert response["success"] is True
+    data = response["data"]
+    assert data["pagination_supported"] is False
+    assert data["source"] == "mock"
+    assert data["counts"] == {
+        "terminology": len(data["terminology"]),
+        "ordinary": len(data["ordinary"]),
+        "mappings": len(data["mappings"]),
+    }
+    assert data["terminology"] and data["ordinary"] and data["mappings"]
+
+    terminology = data["terminology"][0]
+    assert terminology["source"]["term"]
+    assert "term_code" in terminology["source"]
+    assert "term_code" in terminology["target"]
+    assert terminology["is_terminoligy"] is True
+
+    ordinary = data["ordinary"][0]
+    assert ordinary["chunk_ids"]
+    assert all(isinstance(chunk_id, str) for chunk_id in ordinary["chunk_ids"])
+
+    mapping = data["mappings"][0]
+    assert mapping["relation"] == "alias_of"
+    assert mapping["confirm_source"] == mapping["confrim_source"]
+
+
+def test_graph_search_returns_similarity_and_ignores_unrelated_names(
+    mock_aidp_server,
+):
+    client = TestClient(mock_aidp_server.app)
+
+    response = client.post(
+        _kg_url("kg_get_entity_nodes_by_name"),
+        json={"kds_id": "aidp-kb-faq", "node_name": "居民身份证", "topk": 5},
+        headers=_GRAPH_HEADERS,
+    ).json()
+
+    nodes = response["data"]["nodes"]
+    assert 0 < len(nodes) <= 5
+    assert "score" in nodes[0]
+    assert any("居民身份证" in node["name"] for node in nodes)
+    # The short alias is intentionally reachable too: name similarity is not a
+    # strict substring filter over the full attribute set.
+    assert all(isinstance(node["score"], float) for node in nodes)
+    assert all(node["node_type"] == "entity" for node in nodes)
+
+
+def test_graph_nodes_query_filters_and_reports_total(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+
+    response = client.post(
+        _kg_url("kg_get_nodes"),
+        json={
+            "kds_id": "aidp-kb-faq",
+            "name": "身份证",
+            "node_type": "entity",
+            "limit_begin": 0,
+            "limit_count": 2,
+        },
+        headers=_GRAPH_HEADERS,
+    ).json()
+
+    data = response["data"]
+    assert data["total_count"] >= len(data["nodes"])
+    assert 0 < len(data["nodes"]) <= 2
+    for node in data["nodes"]:
+        assert node["node_type"] == "entity"
+        assert "身份证" in node["name"]
+        assert "attrs" in node
+
+
+def test_graph_edges_paginates_and_only_counts_when_requested(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+
+    first = client.post(
+        _kg_url("kg_get_edges"),
+        json={
+            "kds_id": "aidp-kb-faq",
+            "edge_limit_begin": 0,
+            "edge_limit_count": 2,
+            "contains_count": True,
+        },
+        headers=_GRAPH_HEADERS,
+    ).json()["data"]["edges"]
+    second = client.post(
+        _kg_url("kg_get_edges"),
+        json={
+            "kds_id": "aidp-kb-faq",
+            "edge_limit_begin": 2,
+            "edge_limit_count": 2,
+            "contains_count": False,
+        },
+        headers=_GRAPH_HEADERS,
+    ).json()["data"]["edges"]
+
+    assert len(first) == 2 and len(second) == 2
+    assert first[0]["edge"]["id"] != second[0]["edge"]["id"]
+    assert first[0]["total_count"] is not None
+    assert second[0]["total_count"] is None
+
+
+def test_graph_disabled_kb_returns_a_business_error_not_a_fake_empty_graph(
+    mock_aidp_server,
+):
+    client = TestClient(mock_aidp_server.app)
+
+    response = client.post(
+        _kg_url("kg_get_subgraph"),
+        json={
+            "kds_id": "aidp-kb-product",
+            "seed_node_ids": [],
+            "hop": 1,
+            "edge_limit_count": 100,
+        },
+        headers=_GRAPH_HEADERS,
+    ).json()
+
+    assert response["success"] is False
+    assert response["error_code"] == 40402

@@ -1,0 +1,501 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
+import type {
+  AidpGraphEdge,
+  AidpGraphNode,
+  AidpGraphSubgraph,
+} from "@/ext_components/aidp/shared/types/graph";
+import {
+  GRAPH_MAX_EXPANSION_SEEDS,
+  GRAPH_MAX_NODES,
+  computeNodeLevels,
+  maxNodeLevel,
+  nodeDegrees,
+  pickPreviewMainNode,
+} from "../utils/graphLevels";
+import { extendGraphLayout, type GraphLayout } from "../utils/graphLayout";
+
+export type AidpGraphTruncation =
+  | { kind: "nodeCap"; limit: number; dropped: number }
+  | { kind: "seedCap"; limit: number; dropped: number };
+
+interface CanvasMaps {
+  nodes: Record<string, AidpGraphNode>;
+  edges: Record<string, AidpGraphEdge>;
+}
+
+const EMPTY_MAPS: CanvasMaps = { nodes: {}, edges: {} };
+
+const edgesToMap = (edges: AidpGraphEdge[]): Record<string, AidpGraphEdge> =>
+  Object.fromEntries(edges.map((edge) => [edge.id, edge]));
+
+interface MergeResult {
+  next: CanvasMaps;
+  addedNodeIds: string[];
+  addedEdgeIds: string[];
+  droppedNodes: number;
+}
+
+/**
+ * Merge one sub-graph response into the canvas while keeping the node cap.
+ *
+ * Existing nodes are always retained. Required nodes (search result mains) are
+ * added first so an anchor is never dropped in favour of an incidental
+ * neighbour. Every edge whose endpoint was dropped is dropped as well.
+ */
+const mergeSubgraph = (
+  current: CanvasMaps,
+  subgraph: AidpGraphSubgraph,
+  requiredNodes: AidpGraphNode[] = [],
+  maxNodes: number = GRAPH_MAX_NODES
+): MergeResult => {
+  const nextNodes = { ...current.nodes };
+  const nextEdges = { ...current.edges };
+  const addedNodeIds: string[] = [];
+  const addedEdgeIds: string[] = [];
+  let droppedNodes = 0;
+
+  const addNode = (node: AidpGraphNode, force: boolean) => {
+    if (nextNodes[node.id]) {
+      nextNodes[node.id] = node;
+      return;
+    }
+    if (!force && Object.keys(nextNodes).length >= maxNodes) {
+      droppedNodes += 1;
+      return;
+    }
+    nextNodes[node.id] = node;
+    addedNodeIds.push(node.id);
+  };
+
+  for (const node of requiredNodes) addNode(node, true);
+  for (const node of subgraph.nodes || []) addNode(node, false);
+
+  for (const edge of subgraph.edges || []) {
+    if (!nextNodes[edge.source] || !nextNodes[edge.target]) continue;
+    if (!nextEdges[edge.id]) addedEdgeIds.push(edge.id);
+    nextEdges[edge.id] = edge;
+  }
+
+  return {
+    next: { nodes: nextNodes, edges: nextEdges },
+    addedNodeIds,
+    addedEdgeIds,
+    droppedNodes,
+  };
+};
+
+/**
+ * Canvas state for one knowledge base graph.
+ *
+ * Main nodes are level 0 anchors (initial preview: highest-degree node; search:
+ * the selected result nodes). Expansion is always one hop; collapse removes the
+ * selected node's edges to the next level and hides nodes that become isolated,
+ * unless they are main nodes. Existing coordinates are preserved by
+ * ``extendGraphLayout`` so expand/collapse never re-layouts the whole canvas.
+ */
+export const useAidpGraphCanvas = (
+  knowledgeBaseId: string,
+  enabled: boolean
+) => {
+  const [nodeMap, setNodeMap] = useState<Record<string, AidpGraphNode>>({});
+  const [edgeMap, setEdgeMap] = useState<Record<string, AidpGraphEdge>>({});
+  const [layout, setLayout] = useState<GraphLayout>(() =>
+    extendGraphLayout(null, [], [])
+  );
+  const [mainNodeIds, setMainNodeIds] = useState<string[]>([]);
+  const [maxNodes, setMaxNodes] = useState(GRAPH_MAX_NODES);
+  const [truncation, setTruncation] = useState<AidpGraphTruncation | null>(
+    null
+  );
+  const [loading, setLoading] = useState(false);
+  const [expandingKey, setExpandingKey] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  const nodeRef = useRef(nodeMap);
+  const edgeRef = useRef(edgeMap);
+  const layoutRef = useRef(layout);
+  const mainRef = useRef(mainNodeIds);
+  const requestIdRef = useRef(0);
+
+  const applyMaps = useCallback((maps: CanvasMaps) => {
+    nodeRef.current = maps.nodes;
+    edgeRef.current = maps.edges;
+    const nextLayout = extendGraphLayout(
+      layoutRef.current,
+      Object.values(maps.nodes),
+      Object.values(maps.edges)
+    );
+    layoutRef.current = nextLayout;
+    setNodeMap(maps.nodes);
+    setEdgeMap(maps.edges);
+    setLayout(nextLayout);
+  }, []);
+
+  const applyMainNodeIds = useCallback((ids: string[]) => {
+    const unique = Array.from(new Set(ids.filter((id) => Boolean(id))));
+    mainRef.current = unique;
+    setMainNodeIds(unique);
+  }, []);
+
+  const resetCanvas = useCallback(() => {
+    layoutRef.current = extendGraphLayout(null, [], []);
+    applyMaps(EMPTY_MAPS);
+    applyMainNodeIds([]);
+    setTruncation(null);
+    setLoaded(false);
+  }, [applyMainNodeIds, applyMaps]);
+
+  const mergeResult = useCallback(
+    (result: MergeResult) => {
+      applyMaps(result.next);
+      if (result.droppedNodes > 0) {
+        setTruncation({
+          kind: "nodeCap",
+          limit: maxNodes,
+          dropped: result.droppedNodes,
+        });
+      }
+    },
+    [applyMaps, maxNodes]
+  );
+
+  const loadInitial = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const preview = await aidpKnowledgeService.getGraphSubgraph(
+        knowledgeBaseId,
+        {
+          seed_node_ids: [],
+          hop: 1,
+          edge_limit_begin: 0,
+          edge_limit_count: 160,
+        }
+      );
+      if (requestId !== requestIdRef.current) return;
+
+      const previewNodes = preview.nodes || [];
+      const previewEdges = preview.edges || [];
+      const previewMain = pickPreviewMainNode(previewNodes, previewEdges);
+
+      layoutRef.current = extendGraphLayout(null, [], []);
+      applyMaps(EMPTY_MAPS);
+      const result = mergeSubgraph(EMPTY_MAPS, preview, [], maxNodes);
+      mergeResult(result);
+      applyMainNodeIds(previewMain ? [previewMain] : []);
+      setLoaded(true);
+    } catch (caught) {
+      if (requestId !== requestIdRef.current) return;
+      setError(
+        caught instanceof Error
+          ? caught
+          : new Error("Failed to load the knowledge graph")
+      );
+    } finally {
+      if (requestId === requestIdRef.current) setLoading(false);
+    }
+  }, [applyMainNodeIds, applyMaps, knowledgeBaseId, maxNodes, mergeResult]);
+
+  useEffect(() => {
+    if (!enabled || !knowledgeBaseId) return;
+    // Deferred so the first request does not synchronously set loading state
+    // during the effect itself (React's set-state-in-effect rule).
+    const timer = window.setTimeout(() => {
+      void loadInitial();
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      requestIdRef.current += 1;
+    };
+  }, [enabled, knowledgeBaseId, loadInitial]);
+
+  const reload = useCallback(() => {
+    resetCanvas();
+    void loadInitial();
+  }, [loadInitial, resetCanvas]);
+
+  /** Replace the whole canvas with a subgraph rooted at search result mains. */
+  const replaceWithMains = useCallback(
+    async (mainNodes: AidpGraphNode[], hop: number) => {
+      const seeds = Array.from(
+        new Set(mainNodes.map((node) => node.id).filter(Boolean))
+      );
+      if (seeds.length === 0) return;
+      const requestId = ++requestIdRef.current;
+      setLoading(true);
+      setError(null);
+      try {
+        const subgraph = await aidpKnowledgeService.getGraphSubgraph(
+          knowledgeBaseId,
+          {
+            seed_node_ids: seeds,
+            hop,
+            edge_limit_begin: 0,
+            edge_limit_count: 160,
+          }
+        );
+        if (requestId !== requestIdRef.current) return;
+        layoutRef.current = extendGraphLayout(null, [], []);
+        applyMaps(EMPTY_MAPS);
+        const result = mergeSubgraph(EMPTY_MAPS, subgraph, mainNodes, maxNodes);
+        mergeResult(result);
+        applyMainNodeIds(seeds);
+        setLoaded(true);
+      } catch (caught) {
+        if (requestId !== requestIdRef.current) return;
+        setError(
+          caught instanceof Error
+            ? caught
+            : new Error("Failed to load the search subgraph")
+        );
+      } finally {
+        if (requestId === requestIdRef.current) setLoading(false);
+      }
+    },
+    [applyMainNodeIds, applyMaps, knowledgeBaseId, maxNodes, mergeResult]
+  );
+
+  /** Merge a search-result subgraph into the canvas and promote its roots. */
+  const mergeWithMains = useCallback(
+    async (mainNodes: AidpGraphNode[], hop: number) => {
+      const seeds = Array.from(
+        new Set(mainNodes.map((node) => node.id).filter(Boolean))
+      );
+      if (seeds.length === 0) return;
+      const requestId = ++requestIdRef.current;
+      setLoading(true);
+      setError(null);
+      try {
+        const subgraph = await aidpKnowledgeService.getGraphSubgraph(
+          knowledgeBaseId,
+          {
+            seed_node_ids: seeds,
+            hop,
+            edge_limit_begin: 0,
+            edge_limit_count: 160,
+          }
+        );
+        if (requestId !== requestIdRef.current) return;
+        const result = mergeSubgraph(
+          { nodes: nodeRef.current, edges: edgeRef.current },
+          subgraph,
+          mainNodes,
+          maxNodes
+        );
+        mergeResult(result);
+        applyMainNodeIds([...mainRef.current, ...seeds]);
+        setLoaded(true);
+      } catch (caught) {
+        if (requestId !== requestIdRef.current) return;
+        setError(
+          caught instanceof Error
+            ? caught
+            : new Error("Failed to merge the search subgraph")
+        );
+      } finally {
+        if (requestId === requestIdRef.current) setLoading(false);
+      }
+    },
+    [applyMainNodeIds, knowledgeBaseId, maxNodes, mergeResult]
+  );
+
+  /** Expand exactly one hop around a node. */
+  const expandNextLevel = useCallback(
+    async (nodeId: string) => {
+      if (!nodeId) return;
+      const requestId = ++requestIdRef.current;
+      const key = `node:${nodeId}`;
+      setExpandingKey(key);
+      setError(null);
+      try {
+        const subgraph = await aidpKnowledgeService.getGraphSubgraph(
+          knowledgeBaseId,
+          {
+            seed_node_ids: [nodeId],
+            hop: 1,
+            edge_limit_begin: 0,
+            edge_limit_count: 160,
+          }
+        );
+        if (requestId !== requestIdRef.current) return;
+        const result = mergeSubgraph(
+          { nodes: nodeRef.current, edges: edgeRef.current },
+          subgraph,
+          [],
+          maxNodes
+        );
+        mergeResult(result);
+      } catch (caught) {
+        if (requestId !== requestIdRef.current) return;
+        setError(
+          caught instanceof Error
+            ? caught
+            : new Error("Failed to expand the knowledge graph")
+        );
+      } finally {
+        if (requestId === requestIdRef.current) setExpandingKey(null);
+      }
+    },
+    [knowledgeBaseId, maxNodes, mergeResult]
+  );
+
+  /**
+   * Collapse the selected node's next layer.
+   *
+   * Only edges from this node to nodes exactly one level deeper are removed;
+   * a child survives while another visible edge still connects it. A non-main
+   * node with no visible edge is hidden. Main nodes are never removed.
+   */
+  const collapseNextLevel = useCallback(
+    (nodeId: string) => {
+      const nodes = Object.values(nodeRef.current);
+      const edges = Object.values(edgeRef.current);
+      const levels = computeNodeLevels(nodes, edges, mainRef.current);
+      const nodeLevel = levels[nodeId];
+      if (nodeLevel === undefined) return;
+
+      const nextEdges = edges.filter((edge) => {
+        if (edge.source !== nodeId && edge.target !== nodeId) return true;
+        const otherId = edge.source === nodeId ? edge.target : edge.source;
+        return levels[otherId] !== nodeLevel + 1;
+      });
+
+      const degree = nodeDegrees(nextEdges);
+      const mainIds = new Set(mainRef.current);
+      const nextNodes = { ...nodeRef.current };
+      for (const node of nodes) {
+        if (node.id === nodeId || mainIds.has(node.id)) continue;
+        if ((degree[node.id] || 0) === 0) delete nextNodes[node.id];
+      }
+
+      applyMaps({ nodes: nextNodes, edges: edgesToMap(nextEdges) });
+      setError(null);
+    },
+    [applyMaps]
+  );
+
+  /** Expand every node currently on the deepest visible layer by one hop. */
+  const expandNextLayer = useCallback(async () => {
+    const nodes = Object.values(nodeRef.current);
+    if (nodes.length === 0) return;
+    const edges = Object.values(edgeRef.current);
+    const levels = computeNodeLevels(nodes, edges, mainRef.current);
+    const deepest = maxNodeLevel(levels);
+    const degree = nodeDegrees(edges);
+    const frontier = nodes
+      .filter((node) => levels[node.id] === deepest)
+      .sort((first, second) => {
+        const difference = (degree[second.id] || 0) - (degree[first.id] || 0);
+        return difference !== 0
+          ? difference
+          : first.id.localeCompare(second.id);
+      });
+    if (frontier.length === 0) return;
+    const seeds = frontier
+      .slice(0, GRAPH_MAX_EXPANSION_SEEDS)
+      .map((node) => node.id);
+    if (frontier.length > GRAPH_MAX_EXPANSION_SEEDS) {
+      setTruncation({
+        kind: "seedCap",
+        limit: GRAPH_MAX_EXPANSION_SEEDS,
+        dropped: frontier.length - GRAPH_MAX_EXPANSION_SEEDS,
+      });
+    }
+
+    const requestId = ++requestIdRef.current;
+    setExpandingKey("layer");
+    setError(null);
+    try {
+      const subgraph = await aidpKnowledgeService.getGraphSubgraph(
+        knowledgeBaseId,
+        {
+          seed_node_ids: seeds,
+          hop: 1,
+          edge_limit_begin: 0,
+          edge_limit_count: 160,
+        }
+      );
+      if (requestId !== requestIdRef.current) return;
+      const result = mergeSubgraph(
+        { nodes: nodeRef.current, edges: edgeRef.current },
+        subgraph,
+        [],
+        maxNodes
+      );
+      mergeResult(result);
+    } catch (caught) {
+      if (requestId !== requestIdRef.current) return;
+      setError(
+        caught instanceof Error
+          ? caught
+          : new Error("Failed to expand the next layer")
+      );
+    } finally {
+      if (requestId === requestIdRef.current) setExpandingKey(null);
+    }
+  }, [knowledgeBaseId, maxNodes, mergeResult]);
+
+  /** Hide the deepest visible layer (non-main nodes and their incident edges). */
+  const collapseOutermostLayer = useCallback(() => {
+    const nodes = Object.values(nodeRef.current);
+    const edges = Object.values(edgeRef.current);
+    const levels = computeNodeLevels(nodes, edges, mainRef.current);
+    const deepest = maxNodeLevel(levels);
+    if (deepest <= 0) return;
+
+    const mainIds = new Set(mainRef.current);
+    const removeIds = new Set(
+      nodes
+        .filter((node) => levels[node.id] === deepest && !mainIds.has(node.id))
+        .map((node) => node.id)
+    );
+    if (removeIds.size === 0) return;
+
+    const nextNodes = { ...nodeRef.current };
+    for (const id of removeIds) delete nextNodes[id];
+    const nextEdges = edges.filter(
+      (edge) => !removeIds.has(edge.source) && !removeIds.has(edge.target)
+    );
+
+    const degree = nodeDegrees(nextEdges);
+    for (const node of Object.values(nextNodes)) {
+      if (mainIds.has(node.id)) continue;
+      if ((degree[node.id] || 0) === 0) delete nextNodes[node.id];
+    }
+
+    applyMaps({ nodes: nextNodes, edges: edgesToMap(nextEdges) });
+    setError(null);
+  }, [applyMaps]);
+
+  const nodes = useMemo(() => Object.values(nodeMap), [nodeMap]);
+  const edges = useMemo(() => Object.values(edgeMap), [edgeMap]);
+
+  return {
+    nodes,
+    edges,
+    layout,
+    mainNodeIds,
+    maxNodes,
+    setMaxNodes,
+    truncation,
+    loading,
+    loaded,
+    expandingKey,
+    error,
+    reload,
+    replaceWithMains,
+    mergeWithMains,
+    expandNextLevel,
+    collapseNextLevel,
+    expandNextLayer,
+    collapseOutermostLayer,
+  };
+};
