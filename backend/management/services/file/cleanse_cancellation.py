@@ -30,7 +30,7 @@ def require_knowledge_cleanup(jobs, resources, reference, *, user_id, context, r
     if file["status"] != "DELETE_REQUESTED" or file.get("deletion_request") is None:
         raise ScopeDenied()
     intent = KnowledgeDeletionIntent.model_validate(file["deletion_request"])
-    if intent.scope != "full" or any(getattr(intent, name) != getattr(reference, name) for name in (
+    if intent.scope != "full" or intent.user_id != user_id or any(getattr(intent, name) != getattr(reference, name) for name in (
         "knowledge_id", "file_id", "file_version",
     )):
         raise ScopeDenied()

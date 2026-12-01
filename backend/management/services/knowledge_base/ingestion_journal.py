@@ -54,9 +54,9 @@ class IngestionJournal:
             or intent.user_id != self.records.scope.actor_id
         ):
             raise ScopeDenied()
+        if row.get("deletion_request") is not None or row["status"] in {"DELETE_REQUESTED", "DELETED"}:
+            raise IngestionPhaseChanged()
         if (
-            row.get("deletion_request") is not None
-            or
             any(
                 row[name] != getattr(intent, name)
                 for name in ("file_id", "knowledge_id")

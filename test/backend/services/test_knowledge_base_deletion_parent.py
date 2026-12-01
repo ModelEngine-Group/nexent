@@ -173,16 +173,22 @@ def test_pending_file_prevents_collection_and_shares_parent_deadline(parent, sou
     p.client.delete_knowledge_base.assert_not_awaited()
 
 
-def test_active_target_file_is_deleted_before_collection_and_other_kb_is_untouched(parent):
+@pytest.mark.parametrize('status,stage', [
+    ('UPLOADED', 'INGEST_ACCEPTED'),
+    ('PROCESSING', 'CLEANSE_PENDING'),
+    ('FORWARDING', 'RUNTIME_SUBMITTING'),
+])
+def test_active_target_file_is_deleted_before_collection_and_other_kb_is_untouched(parent, status, stage):
     p, s = parent, parent.s
     s.service.admit([s.spec(object_name=None, bucket_name=None)], context=context())
-    s.records.patch(FILES, 'a' * 32, FieldPatch(set_values={'status': 'FORWARDING'}), expected=None, context=context())
+    s.records.patch(FILES, 'a' * 32, FieldPatch(set_values={'status': status, 'stage': stage}),
+                    expected=None, context=context())
     other_id = 'b' * 32
     with s.engine.begin() as connection:
         target = connection.execute(s.files.select()).mappings().one()
         connection.execute(s.files.insert(), {**target, 'file_id': other_id, 'knowledge_id': 2, 'index_name': 'kb-two'})
     foreign = s.records.get(FILES, other_id, context=context())
-    assert foreign['status'] == 'FORWARDING'
+    assert foreign['status'] == status and foreign['stage'] == stage
 
     def finish_sync(**kwargs):
         intent = KnowledgeDeletionIntent(knowledge_id=1, file_id='a' * 32, file_version=0,
@@ -309,6 +315,22 @@ def test_every_page_is_considered_before_collection_reservation(parent, monkeypa
     assert row['deletion_request']['phase'] == 'files'
     assert p.files.request.call_args.kwargs['file_id'] == 'c' * 32
     assert p.files.request.call_args.args[2] == 'full'
+    p.client.delete_knowledge_base.assert_not_awaited()
+
+
+@pytest.mark.parametrize('error', [ScopeDenied(), DeletionSourceUnverified()])
+def test_file_cleanup_failure_leaves_base_pending_and_advances_next_file(parent, monkeypatch, caplog, error):
+    p = parent
+    rows = tuple({'file_id': char * 32, 'status': 'FORWARDING', 'stage': 'RUNTIME_SUBMITTING'}
+                 for char in ('a', 'b'))
+    monkeypatch.setattr(p.coordinator, '_page', lambda *args: Page(rows))
+    p.files.request.side_effect = [error, {'status': 'DELETED', 'stage': 'DELETE_DONE'}]
+
+    row = asyncio.run(p.coordinator.request('kb-one', p.s.actor))
+
+    assert row['deletion_request']['phase'] == 'files'
+    assert [call.kwargs['file_id'] for call in p.files.request.await_args_list] == ['a' * 32, 'b' * 32]
+    assert 'knowledge_base_file_cleanup_blocked' in caplog.text
     p.client.delete_knowledge_base.assert_not_awaited()
 
 

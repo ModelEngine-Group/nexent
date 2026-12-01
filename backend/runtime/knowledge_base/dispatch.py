@@ -10,8 +10,9 @@ from time import monotonic
 from uuid import uuid4
 
 from contracts.agentos_knowledge import KnowledgeJobLookup
+from contracts.errors.exceptions import RuntimeUpstreamError
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
-from nexent.storage.errors import InvalidInput
+from nexent.storage.errors import InvalidInput, OperationCancelled, ScopeDenied
 from nexent.storage.models import OperationContext, PageRequest, RecordQuery, Sort
 
 from infrastructure.agentos_identity import ServicePrincipal
@@ -63,8 +64,9 @@ async def dispatch_once(workers, *, owner_id, stop):
                 ),
             )
         except Exception as error:
-            if row["operation"] != "delete" and not isinstance(
-                error, (ThreadCapacityExceeded, ThreadQueueTimedOut),
+            if row["operation"] != "delete" and not (
+                isinstance(error, (ThreadCapacityExceeded, ThreadQueueTimedOut, OperationCancelled, ScopeDenied))
+                or isinstance(error, RuntimeUpstreamError) and error.status_code == 403
             ):
                 raise
             logger.warning(

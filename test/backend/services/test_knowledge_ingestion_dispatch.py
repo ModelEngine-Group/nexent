@@ -148,7 +148,7 @@ async def test_base_deletion_runs_while_another_base_is_ingesting(cycle, monkeyp
 
 
 @pytest.mark.parametrize(
-    "error", [Unavailable(), Conflict(), OutcomeUnknown(), ScopeDenied()]
+    "error", [Unavailable(), Conflict(), OutcomeUnknown()]
 )
 async def test_failure_ends_dispatch_without_retry_or_next_file(cycle, error):
     cycle.rows[1]["knowledge_id"] = cycle.rows[0]["knowledge_id"]
@@ -308,6 +308,40 @@ async def test_failed_document_cleanup_keeps_management_ready(cycle, monkeypatch
         assert "knowledge_deletion_dispatch_item_failed" in caplog.text
         assert deletion.advance.await_count == 1
         assert cycle.coordinator.advance.call_args.args[0] == cycle.rows[1]["file_id"]
+
+
+@pytest.mark.parametrize("error", [ScopeDenied(), RuntimeUpstreamError(403, b"", {})])
+async def test_ingestion_denied_after_discovery_leaves_base_cleanup_running(cycle, monkeypatch, caplog, error):
+    import httpx
+    from fastapi import FastAPI
+
+    from backend.http.server.health import install_health_contract
+
+    denied = asyncio.Event()
+    cleanup_ran = asyncio.Event()
+
+    async def ingest(file_id, actor, *, context):
+        if file_id == cycle.rows[0]['file_id']:
+            denied.set()
+            raise error
+
+    async def cleanup(*args, **kwargs):
+        await denied.wait()
+        cleanup_ran.set()
+        return 1, None
+
+    cycle.coordinator.advance.side_effect = ingest
+    monkeypatch.setattr(dispatch, 'dispatch_bases_once', cleanup)
+    app = FastAPI()
+    install_health_contract(app)
+    async with dispatch.ingestion_lifespan(app, enabled=True, coordinator=cycle.coordinator):
+        await asyncio.wait_for(cleanup_ran.wait(), timeout=1)
+        (task,) = app.state.required_background_tasks
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
+            assert (await client.get('/health/ready')).status_code == 200
+        assert not task.done()
+        assert cycle.coordinator.advance.await_count == 2
+        assert 'knowledge_ingestion_dispatch_authorization_denied' in caplog.text
 
 
 @pytest.mark.parametrize("seconds", [True, 0, -1, float("nan"), float("inf"), 31])

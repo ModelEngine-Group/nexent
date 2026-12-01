@@ -18,7 +18,7 @@ from contracts.errors.exceptions import (
 from management.services.knowledge_base.deletion_journal import DeletionPhaseChanged
 from management.services.knowledge_base.ingestion_journal import IngestionPhaseChanged
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
-from nexent.storage.errors import DeadlineExceeded, InvalidInput
+from nexent.storage.errors import DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import OperationContext, PageRequest, RecordQuery, Sort
 
 from infrastructure.agentos_identity import ServicePrincipal
@@ -94,6 +94,9 @@ async def dispatch_once(coordinator, *, stop, cursor=None):
         return 0, cursor
 
     async def advance(row):
+        operation = OperationContext(
+            "ingestion-advance-" + uuid4().hex, monotonic() + 10, cancelled=stop
+        )
         try:
             if row['operation'] == 'delete':
                 selected = default_deletion_coordinator(coordinator)
@@ -104,9 +107,7 @@ async def dispatch_once(coordinator, *, stop, cursor=None):
             await selected.advance(
                 row["file_id"],
                 ServicePrincipal(row["user_id"], row["tenant_id"]),
-                context=OperationContext(
-                    "ingestion-advance-" + uuid4().hex, monotonic() + 10, cancelled=stop
-                ),
+                context=operation,
             )
         except (IngestionPhaseChanged, DeletionPhaseChanged):
             return 0
@@ -114,8 +115,15 @@ async def dispatch_once(coordinator, *, stop, cursor=None):
             if row["operation"] == "delete":
                 # Keep the durable phase, including any reservation for an uncertain write.
                 logger.warning(
-                    "knowledge_deletion_dispatch_item_failed file_id=%s exception_type=%s",
-                    row["file_id"], type(error).__name__,
+                    "knowledge_deletion_dispatch_item_failed file_id=%s exception_type=%s operation_id=%s",
+                    row["file_id"], type(error).__name__, operation.operation_id,
+                )
+            elif (isinstance(error, ScopeDenied)
+                  or isinstance(error, RuntimeUpstreamError) and error.status_code == 403):
+                # A deletion can fence the base after discovery but before reauthorization.
+                logger.warning(
+                    "knowledge_ingestion_dispatch_authorization_denied knowledge_id=%s file_id=%s operation_id=%s",
+                    row["knowledge_id"], row["file_id"], operation.operation_id,
                 )
             elif not (
                 isinstance(error, (DeadlineExceeded, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError,
@@ -148,23 +156,23 @@ async def dispatch_bases_once(coordinator, *, stop, cursor=None):
     selected = default_base_deletion_coordinator(coordinator) if page.items else None
 
     async def advance(row):
-        actor = ServicePrincipal(row['user_id'], row['tenant_id'])
         operation = OperationContext('knowledge-base-advance-' + uuid4().hex, monotonic() + 10, cancelled=stop)
-        kind = row['cleanup_kind']
-        if kind not in {'tenant', 'owner', 'ordinary'}:
-            raise InvalidInput()
         try:
+            actor = ServicePrincipal(row['user_id'], row['tenant_id'])
+            kind = row['cleanup_kind']
             if kind == 'tenant':
                 await selected.request_tenant_cleanup(row['index_name'], actor, context=operation)
             elif kind == 'owner':
                 await selected.request_owner_cleanup(row['index_name'], row['owner_user_id'], actor,
                                                       purpose=row['purpose'], context=operation)
-            else:
+            elif kind == 'ordinary':
                 await selected.resume_request(row['index_name'], row['knowledge_id'], actor, context=operation)
+            else:
+                raise InvalidInput()
         except Exception as error:
             logger.warning(
-                "knowledge_base_cleanup_dispatch_item_failed knowledge_id=%s exception_type=%s",
-                row["knowledge_id"], type(error).__name__,
+                "knowledge_base_cleanup_dispatch_item_failed knowledge_id=%s exception_type=%s operation_id=%s",
+                row["knowledge_id"], type(error).__name__, operation.operation_id,
             )
             return 0
         return 1

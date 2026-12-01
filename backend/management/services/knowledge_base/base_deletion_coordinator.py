@@ -26,7 +26,7 @@ from management.services.knowledge_base.ingestion_coordinator import (
     IngestionCancellation,
 )
 from nexent.core.concurrency import run_blocking
-from nexent.storage.errors import Conflict, DeadlineExceeded, OutcomeUnknown, Unavailable
+from nexent.storage.errors import Conflict, DeadlineExceeded, OutcomeUnknown, ScopeDenied, Unavailable
 from nexent.storage.models import (
     Comparison,
     OperationContext,
@@ -155,8 +155,19 @@ class KnowledgeBaseDeletionCoordinator:
                                 # The existing file dispatcher advances the original deletion owner.
                                 complete = False
                                 continue
-                            result = await self.files.request(index_name, None, 'full', actor,
-                                                              file_id=file['file_id'], context=operation, remove_tags=False)
+                            try:
+                                result = await self.files.request(
+                                    index_name, None, 'full', actor,
+                                    file_id=file['file_id'], context=operation, remove_tags=False,
+                                )
+                            except (Conflict, ScopeDenied) as error:
+                                logger.warning(
+                                    'knowledge_base_file_cleanup_blocked knowledge_id=%s file_id=%s '
+                                    'operation_id=%s error_type=%s', row['knowledge_id'], file['file_id'],
+                                    operation.operation_id, type(error).__name__,
+                                )
+                                complete = False
+                                continue
                             complete &= result['status'] == 'DELETED' and result['stage'] == 'DELETE_DONE'
                         if page.next_cursor is None:
                             break

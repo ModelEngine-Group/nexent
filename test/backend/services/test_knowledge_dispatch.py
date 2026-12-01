@@ -9,7 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from nexent.storage.errors import InvalidInput, OutcomeUnknown, Unavailable
+from contracts.errors.exceptions import RuntimeUpstreamError
+from nexent.storage.errors import InvalidInput, OperationCancelled, OutcomeUnknown, ScopeDenied, Unavailable
 from runtime.knowledge_base import dispatch
 
 
@@ -81,6 +82,16 @@ async def test_upload_error_exits_without_retry_or_next_job(cycle):
         await dispatch.serve(cycle.workers, owner_id="owner", stop=Event())
     cycle.records.query.assert_called_once()
     cycle.worker.process.assert_awaited_once()
+
+
+@pytest.mark.parametrize("error", [RuntimeUpstreamError(403, b"", {}), ScopeDenied(), OperationCancelled()])
+async def test_deleted_or_revoked_upload_does_not_stop_next_job(cycle, caplog, error):
+    cycle.rows[1]["knowledge_id"] = cycle.rows[0]["knowledge_id"]
+    cycle.worker.process.side_effect = [error, None]
+
+    assert await dispatch.dispatch_once(cycle.workers, owner_id="owner", stop=Event()) == 1
+    assert [call.args[0].job_id for call in cycle.worker.process.await_args_list] == ["a" * 32, "b" * 32]
+    assert "knowledge_upload_dispatch_job_failed" in caplog.text
 
 
 @pytest.mark.parametrize("owner,seconds", [("", 1), ("a" * 101, 1), ("owner", True),

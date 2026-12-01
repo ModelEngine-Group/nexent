@@ -336,6 +336,8 @@ async def test_total_deadline_cancels_stalled_model_lookup_without_admission(set
 
 @pytest.mark.asyncio
 async def test_delete_during_child_submission_fences_result(setup):
+    from management.services.knowledge_base.ingestion_journal import IngestionPhaseChanged
+
     s = setup
     await s.coordinator.admit(s.value, s.actor, context=context())
 
@@ -349,7 +351,7 @@ async def test_delete_during_child_submission_fences_result(setup):
         return s.child()
 
     s.cleanse.submit.side_effect = submit
-    with pytest.raises(Conflict):
+    with pytest.raises(IngestionPhaseChanged):
         await s.coordinator.advance(s.value.file_id, s.actor, context=context())
     assert s.row()["status"] == "DELETE_REQUESTED"
     s.client.upload_knowledge_file.assert_not_awaited()

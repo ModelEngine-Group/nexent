@@ -106,6 +106,15 @@ def test_revoked_editor_cannot_cancel_or_claim_drained(prepared):
     assert public.inspect(lookup(state), context=context()).status == "queued"
 
 
+def test_editor_without_the_deletion_intent_cannot_cancel_jobs(prepared):
+    p = prepared
+    public = p.make()
+    state = public.submit(knowledge_request(), context=context())
+    with pytest.raises(ScopeDenied):
+        cancel(p, user_id="user-a")
+    assert public.inspect(lookup(state), context=context()).status == "queued"
+
+
 def test_other_scope_file_and_newer_generation_remain_queued(prepared):
     p = prepared
     public = p.make()
