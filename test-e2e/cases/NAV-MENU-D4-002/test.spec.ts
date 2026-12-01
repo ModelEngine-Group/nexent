@@ -37,7 +37,7 @@ journey("NAV-MENU-D4-002", async ({ page, contract }) => {
           return json(route, {});
         });
         await tab.route("**/api/tenant_config/deployment_version", (route) => json(route, { deployment_version: "speed", status: "success" }));
-        await tab.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "loading-fixture", tenant_id: "loading-tenant", user_role: "SPEED", user_email: "loading@nexent.test", permissions: [], accessibleRoutes: ["/agents", "/models", "/resource-manage"], groupIds: [] } } }));
+        await tab.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "loading-fixture", tenant_id: "loading-tenant", user_role: "SPEED", user_email: "loading@nexent.test", permissions: [], accessiblePages: ["/agents", "/models", "/resource-manage"], groupIds: [] } } }));
         await tab.route("**/api/groups/list", (route) => json(route, { data: [], total: 0 }));
         await tab.route("**/api/tag-libraries", (route) => json(route, []));
         await tab.route("**/api/agent/list/page?*", (route) => json(route, { items: [], pagination: { page: 1, page_size: 10, total: 0, total_pages: 0 } }));

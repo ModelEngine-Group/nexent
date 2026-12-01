@@ -43,7 +43,7 @@ scenario("[NAV-MENU-D4-001] permitted children retain actual navigation without 
     return json(route, defaultApiBody(route));
   });
   await page.route("**/api/tenant_config/deployment_version", (route) => json(route, { deployment_version: "speed", app_version: "test", status: "success", enable_agent_workbench: false }));
-  await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "navigation-fixture", tenant_id: "navigation-tenant", user_email: "navigation@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessibleRoutes: ["/agents", "/newchat", "/agent-space"] } } }));
+  await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "navigation-fixture", tenant_id: "navigation-tenant", user_email: "navigation@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessiblePages: ["/agents", "/newchat", "/agent-space"] } } }));
   await page.route("**/api/memory/config/load", (route) => json(route, { MEMORY_SWITCH: "N" }));
   await page.route("**/api/groups/list", (route) => json(route, { data: [], total: 0 }));
   await page.route("**/api/agent/list/page?*", (route) => json(route, { items: [], pagination: { page: 1, page_size: 10, total: 0, total_pages: 0 } }));
@@ -74,7 +74,7 @@ for (const locale of ["zh", "en"]) {
     const json = (route, body) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     await page.route("**/api/**", (route) => json(route, defaultApiBody(route)));
     await page.route("**/api/tenant_config/deployment_version", (route) => json(route, { deployment_version: "speed", app_version: "test", status: "success", enable_agent_workbench: true }));
-    await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "navigation-fixture", tenant_id: "navigation-tenant", user_email: "navigation@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessibleRoutes: ["/", "/agents", "/newchat", "/workbench"] } } }));
+    await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "navigation-fixture", tenant_id: "navigation-tenant", user_email: "navigation@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessiblePages: ["/", "/agents", "/newchat", "/workbench"] } } }));
     await page.route("**/api/memory/config/load", (route) => json(route, { MEMORY_SWITCH: "N" }));
   await page.route("**/api/groups/list", (route) => json(route, { data: [], total: 0 }));
     await page.route("**/api/agent/list/page?*", (route) => json(route, { items: [], pagination: { page: 1, page_size: 10, total: 0, total_pages: 0 } }));
@@ -104,7 +104,7 @@ scenario("[NAV-MENU-D4-001] account menu replaces bars and switches language on 
     return json(route, { ...await response.json(), aboutConfig: "open" });
   });
   await page.route("**/api/tenant_config/deployment_version", (route) => json(route, { deployment_version: "speed", app_version: "v2.6.0", status: "success", enable_agent_workbench: false }));
-  await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "navigation-fixture", tenant_id: "navigation-tenant", user_email: "navigation@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessibleRoutes: ["/agents", "/newchat", "/agent-space"] } } }));
+  await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "navigation-fixture", tenant_id: "navigation-tenant", user_email: "navigation@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessiblePages: ["/agents", "/newchat", "/agent-space"] } } }));
   await page.route("**/api/memory/config/load", (route) => json(route, { MEMORY_SWITCH: "N" }));
   await page.route("**/api/groups/list", (route) => json(route, { data: [], total: 0 }));
   await page.route("**/api/monitoring/status", (route) => json(route, { code: 0, data: { telemetry_enabled: true, dashboard_url: "https://monitoring.nexent.test", dashboard_allowed_roles: ["SPEED"] } }));
@@ -213,7 +213,7 @@ scenario("[NAV-MENU-D4-001] hover rail overlays content and holds account popup"
   await page.route("**/locales/en/common.json", (route) => json(route, { ...text, "sidebar.knowledgeBaseConfig": longLabel }));
   await page.route("**/locales/*/custom.json", (route) => json(route, { ...brandConfig, productName: longBrand }));
   await page.route("**/api/tenant_config/deployment_version", (route) => json(route, { deployment_version: "speed", app_version: "v2.6.0", status: "success" }));
-  await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "hover-fixture", tenant_id: "hover-tenant", user_email: "hover@nexent.test", user_role: "SPEED", role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessibleRoutes: ["/agents", "/models", "/knowledges", "/agent-space", "/skill-space", "/resource-manage"] } } }));
+  await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "hover-fixture", tenant_id: "hover-tenant", user_email: "hover@nexent.test", user_role: "SPEED", role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessiblePages: ["/agents", "/models", "/knowledges", "/agent-space", "/skill-space", "/resource-manage"] } } }));
   await page.route("**/api/groups/list", (route) => json(route, { data: [], total: 0 }));
   await page.route("**/api/tag-libraries**", (route) => json(route, []));
   await page.route("**/api/monitoring/status", (route) => {

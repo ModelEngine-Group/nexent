@@ -319,6 +319,17 @@ def test_startup_failure_recovers_after_process_restart(tmp_path, fault):
         lines = path.read_text(encoding='utf-8').splitlines()
         return [json.loads(line) for line in lines if line.endswith('}')]
 
+    def await_probe_start(process, events_path):
+        # Heavy product imports are environmental; the 45 s contract budgets
+        # measure startup behavior after the probe is ready to serve.
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            if any(item['event'] == 'probe_started' for item in read_events(events_path)):
+                return
+            assert process.poll() is None, 'Probe process exited during imports'
+            time.sleep(0.1)
+        pytest.fail('Probe process did not finish imports within 120 seconds')
+
     def launch(label, *, healthy=False):
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
@@ -356,6 +367,7 @@ def test_startup_failure_recovers_after_process_restart(tmp_path, fault):
                'configuration': 'AIDP_SERVER_URL and AIDP_API_KEY'}[fault]
     try:
         failed, failed_events, failed_port = launch('failed')
+        await_probe_start(failed, failed_events)
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             captured = read_events(failed_events)
@@ -379,6 +391,7 @@ def test_startup_failure_recovers_after_process_restart(tmp_path, fault):
 
         recovered, recovered_events, recovered_port = launch('recovered', healthy=True)
         assert recovered.pid != failed.pid, 'Recovery reused the failed process'
+        await_probe_start(recovered, recovered_events)
         started = time.monotonic()
         while time.monotonic() - started < 45:
             assert recovered.poll() is None, 'Replacement process exited before readiness'

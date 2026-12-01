@@ -26,10 +26,11 @@ change:
     type: missing_assertion
     description: >-
       test_creator_histories_api.py mocks the service and only asserts endpoint-to-service
-      parameter pass-through, so the in-service override was invisible to UT. No
-      service-level test asserted that offset/limit reach the page query. The formal
-      SYS-AGENT-D5-001 AC-08 pagination assertions detected the defect and are reused
-      unchanged.
+      parameter pass-through, so the in-service override was invisible to that layer.
+      test_creator_histories.py actively encoded the defect: it called with offset=20
+      but asserted the page query received offset=0, limit=3. No test asserted that the
+      caller's window reaches the page query. The formal SYS-AGENT-D5-001 AC-08
+      pagination assertions detected the defect and are reused unchanged.
   feature_contract_changed: false
   affected_features:
     existing: [SYS-AGENT-LIFECYCLE]
@@ -57,6 +58,7 @@ change:
       already owns the runtime pagination proof.
     test_selectors:
     - test/backend/services/test_creator_histories_service.py
+    - test/backend/services/test_creator_histories.py
     - test/backend/app/test_creator_histories_api.py
     - test/backend/database/test_creator_history_retention.py
   notes: >-

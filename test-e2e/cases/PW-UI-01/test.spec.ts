@@ -13,7 +13,9 @@ async function accessibleRoutes(page: import("playwright/test").Page): Promise<s
   const response = await page.request.get("/api/user/current_user_info");
   if (!response.ok()) throw new Error(`current user lookup returned ${response.status()}`);
   const body = await response.json();
-  const permissionNodes = (body?.data?.user?.accessibleRoutes || []).map(String);
+  // The authorization contract grants LEFT_NAV_MENU page identifiers; absolute
+  // paths pass through the frontend resolver unchanged.
+  const permissionNodes = (body?.data?.user?.accessiblePages || []).map(String);
   // SideNavigation contains permission-only parent nodes with no page and a
   // legacy `/chat` key whose actual navigationPath is `/newchat`.
   const parentNodes = new Set(["/agent-dev", "/resource-space", "/space"]);

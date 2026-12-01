@@ -186,6 +186,22 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
         contract.deferCleanup(restore);
         return "original locale and logo values retained for restoration";
       },
+      async () => {
+        const adminContext = await page
+          .context()
+          .browser()!
+          .newContext({ locale: "zh-CN" });
+        contract.deferCleanup(async () => {
+          await adminContext.close();
+        });
+        const adminPage = await adminContext.newPage();
+        await loginCurrent(adminPage, "tenant_a_admin");
+        await adminPage.goto(appPath("/workbench"));
+        await expect(adminPage).toHaveURL(/\/zh\/workbench(?:\?|$)/);
+        await adminPage.goto(appPath("/agents"));
+        await expect(adminPage).toHaveURL(/\/zh\/agents(?:\?|$)/);
+        return "tenant_a_admin signs in and navigates workbench to Agent configuration";
+      },
     ],
     steps: [
       async () => {
