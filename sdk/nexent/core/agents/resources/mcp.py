@@ -177,11 +177,12 @@ class ManagedMCPToolCollection:
         """
         session_factory = self._session_factory()
         # allowed_tools and on_tool_result are Nexent authorization and
-        # monitoring bindings, not session factory options; strip them before
-        # handing parameters over.
+        # monitoring bindings, and name is the server routing alias the
+        # backend attaches for lazy tool resolution; none of them are session
+        # factory options, so strip them before handing parameters over.
         parameters = {
             key: value for key, value in parameters.items()
-            if key not in ("allowed_tools", "on_tool_result")
+            if key not in ("allowed_tools", "on_tool_result", "name")
         }
         try:
             connection = await asyncio.wait_for(

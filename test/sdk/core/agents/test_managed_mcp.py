@@ -570,6 +570,49 @@ def test_connection_cancellation_is_not_wrapped():
     asyncio.run(manager.shutdown(timeout=1))
 
 
+def test_connect_server_strips_backend_routing_keys_before_session_factory():
+    """Backend routing keys must never leak into the mcpadapt transport client.
+
+    The backend attaches ``name`` (the server usage alias for lazy routing)
+    alongside the authorization and monitoring bindings; the smolagents
+    session factory (mcpadapt) rejects unknown keywords such as ``name``
+    with a TypeError, so only transport options may reach it.
+    """
+    manager = _manager()
+    scope = RunCancellationScope()
+    captured = {}
+
+    def session_factory(parameters, **kwargs):
+        captured.update(parameters)
+        captured["_factory_kwargs"] = set(kwargs)
+        return _CancelledConnectContext()
+
+    collection = _blocking_collection(
+        manager, scope, None, tool_timeout_seconds=1, connect_timeout_seconds=1,
+        session_context_factory=session_factory,
+    )
+
+    async def connect_directly():
+        async with AsyncExitStack() as stack:
+            collection._stack = stack
+            await collection._connect_server({
+                "url": "http://mcp.invalid/mcp",
+                "transport": "streamable-http",
+                "name": "mcp-mixed-tools",
+                "allowed_tools": {"echo_ok"},
+                "on_tool_result": lambda *_args, **_kwargs: None,
+            })
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(connect_directly())
+    assert captured["url"] == "http://mcp.invalid/mcp"
+    assert captured["transport"] == "streamable-http"
+    assert "name" not in captured and "allowed_tools" not in captured
+    assert "on_tool_result" not in captured
+    assert captured["_factory_kwargs"] == {"client_session_timeout_seconds"}
+    asyncio.run(manager.shutdown(timeout=1))
+
+
 def _metadata(**overrides):
     values = {
         "tenant_id": "tenant-1",
