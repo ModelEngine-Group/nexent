@@ -26,13 +26,18 @@ journey("NAV-MENU-D4-002", async ({ page, contract }) => {
       for (const locale of ["zh", "en"]) {
         const context = await page.context().browser()!.newContext();
         contract.deferCleanup(() => context.close());
+        await context.addCookies([{
+          name: "nexent_token_expires_at",
+          value: String(Math.floor(Date.now() / 1000) + 3600),
+          url: baseUrl,
+        }]);
         const tab = await context.newPage();
         pages.push(tab);
         const labels = JSON.parse(fs.readFileSync(path.join(repository, `frontend/public/locales/${locale}/common.json`), "utf8"));
         const json = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
         await tab.route("**/api/**", (route) => {
           const pathname = new URL(route.request().url()).pathname;
-          const isReadOnlyPost = ["/api/groups/list", "/api/tenants/tenant-list"].includes(pathname) && route.request().method() === "POST";
+          const isReadOnlyPost = ["/api/groups/list", "/api/tenants/tenant-list", "/api/users/list"].includes(pathname) && route.request().method() === "POST";
           if (route.request().method() !== "GET" && !isReadOnlyPost) writes.push(pathname);
           return json(route, {});
         });

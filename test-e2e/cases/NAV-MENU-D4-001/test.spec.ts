@@ -56,7 +56,7 @@ scenario("[NAV-MENU-D4-001] permitted children retain actual navigation without 
   await expect(nav.getByRole("button", { name: labels["sidebar.resourceSpace"], exact: true })).toHaveCount(0);
   await expect(nav.getByRole("button", { name: labels["sidebar.modelConfig"], exact: true })).toHaveCount(0);
   await expect(nav.getByRole("button", { name: labels["sidebar.agentSpace"], exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: labels["notifications.bell.label"], exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: labels["notifications.bell.label"], exact: true })).toBeVisible();
   const footer = nav.locator("xpath=following-sibling::div");
   await expect(footer.locator(".ant-dropdown-trigger")).toBeVisible();
   await nav.getByRole("button", { name: labels["sidebar.startChat"], exact: true }).click();
@@ -381,6 +381,13 @@ journey("NAV-MENU-D4-001", async ({ page, contract }) => {
     await page.goto("about:blank");
     await page.unrouteAll({ behavior: "wait" });
     await page.context().clearCookies();
+    // The session gate reads the BFF expires-at cookie; mocked scenarios must
+    // seed it or the app stays unauthenticated behind the welcome modal.
+    await page.context().addCookies([{
+      name: "nexent_token_expires_at",
+      value: String(Math.floor(Date.now() / 1000) + 3600),
+      url: baseUrl,
+    }]);
     // The audited assertion executes the complete scenario, including its boundary guards.
     await contract.step(contract.expectedIds("steps")[index], async () => {
       await contract.assertion(contract.expectedIds("assertions")[index], async () => {

@@ -90,6 +90,13 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
         r.request().method() === "POST" &&
         r.url().includes("/api/config/project-config"),
     );
+    // Protocol-driven fills leave the pointer on the hover-expanded rail,
+    // which overlays the form footer; settle it like a real user's mouse.
+    await page.mouse.move(900, 300);
+    await expect(page.locator("[data-sidebar-expanded]")).toHaveAttribute(
+      "data-sidebar-expanded",
+      "false",
+    );
     await page.getByRole("button", { name: "保存", exact: true }).click();
     expect((await response).status()).toBe(200);
     await page.waitForLoadState("domcontentloaded");
