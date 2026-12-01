@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-ADVANCED-DEFAULTS
+  change_type: bugfix
+  bug_id: AGENT-ADVANCED-DEFAULTS
+  title: Persist the advanced defaults for new Agent drafts
+  description: Align newly created Agent drafts with the standard editor defaults.
+  observed_behavior: A draft created without maximum steps or a runtime summary preference can store null, which can fail validation when the Agent is used or exported.
+  expected_behavior: A new draft defaults to 15 maximum steps and disables the run summary. Explicit values, partial updates, and existing snapshots retain their behavior.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: The Agent CRUD case asserts submitted values. Legacy repository tests did not assert persisted maximum steps or run summary when callers omit them or pass null.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-043, F-054]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/database/test_agent_db.py
+    behaviors:
+    - Persist 15 steps and false for omitted or null new-draft values.
+    - Preserve explicit values including 1 step, true, and false.
+    reason: Extend the create repository assertion and use a targeted deployed API probe for the persisted draft readback and partial update. API-057 does not currently exercise omitted defaults.
+  notes: >-
+    Design in nexent-doc/docs/Developing/management-agent-advanced-defaults/design.md.
+    The normal editor entry points already initialize 15 steps and disable the summary.
+    The fix preserves that existing intended contract. Existing cases and version snapshots are unchanged.
