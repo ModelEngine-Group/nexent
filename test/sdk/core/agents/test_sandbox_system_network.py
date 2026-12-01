@@ -32,7 +32,7 @@ def system(monkeypatch):
     get = MagicMock(return_value=SimpleNamespace(raise_for_status=lambda: None, json=list))
     tls = SimpleNamespace(http=SimpleNamespace(get=get), ssl_context=object(), close=MagicMock())
     monkeypatch.setattr(sb, 'load_container_tls', lambda *args, **kwargs: tls)
-    monkeypatch.setitem(sys.modules, "docker", SimpleNamespace(from_env=lambda: client))
+    monkeypatch.setattr("docker.from_env", lambda: client)
     monkeypatch.setitem(sys.modules, "requests", SimpleNamespace(get=get))
     monkeypatch.setattr(sb, "_is_containerized_runtime", lambda: False)
     monkeypatch.setattr(sb, "_seed_pnpm_offline_store", lambda container: None)

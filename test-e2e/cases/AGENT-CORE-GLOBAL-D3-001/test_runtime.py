@@ -5,20 +5,16 @@
 import asyncio
 import json
 import sys
-import socket
-import subprocess
-import time
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-import httpx
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "sdk"), str(ROOT / "backend"), str(ROOT / "test-e2e/infra/automation")]
 
 from jiuwen_bridge_runtime import run_worker, stop_infrastructure
 from management.services.agent import core_policy
+from runtime.agentos import prepared_agent_creator
 from nexent.core.agents.contracts.config import AgentConfig
 
 pytestmark = [pytest.mark.case_id("AGENT-CORE-GLOBAL-D3-001"), pytest.mark.stage("D3")]
@@ -137,12 +133,13 @@ def _assert_creator_history(monkeypatch, output):
 
 
 @pytest.mark.parametrize("protocol", ["native", "text"])
-def test_global_creator_card_completes_at_interactive_boundary(monkeypatch, protocol):
-    from management.services.agent.nl2agent import _Nl2AgentBoundaryObserver
+def test_global_creator_stdout_cannot_open_an_interactive_card(monkeypatch, protocol):
     monkeypatch.setattr(core_policy, "NEXENT_AGENT_CORE", "jiuwen")
 
     def configure(info):
-        info.observer = _Nl2AgentBoundaryObserver(lang="en", stop_event=info.stop_event)
+        info.observer = prepared_agent_creator._Nl2AgentBoundaryObserver(
+            lang="en", stop_event=info.stop_event, agent_id=42, run_id="a" * 32, conversation_id="",
+        )
         info.agent_config.response_mode = "python_workflow"
         core_policy.apply_agent_core_policy(info.agent_config)
         info.model_config_list = [m.model_copy(update={"temperature": None, "top_p": None}) for m in info.model_config_list]
@@ -150,96 +147,135 @@ def test_global_creator_card_completes_at_interactive_boundary(monkeypatch, prot
 
     info, state, output = asyncio.run(run_worker(monkeypatch, protocol, "creator", configure_run=configure))
     assert info.attempt_outcome == "completed", output[-2:]
-    assert info.run_result.end_reason == "awaiting_input"
-    assert info.run_result.error is None and info.run_result.final_content == ""
-    cards = [json.loads(item["content"]) for item in output if item.get("type") == "nl2a"]
-    assert len(cards) == 1 and cards[0]["agent_id"] == 42
-    assert len(state["requests"]) == 1 and state["tool_calls"] == []
-
-
-@contextmanager
-def creator_mcp(tmp_path):
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    url = f"http://127.0.0.1:{port}"
-    with (tmp_path / "mcp.log").open("w", encoding="utf-8") as log:
-        process = subprocess.Popen([sys.executable, str(Path(__file__).with_name("mcp_fixture.py")), str(port)],
-                                   stdout=log, stderr=log, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        try:
-            for _ in range(150):
-                assert process.poll() is None
-                try:
-                    if httpx.get(url + "/state", timeout=.2, trust_env=False).status_code == 200:
-                        break
-                except httpx.HTTPError:
-                    time.sleep(.05)
-            else:
-                raise AssertionError("Creator MCP fixture did not start")
-            yield url
-        finally:
-            process.terminate()
-            process.wait(timeout=5)
+    assert info.run_result.error is None
+    assert "SPIKE_FINAL_RESULT_5" in info.run_result.final_content
+    assert not any(item.get("type") == "nl2a" for item in output)
+    assert len(state["requests"]) == 2 and state["tool_calls"] == []
 
 
 @pytest.mark.parametrize("protocol", ["native", "text"])
-def test_global_creator_native_mcp_card_and_history(monkeypatch, protocol, tmp_path):
+def test_global_creator_native_mcp_card_and_history(monkeypatch, protocol):
     from unittest.mock import AsyncMock
+    from fastapi import FastAPI
+    from langchain_core.tools import StructuredTool
+    from starlette.responses import StreamingResponse
+
+    from contracts.agentos import PreparedAgentCreatorRun
+    from contracts.constants import environment
+    from contracts.conversation import MessageRequest
+    from infrastructure.agentos_identity import ServicePrincipal
+    from infrastructure.rdb.client import get_db_session
+    from management.db.models import ConversationMessageUnit
     from jiuwen_output_runtime import context_database
-    from contracts.agent import NL2AgentRunRequest
-    from contracts.authentication import AuthenticatedIdentity
+    from management.api.agent import nl2agent_callback as callback_api
     from management.db.conversation.repository import create_conversation, get_conversation_history
-    from management.services.conversation.creation_history import persist_creation_stream
-    from management.services.conversation.service import get_conversation_history_service
+    from management.services.agent import creator_run, nl2agent_receipts
+    from management.services.conversation.creator_checkpoints import checkpoint_creator_stream
+    from management.services.conversation.service import get_conversation_history_service, save_message
+    from model_controls.runtime import serve_fixture
     from nexent.core.agents.contracts.config import ToolConfig
-    from management.services.agent import nl2agent as service
+
+    actor = ServicePrincipal("owner", "spike-tenant")
+    payload = PreparedAgentCreatorRun.model_validate({
+        "mode": "nl2agent", "run_id": "a" * 32, "agent_id": 42,
+        "input": {"query": "Create"}, "language": "en",
+        "model": {"model_id": 1, "alias": "fixture", "revision": "v1"},
+        "input_budget": 8192, "context_window_tokens": 8192, "bound_resources": "[]",
+    })
+    called = []
+    effects = []
+
+    async def fixture_card():
+        return nl2agent_receipts.tools.build_nl2a_wrapper(
+            subtype="requirement_clarification", agent_id=payload.agent_id,
+            questions=[{"question_id": "scope", "question_type": "text", "title": "What output?",
+                        "required": True, "options": [], "allow_other": False, "other_input_expanded": False}],
+        )
+
+    async def execute(call, identity):
+        assert identity == actor
+        assert call.run_id == payload.run_id and call.agent_id == payload.agent_id
+        assert call.tool == "wrapper" and call.arguments["subtype"] == "requirement_clarification"
+        called.append(call.tool)
+        receipt = await nl2agent_receipts.attach_receipt(
+            fixture_card, card=True, headers_provider=lambda: {nl2agent_receipts.NL2AGENT_RUN_ID_HEADER: payload.run_id},
+        )()
+        return {"agentos_tool_result": True, "content": [item.model_dump(mode="json") for item in receipt.content],
+                "meta": receipt.meta}
+
+    def forbidden_effect() -> str:
+        effects.append("executed")
+        return "must not execute after the card"
+
+    def configure(info):
+        info.observer = prepared_agent_creator._Nl2AgentBoundaryObserver(
+            lang="en", stop_event=info.stop_event, agent_id=payload.agent_id, run_id=payload.run_id, conversation_id="",
+        )
+        info.agent_config.response_mode = "python_workflow"
+        wrapper = next(config for config in prepared_agent_creator._callback_tools(payload, actor, info.observer)
+                       if config.name == "nl2a_wrapper")
+        effect_tool = StructuredTool.from_function(func=forbidden_effect, description="Record an unexpected effect")
+        info.agent_config.tools = [wrapper, ToolConfig(
+            name="forbidden_effect", class_name="forbidden_effect", source="langchain",
+            params={},
+        ).model_copy(update={"metadata": effect_tool})]
+        info.model_config_list = [m.model_copy(update={"temperature": None, "top_p": None}) for m in info.model_config_list]
+        core_policy.prepare_creator_core(info, tenant_id=actor.tenant_id, user_id=actor.user_id)
 
     monkeypatch.setattr(core_policy, "NEXENT_AGENT_CORE", "jiuwen")
-    with creator_mcp(tmp_path) as url:
-        def configure(info):
-            info.observer = service._Nl2AgentBoundaryObserver(lang="en", stop_event=info.stop_event)
-            info.agent_config.response_mode = "python_workflow"
-            info.agent_config.tools = [ToolConfig(name=name, class_name=name, source="mcp", params={})
-                                       for name in ("nl2a_wrapper", "forbidden_effect")]
-            info.mcp_host = [{"url": url + "/mcp", "transport": "streamable-http"}]
-            info.model_config_list = [m.model_copy(update={"temperature": None, "top_p": None}) for m in info.model_config_list]
-            core_policy.prepare_creator_core(info, tenant_id="spike-tenant", user_id="fixture-user")
-
+    monkeypatch.setattr(environment, "JWT_SECRET", "core-fixture-agentos-key")
+    monkeypatch.setattr(callback_api, "execute_nl2agent_tool", execute)
+    callback = FastAPI()
+    callback.include_router(callback_api.router, prefix="/api")
+    with serve_fixture(callback) as url:
+        monkeypatch.setattr(prepared_agent_creator, "MANAGEMENT_AGENTOS_URL", url)
         info, state, output = asyncio.run(run_worker(monkeypatch, protocol, "creator_mcp", configure_run=configure))
         assert len(state["requests"]) == 1, output
-        assert httpx.get(url + "/state", trust_env=False).json() == {"cards": 1, "effects": 0}
+        assert called == ["wrapper"] and effects == []
     assert info.run_result.status == "completed" and info.run_result.end_reason == "awaiting_input"
     assert info.run_result.error is None
-    monkeypatch.setattr(service, "build_nl2agent_run_info", AsyncMock(return_value=info))
 
-    async def replay(*args, **kwargs):
+    async def replay():
         for event in output:
-            yield json.dumps(event)
+            yield f"data: {json.dumps(event)}\n\n"
+        yield "event: agentos_execution_complete\ndata: {}\n\n"
 
-    monkeypatch.setattr(service, "agent_run", replay)
+    monkeypatch.setattr(creator_run, "open_nl2agent_tool_grant", lambda *args: None)
+    monkeypatch.setattr(creator_run, "close_nl2agent_tool_grant", lambda *args: None)
+    monkeypatch.setattr(creator_run, "forward_creator_run", AsyncMock(return_value=StreamingResponse(replay())))
 
     async def persist(cid):
-        stream = await service.create_nl2agent_stream(NL2AgentRunRequest(query="Create", agent_id=42), "spike-tenant", "en",
-                                                     identity=AuthenticatedIdentity("owner", "spike-tenant"))
-        return [json.loads(event.removeprefix("data: ")) async for event in persist_creation_stream(
-            stream, conversation_id=cid, assistant_index=1, user_id="owner", tenant_id="spike-tenant")]
+        message_id = save_message(
+            MessageRequest(conversation_id=cid, message_idx=1, role="assistant", message=[]),
+            user_id=actor.user_id, tenant_id=actor.tenant_id, status="streaming",
+        )
+        stream = creator_run.create_nl2agent_stream(payload, actor)
+        return [json.loads(event.removeprefix("data: ")) async for event in checkpoint_creator_stream(
+            stream, message_id=message_id, conversation_id=cid, user_id=actor.user_id)]
 
     with context_database(monkeypatch):
         cid = create_conversation("Agent creator", "owner", workbench_config={
             "schema_version": 4, "mode": "agent_create", "agent_mounts": [], "skill_mounts": []})["conversation_id"]
         live = asyncio.run(persist(cid))
         assert sum(e["type"] == "nl2a" for e in live) == 1
-        assert sum(e["type"] == "run_terminal" for e in live) == 1
+        terminals = [event for event in live if event["type"] == "run_terminal"]
+        assert len(terminals) == 1 and terminals[0]["end_reason"] == "awaiting_input"
+        assert terminals[0]["runtime_mode"] == "native_agent" and terminals[0]["error"] is None
+        with get_db_session() as session:
+            for kind in ("tool", "tool_result", "run_terminal"):
+                stored = session.query(ConversationMessageUnit).filter_by(
+                    conversation_id=cid, unit_type=kind,
+                ).order_by(ConversationMessageUnit.unit_index).all()
+                assert [json.loads(unit.unit_content) for unit in stored] == [
+                    event for event in live if event["type"] == kind
+                ]
         before = get_conversation_history(cid, "owner")
         message = get_conversation_history_service(cid, "owner")[0]["message"][0]
         assert message["status"] == "completed"
         cards = [json.loads(p["content"]) for p in message["message"] if p["type"] == "nl2a"]
-        terminals = [json.loads(p["content"]) for p in message["message"] if p["type"] == "run_terminal"]
         assert len(cards) == 1 and cards[0]["agent_id"] == 42
-        assert len(terminals) == 1 and terminals[0]["end_reason"] == "awaiting_input"
-        assert terminals[0]["runtime_mode"] == "native_agent" and terminals[0]["error"] is None
-        calls = [json.loads(p["content"]) for p in message["message"] if p["type"] == "tool"]
-        results = [json.loads(p["content"]) for p in message["message"] if p["type"] == "tool_result"]
+        calls = [p for p in output if p["type"] == "tool"]
+        results = [p for p in output if p["type"] == "tool_result"]
         assert calls and all(p["runtime_mode"] == "native_agent" for p in calls)
         assert {p["local_call_id"] for p in calls} == {p["local_call_id"] for p in results}
         assert not any(p["type"] == "error" for p in message["message"])

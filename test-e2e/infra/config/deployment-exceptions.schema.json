@@ -15,6 +15,7 @@
               "AIDP_SERVER_URL": {"const": "{mock_product_url}"},
               "AIDP_API_KEY": {"const": "{mock_aidp_key}"},
               "AIDP_TENANT_ID": {"const": "aidp"},
+              "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": {"const": "3"},
               "NEXENT_AGENT_CORE": {"const": "smolagents"},
               "NEXENT_SANDBOX_DEFAULT_SCOPE": {"const": "session"},
               "NEXENT_SANDBOX_WORKSPACE_MODE": {"const": "bind"},

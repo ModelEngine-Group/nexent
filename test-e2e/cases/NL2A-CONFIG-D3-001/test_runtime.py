@@ -16,6 +16,7 @@ from management.db.agent.models import AgentRelation
 from management.db.tag.models import (
     ResourceTagAssignment, TagBucket, TagBucketResourceType, TagDefinition, TagValue,
 )
+from model_controls.nl2agent_evidence import tool_receipt
 from model_controls.runtime import runtime_fixture
 from management.services.agent import nl2agent as nl2agent_service
 
@@ -27,7 +28,7 @@ PATH = "/api/agent/nl2agent/run"
 def owned_runtime(monkeypatch):
     runtime = None
     try:
-        with runtime_fixture(monkeypatch) as runtime:
+        with runtime_fixture(monkeypatch, creator_only=True) as runtime:
             yield runtime
     finally:
         if runtime is not None:
@@ -35,10 +36,11 @@ def owned_runtime(monkeypatch):
             assert not runtime.provider.thread.is_alive()
             for run in runtime.runs:
                 assert run.thread_future.done()
-                mcp = urlparse(run.mcp_host[0]["url"])
-                with socket.socket() as client:
-                    client.settimeout(1)
-                    assert client.connect_ex((mcp.hostname, mcp.port)) != 0
+                for host in run.mcp_host or []:
+                    mcp = urlparse(host["url"])
+                    with socket.socket() as client:
+                        client.settimeout(1)
+                        assert client.connect_ex((mcp.hostname, mcp.port)) != 0
 
 
 def run(runtime, code):
@@ -56,11 +58,8 @@ def run(runtime, code):
         if event["type"] == "nl2a_state":
             states.append(json.loads(event["content"]))
         if event["type"] == "execution_logs":
-            try:
-                receipt = json.loads(event["content"])
-            except (TypeError, ValueError):
-                continue
-            if isinstance(receipt, dict) and receipt.get("status") in {"success", "error"}:
+            receipt = tool_receipt(event["content"])
+            if receipt is not None:
                 receipts.append(receipt)
     return states, receipts
 
@@ -71,7 +70,10 @@ def patch(section, changes):
 
 def test_update_configuration_sections_and_reject_forbidden_patch(monkeypatch):
     catalogs = AsyncMock(side_effect=AssertionError("ordinary configuration must not load resources"))
-    monkeypatch.setattr(nl2agent_service, "_load_installed_resource_catalog", catalogs)
+    # Creator preparation reads existing bindings; the edit itself must not search for resources.
+    monkeypatch.setattr(nl2agent_service, "_load_installed_resource_catalog", AsyncMock(return_value=[]))
+    monkeypatch.setattr(nl2agent_service, "search_installed_resources_impl", catalogs)
+    monkeypatch.setattr(nl2agent_service, "search_uninstalled_resources_impl", catalogs)
     monkeypatch.setattr(nl2agent_service, "_load_internal_uninstalled_resource_catalog", catalogs)
 
     with owned_runtime(monkeypatch) as runtime:

@@ -4,7 +4,9 @@
 
 import asyncio
 import logging
-from contextlib import aclosing
+import threading
+import time
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from copy import deepcopy
 
 import httpx
@@ -14,6 +16,8 @@ from a2a.types import AgentCapabilities, AgentCard, AgentInterface, GetTaskReque
 from openjiuwen.core.controller.schema.task import TaskStatus
 from openjiuwen.extensions.a2a.a2a_client import A2AClient
 from openjiuwen.extensions.a2a.a2a_transformer import A2ATransformer
+
+from nexent.core.concurrency import ManagedTaskSpec
 
 
 logger = logging.getLogger(__name__)
@@ -85,7 +89,43 @@ class _RemoteResult:
         return "".join(self.artifacts.values()) or self.status_text or "No response received"
 
 
-async def invoke_native_a2a(info, task, *, scope, runtime_metadata, user_context, timeout, close_timeout):
+@asynccontextmanager
+async def _model_io_slot(manager, deadline, cancel):
+    """Reserve a shared worker while the request and its cleanup run on Jiuwen's loop."""
+    loop = asyncio.get_running_loop()
+    ready = asyncio.Event()
+    released = threading.Event()
+
+    def hold_slot():
+        loop.call_soon_threadsafe(ready.set)
+        released.wait()
+
+    spec = ManagedTaskSpec(
+        task_name="jiuwen-a2a", owner=__name__,
+        deadline_monotonic=time.monotonic() + (deadline - loop.time()),
+        close_hook=lambda: loop.call_soon_threadsafe(cancel),
+    )
+    execution = manager.submit("model-tool-io", spec, hold_slot)
+    done = asyncio.wrap_future(execution.future)
+
+    def wake_on_finish(future):
+        if not future.cancelled():
+            future.exception()
+        ready.set()
+
+    done.add_done_callback(wake_on_finish)
+    try:
+        await ready.wait()
+        if execution.future.done():
+            await done
+        yield
+    finally:
+        released.set()
+        execution.future.cancel()
+
+
+async def invoke_native_a2a(info, task, *, scope, runtime_metadata, user_context, timeout, close_timeout,
+                           batch_slots=None, manager=None):
     """Run one authorized call and return text for the existing result envelope."""
     if info.get_protocol_type() not in {"JSONRPC", "HTTP+JSON"}:
         raise ValueError("Unsupported Jiuwen A2A HTTP transport")
@@ -110,12 +150,30 @@ async def invoke_native_a2a(info, task, *, scope, runtime_metadata, user_context
         headers = httpx.Headers(info.request_headers())
         headers["A2A-Version"] = info.protocol_version
         result = _RemoteResult()
-        async with httpx.AsyncClient(headers=headers, verify=info.ssl_verify, timeout=timeout) as http_client:
+        async with AsyncExitStack() as owned:
+            if batch_slots is not None or manager is not None:
+                try:
+                    async with asyncio.timeout_at(deadline):
+                        if batch_slots is not None:
+                            await owned.enter_async_context(batch_slots)
+                        if manager is not None:
+                            await owned.enter_async_context(_model_io_slot(manager, deadline, cancel))
+                except TimeoutError:
+                    logger.warning(
+                        "event=a2a_request_timeout agent_id=%s timeout_seconds=%.3f phase=admission error_type=TimeoutError",
+                        info.agent_id, timeout,
+                    )
+                    raise
+            if loop.time() >= deadline:
+                raise TimeoutError("A2A request timed out before dispatch")
+            if scope.cancelled:
+                raise asyncio.CancelledError()
+            http_client = await owned.enter_async_context(
+                httpx.AsyncClient(headers=headers, verify=info.ssl_verify, timeout=timeout),
+            )
             client = _ConfiguredA2AClient(info, http_client)
             try:
                 async with asyncio.timeout_at(deadline):
-                    if loop.time() >= deadline:
-                        raise TimeoutError("A2A request timed out before dispatch")
                     async with aclosing(client.events(request)) as events:
                         async for event in events:
                             result.accept(event)

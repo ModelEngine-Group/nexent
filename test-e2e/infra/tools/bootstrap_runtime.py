@@ -11,6 +11,11 @@ from suite_runtime import BatchLock, logged
 
 
 def bootstrap_commands(repo):
+    backend = repo / "backend"
+    backend_sync = ["uv", "sync"]
+    if (backend / "uv.lock").is_file():
+        backend_sync.append("--locked")
+    backend_sync.extend(["--extra", "test", "--extra", "data-process"])
     frontend = repo / "frontend"
     frontend_commands = []
     # The product lock remains machine-local; never refresh an existing graph silently.
@@ -19,8 +24,8 @@ def bootstrap_commands(repo):
                                    "--legacy-peer-deps"], frontend))
     frontend_commands.append((["npm", "ci", "--legacy-peer-deps"], frontend))
     return [
-        (["uv", "sync", "--frozen", "--extra", "test", "--extra", "data-process"], repo / "backend"),
-        (["uv", "pip", "install", "--python", "{runtime_python}", "--editable", str(repo / "sdk")], repo),
+        (backend_sync, backend),
+        (["uv", "pip", "install", "--python", "{runtime_python}", "--editable", f"{repo / 'sdk'}[performance]"], repo),
         *frontend_commands,
         (["node", str(repo / "frontend/node_modules/playwright/cli.js"), "install", "chromium"], repo),
         (["npm", "ci"], repo / "test-e2e/infra/automation/d1/frontend"),

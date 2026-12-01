@@ -4,6 +4,8 @@
 
 import asyncio
 import json
+import threading
+from concurrent.futures import Future
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -15,7 +17,7 @@ from google.protobuf.json_format import ParseDict
 
 from nexent.core.agents.cores.jiuwen import a2a
 from nexent.core.agents.resources.a2a import A2AAgentInfo
-from nexent.core.concurrency import RunCancellationScope
+from nexent.core.concurrency import ExecutionState, LanePolicy, ManagedTaskSpec, RunCancellationScope, ThreadManager
 
 
 @pytest.fixture
@@ -193,4 +195,127 @@ async def test_native_a2a_rejects_dispatch_without_its_transport_or_run_budget(i
         with pytest.raises(TimeoutError, match="before dispatch"):
             await run(remote, timeout=0)
         client.return_value.events.assert_not_called()
+    assert not scope._closers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", [False, True])
+@pytest.mark.parametrize("waiting_for", ["batch", "platform"])
+async def test_queued_native_a2a_does_not_dispatch_after_deadline_or_cancel(mocker, cancelled, waiting_for):
+    manager = ThreadManager("a2a-test", {"model-tool-io": LanePolicy("model-tool-io", 1, 1)})
+    manager.start()
+    release = threading.Event()
+    slots = None
+    peer = None
+    if waiting_for == "batch":
+        slots = asyncio.Semaphore(0)
+    else:
+        peer = manager.submit("model-tool-io", ManagedTaskSpec("peer", "test", close_hook=release.set), release.wait)
+    info = A2AAgentInfo("remote", "Peer", "https://peer.invalid/api")
+    scope = RunCancellationScope()
+    client = mocker.patch.object(a2a.httpx, "AsyncClient")
+    queued = asyncio.create_task(a2a.invoke_native_a2a(
+        info, "Inspect", scope=scope, runtime_metadata={}, user_context={}, timeout=2 if cancelled else .05,
+        close_timeout=.1, batch_slots=slots, manager=manager,
+    ))
+    try:
+        await asyncio.sleep(0)
+        assert not queued.done()
+        pending = [execution for execution in manager.snapshot().executions if execution.task_name == "jiuwen-a2a"]
+        if peer is None:
+            assert not pending
+        else:
+            assert [execution.state for execution in pending] == [ExecutionState.QUEUED]
+        if cancelled:
+            scope.cancel()
+        with pytest.raises(asyncio.CancelledError if cancelled else TimeoutError):
+            await asyncio.wait_for(queued, timeout=1)
+        if slots is not None:
+            slots.release()
+            async with asyncio.timeout(1), slots:
+                pass
+        if peer is not None:
+            assert not peer.future.done()
+    finally:
+        release.set()
+        queued.cancel()
+        await asyncio.gather(queued, return_exceptions=True)
+        assert not (await manager.shutdown(timeout=3)).stuck_execution_ids
+    client.assert_not_called()
+    assert not scope._closers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("manager_cancels", [False, True])
+async def test_admitted_a2a_holds_and_releases_its_model_io_worker(transport, manager_cancels):
+    manager = ThreadManager("a2a-test", {"model-tool-io": LanePolicy("model-tool-io", 1, 1)})
+    manager.start()
+    scope = RunCancellationScope()
+    request_started, reply = asyncio.Event(), asyncio.Event()
+    info = A2AAgentInfo("remote", "Peer", "https://peer.invalid/api", transport_type="http")
+
+    async def respond(request):
+        request_started.set()
+        await reply.wait()
+        request_id = json.loads(request.content)["id"]
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": request_id, "result": {"message": {
+            "role": "ROLE_AGENT", "messageId": "reply", "parts": [{"text": "Inspection complete"}],
+        }}})
+
+    client = transport(respond)
+    slots = asyncio.Semaphore(1)
+    call = asyncio.create_task(a2a.invoke_native_a2a(
+        info, "Inspect", scope=scope, runtime_metadata={}, user_context={}, timeout=3,
+        close_timeout=.1, batch_slots=slots, manager=manager,
+    ))
+    try:
+        await asyncio.wait_for(request_started.wait(), timeout=2)
+        leased, = [item for item in manager.snapshot().executions if item.task_name == "jiuwen-a2a"]
+        assert leased.state is ExecutionState.RUNNING
+        assert slots.locked()
+        if manager_cancels:
+            outcome = await asyncio.to_thread(manager.cancel, leased.execution_id, reason="test stop", wait_timeout=1)
+            assert not outcome.stuck
+            with pytest.raises(asyncio.CancelledError):
+                await call
+        else:
+            reply.set()
+            assert await call == "Inspection complete"
+        assert not slots.locked()
+        client.assert_called_once()
+        assert not scope._closers
+
+        next_call = manager.submit("model-tool-io", ManagedTaskSpec("next", "test"), lambda: "worker is free")
+        assert await asyncio.wait_for(asyncio.wrap_future(next_call.future), timeout=1) == "worker is free"
+    finally:
+        reply.set()
+        call.cancel()
+        await asyncio.gather(call, return_exceptions=True)
+        assert not (await manager.shutdown(timeout=3)).stuck_execution_ids
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_a2a_does_not_contact_provider_if_admission_future_already_finished(mocker, cancelled):
+    future = Future()
+    if cancelled:
+        future.cancel()
+    else:
+        future.set_exception(RuntimeError("worker could not start"))
+    manager = mocker.Mock()
+    manager.submit.return_value.future = future
+    scope = RunCancellationScope()
+    slots = asyncio.Semaphore(1)
+    client = mocker.patch.object(a2a.httpx, "AsyncClient")
+    info = A2AAgentInfo("remote", "Peer", "https://peer.invalid/api")
+
+    expected_error = asyncio.CancelledError if cancelled else RuntimeError
+    with pytest.raises(expected_error):
+        await a2a.invoke_native_a2a(
+            info, "Inspect", scope=scope, runtime_metadata={}, user_context={}, timeout=1,
+            close_timeout=.1, batch_slots=slots, manager=manager,
+        )
+
+    client.assert_not_called()
+    assert not slots.locked()
     assert not scope._closers

@@ -2,11 +2,11 @@
 """Verify closing or cancelling the NL2Agent response revokes its run grant."""
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 from starlette.responses import StreamingResponse
 
+from contracts.agentos import PreparedAgentCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent import creator_run
 
@@ -16,7 +16,16 @@ from management.services.agent import creator_run
 @pytest.mark.asyncio
 async def test_nl2agent_stream_sets_stop_event_on_close_and_cancellation(monkeypatch):
     actor = ServicePrincipal("owner", "tenant")
-    payload = SimpleNamespace(run_id="a" * 32, agent_id=7, input=SimpleNamespace(query="Create"))
+    payload = PreparedAgentCreatorRun.model_validate({
+        "mode": "nl2agent",
+        "run_id": "a" * 32,
+        "agent_id": 7,
+        "input": {"query": "Create"},
+        "model": {"model_id": 1, "alias": "fixture", "revision": "v1"},
+        "input_budget": 8192,
+        "context_window_tokens": 8192,
+        "bound_resources": "[]",
+    })
     grants = set()
 
     async def inline(_name, function, *args, **kwargs):

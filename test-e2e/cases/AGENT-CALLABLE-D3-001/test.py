@@ -8,6 +8,7 @@ import os
 import secrets
 import subprocess
 import tarfile
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 import pytest
@@ -40,8 +41,10 @@ async def test_current_source_real_docker_a2a_and_legacy_callable():
     runtime = "nexent-runtime"
     staged = f"/tmp/nexent-callable-{nonce}"
     archive = evidence / "current-source.tar.gz"
-    command(["docker", "inspect", "--format", "{{.State.Running}}", runtime])
-    tracked = command(["git", "ls-files", "sdk/nexent", "backend"], cwd=repo).splitlines()
+    assert command(["docker", "inspect", "--format", "{{.State.Running}}", runtime]) == "true"
+    gateway = "http://nexent-gateway:5013"
+    identity = await sign_in("tenant_a_admin")
+    tracked = command(["git", "ls-files", "sdk/nexent", "backend", "infrastructure"], cwd=repo).splitlines()
     tracked.append("sdk/nexent/core/agent_names.py")
     fingerprints = {}
     with tarfile.open(archive, "w:gz") as bundle:
@@ -54,14 +57,8 @@ async def test_current_source_real_docker_a2a_and_legacy_callable():
     for relative in ["sdk/nexent/core/agent_names.py", "sdk/nexent/core/agents/resources/a2a.py",
                      "sdk/nexent/core/agents/cores/smolagents/agent.py", "sdk/nexent/core/agents/sandbox/execution.py"]:
         fingerprints[relative] = hashlib.sha256((repo / relative).read_bytes()).hexdigest()
-    command(["docker", "cp", str(archive), f"{runtime}:{staged}.tar.gz"])
-    command(["docker", "exec", runtime, "python", "-c",
-             "import pathlib,sys,tarfile; p=pathlib.Path(sys.argv[1]); p.mkdir(); "
-             "tarfile.open(str(p)+'.tar.gz').extractall(p,filter='data')", staged])
-
     owned_agents, owned_external, owned_key = [], [], None
     cleanup, result = [], None
-    identity = await sign_in("tenant_a_admin")
 
     def journal():
         (evidence / "owned-resources.json").write_text(json.dumps({
@@ -70,7 +67,35 @@ async def test_current_source_real_docker_a2a_and_legacy_callable():
 
     journal()
     try:
-        async with client("config", token=identity.access_token, timeout=120) as api:
+        command(["docker", "cp", str(archive), f"{runtime}:{staged}.tar.gz"])
+        command(["docker", "exec", runtime, "python", "-c",
+                 "import pathlib,sys,tarfile; p=pathlib.Path(sys.argv[1]); p.mkdir(); "
+                 "tarfile.open(str(p)+'.tar.gz').extractall(p,filter='data')", staged])
+        async with client("config", token=identity.access_token, timeout=120) as api, AsyncExitStack() as resources:
+            async def remove_external(external_id):
+                deleted = await api.delete(f"/a2a/client/agents/{external_id}")
+                assert_status(deleted, (200, 404))
+                assert_status(await api.get(f"/a2a/client/agents/{external_id}"), 404)
+                cleanup.append({"kind": "external", "id": external_id, "status": deleted.status_code})
+
+            async def remove_agent(agent_id):
+                deleted = await api.request("DELETE", "/agent", json={"agent_id": agent_id})
+                assert_status(deleted, (200, 404))
+                assert_status(await api.post("/agent/search_info", json={"agent_id": agent_id, "version_no": 0}), 404)
+                cleanup.append({"kind": "peer", "id": agent_id, "status": deleted.status_code})
+
+            async def disable_endpoint(agent_id):
+                assert_status(await api.post(f"/a2a/management/agents/{agent_id}/disable"), (200, 404))
+                registration = await api.get(f"/a2a/management/agents/{agent_id}/settings")
+                assert_status(registration, (200, 404))
+                assert registration.status_code == 404 or registration.json()["data"]["is_enabled"] is False
+                cleanup.append({"kind": "peer_endpoint", "id": agent_id, "status": "disabled"})
+
+            async def remove_key(token_id):
+                deleted = await api.delete(f"/user/tokens/{token_id}")
+                assert_status(deleted, (200, 404))
+                cleanup.append({"kind": "key", "status": deleted.status_code})
+
             rows = data(await api.get("/model/list"))
             if isinstance(rows, dict):
                 rows = rows.get("models") or rows.get("items") or []
@@ -87,6 +112,7 @@ async def test_current_source_real_docker_a2a_and_legacy_callable():
             else:
                 created = data(await api.post("/user/tokens"))
                 owned_key, access_key = created["token_id"], created["access_key"]
+                resources.push_async_callback(remove_key, owned_key)
                 journal()
             peers = []
             for index, display in enumerate(["parallel_probe_a", f"probe-agent-{nonce}"]):
@@ -101,12 +127,14 @@ async def test_current_source_real_docker_a2a_and_legacy_callable():
                 }))
                 agent_id = int(created["agent_id"])
                 owned_agents.append(agent_id)
+                resources.push_async_callback(remove_agent, agent_id)
                 journal()
                 published = data(await api.post(f"/agent/{agent_id}/publish", json={
                     "version_name": f"live-{nonce}", "release_note": "Owned Docker/A2A regression",
                 }))
                 endpoint = published["a2a_agent"]["endpoint_id"]
-                internal_base = f"http://nexent-northbound:5013/nb/a2a/{endpoint}"
+                resources.push_async_callback(disable_endpoint, agent_id)
+                internal_base = f"{gateway}/nb/a2a/{endpoint}"
                 data(await api.put(f"/a2a/management/agents/{agent_id}/settings", json={
                     "is_enabled": True, "card_overrides": {
                         "name": display,
@@ -116,10 +144,11 @@ async def test_current_source_real_docker_a2a_and_legacy_callable():
                         ],
                     },
                 }))
-                source_url = f"http://nexent-northbound:5013/nb/a2a/{endpoint}/.well-known/agent-card.json"
+                source_url = f"{internal_base}/.well-known/agent-card.json"
                 external = data(await api.post("/a2a/client/discover/url", json={"url": source_url}))
                 external_id = int(external.get("id") or external["external_agent_id"])
                 owned_external.append(external_id)
+                resources.push_async_callback(remove_external, external_id)
                 journal()
                 assert external["name"] == display, "Original Card name was not preserved by real discovery"
                 peers.append({"agent_id": agent_id, "external_id": external_id, "name": display,
@@ -128,9 +157,9 @@ async def test_current_source_real_docker_a2a_and_legacy_callable():
             (evidence / "peers.json").write_text(json.dumps(peers, indent=2), encoding="utf-8")
             payload = {"source_root": staged, "fingerprints": fingerprints, "tenant_id": identity.tenant_id,
                        "user_id": identity.user_id, "model_name": selected["display_name"],
-                       "access_key": access_key, "peers": peers, "task": f"CHECK_{nonce}"}
+                       "access_key": access_key, "peers": peers, "gateway": gateway, "task": f"CHECK_{nonce}"}
             process = subprocess.run([
-                "docker", "exec", "-i", "-e", f"PYTHONPATH={staged}/sdk:{staged}/backend",
+                "docker", "exec", "-i", "-e", f"PYTHONPATH={staged}/sdk:{staged}/backend:{staged}",
                 runtime, "python", f"{staged}/case/runtime_probe.py",
             ], input=json.dumps(payload), capture_output=True, text=True, encoding="utf-8", timeout=1200)
             output = [line[len("LIVE_RESULT:"):] for line in process.stdout.splitlines() if line.startswith("LIVE_RESULT:")]
@@ -142,30 +171,12 @@ async def test_current_source_real_docker_a2a_and_legacy_callable():
             assert result["aliases"]["parallel_probe_a"] == "parallel_probe_a"
             assert result["sandbox_cleanup"] == "PASS"
     finally:
-        async with client("config", token=identity.access_token) as api:
-            for external_id in reversed(owned_external):
-                deleted = await api.delete(f"/a2a/client/agents/{external_id}")
-                cleanup.append({"kind": "external", "id": external_id, "status": deleted.status_code})
-                assert_status(deleted, (200, 404))
-                assert_status(await api.get(f"/a2a/client/agents/{external_id}"), 404)
-            for agent_id in reversed(owned_agents):
-                disabled = await api.post(f"/a2a/management/agents/{agent_id}/disable")
-                assert_status(disabled, (200, 404))
-                registration = await api.get(f"/a2a/management/agents/{agent_id}/settings")
-                assert_status(registration, (200, 404))
-                assert registration.status_code == 404 or registration.json()["data"]["is_enabled"] is False
-                cleanup.append({"kind": "peer_endpoint", "id": agent_id, "status": "disabled"})
-                deleted = await api.request("DELETE", "/agent", json={"agent_id": agent_id})
-                cleanup.append({"kind": "peer", "id": agent_id, "status": deleted.status_code})
-                assert_status(deleted, (200, 404))
-                assert_status(await api.post("/agent/search_info", json={"agent_id": agent_id, "version_no": 0}), 404)
-            if owned_key is not None:
-                deleted = await api.delete(f"/user/tokens/{owned_key}")
-                cleanup.append({"kind": "key", "status": deleted.status_code})
-                assert_status(deleted, (200, 404))
-        command(["docker", "exec", runtime, "python", "-c",
-                 "import pathlib,sys,shutil; p=pathlib.Path(sys.argv[1]).resolve(); "
-                 "assert p.parent==pathlib.Path('/tmp') and p.name.startswith('nexent-callable-'); "
-                 "shutil.rmtree(p); pathlib.Path(str(p)+'.tar.gz').unlink(); assert not p.exists()", staged])
-        cleanup.append({"kind": "staged_sources", "status": "removed"})
-        (evidence / "cleanup.json").write_text(json.dumps(cleanup, indent=2), encoding="utf-8")
+        try:
+            command(["docker", "exec", runtime, "python", "-c",
+                     "import pathlib,sys,shutil; p=pathlib.Path(sys.argv[1]).resolve(); "
+                     "assert p.parent==pathlib.Path('/tmp') and p.name.startswith('nexent-callable-'); "
+                     "shutil.rmtree(p) if p.exists() else None; archive=pathlib.Path(str(p)+'.tar.gz'); "
+                     "archive.unlink(missing_ok=True); assert not p.exists() and not archive.exists()", staged])
+            cleanup.append({"kind": "staged_sources", "status": "removed"})
+        finally:
+            (evidence / "cleanup.json").write_text(json.dumps(cleanup, indent=2), encoding="utf-8")

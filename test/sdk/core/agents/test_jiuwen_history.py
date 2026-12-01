@@ -126,10 +126,9 @@ def test_history_preserves_native_tool_calls_and_structured_content(dictionary_i
 
 
 def test_native_prompt_and_retry_configuration(monkeypatch, saved_profile):
-    from openjiuwen.harness import factory as harness_factory
     from openjiuwen.harness.rails import model_anomaly_detection_rail
 
-    from nexent.core.agents.cores.jiuwen import adapter as jiuwen
+    from nexent.core.agents.cores.jiuwen import adapter as jiuwen, collaboration
 
     adapter = adapter_with_history([AgentHistory(role="user", content="Analyze an old image")], saved_profile)
     adapter.run_info.thread_manager = SimpleNamespace()
@@ -141,7 +140,7 @@ def test_native_prompt_and_retry_configuration(monkeypatch, saved_profile):
     ))
     factory = Mock()
     retry_factory = Mock()
-    monkeypatch.setattr(harness_factory, "create_deep_agent", factory)
+    monkeypatch.setattr(collaboration, "create_collaboration_host", factory)
     monkeypatch.setattr(model_anomaly_detection_rail, "ModelAnomalyDetectionRail", retry_factory)
     adapter.prepare()
     bind_executor.assert_called_once_with()
@@ -154,4 +153,5 @@ def test_native_prompt_and_retry_configuration(monkeypatch, saved_profile):
     assert options["enable_skill_discovery"] is False
     assert options["rails"] == []
     assert options["parallel_tool_calls"] is True
+    assert "Run direct Python in its own step" in options["system_prompt"]
     retry_factory.assert_not_called()
