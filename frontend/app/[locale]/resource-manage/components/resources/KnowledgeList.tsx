@@ -5,6 +5,7 @@ import { hasRole } from "@/lib/roles";
 
 import React, { useMemo, useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Table,
   message,
@@ -27,6 +28,10 @@ import {
   QUOTA_USAGE_CHANGED_EVENT,
 } from "@/lib/quotaEvents";
 import { MarkdownRenderer } from "@/components/common/markdownRenderer";
+import {
+  KNOWLEDGE_DELETIONS_QUERY_KEY,
+  KnowledgeDeletionProgress,
+} from "@/components/knowledge-base/KnowledgeDeletionProgress";
 import { useKnowledgeList } from "@/hooks/knowledge/useKnowledgeList";
 import { useGroupList } from "@/hooks/group/useGroupList";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
@@ -71,6 +76,7 @@ export default function KnowledgeList({
 }) {
   const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
+  const queryClient = useQueryClient();
   const [kbView, setKbView] = useState<"shared" | "personal">("shared");
   const { data, isLoading, refetch } = useKnowledgeList(tenantId);
   const knowledgeBases = data || [];
@@ -201,9 +207,10 @@ export default function KnowledgeList({
     try {
       const status = await knowledgeBaseService.deleteKnowledgeBase(knowledgeId, () => {
         message.loading({ key, content: pending, duration: 0 });
+        void queryClient.invalidateQueries({ queryKey: KNOWLEDGE_DELETIONS_QUERY_KEY });
       });
-      if (status === "pending") {
-        message.info({ key, content: pending });
+      if (status) {
+        message.info({ key, content: status === "blocked" ? t("knowledgeBase.deletion.blocked") : pending });
         return;
       }
       message.success({ key, content: t("tenantResources.knowledgeBase.deleted") });
@@ -722,6 +729,7 @@ export default function KnowledgeList({
             )}
           </div>
 
+          <KnowledgeDeletionProgress onCompleted={handleRefetch} />
           <Table
             columns={columns}
             dataSource={filteredKnowledgeBases}

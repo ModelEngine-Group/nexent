@@ -429,6 +429,7 @@ export const API_ENDPOINTS = {
     health: `${API_BASE_URL}/indices/health`,
     summaryFrequencyOptions: `${API_BASE_URL}/indices/summary_frequency_options`,
     indices: `${API_BASE_URL}/indices`,
+    activeDeletions: `${API_BASE_URL}/indices?deletion_status_only=true`,
     checkName: `${API_BASE_URL}/indices/check_exist`,
     boundAgents: (indexName: string) =>
       `${API_BASE_URL}/indices/${encodeURIComponent(indexName)}/bound_agents`,

@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Only admitted PRIVATE commands whose target identity is disabled are discoverable."""
 
+from contextlib import closing
+
 import pytest
 import sqlalchemy as sa
 from nexent.storage.errors import InvalidInput, ScopeDenied
@@ -15,7 +17,7 @@ from test.backend.infrastructure.test_record_store import context
 def pending(monkeypatch):
     metadata = sa.MetaData()
     knowledge = sa.Table('kb', metadata, sa.Column('knowledge_id', sa.Integer, primary_key=True),
-        *(sa.Column(name, sa.String) for name in ('tenant_id', 'index_name', 'created_by', 'updated_by',
+        *(sa.Column(name, sa.String) for name in ('tenant_id', 'index_name', 'knowledge_name', 'created_by', 'updated_by',
                                                  'ingroup_permission', 'knowledge_sources', 'delete_flag')),
         sa.Column('deletion_request', sa.JSON))
     accounts = sa.Table('accounts', metadata, sa.Column('id', sa.Integer, primary_key=True),
@@ -122,3 +124,22 @@ def test_ordinary_intent_can_be_dispatched_and_only_issuer_reads_its_receipt(pen
             assert (row['phase'] if row is not None else None) == expected
         finally:
             receipt.close()
+
+
+def test_blocked_deletion_is_visible_only_to_its_issuer_during_backoff(pending, monkeypatch):
+    _, engine, knowledge, _, _, value = pending
+    snapshot = {**value, 'owner_cleanup': None, 'block_reason': 'authorization', 'next_attempt_at': 200}
+    with engine.begin() as conn:
+        conn.execute(knowledge.update().values(deletion_request=snapshot, knowledge_name='Fixture name'))
+    monkeypatch.setattr(module, 'time', lambda: 100)
+    with closing(module.bind_base_dispatch(engine)) as waiting:
+        assert not waiting.query(module.DATASET, RecordQuery(), PageRequest(), context=context()).items
+    for actor, expected in ((ServicePrincipal('admin', 'target'), True), (ServicePrincipal('owner', 'target'), False)):
+        with closing(module.bind_base_deletion_status(actor, engine, include_name=True)) as status:
+            rows = status.query(module.STATUS, RecordQuery(), PageRequest(), context=context()).items
+            assert bool(rows) is expected
+            if rows:
+                assert rows[0]['block_reason'] == 'authorization' and rows[0]['display_name'] == 'Fixture name'
+    monkeypatch.setattr(module, 'time', lambda: 201)
+    with closing(module.bind_base_dispatch(engine)) as ready:
+        assert len(ready.query(module.DATASET, RecordQuery(), PageRequest(), context=context()).items) == 1

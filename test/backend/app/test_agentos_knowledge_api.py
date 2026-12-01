@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from contracts.agentos_knowledge import (
+    KNOWLEDGE_JOB_NOT_FOUND,
     KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
     KnowledgeChunks,
     KnowledgeChunksResult,
@@ -26,11 +27,13 @@ from fastapi import FastAPI
 from nexent.storage.errors import (
     Conflict,
     DeadlineExceeded,
+    NotFound,
     OutcomeUnknown,
     ScopeDenied,
 )
 from runtime.agentos.knowledge import create_knowledge_router
 from runtime.agentos.middleware import AgentOSMiddleware
+from runtime.knowledge_base.jobs import KnowledgeJobNotFound
 
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 
@@ -99,6 +102,18 @@ async def test_inspection_passes_only_signed_identity(setup, confirm):
     assert response.status_code == 200 and response.json()["job_id"] == lookup.job_id
     assert ("publication_confirmed" in response.json()) is confirm
     service.inspect.assert_awaited_once_with(inspection, ServicePrincipal("user", "tenant"))
+
+
+@pytest.mark.parametrize("error,code", [
+    (KnowledgeJobNotFound, KNOWLEDGE_JOB_NOT_FOUND),
+    (NotFound, "KNOWLEDGE_NOT_FOUND"),
+])
+async def test_inspection_distinguishes_confirmed_job_absence_from_generic_not_found(setup, error, code):
+    app, service, lookup = setup
+    service.inspect.side_effect = error()
+    response = await send(app, KnowledgeOperation.INSPECT, lookup)
+    assert response.status_code == 404
+    assert response.json() == {"code": code}
 
 
 async def test_tampered_body_cannot_reach_service(setup):

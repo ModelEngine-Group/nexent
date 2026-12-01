@@ -13,6 +13,7 @@ import {
   useMemo,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { App, Modal, theme, Button, Input } from "antd";
 import {
@@ -27,6 +28,10 @@ import {
 import { ErrorCode } from "@/const/errorCode";
 import { getKnowledgeResourceLimitMessage } from "@/const/errorMessageI18n";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import {
+  KNOWLEDGE_DELETIONS_QUERY_KEY,
+  KnowledgeDeletionProgress,
+} from "@/components/knowledge-base/KnowledgeDeletionProgress";
 import log from "@/lib/logger";
 import { formatKnowledgeBaseDeleteError } from "@/lib/knowledgeBaseDeleteError";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
@@ -173,6 +178,7 @@ interface DataConfigProps {
 
 function DataConfig({ isActive }: DataConfigProps) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const { message } = App.useApp();
   const { confirm } = useConfirmModal();
   const {
@@ -659,9 +665,10 @@ function DataConfig({ isActive }: DataConfigProps) {
         try {
           const deleted = await deleteKnowledgeBase(id, () => {
             message.loading({ key, content: pending, duration: 0 });
+            void queryClient.invalidateQueries({ queryKey: KNOWLEDGE_DELETIONS_QUERY_KEY });
           });
-          if (!deleted) {
-            message.info({ key, content: pending });
+          if (deleted !== true) {
+            message.info({ key, content: deleted === "blocked" ? t("knowledgeBase.deletion.blocked") : pending });
             return;
           }
 
@@ -1199,6 +1206,7 @@ function DataConfig({ isActive }: DataConfigProps) {
         <div className="w-full h-full">
           {!kbState.activeKnowledgeBase ? (
             <>
+              <KnowledgeDeletionProgress onCompleted={() => void fetchKnowledgeBases(false, false)} />
               <KnowledgeBaseList
                 knowledgeBases={kbState.knowledgeBases}
                 activeKnowledgeBase={kbState.activeKnowledgeBase}

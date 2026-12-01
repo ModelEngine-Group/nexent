@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Read admitted knowledge base deletion scheduling identities."""
 
+from time import time
+
 import sqlalchemy as sa
 from nexent.storage.models import StorageScope
 
@@ -52,6 +54,7 @@ def bind_base_dispatch(engine):
         intent['knowledge_id'].as_integer() == knowledge.c.knowledge_id,
         intent['index_name'].as_string() == knowledge.c.index_name,
         sa.func.coalesce(intent['phase'].as_string(), 'files').in_(('files', 'collection_submitting', 'metadata_pending')),
+        sa.func.coalesce(intent['next_attempt_at'].as_integer(), 0) <= int(time()),
     ).subquery(DATASET)
     definition = DatasetDefinition(DATASET, 'knowledge_id', tuple(
         FieldDefinition(column.name, 'integer' if column.name == 'knowledge_id' else 'string',
@@ -62,11 +65,14 @@ def bind_base_dispatch(engine):
                            DatasetCatalog((definition,)), {DATASET: projection}, engine, revision_fields={})
 
 
-def bind_base_deletion_status(actor, engine):
+def bind_base_deletion_status(actor, engine, *, include_name=False):
     intent = knowledge.c.deletion_request
     projection = sa.select(
         knowledge.c.knowledge_id, knowledge.c.tenant_id, knowledge.c.index_name, knowledge.c.delete_flag,
         sa.func.coalesce(intent['phase'].as_string(), 'files').label('phase'),
+        intent['block_reason'].as_string().label('block_reason'),
+        *((sa.func.coalesce(knowledge.c.knowledge_name, knowledge.c.index_name).label('display_name'),)
+          if include_name else ()),
     ).where(
         knowledge.c.knowledge_sources == 'elasticsearch',
         intent['user_id'].as_string() == actor.user_id,
@@ -76,7 +82,8 @@ def bind_base_deletion_status(actor, engine):
         intent['tenant_cleanup'].as_string().is_(None),
     ).subquery(STATUS)
     definition = DatasetDefinition(STATUS, 'knowledge_id', tuple(
-        FieldDefinition(column.name, 'integer' if column.name == 'knowledge_id' else 'string')
+        FieldDefinition(column.name, 'integer' if column.name == 'knowledge_id' else 'string',
+                        nullable=column.name == 'block_reason')
         for column in projection.c), frozenset({'management'}), tenant_field='tenant_id')
     return SQLRecordStore(StorageScope('management', actor.tenant_id, actor.user_id, {STATUS}),
                           DatasetCatalog((definition,)), {STATUS: projection}, engine, revision_fields={})

@@ -11,6 +11,15 @@ import {
 import type { TagAssignmentValue } from "@/types/tagManagement";
 
 // Knowledge base basic type
+export interface KnowledgeBaseDeletionProgress {
+  knowledge_id: number;
+  index_name: string;
+  display_name: string;
+  status: "pending" | "blocked";
+  phase: "files" | "collection_submitting" | "metadata_pending";
+  reason?: "authorization" | "file_cleanup" | "reconciliation";
+}
+
 export interface KnowledgeBase {
   tags?: string[];
   id: string; // Internal index_name

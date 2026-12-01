@@ -23,6 +23,10 @@ class KnowledgeBaseDeleteLookup(Contract):
     job_id: str = Field(pattern=r'^[0-9a-f]{32}$')
 
 
+def runtime_base_delete_request(knowledge_id):
+    return KnowledgeBaseDelete(knowledge_id=knowledge_id, idempotency_key='kb-delete-' + str(knowledge_id))
+
+
 class KnowledgeBaseDeleteState(KnowledgeBaseDeleteLookup):
     status: Literal['cleanup_pending', 'deleted']
     physical_cleanup_complete: bool = False

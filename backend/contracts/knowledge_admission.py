@@ -42,8 +42,15 @@ class KnowledgeBaseDeletionIntent(Contract):
     index_name: str = Field(min_length=1, max_length=100)
     user_id: str = Field(min_length=1, max_length=100)
     phase: Literal['files', 'collection_submitting', 'metadata_pending', 'deleted'] = 'files'
+    block_reason: Literal['authorization', 'file_cleanup', 'reconciliation'] | None = None
+    next_attempt_at: int | None = Field(default=None, ge=0)
     owner_cleanup: KnowledgeOwnerCleanup | None = None
     tenant_cleanup: KnowledgeTenantCleanup | None = None
+
+    def storage_snapshot(self):
+        return self.model_dump(mode='json', exclude={
+            field for field in ('block_reason', 'next_attempt_at') if getattr(self, field) is None
+        })
 
     @model_validator(mode='after')
     def exclusive_cleanup_authority(self):

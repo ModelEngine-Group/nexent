@@ -16,6 +16,7 @@ from contracts.agentos_knowledge import (
     knowledge_job_id,
 )
 from contracts.knowledge_chunk_mutation import ACTIVE_STATUSES, CHANGES
+from contracts.knowledge_deletion import runtime_file_delete_request
 from nexent.storage.errors import (
     Conflict,
     InvalidInput,
@@ -39,6 +40,10 @@ from runtime.knowledge_base.chunk_journal import (
 
 JOBS = "runtime_knowledge_jobs"
 FILES = "runtime_knowledge_files"
+
+
+class KnowledgeJobNotFound(NotFound):
+    """The scoped Runtime store has no row for the requested job ID."""
 
 
 def _all(*terms):
@@ -135,11 +140,12 @@ class KnowledgeJobs:
         self.records, self.authorize = records, authorize
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
-    def _job(self, tx, lookup, context):
+    def _job(self, tx, lookup, context, *, missing=NotFound):
         row = tx.get(JOBS, lookup.job_id, context=context)
+        if row is None:
+            raise missing()
         if (
-            row is None
-            or row["user_id"] != self.records.scope.actor_id
+            row["user_id"] != self.records.scope.actor_id
             or any(
                 row[name] != getattr(lookup, name)
                 for name in ("knowledge_id", "file_id", "file_version")
@@ -220,6 +226,12 @@ class KnowledgeJobs:
             return job_state(existing)
         with self.records.transaction(context=context) as tx:
             manifest = lock_file_manifest(tx, request, context, create=True)
+            # Another request may have admitted this exact job after the first read.
+            if tx.get(JOBS, job_id, context=context) is not None:
+                existing = self._job(tx, lookup, context)
+                if existing["request_hash"] != digest:
+                    raise Conflict()
+                return job_state(existing)
             if operation == "upload":
                 assert_knowledge_open(tx, request.knowledge_id, context=context)
                 if (
@@ -290,7 +302,10 @@ class KnowledgeJobs:
 
     def inspect(self, lookup, *, context):
         self.authorize(lookup, context=context)
-        row = self._job(self.records, lookup, context)
+        scope = self.records.scope
+        delete_id = knowledge_job_id(runtime_file_delete_request(lookup), scope.tenant_id, scope.actor_id)
+        missing = KnowledgeJobNotFound if lookup.job_id == delete_id else NotFound
+        row = self._job(self.records, lookup, context, missing=missing)
         state = job_state(row)
         if isinstance(lookup, KnowledgeJobInspection) and lookup.confirm_publication:
             if row["operation"] != "upload":

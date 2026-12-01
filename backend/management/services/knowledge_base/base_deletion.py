@@ -1,17 +1,19 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Fence new KB work before advancing its existing file and collection cleanup."""
 
+from time import time
+
 from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
 from contracts.knowledge_admission import (
     KnowledgeBaseDeletionIntent,
     KnowledgeOwnerCleanup,
 )
 from contracts.knowledge_base_deletion import (
-    KnowledgeBaseDelete,
     KnowledgeBaseDeleteAuthorization,
     KnowledgeBaseDeleteLookup,
     KnowledgeBaseDeleteState,
     knowledge_base_deletion_id,
+    runtime_base_delete_request,
 )
 from management.services.knowledge_base.admission import (
     change_knowledge_admission,
@@ -29,6 +31,9 @@ from management.services.knowledge_base.owner_cleanup import (
 )
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import Revision
+
+
+BLOCKED_DELETION_RETRY_SECONDS = 15
 
 
 class KnowledgeBaseDeletionJournal:
@@ -59,8 +64,7 @@ class KnowledgeBaseDeletionJournal:
 
     def payload(self, row):
         intent = self.intent(row)
-        return KnowledgeBaseDelete(knowledge_id=intent.knowledge_id,
-                                   idempotency_key='kb-delete-' + str(intent.knowledge_id))
+        return runtime_base_delete_request(intent.knowledge_id)
 
     def lookup(self, row, *, context=None):
         if context is not None:
@@ -79,9 +83,28 @@ class KnowledgeBaseDeletionJournal:
         current = transaction.get(KB, previous['knowledge_id'], context=context)
         if current is None or current['version'] != previous['version'] or current['index_name'] != knowledge['index_name']:
             raise Conflict()
-        intent = self.intent(current).model_copy(update={'phase': phase})
-        return change_knowledge_admission(transaction, previous, {'deletion_request': intent.model_dump(mode='json')},
+        intent = self.intent(current).model_copy(update={'phase': phase, 'block_reason': None, 'next_attempt_at': None})
+        return change_knowledge_admission(transaction, previous, {'deletion_request': intent.storage_snapshot()},
                                            expected=Revision(str(previous['version'])), context=context)
+
+    def set_block_reason(self, knowledge_id, index_name, reason, *, context):
+        # This writes status only. Even a revoked original actor cannot advance a cleanup here.
+        with self.records.transaction(context=context) as transaction:
+            row = transaction.get(KB, knowledge_id, context=context)
+            if row is None or row['index_name'] != index_name or row['delete_flag'] != 'N':
+                return
+            intent = self.intent(row)
+            now = int(time())
+            if intent.phase == 'deleted' or (intent.block_reason == reason and (
+                reason is None or (intent.next_attempt_at or 0) > now
+            )):
+                return
+            updated = intent.model_copy(update={
+                'block_reason': reason,
+                'next_attempt_at': now + BLOCKED_DELETION_RETRY_SECONDS if reason is not None else None,
+            })
+            return change_knowledge_admission(transaction, row, {'deletion_request': updated.storage_snapshot()},
+                                              expected=Revision(str(row['version'])), context=context)
 
     def begin_collection(self, row, *, context):
         from management.services.knowledge_base.base_deletion_authorization import (
@@ -186,7 +209,7 @@ def _request(records, resources, index_name, actor, *, owner_user_id, purpose, c
                                                   tenant_cleanup=cleanup if tenant_cleanup else None)
         if cleanup is not None:
             _require_cleanup_resource(row, cleanup, actor)
-        reserved = change_knowledge_admission(transaction, row, {'deletion_request': intent.model_dump(mode='json')},
+        reserved = change_knowledge_admission(transaction, row, {'deletion_request': intent.storage_snapshot()},
                                                expected=Revision(str(row['version'])), context=context)
         if cleanup is not None:
             _require_cleanup_resource(reserved, cleanup, actor)

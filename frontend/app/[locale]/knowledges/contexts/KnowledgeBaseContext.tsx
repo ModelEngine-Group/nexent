@@ -167,7 +167,7 @@ export const KnowledgeBaseContext = createContext<{
     preserve_source_file?: boolean,
     quota_limit_bytes?: number | null
   ) => Promise<KnowledgeBase>;
-  deleteKnowledgeBase: (id: string, onPending?: () => void) => Promise<boolean>;
+  deleteKnowledgeBase: (id: string, onPending?: () => void) => Promise<true | "pending" | "blocked">;
   selectKnowledgeBase: (id: string) => void;
   setActiveKnowledgeBase: (kb: KnowledgeBase | null) => void;
   updateKnowledgeBase: (kb: KnowledgeBase) => void;
@@ -201,7 +201,7 @@ export const KnowledgeBaseContext = createContext<{
   createKnowledgeBase: async () => {
     throw new Error("KnowledgeBaseProvider is required");
   },
-  deleteKnowledgeBase: async () => false,
+  deleteKnowledgeBase: async () => "pending",
   selectKnowledgeBase: () => {},
   setActiveKnowledgeBase: () => {},
   updateKnowledgeBase: () => {},
@@ -552,7 +552,7 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
     async (...args: Parameters<typeof knowledgeBaseService.deleteKnowledgeBase>) => {
       try {
         const status = await knowledgeBaseService.deleteKnowledgeBase(...args);
-        if (status === "pending") return false;
+        if (status) return status;
         dispatch({
           type: KNOWLEDGE_BASE_ACTION_TYPES.DELETE_KNOWLEDGE_BASE,
           payload: args[0],

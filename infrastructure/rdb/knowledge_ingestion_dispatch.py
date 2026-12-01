@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Read-only scheduling identities; the coordinator opens actor-scoped resources separately."""
 
+from time import time
+
 from nexent.storage.models import StorageScope
 from sqlalchemy import and_, case, exists, or_, select
 
@@ -37,6 +39,11 @@ def bind_ingestion_dispatch(engine):
         knowledge.c.tenant_id == files.c.tenant_id,
         knowledge.c.deletion_request.is_not(None),
     )
+    base_backing_off = exists().where(
+        knowledge.c.knowledge_id == files.c.knowledge_id,
+        knowledge.c.tenant_id == files.c.tenant_id,
+        knowledge.c.deletion_request['next_attempt_at'].as_integer() > int(time()),
+    )
     deleting = and_(
         files.c.deletion_request.is_not(None), deletion_user.is_not(None),
         or_(
@@ -57,7 +64,7 @@ def bind_ingestion_dispatch(engine):
             case((deleting, deletion_user), else_=ingestion_user).label('user_id'),
             case((deleting, 'delete'), else_='ingest').label('operation'),
         )
-        .where(or_(deleting, and_(
+        .where(or_(and_(deleting, ~base_backing_off), and_(
             ~base_deleting,
             files.c.deletion_request.is_(None),
             files.c.ingestion_request.is_not(None),

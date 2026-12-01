@@ -15,6 +15,7 @@ from contracts.errors.exceptions import (
 )
 from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
 from contracts.knowledge_admission import KnowledgeBaseDeletionIntent
+from contracts.knowledge_base_deletion import runtime_base_delete_request
 from management.services.knowledge_base.base_deletion import (
     KnowledgeBaseDeletionJournal,
     request_knowledge_base_deletion,
@@ -22,6 +23,10 @@ from management.services.knowledge_base.base_deletion import (
     request_knowledge_base_tenant_deletion,
 )
 from management.services.knowledge_base.deletion_selection import DeletionSourceUnverified
+from management.services.knowledge_base.deletion_coordinator import (
+    DeletionReconciliationRequired,
+    confirmed_runtime_job_missing,
+)
 from management.services.knowledge_base.ingestion_coordinator import (
     IngestionCancellation,
 )
@@ -85,6 +90,19 @@ class KnowledgeBaseDeletionCoordinator:
         with self.ports(actor, context=context) as (records, resources):
             return KnowledgeBaseDeletionJournal(records, resources, actor).load(row['knowledge_id'], context=context)
 
+    def _set_block_reason(self, knowledge_id, index_name, reason, actor, context):
+        with self.ports(actor, context=context) as (records, resources):
+            updated = KnowledgeBaseDeletionJournal(records, resources, actor).set_block_reason(
+                knowledge_id, index_name, reason, context=context,
+            )
+        if updated is not None and reason is not None:
+            logger.warning('knowledge_base_deletion_blocked knowledge_id=%s phase=%s reason=%s operation_id=%s',
+                           knowledge_id, updated['deletion_request']['phase'], reason, context.operation_id)
+
+    async def _mark(self, row, reason, actor, context):
+        await self._blocking('block-status', self._set_block_reason, row['knowledge_id'], row['index_name'],
+                             reason, actor, context)
+
     def _finalize(self, row, actor, context):
         from management.services.knowledge_base.base_metadata import (
             finalize_knowledge_base_deletion,
@@ -142,7 +160,7 @@ class KnowledgeBaseDeletionCoordinator:
                 if intent.phase == 'metadata_pending':
                     return await self._blocking('finalize', self._finalize, row, actor, operation)
                 if intent.phase == 'files':
-                    complete, cursor = True, None
+                    complete, cursor, block_reason = True, None, None
                     while True:
                         page = await self._blocking('files', self._page, row, actor, operation, cursor)
                         if page is None:
@@ -160,12 +178,19 @@ class KnowledgeBaseDeletionCoordinator:
                                     index_name, None, 'full', actor,
                                     file_id=file['file_id'], context=operation, remove_tags=False,
                                 )
-                            except (Conflict, ScopeDenied) as error:
+                            except (Conflict, ScopeDenied, RuntimeUpstreamError) as error:
+                                status = error.status_code if isinstance(error, RuntimeUpstreamError) else None
+                                if status is not None and status not in {403, 404, 409}:
+                                    raise
                                 logger.warning(
                                     'knowledge_base_file_cleanup_blocked knowledge_id=%s file_id=%s '
                                     'operation_id=%s error_type=%s', row['knowledge_id'], file['file_id'],
                                     operation.operation_id, type(error).__name__,
                                 )
+                                reason = ('authorization' if isinstance(error, ScopeDenied) or status == 403
+                                          else 'reconciliation' if isinstance(error, DeletionReconciliationRequired) or status == 404
+                                          else 'file_cleanup')
+                                block_reason = block_reason or reason
                                 complete = False
                                 continue
                             complete &= result['status'] == 'DELETED' and result['stage'] == 'DELETE_DONE'
@@ -173,6 +198,8 @@ class KnowledgeBaseDeletionCoordinator:
                             break
                         cursor = page.next_cursor
                     if not complete:
+                        if block_reason is not None or block_reason != intent.block_reason:
+                            await self._mark(row, block_reason, actor, operation)
                         return row
                     # Child source finalization advances the same KB revision for its document timestamp.
                     row = await self._blocking('current-parent', self._current, row, actor, operation)
@@ -188,11 +215,35 @@ class KnowledgeBaseDeletionCoordinator:
                     except RuntimeUpstreamError as error:
                         if error.status_code != 404:
                             raise
-                        return row
+                        if not confirmed_runtime_job_missing(error):
+                            await self._mark(row, 'reconciliation', actor, operation)
+                            return row
+                        payload = runtime_base_delete_request(row['knowledge_id'])
+                        logger.info('knowledge_base_deletion_resume_missing_job knowledge_id=%s job_id=%s operation_id=%s',
+                                    row['knowledge_id'], request.job_id, operation.operation_id)
+                        state = await self.client.delete_knowledge_base(
+                            payload, user_id=actor.user_id, tenant_id=actor.tenant_id,
+                        )
                 row = await self._blocking('observe', self._journal, row, actor, operation, 'observe_collection', state)
                 if KnowledgeBaseDeletionIntent.model_validate(row['deletion_request']).phase == 'metadata_pending':
                     return await self._blocking('finalize', self._finalize, row, actor, operation)
+                if resume_knowledge_id is not None:
+                    await self._mark(row, 'reconciliation', actor, operation)
                 return row
+        except ScopeDenied:
+            if row is None and resume_knowledge_id is not None:
+                await self._blocking('block-status', self._set_block_reason,
+                                     resume_knowledge_id, index_name, 'authorization', actor, operation)
+                return
+            if row is not None:
+                await self._mark(row, 'authorization', actor, operation)
+                return row
+            raise
+        except RuntimeUpstreamError as error:
+            if row is None or error.status_code != 403:
+                raise
+            await self._mark(row, 'authorization', actor, operation)
+            return row
         except (TimeoutError, DeadlineExceeded, OutcomeUnknown, Unavailable, DeletionSourceUnverified,
                 RuntimeServiceTimeoutError, RuntimeServiceUnavailableError) as error:
             logger.warning('knowledge_base_deletion_pending operation_id=%s error_type=%s',

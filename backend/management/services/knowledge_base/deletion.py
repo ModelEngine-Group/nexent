@@ -34,7 +34,7 @@ from nexent.storage.errors import Conflict, DeadlineExceeded
 from nexent.storage.models import OperationContext
 
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_base_dispatch import read_base_deletion_status
+from infrastructure.knowledge_base_dispatch import list_base_deletions, read_base_deletion_status
 
 
 async def _delete_untracked_source(client, index_name, address, actor):
@@ -90,6 +90,19 @@ class KnowledgeBaseDocumentDeletionService(KnowledgeBaseManagementService):
             lane='data-process', owner='management.knowledge_base',
         )
         return project_base_deletion_status(index_name, row)
+
+    @staticmethod
+    async def list_knowledge_base_deletions(*, requested_by, tenant_id, context):
+        actor = ServicePrincipal(requested_by, tenant_id)
+        rows = await run_blocking(
+            'kb-delete-list', list_base_deletions, actor, context=context,
+            lane='data-process', owner='management.knowledge_base',
+        )
+        return {'deletions': [
+            {'knowledge_id': row['knowledge_id'], 'index_name': row['index_name'], 'display_name': row['display_name'],
+             **project_base_deletion_status(row['index_name'], row)}
+            for row in rows
+        ]}
 
     @staticmethod
     async def delete_document_by_scope(

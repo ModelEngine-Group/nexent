@@ -37,14 +37,27 @@ it("submits once and waits for the authenticated deletion receipt before announc
   ]);
 });
 
-it("leaves a submitted deletion pending when its confirmation is unavailable", async () => {
+it("recovers confirmation after a transient network error", async () => {
   vi.useFakeTimers();
   const fetch = vi.fn()
     .mockResolvedValueOnce(Response.json({ status: "pending", knowledge_id: 90 }, { status: 202 }))
-    .mockRejectedValueOnce(new Error("offline"));
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(Response.json({ status: "success" }));
+  vi.stubGlobal("fetch", fetch);
+  const completion = knowledgeBaseService.deleteKnowledgeBase("kb");
+  await vi.advanceTimersByTimeAsync(4_000);
+  await expect(completion).resolves.toBeUndefined();
+  expect(emitQuotaUsageChanged).toHaveBeenCalledOnce();
+});
+
+it("returns blocked without publishing quota or deletion success", async () => {
+  vi.useFakeTimers();
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ status: "pending", knowledge_id: 91 }, { status: 202 }))
+    .mockResolvedValueOnce(Response.json({ status: "blocked", phase: "files", reason: "authorization" }));
   vi.stubGlobal("fetch", fetch);
   const completion = knowledgeBaseService.deleteKnowledgeBase("kb");
   await vi.advanceTimersByTimeAsync(2_000);
-  await expect(completion).resolves.toBe("pending");
+  await expect(completion).resolves.toBe("blocked");
   expect(emitQuotaUsageChanged).not.toHaveBeenCalled();
 });

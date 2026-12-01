@@ -21,6 +21,13 @@ def is_immutable_source_version(version: str) -> bool:
     return version.startswith("version:") and version not in {"version:", NULL_SOURCE_VERSION}
 
 
+def runtime_file_delete_request(reference: KnowledgeFileReference) -> KnowledgeFileDelete:
+    return KnowledgeFileDelete(
+        knowledge_id=reference.knowledge_id, file_id=reference.file_id, file_version=reference.file_version,
+        idempotency_key=f"kb-delete:{reference.file_id}:{reference.file_version}:full",
+    )
+
+
 class KnowledgeDeletionIntent(KnowledgeFileReference):
     schema_version: Literal[1] = 1
     knowledge_id: int = Field(gt=0, le=2**31 - 1)
@@ -45,10 +52,7 @@ class KnowledgeDeletionIntent(KnowledgeFileReference):
     def runtime_request(self):
         if self.scope != "full":
             raise ValueError("Source-only deletion must preserve Runtime vectors")
-        return KnowledgeFileDelete(
-            **self.model_dump(include={"knowledge_id", "file_id", "file_version"}),
-            idempotency_key=f"kb-delete:{self.file_id}:{self.file_version}:full",
-        )
+        return runtime_file_delete_request(self)
 
     def runtime_lookup(self, tenant_id):
         request = self.runtime_request()

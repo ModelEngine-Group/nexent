@@ -10,7 +10,9 @@ from contracts.agentos_knowledge import (
     KnowledgeFileDelete,
     KnowledgeFileUpload,
     KnowledgeJobLookup,
+    knowledge_job_id,
 )
+from contracts.knowledge_deletion import runtime_file_delete_request
 from nexent.storage.errors import (
     Conflict,
     InvalidInput,
@@ -25,7 +27,7 @@ from nexent.storage.models import (
     WriteOutcome,
     WriteReceipt,
 )
-from runtime.knowledge_base.jobs import KnowledgeJobs
+from runtime.knowledge_base.jobs import KnowledgeJobNotFound, KnowledgeJobs
 
 from infrastructure.rdb.knowledge_jobs import (
     FILES,
@@ -102,6 +104,40 @@ def test_admission_is_durable_and_same_key_checks_the_entire_request(setup):
         service.submit(changed, context=context)
     assert service.inspect(lookup(first), context=context) == first
     assert authorize.call_count == 4
+
+
+def test_only_own_deterministic_delete_job_absence_is_recoverable(setup):
+    service, _, _, request, context, _, _ = setup
+    delete = runtime_file_delete_request(request)
+    own = KnowledgeJobLookup(
+        knowledge_id=delete.knowledge_id, file_id=delete.file_id, file_version=delete.file_version,
+        job_id=knowledge_job_id(delete, 'tenant', 'user'),
+    )
+    with pytest.raises(KnowledgeJobNotFound):
+        service.inspect(own, context=context)
+    foreign = own.model_copy(update={'job_id': knowledge_job_id(delete, 'tenant', 'other')})
+    with pytest.raises(NotFound) as failure:
+        service.inspect(foreign, context=context)
+    assert type(failure.value) is NotFound
+    state = service.submit(delete, context=context)
+    assert service.inspect(own, context=context) == state
+
+
+def test_racing_delete_admission_reuses_job_found_under_manifest_lock(setup, monkeypatch):
+    service, records, _, request, context, _, _ = setup
+    delete = runtime_file_delete_request(request)
+    state = service.submit(delete, context=context)
+    get = records.get
+
+    def stale_get(dataset, key, **kwargs):
+        if dataset == JOBS and key == state.job_id:
+            return None
+        return get(dataset, key, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(records, 'get', stale_get)
+        assert service.submit(delete, context=context) == state
+    assert service.inspect(lookup(state), context=context) == state
 
 
 @pytest.mark.parametrize("tenant,user", [("other", "user"), ("tenant", "other")])

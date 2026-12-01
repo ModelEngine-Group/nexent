@@ -43,5 +43,8 @@ def project_base_deletion_status(index_name, row):
     if row['delete_flag'] == 'Y' and phase == 'deleted':
         return {'status': 'success'}
     if row['delete_flag'] == 'N' and phase in {'files', 'collection_submitting', 'metadata_pending'}:
+        reason = row.get('block_reason')
+        if reason in {'authorization', 'file_cleanup', 'reconciliation'}:
+            return {'status': 'blocked', 'phase': phase, 'reason': reason}
         return {'status': 'pending', 'phase': phase}
     raise Conflict()

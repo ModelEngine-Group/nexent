@@ -593,11 +593,16 @@ async def get_list_indices(
     models: Optional[List[str]] = Query(None, description="Embedding model names to include"),
     authorization: Optional[str] = Header(None),
     request: Request = None,
+    deletion_status_only: bool = Query(False, description="List the caller's active knowledge base deletions"),
 ):
     """List all user indices with optional stats"""
     try:
         async with knowledge_listing_operation() as context:
             user_id, auth_tenant_id = get_current_user_id(authorization)
+            if deletion_status_only is True:
+                return await ElasticSearchService.list_knowledge_base_deletions(
+                    requested_by=user_id, tenant_id=auth_tenant_id, context=context,
+                )
             pagination_enabled = limit is not None
             pagination_args = {}
             if limit is not None or keyword or sources or models:

@@ -14,6 +14,7 @@ from contracts.knowledge_base_deletion import (
     KnowledgeBaseDeleteLookup,
     KnowledgeBaseDeleteState,
     knowledge_base_deletion_id,
+    runtime_base_delete_request,
 )
 from nexent.storage.errors import Conflict, NotFound, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import (
@@ -30,6 +31,7 @@ from runtime.knowledge_base.chunk_journal import (
     ChunkMutationJournal,
     assert_knowledge_open,
 )
+from runtime.knowledge_base.jobs import KnowledgeJobNotFound
 
 
 class KnowledgeBaseDeletionJournal:
@@ -69,7 +71,12 @@ class KnowledgeBaseDeletionJournal:
         return row
 
     def record(self, lookup, *, context):
-        return self._identity(self.records.get(BASE, lookup.job_id, context=context), lookup)
+        row = self.records.get(BASE, lookup.job_id, context=context)
+        if row is None:
+            request = runtime_base_delete_request(lookup.knowledge_id)
+            if lookup.job_id == knowledge_base_deletion_id(request, self.actor.tenant_id, self.actor.user_id):
+                raise KnowledgeJobNotFound()
+        return self._identity(row, lookup)
 
     def reserve(self, request, *, context):
         if request.knowledge_id != self.grant.knowledge_id:

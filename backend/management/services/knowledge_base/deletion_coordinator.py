@@ -2,6 +2,7 @@
 """Advance persisted deletion through AgentOS and local physical cleanup once."""
 
 import asyncio
+import json
 import logging
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -9,6 +10,7 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
+from contracts.agentos_knowledge import KNOWLEDGE_JOB_NOT_FOUND
 from contracts.errors.exceptions import (
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
@@ -26,6 +28,7 @@ from management.services.knowledge_base.ingestion_coordinator import (
 )
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import (
+    Conflict,
     DeadlineExceeded,
     OutcomeUnknown,
     ScopeDenied,
@@ -36,6 +39,20 @@ from nexent.storage.models import OperationContext
 from infrastructure.knowledge_deletion import knowledge_deletion_ports
 
 logger = logging.getLogger(__name__)
+
+
+def confirmed_runtime_job_missing(error):
+    if error.status_code != 404:
+        return False
+    try:
+        body = json.loads(error.content)
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("code") == KNOWLEDGE_JOB_NOT_FOUND
+
+
+class DeletionReconciliationRequired(Conflict):
+    """Runtime did not confirm the state of this admitted deletion."""
 
 
 class DeletionCoordinator:
@@ -222,7 +239,25 @@ class DeletionCoordinator:
                     except RuntimeUpstreamError as error:
                         if error.status_code != 404:
                             raise
-                        return row
+                        missing = confirmed_runtime_job_missing(error)
+                        logger.debug(
+                            'knowledge_deletion_inspect_not_found knowledge_id=%s file_id=%s job_id=%s '
+                            'operation_id=%s stage=%s confirmed_missing=%s',
+                            intent.knowledge_id, file_id, intent.runtime_lookup(actor.tenant_id).job_id,
+                            operation.operation_id, row['stage'], missing,
+                        )
+                        if row['stage'] != 'DELETE_RUNTIME_SUBMITTING' or not missing:
+                            raise DeletionReconciliationRequired(operation_id=operation.operation_id) from error
+                        # The durable intent regenerates the original request and idempotency key.
+                        operation.remaining()
+                        logger.info(
+                            'knowledge_deletion_resume_missing_runtime_job knowledge_id=%s file_id=%s job_id=%s '
+                            'operation_id=%s stage=%s', intent.knowledge_id, file_id,
+                            intent.runtime_lookup(actor.tenant_id).job_id, operation.operation_id, row['stage'],
+                        )
+                        state = await self.client.delete_knowledge_file(
+                            intent.runtime_request(), user_id=actor.user_id, tenant_id=actor.tenant_id,
+                        )
                 else:
                     state = None
                 if state is not None:

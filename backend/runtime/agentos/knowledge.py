@@ -3,6 +3,7 @@
 
 from contracts.agentos import BODY_KEY, PRINCIPAL_KEY
 from contracts.agentos_knowledge import (
+    KNOWLEDGE_JOB_NOT_FOUND,
     KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
     KnowledgeBaseInspect,
     KnowledgeChunks,
@@ -31,6 +32,7 @@ from fastapi import APIRouter, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 from runtime.knowledge_base.composition import default_service
+from runtime.knowledge_base.jobs import KnowledgeJobNotFound
 from starlette.responses import JSONResponse
 
 from backend.http.server.knowledge_errors import knowledge_error
@@ -62,6 +64,8 @@ def create_knowledge_router(service=None):
         except Exception as error:  # noqa: BLE001 - The HTTP boundary must redact unexpected failures.
             from runtime.model.service import ModelAccessError
 
+            if schema in (KnowledgeJobInspection, KnowledgeBaseDeleteLookup) and isinstance(error, KnowledgeJobNotFound):
+                return JSONResponse({"code": KNOWLEDGE_JOB_NOT_FOUND}, status_code=404)
             if isinstance(error, ModelAccessError):
                 return JSONResponse({"code": error.code}, status_code=error.status)
             return knowledge_error(error)

@@ -153,6 +153,22 @@ def test_admitted_web_request_advances_without_a_second_admission(parent):
     p.client.delete_knowledge_base.assert_awaited_once()
 
 
+def test_explicit_missing_collection_job_resumes_same_admission(parent):
+    p = parent
+    completed = p.client.delete_knowledge_base.side_effect
+    p.client.delete_knowledge_base.side_effect = RuntimeServiceTimeoutError('lost')
+    pending = asyncio.run(p.coordinator.request('kb-one', p.s.actor))
+    assert pending['deletion_request']['phase'] == 'collection_submitting'
+    p.client.delete_knowledge_base.side_effect = completed
+    p.client.inspect_knowledge_base_deletion.side_effect = RuntimeUpstreamError(
+        404, b'{"code":"KNOWLEDGE_JOB_NOT_FOUND"}', {},
+    )
+    finished = asyncio.run(p.coordinator.resume_request('kb-one', pending['knowledge_id'], p.s.actor))
+    assert finished['deletion_request']['phase'] == 'metadata_pending'
+    original, recovered = p.client.delete_knowledge_base.await_args_list
+    assert original == recovered
+
+
 @pytest.mark.parametrize("source_unverified", [False, True])
 def test_pending_file_prevents_collection_and_shares_parent_deadline(parent, source_unverified):
     p, s = parent, parent.s
@@ -329,6 +345,9 @@ def test_file_cleanup_failure_leaves_base_pending_and_advances_next_file(parent,
     row = asyncio.run(p.coordinator.request('kb-one', p.s.actor))
 
     assert row['deletion_request']['phase'] == 'files'
+    saved = p.s.records.get(KB, 1, context=context())['deletion_request']
+    assert saved['block_reason'] == ('authorization' if isinstance(error, ScopeDenied) else 'file_cleanup')
+    assert saved['next_attempt_at'] > 0
     assert [call.kwargs['file_id'] for call in p.files.request.await_args_list] == ['a' * 32, 'b' * 32]
     assert 'knowledge_base_file_cleanup_blocked' in caplog.text
     p.client.delete_knowledge_base.assert_not_awaited()

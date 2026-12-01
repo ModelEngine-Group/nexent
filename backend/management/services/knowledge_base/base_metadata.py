@@ -192,8 +192,10 @@ def finalize_knowledge_base_deletion(records, resources, previous, actor, *, con
         KnowledgeFileAuthorization(resources, user_id=actor.user_id).resolve_knowledge(
             row['knowledge_id'], edit=True, cleanup=True, context=context,
         )
-        intent = journal.intent(row).model_copy(update={'phase': 'deleted'})
-        row = change_knowledge_admission(transaction, row, {'deletion_request': intent.model_dump(mode='json')},
+        intent = journal.intent(row).model_copy(update={
+            'phase': 'deleted', 'block_reason': None, 'next_attempt_at': None,
+        })
+        row = change_knowledge_admission(transaction, row, {'deletion_request': intent.storage_snapshot()},
                                          expected=Revision(str(row['version'])), context=context)
         _confirmed(transaction.delete(KB, row['knowledge_id'], expected=Revision(str(row['version'])), context=context),
                     context, delete=True)

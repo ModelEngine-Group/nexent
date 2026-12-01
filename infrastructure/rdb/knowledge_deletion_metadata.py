@@ -33,6 +33,7 @@ knowledge = sa.Table(
     sa.Column('knowledge_id', sa.BigInteger, primary_key=True, comment='Existing owning knowledge base ID'),
     sa.Column('tenant_id', sa.String(100), comment='Existing tenant isolation key'),
     sa.Column('index_name', sa.String(100), comment='Existing logical knowledge index name'),
+    sa.Column('knowledge_name', sa.String(100), comment='Existing user-visible knowledge base name'),
     sa.Column('last_doc_update_time', _LocalWallTime(), comment='Existing local wall time used by the auto-summary scheduler'),
     sa.Column('create_time', sa.DateTime, comment='Existing creation audit time'),
     sa.Column('update_time', sa.DateTime, comment='Existing update audit time'),

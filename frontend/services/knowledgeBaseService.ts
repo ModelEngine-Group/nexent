@@ -2,6 +2,7 @@
 
 import type {
   DocumentDeletionStatus,
+  KnowledgeBaseDeletionProgress,
   KnowledgeBaseDeletionPreview,
 } from "@/types/knowledgeBase";
 // Unified encapsulation of knowledge base related API calls
@@ -1259,11 +1260,21 @@ class KnowledgeBaseService {
     }
   }
 
+  async getActiveDeletions(signal?: AbortSignal): Promise<KnowledgeBaseDeletionProgress[]> {
+    const response = await fetchWithErrorHandling(API_ENDPOINTS.knowledgeBase.activeDeletions, {
+      headers: getAuthHeaders(),
+      cache: "no-store",
+      signal,
+    });
+    const { deletions } = await response.json();
+    return Array.isArray(deletions) ? deletions : [];
+  }
+
   // Delete a knowledge base
   async deleteKnowledgeBase(
     id: string,
     onPending?: () => void
-  ): Promise<"pending" | void> {
+  ): Promise<"pending" | "blocked" | void> {
     try {
       // Use REST-style DELETE request to delete index
       const response = await fetch(
@@ -1280,9 +1291,9 @@ class KnowledgeBaseService {
         onPending?.();
         const endpoint = API_ENDPOINTS.knowledgeBase.deletionStatus(id, result.knowledge_id);
         const deadline = Date.now() + 120_000;
-        try {
-          while (Date.now() + 2_000 < deadline) {
-            await new Promise<void>((resolve) => setTimeout(resolve, 2_000));
+        while (Date.now() + 2_000 < deadline) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 2_000));
+          try {
             const statusResponse = await fetch(endpoint, {
               headers: getAuthHeaders(),
               cache: "no-store",
@@ -1293,10 +1304,11 @@ class KnowledgeBaseService {
               emitQuotaUsageChanged();
               return;
             }
-            if (status.status !== "pending") break;
+            if (statusResponse.ok && status.status === "blocked") return "blocked";
+            if (statusResponse.status === 401 || statusResponse.status === 403) break;
+          } catch (error) {
+            log.warn("Knowledge base deletion confirmation unavailable", error);
           }
-        } catch (error) {
-          log.warn("Knowledge base deletion confirmation unavailable", error);
         }
         return "pending";
       }

@@ -12,7 +12,7 @@ import pytest
 import sqlalchemy as sa
 from contracts.agentos_knowledge import KnowledgeJobState
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
-from management.services.knowledge_base.deletion_coordinator import DeletionCoordinator
+from management.services.knowledge_base.deletion_coordinator import DeletionCoordinator, DeletionReconciliationRequired
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,
@@ -131,12 +131,49 @@ async def test_unknown_submission_404_and_timeout_never_resubmit(setup):
         await s.coordinator.advance(s.s.intent.file_id, s.actor, context=context())
     assert s.row()['stage'] == 'DELETE_RUNTIME_SUBMITTING'
     s.client.inspect_knowledge_file.side_effect = RuntimeUpstreamError(404, b'missing', {})
-    assert (await s.coordinator.advance(s.s.intent.file_id, s.actor, context=context()))['stage'] == 'DELETE_RUNTIME_SUBMITTING'
+    with pytest.raises(DeletionReconciliationRequired):
+        await s.coordinator.advance(s.s.intent.file_id, s.actor, context=context())
+    assert s.row()['stage'] == 'DELETE_RUNTIME_SUBMITTING'
     s.client.inspect_knowledge_file.side_effect = RuntimeUpstreamError(403, b'denied', {})
     with pytest.raises(RuntimeUpstreamError):
         await s.coordinator.advance(s.s.intent.file_id, s.actor, context=context())
     assert s.client.delete_knowledge_file.await_count == 1
     s.source.assert_not_called()
+
+
+async def test_confirmed_missing_reserved_runtime_job_reuses_original_identity(setup):
+    s = setup
+    await s.coordinator.admit(s.s.intent, s.actor, context=context())
+    s.client.delete_knowledge_file.side_effect = [RuntimeServiceTimeoutError('uncertain'), s.child()]
+    with pytest.raises(RuntimeServiceTimeoutError):
+        await s.coordinator.advance(s.s.intent.file_id, s.actor, context=context())
+    assert s.row()['stage'] == 'DELETE_RUNTIME_SUBMITTING'
+    s.client.inspect_knowledge_file.side_effect = RuntimeUpstreamError(
+        404, b'{"code":"KNOWLEDGE_JOB_NOT_FOUND"}', {},
+    )
+    state = await s.coordinator.advance(s.s.intent.file_id, s.actor, context=context())
+    assert state['stage'] == 'DELETE_RUNTIME_PENDING'
+    initial, resumed = s.client.delete_knowledge_file.await_args_list
+    assert resumed == initial
+    s.cleanse.cancel_file.assert_called_once()
+    s.source.assert_not_called()
+    with pytest.raises(DeletionReconciliationRequired):
+        await s.coordinator.advance(s.s.intent.file_id, s.actor, context=context())
+    assert s.row()['stage'] == 'DELETE_RUNTIME_PENDING'
+    assert s.client.delete_knowledge_file.await_count == 2
+
+
+async def test_lost_submission_response_uses_existing_runtime_job_without_resubmitting(setup):
+    s = setup
+    await s.coordinator.admit(s.s.intent, s.actor, context=context())
+    s.client.delete_knowledge_file.side_effect = RuntimeServiceTimeoutError('uncertain')
+    with pytest.raises(RuntimeServiceTimeoutError):
+        await s.coordinator.advance(s.s.intent.file_id, s.actor, context=context())
+
+    s.client.inspect_knowledge_file.return_value = s.child()
+    state = await s.coordinator.advance(s.s.intent.file_id, s.actor, context=context())
+    assert state['stage'] == 'DELETE_RUNTIME_PENDING'
+    s.client.delete_knowledge_file.assert_awaited_once()
 
 
 async def test_source_only_does_not_access_runtime_or_cancel_cleanse(setup):
@@ -289,8 +326,9 @@ async def test_parent_deadline_closes_signed_agentos_http_client_and_next_call_o
         await s.coordinator.advance(s.s.intent.file_id, s.actor,
                                     context=replace(context(), deadline=monotonic() + .1))
     assert len(messages) == len(clients) == 1 and clients[0].is_closed and cancelled == [True]
-    pending = await s.coordinator.advance(s.s.intent.file_id, s.actor, context=context())
-    assert pending['stage'] == 'DELETE_RUNTIME_SUBMITTING'
+    with pytest.raises(DeletionReconciliationRequired):
+        await s.coordinator.advance(s.s.intent.file_id, s.actor, context=context())
+    assert s.row()['stage'] == 'DELETE_RUNTIME_SUBMITTING'
     assert len(messages) == len(clients) == 2 and all(client.is_closed for client in clients)
     s.source.assert_not_called()
 
