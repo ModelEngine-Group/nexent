@@ -35,6 +35,15 @@ export interface AidpOntologyEntityProperty {
   value?: string;
 }
 
+export interface AidpOntologyRelationEndpoint {
+  entity_id: string | null;
+  api_name?: string | null;
+  display_name?: string | null;
+  /** Edge id returned by AIDP; needed to delete this relation. */
+  relation_id?: string | null;
+  kind?: string | null;
+}
+
 export interface AidpOntologyEntity {
   entity_id: string | null;
   api_name: string;
@@ -44,13 +53,13 @@ export interface AidpOntologyEntity {
   type_id?: string | null;
   properties: AidpOntologyEntityProperty[];
   primary_properties: string[];
-  parent_entities: unknown[];
-  synonym_entities: unknown[];
-  child_entities?: unknown[];
+  parent_entities: AidpOntologyRelationEndpoint[];
+  synonym_entities: AidpOntologyRelationEndpoint[];
+  child_entities?: AidpOntologyRelationEndpoint[];
   /** Optional AIDP audit values; absent fields render as an em dash. */
   create_time?: string | number | null;
   update_time?: string | number | null;
-  /** Create-only: child relations failed after the entity itself was created. */
+  /** Create/update: entity saved but some relation writes failed. */
   relation_error?: string | null;
 }
 
@@ -66,22 +75,26 @@ export interface AidpOntologyEntityCreatePayload {
   display_name?: string;
   description?: string;
   properties?: AidpOntologyEntityProperty[];
-  /** AIDP create accepts up to 9 parent / synonym entity IDs. */
+  /** Parent/child/synonym entity ids; the BFF writes them as Relations. */
   parent_entities?: string[];
   synonym_entities?: string[];
-  /** Children exist only as is-a Relations; applied after the entity exists. */
   child_entities?: string[];
+}
+
+export interface AidpOntologyRelationAddition {
+  relation: "is" | "is-a";
+  source_id: string;
+  object_id: string;
 }
 
 export interface AidpOntologyEntityUpdatePayload {
   display_name?: string;
   description?: string;
   properties?: AidpOntologyEntityProperty[];
-  /** Translated to Relations create/delete by the BFF. */
-  parent_entities?: string[];
-  child_entities?: string[];
-  /** Stored in the `synonym` property by the BFF. */
-  synonym_entities?: string[];
+  /** Only the edges added by this edit. */
+  relation_additions?: AidpOntologyRelationAddition[];
+  /** Relation ids removed by this edit. */
+  removed_relation_ids?: string[];
 }
 
 export interface AidpOntologyBinding {

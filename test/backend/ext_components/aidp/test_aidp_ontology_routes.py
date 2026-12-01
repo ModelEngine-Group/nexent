@@ -109,7 +109,8 @@ def _patch_domain_helpers(monkeypatch):
         return None
 
     monkeypatch.setattr(routes, "_binding_count", binding_count)
-    monkeypatch.setattr(routes, "_reconcile_entity_relations", reconcile)
+    monkeypatch.setattr(routes, "_add_entity_relation", reconcile)
+    monkeypatch.setattr(routes, "_remove_entity_relation", reconcile)
     monkeypatch.setattr(
         routes,
         "_domain_summary",
@@ -621,6 +622,13 @@ def test_entity_create_defaults_display_name_and_property_type():
 
 def test_binding_and_relation_validation():
     assert ontology_models.OntologyBindingRequest(kb_id=" kb ").target_kb_id == "kb"
+    assert ontology_models.OntologyEntityUpdateRequest(
+        removed_relation_ids=["8"]
+    ).removed_relation_ids == ["8"]
+    with pytest.raises(ValidationError):
+        ontology_models.OntologyEntityUpdateRequest(
+            relation_additions=[{"relation": "is", "source_id": "1"}]
+        )
     with pytest.raises(ValidationError):
         ontology_models.OntologyRelationRequest(
             api_name="related",
@@ -764,53 +772,144 @@ def test_domain_count_failures_degrade(monkeypatch):
     ).status_code == 200
 
 
-def test_entity_relation_writeback_and_synonyms(monkeypatch):
+def test_entity_create_writes_relations_without_using_create_fields(monkeypatch):
     from ext_components.aidp.apps import aidp_ontology_domain_routes as routes
 
+    _patch_domain_helpers(monkeypatch)
     _allow_manager(monkeypatch)
-    monkeypatch.setattr(
-        routes, "_binding_count", lambda *_a, **_kw: _async(1)
-    )
+    captured: dict = {}
+    additions: list[tuple[str, str, str]] = []
 
-    async def failing_reconcile(*_a, **_kw):
-        raise RuntimeError("writeback failed")
+    def create(*args, **_kwargs):
+        captured.update(args[3])
+        return {"entity_id": "10"}
 
-    monkeypatch.setattr(routes, "_reconcile_entity_relations", failing_reconcile)
-    monkeypatch.setattr(
-        routes,
-        "create_ontology_entity_impl",
-        lambda *a, **kw: {"entity_id": "1"},
-    )
-    created = _client().post(
+    async def add_relation(*args, **_kwargs):
+        additions.append((args[3], args[4], args[5]))
+
+    monkeypatch.setattr(routes, "create_ontology_entity_impl", create)
+    monkeypatch.setattr(routes, "_add_entity_relation", add_relation)
+
+    response = _client().post(
         "/aidp-mgmt/ontology/domains/1/entities",
         headers=_bearer(),
         json={
             "api_name": "Phone",
+            "properties": [{"api_name": "price", "data_type": "float"}],
             "parent_entities": ["2"],
             "child_entities": ["3"],
+            "synonym_entities": ["4"],
         },
+    )
+    assert response.status_code == 200
+    assert response.json()["relation_error"] is None
+    assert "synonym_entities" not in captured
+    assert [item["api_name"] for item in captured["properties"]] == ["price"]
+    assert additions == [
+        ("is-a", "10", "2"),
+        ("is-a", "3", "10"),
+        ("is", "10", "4"),
+    ]
+
+
+def test_entity_create_reports_partial_relation_writeback(monkeypatch):
+    from ext_components.aidp.apps import aidp_ontology_domain_routes as routes
+
+    _patch_domain_helpers(monkeypatch)
+    _allow_manager(monkeypatch)
+    monkeypatch.setattr(
+        routes,
+        "create_ontology_entity_impl",
+        lambda *_a, **_kw: {"entity_id": "1"},
+    )
+
+    async def failing_relation(*_args, **_kwargs):
+        raise RuntimeError("writeback failed")
+
+    monkeypatch.setattr(routes, "_add_entity_relation", failing_relation)
+
+    created = _client().post(
+        "/aidp-mgmt/ontology/domains/1/entities",
+        headers=_bearer(),
+        json={"api_name": "Phone", "synonym_entities": ["4"]},
     )
     assert created.status_code == 200
     assert created.json()["relation_error"] == routes.ENTITY_RELATION_WRITEBACK_FAILED
 
-    async def ok_reconcile(*_a, **_kw):
-        return None
 
-    monkeypatch.setattr(routes, "_reconcile_entity_relations", ok_reconcile)
-    monkeypatch.setattr(
-        routes,
-        "update_ontology_entity_impl",
-        lambda *a, **kw: {"api_name": "Phone"},
-    )
-    updated = _client().patch(
+def test_entity_update_applies_relation_delta_without_scan(monkeypatch):
+    from ext_components.aidp.apps import aidp_ontology_domain_routes as routes
+
+    _patch_domain_helpers(monkeypatch)
+    _allow_manager(monkeypatch)
+    captured: dict = {}
+    additions: list[tuple[str, str, str]] = []
+    removals: list[str] = []
+
+    def update(*args, **_kwargs):
+        captured.update(args[4])
+        return {"api_name": "Phone"}
+
+    async def add_relation(*args, **_kwargs):
+        additions.append((args[3], args[4], args[5]))
+
+    async def remove_relation(*args, **_kwargs):
+        removals.append(args[3])
+
+    def unexpected_scan(*_args, **_kwargs):
+        raise AssertionError("relation update must not read current relations")
+
+    monkeypatch.setattr(routes, "update_ontology_entity_impl", update)
+    monkeypatch.setattr(routes, "_add_entity_relation", add_relation)
+    monkeypatch.setattr(routes, "_remove_entity_relation", remove_relation)
+    monkeypatch.setattr(routes, "list_ontology_relations_impl", unexpected_scan)
+
+    response = _client().patch(
         "/aidp-mgmt/ontology/domains/1/entities/1",
         headers=_bearer(),
         json={
-            "properties": [{"api_name": "price", "data_type": "float"}],
-            "synonym_entities": ["Mobile"],
+            "display_name": "Phone",
+            "relation_additions": [
+                {"relation": "is", "source_id": "1", "object_id": "2"},
+                {"relation": "is-a", "source_id": "3", "object_id": "1"},
+            ],
+            "removed_relation_ids": ["8"],
         },
     )
-    assert updated.status_code == 200
+    assert response.status_code == 200
+    assert response.json()["relation_error"] is None
+    assert "relation_additions" not in captured
+    assert "removed_relation_ids" not in captured
+    assert additions == [
+        ("is", "1", "2"),
+        ("is-a", "3", "1"),
+    ]
+    assert removals == ["8"]
+
+
+def test_relation_maps_attach_relation_ids_to_all_relation_kinds():
+    from ext_components.aidp.apps import aidp_ontology_common as common
+
+    parents, children, synonyms = common._relation_maps(
+        [
+            {
+                "relation_id": "8",
+                "api_name": "is",
+                "subject_entity": {"entity_id": "1", "display_name": "A"},
+                "object_entity": {"entity_id": "2", "display_name": "B"},
+            },
+            {
+                "relation_id": "9",
+                "api_name": "is-a",
+                "subject_entity": {"entity_id": "3", "display_name": "C"},
+                "object_entity": {"entity_id": "1", "display_name": "A"},
+            },
+        ]
+    )
+    assert parents["3"][0]["relation_id"] == "9"
+    assert children["1"][0]["relation_id"] == "9"
+    assert synonyms["1"][0]["relation_id"] == "8"
+    assert synonyms["2"][0]["relation_id"] == "8"
 
 
 class _Code:

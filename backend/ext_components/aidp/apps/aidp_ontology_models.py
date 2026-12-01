@@ -72,9 +72,9 @@ class OntologyEntityCreateRequest(BaseModel):
     display_name: EntityName | None = None
     description: EntityDescription | None = None
     properties: list[EntityPropertyRequest] = Field(default_factory=list)
-    parent_entities: list[str] = Field(default_factory=list)
-    synonym_entities: list[str] = Field(default_factory=list)
-    child_entities: list[str] = Field(default_factory=list)
+    parent_entities: list[NumericId] = Field(default_factory=list)
+    synonym_entities: list[NumericId] = Field(default_factory=list)
+    child_entities: list[NumericId] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_properties(self):
@@ -84,12 +84,22 @@ class OntologyEntityCreateRequest(BaseModel):
         return self
 
 
+class OntologyRelationAdditionRequest(BaseModel):
+    """One relation edge to create after the entity write."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    relation: Literal["is", "is-a"]
+    source_id: NumericId
+    object_id: NumericId
+
+
 class OntologyEntityUpdateRequest(BaseModel):
     """Fields accepted for an existing entity.
 
-    ``parent_entities``/``child_entities`` are not part of AIDP's entity PATCH;
-    they are translated into Relations create/delete calls by the handler.
-    ``synonym_entities`` is likewise applied through the ``synonym`` property.
+    Relation edits are sent as deltas. AIDP's entity PATCH ignores relation
+    fields, so the handler calls Relations PUT/DELETE directly and never
+    reads the current relation set.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -98,13 +108,14 @@ class OntologyEntityUpdateRequest(BaseModel):
     description: EntityDescription | None = None
     properties: list[EntityPropertyRequest] | None = None
     primary_properties: list[str] | None = None
-    parent_entities: list[str] | None = None
-    child_entities: list[str] | None = None
-    synonym_entities: list[str] | None = None
+    relation_additions: list[OntologyRelationAdditionRequest] = Field(
+        default_factory=list
+    )
+    removed_relation_ids: list[NumericId] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def require_change(self):
-        if not self.model_dump(exclude_none=True):
+        if not self.model_dump(exclude_none=True, exclude_defaults=True):
             raise ValueError("at least one field must be provided")
         return self
 

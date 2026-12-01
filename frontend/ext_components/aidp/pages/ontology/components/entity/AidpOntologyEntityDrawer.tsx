@@ -25,7 +25,11 @@ import {
 import dayjs, { type Dayjs } from "dayjs";
 
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
-import { aidpRelationName, aidpRelationId } from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
+import {
+  aidpRelationId,
+  aidpRelationLinkId,
+  aidpRelationName,
+} from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import {
   ENTITY_API_NAME_MAX_CHARS,
@@ -39,6 +43,8 @@ import {
 import type {
   AidpOntologyEntity,
   AidpOntologyEntityProperty,
+  AidpOntologyRelationAddition,
+  AidpOntologyRelationEndpoint,
 } from "@/ext_components/aidp/shared/types/ontology";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
 import AidpOntologyFieldLabel from "@/ext_components/aidp/shared/components/AidpOntologyFieldLabel";
@@ -82,6 +88,36 @@ const RELATION_LIMIT = { parent: 9, synonym: 9, child: 100 } as const;
 
 /** AIDP api_name rule: letter first, then letters/digits/underscores, no trailing underscore. */
 const API_NAME_PATTERN = /^[A-Za-z](?:[A-Za-z0-9_]*[A-Za-z0-9])?$/;
+
+type RelationLinkMap = Map<string, string>;
+
+const buildRelationLinkMap = (
+  values: AidpOntologyRelationEndpoint[] | undefined
+): RelationLinkMap => {
+  const links: RelationLinkMap = new Map();
+  for (const value of values ?? []) {
+    const entityId = aidpRelationId(value);
+    const relationId = aidpRelationLinkId(value);
+    if (entityId && relationId) links.set(entityId, relationId);
+  }
+  return links;
+};
+
+const buildRelationDelta = (
+  selectedIds: string[],
+  initialLinks: RelationLinkMap,
+  makeAddition: (targetId: string) => AidpOntologyRelationAddition
+) => {
+  const selected = new Set(selectedIds);
+  return {
+    additions: selectedIds
+      .filter((targetId) => !initialLinks.has(targetId))
+      .map(makeAddition),
+    removedRelationIds: Array.from(initialLinks.entries())
+      .filter(([targetId]) => !selected.has(targetId))
+      .map(([, relationId]) => relationId),
+  };
+};
 
 const DATA_TYPE_OPTIONS: PropertyDataType[] = [
   "str",
@@ -280,26 +316,37 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
     [assignedTypeId, relationOptions]
   );
 
-  const synonymOptions = useMemo(
-    () =>
-      (allEntitiesQuery.data?.value ?? [])
-        .filter((item) => item.kind !== "type")
-        .map((item) => ({
-          value: item.display_name || item.api_name,
-          label: item.display_name || item.api_name,
-        }))
-        .filter((item) => item.value),
-    [allEntitiesQuery.data?.value]
-  );
+  const synonymOptions = useMemo(() => {
+    const options = new Map<string, string>();
+    for (const item of entity?.synonym_entities ?? []) {
+      const value = aidpRelationId(item);
+      if (value) options.set(value, aidpRelationName(item));
+    }
+    for (const item of allEntitiesQuery.data?.value ?? []) {
+      if (item.kind === "type") continue;
+      if (
+        entity?.entity_id &&
+        String(item.entity_id) === String(entity.entity_id)
+      ) {
+        continue;
+      }
+      const value = aidpRelationId(item.entity_id);
+      if (value) options.set(value, item.display_name || item.api_name);
+    }
+    return Array.from(options, ([value, label]) => ({ value, label }));
+  }, [allEntitiesQuery.data?.value, entity]);
 
-  const initialParentIds = useMemo(
-    () =>
-      (entity?.parent_entities ?? []).map((item) => aidpRelationId(item)).filter(Boolean).sort(),
+  const initialParentLinks = useMemo(
+    () => buildRelationLinkMap(entity?.parent_entities),
     [entity?.parent_entities]
   );
-  const initialChildIds = useMemo(
-    () => (entity?.child_entities ?? []).map((item) => aidpRelationId(item)).filter(Boolean).sort(),
+  const initialChildLinks = useMemo(
+    () => buildRelationLinkMap(entity?.child_entities),
     [entity?.child_entities]
+  );
+  const initialSynonymLinks = useMemo(
+    () => buildRelationLinkMap(entity?.synonym_entities),
+    [entity?.synonym_entities]
   );
 
   const relationConflictRule = (peer: "demo_parents" | "demo_children") => ({
@@ -314,17 +361,13 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
 
   const initialProperties = useMemo<PropertyFormValue[]>(
     () =>
-      (entity?.properties ?? [])
-        // Synonyms live in their own control; keep them out of the extension
-        // property rows so they are not edited twice.
-        .filter((property) => property.api_name !== "synonym")
-        .map((property) => ({
-          name: property.display_name || property.api_name,
-          api_name: property.api_name,
-          data_type: toDataType(property.data_type),
-          value: property.value ?? "",
-          range: property.range ?? "",
-        })),
+      (entity?.properties ?? []).map((property) => ({
+        name: property.display_name || property.api_name,
+        api_name: property.api_name,
+        data_type: toDataType(property.data_type),
+        value: property.value ?? "",
+        range: property.range ?? "",
+      })),
     [entity?.properties]
   );
 
@@ -342,7 +385,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
         .map((item) => aidpRelationId(item))
         .filter(Boolean),
       demo_synonyms: (entity?.synonym_entities ?? [])
-        .map((item) => aidpRelationName(item))
+        .map((item) => aidpRelationId(item))
         .filter(Boolean),
       demo_children: (entity?.child_entities ?? [])
         .map((item) => aidpRelationId(item))
@@ -385,41 +428,80 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
           ? { range: (property.range ?? "").trim() }
           : {}),
       }));
-    // Synonyms are a `synonym` property in the confirmed AIDP contract, not a
-    // relation; keep the select but fold it into the property list on save.
-    const synonyms = (values.demo_synonyms ?? [])
-      .map((item) => String(item).trim())
-      .filter(Boolean);
-    if (synonyms.length) {
-      properties.push({
-        api_name: "synonym",
-        display_name: "synonym",
-        value: synonyms.join("、"),
-      });
-    }
     const parentIds = (values.demo_parents ?? []).filter(Boolean);
+    const synonymIds = (values.demo_synonyms ?? []).filter(Boolean);
     const childIds = (values.demo_children ?? []).filter(Boolean);
 
     setSaving(true);
     setErrorMessage(null);
     try {
       if (entity?.entity_id) {
-        const parentIdsChanged =
-          JSON.stringify([...parentIds].sort()) !==
-          JSON.stringify(initialParentIds);
-        const childIdsChanged =
-          JSON.stringify([...childIds].sort()) !==
-          JSON.stringify(initialChildIds);
-        await aidpOntologyService.updateEntity(domainId, entity.entity_id, {
-          display_name: displayNameValue,
-          description: values.description?.trim() ?? "",
-          properties,
-          // Only send relation fields that actually changed so a plain edit
-          // does not trigger an extra Relations read/write round trip.
-          ...(parentIdsChanged ? { parent_entities: parentIds } : {}),
-          ...(childIdsChanged ? { child_entities: childIds } : {}),
-        });
-        message.success(t("aidpKnowledge.ontologyEntityUpdated"));
+        const entityId = entity.entity_id;
+        const parentDelta = buildRelationDelta(
+          parentIds,
+          initialParentLinks,
+          (targetId) => ({
+            relation: "is-a",
+            source_id: entityId,
+            object_id: targetId,
+          })
+        );
+        const childDelta = buildRelationDelta(
+          childIds,
+          initialChildLinks,
+          (targetId) => ({
+            relation: "is-a",
+            source_id: targetId,
+            object_id: entityId,
+          })
+        );
+        const synonymDelta = buildRelationDelta(
+          synonymIds,
+          initialSynonymLinks,
+          (targetId) => ({
+            relation: "is",
+            source_id: entityId,
+            object_id: targetId,
+          })
+        );
+        const relationAdditions = [
+          ...parentDelta.additions,
+          ...childDelta.additions,
+          ...synonymDelta.additions,
+        ];
+        const removedRelationIds = Array.from(
+          new Set([
+            ...parentDelta.removedRelationIds,
+            ...childDelta.removedRelationIds,
+            ...synonymDelta.removedRelationIds,
+          ])
+        );
+        const updated = await aidpOntologyService.updateEntity(
+          domainId,
+          entityId,
+          {
+            display_name: displayNameValue,
+            description: values.description?.trim() ?? "",
+            properties,
+            ...(relationAdditions.length
+              ? { relation_additions: relationAdditions }
+              : {}),
+            ...(removedRelationIds.length
+              ? { removed_relation_ids: removedRelationIds }
+              : {}),
+          }
+        );
+        if (updated.relation_error) {
+          const reason =
+            updated.relation_error === "ENTITY_RELATION_WRITEBACK_FAILED"
+              ? t("aidpKnowledge.ontologyEntityRelationWritebackFailed")
+              : updated.relation_error;
+          message.warning(
+            t("aidpKnowledge.ontologyEntityRelationPartial", { reason })
+          );
+        } else {
+          message.success(t("aidpKnowledge.ontologyEntityUpdated"));
+        }
       } else {
         const created = await aidpOntologyService.createEntity(domainId, {
           api_name: apiNameValue,
@@ -427,6 +509,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
           description: values.description?.trim() ?? "",
           properties,
           ...(parentIds.length ? { parent_entities: parentIds } : {}),
+          ...(synonymIds.length ? { synonym_entities: synonymIds } : {}),
           ...(childIds.length ? { child_entities: childIds } : {}),
         });
         if (created.relation_error) {
@@ -497,7 +580,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
             .map((item) => aidpRelationId(item))
             .filter(Boolean),
           demo_synonyms: (entity?.synonym_entities ?? [])
-            .map((item) => aidpRelationName(item))
+            .map((item) => aidpRelationId(item))
             .filter(Boolean),
           demo_children: (entity?.child_entities ?? [])
             .map((item) => aidpRelationId(item))

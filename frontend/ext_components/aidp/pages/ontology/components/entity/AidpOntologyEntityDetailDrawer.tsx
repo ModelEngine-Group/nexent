@@ -45,9 +45,7 @@ const AidpOntologyEntityDetailDrawer: React.FC<
   AidpOntologyEntityDetailDrawerProps
 > = ({ open, entity, onClose, onEdit, onDelete }) => {
   const { t } = useTranslation();
-  const properties = (entity?.properties ?? []).filter(
-    (property) => property.api_name !== "synonym"
-  );
+  const properties = entity?.properties ?? [];
 
   const renderRelations = (values: unknown[] | undefined) => {
     if (!values || values.length === 0) {

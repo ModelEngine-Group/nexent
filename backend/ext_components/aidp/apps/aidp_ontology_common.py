@@ -228,43 +228,45 @@ def _entity_summary(
 
 def _relation_maps(
     relations: list[dict[str, Any]],
-) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
-    """Map is-a relations into parent/children endpoints keyed by entity id.
+) -> tuple[
+    dict[str, list[dict[str, Any]]],
+    dict[str, list[dict[str, Any]]],
+    dict[str, list[dict[str, Any]]],
+]:
+    """Map relations into parent, child and synonym endpoints.
 
-    Confirmed semantics: subject_entity is the child, object_entity the parent.
+    ``is-a`` is directional: subject_entity is the child, object_entity the
+    parent. ``is`` is symmetric, so each endpoint appears under the other
+    entity. Every endpoint carries the relation id used by DELETE.
     """
+
+    def endpoint(value: dict[str, Any], relation: dict[str, Any]) -> dict[str, Any]:
+        return {**value, "relation_id": relation.get("relation_id")}
+
     parents: dict[str, list[dict[str, Any]]] = {}
     children: dict[str, list[dict[str, Any]]] = {}
+    synonyms: dict[str, list[dict[str, Any]]] = {}
     for relation in relations:
-        if str(relation.get("api_name") or "").lower() not in ("is-a", "is_a"):
-            continue
+        api_name = str(relation.get("api_name") or "").lower()
         subject = relation.get("subject_entity") or {}
         obj = relation.get("object_entity") or {}
-        child_id = subject.get("entity_id")
-        parent_id = obj.get("entity_id")
-        if child_id:
-            parents.setdefault(str(child_id), []).append(obj)
-        if parent_id:
-            children.setdefault(str(parent_id), []).append(subject)
-    return parents, children
-
-
-def _synonym_values(item: dict[str, Any]) -> list[str]:
-    """Extract synonym values from the entity's `synonym` property list."""
-    values: list[str] = []
-    for prop in item.get("properties") or []:
-        if not isinstance(prop, dict):
-            continue
-        if prop.get("api_name") != "synonym":
-            continue
-        raw = prop.get("value")
-        if isinstance(raw, str) and raw.strip():
-            values.extend(
-                part.strip()
-                for part in raw.replace("，", "、").split("、")
-                if part.strip()
-            )
-    return values
+        subject_id = subject.get("entity_id")
+        object_id = obj.get("entity_id")
+        if api_name in ("is-a", "is_a"):
+            if subject_id:
+                parents.setdefault(str(subject_id), []).append(endpoint(obj, relation))
+            if object_id:
+                children.setdefault(str(object_id), []).append(
+                    endpoint(subject, relation)
+                )
+        elif api_name == "is":
+            if subject_id:
+                synonyms.setdefault(str(subject_id), []).append(endpoint(obj, relation))
+            if object_id:
+                synonyms.setdefault(str(object_id), []).append(
+                    endpoint(subject, relation)
+                )
+    return parents, children, synonyms
 
 
 async def _list_all_relations(
@@ -321,7 +323,7 @@ async def _enrich_entity_rows(
     except AppException as error:
         logger.warning("AIDP relations unavailable for domain %s: %s", domain_id, error)
         relation_rows = []
-    parents, children = _relation_maps(relation_rows)
+    parents, children, synonyms = _relation_maps(relation_rows)
     semaphore = asyncio.Semaphore(5)
 
     async def load_detail(row: dict[str, Any]) -> dict[str, Any] | None:
@@ -371,12 +373,11 @@ async def _enrich_entity_rows(
         row = dict(row)
         row["parent_entities"] = parents.get(str(entity_id), [])
         row["child_entities"] = children.get(str(entity_id), [])
+        row["synonym_entities"] = synonyms.get(str(entity_id), [])
         row["detail_loaded"] = detail is not None and isinstance(
             detail.get("properties"), list
         )
-        if detail is None:
-            row["synonym_entities"] = []
-        else:
+        if detail is not None:
             if isinstance(detail.get("properties"), list):
                 row["properties"] = detail["properties"]
             for field in (
@@ -387,94 +388,55 @@ async def _enrich_entity_rows(
             ):
                 if detail.get(field) is not None:
                     row[field] = detail[field]
-            row["synonym_entities"] = [
-                {"api_name": value, "display_name": value}
-                for value in _synonym_values(detail)
-            ]
         enriched.append(row)
     return enriched
 
 
-async def _reconcile_entity_relations(
+async def _add_entity_relation(
     server_url: str,
     api_key: str,
     domain_id: str,
-    entity_id: str,
-    kind: str,
-    *,
-    parent_ids: list[str] | None,
-    child_ids: list[str] | None,
+    relation: str,
+    source_id: str,
+    object_id: str,
 ) -> None:
-    """Make this entity's is-a relations match the requested endpoint ids.
+    """Create one entity-to-entity relation; no current-state lookup."""
+    await run_blocking(
+        "aidp-ontology-relation-create",
+        create_ontology_relation_impl,
+        server_url,
+        api_key,
+        domain_id,
+        {
+            "api_name": relation,
+            "display_name": f"{source_id}_{object_id}",
+            "source_kind": "entity",
+            "source_id": int(source_id),
+            "object_kind": "entity",
+            "object_id": int(object_id),
+        },
+        lane="control-io",
+        owner="config",
+    )
 
-    AIDP's entity PATCH does not accept parent/child fields, so an edit that
-    changes them has to diff Relations and create/delete rows explicitly.
-    """
-    if parent_ids is None and child_ids is None:
-        return
-    relations = await _list_all_relations(server_url, api_key, domain_id, page_size=100)
-    current_parents: dict[str, dict[str, Any]] = {}
-    current_children: dict[str, dict[str, Any]] = {}
-    for relation in relations:
-        if str(relation.get("api_name") or "").lower() not in ("is-a", "is_a"):
-            continue
-        subject = relation.get("subject_entity") or {}
-        obj = relation.get("object_entity") or {}
-        if str(subject.get("entity_id")) == str(entity_id):
-            current_parents[str(obj.get("entity_id"))] = relation
-        if str(obj.get("entity_id")) == str(entity_id):
-            current_children[str(subject.get("entity_id"))] = relation
 
-    async def create_link(
-        subject_id: str, subject_kind: str, object_id: str, object_kind: str
-    ) -> None:
-        await run_blocking(
-            "aidp-ontology-relation-create",
-            create_ontology_relation_impl,
-            server_url,
-            api_key,
-            domain_id,
-            {
-                "api_name": "is-a",
-                "display_name": f"{subject_id}_{object_id}",
-                "source_kind": subject_kind,
-                "source_id": int(subject_id),
-                "object_kind": object_kind,
-                "object_id": int(object_id),
-            },
-            lane="control-io",
-            owner="config",
-        )
-
-    async def remove_link(relation: dict[str, Any]) -> None:
-        relation_id = relation.get("relation_id")
-        if relation_id is None:
-            return
-        await run_blocking(
-            "aidp-ontology-relation-delete",
-            delete_ontology_relation_impl,
-            server_url,
-            api_key,
-            domain_id,
-            str(relation_id),
-            lane="control-io",
-            owner="config",
-        )
-
-    if parent_ids is not None:
-        desired = {str(item) for item in parent_ids if str(item)}
-        for stale_id, relation in current_parents.items():
-            if stale_id not in desired:
-                await remove_link(relation)
-        for parent_id in desired - set(current_parents):
-            await create_link(str(entity_id), kind, parent_id, "entity")
-    if child_ids is not None:
-        desired = {str(item) for item in child_ids if str(item)}
-        for stale_id, relation in current_children.items():
-            if stale_id not in desired:
-                await remove_link(relation)
-        for child_id in desired - set(current_children):
-            await create_link(child_id, "entity", str(entity_id), kind)
+async def _remove_entity_relation(
+    server_url: str,
+    api_key: str,
+    domain_id: str,
+    relation_id: str,
+) -> None:
+    """Delete one relation by the id returned by AIDP."""
+    await run_blocking(
+        "aidp-ontology-relation-delete",
+        delete_ontology_relation_impl,
+        server_url,
+        api_key,
+        domain_id,
+        relation_id,
+        lane="control-io",
+        owner="config",
+    )
 
 
 def _rule_summary(item: dict[str, Any]) -> dict[str, Any]:

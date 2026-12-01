@@ -16,12 +16,13 @@ from nexent.core.concurrency import run_blocking
 from contracts.errors.exceptions import AppException
 from ext_components.aidp.apps.aidp_mgmt_common import _auth, _credentials
 from ext_components.aidp.apps.aidp_ontology_common import (
+    _add_entity_relation,
     _binding_count,
     _domain_summary,
     _enrich_entity_rows,
     _entity_summary,
     _optional_count,
-    _reconcile_entity_relations,
+    _remove_entity_relation,
 )
 from ext_components.aidp.apps.aidp_ontology_models import (
     OntologyDomainRequest,
@@ -318,9 +319,9 @@ async def create_ontology_entity(
         ],
     }
 
-    parent_ids = [int(item) for item in body.parent_entities]
-    if body.synonym_entities:
-        payload["synonym_entities"] = [int(item) for item in body.synonym_entities]
+    parent_ids = [str(item) for item in body.parent_entities]
+    child_ids = [str(item) for item in body.child_entities]
+    synonym_ids = [str(item) for item in body.synonym_entities]
 
     result = await run_blocking(
         "aidp-ontology-entity-create",
@@ -333,29 +334,37 @@ async def create_ontology_entity(
         owner="config",
     )
     entity_id = result.get("entity_id") or result.get("id") or result.get("type_id")
-    # The create contract has no child list, and its auto-created parent links
-    # have an empty display_name. Write both relation sets explicitly so an
-    # export -> import round trip keeps a valid relation name. A failed
-    # writeback must not hide the fact that the entity itself was created.
+    # Relations are written explicitly for every kind of edge so create and
+    # edit share one contract and relation display_name is never empty. A
+    # failed writeback must not hide the fact that the entity itself exists.
     relation_error: str | None = None
-    if entity_id is not None and (parent_ids or body.child_entities):
-        try:
-            await _reconcile_entity_relations(
-                server_url,
-                api_key,
-                domain_id,
-                str(entity_id),
-                "entity",
-                parent_ids=[str(item) for item in parent_ids] or None,
-                child_ids=body.child_entities or None,
-            )
-        except Exception as exc:  # noqa: BLE001 - surface a partial success
-            logger.warning(
-                "AIDP relation writeback failed for entity %s: %s",
-                entity_id,
-                exc,
-            )
-            relation_error = ENTITY_RELATION_WRITEBACK_FAILED
+    if entity_id is not None:
+        entity_id_value = str(entity_id)
+        additions = [
+            ("is-a", entity_id_value, parent_id) for parent_id in parent_ids
+        ] + [
+            ("is-a", child_id, entity_id_value) for child_id in child_ids
+        ] + [
+            ("is", entity_id_value, synonym_id) for synonym_id in synonym_ids
+        ]
+        if additions:
+            try:
+                for relation, source_id, object_id in additions:
+                    await _add_entity_relation(
+                        server_url,
+                        api_key,
+                        domain_id,
+                        relation,
+                        source_id,
+                        object_id,
+                    )
+            except Exception as exc:  # noqa: BLE001 - surface a partial success
+                logger.warning(
+                    "AIDP relation writeback failed for entity %s: %s",
+                    entity_id,
+                    exc,
+                )
+                relation_error = ENTITY_RELATION_WRITEBACK_FAILED
     summary = _entity_summary(
         result,
         entity_id=str(entity_id) if entity_id is not None else None,
@@ -408,10 +417,10 @@ async def update_ontology_entity(
 ) -> JSONResponse:
     user_id, tenant_id = await _auth(request)
     _require_ontology_manager(user_id, tenant_id)
-    payload = body.model_dump(exclude_none=True)
-    parent_ids = payload.pop("parent_entities", None)
-    child_ids = payload.pop("child_entities", None)
-    synonyms = payload.pop("synonym_entities", None)
+    payload = body.model_dump(
+        exclude_none=True,
+        exclude={"relation_additions", "removed_relation_ids"},
+    )
     if "properties" in payload:
         payload["properties"] = [
             {
@@ -423,48 +432,61 @@ async def update_ontology_entity(
             }
             for item in payload["properties"]
         ]
-    if synonyms is not None:
-        # AIDP has no synonym write field; synonyms live in a `synonym`
-        # property and are replaced together with the other properties.
-        properties = [
-            item
-            for item in payload.get("properties") or []
-            if item.get("api_name") != "synonym"
-        ]
-        if synonyms:
-            properties.append(
-                {
-                    "api_name": "synonym",
-                    "data_type": "string",
-                    "value": "、".join(str(item) for item in synonyms),
-                }
-            )
-        payload["properties"] = properties
     server_url, api_key = _credentials()
-    result = await run_blocking(
-        "aidp-ontology-entity-update",
-        update_ontology_entity_impl,
-        server_url,
-        api_key,
-        domain_id,
-        entity_id,
-        payload,
-        lane="control-io",
-        owner="config",
-    )
-    await _reconcile_entity_relations(
-        server_url,
-        api_key,
-        domain_id,
-        entity_id,
-        "entity",
-        parent_ids=parent_ids,
-        child_ids=child_ids,
-    )
-    return JSONResponse(
-        status_code=HTTPStatus.OK,
-        content=_entity_summary(result, entity_id=entity_id),
-    )
+    if payload:
+        result = await run_blocking(
+            "aidp-ontology-entity-update",
+            update_ontology_entity_impl,
+            server_url,
+            api_key,
+            domain_id,
+            entity_id,
+            payload,
+            lane="control-io",
+            owner="config",
+        )
+    else:
+        result = await run_blocking(
+            "aidp-ontology-entity-get",
+            get_ontology_entity_impl,
+            server_url,
+            api_key,
+            domain_id,
+            entity_id,
+            lane="control-io",
+            owner="config",
+        )
+    # The caller already computed the delta from the detail response; apply
+    # it directly instead of reading Relations back to diff. A failed relation
+    # write leaves the entity fields saved, so report a partial success.
+    relation_error: str | None = None
+    try:
+        for addition in body.relation_additions:
+            await _add_entity_relation(
+                server_url,
+                api_key,
+                domain_id,
+                addition.relation,
+                addition.source_id,
+                addition.object_id,
+            )
+        for relation_id in body.removed_relation_ids:
+            await _remove_entity_relation(
+                server_url,
+                api_key,
+                domain_id,
+                relation_id,
+            )
+    except Exception as exc:  # noqa: BLE001 - surface a partial success
+        logger.warning(
+            "AIDP relation writeback failed for entity %s: %s",
+            entity_id,
+            exc,
+        )
+        relation_error = ENTITY_RELATION_WRITEBACK_FAILED
+    summary = _entity_summary(result, entity_id=entity_id)
+    summary["relation_error"] = relation_error
+    return JSONResponse(status_code=HTTPStatus.OK, content=summary)
 
 
 @aidp_ontology_domain_router.delete("/domains/{domain_id}/entities/{entity_id}")

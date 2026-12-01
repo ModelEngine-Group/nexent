@@ -8140,7 +8140,7 @@
   "aidpKnowledge.ontologyEntityPropertyTypeMultiText": "Multi-text",
   "aidpKnowledge.ontologyEntityPropertyValue": "Property value",
   "aidpKnowledge.ontologyEntityRelationConflict": "The same entity cannot be both a parent and a child",
-  "aidpKnowledge.ontologyEntityRelationPartial": "The entity was created, but writing child relations failed: {{reason}}",
+  "aidpKnowledge.ontologyEntityRelationPartial": "The entity was saved, but some relations could not be written: {{reason}}",
   "aidpKnowledge.ontologyEntityRelationWritebackFailed": "Relations could not be written. Try again later.",
   "aidpKnowledge.ontologyEntityRelationScanGap": "Parent/child relations are matched after paging through all relations in the ontology. AIDP has no per-entity relation filter, so domains with many relations load more slowly.",
   "aidpKnowledge.ontologyEntityRelations": "Entity relations",

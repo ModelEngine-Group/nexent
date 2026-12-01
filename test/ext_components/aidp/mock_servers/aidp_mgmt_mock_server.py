@@ -548,6 +548,16 @@ def _seed_ontology_data() -> None:
                 {"api_name": "price", "display_name": "价格", "value": "6999"},
             ],
         ),
+        entity(
+            "203",
+            "Phone",
+            "手机",
+            "entity",
+            "智能手机的同义实体",
+            properties=[
+                {"api_name": "price", "display_name": "价格", "value": "3999"},
+            ],
+        ),
     ]
     _ONTOLOGY_ENTITIES["1"][0].update(
         {
@@ -573,8 +583,9 @@ def _seed_ontology_data() -> None:
     )
     _ONTOLOGY_RELATIONS["1"] = [
         {
-            "api_name": "belongs_to",
-            "display_name": "属于类目",
+            "relation_id": 1,
+            "api_name": "is-a",
+            "display_name": "201_101",
             "source_api_name": "Smartphone",
             "source_kind": "entity",
             "object_api_name": "Category",
@@ -582,12 +593,23 @@ def _seed_ontology_data() -> None:
             "source_ids": [],
         },
         {
-            "api_name": "belongs_to",
-            "display_name": "属于类目",
+            "relation_id": 2,
+            "api_name": "is-a",
+            "display_name": "202_101",
             "source_api_name": "Notebook",
             "source_kind": "entity",
             "object_api_name": "Category",
             "object_kind": "type",
+            "source_ids": [],
+        },
+        {
+            "relation_id": 3,
+            "api_name": "is",
+            "display_name": "201_203",
+            "source_api_name": "Smartphone",
+            "source_kind": "entity",
+            "object_api_name": "Phone",
+            "object_kind": "entity",
             "source_ids": [],
         },
     ]
@@ -5116,7 +5138,10 @@ def list_ontology_entities(
         else None
     )
     return {
-        "items": [_public_entity(item) for item in page_items],
+        "items": [
+            _public_entity_with_relations(str(domain_id), item)
+            for item in page_items
+        ],
         "page": page,
         "page_size": page_size,
         "total": total,
@@ -5187,7 +5212,7 @@ def get_ontology_entity(
         if str(item.get("entity_id")) == str(entity_id):
             # Confirmed contract: named `entity` wrapper, no id inside, and a
             # permanently empty neighbor list.
-            entity = _public_entity(item)
+            entity = _public_entity_with_relations(str(domain_id), item)
             entity.pop("entity_id", None)
             return {"entity": entity, "neighbor": []}
     raise HTTPException(status_code=404, detail="Entity not found")
@@ -5736,6 +5761,44 @@ def _relation_rows(domain_id: str, relation_type: Optional[str]) -> List[Dict[st
             }
         )
     return rows
+
+
+def _entity_relation_columns(
+    domain_id: str, entity_id: Any
+) -> Dict[str, List[Dict[str, Any]]]:
+    parents: List[Dict[str, Any]] = []
+    children: List[Dict[str, Any]] = []
+    synonyms: List[Dict[str, Any]] = []
+    for relation in _relation_rows(domain_id, None):
+        api_name = str(relation.get("api_name") or "").lower()
+        subject = relation.get("subject_entity") or {}
+        obj = relation.get("object_entity") or {}
+        subject_id = subject.get("entity_id")
+        object_id = obj.get("entity_id")
+        relation_id = relation.get("relation_id")
+        if api_name in ("is-a", "is_a"):
+            if str(subject_id) == str(entity_id):
+                parents.append({**obj, "relation_id": relation_id})
+            if str(object_id) == str(entity_id):
+                children.append({**subject, "relation_id": relation_id})
+        elif api_name == "is":
+            if str(subject_id) == str(entity_id):
+                synonyms.append({**obj, "relation_id": relation_id})
+            if str(object_id) == str(entity_id):
+                synonyms.append({**subject, "relation_id": relation_id})
+    return {
+        "parent_entities": parents,
+        "child_entities": children,
+        "synonym_entities": synonyms,
+    }
+
+
+def _public_entity_with_relations(
+    domain_id: str, item: Dict[str, Any]
+) -> Dict[str, Any]:
+    entity = _public_entity(item)
+    entity.update(_entity_relation_columns(domain_id, item.get("entity_id")))
+    return entity
 
 
 @app.get(f"{_ONTOLOGY_PREFIX}/{{domain_id}}/Relations")
