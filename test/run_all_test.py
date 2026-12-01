@@ -5,10 +5,10 @@ import os
 import re
 import subprocess
 import sys
+import sysconfig
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from xml.etree import ElementTree
 
 
 logger = logging.getLogger("run_all_test")
@@ -18,25 +18,7 @@ console_handler.setLevel(logging.INFO)
 console_handler.setFormatter(logging.Formatter("%(message)s"))
 logger.addHandler(console_handler)
 
-# These files have been verified to share a pytest process and produce the same
-# results and branch coverage as separate invocations.
-_BATCHABLE_TEST_FILES = frozenset(
-    f"test/backend/consts/test_{name}.py"
-    for name in (
-        "a2a_models",
-        "agent",
-        "error_code",
-        "error_message",
-        "evaluation_report_labels",
-        "evaluation_set_limits",
-        "external_memory_consts",
-        "knowledge_scope_models",
-        "similarity_threshold_config",
-        "tool_labels",
-        "tool_validation_language",
-        "workbench_deployment_defaults",
-    )
-)
+_PYTEST_PLUGINS = ("pytest_cov", "asyncio", "anyio", "pytest_mock")
 
 
 def _has_module(module_name: str) -> bool:
@@ -45,9 +27,11 @@ def _has_module(module_name: str) -> bool:
 
 def check_required_packages() -> None:
     required = {
+        "anyio": "anyio",
         "pytest_cov": "pytest-cov",
         "coverage": "coverage",
         "pytest_asyncio": "pytest-asyncio",
+        "pytest_mock": "pytest-mock",
     }
     missing_packages = [package for module, package in required.items() if not _has_module(module)]
     if missing_packages:
@@ -60,7 +44,7 @@ def check_required_packages() -> None:
 def _worker_count(total_files: int) -> int:
     raw_workers = os.environ.get("NEXENT_PYTEST_WORKERS", "").strip().lower()
     if not raw_workers:
-        return max(1, min(os.cpu_count() or 1, total_files))
+        return max(1, min(8, os.cpu_count() or 1, total_files))
     if raw_workers in {"0", "false", "none", "off"}:
         return 1
     try:
@@ -105,20 +89,6 @@ def _collect_test_files(project_root: Path) -> list[Path]:
     return sorted({path.resolve() for path in test_files})
 
 
-def _test_file_groups(test_files: list[Path], project_root: Path) -> list[list[tuple[int, Path]]]:
-    groups = []
-    batch = []
-    for index, path in enumerate(test_files):
-        indexed_file = (index, path)
-        if path.relative_to(project_root).as_posix() in _BATCHABLE_TEST_FILES:
-            batch.append(indexed_file)
-        else:
-            groups.append([indexed_file])
-    if batch:
-        groups.append(batch)
-    return sorted(groups, key=lambda group: group[0][0])
-
-
 def _coverage_command(*args: str) -> list[str]:
     cmd = [sys.executable, "-m", "coverage"]
     cmd.extend(args)
@@ -133,37 +103,78 @@ def _coverage_env(project_root: Path) -> dict[str, str]:
     return env
 
 
-def _run_pytest(
+def _prepare_coverage(project_root: Path, config_dir: Path) -> tuple[Path | None, set[str]]:
+    # Keep user-supplied coverage and pytest configuration on the original path.
+    config_names = ("test/.coveragerc", ".coveragerc", ".coveragerc.toml", "setup.cfg", "tox.ini", "pyproject.toml")
+    config_variables = ("COVERAGE_RCFILE", "COVERAGE_PROCESS_START", "COVERAGE_FORCE_CONFIG", "PYTEST_ADDOPTS")
+    if any((project_root / name).is_file() for name in config_names) or any(
+        os.environ.get(name) for name in config_variables
+    ):
+        return None, set()
+
+    import coverage
+
+    sources = tuple((project_root / name).resolve() for name in ("backend", "sdk"))
+    omit_dirs = {source / ".venv" for source in sources}
+    for scheme in sysconfig.get_scheme_names():
+        paths = sysconfig.get_paths(scheme)
+        for name in ("purelib", "platlib", "scripts"):
+            path = Path(paths[name]).resolve()
+            if any(source in path.parents for source in sources):
+                omit_dirs.add(path)
+    if any(any(char in str(path) for char in "*?[]$,\n\r") for path in (*sources, *omit_dirs)):
+        return None, set()
+
+    # Source-based collection discovers zero-hit files. Use it once without
+    # executing source code, then let pytest record only the paths it executes.
+    census = coverage.Coverage(data_file=None, config_file=False, source=list(map(str, sources)), branch=True)
+    census.set_option("run:disable_warnings", ["no-data-collected"])
+    with census.collect():
+        pass
+    unexecuted_files = census.get_data().measured_files()
+    if not unexecuted_files:
+        return None, set()
+
+    config_path = config_dir / "coverage.ini"
+    includes = "".join(f"    {path.as_posix()}/*\n" for path in sources)
+    omits = "".join(f"    {path.as_posix()}/*\n" for path in sorted(omit_dirs))
+    config_path.write_text(f"[run]\ninclude =\n{includes}omit =\n{omits}", encoding="utf-8")
+    return config_path, unexecuted_files
+
+
+def _run_test_file(
     *,
-    test_paths: list[str],
+    index: int,
+    test_file: Path,
     project_root: Path,
     backend_source: Path,
     sdk_source: Path,
-    coverage_file: Path,
+    coverage_dir: Path,
     timeout_seconds: int,
-    report_path: Path | None = None,
+    coverage_config: Path | None = None,
 ) -> dict:
+    rel_path = test_file.relative_to(project_root).as_posix()
+    coverage_file = coverage_dir / f".coverage.{index}"
     cov_config = project_root / "test" / ".coveragerc"
     cmd = [
         sys.executable,
         "-m",
         "pytest",
-        *test_paths,
+        rel_path,
         "-q",
-        f"--cov={backend_source}",
-        f"--cov={sdk_source}",
+        "--disable-plugin-autoload",
         "--cov-report=",
         "--cov-branch",
         "--disable-warnings",
     ]
-    if cov_config.exists():
-        cmd.append("--cov-config=test/.coveragerc")
-    if report_path is not None:
-        cmd.extend((
-            f"--junitxml={report_path}",
-            "-o", "junit_family=xunit1",
-            "-o", "junit_duration_report=total",
-        ))
+    for plugin in _PYTEST_PLUGINS:
+        cmd.extend(("-p", plugin))
+    if coverage_config is None:
+        cmd.extend((f"--cov={backend_source}", f"--cov={sdk_source}"))
+        if cov_config.exists():
+            cmd.append("--cov-config=test/.coveragerc")
+    else:
+        cmd.extend(("--cov", f"--cov-config={coverage_config}"))
 
     env = os.environ.copy()
     path_separator = ";" if sys.platform == "win32" else ":"
@@ -190,123 +201,17 @@ def _run_pytest(
         if isinstance(stderr, bytes):
             stderr = stderr.decode(errors="replace")
         return {
+            "file": rel_path,
             "returncode": 124,
             "stdout": stdout,
             "stderr": stderr + f"\nTimed out after {timeout_seconds} seconds\n",
         }
     return {
+        "file": rel_path,
         "returncode": result.returncode,
         "stdout": result.stdout,
         "stderr": result.stderr,
     }
-
-
-def _run_test_file(
-    *,
-    index: int,
-    test_file: Path,
-    project_root: Path,
-    backend_source: Path,
-    sdk_source: Path,
-    coverage_dir: Path,
-    timeout_seconds: int,
-) -> dict:
-    rel_path = test_file.relative_to(project_root).as_posix()
-    result = _run_pytest(
-        test_paths=[rel_path],
-        project_root=project_root,
-        backend_source=backend_source,
-        sdk_source=sdk_source,
-        coverage_file=coverage_dir / f".coverage.{index}",
-        timeout_seconds=timeout_seconds,
-    )
-    return {"file": rel_path, **result}
-
-
-def _read_batch_results(report_path: Path, test_paths: list[str], stdout: str) -> list[dict] | None:
-    # JUnit represents xfail as a skip and non-strict xpass as a pass.
-    if re.search(r"\b\d+ (?:xfailed|xpassed)\b", _test_summary_line(stdout)):
-        return None
-
-    counts = {path: {"passed": 0, "skipped": 0} for path in test_paths}
-    durations = dict.fromkeys(test_paths, 0.0)
-    paths_by_location = {path.removeprefix("test/"): path for path in test_paths}
-    try:
-        for case in ElementTree.parse(report_path).iter("testcase"):
-            location = Path(case.attrib["file"]).as_posix().removeprefix("test/")
-            path = paths_by_location[location]
-            if case.find("failure") is not None or case.find("error") is not None:
-                return None
-            status = "skipped" if case.find("skipped") is not None else "passed"
-            counts[path][status] += 1
-            durations[path] += float(case.attrib["time"])
-    except (OSError, ElementTree.ParseError, KeyError, ValueError):
-        return None
-
-    if any(not any(file_counts.values()) for file_counts in counts.values()):
-        return None
-    batch_counts = _parse_test_counts({"returncode": 0, "stdout": stdout})
-    if any(sum(file_counts[status] for file_counts in counts.values()) != batch_counts[status]
-           for status in ("passed", "skipped")):
-        return None
-
-    results = []
-    for path in test_paths:
-        labels = ", ".join(f"{count} {status}" for status, count in counts[path].items() if count)
-        results.append({
-            "file": path,
-            "returncode": 0,
-            "stdout": f"{labels} in {durations[path]:.2f}s (batched case time)\n",
-            "stderr": "",
-        })
-    return results
-
-
-def _run_test_group(
-    group: list[tuple[int, Path]],
-    *,
-    project_root: Path,
-    backend_source: Path,
-    sdk_source: Path,
-    coverage_dir: Path,
-    timeout_seconds: int,
-) -> list[dict]:
-    pytest_options = {
-        "project_root": project_root,
-        "backend_source": backend_source,
-        "sdk_source": sdk_source,
-        "timeout_seconds": timeout_seconds,
-    }
-    if len(group) > 1:
-        test_paths = [path.relative_to(project_root).as_posix() for _, path in group]
-        with TemporaryDirectory(dir=coverage_dir, prefix=".pytest-batch-") as batch_dir_name:
-            batch_dir = Path(batch_dir_name)
-            coverage_file = batch_dir / f".coverage.batch.{group[0][0]}"
-            report_path = batch_dir / "junit.xml"
-            result = _run_pytest(
-                test_paths=test_paths,
-                coverage_file=coverage_file,
-                report_path=report_path,
-                **pytest_options,
-            )
-            if result["returncode"] == 0 and coverage_file.is_file():
-                batch_results = _read_batch_results(report_path, test_paths, result["stdout"])
-                if batch_results is not None:
-                    coverage_file.replace(coverage_dir / coverage_file.name)
-                    for fragment in batch_dir.glob(f"{coverage_file.name}.*"):
-                        fragment.replace(coverage_dir / fragment.name)
-                    logger.info("Pytest batch (%s files) | %s", len(group), _test_summary_line(result["stdout"]))
-                    return batch_results
-
-        logger.warning(
-            "Pytest batch did not produce a usable result (exit %s). Retrying %s files separately.\n%s\n%s",
-            result["returncode"], len(group), result["stdout"][-4000:], result["stderr"][-2000:],
-        )
-
-    return [
-        _run_test_file(index=index, test_file=path, coverage_dir=coverage_dir, **pytest_options)
-        for index, path in group
-    ]
 
 
 def _test_summary_line(stdout: str) -> str:
@@ -453,7 +358,7 @@ def _combine_coverage(current_dir: Path, project_root: Path) -> bool:
     return True
 
 
-def _report_coverage(current_dir: Path) -> bool:
+def _report_coverage(current_dir: Path, unexecuted_files: set[str] | None = None) -> bool:
     coverage_data_file = current_dir / ".coverage"
     cov_config = current_dir / ".coveragerc"
     try:
@@ -464,6 +369,12 @@ def _report_coverage(current_dir: Path) -> bool:
             config_file=str(cov_config) if cov_config.exists() else True,
         )
         cov.load()
+        if unexecuted_files:
+            data = cov.get_data()
+            if not data.has_arcs() and not data.measured_files():
+                data.add_arcs({})
+            data.touch_files(unexecuted_files - data.measured_files())
+            cov.save()
         xml_file = current_dir / "coverage.xml"
         total_coverage = cov.xml_report(outfile=str(xml_file))
         logger.info("\nTotal Coverage: %.1f%%", total_coverage)
@@ -495,8 +406,7 @@ def run_tests() -> bool:
     if coverage_xml.exists():
         coverage_xml.unlink()
 
-    groups = _test_file_groups(test_files, project_root)
-    workers = _worker_count(len(groups))
+    workers = _worker_count(len(test_files))
     timeout_seconds = _file_timeout_seconds()
     logger.info("Found %s test files", len(test_files))
     logger.info("Running with %s file worker(s)", workers)
@@ -504,23 +414,26 @@ def run_tests() -> bool:
         logger.info("Per-file timeout: %s seconds", timeout_seconds)
 
     results: list[dict] = []
-    with ThreadPoolExecutor(max_workers=workers) as executor:
+    with TemporaryDirectory(prefix="nexent-ut-coverage-") as config_dir, ThreadPoolExecutor(max_workers=workers) as executor:
+        coverage_config, unexecuted_files = _prepare_coverage(project_root, Path(config_dir))
         futures = [
             executor.submit(
-                _run_test_group,
-                group,
+                _run_test_file,
+                index=index,
+                test_file=test_file,
                 project_root=project_root,
                 backend_source=backend_source,
                 sdk_source=sdk_source,
                 coverage_dir=current_dir,
                 timeout_seconds=timeout_seconds,
+                coverage_config=coverage_config,
             )
-            for group in groups
+            for index, test_file in enumerate(test_files)
         ]
         for future in as_completed(futures):
-            for result in future.result():
-                results.append(result)
-                _print_file_result(result)
+            result = future.result()
+            results.append(result)
+            _print_file_result(result)
 
     _print_test_summary(results)
     failed = [result for result in results if result["returncode"] != 0]
@@ -532,7 +445,7 @@ def run_tests() -> bool:
 
     coverage_ok = _combine_coverage(current_dir, project_root)
     if coverage_ok:
-        coverage_ok = _report_coverage(current_dir)
+        coverage_ok = _report_coverage(current_dir, unexecuted_files)
     return not failed and coverage_ok
 
 
