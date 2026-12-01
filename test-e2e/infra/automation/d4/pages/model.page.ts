@@ -305,16 +305,21 @@ export class ModelPage {
 
   libraryRow(displayName: string): Locator {
     const library = this.page.getByRole("heading", { name: "模型库", exact: true }).locator("xpath=ancestor::section[1]");
-    return library.locator("[data-model-row]")
-      .filter({ has: this.page.getByText(displayName, { exact: true }) });
+    const name = this.page.getByTestId("model-display-name")
+      .and(this.page.getByText(displayName, { exact: true }));
+    return library.locator("[data-model-row]").filter({ has: name });
   }
 
-  async openEditDialog(displayName: string, typeLabel: string): Promise<Locator> {
+  async searchLibraryRow(displayName: string): Promise<Locator> {
     // The library is paginated (eight rows per page). Search through the UI
     // before locating the row; the configured-slot combobox is not the library.
     const library = this.page.getByRole("heading", { name: "模型库", exact: true }).locator("xpath=ancestor::section[1]");
     await library.getByPlaceholder("搜索模型名 / 自定义名称 / API 地址", { exact: true }).fill(displayName);
-    const row = this.libraryRow(displayName);
+    return this.libraryRow(displayName);
+  }
+
+  async openEditDialog(displayName: string, typeLabel: string): Promise<Locator> {
+    const row = await this.searchLibraryRow(displayName);
     await expect(row).toBeVisible();
     const edit = row.getByRole("button", { name: /^编辑(?: · .+)?$/ });
     await expect(edit).toHaveCount(1);

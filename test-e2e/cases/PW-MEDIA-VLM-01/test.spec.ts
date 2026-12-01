@@ -46,10 +46,7 @@ journey("PW-MEDIA-VLM-01", async (context) => {
         await models.open();
         // Multimodal Agent chat uses an LLM registry record, as prepared by
         // _resolve_multimodal_chat_model; the vision oracle remains the image answer.
-        const library = page.getByRole("heading", { name: "模型库", exact: true }).locator("xpath=ancestor::section[1]");
-        await library.getByPlaceholder("搜索模型名 / 自定义名称 / API 地址", { exact: true }).fill(configuredVlmModel);
-        const modelRow = library.locator("[data-model-row]")
-          .filter({ has: page.getByText(configuredVlmModel, { exact: true }) });
+        const modelRow = await models.searchLibraryRow(configuredVlmModel);
         await expect(modelRow).toBeVisible();
         return `confirmed the configured multimodal chat model has the exact UI name ${configuredVlmModel}; connectivity was preflighted`;
       },

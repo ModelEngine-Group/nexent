@@ -389,7 +389,10 @@ function ModelRow({
       <div className="flex min-w-0 items-center gap-2 md:w-64 md:shrink-0">
         <div className="flex min-w-0 flex-col">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-medium text-foreground">
+            <span
+              data-testid="model-display-name"
+              className="truncate font-medium text-foreground"
+            >
               {model.displayName || model.name}
             </span>
             {isDefault && (
