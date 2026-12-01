@@ -397,11 +397,7 @@ export function AidpRetrievalParamsForm({
     Boolean(c[key])
   ).length;
   const rerankMethods = aidpRerankMethodList(c.rerank_method);
-  const rerankEnabled = rerankMethods.length > 0;
   const ontologyEnhancementCount = rerankMethods.length;
-  const defaultRerankMethod = aidpRerankMethods.join("|");
-  const toggleRerank = (checked: boolean) =>
-    onChange({ rerank_method: checked ? defaultRerankMethod : "" });
   const toggleRerankMethod = (method: string, checked: boolean) => {
     const next = aidpRerankMethods.filter((item) =>
       item === method ? checked : rerankMethods.includes(item)
@@ -789,40 +785,36 @@ export function AidpRetrievalParamsForm({
         <p className={styles.inlineNote}>
           {t("aidpRetrieval.ontologyScopeHint")}
         </p>
-        <div className={styles.fields}>
-          <SwitchControl
-            label={t("aidpRetrieval.fields.rerank_method")}
-            helpKey="rerank_method"
-            checked={rerankEnabled}
-            disabled={disabled}
-            stateText={switchState(rerankEnabled)}
-            error={errorText("rerank_method")}
-            onChange={toggleRerank}
-            note={
-              rerankEnabled ? (
-                <div
-                  role="group"
-                  aria-label={t("aidpRetrieval.fields.rerank_method")}
-                  className={styles.choices}
-                >
-                  {aidpRerankMethods.map((method) => (
-                    <label key={method} className={styles.choice}>
-                      <input
-                        type="checkbox"
-                        checked={rerankMethods.includes(method)}
-                        disabled={disabled}
-                        onChange={(event) =>
-                          toggleRerankMethod(method, event.target.checked)
-                        }
-                      />
-                      <span>{t(`aidpRetrieval.rerankMethods.${method}`)}</span>
-                    </label>
-                  ))}
-                </div>
-              ) : undefined
-            }
-          />
+        <div
+          role="group"
+          aria-label={t("aidpRetrieval.ontologyEnhancement")}
+          className={styles.checkList}
+        >
+          {aidpRerankMethods.map((method) => {
+            const label = t(`aidpRetrieval.rerankMethods.${method}`);
+            return (
+              <div key={method} className={styles.checkRow}>
+                <label className={styles.choice}>
+                  <input
+                    type="checkbox"
+                    checked={rerankMethods.includes(method)}
+                    disabled={disabled}
+                    onChange={(event) =>
+                      toggleRerankMethod(method, event.target.checked)
+                    }
+                  />
+                  <span>{label}</span>
+                </label>
+                <HelpTip helpKey={`rerankMethod.${method}`} label={label} />
+              </div>
+            );
+          })}
         </div>
+        {errorText("rerank_method") ? (
+          <p role="alert" className={styles.fieldError}>
+            {errorText("rerank_method")}
+          </p>
+        ) : null}
       </Section>
 
       {errorMessages.length > 0 ? (
