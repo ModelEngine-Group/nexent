@@ -36,6 +36,7 @@ def _reset_captured():
 sa_mod = types.ModuleType("sqlalchemy")
 sa_mod.and_ = MagicMock(name="and_")
 sa_mod.asc = MagicMock(name="asc")
+sa_mod.case = MagicMock(name="case")
 sa_mod.desc = MagicMock(name="desc")
 sa_mod.func = MagicMock(name="func")
 sa_mod.select = MagicMock(name="select")
