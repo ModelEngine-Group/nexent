@@ -223,6 +223,14 @@ test("builds safe share and northbound API examples", () => {
     "https://nexent.example/zh/newchat?agent_id=41"
   );
   assert.equal(
+    buildAgentShareUrl("https://nexent.example/", "zh", 41, "/nexent"),
+    "https://nexent.example/nexent/zh/newchat?agent_id=41"
+  );
+  assert.equal(
+    buildAgentShareUrl("https://nexent.example", "en", 7, "/a/b"),
+    "https://nexent.example/a/b/en/newchat?agent_id=7"
+  );
+  assert.equal(
     buildNorthboundRunUrl("https://api.example.com/root/"),
     "https://api.example.com/root/nb/v1/chat/run"
   );

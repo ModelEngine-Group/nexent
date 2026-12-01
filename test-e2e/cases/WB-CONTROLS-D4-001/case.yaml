@@ -24,29 +24,33 @@ case:
     profile: mock
   steps:
   - order: 1
+    action: Send a question from a new Workbench conversation while holding the controlled response open, then release the response.
+    expected: One POST contains the question. The paper plane switches to the enabled stop control while the response is pending, then returns once the answer is displayed.
+  - order: 2
     action: Open Workbench, inspect planning/execution menu typography and use each direct resource trigger.
     expected: No plus trigger; internal Agent, knowledge and Skill use right drawers with search and tag filtering on one
       row. Lists fill the available height and scroll independently, while pagination remains fixed immediately above confirmation
       across Mine/Repository, empty filtering and short viewport changes. Toolbar labels share font size and weight. Attachment,
       voice and send hints appear below; their control boxes are 32px with 16px icons, aligned centers and equal spacing.
-      Send is icon-only with transparent background and no border; its icon is blue with sendable text and gray when cleared,
-      including hover. The new-conversation action reads 新对话 with white background and black text; sidebar collapse is a separate
-      button outside the search field. Agent resources are single-column compact rows in both tabs; Mine has no edit action.
+      Send is icon-only with transparent background and no border. It is disabled for an empty input and enabled when the input contains text.
+      The new-conversation action reads 新对话 with white background and black text; sidebar collapse is a separate
+      button outside the search field. Agent resources have named selectable options; Mine has no edit action.
       Icon-only search and collapse share the sidebar title row, and the full-width new-conversation action is underneath. Search opens focused
-      input, filters history, and closing clears the filter. All three Workbench resource drawers use single-column compact
-      text rows with name, description and tags only; no decorative icons, source/version metadata badges or resource-edit
-      actions. Both Mine and Repository preserve required selection/import/install controls.
-  - order: 2
+      input, filters history, and closing clears the filter. All three Workbench resource drawers expose distinct accessible names
+      for their selectable items and no resource-edit actions. Both Mine and Repository preserve required selection/import/install controls.
+  - order: 3
     action: Select an Agent then cancel, reopen, select and confirm; inspect Mine/Repository and tag filtering on resource
       drawers.
     expected: Cancel preserves empty mounts; confirm renders selection, filtering preserves it and repository tab remains
       available.
   expected_results:
+  - Sending a question switches the composer to the stop control until the response completes.
   - Resource drawers preserve selections only on confirmation and retain source and filter controls.
   forbidden_side_effects:
   - No external Agent selection or unintended resource creation on open or cancel.
   actor: Authorized mock tenant user
   journey:
+  - Send a question and observe the composer controls
   - Open Workbench
   - Inspect direct triggers
   - Cancel draft
@@ -61,12 +65,16 @@ case:
     - name: mock
       required_services: []
   acceptance:
+  - id: AC-02
+    description: The submitted question reaches the run endpoint, and the composer exposes its sending and completion states.
+    steps: [1]
+    expected_results: [1]
   - id: AC-01
     description: Actual browser resource drawer journey and forbidden mutations.
     steps:
-    - 1
     - 2
+    - 3
     expected_results:
-    - 1
+    - 2
     forbidden_side_effects:
     - 1

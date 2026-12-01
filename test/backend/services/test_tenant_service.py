@@ -1297,3 +1297,38 @@ async def test_delete_skills_for_tenant_listing_failure_isolated():
         mock_skill_db.delete_skill_instances_by_tenant.assert_called_once_with(
             tenant_id, "system")
         mock_skill_db.delete_skill.assert_not_called()
+
+
+class TestDeleteTenantRuntimeTransport:
+    """Runtime transport failures abort before the local cascade and propagate unwrapped."""
+
+    @pytest.mark.parametrize("error", [
+        RuntimeServiceUnavailableError("Runtime service is unavailable"),
+        RuntimeServiceTimeoutError("AgentOS request timed out"),
+    ])
+    async def test_runtime_transport_error_propagates_without_local_cascade(self, error):
+        with patch(
+            'management.services.permission.identity.tenants.tenant_exists',
+            return_value=True,
+        ), patch(
+            'management.services.permission.identity.tenants.deactivate_tenant_models',
+            side_effect=error,
+        ) as mock_deactivate, patch(
+            'management.services.permission.identity.tenants.get_users_by_tenant_id',
+        ) as mock_users:
+            with pytest.raises(type(error)):
+                await delete_tenant("tenant-1", deleted_by="user-1")
+            mock_deactivate.assert_awaited_once()
+            # The local cascade must not start when Runtime cannot confirm model cleanup.
+            mock_users.assert_not_called()
+
+    async def test_unexpected_error_still_wraps_as_validation_error(self):
+        with patch(
+            'management.services.permission.identity.tenants.tenant_exists',
+            return_value=True,
+        ), patch(
+            'management.services.permission.identity.tenants.deactivate_tenant_models',
+            side_effect=RuntimeError("database down"),
+        ):
+            with pytest.raises(ValidationError):
+                await delete_tenant("tenant-1", deleted_by="user-1")

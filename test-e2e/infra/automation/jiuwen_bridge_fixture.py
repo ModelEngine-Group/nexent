@@ -95,7 +95,7 @@ async def provider(scenario, protocol):
                     content = ('<completed_action_history read_only="true">MODEL_PRIVATE_HISTORY'
                                '{"tool":"add","arguments":{"a":2,"b":3}}</completed_action_history>'
                                '<final_answer>SPIKE_FINAL_RESULT_5</final_answer>')
-            if scenario == "creator":
+            if scenario == "creator" and first:
                 code = 'print(\'<nl2a>{"subtype":"requirement_clarification","agent_id":42,"questions":[]}</nl2a>\')'
                 content = "" if protocol == "native" else "<code>" + code + "</code>"
                 calls = [{"id": "creator-call", "type": "function", "function": {
@@ -103,9 +103,11 @@ async def provider(scenario, protocol):
                 }}] if protocol == "native" else []
                 call = calls[0] if calls else call
             if scenario == "creator_mcp":
-                content = "" if protocol == "native" else '<code>print(nl2a_wrapper(agent_id=42))</code>'
+                content = "" if protocol == "native" else (
+                    '<code>print(nl2a_wrapper(agent_id=42, subtype="requirement_clarification"))</code>'
+                )
                 calls = [{"id": "creator-mcp", "type": "function", "function": {
-                    "name": "nl2a_wrapper", "arguments": '{"agent_id":42}'}},
+                    "name": "nl2a_wrapper", "arguments": '{"agent_id":42,"subtype":"requirement_clarification"}'}},
                     {"id": "forbidden-after-card", "type": "function", "function": {
                         "name": "forbidden_effect", "arguments": '{}'}}] if protocol == "native" else []
                 call = calls[0] if calls else call

@@ -10,7 +10,7 @@ journey(
   "JIUWEN-CREATOR-RESOURCES-D4-001",
   async ({ page, expect, contract }) => {
     const config = readFixtureConfig("NEXENT_REAL_CREATOR_RESOURCES_CONFIG");
-    const container = config.container || "nexent-runtime";
+    const container = config.container || "nexent-config";
     const target =
       "/tmp/creator_resources_" + randomUUID().replaceAll("-", "").slice(0, 12);
     const privateState = join(contract.caseDir, "private-state.json");
@@ -21,8 +21,6 @@ journey(
       JSON.parse(
         docker(
           "exec",
-          "-e",
-          "PYTHONPATH=/opt/backend",
           container,
           "/opt/backend/.venv/bin/python",
           target + ".py",
@@ -80,15 +78,6 @@ journey(
     await contract.precondition(
       contract.expectedIds("preconditions")[0],
       async () => {
-        expect(
-          (
-            await (
-              await page.request.get(
-                base + "/api/tenant_config/deployment_version",
-              )
-            ).json()
-          ).agent_core,
-        ).toBe("jiuwen");
         fixture("setup", config.auth_source_agent_id);
         setup = true;
         docker("cp", container + ":" + target + ".json", privateState);
@@ -110,6 +99,11 @@ journey(
             expires: state.expires_at,
           },
         ]);
+        const deployment = await page.request.get(
+          base + "/api/tenant_config/deployment_version",
+        );
+        expect(deployment.ok()).toBe(true);
+        expect((await deployment.json()).agent_core).toBe("jiuwen");
       },
     );
     const pending = () =>
@@ -133,13 +127,20 @@ journey(
       return events;
     };
     const parse = (v: any) => (typeof v === "string" ? JSON.parse(v) : v);
-    const resourceCard = (events: any[]) =>
+    const nl2aCards = (events: any[]) =>
       events
         .filter((e) => e.type === "nl2a")
-        .map((e) => parse(e.content))
-        .find((p) => p.subtype === "installed_resource_binding");
+        .map((e) => parse(e.content));
+    const resourceCards = (cards: any[]) =>
+      cards.filter((card) => card.subtype === "requirement_resources");
+    const findTargetSkill = (card: any) =>
+      card.resources.find(
+        (resource: any) =>
+          resource.candidate.resource_type === "skill" &&
+          resource.candidate.candidate_ref === state.skill.ref,
+      );
     const query = () =>
-      `请创建智能体 ${state.name}，标记 ${state.marker}。只绑定当前已有 Skill「${state.skill.name}」（${state.skill.ref}），不安装新资源，不使用其他工具或知识库。用途：${state.skill.description}。请先完成必要的澄清，然后实际搜索并推荐这个已有 Skill，通过 nl2a_wrapper 展示资源绑定卡，等待我选择绑定和提交之后再生成提示词。`;
+      `请创建智能体 ${state.name}，标记 ${state.marker}。只绑定当前已有 Skill「${state.skill.name}」（${state.skill.ref}），不安装新资源，不使用其他工具或知识库。用途：${state.skill.description}。请完成必要的澄清，实际搜索并核验这个已有 Skill，在资源卡里推荐它，等我绑定并点击继续后再生成提示词。`;
     const steps = contract.expectedIds("steps");
     await contract.step(steps[0], async () => {
       await page.goto(base + "/zh/workbench");
@@ -150,7 +151,11 @@ journey(
       let next = pending();
       await page.getByRole("button", { name: "发送", exact: true }).click();
       let events = await receive(next);
-      if (!resourceCard(events)) {
+      const firstCards = nl2aCards(events);
+      if (
+        resourceCards(firstCards).length === 0 &&
+        firstCards.some((card) => card.subtype === "requirement_clarification")
+      ) {
         const card = page
           .locator("[data-slot='aui-requirement-clarification']")
           .last();
@@ -167,37 +172,45 @@ journey(
         await card.getByRole("button", { name: "提交", exact: true }).click();
         events = await receive(next);
       }
-      const payload = resourceCard(events);
-      expect(payload).toBeDefined();
-      const selected = payload.resources.find(
-        (r: any) => r.candidate.candidate_ref === state.skill.ref,
-      );
-      expect(selected).toBeDefined();
+      const payload = resourceCards(nl2aCards(events)).at(-1);
+      expect(payload, "Expected the verified resource card in the SSE response").toBeDefined();
+      expect(payload.protocol_version).toBe(2);
+      const selected = findTargetSkill(payload);
+      expect(selected).toMatchObject({
+        recommendation: "recommended",
+        is_bound: false,
+      });
       expect(selected.config).toEqual([]);
       expect(
         streams.some(
           (e) =>
-            e.type === "tool" && e.tool_name === "nl2a_recommend_resources",
+            e.type === "tool" && e.tool_name === "nl2a_discover_requirements",
         ),
+        "Expected the native requirement discovery tool to search for candidates",
       ).toBe(true);
-      const wrappers = streams.filter(
-        (e) => e.type === "tool" && e.tool_name === "nl2a_wrapper",
+      const verifications = streams.filter(
+        (e) => e.type === "tool" && e.tool_name === "nl2a_verify_requirements",
       );
       expect(
-        wrappers.some((e) => {
+        verifications.some((e) => {
           const args = parse(e.tool_arguments);
-          return args.resource_result?.resources?.some(
-            (r: any) =>
-              r.candidate.candidate_ref === state.skill.ref &&
-              Array.isArray(r.config) &&
-              r.config.length === 0,
+          return args.checks?.some(
+            (check: any) =>
+              check.accepted?.includes(state.skill.ref) &&
+              check.assessments?.some(
+                (assessment: any) =>
+                  assessment.candidate_ref === state.skill.ref &&
+                  assessment.satisfies === true,
+              ),
           );
         }),
+        "Expected native verification to accept the target Skill",
       ).toBe(true);
       await expect(
         page.locator(`[data-resource-ref="${state.skill.ref}"]`),
       ).toBeVisible();
       audit = fixture("audit", cid);
+      expect(payload.agent_id).toBe(audit.target_id);
       expect(audit.bindings).toEqual([]);
       recommended = true;
     });
@@ -257,21 +270,11 @@ journey(
           .filter((m: any) => m.role === "assistant")
           .flatMap((m: any) => m.message);
         expect(parts.filter((p: any) => p.type === "error")).toEqual([]);
-        const cards = parts
-          .filter((p: any) => p.type === "nl2a")
-          .map((p: any) => parse(p.content));
         expect(
-          cards.some(
-            (p: any) =>
-              p.subtype === "installed_resource_binding" &&
-              p.resources.some(
-                (r: any) =>
-                  r.candidate.candidate_ref === state.skill.ref &&
-                  Array.isArray(r.config) &&
-                  r.config.length === 0,
-              ),
+          resourceCards(nl2aCards(parts)).map(
+            (card) => findTargetSkill(card)?.config,
           ),
-        ).toBe(true);
+        ).toContainEqual([]);
         expect(runs).toBe(count);
       }
       history = true;

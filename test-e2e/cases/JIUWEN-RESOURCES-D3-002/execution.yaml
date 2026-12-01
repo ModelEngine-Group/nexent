@@ -4,8 +4,14 @@ implementations:
 - framework: pytest
   file: test_collaboration.py
   selector: test_
-timeout_seconds: 240
+timeout_seconds: 270
 acceptance_bindings:
+  AC-09:
+  - test_same_endpoint_a2a_inspects_each_image_in_a_bounded_batch
+  AC-08:
+  - test_native_resource_batches_overlap_and_serialize_conflicts
+  AC-07:
+  - test_native_skill_and_workspace_scripts_overlap_and_own_artifacts
   AC-06:
   - test_configured_collaboration
   - test_native_a2a_stream_has_same_child_result_live_and_in_history

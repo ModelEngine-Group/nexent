@@ -56,6 +56,12 @@ vi.mock("@assistant-ui/react", () => ({
   useAuiState: () => false,
 }));
 vi.mock("@tanstack/react-query", () => ({
+  useQuery: () => ({
+    data: undefined,
+    isFetching: false,
+    isError: false,
+    refetch: mock.refetch,
+  }),
   useQueryClient: () => ({
     getQueryData: ([key]: string[]) => (key === "tools" ? mock.tools : []),
     setQueryData: mock.setQueryData,
@@ -108,9 +114,10 @@ vi.mock("@/services/agentConfigService", () => ({
   fetchSkillInstances: mock.fetchSkillInstances,
 }));
 vi.mock("@/app/agents/components/capability/tool/ToolConfigModal", () => ({
-  default: ({ initialParams }: any) => (
+  default: ({ initialParams, onCancel }: any) => (
     <div role="dialog">
       <span>Tool configuration</span>
+      <button onClick={onCancel}>Close tool configuration</button>
       {initialParams.map((param: any) => (
         <span key={param.name}>
           {param.name}: {param.value}
@@ -382,10 +389,11 @@ describe("NL2A-RESOURCE-D1-001", () => {
       screen.getByRole("button", { name: "Configure Web search" }),
     );
     await screen.findByText("Tool configuration");
+    fireEvent.click(screen.getByRole("button", { name: "Close tool configuration" }));
     fireEvent.click(
       screen.getByRole("button", { name: "Configure Report skill" }),
     );
-    expect(screen.getByText("Skill configuration")).toBeInTheDocument();
+    expect(await screen.findByText("Skill configuration")).toBeInTheDocument();
   });
 
   it.each(["knowledge_base_search", "aidp_search"])(
@@ -526,7 +534,9 @@ describe("NL2A-RESOURCE-D1-001", () => {
       within(pendingRegion).queryByText("File reader"),
     ).not.toBeInTheDocument();
     expect(within(boundRegion).getByText("File reader")).toBeInTheDocument();
-    expect(within(boundRegion).queryByRole("checkbox")).not.toBeInTheDocument();
+    const savedSelection = within(boundRegion).getByRole("checkbox", { name: "File reader" });
+    expect(savedSelection).toBeChecked();
+    expect(savedSelection).toBeDisabled();
     expect(
       within(boundRegion).queryByText("File reader internal description"),
     ).not.toBeInTheDocument();
@@ -602,7 +612,7 @@ describe("NL2A-RESOURCE-D1-001", () => {
     show([suggestion]);
     const pending = screen.getByRole("region", { name: "Resources to bind" });
     expect(
-      within(pending).getByText("Recommended knowledge bases:"),
+      within(pending).getByText("Selected knowledge bases:"),
     ).toBeInTheDocument();
     expect(within(pending).getByText("Expense policy")).toBeInTheDocument();
     expect(

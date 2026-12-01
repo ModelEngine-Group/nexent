@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: NB-CHAT-HEARTBEAT-D3-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: NB-CHAT-HEARTBEAT-D3-001
+  profiles: [mock]
+acceptance_bindings:
+  AC-HEARTBEAT: [test_gateway_delivers_heartbeats_during_silence_and_preserves_cursor]
+  AC-DETACH: [test_gateway_disconnect_releases_the_silent_reader]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The test creates and closes both local HTTP listeners and the client.
+  Its gated event source is in-process, and subscriber release is checked before
+  listener teardown. It uses no externally prepared resources.

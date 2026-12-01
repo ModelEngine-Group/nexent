@@ -11,6 +11,7 @@ import time
 from contextlib import contextmanager
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import uvicorn
@@ -139,6 +140,11 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
     agent_app_execution = None
     if not creator_only:
         from runtime.api.agent import execution as agent_app_execution
+    from infrastructure.system_configuration import runtime as configuration
+
+    config = configuration.SystemConfigurationRuntime(loader=AsyncMock(return_value={}))
+    config.store_snapshot(configuration.DEFAULT_CATALOG.defaults)
+    monkeypatch.setattr(configuration, "_process_runtime", config)
     provider = Provider()
     try:
         with database_fixture(monkeypatch, provider) as storage, mcp_server() as mcp_url, TemporaryDirectory(prefix="model-controls-workspaces-") as workspace:

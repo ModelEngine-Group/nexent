@@ -332,7 +332,12 @@ export class AidpKnowledgePage {
     });
     await expect(card).toHaveCount(1);
     await card.getByRole("button", { name: "更多操作", exact: true }).click();
-    await this.page.getByRole("menuitem", { name: "删除", exact: true }).click();
+    // The antd dropdown replaces its menu node while the open animation runs,
+    // so Playwright's stability check can observe the item detach mid-click.
+    // Dispatch the real click on the resolved menu item instead.
+    const deleteItem = this.page.getByRole("menuitem", { name: "删除", exact: true });
+    await expect(deleteItem).toBeVisible();
+    await deleteItem.evaluate((node) => (node as HTMLElement).click());
     const confirm = this.page.getByRole("dialog").filter({ hasText: "删除知识库" });
     await expect(confirm).toBeVisible();
     await confirm.getByRole("button", { name: "删除知识库", exact: true }).click();

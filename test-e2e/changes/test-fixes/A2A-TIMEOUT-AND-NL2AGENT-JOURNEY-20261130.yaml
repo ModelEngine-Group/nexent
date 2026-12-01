@@ -1,0 +1,21 @@
+schema_version: '1.0'
+change:
+  change_id: A2A-TIMEOUT-AND-NL2AGENT-JOURNEY-20261130
+  change_type: test-fix
+  title: Restore A2A timeout coverage and the real NL2Agent journey
+  description: Exercise actual timeout retries under an isolated product deadline and drive the current NL2Agent resource and Prompt confirmation cards.
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: This change updates test scenarios, preparation and verification without changing product code.
+  affected_features:
+    existing: [F-092, F-096, V5-PW-NL2AGENT-01]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [PW-NL2AGENT-01]
+    modified: [CTR-038, CTR-043]
+    added: []
+    retired: []
+  notes: The A2A cases preserve three authenticated wire attempts, the error response, recovery and scoped cleanup. The deployment runner verifies and restores the client timeout. The browser case keeps owned Draft and Skill preparation and cleanup, uses a real creator model, verifies the actual completion event and runs Debug.

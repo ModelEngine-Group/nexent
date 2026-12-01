@@ -32,10 +32,16 @@ class GatewaySettings:
     db_pool_size: int = 8
     db_timeout: float = 5.0
     nb_excluded_capabilities: tuple = ()
+    log_dir: str = ""
+    log_rotation_interval: int = 1
+    log_max_bytes: int = 50 * 1024 * 1024
+    log_backup_count: int = 30
 
     def __post_init__(self):
         if type(self.port) is not int or not 1 <= self.port <= 65535:
             raise ValueError("GATEWAY_PORT must be an integer between 1 and 65535")
+        if type(self.log_rotation_interval) is not int or self.log_rotation_interval < 1:
+            raise ValueError("LOG_ROTATION_INTERVAL must be a positive integer")
         if not self.host.strip() or not self.jwt_issuer.strip():
             raise ValueError("Gateway host and JWT issuer must be nonempty")
         if type(self.auth_enabled) is not bool:
@@ -97,4 +103,8 @@ def load_settings(environ=None):
             for item in values.get("GATEWAY_NB_EXCLUDED_CAPABILITIES", "").split(",")
             if item.strip()
         ),
+        log_dir=values.get("GATEWAY_LOG_DIR", "").strip(),
+        log_rotation_interval=int(values.get("LOG_ROTATION_INTERVAL", GatewaySettings.log_rotation_interval)),
+        log_max_bytes=int(values.get("LOG_MAX_BYTES", GatewaySettings.log_max_bytes)),
+        log_backup_count=int(values.get("LOG_BACKUP_COUNT", GatewaySettings.log_backup_count)),
     )

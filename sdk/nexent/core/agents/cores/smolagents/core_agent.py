@@ -61,6 +61,7 @@ from nexent.core.agents.cores.smolagents.output_protocol import (
     classify_model_output,
     contains_runtime_record_echo,
     extract_clarification_form,
+    extract_max_step_summary,
     has_meaningful_visible_content,
     is_raw_final_answer_candidate,
     is_stray_code_closer_only,
@@ -2555,8 +2556,6 @@ Additional Args:
             if getattr(self, "_delegation", None) is not None and self._delegation.pending:
                 raise ModelOutputProtocolExhaustedError("DELEGATION_REQUIRED")
             final_answer = self._handle_max_steps_reached(task)
-            if not has_meaningful_visible_content(final_answer):
-                final_answer = self._controlled_protocol_failure()
             self._record_output_protocol(
                 "runtime_final_answer",
                 final_answer_source="max_steps",
@@ -2716,64 +2715,66 @@ Additional Args:
             timing=Timing(start_time=action_step_start_time),
         )
 
-        # Track accumulated content and token usage for streaming
-        accumulated_content = []
-        total_input_tokens = 0
-        total_output_tokens = 0
-        role = None
+        strict_envelope = getattr(self, "output_protocol", "code_action") == "final_envelope"
+        no_summary_messages = {
+            "en": (
+                "The Agent reached its step limit and could not generate a summary. "
+                "Completed step results are available."
+            ),
+            "zh": "已达到步数上限，未能生成总结。已完成步骤的结果仍可查看。",
+        }
         chat_message = None
-
         try:
-            # Use streaming call (model.__call__) to generate final answer
-            # This will trigger observer.add_model_new_token() and
-            # observer.add_model_reasoning_content() in OpenAIModel
             model_kwargs: dict[str, Any] = {}
             if getattr(self.model, "supports_deferred_attempt_commit", False) is True:
                 model_kwargs["_defer_attempt_commit"] = True
             self.context_runtime.capture_request(messages, self._context_tools(), self.model)
-            chat_message = self.model(
-                messages,
-                **model_kwargs,
-            )
-
-            # Update role and content from the completed message
-            role = chat_message.role
+            chat_message = self.model(messages, **model_kwargs)
             model_output = chat_message.content or ""
-
-            # Accumulate token usage if available
-            if chat_message.token_usage:
-                total_input_tokens = chat_message.token_usage.input_tokens
-                total_output_tokens = chat_message.token_usage.output_tokens
-
         except ModelInvocationTerminalError:
             raise
-        except Exception as e:
-            # Fallback to error message if streaming fails
-            model_output = f"Error in generating final LLM output: {e}"
-            self.logger.log(f"Error in final answer generation: {e}", level=LogLevel.ERROR)
+        except Exception as exc:
+            if not strict_envelope:
+                raise ModelInvocationTerminalError(
+                    ModelErrorCode.UNKNOWN_ERROR, 1, cause=exc, public_messages=no_summary_messages,
+                ) from exc
+            self.logger.log(f"Error in final answer generation: {exc}", level=LogLevel.ERROR)
+            model_output = f"Error in generating final LLM output: {exc}"
 
-        accepted_context_response = None
-        if has_meaningful_visible_content(model_output):
-            try:
-                classified_output = classify_model_output(
-                    model_output,
-                    protocol="final_envelope",
-                    finish_reason=getattr(self.model, "last_finish_reason", None),
-                    logger=self.logger,
-                )
-                model_output = classified_output.answer
-                accepted_context_response = chat_message
-            except ModelOutputProtocolError:
-                model_output = self._controlled_protocol_failure()
-        else:
-            model_output = (
-                "The agent was unable to generate a valid response after reaching "
-                "the maximum number of steps. Please try rephrasing your request."
-            )
-            logger.warning(
-                "_handle_max_steps_reached: model returned empty content, using fallback"
-            )
+        # Publish the accepted summary text once after discarding raw streamed fragments.
         self._resolve_deferred_model_attempt(chat_message, accepted=False)
+        accepted_context_response = None
+        if strict_envelope:
+            # Preserve the structured creator's existing output contract.
+            if has_meaningful_visible_content(model_output):
+                try:
+                    model_output = classify_model_output(
+                        model_output,
+                        protocol="final_envelope",
+                        finish_reason=getattr(self.model, "last_finish_reason", None),
+                        logger=self.logger,
+                    ).answer
+                    accepted_context_response = chat_message
+                except ModelOutputProtocolError:
+                    model_output = self._controlled_protocol_failure()
+            else:
+                model_output = (
+                    "The agent was unable to generate a valid response after reaching "
+                    "the maximum number of steps. Please try rephrasing your request."
+                )
+        else:
+            model_output = extract_max_step_summary(model_output)
+            if not has_meaningful_visible_content(model_output):
+                raise ModelInvocationTerminalError(
+                    ModelErrorCode.EMPTY_RESPONSE_EXHAUSTED, 1, public_messages=no_summary_messages,
+                )
+            final_memory_step.model_output_message = ChatMessage(
+                role=MessageRole.ASSISTANT, content=model_output, token_usage=chat_message.token_usage,
+            )
+
+        usage = chat_message.token_usage if chat_message is not None else None
+        total_input_tokens = usage.input_tokens if usage else 0
+        total_output_tokens = usage.output_tokens if usage else 0
 
         # Finalize the memory step
         final_memory_step.timing.end_time = time.time()
@@ -2785,7 +2786,8 @@ Additional Args:
 
         self._finalize_step(final_memory_step)
         final_memory_step.model_output = model_output
-        final_memory_step.model_output_message = accepted_context_response
+        if strict_envelope:
+            final_memory_step.model_output_message = accepted_context_response
         self.memory.steps.append(final_memory_step)
         if accepted_context_response is not None:
             system_overlay, tail_overlay = self._context_request_overlays()

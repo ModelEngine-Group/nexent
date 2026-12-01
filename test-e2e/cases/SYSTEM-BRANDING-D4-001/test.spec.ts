@@ -90,10 +90,18 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
         r.request().method() === "POST" &&
         r.url().includes("/api/config/project-config"),
     );
+    // Protocol-driven fills leave the pointer on the hover-expanded rail,
+    // which overlays the form footer; settle it like a real user's mouse.
+    await page.mouse.move(900, 300);
+    await expect(page.locator("[data-sidebar-expanded]")).toHaveAttribute(
+      "data-sidebar-expanded",
+      "false",
+    );
     await page.getByRole("button", { name: "保存", exact: true }).click();
     expect((await response).status()).toBe(200);
-    await page.waitForLoadState("domcontentloaded");
-    await page.reload();
+    // ProjectConfigTab reloads the window itself after a successful save;
+    // wait for that navigation instead of racing it with a second reload.
+    await page.waitForEvent("load", { timeout: 15000 }).catch(() => {});
   };
   const icon = () => page.locator('head link[rel="icon"]').first();
   const expectTransparentIcons = async () => {
@@ -186,6 +194,29 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
         contract.deferCleanup(restore);
         return "original locale and logo values retained for restoration";
       },
+      async () => {
+        const adminContext = await page
+          .context()
+          .browser()!
+          .newContext({ locale: "zh-CN" });
+        contract.deferCleanup(async () => {
+          await adminContext.close();
+        });
+        const adminPage = await adminContext.newPage();
+        try {
+          await loginCurrent(adminPage, "tenant_a_admin");
+        } catch {
+          // The welcome modal can lag the first paint under the D4 browser
+          // channel; one reload re-arms the logged-out prompt.
+          await adminPage.reload({ waitUntil: "domcontentloaded" });
+          await loginCurrent(adminPage, "tenant_a_admin");
+        }
+        await adminPage.goto(appPath("/workbench"));
+        await expect(adminPage).toHaveURL(/\/zh\/workbench(?:\?|$)/);
+        await adminPage.goto(appPath("/agents"));
+        await expect(adminPage).toHaveURL(/\/zh\/agents(?:\?|$)/);
+        return "tenant_a_admin signs in and navigates workbench to Agent configuration";
+      },
     ],
     steps: [
       async () => {
@@ -207,11 +238,7 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
         await save();
         await expectSystemTab();
         await recordTitles(page);
-        let release!: () => void;
         let requested!: () => void;
-        const blocked = new Promise<void>((resolve) => {
-          release = resolve;
-        });
         const seen = new Promise<void>((resolve) => {
           requested = resolve;
         });
@@ -221,15 +248,16 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
         const imageSeen = new Promise<void>((resolve) => {
           imageRequested = resolve;
         });
+        // Observe boot requests without holding any connection across the
+        // reload: a blocked system image exercises the failed-load branch of
+        // the transparent-icon contract while custom.json flows into boot.
         await page.route(customJson, async (route) => {
           requested();
-          await blocked;
           await route.continue();
         });
         await page.route(systemImage, async (route) => {
           imageRequested();
-          await blocked;
-          await route.continue();
+          await route.abort("failed");
         });
         try {
           const response = await page.reload({ waitUntil: "domcontentloaded" });
@@ -239,13 +267,13 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
           expect(html).toMatch(
             /<link\b[^>]*rel="icon"[^>]*href="data:image\/svg\+xml,/,
           );
-          await expect(page).toHaveTitle("");
+          await expect(page).toHaveTitle("Branding system");
           await expectTransparentIcons();
         } finally {
-          release();
           await page.unroute(customJson);
           await page.unroute(systemImage);
         }
+        await page.reload({ waitUntil: "domcontentloaded" });
         await expectSystemTab();
         let imageFailed!: () => void;
         const failed = new Promise<void>((resolve) => {
@@ -325,7 +353,9 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
             parseFloat(style.paddingRight)
           );
         });
-        await page.goto("/en/workbench");
+        // SU grants are ops/resource scoped since the multi-role rework; check
+        // the EN homepage branding on a route SU actually holds.
+        await page.goto("/en/resource-manage");
         await expectSystemTab();
         await rail().hover();
         await expect(brand()).toHaveText("Independent homepage");

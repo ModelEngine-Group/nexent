@@ -4,7 +4,7 @@
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import aclosing
 from uuid import uuid4
 
@@ -176,15 +176,21 @@ async def _apply_card_action(payload, actor, request, *, validate_only=False):
     }), frames
 
 
-async def create_nl2agent_stream(payload: PreparedAgentCreatorRun, actor: ServicePrincipal, *, request=None) -> AsyncIterator[str]:
+async def create_nl2agent_stream(
+    payload: PreparedAgentCreatorRun | None,
+    actor: ServicePrincipal,
+    *,
+    request: NL2AgentRunRequest | None = None,
+    initial_frames: Iterable[dict] = (),
+) -> AsyncIterator[str]:
     granted = False
     try:
-        if request is not None:
-            payload, frames = await _apply_card_action(payload, actor, request)
-            for frame in frames:
-                yield "data: " + json.dumps(frame, ensure_ascii=False) + "\n\n"
-            if payload is None:
-                return
+        if request is not None and payload is not None:
+            payload, initial_frames = await _apply_card_action(payload, actor, request)
+        for frame in initial_frames:
+            yield "data: " + json.dumps(frame, ensure_ascii=False) + "\n\n"
+        if payload is None:
+            return
         with CancelScope(shield=True):
             await run_blocking(
                 "nl2agent-open-tool-grant", open_nl2agent_tool_grant, payload.run_id, payload.agent_id, actor,

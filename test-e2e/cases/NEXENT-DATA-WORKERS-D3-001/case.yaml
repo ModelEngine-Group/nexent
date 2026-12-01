@@ -12,8 +12,8 @@ case:
   title: 多 Data Process 的本地预热和文件版本提交不相互冒领
   type: INTEGRATION
   priority: P0
-  status: blocked
-  automation: automated
+  status: skipped_by_policy
+  automation: not_applicable
   objective: 证明真实 Redis/Celery 多 worker 对本地 readiness、文件处理生命周期与摘要的跨进程协调。
   preconditions:
   - 产品和本 Case 固定脚本/执行绑定尚未实现，当前阻塞；实施后仅使用本次拥有的独立实例和专属 DB/Redis 数据域。
@@ -81,7 +81,7 @@ case:
   - design-only
   source:
     spec_path: nexent-doc/docs/Developing/runtime-replica-scaling/proposal.md
-    blocked_reason: 产品、固定脚本、执行绑定与隔离准备/清理能力尚未实现。
+    blocked_reason: 产品、固定脚本、执行绑定与隔离准备/清理能力尚未实现。Nexent 当前没有多副本 Data Process（按 Pod/代次预热）能力，本 Case 暂以 skipped_by_policy 排除在每日自动化之外；保留契约，待产品特性落地后再启用。
     primary_domain: knowledge
     preparation_plan: 测试独占 A/B 实例、DB/Redis 键域与本次身份/对象；受控协议仅替代外部提供者；记录资源 owner 和前置检查。
     cleanup_plan: finally 停止本次运行/worker/连接，按本次标识回收数据/实例；核对无锁/预约/对象遗留，不清空外部 PVC/共享 Redis。

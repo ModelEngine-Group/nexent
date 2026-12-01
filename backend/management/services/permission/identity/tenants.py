@@ -634,10 +634,11 @@ async def delete_tenant(tenant_id: str, deleted_by: Optional[str] = None) -> boo
             f"Successfully deleted tenant {tenant_id} and all associated resources")
         return True
 
-    # Runtime availability failures must reach the API layer unmapped so the
-    # endpoint can answer 503/504 instead of a misleading 400.
-    except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError):
-        logger.error(f"Runtime service unavailable during tenant deletion {tenant_id}")
+    except (RuntimeServiceUnavailableError, RuntimeServiceTimeoutError) as e:
+        # Transient Runtime transport failure: the local cascade has not started,
+        # so propagate the domain error for the API to map to 503/504 with its
+        # real cause instead of disguising it as a client-error 400.
+        logger.error(f"Tenant deletion aborted before local cascade for tenant {tenant_id}: {str(e)}")
         raise
     except Exception as e:
         logger.error(f"Failed to delete tenant {tenant_id}: {str(e)}")

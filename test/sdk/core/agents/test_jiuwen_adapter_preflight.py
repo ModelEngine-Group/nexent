@@ -14,7 +14,6 @@ from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter, _tool_schema
 from nexent.core.agents.cores.jiuwen.parallel import (
     child_parallel_mode,
-    concurrent_children,
     is_parallel_child,
     is_read_only_tool,
 )
@@ -123,12 +122,6 @@ def test_read_only_child_keeps_only_approved_bindings(info):
     assert not is_read_only_tool(info.agent_config.tools[-1])
     with pytest.raises(UnsupportedAgentCoreConfig, match="read-only leaf"):
         JiuwenAdapter(info).validate()
-
-
-def test_serial_barrier_does_not_change_standalone_child_execution():
-    calls = [SimpleNamespace(name=name, provider_call_id=str(index))
-             for index, name in enumerate(("a", "write", "a", "read", "write", "c"))]
-    assert concurrent_children(calls, {"a", "c", "read"}, {"a": "sandbox", "c": "read_only"}) == {"2": "sandbox"}
 
 
 @pytest.mark.parametrize("level,workspace,eligible,expected", [

@@ -272,12 +272,12 @@ async def delete_tenant_endpoint(
     except UnauthorizedError as exc:
         logger.warning(f"Unauthorized tenant deletion attempt: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
-    except RuntimeServiceTimeoutError as exc:
-        logger.error(f"Runtime service timed out during tenant deletion {tenant_id}")
-        raise HTTPException(status_code=HTTPStatus.GATEWAY_TIMEOUT, detail="Runtime service timed out") from exc
     except RuntimeServiceUnavailableError as exc:
-        logger.error(f"Runtime service unavailable during tenant deletion {tenant_id}")
-        raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail="Runtime service is unavailable") from exc
+        logger.error(f"Tenant deletion unavailable for tenant {tenant_id}: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except RuntimeServiceTimeoutError as exc:
+        logger.error(f"Tenant deletion timed out for tenant {tenant_id}: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.GATEWAY_TIMEOUT, detail=str(exc)) from exc
     except Exception as exc:
         logger.error(f"Unexpected error during tenant deletion: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to delete tenant")

@@ -1,0 +1,28 @@
+schema_version: '1.0'
+case_id: TENANT-SU-TENANTLESS-D3-001
+timeout_seconds: 600
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_super_admin_is_tenantless_and_survives_tenant_deletion
+acceptance_bindings:
+  AC-01:
+  - test_super_admin_is_tenantless_and_survives_tenant_deletion
+  AC-02:
+  - test_super_admin_is_tenantless_and_survives_tenant_deletion
+  AC-03:
+  - test_super_admin_is_tenantless_and_survives_tenant_deletion
+preparation:
+  families: []
+  anchors: true
+  special_assets: false
+  d4_groups: []
+notes: >-
+  Uses the super_admin anchor identity from users.yaml and creates exactly one
+  scratch tenant of its own, which it deletes in a finally block on both the
+  success and failure paths. No shared factories, no existing tenant is touched,
+  and no account is created or removed, so the case is non-destructive and safe
+  for a shared Daily stack. Requires the v2.9.1_001_su_tenantless_membership
+  section of v2.9.0_merged_migrations.sql to have cleared any historical SU membership tenant_id. Only
+  sanitized status codes and tenant/user id comparisons are retained under
+  RESULT_DIR.

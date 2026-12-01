@@ -620,14 +620,28 @@ class TestTenantEndpointMappings:
             (NotFoundException("missing"), 404),
             (ValidationError("invalid"), 400),
             (UnauthorizedError("bad token"), 401),
-            (RuntimeServiceUnavailableError("runtime down"), 503),
-            (RuntimeServiceTimeoutError("runtime slow"), 504),
+            (RuntimeServiceUnavailableError("Runtime service is unavailable"), 503),
+            (RuntimeServiceTimeoutError("AgentOS request timed out"), 504),
             (RuntimeError("database down"), 500),
         ):
             tenant_service_module.delete_tenant.reset_mock(side_effect=True)
             tenant_service_module.delete_tenant.side_effect = exception
             response = client.delete("/tenants/tenant-1")
             assert response.status_code == status_code
+
+    @pytest.mark.asyncio
+    async def test_delete_runtime_transport_errors_keep_cause(self):
+        """Transient runtime failures must surface their real cause, not a generic 500/400."""
+        auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", "SU")
+        for exception, status_code in (
+            (RuntimeServiceUnavailableError("Runtime service is unavailable"), 503),
+            (RuntimeServiceTimeoutError("AgentOS request timed out"), 504),
+        ):
+            tenant_service_module.delete_tenant.reset_mock(side_effect=True)
+            tenant_service_module.delete_tenant.side_effect = exception
+            response = client.delete("/tenants/tenant-1")
+            assert response.status_code == status_code
+            assert response.json()["detail"] == str(exception)
 
     def test_create_success_records_audit_entry(self, caplog):
         """Test successful tenant creation records a security audit entry"""

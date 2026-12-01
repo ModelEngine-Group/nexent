@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { existsSync, readFileSync } from "node:fs";
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
@@ -33,6 +35,17 @@ journey("PW-AGENT-03", async (context) => {
     const payload = await response.json();
     const agent = payload.data || payload;
     expect(agent.tools.some((tool: any) => Number(tool.tool_id || tool.id) === expectedToolId)).toBe(true);
+  };
+
+  const assertSelectedTool = async () => {
+    const service = page.getByTestId("agent-selected-mcp-service-" + serviceName);
+    const label = "选择 " + serviceName + " 的工具";
+    const trigger = service.getByRole("button", { name: label, exact: true });
+    await trigger.click();
+    const tools = page.getByRole("dialog", { name: label, exact: true });
+    await expect(tools.getByRole("checkbox", { name: toolName, exact: true })).toBeChecked();
+    await page.keyboard.press("Escape");
+    await expect(tools).toBeHidden();
   };
 
   contract.deferCleanup(async () => {
@@ -117,7 +130,7 @@ journey("PW-AGENT-03", async (context) => {
         await agents.select(agentDisplay);
         await agents.openToolsSkills();
         await assertOwnedToolBinding();
-        await expect(page.getByText(toolName, { exact: true }).first()).toBeVisible();
+        await assertSelectedTool();
         await expect(page.getByText(skillName, { exact: true }).first()).toBeVisible();
         return "switched to a second Draft and back; both Tool and Skill autosaves were recovered";
       },
@@ -128,7 +141,14 @@ journey("PW-AGENT-03", async (context) => {
       },
       async () => {
         expect(toolAnswer).toContain("NX-92831");
-        await expect(page.getByText(toolName, { exact: true }).last()).toBeVisible();
+        const debugPanel = page.getByRole("region", { name: "智能体调试", exact: true });
+        const message = debugPanel.locator("[data-slot='aui_assistant-message-root']").last();
+        const group = message.locator("[data-slot='tool-group-trigger']").last();
+        await expect(group).toBeVisible();
+        if ((await group.getAttribute("data-state")) === "closed") await group.click();
+        await expect(message.getByRole("button", {
+          name: new RegExp(`^(?:Used tool:|已使用工具[:：]?)\\s*${toolName}$`),
+        })).toBeVisible();
         return "the visible tool execution reached a terminal state and final answer contained NX-92831";
       },
       async () => {
@@ -156,7 +176,7 @@ journey("PW-AGENT-03", async (context) => {
         await agents.select(agentDisplay);
         await agents.openToolsSkills();
         await assertOwnedToolBinding();
-        await expect(page.getByText(toolName, { exact: true }).first()).toBeVisible();
+        await assertSelectedTool();
         await expect(page.getByText(skillName, { exact: true }).first()).toBeVisible();
         return "Tool and Skill bindings survived a full refresh";
       },
