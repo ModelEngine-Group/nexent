@@ -1105,6 +1105,7 @@
   "toolConfig.knowledgeBaseSelector.title.datamate": "Select DataMate Knowledge Base",
   "toolConfig.knowledgeBaseSelector.title.ragflow": "Select RAGFlow Knowledge Base",
   "toolConfig.knowledgeBaseSelector.title.idata": "Select iData Knowledge Base",
+  "toolConfig.knowledgeBaseSelector.title.haotian": "Select Haotian Knowledge Base",
   "toolConfig.aidp.selector.title": "Select AIDP Knowledge Base",
   "toolConfig.aidp.selector.searchPlaceholder": "Search by name, ID, or description",
   "toolConfig.aidp.selector.selectedCount": "Selected {{count}} / {{max}} knowledge bases",

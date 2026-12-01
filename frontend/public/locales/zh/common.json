@@ -1075,6 +1075,7 @@
   "toolConfig.knowledgeBaseSelector.title.datamate": "选择 DataMate 知识库",
   "toolConfig.knowledgeBaseSelector.title.ragflow": "选择 RAGFlow 知识库",
   "toolConfig.knowledgeBaseSelector.title.idata": "选择 iData 知识库",
+  "toolConfig.knowledgeBaseSelector.title.haotian": "选择昊天知识库",
   "toolConfig.aidp.selector.title": "选择 AIDP 知识库",
   "toolConfig.aidp.selector.searchPlaceholder": "按名称、ID 或描述搜索",
   "toolConfig.aidp.selector.selectedCount": "已选择 {{count}} / {{max}} 个知识库",

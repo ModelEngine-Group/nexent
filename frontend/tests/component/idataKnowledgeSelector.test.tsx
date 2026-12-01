@@ -104,21 +104,29 @@ it("shows iData document counts and creation dates after opening the configured 
     </I18nextProvider>
   );
 
-  fireEvent.click(await screen.findByText("点击选择知识库"));
+  const trigger = await screen.findByText("点击选择知识库");
+  const config = within(trigger.closest('[role="dialog"]') as HTMLElement);
+  fireEvent.click(trigger);
   const drawer = within(
     await screen.findByRole("dialog", { name: "选择 iData 知识库" })
   );
-  const row = (name: string) =>
-    within(drawer.getByText(name).parentElement!.parentElement!.parentElement!);
-  expect(row("民航规章库").getByText("12 文档")).toBeVisible();
-  expect(row("test1").getByText("0 文档")).toBeVisible();
-  expect(row("test1").getByRole("checkbox")).toBeDisabled();
-  expect(row("民航规章库").getByRole("checkbox")).toBeEnabled();
+  const list = within(drawer.getByRole("listbox"));
+  const option = (name: string) => list.getByRole("option", { name });
+  const row = (name: string) => within(option(name));
+  expect(row("民航规章库").getByText("12文档")).toBeVisible();
+  expect(row("test1").getByText("0文档")).toBeVisible();
+  expect(list.queryByText(/向量模型|未知/)).toBeNull();
+  expect(option("test1")).toBeDisabled();
+  expect(option("民航规章库")).toBeEnabled();
   const dateLabel = (timestamp: number) =>
     `创建于${new Intl.DateTimeFormat("sv-SE").format(timestamp)}`;
   expect(row("民航规章库").getByText(dateLabel(1746447891951))).toBeVisible();
   expect(row("test1").getByText(dateLabel(1746534291951))).toBeVisible();
   expect(row("无创建时间的库").queryByText(/^创建于/)).toBeNull();
+  fireEvent.click(option("民航规章库"));
+  expect(option("民航规章库")).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(drawer.getByRole("button", { name: "确认" }));
+  expect(await config.findByText("民航规章库", { exact: true })).toBeVisible();
   const datasetRequest = fetchMock.mock.calls
     .map(([url]) => new URL(url))
     .find(({ pathname }) => pathname === "/api/idata/datasets");
