@@ -1,0 +1,131 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { App } from "antd";
+import { createInstance } from "i18next";
+import { I18nextProvider } from "react-i18next";
+import { afterEach, expect, it, vi } from "vitest";
+
+import ToolConfigModal from "@/app/agents/components/capability/tool/ToolConfigModal";
+import zh from "@/public/locales/zh/common.json";
+import type { ToolParam } from "@/types/agentConfig";
+
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({}),
+}));
+vi.mock("@/hooks/useConfig", () => ({ useConfig: () => ({}) }));
+vi.mock("@/hooks/model/useModelList", () => ({ useModelList: () => ({}) }));
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("shows iData document counts and creation dates after opening the configured selector", async () => {
+  const i18n = createInstance();
+  await i18n.init({
+    lng: "zh",
+    defaultNS: "common",
+    keySeparator: false,
+    resources: { zh: { common: zh } },
+  });
+  const params: ToolParam[] = [
+    {
+      name: "server_url",
+      type: "string",
+      required: true,
+      value: "http://idata.test",
+    },
+    {
+      name: "api_key",
+      type: "string",
+      required: true,
+      value: "mock-idata-key",
+    },
+    { name: "user_id", type: "string", required: true, value: "2052" },
+    {
+      name: "knowledge_space_id",
+      type: "string",
+      required: true,
+      value: "space-beta",
+    },
+    {
+      name: "dataset_ids",
+      type: "array",
+      required: true,
+      value: [],
+      description: "知识库",
+      description_zh: "知识库",
+    },
+  ];
+  const fetchMock = vi.fn(async (input: string) => {
+    const url = new URL(input);
+    if (url.pathname === "/api/idata/knowledge-space") {
+      return Response.json([{ id: "space-beta", name: "Beta" }]);
+    }
+    if (url.pathname === "/api/idata/datasets") {
+      const datasets = [
+        { id: "populated", name: "民航规章库", count: 12, date: 1746447891951 },
+        { id: "empty", name: "test1", count: 0, date: 1746534291951 },
+        { id: "legacy", name: "无创建时间的库", count: 1 },
+      ];
+      return Response.json({
+        count: datasets.length,
+        indices: datasets.map(({ id }) => id),
+        indices_info: datasets.map(({ id, name, count, date }) => ({
+          name: id,
+          display_name: name,
+          stats: { base_info: { doc_count: count, creation_date: date } },
+        })),
+      });
+    }
+    throw new Error(`Unexpected request to ${url.pathname}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={queryClient}>
+        <App>
+          <ToolConfigModal
+            isOpen
+            localOnly
+            onCancel={vi.fn()}
+            initialParams={params}
+            tool={{
+              id: "1",
+              name: "idata_search",
+              description: "iData",
+              initParams: params,
+            }}
+          />
+        </App>
+      </QueryClientProvider>
+    </I18nextProvider>
+  );
+
+  fireEvent.click(await screen.findByText("点击选择知识库"));
+  const drawer = within(
+    await screen.findByRole("dialog", { name: "选择 iData 知识库" })
+  );
+  const row = (name: string) =>
+    within(drawer.getByText(name).parentElement!.parentElement!.parentElement!);
+  expect(row("民航规章库").getByText("12 文档")).toBeVisible();
+  expect(row("test1").getByText("0 文档")).toBeVisible();
+  expect(row("test1").getByRole("checkbox")).toBeDisabled();
+  expect(row("民航规章库").getByRole("checkbox")).toBeEnabled();
+  const dateLabel = (timestamp: number) =>
+    `创建于${new Intl.DateTimeFormat("sv-SE").format(timestamp)}`;
+  expect(row("民航规章库").getByText(dateLabel(1746447891951))).toBeVisible();
+  expect(row("test1").getByText(dateLabel(1746534291951))).toBeVisible();
+  expect(row("无创建时间的库").queryByText(/^创建于/)).toBeNull();
+  const datasetRequest = fetchMock.mock.calls
+    .map(([url]) => new URL(url))
+    .find(({ pathname }) => pathname === "/api/idata/datasets");
+  expect(Object.fromEntries(datasetRequest!.searchParams)).toEqual({
+    idata_api_base: "http://idata.test",
+    api_key: "mock-idata-key",
+    user_id: "2052",
+    knowledge_space_id: "space-beta",
+  });
+});

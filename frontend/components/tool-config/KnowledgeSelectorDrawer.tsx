@@ -26,7 +26,7 @@ import knowledgeBaseService from "@/services/knowledgeBaseService";
 import log from "@/lib/logger";
 import EmbeddingModelConfigDialog from "./EmbeddingModelConfigDialog";
 import { ResourceDrawer } from "@/components/resource-picker/ResourceDrawer";
-import { formatDateOrFallback } from "@/lib/date";
+import { formatDate, formatDateOrFallback } from "@/lib/date";
 
 interface KnowledgeBaseSelectorProps {
   isOpen: boolean;
@@ -930,6 +930,13 @@ export default function KnowledgeSelectorDrawer({
               );
               const canSelect = checkCanSelect(kb);
               const hasModelMismatch = getModelMismatch(kb);
+              const hasContent = kb.documentCount > 0 || kb.chunkCount > 0;
+              const creationDate =
+                kb.source === "idata"
+                  ? formatDate(kb.createdAt)
+                  : hasContent
+                    ? formatDateOrFallback(kb.createdAt)
+                    : undefined;
               const groupNames = (kb.group_ids ?? [])
                 .map((groupId) => groupNameById.get(groupId))
                 .filter((groupName): groupName is string => Boolean(groupName));
@@ -1079,14 +1086,12 @@ export default function KnowledgeSelectorDrawer({
                               </>
                             )}
 
-                            {/* Creation date - only show when there are documents or chunks */}
-                            {((kb.documentCount || 0) > 0 ||
-                              (kb.chunkCount || 0) > 0) && (
+                            {creationDate !== undefined && (
                               <span
                                 className={`inline-flex items-center ${KB_LAYOUT.TAG_PADDING} ${KB_LAYOUT.TAG_ROUNDED} ${KB_LAYOUT.TAG_TEXT} ${KB_TAG_VARIANTS.default} mr-1`}
                               >
                                 {t("knowledgeBase.tag.createdAt", {
-                                  date: formatDateOrFallback(kb.createdAt),
+                                  date: creationDate,
                                 })}
                               </span>
                             )}
@@ -1097,8 +1102,7 @@ export default function KnowledgeSelectorDrawer({
                             className={`flex flex-wrap items-center ${KB_LAYOUT.SECOND_ROW_TAG_MARGIN} ${KB_LAYOUT.TAG_SPACING}`}
                           >
                             {/* Model tag - only show when model is not "unknown" and there are documents or chunks */}
-                            {((kb.documentCount || 0) > 0 ||
-                              (kb.chunkCount || 0) > 0) &&
+                            {hasContent &&
                               kb.embeddingModel &&
                               kb.embeddingModel !== "unknown" && (
                                 <span
