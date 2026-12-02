@@ -49,6 +49,7 @@ feature:
     description: Authorized native Jiuwen Docker scripts share the run workspace and its staged Skill packages.
       Each package is prepared once per run. Declared artifacts use the existing tool result contract, and
       the run collects shared files at completion. Independent calls use distinct output paths.
+      Live and restored Skill result cards show the same text Jiuwen passes to the model.
   - rule_id: JIUWEN-RESOURCES-RULE-010
     description: Jiuwen native chat overlaps authorized Skill reads, independent workspace/storage operations,
       independent MCP requests and A2A calls. Conflicting paths, objects and same-server MCP writes execute in

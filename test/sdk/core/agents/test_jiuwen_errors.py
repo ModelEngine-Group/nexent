@@ -12,11 +12,15 @@ import pytest
 from jsonschema import ValidationError
 from mcp.shared.exceptions import McpError
 from mcp.types import ErrorData
+from openjiuwen.core.foundation.llm.schema.message import ToolMessage
+from openjiuwen.core.single_agent.ability_manager import AbilityManager
+from openjiuwen.core.single_agent.rail.base import ToolCallInputs
 
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 from nexent.core.agents.cores.jiuwen.errors import JiuwenExecutionError, failure_error, public_error
+from nexent.core.agents.cores.jiuwen.skills import SkillResultRail
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.model_service.contracts import ModelError, ToolCall
@@ -67,6 +71,97 @@ def test_resource_completion_forwards_matched_provider_identity(adapter, mocker,
     assert callback.args[1] == ("Resource failed" if failed else "actual result")
     assert callback.args[2]
     adapter.context_bridge.completed_tool.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_skill_results_match_core_message_by_call_id(adapter, mocker):
+    name = "run_skill_script"
+    adapter._skill_result_name = name
+    adapter.context_bridge = mocker.Mock()
+    rail = SkillResultRail(name, adapter._publish_skill_result)
+    first_call = SimpleNamespace(name=name, id="first")
+    second_call = SimpleNamespace(name=name, id="second")
+
+    with adapter._observe_tool(name, {}, provider_call_id=first_call.id):
+        adapter._resource_result("unrendered")
+    with pytest.raises(RuntimeError, match="certificate verify failed"):
+        with adapter._observe_tool(name, {}, provider_call_id=second_call.id):
+            raise RuntimeError("certificate verify failed")
+
+    assert not adapter.context_bridge.completed_tool.called
+    for inputs in (object(), ToolCallInputs(), ToolCallInputs(tool_call=SimpleNamespace(name="local", id="first")),
+                   ToolCallInputs(tool_call=SimpleNamespace(name=name, id="unmatched"))):
+        await rail.after_tool_call(SimpleNamespace(inputs=inputs, exception=None))
+    assert not adapter.context_bridge.completed_tool.called
+    message = "Tool execution error: certificate verify failed\n\nstdout:\nbefore error\n"
+    error = AbilityManager._build_execution_error(second_call, message)
+    await rail.after_tool_call(SimpleNamespace(inputs=ToolCallInputs(tool_call=second_call), exception=error))
+    assert error.tool_message.content == message
+    await rail.after_tool_call(SimpleNamespace(
+        inputs=ToolCallInputs(tool_call=first_call, tool_msg=ToolMessage(content="", tool_call_id=first_call.id)),
+        exception=None,
+    ))
+    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
+    results = [event for event in events if event["type"] == "tool_result"]
+    assert not any(event["type"] == "execution_logs" for event in events)
+    assert [(event["provider_call_id"], event["result"], event["is_error"]) for event in results] == [
+        ("second", message, True), ("first", "", False),
+    ]
+    assert [call.args[1] for call in adapter.context_bridge.completed_tool.call_args_list] == [message, ""]
+    assert not adapter._pending_skill_results
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rendered", [True, False])
+async def test_skill_workflow_publishes_one_native_result(adapter, rendered):
+    name = "run_skill_script"
+    adapter._skill_result_name = name
+    adapter.run_info.agent_config.response_mode = "python_workflow"
+    rail = SkillResultRail(name, adapter._publish_skill_result)
+
+    result = "workflow stdout\n" if rendered else '{"logs":"workflow output"}'
+    with adapter._observe_tool(name, {}, provider_call_id="workflow"):
+        adapter._resource_result(result)
+    call = SimpleNamespace(name=name, id="workflow")
+    message = ToolMessage(content=result, tool_call_id=call.id) if rendered else None
+    await rail.after_tool_call(SimpleNamespace(inputs=ToolCallInputs(tool_call=call, tool_msg=message), exception=None))
+
+    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
+    assert not any(event["type"] == "execution_logs" for event in events)
+    assert [event["result"] for event in events if event["type"] == "tool_result"] == [result]
+    assert not adapter._pending_skill_results
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_skill_result_without_its_own_native_call_completes_immediately(adapter, nested):
+    name = "run_skill_script"
+    adapter._skill_result_name = name
+    if nested:
+        with adapter._observe_tool("local", {}, provider_call_id="parent"):
+            with adapter._observe_tool(name, {}, provider_call_id="nested"):
+                adapter._resource_result("script output")
+    else:
+        with adapter._observe_tool(name, {}):
+            adapter._resource_result("script output")
+
+    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
+    result = next(event for event in events if event["type"] == "tool_result")
+    assert result["result"] == "script output"
+    assert bool(result.get("parent_call_id")) == nested
+    assert not adapter._pending_skill_results
+
+
+def test_cancelled_skill_does_not_wait_for_model_result(adapter):
+    adapter._skill_result_name = "run_skill_script"
+    with pytest.raises(asyncio.CancelledError):
+        with adapter._observe_tool("run_skill_script", {}, provider_call_id="cancelled"):
+            raise asyncio.CancelledError()
+    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
+    results = [event for event in events if event["type"] == "tool_result"]
+    assert [(event["provider_call_id"], event["result"], event["is_error"]) for event in results] == [
+        ("cancelled", "Cancelled", False),
+    ]
+    assert not adapter._pending_skill_results
 
 
 @pytest.mark.parametrize("lang", ["zh", "en"])

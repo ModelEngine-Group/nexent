@@ -134,6 +134,7 @@ class Projector:
                             conversation_id=identity.conversation_id,
                             complete=confirmed["capture_state"] == "ready",
                             check=budget.check,
+                            defer_previews=True,
                         )
                     complete = bool(coverage.get("complete"))
                 except QueryError as error:

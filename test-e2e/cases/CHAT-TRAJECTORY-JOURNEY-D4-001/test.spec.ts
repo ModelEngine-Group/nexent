@@ -122,31 +122,20 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
       .toBeNull();
     await expect(timeHeader).toHaveAttribute("aria-sort", "descending");
     await page.getByRole("button", { name: "筛选开始时间" }).click();
+    state.archived = true;
     await page.locator(".ant-pagination-item-2").click();
-    await expect
-      .poll(() =>
-        state.records
-          .filter((url) => !url.searchParams.has("facet"))
-          .at(-1)
-          ?.searchParams.get("query_id"),
-      )
-      .toBe("query-snapshot");
+    const lastListParams = () =>
+      state.records.filter((url) => !url.searchParams.has("facet")).at(-1)
+        ?.searchParams;
+    await expect.poll(() => lastListParams()?.get("page")).toBe("2");
+    expect(lastListParams()?.has("query_id")).toBe(false);
+    await expect(table.getByText("Newly archived execution")).toBeVisible();
     await expect(statisticsTime).toHaveText(originalStatisticsTime);
+    state.archived = false;
     await page.getByRole("button", { name: "刷新", exact: true }).click();
-    await expect
-      .poll(() =>
-        state.records
-          .filter((url) => !url.searchParams.has("facet"))
-          .at(-1)
-          ?.searchParams.get("query_id"),
-      )
-      .toBeNull();
-    expect(
-      state.records
-        .filter((url) => !url.searchParams.has("facet"))
-        .at(-1)
-        ?.searchParams.get("page"),
-    ).toBe("1");
+    await expect.poll(() => lastListParams()?.get("page")).toBe("1");
+    expect(lastListParams()?.has("query_id")).toBe(false);
+    await expect(table.getByText("Newly archived execution")).toHaveCount(0);
   });
   await contract.step(steps[1], async () => {
     await expect(table.getByText("V3", { exact: true })).toBeVisible();
@@ -588,6 +577,16 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
         state.reads.filter((url) => url.pathname.endsWith("/snapshot")),
       ).toHaveLength(snapshots);
       await close();
+      if (availability === "unarchived") {
+        state.availability = "available";
+        await expect(table.getByText(label, { exact: true })).toBeVisible();
+        await open();
+        const detail = state.reads.findLast((url) =>
+          /\/trajectory\/conversations\/[^/]+$/.test(url.pathname),
+        );
+        expect(detail?.searchParams.has("query_id")).toBe(false);
+        await close();
+      }
     }
 
     state.availability = "available";
