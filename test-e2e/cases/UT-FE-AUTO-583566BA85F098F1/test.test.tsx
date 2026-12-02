@@ -191,9 +191,13 @@ describe("Agent 配置页版本切换守卫 shouldFetchVersionDetail", () => {
     expect(hasHiddenMainContent(container)).toBe(false);
     const header = within(getByTestId("agent-config-page-tabs"));
     const heading = header.getByRole("heading");
-    const versionTag = header.getByText("Production");
+    const versionText = header.getByText("Production");
+    const versionTag = versionText.parentElement;
+    const versionIcon = versionText.previousElementSibling;
     expect(heading.parentElement?.nextElementSibling).toBe(versionTag);
-    expect(versionTag.classList.contains("ant-tag")).toBe(true);
+    expect(versionTag?.classList.contains("ant-tag")).toBe(true);
+    expect(versionIcon?.classList.contains("lucide-tag")).toBe(true);
+    expect(versionIcon?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("版本名称缺失时显示版本号，未发布时隐藏版本标签", () => {
