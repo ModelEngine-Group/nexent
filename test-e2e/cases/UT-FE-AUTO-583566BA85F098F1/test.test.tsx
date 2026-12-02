@@ -71,9 +71,11 @@ vi.mock("antd", async (importOriginal) => {
   };
 });
 
-vi.mock("lucide-react", () => {
+vi.mock("lucide-react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("lucide-react")>();
   const Icon = () => <span aria-hidden="true" />;
   return {
+    ...actual,
     History: Icon,
     Maximize2: Icon,
     Minimize2: Icon,

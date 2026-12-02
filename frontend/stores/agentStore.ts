@@ -58,6 +58,11 @@ export interface AgentSaveTask {
   patch: AgentDraftPatch;
   source?: "user" | "automatic-model-reconciliation";
   signature?: string;
+  collaborators?: {
+    expected: { agent_id: number; version_no: number | null }[];
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  };
 }
 
 export interface PersistedResourceBindings {
@@ -95,6 +100,10 @@ interface AgentStoreState {
   updateSubAgentRelations: (
     relations: AgentDraft["sub_agent_relations"]
   ) => void;
+  saveCollaborators: (
+    expected: NonNullable<AgentDraft["sub_agent_relations"]>,
+    relations: NonNullable<AgentDraft["sub_agent_relations"]>
+  ) => Promise<void>;
   updateExternalSubAgentIds: (ids: number[]) => void;
   setDefaultLlmConfig: (
     config: { id: number | null; name: string; displayName: string } | null
@@ -473,7 +482,15 @@ async function processSaveQueue(): Promise<void> {
 
       try {
         const result = await updateAgentInfo(
-          toAgentPayload(task.agentId, task.patch)
+          task.collaborators
+            ? {
+                agent_id: task.agentId,
+                related_agents: (task.patch.sub_agent_relations ?? []).map(
+                  ({ agent_id, version_no }) => ({ agent_id, version_no })
+                ),
+                expected_related_agents: task.collaborators.expected,
+              }
+            : toAgentPayload(task.agentId, task.patch)
         );
         if (!result.success) {
           throw result.error ?? new Error(result.message);
@@ -496,6 +513,9 @@ async function processSaveQueue(): Promise<void> {
 
         saveQueue = saveQueue.slice(1);
         useAgentStore.setState((state) => ({
+          ...(task.collaborators
+            ? { editedAgent: mergeDraft(state.editedAgent, task.patch) }
+            : {}),
           savedAgent: mergeDraft(state.savedAgent, task.patch),
           lastSavedAt: Date.now(),
           lastSaveFailed:
@@ -503,12 +523,18 @@ async function processSaveQueue(): Promise<void> {
               ? state.lastSaveFailed
               : false,
         }));
+        task.collaborators?.resolve();
       } catch (error) {
-        drainHadFailure = true;
         const currentState = useAgentStore.getState();
         if (currentState.agentId !== task.agentId || saveQueue[0] !== task) {
           return;
         }
+        if (task.collaborators) {
+          saveQueue = saveQueue.slice(1);
+          task.collaborators.reject(error);
+          continue;
+        }
+        drainHadFailure = true;
 
         if (
           task.source === "automatic-model-reconciliation" &&
@@ -520,7 +546,10 @@ async function processSaveQueue(): Promise<void> {
         saveQueue = saveQueue.slice(1);
         useAgentStore.setState((state) => ({
           editedAgent: mergeDraft(
-            applyQueuedPatches(state.savedAgent, saveQueue),
+            applyQueuedPatches(
+              state.savedAgent,
+              saveQueue.filter((entry) => !entry.collaborators)
+            ),
             pendingDraftPatch
           ),
           lastSaveFailed: true,
@@ -592,6 +621,9 @@ export const useAgentStore = create<AgentStoreState>((set) => {
 
     initialize: (agent) => {
       clearPendingDraftSave();
+      saveQueue.forEach((task) =>
+        task.collaborators?.reject(new Error("Agent changed"))
+      );
       saveQueue = [];
       const agentId = Number(agent.id);
       const draft = toDraft(agent);
@@ -674,6 +706,35 @@ export const useAgentStore = create<AgentStoreState>((set) => {
     updateSubAgentIds: (sub_agent_id_list) => enqueue({ sub_agent_id_list }),
     updateSubAgentRelations: (sub_agent_relations) =>
       enqueue({ sub_agent_relations }),
+    saveCollaborators: (expected, relations) => {
+      const state = useAgentStore.getState();
+      if (state.agentId === null || state.isReadOnly) {
+        return Promise.reject(new Error("Agent cannot be edited"));
+      }
+      state.flushDraft();
+      const agentId = state.agentId;
+      return new Promise((resolve, reject) => {
+        saveQueue = [
+          ...saveQueue,
+          {
+            agentId,
+            patch: {
+              sub_agent_id_list: relations.map((relation) => relation.agent_id),
+              sub_agent_relations: relations,
+            },
+            collaborators: {
+              expected: expected.map(({ agent_id, version_no }) => ({
+                agent_id,
+                version_no,
+              })),
+              resolve,
+              reject,
+            },
+          },
+        ];
+        void processSaveQueue();
+      });
+    },
     updateExternalSubAgentIds: (external_sub_agent_id_list) =>
       enqueue({ external_sub_agent_id_list }),
     setDefaultLlmConfig: (defaultLlmConfig) => set({ defaultLlmConfig }),
@@ -726,6 +787,9 @@ export const useAgentStore = create<AgentStoreState>((set) => {
     clearSaveError: () => set({ saveError: null }),
     reset: () => {
       clearPendingDraftSave();
+      saveQueue.forEach((task) =>
+        task.collaborators?.reject(new Error("Agent changed"))
+      );
       saveQueue = [];
       failedAutoReconciliationSignatures.clear();
       set((state) => ({

@@ -13,6 +13,7 @@ from contracts.constants.constants import (
 )
 from contracts.errors.exceptions import ValidationError
 from contracts.roles import has_any_role, roles_from_record
+from infrastructure.rdb.client import get_db_session
 from management.db.a2a import repository as a2a_repository
 from management.db.agent.repository import (
     is_system_agent,
@@ -30,7 +31,10 @@ from management.db.agent.version import (
     insert_skill_snapshot,
     insert_tool_snapshot,
     insert_version,
+    lock_agent_versions,
     query_agent_draft,
+    reject_published_collaborator_references,
+    require_collaborator_snapshots,
     query_agent_snapshot,
     query_agent_snapshots,
     query_version_lists,
@@ -121,91 +125,89 @@ def publish_version_impl(
     """
     _ensure_system_agent_mutation_allowed(agent_id, tenant_id, allow_system)
 
-    # Get draft data
-    agent_draft, tools_draft, relations_draft = query_agent_draft(agent_id, tenant_id)
-    if not agent_draft:
-        raise ValueError("Agent draft not found")
+    with get_db_session() as session:
+        lock_agent_versions(session, agent_id, tenant_id, 0)
+        # Get draft data
+        agent_draft, tools_draft, relations_draft = query_agent_draft(agent_id, tenant_id, db_session=session)
+        if not agent_draft:
+            raise ValueError("Agent draft not found")
 
 
-    publish_as_a2a = bool(agent_draft.get("is_a2a", False))
-    if publish_as_a2a:
-        validate_a2a_agent_name(agent_draft.get("name") or f"Agent-{agent_id}")
-    # Keep the existing unnamed publication fallback; validate every supplied name.
-    if agent_draft.get("name"):
-        validate_agent_name(agent_draft["name"])
+        require_collaborator_snapshots(session, tenant_id, relations_draft)
 
-    # Calculate new version number
-    new_version_no = get_next_version_no(agent_id, tenant_id)
+        publish_as_a2a = bool(agent_draft.get("is_a2a", False))
+        if publish_as_a2a:
+            validate_a2a_agent_name(agent_draft.get("name") or f"Agent-{agent_id}")
+        # Keep the existing unnamed publication fallback; validate every supplied name.
+        if agent_draft.get("name"):
+            validate_agent_name(agent_draft["name"])
 
-    # Prepare agent snapshot data
-    agent_snapshot = agent_draft.copy()
-    agent_snapshot.pop('version_no', None)
-    agent_snapshot.pop('current_version_no', None)
-    agent_snapshot['version_no'] = new_version_no
-    agent_snapshot['updated_by'] = user_id
-    _remove_audit_fields_for_insert(agent_snapshot)
+        # Calculate new version number
+        new_version_no = get_next_version_no(agent_id, tenant_id, db_session=session)
 
-    # Insert agent snapshot
-    insert_agent_snapshot(agent_snapshot)
+        # Prepare agent snapshot data
+        agent_snapshot = agent_draft.copy()
+        agent_snapshot.pop('version_no', None)
+        agent_snapshot.pop('current_version_no', None)
+        agent_snapshot['version_no'] = new_version_no
+        agent_snapshot['updated_by'] = user_id
+        _remove_audit_fields_for_insert(agent_snapshot)
 
-    # Insert tool snapshots
-    for tool in tools_draft:
-        tool_snapshot = tool.copy()
-        tool_snapshot.pop('version_no', None)
-        tool_snapshot['version_no'] = new_version_no
-        tool_snapshot['updated_by'] = user_id
-        _remove_audit_fields_for_insert(tool_snapshot)
-        insert_tool_snapshot(tool_snapshot)
+        # Insert agent snapshot
+        insert_agent_snapshot(agent_snapshot, db_session=session)
 
-    # Insert relation snapshots with pinned child agent versions
-    for rel in relations_draft:
-        child_id = rel['selected_agent_id']
-        child_version = query_current_version_no(child_id, tenant_id)
-        if child_version is None:
-            raise ValueError(
-                f"Sub-agent {child_id} has no published version; publish the sub-agent first."
-            )
-        rel_snapshot = rel.copy()
-        rel_snapshot.pop('version_no', None)
-        rel_snapshot['version_no'] = new_version_no
-        rel_snapshot['selected_agent_version_no'] = child_version
-        rel_snapshot['updated_by'] = user_id
-        _remove_audit_fields_for_insert(rel_snapshot)
-        insert_relation_snapshot(rel_snapshot)
+        # Insert tool snapshots
+        for tool in tools_draft:
+            tool_snapshot = tool.copy()
+            tool_snapshot.pop('version_no', None)
+            tool_snapshot['version_no'] = new_version_no
+            tool_snapshot['updated_by'] = user_id
+            _remove_audit_fields_for_insert(tool_snapshot)
+            insert_tool_snapshot(tool_snapshot, db_session=session)
 
-    # Get skill instances from draft (version_no=0)
-    skills_draft = skill_db_module.query_skill_instances_by_agent_id(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        version_no=0
-    )
+        # Insert relation snapshots with pinned child agent versions
+        for rel in relations_draft:
+            rel_snapshot = rel.copy()
+            rel_snapshot.pop('version_no', None)
+            rel_snapshot['version_no'] = new_version_no
+            rel_snapshot['updated_by'] = user_id
+            _remove_audit_fields_for_insert(rel_snapshot)
+            insert_relation_snapshot(rel_snapshot, db_session=session)
 
-    # Insert skill instance snapshots
-    for skill in skills_draft:
-        skill_snapshot = skill.copy()
-        skill_snapshot.pop('version_no', None)
-        skill_snapshot['version_no'] = new_version_no
-        skill_snapshot['updated_by'] = user_id
-        _remove_audit_fields_for_insert(skill_snapshot)
-        insert_skill_snapshot(skill_snapshot)
+        # Get skill instances from draft (version_no=0)
+        skills_draft = skill_db_module.query_skill_instances_by_agent_id(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            version_no=0,
+            db_session=session,
+        )
 
-    # Create version metadata
-    version_data = {
-        'tenant_id': tenant_id,
-        'agent_id': agent_id,
-        'version_no': new_version_no,
-        'version_name': version_name,
-        'release_note': release_note,
-        'source_type': source_type,
-        'source_version_no': source_version_no,
-        'status': STATUS_RELEASED,
-        'created_by': user_id,
-        'updated_by': user_id,
-    }
-    version_id = insert_version(version_data)
+        # Insert skill instance snapshots
+        for skill in skills_draft:
+            skill_snapshot = skill.copy()
+            skill_snapshot.pop('version_no', None)
+            skill_snapshot['version_no'] = new_version_no
+            skill_snapshot['updated_by'] = user_id
+            _remove_audit_fields_for_insert(skill_snapshot)
+            insert_skill_snapshot(skill_snapshot, db_session=session)
 
-    # Update current_version_no in draft
-    update_agent_current_version(agent_id, tenant_id, new_version_no)
+        # Create version metadata
+        version_data = {
+            'tenant_id': tenant_id,
+            'agent_id': agent_id,
+            'version_no': new_version_no,
+            'version_name': version_name,
+            'release_note': release_note,
+            'source_type': source_type,
+            'source_version_no': source_version_no,
+            'status': STATUS_RELEASED,
+            'created_by': user_id,
+            'updated_by': user_id,
+        }
+        version_id = insert_version(version_data, db_session=session)
+
+        # Update current_version_no in draft
+        update_agent_current_version(agent_id, tenant_id, new_version_no, db_session=session)
 
     # Register as A2A Server agent if requested
     a2a_agent_info = None
@@ -580,63 +582,73 @@ def delete_version_impl(
     """
     _ensure_system_agent_mutation_allowed(agent_id, tenant_id)
 
-    # Check if version exists
-    version = search_version_by_version_no(agent_id, tenant_id, version_no)
-    if not version:
-        raise ValueError(f"Version {version_no} not found")
+    with get_db_session() as session:
+        lock_agent_versions(session, agent_id, tenant_id, 0)
+        lock_agent_versions(session, agent_id, tenant_id, version_no)
+        # Check if version exists
+        version = search_version_by_version_no(agent_id, tenant_id, version_no, db_session=session)
+        if not version:
+            raise ValueError(f"Version {version_no} not found")
 
-    # Prevent deleting the current published version
-    current_version_no = query_current_version_no(agent_id, tenant_id)
-    if current_version_no == version_no:
-        raise ValueError("Cannot delete the current published version")
+        # Prevent deleting the current published version
+        current_version_no = query_current_version_no(agent_id, tenant_id, db_session=session)
+        if current_version_no == version_no:
+            raise ValueError("Cannot delete the current published version")
 
-    # Prevent deleting draft version (version_no=0)
-    if version_no == 0:
-        raise ValueError("Cannot delete draft version")
+        # Prevent deleting draft version (version_no=0)
+        if version_no == 0:
+            raise ValueError("Cannot delete draft version")
 
-    # Soft delete version metadata
-    rows_affected = delete_version(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        version_no=version_no,
-        deleted_by=user_id,
-    )
+        reject_published_collaborator_references(session, agent_id, tenant_id, user_id, version_no)
 
-    if rows_affected == 0:
-        raise ValueError(f"Version {version_no} not found")
+        # Soft delete version metadata
+        rows_affected = delete_version(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            version_no=version_no,
+            deleted_by=user_id,
+            db_session=session,
+        )
 
-    # Soft delete all related snapshot data for this version
-    # 1. Delete agent snapshot
-    delete_agent_snapshot(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        version_no=version_no,
-        deleted_by=user_id,
-    )
+        if rows_affected == 0:
+            raise ValueError(f"Version {version_no} not found")
 
-    # 2. Delete tool snapshots
-    delete_tool_snapshot(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        version_no=version_no,
-        deleted_by=user_id,
-    )
+        # Soft delete all related snapshot data for this version
+        # 1. Delete agent snapshot
+        delete_agent_snapshot(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            version_no=version_no,
+            deleted_by=user_id,
+            db_session=session,
+        )
 
-    # 3. Delete relation snapshots
-    delete_relation_snapshot(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        version_no=version_no,
-        deleted_by=user_id,
-    )
+        # 2. Delete tool snapshots
+        delete_tool_snapshot(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            version_no=version_no,
+            deleted_by=user_id,
+            db_session=session,
+        )
 
-    # 4. Delete skill instance snapshots
-    delete_skill_snapshot(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        version_no=version_no,
-        deleted_by=user_id,
-    )
+        # 3. Delete relation snapshots
+        delete_relation_snapshot(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            version_no=version_no,
+            deleted_by=user_id,
+            db_session=session,
+        )
+
+        # 4. Delete skill instance snapshots
+        delete_skill_snapshot(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            version_no=version_no,
+            deleted_by=user_id,
+            db_session=session,
+        )
 
     logger.info(f"Successfully deleted version {version_no} and all related snapshots for agent_id={agent_id}, tenant_id={tenant_id}")
 

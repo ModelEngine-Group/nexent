@@ -1,0 +1,29 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-COLLABORATOR-VERSIONS-20261202
+  change_type: requirement
+  requirement_id: AGENT-COLLABORATOR-VERSIONS-20261202
+  title: Keep local collaborator versions explicitly bound
+  description: Users can stage, undo and confirm collaborator version changes. New Agent releases retain the stored versions and published references protect their targets from deletion.
+  affected_features:
+    existing: []
+    added: [AGENT-COLLABORATOR-VERSIONS]
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [PW-AGENT-02, JIUWEN-RESOURCES-D3-003]
+    added: [AGENT-COLLABORATOR-VERSIONS-D2-001, AGENT-COLLABORATOR-VERSIONS-D4-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Publication preserves a lower bound version when a newer version is published.
+    - A stale batch leaves the draft unchanged and referenced snapshots block deletion.
+    - Selected cards can stage a batch and undo an item before confirmation.
+    test_selectors:
+    - test/backend/services/test_agent_version_service.py::test_publish_version_impl_success
+    - test/backend/database/test_agent_collaborator_versions.py
+    - frontend/tests/component/collaboratorVersionDrawer.test.tsx
+    reason: Existing service and frontend tests are the primary checks for the snapshot and drawer state rules. PostgreSQL separately checks the concurrent reference guard.
+  notes: The D2 HTTP fixtures own and close their in-process client. The D4 Case uses an owned parent and two owned collaborators, reuses the configured model anchor, and deletes the parent before cleaning up the children. Existing D3 covers pinned invocation through Runtime.

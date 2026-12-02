@@ -3,14 +3,75 @@
 from contracts.constants.constants import SOURCE_TYPE_NORMAL, SOURCE_TYPE_ROLLBACK, STATUS_ARCHIVED, STATUS_DISABLED, STATUS_RELEASED
 import logging
 from typing import Dict, List, Optional, Tuple
-from sqlalchemy import or_, select, insert, update, delete, func
+from sqlalchemy import and_, or_, select, insert, update, delete, func
+from sqlalchemy.orm import aliased
 
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 from management.db.models import AgentInfo, ToolInstance, AgentRelation, AgentVersion, SkillInstance
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from contracts.errors.exceptions import AgentRelationConflict
 
 logger = logging.getLogger("agent_version_db")
+
+
+def lock_agent_versions(session, agent_id: int, tenant_id: str, version_no: int | None):
+    """Serialize publication and deletion using the owned AgentInfo rows."""
+    query = session.query(AgentInfo).filter(
+        AgentInfo.agent_id == agent_id,
+        AgentInfo.tenant_id == tenant_id,
+        AgentInfo.delete_flag == "N",
+    )
+    if version_no is not None:
+        query = query.filter(AgentInfo.version_no == version_no)
+    return query.order_by(AgentInfo.version_no).with_for_update().all()
+
+
+def require_collaborator_snapshots(session, tenant_id: str, relations: list[dict]):
+    """Keep selected snapshots available until their parent publication commits."""
+    targets = sorted({(row["selected_agent_id"], row.get("selected_agent_version_no") or 0)
+                      for row in relations})
+    for agent_id, version_no in targets:
+        if version_no <= 0:
+            raise ValueError(f"Sub-agent {agent_id} has no pinned published version")
+        snapshot = session.query(AgentInfo).filter(
+            AgentInfo.agent_id == agent_id,
+            AgentInfo.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)),
+            AgentInfo.version_no == version_no,
+            AgentInfo.delete_flag == "N",
+        ).with_for_update(read=True).first()
+        if snapshot is None:
+            raise ValueError(f"Sub-agent {agent_id} version {version_no} is unavailable")
+
+
+def reject_published_collaborator_references(
+    session, agent_id: int, tenant_id: str, user_id: str, version_no: int | None = None,
+):
+    parent = aliased(AgentInfo)
+    query = session.query(parent).join(AgentRelation, and_(
+        parent.agent_id == AgentRelation.parent_agent_id,
+        parent.tenant_id == AgentRelation.tenant_id,
+        parent.version_no == AgentRelation.version_no,
+    )).filter(
+        AgentRelation.selected_agent_id == agent_id,
+        AgentRelation.delete_flag == "N",
+        parent.version_no > 0,
+        parent.delete_flag == "N",
+    )
+    if tenant_id != ASSET_OWNER_TENANT_ID:
+        query = query.filter(parent.tenant_id == tenant_id)
+    if version_no is not None:
+        query = query.filter(AgentRelation.selected_agent_version_no == version_no)
+    else:
+        query = query.filter(parent.agent_id != agent_id)
+    parents = query.all()
+    if parents:
+        references = [
+            {"agent_id": row.agent_id, "version_no": row.version_no,
+             "display_name": row.display_name}
+            for row in parents if row.tenant_id == tenant_id and row.created_by == user_id
+        ]
+        raise AgentRelationConflict("agent_version_in_use", references)
 
 # Version source types
 
@@ -21,11 +82,13 @@ def search_version_by_version_no(
     agent_id: int,
     tenant_id: str,
     version_no: int,
+    *,
+    db_session=None,
 ) -> Optional[dict]:
     """
     Search version metadata by version_no
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         version = (
             session.query(AgentVersion)
             .filter(
@@ -58,7 +121,8 @@ def batch_search_version_names(
             .filter(
                 AgentVersion.agent_id.in_(agent_ids),
                 AgentVersion.version_no.in_(version_nos),
-                AgentVersion.tenant_id == tenant_id,
+                AgentVersion.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)),
+                AgentVersion.delete_flag == "N",
             )
             .all()
         )
@@ -180,11 +244,13 @@ def query_version_list(
 def query_current_version_no(
     agent_id: int,
     tenant_id: str,
+    *,
+    db_session=None,
 ) -> Optional[int]:
     """
     Query current published version_no from agent draft (version_no=0)
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         agent = (
             session.query(AgentInfo)
             .filter(
@@ -241,11 +307,13 @@ def query_agent_snapshot(
     agent_id: int,
     tenant_id: str,
     version_no: int,
+    *,
+    db_session=None,
 ) -> Tuple[Optional[dict], List[dict], List[dict]]:
     """
     Query agent snapshot data (agent_info, tools, relations) for a specific version
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         # Query agent info snapshot
         agent = (
             session.query(AgentInfo)
@@ -298,21 +366,27 @@ def query_agent_snapshot(
 def query_agent_draft(
     agent_id: int,
     tenant_id: str,
+    *,
+    db_session=None,
 ) -> Tuple[Optional[dict], List[dict], List[dict]]:
     """
     Query agent draft data (version_no=0)
     """
+    if db_session is not None:
+        return query_agent_snapshot(agent_id, tenant_id, version_no=0, db_session=db_session)
     return query_agent_snapshot(agent_id, tenant_id, version_no=0)
 
 
 def insert_version(
     version_data: dict,
+    *,
+    db_session=None,
 ) -> int:
     """
     Insert a new version metadata record
     Returns: version id
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         result = session.execute(insert(AgentVersion).values(**version_data).returning(AgentVersion.id))
         return result.scalar_one()
 
@@ -386,12 +460,14 @@ def update_agent_current_version(
     agent_id: int,
     tenant_id: str,
     current_version_no: int,
+    *,
+    db_session=None,
 ) -> int:
     """
     Update agent draft's current_version_no
     Returns: number of rows affected
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         result = session.execute(
             update(AgentInfo)
             .where(
@@ -407,31 +483,37 @@ def update_agent_current_version(
 
 def insert_agent_snapshot(
     agent_data: dict,
+    *,
+    db_session=None,
 ) -> None:
     """
     Insert agent snapshot (copy from draft to new version)
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         session.execute(insert(AgentInfo).values(**agent_data))
 
 
 def insert_tool_snapshot(
     tool_data: dict,
+    *,
+    db_session=None,
 ) -> None:
     """
     Insert tool instance snapshot
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         session.execute(insert(ToolInstance).values(**tool_data))
 
 
 def insert_relation_snapshot(
     relation_data: dict,
+    *,
+    db_session=None,
 ) -> None:
     """
     Insert relation snapshot
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         session.execute(insert(AgentRelation).values(**relation_data))
 
 
@@ -464,12 +546,14 @@ def delete_agent_snapshot(
     tenant_id: str,
     version_no: int,
     deleted_by: str,
+    *,
+    db_session=None,
 ) -> int:
     """
     Soft delete agent snapshot for a version
     Returns: number of rows affected
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         result = session.execute(
             update(AgentInfo)
             .where(
@@ -488,12 +572,14 @@ def delete_tool_snapshot(
     tenant_id: str,
     version_no: int,
     deleted_by: str = None,
+    *,
+    db_session=None,
 ) -> int:
     """
     Delete all tool snapshots for a version (used before restoring from rollback)
     Returns: number of rows affected
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         values = {"delete_flag": "Y"}
         if deleted_by:
             values["updated_by"] = deleted_by
@@ -516,12 +602,14 @@ def delete_relation_snapshot(
     tenant_id: str,
     version_no: int,
     deleted_by: str = None,
+    *,
+    db_session=None,
 ) -> int:
     """
     Delete all relation snapshots for a version (used before restoring from rollback)
     Returns: number of rows affected
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         values = {"delete_flag": "Y"}
         if deleted_by:
             values["updated_by"] = deleted_by
@@ -633,12 +721,14 @@ def delete_skill_snapshot(
     tenant_id: str,
     version_no: int,
     deleted_by: str = None,
+    *,
+    db_session=None,
 ) -> int:
     """
     Delete all skill instance snapshots for a version (used when deleting a version)
     Returns: number of rows affected
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         values = {"delete_flag": "Y"}
         if deleted_by:
             values["updated_by"] = deleted_by
@@ -659,6 +749,8 @@ def delete_skill_snapshot(
 def get_next_version_no(
     agent_id: int,
     tenant_id: str,
+    *,
+    db_session=None,
 ) -> int:
     """
     Calculate the next version number from all historical published snapshots.
@@ -666,7 +758,7 @@ def get_next_version_no(
     Soft-deleted snapshots remain in the table and retain the composite primary
     key, so their version numbers must not be reused.
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         max_version = (
             session.query(func.max(AgentInfo.version_no))
             .filter(
@@ -683,12 +775,14 @@ def delete_version(
     tenant_id: str,
     version_no: int,
     deleted_by: str,
+    *,
+    db_session=None,
 ) -> int:
     """
     Soft delete a version by setting delete_flag='Y'
     Returns: number of rows affected
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         logger.info(
             f"Attempting to delete version: agent_id={agent_id}, tenant_id={tenant_id}, version_no={version_no}, deleted_by={deleted_by}"
         )
@@ -736,9 +830,11 @@ def query_skill_instances_snapshot(
 
 def insert_skill_snapshot(
     skill_data: dict,
+    *,
+    db_session=None,
 ) -> None:
     """
     Insert skill instance snapshot.
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         session.execute(insert(SkillInstance).values(**skill_data))

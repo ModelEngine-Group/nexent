@@ -540,7 +540,7 @@ def update_agent_draft_fields(
         return result.rowcount
 
 
-def delete_agent_by_id(agent_id, tenant_id: str, user_id: str):
+def delete_agent_by_id(agent_id, tenant_id: str, user_id: str, *, protect_published_references: bool = False):
     """
     Delete an agent in the database (all versions).
     :param agent_id: ID of the agent to delete
@@ -549,8 +549,13 @@ def delete_agent_by_id(agent_id, tenant_id: str, user_id: str):
     :return: None
     """
     from sqlalchemy import update as sqlalchemy_update
+    from management.db.agent.version import lock_agent_versions, reject_published_collaborator_references
 
     with get_db_session() as session:
+        if protect_published_references:
+            lock_agent_versions(session, agent_id, tenant_id, 0)
+            lock_agent_versions(session, agent_id, tenant_id, None)
+            reject_published_collaborator_references(session, agent_id, tenant_id, user_id)
         # Soft delete all agent versions (version_no >= 0)
         session.execute(
             sqlalchemy_update(AgentInfo)
@@ -847,6 +852,7 @@ def update_related_agents(
     allow_system: bool = False,
     *,
     expected_relations: dict[int, int | None] | None = None,
+    require_current_targets: bool = False,
 ):
     """
     Update related agents for a parent agent by replacing all existing relations.
@@ -866,10 +872,11 @@ def update_related_agents(
     new_related_ids, version_map = _parse_related_agents(related_agents)
 
     with get_db_session() as session:
-        session.query(AgentInfo.agent_id).filter(
+        parent = session.query(AgentInfo.agent_id).filter(
             AgentInfo.agent_id == parent_agent_id,
             AgentInfo.tenant_id == tenant_id,
             AgentInfo.version_no == version_no,
+            AgentInfo.delete_flag != "Y",
         ).with_for_update().first()
         current_relations = (
             session.query(AgentRelation)
@@ -883,10 +890,44 @@ def update_related_agents(
         )
 
         current_related_ids = {rel.selected_agent_id for rel in current_relations}
-        if expected_relations is not None and expected_relations != {
-            rel.selected_agent_id: rel.selected_agent_version_no for rel in current_relations
-        }:
-            return False
+        if expected_relations is not None:
+            if parent is None:
+                return False
+            persisted = {
+                rel.selected_agent_id: rel.selected_agent_version_no for rel in current_relations
+            }
+            if expected_relations != persisted:
+                if {child_id: version_map.get(child_id) for child_id in new_related_ids} == persisted:
+                    return True
+                return False
+        if require_current_targets:
+            from contracts.errors.exceptions import AgentRelationConflict
+            from management.db.agent.version import require_collaborator_snapshots
+
+            persisted = {
+                rel.selected_agent_id: rel.selected_agent_version_no for rel in current_relations
+            }
+            changed = {
+                child_id: version_map.get(child_id)
+                for child_id in new_related_ids
+                if child_id not in persisted or version_map.get(child_id) != persisted[child_id]
+            }
+            for child_id, target in sorted(changed.items()):
+                child = session.query(AgentInfo).filter(
+                    AgentInfo.agent_id == child_id,
+                    AgentInfo.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)),
+                    AgentInfo.version_no == 0,
+                    AgentInfo.delete_flag == "N",
+                ).with_for_update(read=True).first()
+                if child is None or not target or child.current_version_no != target:
+                    raise AgentRelationConflict("collaborator_version_changed", [{"agent_id": child_id}])
+            try:
+                require_collaborator_snapshots(session, tenant_id, [
+                    {"selected_agent_id": child_id, "selected_agent_version_no": target}
+                    for child_id, target in changed.items()
+                ])
+            except ValueError as exc:
+                raise AgentRelationConflict("collaborator_version_changed") from exc
 
         ids_to_delete = current_related_ids - new_related_ids
         ids_to_add = new_related_ids - current_related_ids

@@ -20,7 +20,7 @@ from contracts.constants.constants import (
     STATUS_SHARED,
     TOOL_TYPE_MAPPING,
 )
-from contracts.errors.exceptions import ForbiddenError
+from contracts.errors.exceptions import AgentRelationConflict, ForbiddenError
 from contracts.roles import has_any_role, roles_from_record
 from contracts.tool import ToolSourceEnum
 from management.db.a2a.repository import get_server_agent_ids
@@ -83,7 +83,7 @@ async def delete_agent_impl(agent_id: int, tenant_id: str, user_id: str):
         is_tenant_owned_agent = bool(
             agent and str(agent.get("tenant_id") or "") == str(tenant_id)
         )
-        delete_agent_by_id(agent_id, tenant_id, user_id)
+        delete_agent_by_id(agent_id, tenant_id, user_id, protect_published_references=True)
         delete_agent_relationship(agent_id, tenant_id, user_id)
         delete_tools_by_agent_id(agent_id, tenant_id, user_id)
         skill_db.delete_skills_by_agent_id(agent_id, tenant_id, user_id)
@@ -92,6 +92,8 @@ async def delete_agent_impl(agent_id: int, tenant_id: str, user_id: str):
             TagManagementService.cleanup_resource_assignments(
                 tenant_id, "agent", str(agent_id), user_id
             )
+    except AgentRelationConflict:
+        raise
     except Exception as e:
         logger.error(f"Failed to delete agent: {str(e)}")
         raise ValueError(f"Failed to delete agent: {str(e)}")

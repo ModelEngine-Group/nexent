@@ -4,6 +4,11 @@ import { expect, Page, type Download, type Locator, type Response } from "playwr
 import { appPath } from "../runner/runtime-config";
 import { assertSuccessfulRunStream } from "../runner/generation-progress";
 
+export function publishedVersionPattern(versionName: string, prefix = ""): RegExp {
+  const literal = versionName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${prefix}v[1-9]\\d* · ${literal}$`);
+}
+
 export class AgentPage {
   constructor(readonly page: Page) {}
 
@@ -786,7 +791,7 @@ export class AgentPage {
   async expectCurrentVersion(versionName: string): Promise<void> {
     await this.versionManageButton().hover();
     await expect(this.page.getByRole("tooltip").filter({ hasText: "当前发布版本:" }))
-      .toHaveText(`当前发布版本: ${versionName}`);
+      .toHaveText(publishedVersionPattern(versionName, "当前发布版本: "));
   }
 
   private versionManageDrawer(): Locator {
@@ -805,7 +810,7 @@ export class AgentPage {
   }
 
   async expandVersionDetails(versionName: string): Promise<void> {
-    const card = this.versionManageDrawer().getByText(versionName, { exact: true })
+    const card = this.versionManageDrawer().getByText(publishedVersionPattern(versionName))
       .locator("xpath=ancestor::*[contains(@class,'ant-card')][1]");
     await expect(card).toBeVisible();
     const detail = this.page.waitForResponse(

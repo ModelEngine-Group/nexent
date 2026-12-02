@@ -16,7 +16,7 @@ from management.db.agent.repository import (
     update_agent_draft_fields,
     update_related_agents,
 )
-from management.db.agent.version import query_version_list
+from management.db.agent.version import query_current_version_no, query_version_list
 from management.db.identity.group import query_group_ids_by_user_in_tenant, query_groups_by_tenant
 from management.db.model.repository import get_model_records
 from management.services.agent.authorization import require_agent_draft_edit
@@ -147,6 +147,10 @@ def _update_collaboration(caller: AuthenticatedCaller, agent_id: int, patch: dic
         visible = {row["agent_id"] for row in _visible_collaborators(caller, agent_id)}
         if not set(additions) <= visible:
             raise ConfigurationError("invalid_collaborators")
+        additions = {
+            child: query_current_version_no(child, tenant) if version_no is None else version_no
+            for child, version_no in additions.items()
+        }
     merged = {**{key: version for key, version in current.items() if key not in remove}, **additions}
     request = AgentInfoRequest(agent_id=agent_id, related_agents=[
         {"agent_id": key, "version_no": value} for key, value in merged.items()
