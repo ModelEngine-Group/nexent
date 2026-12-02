@@ -171,7 +171,6 @@ export const trajectoryService = {
     params: {
       cursor?: string;
       snapshot_id?: string;
-      query_id?: string;
       limit?: number;
     },
     signal?: AbortSignal

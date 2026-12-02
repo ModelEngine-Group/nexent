@@ -1,13 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import importlib.util
-from io import StringIO
 import logging
 import os
 import re
 import subprocess
 import sys
+import sysconfig
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 logger = logging.getLogger("run_all_test")
@@ -17,6 +18,8 @@ console_handler.setLevel(logging.INFO)
 console_handler.setFormatter(logging.Formatter("%(message)s"))
 logger.addHandler(console_handler)
 
+_PYTEST_PLUGINS = ("pytest_cov", "asyncio", "anyio", "pytest_mock")
+
 
 def _has_module(module_name: str) -> bool:
     return importlib.util.find_spec(module_name) is not None
@@ -24,9 +27,11 @@ def _has_module(module_name: str) -> bool:
 
 def check_required_packages() -> None:
     required = {
+        "anyio": "anyio",
         "pytest_cov": "pytest-cov",
         "coverage": "coverage",
         "pytest_asyncio": "pytest-asyncio",
+        "pytest_mock": "pytest-mock",
     }
     missing_packages = [package for module, package in required.items() if not _has_module(module)]
     if missing_packages:
@@ -39,7 +44,7 @@ def check_required_packages() -> None:
 def _worker_count(total_files: int) -> int:
     raw_workers = os.environ.get("NEXENT_PYTEST_WORKERS", "").strip().lower()
     if not raw_workers:
-        return max(1, min(os.cpu_count() or 1, total_files))
+        return max(1, min(8, os.cpu_count() or 1, total_files))
     if raw_workers in {"0", "false", "none", "off"}:
         return 1
     try:
@@ -98,6 +103,45 @@ def _coverage_env(project_root: Path) -> dict[str, str]:
     return env
 
 
+def _prepare_coverage(project_root: Path, config_dir: Path) -> tuple[Path | None, set[str]]:
+    # Keep user-supplied coverage and pytest configuration on the original path.
+    config_names = ("test/.coveragerc", ".coveragerc", ".coveragerc.toml", "setup.cfg", "tox.ini", "pyproject.toml")
+    config_variables = ("COVERAGE_RCFILE", "COVERAGE_PROCESS_START", "COVERAGE_FORCE_CONFIG", "PYTEST_ADDOPTS")
+    if any((project_root / name).is_file() for name in config_names) or any(
+        os.environ.get(name) for name in config_variables
+    ):
+        return None, set()
+
+    import coverage
+
+    sources = tuple((project_root / name).resolve() for name in ("backend", "sdk"))
+    omit_dirs = {source / ".venv" for source in sources}
+    for scheme in sysconfig.get_scheme_names():
+        paths = sysconfig.get_paths(scheme)
+        for name in ("purelib", "platlib", "scripts"):
+            path = Path(paths[name]).resolve()
+            if any(source in path.parents for source in sources):
+                omit_dirs.add(path)
+    if any(any(char in str(path) for char in "*?[]$,\n\r") for path in (*sources, *omit_dirs)):
+        return None, set()
+
+    # Source-based collection discovers zero-hit files. Use it once without
+    # executing source code, then let pytest record only the paths it executes.
+    census = coverage.Coverage(data_file=None, config_file=False, source=list(map(str, sources)), branch=True)
+    census.set_option("run:disable_warnings", ["no-data-collected"])
+    with census.collect():
+        pass
+    unexecuted_files = census.get_data().measured_files()
+    if not unexecuted_files:
+        return None, set()
+
+    config_path = config_dir / "coverage.ini"
+    includes = "".join(f"    {path.as_posix()}/*\n" for path in sources)
+    omits = "".join(f"    {path.as_posix()}/*\n" for path in sorted(omit_dirs))
+    config_path.write_text(f"[run]\ninclude =\n{includes}omit =\n{omits}", encoding="utf-8")
+    return config_path, unexecuted_files
+
+
 def _run_test_file(
     *,
     index: int,
@@ -107,6 +151,7 @@ def _run_test_file(
     sdk_source: Path,
     coverage_dir: Path,
     timeout_seconds: int,
+    coverage_config: Path | None = None,
 ) -> dict:
     rel_path = test_file.relative_to(project_root).as_posix()
     coverage_file = coverage_dir / f".coverage.{index}"
@@ -117,14 +162,19 @@ def _run_test_file(
         "pytest",
         rel_path,
         "-q",
-        f"--cov={backend_source}",
-        f"--cov={sdk_source}",
+        "--disable-plugin-autoload",
         "--cov-report=",
         "--cov-branch",
         "--disable-warnings",
     ]
-    if cov_config.exists():
-        cmd.append("--cov-config=test/.coveragerc")
+    for plugin in _PYTEST_PLUGINS:
+        cmd.extend(("-p", plugin))
+    if coverage_config is None:
+        cmd.extend((f"--cov={backend_source}", f"--cov={sdk_source}"))
+        if cov_config.exists():
+            cmd.append("--cov-config=test/.coveragerc")
+    else:
+        cmd.extend(("--cov", f"--cov-config={coverage_config}"))
 
     env = os.environ.copy()
     path_separator = ";" if sys.platform == "win32" else ":"
@@ -164,15 +214,18 @@ def _run_test_file(
     }
 
 
+def _test_summary_line(stdout: str) -> str:
+    return next(
+        (line.strip() for line in reversed(stdout.splitlines())
+         if " in " in line and any(word in line for word in (" passed", " failed", " error", " skipped"))),
+        "",
+    )
+
+
 def _parse_test_counts(result: dict) -> dict[str, int]:
     counts = {"total": 0, "passed": 0, "failed": 0, "skipped": 0}
-    summary_lines = [
-        line.strip()
-        for line in result["stdout"].splitlines()
-        if " in " in line and any(word in line for word in (" passed", " failed", " error", " skipped"))
-    ]
-    if summary_lines:
-        summary = summary_lines[-1]
+    summary = _test_summary_line(result["stdout"])
+    if summary:
         for key in ("passed", "failed", "skipped"):
             match = re.search(rf"(\d+)\s+{key}\b", summary)
             if match:
@@ -189,11 +242,7 @@ def _parse_test_counts(result: dict) -> dict[str, int]:
 
 
 def _print_file_result(result: dict) -> None:
-    summary = "execution failed"
-    for line in reversed(result["stdout"].splitlines()):
-        if " in " in line and any(word in line for word in (" passed", " failed", " error", " skipped")):
-            summary = line.strip()
-            break
+    summary = _test_summary_line(result["stdout"]) or "execution failed"
     status = "PASS" if result["returncode"] == 0 else "FAIL"
     counts = _parse_test_counts(result)
     if result["returncode"] == 0 and counts["skipped"] and not counts["passed"]:
@@ -309,7 +358,7 @@ def _combine_coverage(current_dir: Path, project_root: Path) -> bool:
     return True
 
 
-def _report_coverage(current_dir: Path) -> bool:
+def _report_coverage(current_dir: Path, unexecuted_files: set[str] | None = None) -> bool:
     coverage_data_file = current_dir / ".coverage"
     cov_config = current_dir / ".coveragerc"
     try:
@@ -320,10 +369,15 @@ def _report_coverage(current_dir: Path) -> bool:
             config_file=str(cov_config) if cov_config.exists() else True,
         )
         cov.load()
-        total_coverage = cov.report(show_missing=False, file=StringIO())
-        logger.info("\nTotal Coverage: %.1f%%", total_coverage)
+        if unexecuted_files:
+            data = cov.get_data()
+            if not data.has_arcs() and not data.measured_files():
+                data.add_arcs({})
+            data.touch_files(unexecuted_files - data.measured_files())
+            cov.save()
         xml_file = current_dir / "coverage.xml"
-        cov.xml_report(outfile=str(xml_file))
+        total_coverage = cov.xml_report(outfile=str(xml_file))
+        logger.info("\nTotal Coverage: %.1f%%", total_coverage)
         logger.info("XML coverage report generated: %s", xml_file)
     except Exception as exc:
         logger.error("Coverage report failed: %s", exc)
@@ -360,7 +414,8 @@ def run_tests() -> bool:
         logger.info("Per-file timeout: %s seconds", timeout_seconds)
 
     results: list[dict] = []
-    with ThreadPoolExecutor(max_workers=workers) as executor:
+    with TemporaryDirectory(prefix="nexent-ut-coverage-") as config_dir, ThreadPoolExecutor(max_workers=workers) as executor:
+        coverage_config, unexecuted_files = _prepare_coverage(project_root, Path(config_dir))
         futures = [
             executor.submit(
                 _run_test_file,
@@ -371,6 +426,7 @@ def run_tests() -> bool:
                 sdk_source=sdk_source,
                 coverage_dir=current_dir,
                 timeout_seconds=timeout_seconds,
+                coverage_config=coverage_config,
             )
             for index, test_file in enumerate(test_files)
         ]
@@ -389,7 +445,7 @@ def run_tests() -> bool:
 
     coverage_ok = _combine_coverage(current_dir, project_root)
     if coverage_ok:
-        coverage_ok = _report_coverage(current_dir)
+        coverage_ok = _report_coverage(current_dir, unexecuted_files)
     return not failed and coverage_ok
 
 

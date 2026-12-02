@@ -5,8 +5,10 @@
 import asyncio
 import logging
 from contextlib import nullcontext
+from contextvars import ContextVar
 from copy import deepcopy
 
+from mcp.shared.exceptions import McpError
 from openjiuwen.core.foundation.tool.mcp.base import McpServerConfig, MCPTool, McpToolCard
 from openjiuwen.core.foundation.tool.mcp.client.streamable_http_client import StreamableHttpClient
 
@@ -16,6 +18,7 @@ from nexent.consts.mcp_errors import (
     MCPToolResultError,
     MCPToolTimeoutError,
 )
+from nexent.core.agents.cores.jiuwen.mcp_arguments import MCPArgumentPresence
 from nexent.core.agents.cores.jiuwen.parallel import ResourceAccess, remote_endpoint
 from nexent.core.agents.resources.mcp import ManagedMCPToolCollection
 from nexent.core.agents.resources.tool_schemas import parse_mcp_tool_inputs
@@ -149,6 +152,11 @@ class _ManagedNativeClient:
             except asyncio.CancelledError:
                 owner.request_close()
                 raise
+            except McpError as exc:
+                if exc.error.code == -32603:
+                    # Attribute internal server errors only at the actual tool-call boundary.
+                    raise MCPToolResultError() from exc
+                raise
             if getattr(result, "isError", False):
                 # The native client returns CallToolResult unchanged, so the
                 # protocol failure reaches the fact without changing the result.
@@ -156,9 +164,27 @@ class _ManagedNativeClient:
             return result
 
 
+class _ArgumentPreservingClient:
+    """Keep native validation/formatting while restoring input presence at the wire boundary."""
+
+    def __init__(self, client, schema):
+        self.client = client
+        self.presence = MCPArgumentPresence(schema)
+        self.inputs = ContextVar("jiuwen_mcp_inputs")
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    async def call_tool(self, tool_name, arguments):
+        return await self.client.call_tool(
+            tool_name=tool_name,
+            arguments=self.presence.restore(arguments, self.inputs.get()),
+        )
+
+
 class _ObservedMCPTool(MCPTool):
     def __init__(self, client, card, observe, emit_result):
-        super().__init__(client, card)
+        super().__init__(_ArgumentPreservingClient(client, card.input_params), card)
         self._observe = observe
         self._emit_result = emit_result
 
@@ -175,10 +201,14 @@ class _ObservedMCPTool(MCPTool):
             # Empty collections and explicit null are valid MCP argument values.
             # Keep native schema validation and formatting, but never erase them.
             kwargs["skip_none_value"] = False
-            result = await super().invoke(inputs, **kwargs)
-            if self._emit_result:
-                self._emit_result(result)
-            return result
+            token = self._mcp_client.inputs.set(deepcopy(inputs))
+            try:
+                result = await super().invoke(inputs, **kwargs)
+                if self._emit_result:
+                    self._emit_result(result)
+                return result
+            finally:
+                self._mcp_client.inputs.reset(token)
 
 
 class _ConfiguredNativeClient(StreamableHttpClient):

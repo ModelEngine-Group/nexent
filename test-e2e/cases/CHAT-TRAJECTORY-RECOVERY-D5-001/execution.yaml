@@ -7,11 +7,11 @@ implementations:
 acceptance_bindings:
   AC-01:
   - test_trj_recovery_process_death_preserves_confirmed_prefix
-  - test_trj_recovery_active_fragments_and_abandoned_temporaries
+  - test_trj_recovery_ended_prefix_and_abandoned_temporaries
   - test_trj_recovery_publication_retries_after_repeated_metadata_failure
   AC-02:
   - test_trj_recovery_live_file_lock_and_corruption
-  - test_trj_recovery_active_fragments_and_abandoned_temporaries
+  - test_trj_recovery_ended_prefix_and_abandoned_temporaries
   - test_trj_recovery_process_death_preserves_confirmed_prefix
   AC-03:
   - test_trj_recovery_queue_and_disk_failures_keep_business_independent
@@ -31,3 +31,5 @@ notes: >-
   pytest fixtures. No PG, product deployment, providers, shared business assets
   or asset factories are required. HTTP/PG authorization is covered separately
   by CHAT-TRAJECTORY-ISOLATION-D5-001.
+  The interrupted-root variants flush either an empty prefix or one real ended child
+  before killing the writer, then verify byte-for-byte recovery and partial metadata.

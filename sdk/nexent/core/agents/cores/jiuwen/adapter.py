@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from functools import partial
 from importlib import import_module
+from threading import Lock
 from types import SimpleNamespace
 
 from nexent.core.agents.context.models import ContextItem, ContextItemType
@@ -104,6 +105,8 @@ class JiuwenAdapter(AgentCoreAdapter):
         self.artifact_output = getattr(run_info.agent_config, "response_mode", "chat") == "artifact"
         self.events.artifact_output = self.artifact_output
         self._active_resource = ContextVar("jiuwen_resource", default=None)
+        self._skill_result_name = None
+        self._pending_skill_results = {}
         self._child_context = ContextVar("jiuwen_child_context", default=(None, None))
         self._run_completed = False
         self.tool_configs = []
@@ -116,7 +119,7 @@ class JiuwenAdapter(AgentCoreAdapter):
         self._nl2agent_native = False
         self._parallel_children = {}
         self._parallel_skill_name = None
-        self._isolated_skill_executions = set()
+        self._shared_workspace_executions = set()
         self._interrupted_workspace_executions = set()
         self._native_call_names = {}
         self._python_child_slots = asyncio.BoundedSemaphore(_PARALLEL_PYTHON_CHILD_LIMIT)
@@ -262,19 +265,37 @@ class JiuwenAdapter(AgentCoreAdapter):
                     yield
                 except BaseException as error:
                     diagnostic = self._resource_failure(error, source, name)
-                    self.events.tool_result(
-                        call_id, provider_id,
-                        (public_error(diagnostic, self.run_info.observer.lang).safe_message
-                         if diagnostic else "Cancelled"),
-                        is_error=diagnostic is not None, error=diagnostic, parent_call_id=parent_call_id,
-                    )
-                    if self.context_bridge is not None:
-                        self.context_bridge.completed_tool(
-                            name, "Resource failed", call_id, provider_call_id=provider_id,
-                            parent_call_id=parent_call_id)
+                    result = (public_error(diagnostic, self.run_info.observer.lang).safe_message
+                              if diagnostic else "Cancelled")
+                    if diagnostic is None or not self._defer_skill_result(self._active_resource.get(), result, diagnostic):
+                        self.events.tool_result(
+                            call_id, provider_id, result, is_error=diagnostic is not None,
+                            error=diagnostic, parent_call_id=parent_call_id,
+                        )
+                        if self.context_bridge is not None:
+                            self.context_bridge.completed_tool(
+                                name, "Resource failed", call_id, provider_call_id=provider_id,
+                                parent_call_id=parent_call_id)
                     raise
         finally:
             self._active_resource.reset(token)
+
+    def _defer_skill_result(self, resource, result, diagnostic):
+        call_id, provider_id, name, _, parent_call_id = resource
+        if name != self._skill_result_name or not provider_id or parent_call_id is not None:
+            return False
+        self._pending_skill_results[provider_id] = call_id, name, result, diagnostic
+        return True
+
+    def _publish_skill_result(self, provider_id, rendered_result):
+        pending = self._pending_skill_results.pop(provider_id, None)
+        if pending is None:
+            return
+        call_id, name, fallback, diagnostic = pending
+        content = fallback if rendered_result is None else rendered_result
+        self.events.tool_result(call_id, provider_id, content, is_error=diagnostic is not None, error=diagnostic)
+        if self.context_bridge is not None:
+            self.context_bridge.completed_tool(name, content, call_id, provider_call_id=provider_id)
 
     def _resource_source(self, name):
         if any((tool.name or tool.class_name) == name and tool.source == "mcp" for tool in self.tool_configs):
@@ -335,6 +356,7 @@ class JiuwenAdapter(AgentCoreAdapter):
         )
 
     def _resource_result(self, result):
+        workflow_output = getattr(self.run_info.agent_config, "response_mode", "chat") == "python_workflow"
         value = result.model_dump() if hasattr(result, "model_dump") else result
         if isinstance(value, str):
             try:
@@ -360,13 +382,16 @@ class JiuwenAdapter(AgentCoreAdapter):
                 self._resource_failure(RuntimeError("Resource returned failure"), active[3], active[2])
                 if is_error else None
             )
+            if self._defer_skill_result(active, rendered, diagnostic):
+                # The Skill rail publishes the only result for this call.
+                return
             self.events.tool_result(*active[:2], rendered, is_error, error=diagnostic, parent_call_id=active[4])
             if self.context_bridge is not None:
                 self.context_bridge.completed_tool(
                     active[2], rendered, active[0], provider_call_id=active[1], parent_call_id=active[4])
         # Keep legacy side channels for artifacts and existing consumers.
         log_text = str(result)
-        if getattr(self.run_info.agent_config, "response_mode", "chat") == "python_workflow":
+        if workflow_output:
             if is_error:
                 return
             # MCPTool.invoke wraps the compact transport text in one result
@@ -428,12 +453,23 @@ class JiuwenAdapter(AgentCoreAdapter):
                                     parallel_safe=self.native_parallel and (file_tool or is_read_only_tool(config))),
                     self._business_handler(name, tool.forward, workspace_operation=file_tool and self.native_parallel),
                 ))
+        # The actual backend determines whether a child can join the prepared Docker workspace.
+        self.resources.agent = SimpleNamespace(tools=self.business_tools, python_executor=None)
+        if info.parallel_child_mode != "read_only":
+            self._bind_skill_sandbox()
+        docker_workspace = getattr(self.resources.agent.python_executor, "_nexent_backend", None) == "docker"
         for child in info.agent_config.worker_agents:
             tool = self.resources._create_subagent_definition(child, {}, scope_factory=lambda: self._child_context.get()[0])
             self.business_tools[tool.name] = tool
             mode = child_parallel_mode(child, info) if self.native_parallel else None
+            if mode == "sandbox" and not docker_workspace:
+                mode = None
             if mode is not None:
                 self._parallel_children[tool.name] = mode
+            if mode == "sandbox":
+                resource_accesses[tool.name] = lambda _: (
+                    workspace_access(info.workspace_path, write=True, shared_execution=True),
+                )
             collaborators.append((tool, mode is not None, self._business_handler(
                 tool.name, tool, lane="control-io", collaborator=True, local_child=True,
             )))
@@ -447,21 +483,20 @@ class JiuwenAdapter(AgentCoreAdapter):
             collaborators.append((tool, self.native_parallel, self._business_handler(
                 tool.name, self._remote_handler(tool, external, parallel=self.native_parallel), collaborator=True,
             )))
-        # Reuse file/sandbox infrastructure, never construct a smolagents Agent.
-        self.resources.agent = SimpleNamespace(tools=self.business_tools, python_executor=None)
         if self.clarification is not None:
             # A configured class may expose a different runtime tool name.
             self.clarification = JiuwenClarification(
                 set(self.business_tools) | self.visible_tool_names, workbench=self.clarification.workbench,
             )
-        if info.parallel_child_mode != "read_only":
-            self._bind_skill_sandbox()
         self._enable_parallel_skill(native_tools)
         if self._parallel_skill_name is not None:
-            snapshot = workspace_access(info.workspace_path, snapshot=True,
-                                        write=not self.resources._uses_shared_file_workspace())
-            resource_accesses[self._parallel_skill_name] = lambda _: (snapshot,)
-        self.query = self.resources._prepare_file_workspace(info.query)
+            resource_accesses[self._parallel_skill_name] = lambda _: (
+                workspace_access(info.workspace_path, write=True, shared_execution=True),
+            )
+        if info.parallel_child_mode == "sandbox":
+            self.query = self.resources._prepare_file_workspace(info.query, inherited=True)
+        else:
+            self.query = self.resources._prepare_file_workspace(info.query)
         prompt = self._compile_context()
         from nexent.core.agents.context.action_history import register_historical_results
         from nexent.core.agents.context.execution_history import ExecutionHistory
@@ -479,6 +514,15 @@ class JiuwenAdapter(AgentCoreAdapter):
                 self._business_handler(reader.name, reader.forward),
             ))
         rails = self._skill_rails()
+        for tool in self.tool_configs:
+            if tool.source == "builtin" and tool.class_name == "RunSkillScriptTool":
+                name = tool.name or "run_skill_script"
+                if name in self.business_tools:
+                    from nexent.core.agents.cores.jiuwen.skills import SkillResultRail
+
+                    self._skill_result_name = name
+                    rails.append(SkillResultRail(name, self._publish_skill_result))
+                    break
         model = self._create_model()
         from nexent.core.agents.cores.jiuwen.context import JiuwenContextBridge
 
@@ -606,7 +650,7 @@ class JiuwenAdapter(AgentCoreAdapter):
                 lifecycle.finish(holder)
 
     def _business_handler(self, name, forward, *, lane="model-tool-io", collaborator=False, local_child=False,
-                          isolated_skill=False, workspace_operation=False):
+                          parallel_skill=False, workspace_operation=False):
         async def invoke(arguments, *, provider_call_id=None):
             if self.scope.cancelled:
                 raise asyncio.CancelledError()
@@ -615,7 +659,7 @@ class JiuwenAdapter(AgentCoreAdapter):
                 if self._native_call_names.get(provider_call_id) != name:
                     raise PermissionError("Jiuwen collaborator call does not match an accepted model call")
                 del self._native_call_names[provider_call_id]
-                if isolated_skill:
+                if parallel_skill:
                     parallel_mode = "sandbox"
                 elif local_child:
                     from nexent.core.agents.cores.jiuwen.collaboration import is_parallel_dispatch
@@ -629,7 +673,7 @@ class JiuwenAdapter(AgentCoreAdapter):
                     result = await forward(**arguments)
                 else:
                     child_scope = RunCancellationScope(parent_stop_event=self.scope.stop_event) \
-                        if local_child or isolated_skill else None
+                        if local_child or parallel_skill else None
                     deadline = None
                     if lane == "control-io":
                         deadline = self._collaboration_deadline()
@@ -669,8 +713,8 @@ class JiuwenAdapter(AgentCoreAdapter):
                     if worker_holder is not None:
                         execution.future.add_done_callback(lambda _: lifecycle.finish(worker_holder))
                     self._tool_executions.append(execution)
-                    if isolated_skill:
-                        self._isolated_skill_executions.add(execution.execution_id)
+                    if sandbox_slot:
+                        self._shared_workspace_executions.add(execution.execution_id)
                     try:
                         if deadline is not None:
                             result = await asyncio.wait_for(asyncio.wrap_future(execution.future),
@@ -686,6 +730,10 @@ class JiuwenAdapter(AgentCoreAdapter):
                             name, self.run_info.collaboration_timeout_seconds,
                         )
                         if parallel_mode is None:
+                            self.scope.cancel()
+                        elif parallel_skill and not execution.future.done():
+                            # A running Docker exec can still write to the shared directory.
+                            self._interrupted_workspace_executions.add(execution.execution_id)
                             self.scope.cancel()
                         self.manager.cancel(execution.execution_id, reason="Collaboration deadline exceeded",
                                             wait_timeout=0, mark_stuck_on_timeout=False)
@@ -750,8 +798,8 @@ class JiuwenAdapter(AgentCoreAdapter):
             if self._parallel_skill_name:
                 protocol += (
                     f" Independent {self._parallel_skill_name} calls may also share a response. Each script sees "
-                    "the files already in the run and publishes its own changed outputs as artifact URLs. "
-                    "Run scripts in separate steps if one needs the other's output in the shared workspace."
+                    "the shared run workspace. Give concurrent writers different output paths, and use separate "
+                    "steps for calls that write the same path or depend on a previous output."
                 )
         if self.run_info.parallel_child_mode == "read_only":
             protocol = "This parallel delegation is read-only. Use only the listed read tools and return your findings."
@@ -893,6 +941,8 @@ class JiuwenAdapter(AgentCoreAdapter):
         if config is None or config.level == SandboxLevel.LOCAL:
             return
         executor = self._allocate_python_executor(config)
+        if getattr(self.run_info, "parallel_child_mode", None) == "sandbox":
+            return  # The parent owns Skill staging and cleanup in this workspace.
         if getattr(executor, "_nexent_backend", None) == "local":
             self.resources.workspace_mapping = None
             for tool in self.business_tools.values():
@@ -906,34 +956,47 @@ class JiuwenAdapter(AgentCoreAdapter):
 
             runner_type = KubernetesSkillScriptRunner
             runner_options["workspace_access"] = config.workspace_access
+        elif self.native_parallel and getattr(executor, "_nexent_backend", None) == "docker":
+            runner_options["pin_staged_skills"] = True
         runner = runner_type(
             executor, timeout_seconds=int(config.timeout_seconds), workspace_path=self.run_info.workspace_path,
             network_enabled=not config.network_disabled, workspace_mapping=self.resources.workspace_mapping,
             **runner_options,
         )
         self.resources._sandbox_skill_runners.append(runner)
+        sync_lock = Lock()
+
+        def after_script(_result):
+            with sync_lock:
+                scope = self._child_context.get()[0]
+                if self.scope.cancelled or (scope is not None and scope.cancelled):
+                    raise RunTerminated("Skill call was cancelled")
+                self.resources._pull_file_workspace_from_sandbox()
+
         for tool in self.business_tools.values():
             if getattr(tool, "name", None) == "run_skill_script":
-                tool.bind_execution_backend(
-                    runner, on_complete=lambda _result: self.resources._pull_file_workspace_from_sandbox())
+                tool.bind_execution_backend(runner, on_complete=after_script)
 
     def _allocate_python_executor(self, config):
         from nexent.core.agents.sandbox.execution import build_python_executor
 
-        executor = build_python_executor(config, logger, host_tools_exist=True, cancellation_scope=self.scope)
+        parent = getattr(self.run_info, "_parallel_workspace_parent", None)
+        group = getattr(parent, "_jiuwen_session_container_group", None)
+        options = {"session_container_group": group} if group is not None else {}
+        executor = build_python_executor(config, logger, host_tools_exist=True, cancellation_scope=self.scope, **options)
+        self.run_info._jiuwen_session_container_group = getattr(executor, "_nexent_session_container_group", None)
         self.resources._sandbox_scope = config.scope.value
         self.resources._sandbox_executors.append(executor)
         self.resources.agent.python_executor = executor
         return executor
 
     def _enable_parallel_skill(self, native_tools):
-        """Keep the serial binding unless the installed Docker runner can isolate scripts."""
+        """Enable native concurrency for the run's existing Docker Skill binding."""
         from pathlib import Path
 
         from openjiuwen.core.foundation.tool import LocalFunction
 
         from nexent.core.agents.cores.jiuwen.collaboration import is_parallel_dispatch, native_tool_call_id
-        from nexent.core.agents.cores.jiuwen.parallel_skills import ParallelSkillScripts
 
         info = self.run_info
         if not self.native_parallel or not info.workspace_path:
@@ -953,18 +1016,22 @@ class JiuwenAdapter(AgentCoreAdapter):
         for index, entry in enumerate(native_tools):
             if entry.card.name != name:
                 continue
-            parallel = ParallelSkillScripts(self.resources, executor, script, upload)
+            tool = self.business_tools[name]
 
             def work(**arguments):
-                return parallel(self._child_context.get()[0], **arguments)
+                if self._child_context.get()[0].cancelled:
+                    raise RunTerminated("Skill call was cancelled")
+                return tool.execute(**arguments, raise_execution_errors=True)
 
-            serial = self._business_handler(name, self.business_tools[name].forward, collaborator=True)
-            isolated = self._business_handler(name, work, lane="control-io", collaborator=True, isolated_skill=True)
+            serial = self._business_handler(name, tool.forward, collaborator=True, workspace_operation=True)
+            parallel = self._business_handler(
+                name, work, lane="control-io", collaborator=True, parallel_skill=True, workspace_operation=True,
+            )
 
             async def invoke(**arguments):
                 call_id = native_tool_call_id(self.session_id, name)
                 if is_parallel_dispatch(call_id):
-                    return await isolated(arguments, provider_call_id=call_id)
+                    return await parallel(arguments, provider_call_id=call_id)
                 return await serial(arguments, provider_call_id=call_id)
 
             entry.card.parallel_safe = True
@@ -1188,25 +1255,27 @@ class JiuwenAdapter(AgentCoreAdapter):
                                               wait_timeout=self.run_info.mcp_close_timeout_seconds,
                                               mark_stuck_on_timeout=True)
                 if execution.execution_id in self._interrupted_workspace_executions and outcome.stuck:
+                    self._retain_shared_workspace()
                     raise RuntimeError("Workspace still has an active operation; retaining its owned resources")
                 if (self.run_info.parallel_child_mode == "sandbox"
-                    or execution.execution_id in self._isolated_skill_executions) and outcome.stuck:
+                    or execution.execution_id in self._shared_workspace_executions) and outcome.stuck:
+                    self._retain_shared_workspace()
                     raise RuntimeError("Sandbox still has an active operation; retaining its owned resources")
+        if getattr(self.run_info, "_retain_workspace", False):
+            raise RuntimeError("A child still has an active workspace operation; retaining owned resources")
         try:
             if self.mcp:
                 self.mcp.close()
         finally:
             if self.resources:
-                if self.run_info.parallel_child_mode == "sandbox":
-                    completed = self._run_completed and not self.scope.cancelled
-                    self.resources.close(publish_outputs=completed)
-                    if completed:
-                        self.run_info.published_child_files = [
-                            {key: file[key] for key in ("name", "url")}
-                            for file in self.resources._workspace_uploads
-                            if file.get("name") and file.get("url")
-                        ]
-                elif self.run_info.parallel_child_mode == "read_only" or self._interrupted_workspace_executions:
+                if (self.run_info.parallel_child_mode is not None or self._interrupted_workspace_executions
+                        or (self.scope.cancelled and self._shared_workspace_executions)):
                     self.resources.close(publish_outputs=False)
                 else:
                     self.resources.close()
+
+    def _retain_shared_workspace(self):
+        self.run_info._retain_workspace = True
+        parent = getattr(self.run_info, "_parallel_workspace_parent", None)
+        if parent is not None:
+            parent._retain_workspace = True
