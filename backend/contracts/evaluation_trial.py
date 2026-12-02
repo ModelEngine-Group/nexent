@@ -1,0 +1,16 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Signed handoffs for evaluating one sample without creating a persistent run."""
+
+from contracts.agentos import EvaluationAgentResult, PreparedEvaluationRun, RunSpecModel
+from contracts.evaluation import AgentEvaluationTrialRunRequest
+
+
+class PreparedEvaluationTrial(RunSpecModel):
+    snapshot: PreparedEvaluationRun
+    evaluator_ids: list[int]
+
+
+class EvaluationTrialScore(RunSpecModel):
+    trial: AgentEvaluationTrialRunRequest
+    result: EvaluationAgentResult
+    evaluator_ids: list[int]

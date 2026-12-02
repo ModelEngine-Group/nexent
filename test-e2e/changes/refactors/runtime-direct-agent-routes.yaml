@@ -10,9 +10,9 @@ change:
     modified: []
     retired: []
   affected_cases:
-    existing: [AOS-TRANSPORT-D3-001, RUNTIME-STREAM-CONTROL-D3-001, JIUWEN-WORKBENCH-HITL-D4-001, JIUWEN-AGENT-CREATOR-D4-001, JIUWEN-SKILL-CREATOR-D4-001, NEXENT-NORTHBOUND-STATE-D3-001, NB-CHAT-HEARTBEAT-D3-001]
+    existing: [AOS-TRANSPORT-D3-001, RUNTIME-STREAM-CONTROL-D3-001, JIUWEN-WORKBENCH-HITL-D4-001, JIUWEN-AGENT-CREATOR-D4-001, JIUWEN-SKILL-CREATOR-D4-001, NEXENT-NORTHBOUND-STATE-D3-001, NB-CHAT-HEARTBEAT-D3-001, PW-EVAL-RUN-01]
     added: []
-    modified: [AOS-TRANSPORT-D3-001, NB-CHAT-HEARTBEAT-D3-001]
+    modified: [AOS-TRANSPORT-D3-001, NB-CHAT-HEARTBEAT-D3-001, PW-EVAL-RUN-01]
     retired: []
   feature_contract_changed: false
   traditional_ut:
@@ -34,3 +34,4 @@ change:
     - test/backend/app/test_agentos_northbound_ingress.py
     - test/backend/runtime/test_public_northbound_a2a.py
     - test/backend/app/test_agentos_a2a_ingress.py
+    - test/backend/runtime/test_public_evaluation_trial.py

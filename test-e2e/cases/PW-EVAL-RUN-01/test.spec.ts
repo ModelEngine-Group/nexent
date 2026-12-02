@@ -115,6 +115,8 @@ journey("PW-EVAL-RUN-01", async (context) => {
           })(),
         ]);
         expect(response.ok()).toBe(true);
+        const trialRunId = response.headers()["x-agentos-run-id"];
+        expect(trialRunId).toMatch(/^[0-9a-f]{32}$/);
         const payload = await response.json();
         const result = payload.data || payload;
         trialAnswer = String(result.answer || "");
@@ -124,7 +126,7 @@ journey("PW-EVAL-RUN-01", async (context) => {
         await expect(modal).toContainText("NX-EVAL-92831");
         await expect(modal).toContainText(evaluator);
         await modal.getByRole("button", { name: "Close", exact: true }).click();
-        return "real Agent/Evaluator trial returned fixed answer and score in the separate result modal";
+        return `real Agent/Evaluator trial ${trialRunId} returned the fixed answer and score in the result modal`;
       },
       async () => {
         const created = page.waitForResponse((r) => r.request().method() === "POST" && /\/agent-evaluations$/.test(new URL(r.url()).pathname));

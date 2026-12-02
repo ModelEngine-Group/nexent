@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from contracts.agentos import ChatMessage, EvaluationAgentRun
+from contracts.agentos import ChatMessage, EvaluationAgentResult, EvaluationAgentRun
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
 from contracts.evaluation import EvalCaseStatus, EvalPassStatus, EvalRunStatus
@@ -676,6 +676,7 @@ async def _evaluate_query(
     history: list[dict[str, Any]] | None = None,
     expected: str = "",
     conversation_id: int | None = None,
+    agent_result: EvaluationAgentResult | None = None,
 ) -> tuple[str, list[dict] | None, dict, dict]:
     """Run agent + score with evaluators. Returns (answer, events, scores, reasons)."""
     if not evaluators:
@@ -683,15 +684,18 @@ async def _evaluate_query(
             ErrorCode.AGENT_EVALUATION_EVALUATOR_REQUIRED,
             "At least one published evaluator is required to score an evaluation.",
         )
-    answer_text, events = await _run_agent_to_final_answer(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        user_id=user_id,
-        query=query,
-        version_no=agent_version_no,
-        history=history,
-        conversation_id=conversation_id,
-    )
+    if agent_result is None:
+        answer_text, events = await _run_agent_to_final_answer(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            query=query,
+            version_no=agent_version_no,
+            history=history,
+            conversation_id=conversation_id,
+        )
+    else:
+        answer_text, events = agent_result.answer, agent_result.events
     # Empty-output guard: when the agent produced no final answer (model
     # failure, max-steps, or extraction loss), scoring an empty "actual"
     # invites judge hallucination — vacuous passes on empty expected, JSON

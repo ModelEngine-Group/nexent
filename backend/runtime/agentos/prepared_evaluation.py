@@ -550,15 +550,19 @@ def release_prepared_run(info: AgentRunInfo, conversation_id: int, user_id: str,
         discard_prepared_workspace(info)
 
 
-async def execute_prepared_evaluation(payload: PreparedEvaluationRun, actor: ServicePrincipal) -> EvaluationAgentResult:
-    run_id = uuid4().hex
+async def execute_prepared_evaluation(
+    payload: PreparedEvaluationRun, actor: ServicePrincipal, *, run_id: str | None = None,
+) -> EvaluationAgentResult:
+    execution_id = run_id or uuid4().hex
     root = asyncio.current_task()
     loop = asyncio.get_running_loop()
     ownership = await reserve_agentos_sandbox(
-        actor.tenant_id, actor.user_id, f"evaluation:{payload.conversation_id or run_id}", run_id, kind="EVALUATION",
+        actor.tenant_id, actor.user_id, f"evaluation:{payload.conversation_id or execution_id}", execution_id, kind="EVALUATION",
         cancel=lambda: loop.call_soon_threadsafe(root.cancel),
     )
-    materialize = partial(prepare_evaluation_run, sandbox_run_id=run_id) if ownership is not None else prepare_evaluation_run
+    materialize = prepare_evaluation_run
+    if ownership is not None or run_id is not None:
+        materialize = partial(prepare_evaluation_run, sandbox_run_id=execution_id)
     info = None
     try:
         info = await load_prepared_run(payload, actor, materialize)

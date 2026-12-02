@@ -954,6 +954,8 @@ class ManagementOperation(str, Enum):
     PREPARE_NORTHBOUND_A2A = NAMESPACE + "v1/northbound/a2a/prepare"
     GET_NORTHBOUND_A2A_TASK = NAMESPACE + "v1/northbound/a2a/task"
     PROJECT_NORTHBOUND_A2A = NAMESPACE + "v1/northbound/a2a/project"
+    PREPARE_EVALUATION_TRIAL = NAMESPACE + "v1/evaluation/trial/prepare"
+    SCORE_EVALUATION_TRIAL = NAMESPACE + "v1/evaluation/trial/score"
 
 
 MANAGEMENT_OPERATION_PATHS = frozenset(operation.value for operation in ManagementOperation)

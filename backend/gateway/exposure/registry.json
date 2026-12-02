@@ -303,8 +303,8 @@
       "method": "POST",
       "path": "/api/agent-evaluations/trial-run",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/evaluation/agent_evaluation.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/evaluation_trial.py",
       "route_id": "route-18f64bd84725a452",
       "credential_kinds": [
         "session"

@@ -17,6 +17,7 @@ type AgentRunEvidence = { path: string; status: number; run_id?: string; convers
 
 const agentRunPaths = new Set([
   "/api/agent/run",
+  "/api/agent-evaluations/trial-run",
   "/api/agent/nl2agent/run",
   "/api/skills/nl2skill/run",
   "/api/nb/v1/chat/run",

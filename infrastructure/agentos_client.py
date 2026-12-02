@@ -52,6 +52,8 @@ from contracts.agentos import (
 )
 from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundPreparedChat
 from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared, NorthboundA2AResult, NorthboundA2ATask
+from contracts.evaluation import AgentEvaluationTrialRunRequest
+from contracts.evaluation_trial import EvaluationTrialScore, PreparedEvaluationTrial
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.constants import environment
 from infrastructure.agentos_identity import AgentOSIdentityError, ServicePrincipal, sign_call
@@ -201,6 +203,15 @@ class AgentOSClient:
 
     async def project_northbound_a2a(self, payload: NorthboundA2AResult, user_id: str, tenant_id: str) -> None:
         await self._post_json(ManagementOperation.PROJECT_NORTHBOUND_A2A, payload, user_id, tenant_id)
+
+    async def prepare_evaluation_trial(
+        self, payload: AgentEvaluationTrialRunRequest, user_id: str, tenant_id: str,
+    ) -> PreparedEvaluationTrial:
+        result = await self._post_json(ManagementOperation.PREPARE_EVALUATION_TRIAL, payload, user_id, tenant_id, _MODEL_TIMEOUT)
+        return self._validate_result(PreparedEvaluationTrial, result)
+
+    async def score_evaluation_trial(self, payload: EvaluationTrialScore, user_id: str, tenant_id: str) -> dict:
+        return await self._post_json(ManagementOperation.SCORE_EVALUATION_TRIAL, payload, user_id, tenant_id, _MODEL_TIMEOUT)
 
     async def start_prepared_run(self, payload: PreparedAgentRun, user_id: str, tenant_id: str) -> AgentRunReference:
         result = await self._post_json(AgentOperation.RUN, payload, user_id, tenant_id)
