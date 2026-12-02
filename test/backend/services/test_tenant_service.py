@@ -43,6 +43,7 @@ from management.services.permission.identity.tenants import (
     get_tenants_paginated_for_user,
     create_tenant,
     update_tenant_info,
+    update_tenant_info_for_user,
     delete_tenant,
     check_tenant_name_exists
 )
@@ -693,6 +694,118 @@ class TestUpdateTenantInfo:
 
             # Verify check_tenant_name_exists was called with the right parameters
             mock_check.assert_called_once_with(new_tenant_name.strip(), exclude_tenant_id=tenant_id)
+
+
+class TestUpdateTenantInfoForUser:
+    """Authorization wrapper for tenant rename (regression: cross-tenant IDOR).
+
+    The API used to call update_tenant_info with no requester role or tenant,
+    so any authenticated user could rename any tenant. The wrapper must allow
+    SU any tenant, ADMIN only its own tenant, and reject everything else
+    before any write happens.
+    """
+
+    @pytest.mark.parametrize("role", ["SU", ("SU",)])
+    def test_su_can_update_any_tenant(self, role):
+        with patch(
+            "management.services.permission.identity.tenants.update_tenant_info",
+            return_value={"tenant_id": "tenant-2", "tenant_name": "New Name"},
+        ) as mock_update:
+            result = update_tenant_info_for_user(
+                "tenant-2",
+                "New Name",
+                requester_tenant_id="tenant-1",
+                requester_role=role,
+                updated_by="user-1",
+            )
+
+        assert result == {"tenant_id": "tenant-2", "tenant_name": "New Name"}
+        mock_update.assert_called_once_with(
+            tenant_id="tenant-2", tenant_name="New Name", updated_by="user-1"
+        )
+
+    @pytest.mark.parametrize("role", ["ADMIN", ("ADMIN",), ("ADMIN", "DEV")])
+    def test_admin_can_update_own_tenant(self, role):
+        with patch(
+            "management.services.permission.identity.tenants.update_tenant_info",
+            return_value={"tenant_id": "tenant-1"},
+        ) as mock_update:
+            result = update_tenant_info_for_user(
+                "tenant-1",
+                "New Name",
+                requester_tenant_id="tenant-1",
+                requester_role=role,
+                updated_by="user-1",
+            )
+
+        assert result == {"tenant_id": "tenant-1"}
+        mock_update.assert_called_once_with(
+            tenant_id="tenant-1", tenant_name="New Name", updated_by="user-1"
+        )
+
+    def test_admin_cannot_update_other_tenant(self):
+        with patch(
+            "management.services.permission.identity.tenants.update_tenant_info"
+        ) as mock_update:
+            with pytest.raises(ForbiddenError, match="Not authorized to update this tenant"):
+                update_tenant_info_for_user(
+                    "tenant-2",
+                    "Hijacked",
+                    requester_tenant_id="tenant-1",
+                    requester_role="ADMIN",
+                    updated_by="user-1",
+                )
+
+        # The rejection must happen before any rename write.
+        mock_update.assert_not_called()
+
+    @pytest.mark.parametrize("role", ["USER", "DEV", "OPS", ("USER",)])
+    def test_other_roles_cannot_update_even_own_tenant(self, role):
+        with patch(
+            "management.services.permission.identity.tenants.update_tenant_info"
+        ) as mock_update:
+            with pytest.raises(ForbiddenError, match="Not authorized to update this tenant"):
+                update_tenant_info_for_user(
+                    "tenant-1",
+                    "New Name",
+                    requester_tenant_id="tenant-1",
+                    requester_role=role,
+                    updated_by="user-1",
+                )
+
+        mock_update.assert_not_called()
+
+    @pytest.mark.parametrize("role", [None, "", "UNKNOWN", ("ADMIN", "SU")])
+    def test_malformed_or_mixed_roles_fail_closed(self, role):
+        with patch(
+            "management.services.permission.identity.tenants.update_tenant_info"
+        ) as mock_update:
+            with pytest.raises(ForbiddenError):
+                update_tenant_info_for_user(
+                    "tenant-1",
+                    "New Name",
+                    requester_tenant_id="tenant-1",
+                    requester_role=role,
+                    updated_by="user-1",
+                )
+
+        mock_update.assert_not_called()
+
+    def test_missing_tenant_still_raises_not_found_for_su(self, service_mocks):
+        """Authorization must not bypass the identity-row precondition."""
+        service_mocks['tenant_exists'].return_value = False
+
+        with pytest.raises(NotFoundException, match="does not exist"):
+            update_tenant_info_for_user(
+                "deleted_tenant",
+                "New Name",
+                requester_tenant_id="tenant-1",
+                requester_role="SU",
+                updated_by="user-1",
+            )
+
+        service_mocks['insert_config'].assert_not_called()
+        service_mocks['update_config_by_tenant_config_id'].assert_not_called()
 
 
 class TestDeleteTenant:
