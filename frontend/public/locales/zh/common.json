@@ -949,6 +949,7 @@
   "agent.error.nameExists": "智能体变量名{{name}}已存在，请修改",
   "agent.error.displayNameExists": "智能体名称{{displayName}}已存在，请修改",
   "agent.error.modelUnavailable": "大语言模型不可用，请修改",
+  "agent.error.analysisModelUnavailable": "智能体的分析工具绑定的模型已删除或不可用，请在智能体配置的「工具管理」中重新选择模型。",
   "agent.error.noAvailableModel": "「{{agentName}}」智能体无可用模型，请检查该智能体绑定版本的模型配置。",
   "agent.debug.placeholder": "输入测试问题...",
   "agent.debug.stop": "停止",
