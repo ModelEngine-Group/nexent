@@ -10,6 +10,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from jsonschema import ValidationError
+from mcp.shared.exceptions import McpError
+from mcp.types import ErrorData
 
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
@@ -400,3 +402,15 @@ def test_schema_error_is_nonretryable_and_does_not_publish_validation_payload(so
     assert diagnostic.category == f"{source}_invalid_arguments"
     assert diagnostic.retryable is False and diagnostic.request_id == "run"
     assert expected in diagnostic.safe_message and "private" not in diagnostic.safe_message
+
+
+@pytest.mark.parametrize("lang,expected", [("zh", "执行失败"), ("en", "execution failed")])
+def test_mcp_server_internal_error_is_execution_failure_without_payload_leak(lang, expected):
+    inner = McpError(ErrorData(code=-32603, message="Cannot read secret-private texture", data=None))
+    outer = RuntimeError("native wrapper")
+    outer.__cause__ = inner
+    result = failure_error(outer, request_id="run", lang=lang, source="mcp", name="chart")
+    assert result.category == "mcp_tool_error"
+    assert expected in result.safe_message
+    assert "secret-private" not in result.safe_message
+    assert not result.retryable

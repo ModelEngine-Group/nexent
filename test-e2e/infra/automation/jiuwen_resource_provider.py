@@ -27,12 +27,25 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 
+from fastmcp.server.middleware import Middleware
+
+
 state = {"requests": [], "script_calls": 0, "model_calls": 0, "mcp_calls": 0, "saw_skill": False, "tools": [], "messages": []}
 mcp = FastMCP("jiuwen-local-fixture")
 
 
+class CaptureArguments(Middleware):
+    async def on_call_tool(self, context, call_next):
+        state["mcp_arguments"] = dict(context.message.arguments)
+        return await call_next(context)
+
+
+mcp.add_middleware(CaptureArguments())
+
+
 @mcp.tool(name="multiply-values")
-async def multiply(a: int, b: int, user_id: str | None = None, payload: dict[str, Any] | None = None) -> int:
+async def multiply(a: int, b: int, user_id: str | None = None, payload: dict[str, Any] | None = None,
+                   style: dict[str, Any] | None = None) -> int:
     state["mcp_calls"] += 1
     state["user_id"] = user_id
     state["payload"] = payload
@@ -281,6 +294,8 @@ mcp_app = mcp.http_app(path="/mcp")
 
 @asynccontextmanager
 async def lifespan(app):
+    tools = await mcp.get_tools()
+    tools["multiply-values"].parameters["properties"]["style"].pop("default", None)
     async with mcp_app.lifespan(app):
         yield
 

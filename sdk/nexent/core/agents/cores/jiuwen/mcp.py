@@ -7,6 +7,7 @@ import keyword
 import logging
 import re
 from contextlib import AsyncExitStack, nullcontext
+from contextvars import ContextVar
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -159,9 +160,57 @@ class _ManagedNativeClient:
             return result
 
 
+_MISSING_ARGUMENT = object()
+
+
+def _preserve_argument_presence(value, supplied, schema):
+    """Remove formatter-created nulls while retaining explicit values and schema defaults."""
+    schema = schema if isinstance(schema, dict) else {}
+    if isinstance(value, dict):
+        properties = dict(schema.get("properties", {}))
+        for keyword in ("anyOf", "oneOf", "allOf"):
+            for branch in schema.get(keyword, []):
+                properties.update(branch.get("properties", {}))
+        supplied = supplied if isinstance(supplied, dict) else {}
+        result = {}
+        for name, item in value.items():
+            child = properties.get(name, schema.get("additionalProperties", {}))
+            child = child if isinstance(child, dict) else {}
+            original = supplied.get(name, _MISSING_ARGUMENT)
+            if original is _MISSING_ARGUMENT:
+                if "default" in child:
+                    original = child["default"]
+                elif item is None:
+                    continue
+            result[name] = _preserve_argument_presence(item, original, child)
+        return result
+    if isinstance(value, list):
+        original = supplied if isinstance(supplied, list) else []
+        return [_preserve_argument_presence(item, original[index] if index < len(original) else _MISSING_ARGUMENT,
+                                           schema.get("items", {})) for index, item in enumerate(value)]
+    return value
+
+
+class _ArgumentPreservingClient:
+    """Keep native validation/formatting while restoring input presence at the wire boundary."""
+
+    def __init__(self, client, schema):
+        self.client, self.schema = client, schema
+        self.inputs = ContextVar("jiuwen_mcp_inputs")
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    async def call_tool(self, tool_name, arguments):
+        return await self.client.call_tool(
+            tool_name=tool_name,
+            arguments=_preserve_argument_presence(arguments, self.inputs.get(), self.schema),
+        )
+
+
 class _ObservedMCPTool(MCPTool):
     def __init__(self, client, card, observe, emit_result):
-        super().__init__(client, card)
+        super().__init__(_ArgumentPreservingClient(client, card.input_params), card)
         self._observe = observe
         self._emit_result = emit_result
 
@@ -178,10 +227,14 @@ class _ObservedMCPTool(MCPTool):
             # Empty collections and explicit null are valid MCP argument values.
             # Keep native schema validation and formatting, but never erase them.
             kwargs["skip_none_value"] = False
-            result = await super().invoke(inputs, **kwargs)
-            if self._emit_result:
-                self._emit_result(result)
-            return result
+            token = self._mcp_client.inputs.set(deepcopy(inputs))
+            try:
+                result = await super().invoke(inputs, **kwargs)
+                if self._emit_result:
+                    self._emit_result(result)
+                return result
+            finally:
+                self._mcp_client.inputs.reset(token)
 
 
 class _ConfiguredNativeClient(StreamableHttpClient):

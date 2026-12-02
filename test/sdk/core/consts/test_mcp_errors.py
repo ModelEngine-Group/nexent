@@ -65,6 +65,7 @@ LEAF_CASES = [
     (ssl.SSLError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"), "tls_error"),
     (json.JSONDecodeError("Expecting value", "<html>", 0), "not_mcp_endpoint"),
     (McpError(ErrorData(code=-32601, message="protocol error", data=None)), "protocol_error"),
+    (McpError(ErrorData(code=-32603, message="server execution failed", data=None)), "tool_error"),
     (MCPToolTimeoutError("MCP tool request timed out after 10 seconds"), "timeout"),
     (RuntimeError("Timed out while waiting for response to CallToolRequest"), "timeout"),
 ]

@@ -27,6 +27,7 @@ def test_resource_protocol_roundtrip(monkeypatch, tmp_path, protocol, scenario):
     assert info.attempt_outcome == "completed", output[-1:]
     assert calls == [(2,3)] and state["mcp_calls"] == 1
     assert state["user_id"] == "captured-user"
+    assert "style" not in state["mcp_arguments"]
     assert state["payload"] == {
         "config": [], "empty_object": {}, "explicit_null": None,
         "nested": [[], {}, None, {"value": None}, False, 0, ""],

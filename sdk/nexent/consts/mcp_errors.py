@@ -171,7 +171,8 @@ def _classify_leaf_exception(leaf: BaseException) -> str | None:
 
     mcp_error_type = _mcp_sdk_error_type()
     if mcp_error_type is not None and isinstance(leaf, mcp_error_type):
-        return "protocol_error"
+        # JSON-RPC internal errors report a server execution failure, not a version mismatch.
+        return "tool_error" if leaf.error.code == -32603 else "protocol_error"
     if isinstance(leaf, json.JSONDecodeError):
         return "not_mcp_endpoint"
 
@@ -252,6 +253,10 @@ def describe_exception_leaf(leaf: BaseException, limit: int = 300) -> str:
 
 
 _MCP_FAILURE_MESSAGES: dict[str, dict[str, str]] = {
+    "tool_error": {
+        "zh": "MCP 工具执行失败，请检查该工具的服务日志。",
+        "en": "MCP tool execution failed. Check its service logs.",
+    },
     "connection_dropped": {
         "zh": "MCP 服务连接中断。请检查服务运行状态与网络稳定性后重试。",
         "en": "MCP service connection was interrupted. Please check the service "
