@@ -5,6 +5,7 @@
 import i18next from "i18next";
 import { recordNl2AgentState } from "./nl2agent-state-history";
 import { describeConversationRunError } from "@/lib/conversationRunError";
+import { formatStepLimitWarning } from "@/lib/stepLimitWarning";
 import {
   hasRootExecutionError,
   messageExecutionStatus,
@@ -791,7 +792,9 @@ function parseSseChunk(line: string): SseChunk | HumanInteractionEvent | null {
       ) {
         parsed.type = "final_answer";
       }
-      if (typeof parsed.content === "string") {
+      if (parsed.type === "max_steps_reached") {
+        parsed.content = formatStepLimitWarning(parsed.content);
+      } else if (typeof parsed.content === "string") {
         parsed.content = stripAnsiControlSequences(parsed.content);
       }
       return parsed as unknown as SseChunk | HumanInteractionEvent;
@@ -3226,7 +3229,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               type: "text",
               text: error?.text ?? chunk.content,
               ...(error?.reference && { errorReference: error.reference }),
-              ...(chunk.type === "warning" && { isWarning: true }),
+              ...((chunk.type === "warning" || chunk.type === "max_steps_reached") && {
+                isWarning: true,
+              }),
               ...(chunk.type === "error" && {
                 isError: true,
                 invocation_id: chunk.invocation_id,
@@ -3477,6 +3482,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               if (!chunk.invocation_id && chunk.answer_phase !== "delta")
                 completeVerificationPanel();
               yield buildStreamResult(contentParts);
+            } else if (chunk.type === "max_steps_reached") {
+              flushOpenReasoning(chunk.invocation_id);
+              if (!chunk.invocation_id) completeVerificationPanel();
             } else if (chunk.type === "warning") {
               flushOpenReasoning();
             }
@@ -3569,7 +3577,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                 type: "text",
                 text: error?.text ?? chunk.content,
                 ...(error?.reference && { errorReference: error.reference }),
-                ...(chunk.type === "warning" && { isWarning: true }),
+                ...((chunk.type === "warning" || chunk.type === "max_steps_reached") && {
+                  isWarning: true,
+                }),
                 ...(chunk.type === "error" && {
                   isError: true,
                   invocation_id: chunk.invocation_id,
