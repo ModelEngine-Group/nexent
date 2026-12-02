@@ -2043,6 +2043,17 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             raise RuntimeServiceUnavailableError("Synthetic dropped acknowledgement")
 
         monkeypatch.setattr(agentos, "start_prepared_run", start_then_drop_ack)
+        def read_automation_conversation(conversation_id, *, user_id, tenant_id):
+            assert (conversation_id, user_id, tenant_id) == (42, actor.user_id, actor.tenant_id)
+            return {**read_conversation(conversation_id, user_id=user_id, tenant_id=tenant_id),
+                    "selected_model_id": model_record["model_id"]}
+
+        def validate_automation_model(model_id, tenant_id):
+            assert (model_id, tenant_id) == (model_record["model_id"], actor.tenant_id)
+
+        monkeypatch.setattr(automation, "run_blocking", control_io)
+        monkeypatch.setattr(automation, "get_conversation", read_automation_conversation)
+        monkeypatch.setattr(automation, "validate_selected_model", validate_automation_model)
         monkeypatch.setattr(automation, "_agentos_client", lambda: agentos)
         monkeypatch.setattr(automation, "prepare_conversation_snapshot", prepare_automation)
         monkeypatch.setattr(automation, "validate_bindings_available", AsyncMock(return_value={"available": True}))
@@ -2598,8 +2609,9 @@ async def _assert_public_prepared_turn_over_signed_http(
                     "index_names": ["kb-one"], "document_paths": ["report.txt"],
                 }
             assert turn["automation"] == {
-                # Automation retains an explicit request; otherwise the Agent selects its model.
-                "agent_id": 7, "agent_version_no": 2, "model_id": requested_model_id,
+                # Workbench automations retain the authorized model from the prepared snapshot.
+                "agent_id": 7, "agent_version_no": 2,
+                "model_id": snapshot.models.llm.model_id if use_workbench else requested_model_id,
                 "tool_params": automation_params,
                 "has_attachments": False,
             }
