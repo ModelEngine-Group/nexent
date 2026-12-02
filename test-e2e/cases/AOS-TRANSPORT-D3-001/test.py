@@ -1214,7 +1214,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         def provider_call(scope, limit):
             return scope, limit
 
-        sdk = SimpleNamespace(create_mcp_tool=lambda _: SimpleNamespace(forward=provider_call))
+        sdk = SimpleNamespace(observer=None, create_mcp_tool=lambda _: SimpleNamespace(forward=provider_call))
         for name, expected in (
             ("catalog_lookup", ("private-tool-default", 8)), ("skill_lookup", ("private-skill-tool-value", 9)),
         ):
@@ -1692,7 +1692,7 @@ async def _assert_runtime_legacy_ingress_and_lifecycle(monkeypatch):
     retired = ["/internal/agentos/v1/compat/agent/" + leaf for leaf in
                ("run", "conversation-run", "stop", "debug-stop", "evaluation-case", "background", "inspect")]
     retired.append("/internal/agentos/v1/agent/background")
-    registered = {getattr(route, "path", "") for route in app.routes}
+    registered = app.openapi()["paths"].keys()
     assert "/agent/stop/{run_id}" in registered
     assert not {"/agent/run", "/agent/internal/northbound/run",
                 "/agent/internal/northbound/stop/{conversation_id}"} & registered
