@@ -30,6 +30,8 @@ from contracts.agentos import (
     CompatibilityStop,
     CreatorRunStop,
     CreatorRunStopResult,
+    CursorlessConversationResume,
+    DebugConversationIngress,
     EvaluationAgentResult,
     MemoryOperation,
     ModelInvocation,
@@ -46,6 +48,7 @@ from contracts.agentos import (
     TrackedBackgroundResult,
     RunSpecModel,
     RuntimeRecoveryStatus,
+    WorkbenchDebugSkillLookup,
 )
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.constants import environment
@@ -132,6 +135,28 @@ class AgentOSClient:
         self, payload: AgentRunReference, user_id: str, tenant_id: str,
     ) -> None:
         await self._post_json(ManagementOperation.PROJECT_CONVERSATION, payload, user_id, tenant_id, _MODEL_TIMEOUT)
+
+    async def resolve_cursorless_conversation(
+        self, payload: AgentLegacyResume, user_id: str, tenant_id: str,
+    ) -> CursorlessConversationResume:
+        result = await self._post_json(ManagementOperation.RESOLVE_CURSORLESS_CONVERSATION, payload, user_id, tenant_id)
+        return self._validate_result(CursorlessConversationResume, result)
+
+    async def reject_conversation_ingress(
+        self, payload: AgentRunReference, user_id: str, tenant_id: str,
+    ) -> None:
+        await self._post_json(ManagementOperation.REJECT_CONVERSATION, payload, user_id, tenant_id)
+
+    async def prepare_debug_conversation(
+        self, payload: CompatibilityConversationRun, user_id: str, tenant_id: str,
+    ) -> DebugConversationIngress:
+        result = await self._post_json(ManagementOperation.PREPARE_DEBUG_CONVERSATION, payload, user_id, tenant_id, _MODEL_TIMEOUT)
+        return self._validate_result(DebugConversationIngress, result)
+
+    async def release_debug_conversation(
+        self, payload: WorkbenchDebugSkillLookup, user_id: str, tenant_id: str,
+    ) -> None:
+        await self._post_json(ManagementOperation.RELEASE_DEBUG_CONVERSATION, payload, user_id, tenant_id)
 
     async def start_prepared_run(self, payload: PreparedAgentRun, user_id: str, tenant_id: str) -> AgentRunReference:
         result = await self._post_json(AgentOperation.RUN, payload, user_id, tenant_id)

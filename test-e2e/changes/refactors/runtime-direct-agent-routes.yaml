@@ -28,3 +28,4 @@ change:
     - test/backend/app/test_agentos_conversation_ingress.py
     - test/backend/runtime/test_conversation_ingress.py
     - test/backend/services/test_agentos_public_artifacts.py
+    - test/backend/runtime/test_public_conversation_run.py

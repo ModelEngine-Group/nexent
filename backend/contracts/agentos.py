@@ -725,6 +725,13 @@ class PreparedConversationIngress(RunSpecModel):
     workbench_version: PositiveInt | None = None
 
 
+class CursorlessConversationResume(RunSpecModel):
+    kind: Literal["empty", "settled", "pending", "prepared", "legacy", "fallback"]
+    status: str | None = None
+    cursor: AgentResume | None = None
+    last_unit: int | None = None
+
+
 class PreparedEphemeralRun(AgentRunSpec):
     """Execute a request-owned snapshot without creating a conversation."""
 
@@ -751,6 +758,13 @@ class PreparedEphemeralRun(AgentRunSpec):
     @classmethod
     def validate_metadata(cls, value):
         return validate_runtime_metadata(value)
+
+
+class DebugConversationIngress(RunSpecModel):
+    snapshot: PreparedEphemeralRun
+    opening_events: list[dict[str, JsonValue]]
+    grant: "WorkbenchDebugSkillLookup | None" = None
+    preserve_image_grant: bool = False
 
 
 class SkillCreatorDraft(RunSpecModel):
@@ -928,6 +942,10 @@ class ManagementOperation(str, Enum):
     PREPARE_CONVERSATION = NAMESPACE + "v1/conversation/prepare"
     CONFIRM_CONVERSATION = NAMESPACE + "v1/conversation/confirm"
     PROJECT_CONVERSATION = NAMESPACE + "v1/conversation/project"
+    RESOLVE_CURSORLESS_CONVERSATION = NAMESPACE + "v1/conversation/resolve-cursorless"
+    REJECT_CONVERSATION = NAMESPACE + "v1/conversation/reject"
+    PREPARE_DEBUG_CONVERSATION = NAMESPACE + "v1/conversation/prepare-debug"
+    RELEASE_DEBUG_CONVERSATION = NAMESPACE + "v1/conversation/release-debug"
 
 
 MANAGEMENT_OPERATION_PATHS = frozenset(operation.value for operation in ManagementOperation)

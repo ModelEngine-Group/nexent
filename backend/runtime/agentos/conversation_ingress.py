@@ -2,28 +2,41 @@
 """Admit and present a conversation opened at Runtime."""
 
 import logging
+from functools import partial
 
-from starlette.responses import Response
+from anyio import CancelScope
+from fastapi import HTTPException, Request
+from starlette.responses import JSONResponse, Response
 
 from backend.http.client import create_httpx_client
 from contracts.agentos import (
+    REPLAY_COUNT_HEADER,
+    AgentLegacyResume,
     AgentResume,
     AgentRunReference,
     CompatibilityConversationRun,
 )
 from contracts.constants.environment import MANAGEMENT_AGENTOS_URL, NEXENT_AGENT_CORE
 from contracts.errors.exceptions import (
+    AgentRunConcurrencyExceededError,
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
-from infrastructure.agent_output.agentos_events import present_public_resume
+from infrastructure.agent_output.agentos_events import (
+    present_ephemeral_stream,
+    present_legacy_journal,
+    present_public_resume,
+)
 from infrastructure.agent_output.artifacts import (
     enrich_file_uploads_with_presigned_urls,
 )
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agentos_identity import ServicePrincipal
 from nexent.core.concurrency import run_blocking
+from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
+from runtime.agentos.ephemeral import open_ephemeral_run
+from runtime.agentos.legacy_resume import resume_legacy_run
 from runtime.agentos.prepared_run import start_prepared_run
 from runtime.agentos.resume import resume_run
 
@@ -36,15 +49,54 @@ async def sign_outputs(task, artifacts):
     )
 
 
+def _management_client():
+    return AgentOSClient(MANAGEMENT_AGENTOS_URL, create_httpx_client)
+
+
+async def _reject_turn(manager, reference, actor):
+    try:
+        await manager.reject_conversation_ingress(reference, actor.user_id, actor.tenant_id)
+    except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError) as exc:
+        logger.warning("Deferred rejected conversation cleanup run_id=%s error=%s",
+                       reference.run_id, type(exc).__name__)
+
+
+async def _project_turn(manager, reference, actor):
+    try:
+        await manager.project_conversation_ingress(reference, actor.user_id, actor.tenant_id)
+    except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError) as exc:
+        logger.warning("Deferred terminal conversation projection run_id=%s error=%s",
+                       reference.run_id, type(exc).__name__)
+        return False
+    return True
+
+
 async def open_conversation(payload: CompatibilityConversationRun, actor: ServicePrincipal) -> Response:
-    manager = AgentOSClient(MANAGEMENT_AGENTOS_URL, create_httpx_client)
+    manager = _management_client()
     staged = await manager.prepare_conversation_ingress(payload, actor.user_id, actor.tenant_id)
     if isinstance(staged, Response):
         return staged
 
     snapshot = staged.snapshot
     reference = AgentRunReference(conversation_id=snapshot.conversation_id, run_id=snapshot.run_id)
-    admitted = await start_prepared_run(snapshot, actor)
+    try:
+        admitted = await start_prepared_run(snapshot, actor)
+    except (AgentRunConcurrencyExceededError, ThreadCapacityExceeded, ThreadQueueTimedOut):
+        await _reject_turn(manager, reference, actor)
+        return JSONResponse({
+            "code": "RUNTIME_CAPACITY_FULL", "message": "Agent runtime is at capacity.", "retryable": True,
+        }, status_code=429, headers={"Retry-After": "1", "X-AgentOS-Run-ID": reference.run_id})
+    except HTTPException as exc:
+        code = exc.detail.get("code") if isinstance(exc.detail, dict) else None
+        if exc.status_code in {400, 401, 403, 404, 409, 413, 422, 429} or (
+            exc.status_code == 503 and code in {"AGENTOS_EVENT_STORE_UNAVAILABLE", "AGENTOS_SANDBOX_OWNERSHIP_UNKNOWN"}
+        ):
+            await _reject_turn(manager, reference, actor)
+        headers = {**(exc.headers or {}), "X-AgentOS-Run-ID": reference.run_id}
+        if exc.status_code == 409:
+            headers["X-Stream-Status"] = "conflict"
+        exc.headers = headers
+        raise
     if admitted != reference:
         raise RuntimeServiceUnavailableError("Runtime admitted a different conversation run")
 
@@ -55,17 +107,8 @@ async def open_conversation(payload: CompatibilityConversationRun, actor: Servic
     cursor = AgentResume(**reference.model_dump())
     upstream = await resume_run(cursor, actor)
 
-    async def on_terminal():
-        try:
-            await manager.project_conversation_ingress(reference, actor.user_id, actor.tenant_id)
-        except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError) as exc:
-            logger.warning("Deferred terminal conversation projection run_id=%s error=%s",
-                           reference.run_id, type(exc).__name__)
-            return False
-        return True
-
     response = present_public_resume(
-        upstream, cursor, actor.user_id, on_terminal=on_terminal, created=staged.created,
+        upstream, cursor, actor.user_id, on_terminal=partial(_project_turn, manager, reference, actor), created=staged.created,
         opening_events=staged.opening_events, sign_outputs=sign_outputs, agent_core=NEXENT_AGENT_CORE,
     )
     response.headers["conversation_id"] = str(reference.conversation_id)
@@ -76,3 +119,84 @@ async def open_conversation(payload: CompatibilityConversationRun, actor: Servic
     if snapshot.runtime_metadata_version is not None:
         response.headers["X-Runtime-Metadata-Version"] = str(snapshot.runtime_metadata_version)
     return response
+
+
+async def resume_conversation(cursor: AgentResume, actor: ServicePrincipal) -> Response:
+    upstream = await resume_run(cursor, actor)
+    replay = None
+    if cursor.after_event_id is not None and NEXENT_AGENT_CORE == "jiuwen":
+        replay = partial(resume_run, cursor.model_copy(update={"after_event_id": None}), actor)
+    return present_public_resume(
+        upstream, cursor, actor.user_id, replay_from_start=replay, sign_outputs=sign_outputs,
+        agent_core=NEXENT_AGENT_CORE,
+    )
+
+
+async def resume_cursorless_conversation(payload: AgentLegacyResume, actor: ServicePrincipal) -> Response:
+    manager = _management_client()
+    plan = await manager.resolve_cursorless_conversation(payload, actor.user_id, actor.tenant_id)
+    if plan.kind == "empty":
+        return JSONResponse({"status": None, "message": "Stream already None: no_assistant_message"})
+    if plan.kind == "settled":
+        return JSONResponse({"status": plan.status, "message": f"Stream already {plan.status}: backend_{plan.status}"})
+    if plan.kind == "pending":
+        return JSONResponse({"status": "streaming", "message": "Waiting for Runtime admission"})
+    if plan.kind == "fallback":
+        return await resume_legacy_run(payload, actor)
+
+    cursor = plan.cursor
+    if cursor is None or cursor.conversation_id != payload.conversation_id:
+        raise RuntimeServiceUnavailableError("Management resolved a different conversation run")
+    if plan.kind == "prepared":
+        upstream = await resume_run(cursor, actor)
+        reference = AgentRunReference(conversation_id=cursor.conversation_id, run_id=cursor.run_id)
+        response = present_public_resume(
+            upstream, cursor, actor.user_id, on_terminal=partial(_project_turn, manager, reference, actor),
+            sign_outputs=sign_outputs, agent_core=NEXENT_AGENT_CORE,
+        )
+        response.headers["conversation_id"] = str(cursor.conversation_id)
+        response.headers["run_id"] = cursor.run_id
+        response.headers["X-Stream-Status"] = "resumed"
+        return response
+
+    try:
+        upstream = await resume_run(cursor, actor)
+    except HTTPException as exc:
+        if exc.status_code not in {404, 410, 503}:
+            raise
+        return await resume_legacy_run(payload, actor)
+    try:
+        count = int(upstream.headers.get(REPLAY_COUNT_HEADER, "-1"))
+    except ValueError:
+        count = -1
+    if count >= 0 and plan.last_unit is not None and upstream.headers.get("X-AgentOS-Run-ID") == cursor.run_id:
+        return present_legacy_journal(upstream, cursor.run_id, plan.last_unit, count)
+    if upstream.background is not None:
+        await upstream.background()
+    return await resume_legacy_run(payload, actor)
+
+
+async def open_debug_conversation(
+    payload: CompatibilityConversationRun, actor: ServicePrincipal, request: Request, conversation_id: int | None,
+) -> Response:
+    manager = _management_client()
+    prepared = await manager.prepare_debug_conversation(payload, actor.user_id, actor.tenant_id)
+    keep_grant = False
+    try:
+        response = await open_ephemeral_run(request, prepared.snapshot, actor)
+        keep_grant = response.status_code == 200 and prepared.preserve_image_grant
+        public = present_ephemeral_stream(
+            response, actor.user_id, prepared.snapshot.run_id, sign_outputs=sign_outputs,
+            opening_events=prepared.opening_events,
+        )
+        if public.status_code == 200 and conversation_id is not None:
+            public.headers["conversation_id"] = str(conversation_id)
+        return public
+    finally:
+        if prepared.grant is not None and not keep_grant:
+            with CancelScope(shield=True):
+                try:
+                    await manager.release_debug_conversation(prepared.grant, actor.user_id, actor.tenant_id)
+                except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError) as exc:
+                    logger.warning("Workbench debug grant will expire run_id=%s error=%s",
+                                   prepared.snapshot.run_id, type(exc).__name__)

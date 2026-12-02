@@ -1693,8 +1693,8 @@ async def _assert_runtime_legacy_ingress_and_lifecycle(monkeypatch):
                ("run", "conversation-run", "stop", "debug-stop", "evaluation-case", "background", "inspect")]
     retired.append("/internal/agentos/v1/agent/background")
     registered = app.openapi()["paths"].keys()
-    assert "/agent/stop/{run_id}" in registered
-    assert not {"/agent/run", "/agent/internal/northbound/run",
+    assert {"/agent/run", "/agent/stop/{run_id}"} <= registered
+    assert not {"/agent/internal/northbound/run",
                 "/agent/internal/northbound/stop/{conversation_id}"} & registered
     assert not set(retired) & set(OPERATIONS_BY_PATH)
     with serve(app) as url:

@@ -281,6 +281,19 @@ async def _open_ephemeral(payload, actor):
     )
 
 
+async def open_ephemeral_run(request, payload, actor):
+    try:
+        return await run_until_disconnect(request, _open_ephemeral(payload, actor))
+    except ThreadQueueTimedOut as exc:
+        return JSONResponse({
+            "code": "RUNTIME_QUEUE_TIMEOUT", "message": "Agent runtime queue wait timed out.", "retryable": True,
+        }, status_code=429, headers={"Retry-After": str(RuntimeQueueTimeoutError(exc.timeout_seconds).retry_after_seconds)})
+    except (ThreadCapacityExceeded, AgentRunConcurrencyExceededError):
+        return JSONResponse({
+            "code": "RUNTIME_CAPACITY_FULL", "message": "Agent runtime is at capacity.", "retryable": True,
+        }, status_code=429, headers={"Retry-After": "1"})
+
+
 def create_ephemeral_run_router() -> APIRouter:
     router = APIRouter()
 
@@ -293,15 +306,6 @@ def create_ephemeral_run_router() -> APIRouter:
             payload = _EPHEMERAL_PAYLOAD.validate_json(request.scope[BODY_KEY])
         except ValidationError:
             return JSONResponse({"code": "AGENTOS_INVALID_REQUEST"}, status_code=422)
-        try:
-            return await run_until_disconnect(request, _open_ephemeral(payload, actor))
-        except ThreadQueueTimedOut as exc:
-            return JSONResponse({
-                "code": "RUNTIME_QUEUE_TIMEOUT", "message": "Agent runtime queue wait timed out.", "retryable": True,
-            }, status_code=429, headers={"Retry-After": str(RuntimeQueueTimeoutError(exc.timeout_seconds).retry_after_seconds)})
-        except (ThreadCapacityExceeded, AgentRunConcurrencyExceededError):
-            return JSONResponse({
-                "code": "RUNTIME_CAPACITY_FULL", "message": "Agent runtime is at capacity.", "retryable": True,
-            }, status_code=429, headers={"Retry-After": "1"})
+        return await open_ephemeral_run(request, payload, actor)
 
     return router

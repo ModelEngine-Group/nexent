@@ -721,8 +721,8 @@
       "method": "POST",
       "path": "/api/agent/run",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/agent/conversation_run.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/conversation_run.py",
       "route_id": "route-fe4884ec2684ecae",
       "credential_kinds": [
         "session"

@@ -4,14 +4,20 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 from starlette.responses import JSONResponse, StreamingResponse
 
 from contracts.agentos import (
+    AgentLegacyResume,
     AgentResume,
     AgentRunReference,
     CompatibilityConversationRun,
+    CursorlessConversationResume,
+    DebugConversationIngress,
     PreparedAgentRun,
     PreparedConversationIngress,
+    PreparedEphemeralRun,
+    WorkbenchDebugSkillLookup,
 )
 from contracts.errors.exceptions import RuntimeServiceUnavailableError
 from infrastructure.agentos_identity import ServicePrincipal
@@ -100,3 +106,76 @@ async def test_wrong_confirmed_reference_does_not_open_another_stream(services):
     admission.assert_awaited_once()
     resume.assert_not_awaited()
     manager.project_conversation_ingress.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_rejection_releases_staged_turn_without_subscribing(services):
+    manager, admission, resume = services
+    manager.reject_conversation_ingress = AsyncMock()
+    admission.side_effect = HTTPException(409, detail={"code": "AGENTOS_RUN_ALREADY_ACTIVE"})
+
+    with pytest.raises(HTTPException) as caught:
+        await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
+
+    assert caught.value.headers["X-Stream-Status"] == "conflict"
+    assert caught.value.headers["X-AgentOS-Run-ID"] == REFERENCE.run_id
+    manager.reject_conversation_ingress.assert_awaited_once_with(REFERENCE, ACTOR.user_id, ACTOR.tenant_id)
+    manager.confirm_conversation_ingress.assert_not_awaited()
+    resume.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("kind", "status"), [("empty", None), ("settled", "completed"), ("pending", "streaming")])
+@pytest.mark.asyncio
+async def test_cursorless_terminal_and_pending_states_do_not_open_a_stream(services, kind, status):
+    import json
+
+    manager, admission, resume = services
+    manager.resolve_cursorless_conversation = AsyncMock(return_value=CursorlessConversationResume(
+        kind=kind, status=status if kind == "settled" else None,
+    ))
+    payload = AgentLegacyResume(conversation_id=42)
+
+    response = await conversation_ingress.resume_cursorless_conversation(payload, ACTOR)
+
+    assert json.loads(response.body)["status"] == status
+    manager.resolve_cursorless_conversation.assert_awaited_once_with(payload, ACTOR.user_id, ACTOR.tenant_id)
+    admission.assert_not_awaited()
+    resume.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("status", "image_grant", "release"), [
+    (200, False, True),
+    (200, True, False),
+    (429, True, True),
+])
+@pytest.mark.asyncio
+async def test_debug_is_local_and_releases_mount_grants_after_admission(services, monkeypatch, status, image_grant, release):
+    manager, admission, _ = services
+    snapshot = PreparedEphemeralRun(
+        mode="nexent", run_id=REFERENCE.run_id, resource=SNAPSHOT.resource,
+        models=SNAPSHOT.models, input=SNAPSHOT.input, language="en", debug=True,
+    )
+    grant = WorkbenchDebugSkillLookup(run_id=snapshot.run_id, agent_id=7, agent_version=2)
+    manager.prepare_debug_conversation = AsyncMock(return_value=DebugConversationIngress(
+        snapshot=snapshot, opening_events=[], grant=grant, preserve_image_grant=image_grant,
+    ))
+    manager.release_debug_conversation = AsyncMock()
+
+    async def frames():
+        yield b'data: {"type":"text","content":"answer"}\n\n'
+
+    upstream = StreamingResponse(frames(), status_code=status) if status == 200 else JSONResponse({}, status_code=status)
+    run = AsyncMock(return_value=upstream)
+    monkeypatch.setattr(conversation_ingress, "open_ephemeral_run", run)
+    request = object()
+
+    public = await conversation_ingress.open_debug_conversation(PAYLOAD, ACTOR, request, 42)
+
+    assert public.status_code == status
+    assert public.headers.get("conversation_id") == ("42" if status == 200 else None)
+    run.assert_awaited_once_with(request, snapshot, ACTOR)
+    admission.assert_not_awaited()
+    if release:
+        manager.release_debug_conversation.assert_awaited_once_with(grant, ACTOR.user_id, ACTOR.tenant_id)
+    else:
+        manager.release_debug_conversation.assert_not_awaited()

@@ -413,7 +413,7 @@ async def find_pending_turn(conversation_id, user_id, tenant_id):
         return None
 
 
-async def resume_cursorless(conversation_id, user_id, tenant_id, client):
+async def resolve_cursorless_resume(conversation_id, user_id, tenant_id, client):
     try:
         current = await _io("prepared-turn-cursorless-resume", store.read_cursorless_resume,
                             conversation_id, user_id, tenant_id)
@@ -421,8 +421,6 @@ async def resume_cursorless(conversation_id, user_id, tenant_id, client):
         raise HTTPException(status_code=403, detail="Conversation is not accessible to the current identity") from exc
     except WorkbenchError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
-    if current == store.NO_ASSISTANT_MESSAGE:
-        return JSONResponse({"status": None, "message": "Stream already None: no_assistant_message"})
     if isinstance(current, store.LegacyResumeReceipt):
         state = await _inspect_legacy_run(conversation_id, current.run_id, user_id, tenant_id, client)
         current = _confirmed_legacy_status(conversation_id, current, state)
@@ -435,6 +433,13 @@ async def resume_cursorless(conversation_id, user_id, tenant_id, client):
                 raise
             state = None
         current = _confirmed_legacy_status(conversation_id, current, state)
+    return current
+
+
+async def resume_cursorless(conversation_id, user_id, tenant_id, client):
+    current = await resolve_cursorless_resume(conversation_id, user_id, tenant_id, client)
+    if current == store.NO_ASSISTANT_MESSAGE:
+        return JSONResponse({"status": None, "message": "Stream already None: no_assistant_message"})
     if isinstance(current, str):
         return JSONResponse({"status": current, "message": f"Stream already {current}: backend_{current}"})
     if current is not None:
@@ -462,7 +467,7 @@ async def _inspect_legacy_run(conversation_id, run_id, user_id, tenant_id, clien
     return state
 
 
-async def _resume_tracked_legacy(conversation_id, user_id, tenant_id, client):
+async def find_legacy_resume_cursor(conversation_id, user_id, tenant_id, client):
     try:
         run_id = await client.find_active_run(conversation_id, user_id, tenant_id)
     except RuntimeUpstreamError as exc:
@@ -482,7 +487,16 @@ async def _resume_tracked_legacy(conversation_id, user_id, tenant_id, client):
     if last_unit is None:
         return None
 
-    response = await client.resume(AgentResume(conversation_id=conversation_id, run_id=run_id), user_id, tenant_id)
+    return AgentResume(conversation_id=conversation_id, run_id=run_id), last_unit
+
+
+async def _resume_tracked_legacy(conversation_id, user_id, tenant_id, client):
+    replay = await find_legacy_resume_cursor(conversation_id, user_id, tenant_id, client)
+    if replay is None:
+        return None
+    cursor, last_unit = replay
+    run_id = cursor.run_id
+    response = await client.resume(cursor, user_id, tenant_id)
     if response.status_code not in {200, 404, 410, 503}:
         return response
     try:

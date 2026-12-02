@@ -73,27 +73,35 @@ def _agentos_client() -> AgentOSClient:
     return AgentOSClient(RUNTIME_SERVICE_URL, create_httpx_client)
 
 
-async def _run_prepared_debug(client, prepared, user_id, tenant_id):
+async def grant_prepared_debug(prepared, user_id, tenant_id):
     payload = prepared.payload
     if prepared.workbench is None or not payload.resource.workbench_skill_refs:
-        return await client.run_ephemeral(payload, user_id, tenant_id)
+        return None
 
     scope = WorkbenchDebugSkillLookup(
         run_id=payload.run_id, agent_id=payload.resource.agent_id, agent_version=payload.resource.version_no,
     )
     mounts = WorkbenchSkillMounts(mounts=[mount.model_dump(mode="json") for mount in prepared.workbench.skill_mounts])
+    try:
+        await run_blocking(
+            "open-workbench-debug-grant", open_workbench_debug_grant,
+            scope, ServicePrincipal(user_id, tenant_id), mounts, lane="control-io", owner="management",
+        )
+    except (RedisError, WorkbenchDebugGrantUnavailable) as exc:
+        raise HTTPException(status_code=503, detail={"code": "AGENTOS_WORKBENCH_SCOPE_UNAVAILABLE"}) from exc
+    return scope
+
+
+async def _run_prepared_debug(client, prepared, user_id, tenant_id):
+    payload = prepared.payload
+    if prepared.workbench is None or not payload.resource.workbench_skill_refs:
+        return await client.run_ephemeral(payload, user_id, tenant_id)
+
     granted = False
     keep_image_grant = False
     try:
         with CancelScope(shield=True):
-            try:
-                await run_blocking(
-                    "open-workbench-debug-grant", open_workbench_debug_grant,
-                    scope, ServicePrincipal(user_id, tenant_id), mounts, lane="control-io", owner="management",
-                )
-            except (RedisError, WorkbenchDebugGrantUnavailable) as exc:
-                raise HTTPException(status_code=503, detail={"code": "AGENTOS_WORKBENCH_SCOPE_UNAVAILABLE"}) from exc
-            granted = True
+            granted = await grant_prepared_debug(prepared, user_id, tenant_id) is not None
         response = await client.run_ephemeral(payload, user_id, tenant_id)
         # The browser may read signed images after Runtime has closed the stream.
         keep_image_grant = response.status_code == 200 and any(
