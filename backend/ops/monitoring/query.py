@@ -525,10 +525,16 @@ def mcp_server_catalog(tenant: str | None, groups: list[int] | None = None) -> l
     local endpoint collapses into one selectable entry. This is a
     registered-inventory view: the summary endpoint's ``service_count``
     (registered services plus published history) uses a different scope.
+
+    Registered services carry the DB-derived ``tool_names`` directory
+    (registry snapshot with the tool-table cache as the legacy fallback), so
+    monitoring filters never depend on live MCP server connectivity. The
+    tenant-local endpoint keeps no directory: converted tools come from the
+    local server config, not the registry.
     """
     servers = []
     builtin = None
-    for entry in mcp_server_inventory(tenant):
+    for entry in _mcp_tool_inventory(mcp_server_inventory(tenant), None):
         if groups and not _mcp_group_allowed(entry["group_ids"], groups):
             continue
         server_id = entry["mcp_server_id"]
@@ -542,6 +548,8 @@ def mcp_server_catalog(tenant: str | None, groups: list[int] | None = None) -> l
         if server_id is None:
             server["instance_count"] = 1
             builtin = server
+        else:
+            server["tool_names"] = list(entry["tool_names"])
         servers.append(server)
     return servers
 
