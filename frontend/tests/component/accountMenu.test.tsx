@@ -206,6 +206,27 @@ test.each(["login", "register"])(
   }
 );
 
+test("anonymous rail aligns the status beside the icon when expanded and can reopen login", async () => {
+  state.user = null;
+  const { rerender } = render(<AvatarDropdown rail />);
+  const account = screen.getByRole("button", { name: "accountMenu.open" });
+  expect(within(account).queryByText("auth.notLoggedIn")).toBeNull();
+
+  rerender(<AvatarDropdown rail expanded />);
+  const label = within(account).getByText("auth.notLoggedIn");
+  expect(label.parentElement).toBe(account);
+  expect(
+    label.previousElementSibling?.querySelector("svg")
+  ).toBeInTheDocument();
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    await openMenu();
+    fireEvent.click(within(screen.getByRole("menu")).getByText("auth.login"));
+    expect(state.login).toHaveBeenCalledTimes(attempt);
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  }
+});
+
 test("language submenu checks current locale and delegates selected language", async () => {
   render(<AvatarDropdown rail />);
   await openMenu();
