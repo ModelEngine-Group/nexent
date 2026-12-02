@@ -58,7 +58,9 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     assert len(public) == 30
     for method, path, _ in public:
         route = registry.match(method, path)
-        assert route and route.target == "management", (method, path)  # real owning service, alias retired
+        chat_runtime_paths = {"/nb/v1/chat/run", "/nb/v1/chat/stop/{conversation_id}"}
+        expected = "runtime" if path in chat_runtime_paths else "management"
+        assert route and route.target == expected, (method, path)
 
 
 @pytest.mark.parametrize("method,path,target", [
@@ -81,7 +83,9 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     ("POST", "/api/agent/automations/runs/42/cancel", "management"),
     ("GET", "/api/conversation/42/automation", "management"),
     ("POST", "/api/file/storage", "management"), ("GET", "/api/file/storage", "management"),
-    ("POST", "/nb/v1/chat/run", "management"), ("GET", "/nb/v1/chat/run", None),
+    ("POST", "/nb/v1/chat/run", "runtime"), ("GET", "/nb/v1/chat/run", None),
+    ("POST", "/api/nb/v1/chat/run", "runtime"),
+    ("GET", "/nb/v1/chat/stop/42", "runtime"), ("GET", "/api/nb/v1/chat/stop/42", "runtime"),
     ("HEAD", "/api/model/list", None), ("GET", "/api/not-registered", None),
 ])
 def test_regular_backend_and_northbound_have_explicit_targets(method, path, target):

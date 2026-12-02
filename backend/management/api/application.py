@@ -13,6 +13,7 @@ from backend.http.server.app_factory import create_app
 from management.api.agent.agent import agent_config_router as agent_router
 from management.api.agent.conversation_run import router as conversation_run_router
 from management.api.agent.conversation_ingress import router as conversation_ingress_router
+from management.api.agent.northbound_ingress import router as northbound_ingress_router
 from management.api.automation.agent_automation import (
     conversation_automation_router,
     router as agent_automation_router,
@@ -227,6 +228,7 @@ app.include_router(agent_creator_router)
 app.include_router(creator_stop_callback_router)
 app.include_router(conversation_run_router)
 app.include_router(conversation_ingress_router)
+app.include_router(northbound_ingress_router)
 app.include_router(agent_automation_router)
 app.include_router(automation_callback_router)
 app.include_router(nl2agent_callback_router)

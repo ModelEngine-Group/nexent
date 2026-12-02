@@ -50,6 +50,7 @@ from contracts.agentos import (
     RuntimeRecoveryStatus,
     WorkbenchDebugSkillLookup,
 )
+from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundPreparedChat
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.constants import environment
 from infrastructure.agentos_identity import AgentOSIdentityError, ServicePrincipal, sign_call
@@ -157,6 +158,36 @@ class AgentOSClient:
         self, payload: WorkbenchDebugSkillLookup, user_id: str, tenant_id: str,
     ) -> None:
         await self._post_json(ManagementOperation.RELEASE_DEBUG_CONVERSATION, payload, user_id, tenant_id)
+
+    async def prepare_northbound_chat(
+        self, payload: NorthboundChatPreparation, user_id: str, tenant_id: str,
+    ) -> NorthboundPreparedChat | Response:
+        response = await self._post_response(
+            ManagementOperation.PREPARE_NORTHBOUND_CHAT, payload, user_id, tenant_id, _MODEL_TIMEOUT,
+        )
+        if response.status_code == 202:
+            return Response(content=response.content, status_code=202, headers=_response_headers(response.headers))
+        return self._validate_result(NorthboundPreparedChat, self._json_object(response))
+
+    async def authorize_northbound_replay(self, user_id: str, tenant_id: str) -> None:
+        await self._post_json(ManagementOperation.NORTHBOUND_CHAT_RATE, RunSpecModel(), user_id, tenant_id)
+
+    async def record_northbound_chat(
+        self, payload: NorthboundChatAudit, user_id: str, tenant_id: str,
+    ) -> None:
+        await self._post_json(ManagementOperation.NORTHBOUND_CHAT_AUDIT, payload, user_id, tenant_id)
+
+    async def lookup_northbound_stop(
+        self, payload: CompatibilityStop, user_id: str, tenant_id: str,
+    ) -> AgentActiveRun:
+        result = await self._post_json(ManagementOperation.LOOKUP_NORTHBOUND_STOP, payload, user_id, tenant_id)
+        return self._validate_result(AgentActiveRun, result)
+
+    async def reconcile_northbound_stop(
+        self, payload: AgentRunReference, user_id: str, tenant_id: str,
+    ) -> AgentActiveRun:
+        result = await self._post_json(ManagementOperation.RECONCILE_NORTHBOUND_STOP, payload, user_id, tenant_id)
+        return self._validate_result(AgentActiveRun, result)
 
     async def start_prepared_run(self, payload: PreparedAgentRun, user_id: str, tenant_id: str) -> AgentRunReference:
         result = await self._post_json(AgentOperation.RUN, payload, user_id, tenant_id)

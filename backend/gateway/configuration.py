@@ -13,8 +13,8 @@ class GatewaySettings:
     management_url: str = "http://localhost:5010"
     runtime_url: str = "http://localhost:5014"
     # Retired logical alias kept for deployment compatibility: the snapshot
-    # records real owning services now, and northbound traffic enters the
-    # management process, so this URL is not read by the routing path anymore.
+    # records the service that owns each route. This URL is retained for
+    # compatibility with older deployment configuration.
     northbound_url: str = "http://localhost:5010"
     ops_url: str = "http://localhost:5016"
     auth_enabled: bool = True

@@ -946,6 +946,11 @@ class ManagementOperation(str, Enum):
     REJECT_CONVERSATION = NAMESPACE + "v1/conversation/reject"
     PREPARE_DEBUG_CONVERSATION = NAMESPACE + "v1/conversation/prepare-debug"
     RELEASE_DEBUG_CONVERSATION = NAMESPACE + "v1/conversation/release-debug"
+    PREPARE_NORTHBOUND_CHAT = NAMESPACE + "v1/northbound/chat/prepare"
+    NORTHBOUND_CHAT_RATE = NAMESPACE + "v1/northbound/chat/authorize-replay"
+    NORTHBOUND_CHAT_AUDIT = NAMESPACE + "v1/northbound/chat/audit"
+    LOOKUP_NORTHBOUND_STOP = NAMESPACE + "v1/northbound/chat/lookup-stop"
+    RECONCILE_NORTHBOUND_STOP = NAMESPACE + "v1/northbound/chat/reconcile-stop"
 
 
 MANAGEMENT_OPERATION_PATHS = frozenset(operation.value for operation in ManagementOperation)

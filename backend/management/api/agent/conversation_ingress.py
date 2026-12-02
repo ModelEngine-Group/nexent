@@ -67,15 +67,20 @@ async def prepare_conversation(request: Request):
     if agent_request.entrypoint == "workbench" and not ENABLE_AGENT_WORKBENCH:
         raise HTTPException(status_code=404, detail={"code": "WORKBENCH_DISABLED"})
 
+    return await stage_authorized_conversation(payload, agent_request, actor)
+
+
+async def stage_authorized_conversation(payload, agent_request, actor, *, northbound=False, created=False):
     async def prepare(claimed, user_id, tenant_id):
         staged = await prepared_turn.stage_conversation_turn(
             claimed, agent_request, user_id, tenant_id, find_active_run=_agentos_client().find_active_run,
+            **({"metadata_from_northbound": True} if northbound and agent_request.metadata is not None else {}),
         )
         if staged is None:
             await prepared_turn.reject_unstaged_turn(claimed, user_id, tenant_id)
             raise HTTPException(status_code=422, detail="Agent resources could not be prepared for AgentOS")
         result = PreparedConversationIngress(
-            snapshot=staged.snapshot, created=staged.created,
+            snapshot=staged.snapshot, created=staged.created or created,
             opening_events=prepared_turn.conversation_opening_events(staged.workbench, staged.knowledge),
             workbench_version=staged.workbench.version if staged.workbench is not None else None,
         )
@@ -83,7 +88,7 @@ async def prepare_conversation(request: Request):
 
     return await submit_conversation(
         prepared_turn.with_submission_key(payload), actor.user_id, actor.tenant_id, prepare,
-        include_claim_headers=agent_request.entrypoint != "workbench" or payload.idempotency_key is not None,
+        include_claim_headers=not northbound and (agent_request.entrypoint != "workbench" or payload.idempotency_key is not None),
     )
 
 

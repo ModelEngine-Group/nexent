@@ -77,6 +77,12 @@ async def open_conversation(payload: CompatibilityConversationRun, actor: Servic
     if isinstance(staged, Response):
         return staged
 
+    return await open_staged_conversation(staged, actor, manager)
+
+
+async def open_staged_conversation(
+    staged, actor, manager, *, include_journal_controls=True, complete_answer=False,
+) -> Response:
     snapshot = staged.snapshot
     reference = AgentRunReference(conversation_id=snapshot.conversation_id, run_id=snapshot.run_id)
     try:
@@ -110,9 +116,11 @@ async def open_conversation(payload: CompatibilityConversationRun, actor: Servic
     response = present_public_resume(
         upstream, cursor, actor.user_id, on_terminal=partial(_project_turn, manager, reference, actor), created=staged.created,
         opening_events=staged.opening_events, sign_outputs=sign_outputs, agent_core=NEXENT_AGENT_CORE,
+        include_journal_controls=include_journal_controls, complete_answer=complete_answer,
     )
     response.headers["conversation_id"] = str(reference.conversation_id)
-    response.headers["run_id"] = reference.run_id
+    if include_journal_controls:
+        response.headers["run_id"] = reference.run_id
     response.headers["Cache-Control"] = "no-store"
     if staged.workbench_version is not None:
         response.headers["X-Workbench-Config-Version"] = str(staged.workbench_version)

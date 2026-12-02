@@ -5,14 +5,14 @@ change:
   title: Route public Agent execution and control to Runtime
   description: Move execution ingress while preserving externally visible request, response, identity, and lifecycle contracts.
   affected_features:
-    existing: [AOS-TRANSPORT, RUNTIME-REPLICAS]
+    existing: [AOS-TRANSPORT, RUNTIME-REPLICAS, F-146]
     added: []
     modified: []
     retired: []
   affected_cases:
-    existing: [AOS-TRANSPORT-D3-001, RUNTIME-STREAM-CONTROL-D3-001, JIUWEN-WORKBENCH-HITL-D4-001, JIUWEN-AGENT-CREATOR-D4-001, JIUWEN-SKILL-CREATOR-D4-001, NEXENT-NORTHBOUND-STATE-D3-001]
+    existing: [AOS-TRANSPORT-D3-001, RUNTIME-STREAM-CONTROL-D3-001, JIUWEN-WORKBENCH-HITL-D4-001, JIUWEN-AGENT-CREATOR-D4-001, JIUWEN-SKILL-CREATOR-D4-001, NEXENT-NORTHBOUND-STATE-D3-001, NB-CHAT-HEARTBEAT-D3-001]
     added: []
-    modified: [AOS-TRANSPORT-D3-001]
+    modified: [AOS-TRANSPORT-D3-001, NB-CHAT-HEARTBEAT-D3-001]
     retired: []
   feature_contract_changed: false
   traditional_ut:
@@ -29,3 +29,5 @@ change:
     - test/backend/runtime/test_conversation_ingress.py
     - test/backend/services/test_agentos_public_artifacts.py
     - test/backend/runtime/test_public_conversation_run.py
+    - test/backend/runtime/test_public_northbound_chat.py
+    - test/backend/app/test_agentos_northbound_ingress.py

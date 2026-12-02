@@ -3912,8 +3912,8 @@
       "method": "POST",
       "path": "/api/nb/v1/chat/run",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/northbound_chat.py",
       "route_id": "route-97400f6c2e7ed668",
       "credential_kinds": [
         "api_key"
@@ -3923,8 +3923,8 @@
       "method": "GET",
       "path": "/api/nb/v1/chat/stop/{conversation_id}",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/northbound_chat.py",
       "route_id": "route-a5ac95ac94272b85",
       "credential_kinds": [
         "api_key"
@@ -6293,8 +6293,8 @@
       "method": "POST",
       "path": "/nb/v1/chat/run",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/northbound_chat.py",
       "route_id": "route-91db5b7130233914",
       "credential_kinds": [
         "api_key"
@@ -6304,8 +6304,8 @@
       "method": "GET",
       "path": "/nb/v1/chat/stop/{conversation_id}",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/northbound_chat.py",
       "route_id": "route-7ec828d9a246de8b",
       "credential_kinds": [
         "api_key"
