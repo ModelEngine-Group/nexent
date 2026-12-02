@@ -566,6 +566,18 @@ def _turn_scope(turn):
     )
 
 
+def read_prepared_turn(reference: AgentRunReference, user_id: str, tenant_id: str) -> PreparedTurn | None:
+    with get_db_session() as session:
+        if _owned(session, reference.conversation_id, user_id, tenant_id) is None:
+            raise AdmissionScopeError
+        admission = ConversationRunAdmission
+        row = session.scalar(_pending(
+            admission.run_id == reference.run_id, admission.conversation_id == reference.conversation_id,
+            admission.created_by == user_id, admission.tenant_id == tenant_id,
+        ))
+        return _view(row, session) if row is not None else None
+
+
 def confirm_turn(turn: PreparedTurn) -> PreparedTurn | None:
     conversation_id = turn.reference.conversation_id
     with get_db_session() as session:

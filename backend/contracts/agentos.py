@@ -716,6 +716,15 @@ class PreparedAgentRun(AgentRunSpec, PreparedConversationScope):
     """Execute an authorized snapshot for an existing conversation."""
 
 
+class PreparedConversationIngress(RunSpecModel):
+    """Authorized input and response metadata for a Runtime conversation entrypoint."""
+
+    snapshot: PreparedAgentRun
+    created: bool
+    opening_events: list[dict[str, JsonValue]]
+    workbench_version: PositiveInt | None = None
+
+
 class PreparedEphemeralRun(AgentRunSpec):
     """Execute a request-owned snapshot without creating a conversation."""
 
@@ -916,6 +925,9 @@ class ManagementOperation(str, Enum):
     WORKBENCH_SKILL_MOUNTS = NAMESPACE + "v1/agent/workbench-skill-mounts"
     WORKBENCH_DEBUG_SKILL_MOUNTS = NAMESPACE + "v1/agent/workbench-debug-skill-mounts"
     CREATOR_RUN_STOP = NAMESPACE + "v1/agent/creator/stop"
+    PREPARE_CONVERSATION = NAMESPACE + "v1/conversation/prepare"
+    CONFIRM_CONVERSATION = NAMESPACE + "v1/conversation/confirm"
+    PROJECT_CONVERSATION = NAMESPACE + "v1/conversation/project"
 
 
 MANAGEMENT_OPERATION_PATHS = frozenset(operation.value for operation in ManagementOperation)

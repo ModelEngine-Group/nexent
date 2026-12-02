@@ -25,3 +25,4 @@ change:
     - test/backend/gateway/test_exposure.py
     - test/backend/runtime/test_public_agent_stop.py
     - test/backend/app/test_agentos_creator_stop_callback.py
+    - test/backend/app/test_agentos_conversation_ingress.py

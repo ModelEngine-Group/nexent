@@ -324,7 +324,6 @@ async def start_turn(
     )
 
 
-
 async def confirm_conversation_turn(turn: store.PreparedTurn, client) -> store.PreparedTurn:
     """Commit the staged conversation after Runtime acknowledges admission."""
     try:
@@ -357,23 +356,7 @@ async def _cancel_unbound_turn(client, turn):
     await _io("prepared-turn-unbound", store.close_turn, turn)
 
 
-async def _stream_turn(
-    turn, client, *, metadata_version=None, resumed=False, created=False, include_journal_controls=True,
-    workbench=None, knowledge=None, complete_answer=False,
-):
-    reference = turn.reference
-    cursor = AgentResume(**reference.model_dump())
-    upstream = await client.resume(cursor, turn.user_id, turn.tenant_id)
-
-    async def on_terminal():
-        try:
-            await _finish_projection(turn, client)
-        except Exception as exc:
-            logger.warning("Deferred terminal conversation projection run_id=%s error=%s",
-                           reference.run_id, type(exc).__name__)
-            return False
-        return True
-
+def conversation_opening_events(workbench, knowledge):
     opening_events = []
     if workbench is not None:
         opening_events.append({"type": "workbench_config_resolved", "content": {
@@ -384,6 +367,27 @@ async def _stream_turn(
         }})
     if knowledge is not None:
         opening_events.append({"type": "knowledge_scope_resolved", "content": knowledge_scope_event_content(knowledge)})
+    return opening_events
+
+
+async def _stream_turn(
+    turn, client, *, metadata_version=None, resumed=False, created=False, include_journal_controls=True,
+    workbench=None, knowledge=None, complete_answer=False,
+):
+    reference = turn.reference
+    cursor = AgentResume(**reference.model_dump())
+    upstream = await client.resume(cursor, turn.user_id, turn.tenant_id)
+
+    async def on_terminal():
+        try:
+            await finish_conversation_projection(turn, client)
+        except Exception as exc:
+            logger.warning("Deferred terminal conversation projection run_id=%s error=%s",
+                           reference.run_id, type(exc).__name__)
+            return False
+        return True
+
+    opening_events = conversation_opening_events(workbench, knowledge)
     response = present_public_resume(
         upstream, cursor, turn.user_id, on_terminal=on_terminal, created=created,
         include_journal_controls=include_journal_controls, opening_events=opening_events,
@@ -498,7 +502,7 @@ async def resume_turn(turn, client):
     return await _stream_turn(turn, client, resumed=True)
 
 
-async def _finish_projection(turn, client):
+async def finish_conversation_projection(turn, client):
     reference = turn.reference
     source = MessageSource(getattr(turn, "message_source", MessageSource.CHAT))
     receipt = await _io(
@@ -564,7 +568,7 @@ async def reconcile_turn(turn, client):
     if state.status in _ACTIVE:
         return
     try:
-        await _finish_projection(turn, client)
+        await finish_conversation_projection(turn, client)
     except RuntimeUpstreamError as exc:
         if exc.status_code not in {404, 410}:
             raise

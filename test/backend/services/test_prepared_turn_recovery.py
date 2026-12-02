@@ -35,7 +35,7 @@ def flow(mocker):
         turn=turn, confirmed=confirmed,
         close=mocker.patch.object(service.store, "close_turn"),
         confirm=mocker.patch.object(service.store, "confirm_turn", return_value=confirmed),
-        project=mocker.patch.object(service, "_finish_projection"),
+        project=mocker.patch.object(service, "finish_conversation_projection"),
         client=SimpleNamespace(inspect_run=AsyncMock(), stop_run=AsyncMock()),
     )
 
