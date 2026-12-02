@@ -120,10 +120,10 @@ async def _run_prepared_debug(client, prepared, user_id, tenant_id):
                     logger.warning("Workbench debug grant will expire run_id=%s", payload.run_id)
 
 
-async def forward_creator_run(
+def bind_creator_trajectory(
     payload: PreparedSkillCreatorRun | PreparedAgentCreatorRun, user_id: str, tenant_id: str,
-) -> StreamingResponse:
-    """Forward the history receipt bound around the persisted creator stream."""
+) -> PreparedSkillCreatorRun | PreparedAgentCreatorRun:
+    """Bind the history receipt that owns this generation's observations."""
     if isinstance(payload, PreparedCreatorRun):
         scope = None
         metadata = get_agent_monitoring_context()
@@ -143,7 +143,14 @@ async def forward_creator_run(
                 source_message_id=int(source_id) if source_id is not None else None,
             )
         payload = payload.model_copy(update={"trajectory": scope})
-    return await _agentos_client().run_ephemeral(payload, user_id, tenant_id)
+    return payload
+
+
+async def forward_creator_run(
+    payload: PreparedSkillCreatorRun | PreparedAgentCreatorRun, user_id: str, tenant_id: str,
+) -> StreamingResponse:
+    prepared = bind_creator_trajectory(payload, user_id, tenant_id)
+    return await _agentos_client().run_ephemeral(prepared, user_id, tenant_id)
 
 
 async def forward_a2a_run(agent_request: AgentRequest, user_id: str, tenant_id: str) -> StreamingResponse:

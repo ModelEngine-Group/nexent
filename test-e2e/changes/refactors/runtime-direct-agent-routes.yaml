@@ -36,3 +36,4 @@ change:
     - test/backend/app/test_agentos_a2a_ingress.py
     - test/backend/runtime/test_public_evaluation_trial.py
     - test/backend/runtime/test_public_automation_ingress.py
+    - test/backend/runtime/test_public_creator_ingress.py

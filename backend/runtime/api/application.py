@@ -11,6 +11,7 @@ from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.api.agent_stop import router as agent_stop_router
 from runtime.api.agent_automation import router as agent_automation_router
 from runtime.api.conversation_run import router as conversation_run_router
+from runtime.api.creator_ingress import router as creator_ingress_router
 from runtime.api.evaluation_trial import router as evaluation_trial_router
 from runtime.api.northbound_a2a import router as northbound_a2a_router
 from runtime.api.northbound_chat import router as northbound_chat_router
@@ -188,6 +189,7 @@ app.include_router(create_evaluation_router())
 app.include_router(create_run_lifecycle_router())
 app.include_router(agent_stop_router)
 app.include_router(conversation_run_router)
+app.include_router(creator_ingress_router)
 app.include_router(agent_automation_router)
 app.include_router(evaluation_trial_router)
 app.include_router(northbound_chat_router)

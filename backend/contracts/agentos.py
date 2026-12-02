@@ -959,6 +959,7 @@ class ManagementOperation(str, Enum):
     CANCEL_AUTOMATION_RUN = NAMESPACE + "v1/automation/cancel-manual-run"
     PREPARE_AUTOMATION_RUN = NAMESPACE + "v1/automation/prepare-manual-run"
     COMPLETE_AUTOMATION_RUN = NAMESPACE + "v1/automation/complete-manual-run"
+    PREPARE_CREATOR_RUN = NAMESPACE + "v1/creator/project-runtime-run"
 
 
 MANAGEMENT_OPERATION_PATHS = frozenset(operation.value for operation in ManagementOperation)

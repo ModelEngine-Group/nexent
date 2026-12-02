@@ -68,8 +68,8 @@ def test_snapshot_keeps_all_original_northbound_contracts():
 
 @pytest.mark.parametrize("method,path,target", [
     ("GET", "/api/model/list", "management"), ("POST", "/api/users/list", "management"),
-    ("POST", "/api/skills/nl2skill/run", "management"),
-    ("POST", "/api/agent/nl2agent/run", "management"),
+    ("POST", "/api/skills/nl2skill/run", "runtime"),
+    ("POST", "/api/agent/nl2agent/run", "runtime"),
     ("POST", "/api/agent-evaluations/trial-run", "runtime"),
     ("POST", "/api/agent/run", "runtime"), ("GET", "/api/conversation/list", "management"),
     ("GET", "/api/agent/stop/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "runtime"),

@@ -688,8 +688,8 @@
       "method": "POST",
       "path": "/api/agent/nl2agent/run",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/agent/creator.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/creator_ingress.py",
       "route_id": "route-fd91b9ac9324dc2e",
       "credential_kinds": [
         "session"
@@ -4830,8 +4830,8 @@
       "method": "POST",
       "path": "/api/skills/nl2skill/run",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/skill/creation.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/creator_ingress.py",
       "route_id": "route-769b40d11003b69f",
       "credential_kinds": [
         "session"
