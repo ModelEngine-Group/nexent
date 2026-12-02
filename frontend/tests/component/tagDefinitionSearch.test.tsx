@@ -257,7 +257,9 @@ it("keeps a row that matched by its own name or key collapsed", async () => {
 
   await searchFor("keywords");
 
-  await expectVisibleNames(["keywords"], []);
+  // The key column is no longer rendered, so a key match is proven by the
+  // row staying visible through its display name while remaining collapsed.
+  await expectVisibleNames(["关键词"], ["Department", "Region"]);
   expect(renderedText()).not.toContain("Cache");
   expect(renderedText()).not.toContain("Legacy");
 });

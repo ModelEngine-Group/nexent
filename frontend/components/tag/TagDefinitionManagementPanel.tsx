@@ -354,18 +354,6 @@ export default function TagDefinitionManagementPanel({
       ),
     },
     {
-      title: t("tagManagement.column.key"),
-      dataIndex: "definition_key",
-      key: "definition_key",
-      width: 180,
-      render: (_, definition) => (
-        <HighlightedText
-          text={definition.definition_key}
-          keyword={definitionSearch}
-        />
-      ),
-    },
-    {
       title: t("tagManagement.column.mode"),
       dataIndex: "selection_mode",
       key: "selection_mode",
