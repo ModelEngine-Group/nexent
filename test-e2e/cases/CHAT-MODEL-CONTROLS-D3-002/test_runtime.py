@@ -125,6 +125,9 @@ def test_cancel_retry_rejects_delayed_old_provider_output(runtime, path, workben
                 retry.update(retry_user_message_id=user_message.message_id, retry_message_index=user_message.message_index)
         new = runtime.post(path, label="default-A", generation={"deep_thinking": True, "thinking_effort": "minimal"}, workbench=workbench, version_no=0, **retry)
         assert new.status_code == 200, new.text
+        if path == "/api/agent/run":
+            assert int(new.headers["X-User-Message-Id"]) == retry["retry_user_message_id"]
+            assert int(new.headers["X-User-Message-Index"]) == retry["retry_message_index"]
         assert any(row["model"] == "fixture-default-A" and row.get("reasoning_effort") == "minimal" for row in runtime.provider.wire), new.text
         runtime.provider.release.set()
         finished, _ = wait([old_run.thread_future], timeout=10)
@@ -144,10 +147,17 @@ def test_cancel_retry_rejects_delayed_old_provider_output(runtime, path, workben
             with runtime.storage["sessions"]() as session:
                 user_rows = session.scalars(select(ConversationMessage).where(
                     ConversationMessage.conversation_id == conversation_id, ConversationMessage.message_role == "user")).all()
-                # Native regeneration keeps immutable branch rows at one logical
-                # position; creator retries reuse the existing saved user row.
-                assert len(user_rows) == (2 if path == "/api/agent/run" else 1)
-                assert {row.message_index for row in user_rows} == {0}
+                assert [(row.message_id, row.message_index) for row in user_rows] == [
+                    (retry["retry_user_message_id"], 0),
+                ]
+                if path == "/api/agent/run":
+                    assistant_rows = session.scalars(select(ConversationMessage).where(
+                        ConversationMessage.conversation_id == conversation_id,
+                        ConversationMessage.message_role == "assistant",
+                        ConversationMessage.delete_flag == "N",
+                    )).all()
+                    assert len(assistant_rows) == 2
+                    assert {row.message_index for row in assistant_rows} == {1}
 
 
 @pytest.mark.parametrize("strict", [False, True])
