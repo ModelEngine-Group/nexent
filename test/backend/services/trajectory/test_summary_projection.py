@@ -1,9 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Projection arithmetic stays separate from database and archive collaborators."""
+"""Projection arithmetic and archive reconciliation use controlled database collaborators."""
 
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
+
+from infrastructure.trace.trajectory_reader import PREVIEW_BYTES
+from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+from test.backend.services.trajectory.test_nodes import request, span
 
 
 def test_projection_keeps_zero_and_unknown_categories_separate():
@@ -54,6 +59,78 @@ def test_projection_rejects_model_overflow():
         model_names([{"kind": "model", "model": "x" * 101}])
     with pytest.raises(ValueError):
         model_names([{"kind": "model", "model": str(i)} for i in range(1001)])
+
+
+@pytest.mark.parametrize(
+    ("capture_gap", "expected_status"), [(False, "success"), (True, "partial")]
+)
+def test_projection_retains_metrics_for_large_jiuwen_archive(
+    tmp_path, capture_gap, expected_status
+):
+    from ops.services.trajectory.projection import Projector
+
+    store = TrajectoryFileStore(tmp_path / "traces", authorize=lambda _: None)
+    identity = CaptureIdentity("t", "u", "1", "7")
+    run_id = str(uuid4())
+    ownership = {
+        "tenant.id": identity.tenant_id,
+        "nexent.owner_user_id": identity.owner_user_id,
+        "conversation.id": identity.conversation_id,
+        "session.id": identity.conversation_id,
+        "nexent.trace_id": identity.conversation_id,
+        "nexent.trajectory_id": run_id,
+    }
+    root_id = f"{1:016x}"
+    root = span(root_id, **ownership)
+    root["attributes"].extend(
+        [
+            {"key": "nexent.trajectory.root", "value": {"boolValue": True}},
+            {"key": "agent.version_no", "value": {"intValue": "4"}},
+        ]
+    )
+    # Two full previews per model span exceeded the default aggregate retained budget.
+    model_count = 260
+    model_attributes = {
+        **ownership,
+        "llm.model_name": "fixture-model",
+        "llm.token_count.prompt": "3",
+        "llm.token_count.completion": "2",
+        "llm.token_count.total": "5",
+        "input.value": "i" * PREVIEW_BYTES,
+        "output.value": "o" * PREVIEW_BYTES,
+    }
+    requests = request(root)
+    for index in range(model_count):
+        model = span(
+            f"{index + 2:016x}",
+            root_id,
+            "LLM",
+            **model_attributes,
+            **{"llm.ttft_ms": "0" if index == 0 else "5"},
+        )
+        requests.extend(request(model))
+    with store.start(identity, run_id, str(uuid4()), core_type="jiuwen") as writer:
+        writer.append(requests, batch_id=str(uuid4()), expected_offset=0)
+        if capture_gap:
+            writer.mark_incomplete("capture_gap")
+        writer.finish("completed")
+
+    repository = Mock()
+    samples = Projector(store, repository).sync(identity)
+
+    repository.expire.assert_called_once_with(identity, [])
+    repository.sync.assert_called_once()
+    owner, values = repository.sync.call_args.args
+    assert owner == identity and values["trajectory_id"] == run_id
+    assert values["status"] == expected_status
+    assert values["agent_version_no"] == 4 and values["duration_ms"] == 20
+    assert values["models"] == ["fixture-model"]
+    assert (values["input_tokens"], values["output_tokens"], values["total_tokens"]) == (
+        3 * model_count,
+        2 * model_count,
+        5 * model_count,
+    )
+    assert samples == [0] + [5] * (model_count - 1)
 
 
 def test_records_never_open_files_and_freeze_pages():

@@ -843,6 +843,117 @@ def test_trj_query_incremental_parser_memory_and_source_boundaries(
     assert harness.service.queries.size <= 16 * 1024 * 1024
 
 
+def test_trj_query_many_large_bodies_use_bounded_pages(harness, record_property):
+    import time
+    from uuid import uuid4
+
+    run_id = str(uuid4())
+    root_id = str(uuid4())
+    identity = harness.run.identity
+    response_body = 'x' * 19_999 + '中😀\\"\n'
+    response_bytes = response_body.encode()
+    started = harness.now[0] - timedelta(seconds=2)
+    start_ns = int(started.timestamp() * 1_000_000_000)
+    model_count = 170
+    model_ids = [str(uuid4()) for _ in range(model_count)]
+
+    def span(index, record_id, **fields):
+        attributes = {
+            "tenant.id": identity.tenant_id,
+            "nexent.owner_user_id": identity.owner_user_id,
+            "conversation.id": identity.conversation_id,
+            "session.id": identity.conversation_id,
+            "nexent.trace_id": identity.conversation_id,
+            "nexent.trajectory_id": run_id,
+            "nexent.record_id": record_id,
+            "openinference.span.kind": "LLM" if index else "AGENT",
+            **fields,
+        }
+        return {
+            "traceId": "b" * 32,
+            "spanId": f"{index + 1:016x}",
+            "name": "Jiuwen model" if index else "Jiuwen root",
+            "startTimeUnixNano": str(start_ns + index * 1_000_000),
+            "endTimeUnixNano": str(start_ns + (index + 1) * 1_000_000),
+            "attributes": [
+                {"key": key, "value": {"stringValue": value}}
+                for key, value in attributes.items()
+            ],
+        }
+
+    records = [span(0, root_id)] + [
+        span(
+            index,
+            model_id,
+            **{
+                "nexent.parent_record_id": root_id,
+                "input.value": response_body,
+                "output.value": "Internal model output",
+                "nexent.provider.response.format": "json",
+                "nexent.provider.response.value": response_body,
+                "nexent.reasoning.value": response_body,
+                "nexent.raw.value": response_body,
+                "llm.token_count.prompt": "4",
+                "llm.token_count.completion": "2",
+            },
+        )
+        for index, model_id in enumerate(model_ids, 1)
+    ]
+    offset = 0
+    with harness.store.start(
+        identity, run_id, str(uuid4()), core_type="jiuwen", started_at=started
+    ) as writer:
+        for start in range(0, len(records), 20):
+            spans = records[start : start + 20]
+            request = {"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}
+            receipt = writer.append([request], batch_id=str(uuid4()), expected_offset=offset)
+            offset = receipt["confirmed_bytes"]
+        writer.finish("completed", finished_at=harness.now[0])
+    record_property("archived_bytes", offset)
+
+    endpoint = "/trajectory/conversations/123/snapshot"
+    started_read = time.monotonic()
+    response = get(harness, endpoint, trajectory_id=run_id, limit=37)
+    first = data(response)
+    record_property("cold_snapshot_seconds", time.monotonic() - started_read)
+    assert len(response.content) <= 8 * 1024 * 1024
+    root = first["nodes"][0]
+    assert first["root_node_id"] == root["id"] == root_id
+    assert root["model_call_count"] == model_count
+    assert root["usage"]["total"] == model_count * 6
+    ids = [node["id"] for node in first["nodes"]]
+    page = first
+    assert page["next_cursor"]
+    while page["next_cursor"]:
+        response = get(
+            harness, endpoint, trajectory_id=run_id, limit=37, cursor=page["next_cursor"]
+        )
+        page = data(response)
+        assert len(response.content) <= 8 * 1024 * 1024
+        assert [node["id"] for node in page["context_nodes"]] == [root_id]
+        assert all(node["parent_id"] == root_id for node in page["nodes"])
+        ids.extend(node["id"] for node in page["nodes"])
+    assert ids == [root_id, *model_ids]
+
+    reference = page["nodes"][-1]["output"]
+    assert reference["availability"] == "available" and not reference["complete"]
+    assert reference["byte_count"] == len(response_bytes)
+    assert reference["char_count"] == len(response_body)
+    assert reference["preview"] == reference["text"]
+    assert 0 < len(reference["text"].encode()) <= 16 * 1024
+    assert response_body.startswith(reference["text"])
+    assert str(harness.root) not in response.text
+    path = "/trajectory/conversations/123/contents/" + reference["content_id"]
+    assert get(harness, path, actor="admin2").status_code == 422
+    first_chunk = data(get(harness, path, limit=20_000))
+    assert first_chunk["next_offset"] == 19_999 and not first_chunk["complete"]
+    last_chunk = data(
+        get(harness, path, offset=first_chunk["next_offset"], limit=20_000)
+    )
+    assert last_chunk["next_offset"] == len(response_bytes) and last_chunk["complete"]
+    assert (first_chunk["text"] + last_chunk["text"]).encode() == response_bytes
+
+
 def test_trj_query_unarchived_partial_missing_and_snapshot_cleanup(harness):
     from uuid import uuid4
 
@@ -1250,6 +1361,66 @@ def test_trj_query_pg_list_uses_snapshot_without_opening_archives(harness, monke
     )
     assert detail["executions"][0]["trajectory_id"] == harness.run.id
     assert snapshot(harness)["nodes"]
+
+
+def test_trj_query_pg_detail_keeps_unarchived_members_until_refresh(harness):
+    from unittest.mock import Mock
+
+    from ops.db.trajectory.queries import ExecutionCatalog
+
+    row = harness.add_conversation("127")
+    detail_path = "/trajectory/conversations/127"
+    records_path = "/trajectory/records"
+    catalog = Mock()
+    catalog.statistics.return_value = {}
+    harness.service.execution_catalog = catalog
+    original_query = None
+
+    def list_summary(run_id, status):
+        return ExecutionCatalog._dto(
+            {
+                **row,
+                "trajectory_id": run_id,
+                "status": status,
+                "agent_version_no": 1,
+                "models": [],
+                "started_at": None,
+                "finished_at": None,
+                "duration_ms": None,
+                "runs": [{"id": run_id, "status": status, "turn": 1, "matches": True}],
+                "execution_count": 1,
+                "matching_execution_count": 1,
+            },
+            "conversation",
+        )
+
+    def freeze_unarchived(run_id):
+        nonlocal original_query
+        catalog.list_records.return_value = [list_summary(run_id, "unarchived")]
+        original = data(get(harness, records_path, view="conversation", id_query="127"))
+        assert original["items"][0]["availability"] == "unarchived"
+        original_query = original["query_id"]
+        pending = data(get(harness, detail_path, query_id=original_query, limit=1))
+        assert pending["availability"] == "unarchived" and pending["executions"] == []
+
+    run = harness.add_run("127", before_publish=freeze_unarchived)
+    assert original_query
+    catalog.list_records.return_value = [list_summary(run.id, "success")]
+    frozen = data(get(harness, detail_path, query_id=original_query, limit=1))
+    assert frozen["availability"] == "unarchived"
+    assert frozen["executions"] == [] and frozen["next_cursor"] is None
+    assert "unarchived" in frozen["coverage"]["reasons"]
+
+    refreshed = data(get(harness, records_path, view="conversation", id_query="127"))
+    assert refreshed["query_id"] != original_query
+    assert refreshed["items"][0]["trajectory_id"] == run.id
+    detail = data(get(harness, detail_path, query_id=refreshed["query_id"], limit=1))
+    assert detail["availability"] == "available"
+    execution, = detail["executions"]
+    assert execution["trajectory_id"] == run.id
+    snapshot_data = data(get(harness, f"{detail_path}/snapshot", trajectory_id=execution["trajectory_id"]))
+    assert snapshot_data["root_node_id"] == run.root
+    assert any(node["id"] == run.root for node in snapshot_data["nodes"])
 
 
 def test_trj_query_tenant_cleanup_schedule_persists_and_rejects_other_scopes(harness, monkeypatch):

@@ -21,6 +21,21 @@ vi.mock("@/services/trajectoryService", () => ({
   },
 }));
 const api = vi.mocked(trajectoryService);
+function emptyDirectory(
+  availability: string,
+  nextCursor: string | null = null
+) {
+  return {
+    snapshot_id: "empty-conversation",
+    conversation_id: record.conversation_id,
+    executions: [],
+    next_cursor: nextCursor,
+    coverage: { complete: false },
+    availability,
+    active_execution_count: 0,
+  };
+}
+
 function wrapper({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={new QueryClient()}>
@@ -129,6 +144,96 @@ it("keeps earlier readable rounds available when the latest execution was cleane
   );
   expect(await screen.findByRole("treeitem", { name: /run-1/ })).toBeVisible();
   expect(api.snapshot.mock.calls[0][0].trajectory_id).toBe("run-1");
+});
+
+it("refreshes the list instead of retrying the frozen unarchived details", async () => {
+  const reset = vi.fn();
+  api.conversation.mockResolvedValueOnce(emptyDirectory("unarchived"));
+  render(
+    <TrajectoryDrawer
+      row={record}
+      queryId="unarchived-query"
+      onClose={vi.fn()}
+      onReset={reset}
+    />,
+    { wrapper }
+  );
+
+  expect(
+    await screen.findByText("trajectory.availability.unarchived")
+  ).toBeVisible();
+  await userEvent.click(
+    screen.getByRole("button", { name: "trajectory.refreshData" })
+  );
+  expect(reset).toHaveBeenCalledOnce();
+  expect(api.conversation).toHaveBeenCalledOnce();
+  expect(api.snapshot).not.toHaveBeenCalled();
+});
+
+it("shows an empty node state without marking empty details available", async () => {
+  api.conversation.mockResolvedValueOnce(emptyDirectory("available"));
+  render(<TrajectoryDrawer row={record} onClose={vi.fn()} />, { wrapper });
+
+  expect(await screen.findByText("trajectory.noNodes")).toBeVisible();
+  expect(
+    screen.queryByText("trajectory.availability.available")
+  ).not.toBeInTheDocument();
+});
+
+it("shows a partial capture when the execution snapshot has no nodes", async () => {
+  api.conversation.mockResolvedValueOnce({
+    ...emptyDirectory("available"),
+    executions: [
+      {
+        trajectory_id: "partial-run",
+        round_no: 1,
+        turn_no: 1,
+        root_agent_id: "7",
+        root_agent_version_no: null,
+        root_agent_version_name: null,
+        business_status: "completed",
+        availability: "partial",
+        matches_filters: true,
+      },
+    ],
+  });
+  api.snapshot.mockResolvedValueOnce({
+    snapshot_id: "partial-snapshot",
+    conversation_id: record.conversation_id,
+    trajectory_id: "partial-run",
+    root_node_id: null,
+    nodes: [],
+    context_nodes: [],
+    next_cursor: null,
+    coverage: { complete: false },
+    scope: {
+      kind: "execution",
+      complete: true,
+      aggregates: "execution_subtree",
+    },
+  });
+  render(<TrajectoryDrawer row={record} onClose={vi.fn()} />, { wrapper });
+
+  expect(
+    await screen.findByText("trajectory.availability.partial")
+  ).toBeVisible();
+  expect(
+    screen.queryByText("trajectory.availability.available")
+  ).not.toBeInTheDocument();
+});
+
+it("keeps pagination visible when an empty first page has more data", async () => {
+  api.conversation.mockResolvedValueOnce(
+    emptyDirectory("available", "round-2")
+  );
+  render(<TrajectoryDrawer row={record} onClose={vi.fn()} />, { wrapper });
+
+  const next = await screen.findByRole("button", {
+    name: "trajectory.loadMore",
+  });
+  expect(screen.queryByText("trajectory.noNodes")).not.toBeInTheDocument();
+  await userEvent.click(next);
+  expect(await screen.findByRole("treeitem", { name: /run-2/ })).toBeVisible();
 });
 
 it("drops loaded nodes on a revoked next segment and refreshes list membership", async () => {

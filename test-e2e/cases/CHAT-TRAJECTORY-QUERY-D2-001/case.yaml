@@ -83,6 +83,12 @@ case:
   - order: 12
     action: 以受信内置身份查询已有草稿/发布版本记录，对比普通同名智能体及文件归档。
     expected: 内置智能体在列表、执行摘要和节点详情统一显示1/V1；普通同名智能体、草稿和未知版本保留原值，模型/工具无版本；归档文件及实际版本不变，列表只查PG。
+  - order: 13
+    action: 通过PG列表获取尚未归档的会话及query_id，发布真实轨迹文件后用旧query_id打开详情，再刷新列表并读取新详情和节点快照。
+    expected: 旧详情保留未归档且没有可读执行。新列表取得已同步的成功摘要后，新详情返回对应执行，快照包含根节点。旧query_id不会读到后来归档的执行。
+  - order: 14
+    action: 用多个 OTLP 批次归档一个包含大量大正文的 Jiuwen 执行，以默认预算冷读详情、分页遍历节点，并通过最后一个模型节点的正文引用分块读取。
+    expected: 首次载入和分页均成功，节点顺序、父节点及完整子树指标一致。大正文的预览标注不完整，分块正文与归档中的原始模型响应逐字节一致。
   expected_results:
   - 授权目录默认20最多100，用户/最近agent_id/会话不匹配404，普通创建者403；actor与target_user区分，HTTP包装不变。分组只用现有agent_id，切换后仅在最近组，子Agent不入根组，未知不造ID；后台核验归属冲突后撤销可读摘要，候选只查PG且无跨权限标题/聊天泄漏，允许短页并按已检查候选返回游标，不扫描正文或无界追读凑页。
     物理目录按tenant/user/首次根Agent/conversation组织，meta各层一致；最近Agent筛选不要求其等于agent_id，切换和删除Agent后仍可读取全部保留执行。
@@ -99,6 +105,8 @@ case:
     PostgreSQL累计Token按NUMERIC/Decimal边界输入，HTTP返回JSON整数，null与零保持，查询快照可继续翻页。
   - OPS/SU通过GET/PUT /trajectory/cleanup/schedule读取和持久化租户清理开关及1至30天天数，返回固定北京时间00:00，重读保留新值；SU可all_tenants=true读取统一/混合配置并在单事务同步所有现有有效租户，OPS全量请求403且仍限本租户；普通角色403、越权404，非法或冲突范围/未知字段422，数据库故障503；配置请求保持private,no-store且不访问轨迹文件。
   - 内置智能体在列表、执行摘要和节点详情统一显示1/V1；普通同名智能体、草稿和未知版本保留原值，模型/工具无版本；归档文件及实际版本不变，列表只查PG。
+  - 旧查询的详情保持unarchived，执行清单为空；刷新后详情为available，并能读取新归档的根节点。
+  - 多个大正文的冷读返回有界节点页，稳定分页遍历全部节点，正文引用保留原始 UTF-8 内容和范围。
   forbidden_side_effects:
   - 不得因查询、重新查询或历史分段调用模型/工具或改变聊天。
   - 不得泄漏凭证、绝对路径、范围外用户数据，也不得将预览伪称全文。
@@ -182,6 +190,14 @@ case:
     - 12
     expected_results:
     - 12
+  - id: AC-13
+    description: PG查询快照中的未归档执行在旧会话详情仍显示未归档；显式刷新且摘要同步后才能通过列表详情读取该执行的节点。
+    steps: [13]
+    expected_results: [13]
+  - id: AC-14
+    description: 默认预算内的真实多批次归档采用有界正文预览和静态节点分页。大正文的完整 UTF-8 内容可通过授权引用分块读取。
+    steps: [14]
+    expected_results: [14]
   source:
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md
     acceptance_criteria:

@@ -397,6 +397,7 @@ def import_archive(stream, *, limits=None):
                             conversation_id=meta["conversation_id"],
                             complete=state == "available",
                             check=budget.check,
+                            defer_previews=True,
                         )
                         if not nodes:
                             raise ValueError("Empty published execution")

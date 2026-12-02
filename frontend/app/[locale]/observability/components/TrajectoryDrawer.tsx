@@ -98,6 +98,14 @@ export function TrajectoryDrawer({
   const canLoad = query.hasNextPage && !query.isFetching && !query.isError;
   const { fetchNextPage } = query;
   const loadNext = useCallback(() => void fetchNextPage(), [fetchNextPage]);
+  const complete = !query.hasNextPage && !query.hasPreviousPage;
+  const empty = !nodes.length && complete;
+  const availability = pages?.[0]?.directory?.availability ?? row.availability;
+  const emptyAvailability = pages?.some(
+    ({ run }) => run?.availability === "partial"
+  )
+    ? "partial"
+    : availability;
   return (
     <Drawer
       open
@@ -155,15 +163,15 @@ export function TrajectoryDrawer({
           )}
           {fatal == null && pages && (
             <>
-              {!nodes.length && !unavailable.length && (
-                <Alert
-                  type="info"
-                  showIcon
-                  title={t(
-                    `trajectory.availability.${pages[0]?.directory?.availability ?? row.availability}`
-                  )}
-                />
-              )}
+              {empty &&
+                !unavailable.length &&
+                emptyAvailability !== "available" && (
+                  <Alert
+                    type="info"
+                    showIcon
+                    title={t(`trajectory.availability.${emptyAvailability}`)}
+                  />
+                )}
               {query.hasPreviousPage && (
                 <Button
                   loading={query.isFetchingPreviousPage}
@@ -178,7 +186,7 @@ export function TrajectoryDrawer({
                   unavailable={unavailable}
                   bodyRevision={contentRevision}
                   selected={selected?.id}
-                  complete={!query.hasNextPage && !query.hasPreviousPage}
+                  complete={complete}
                   cache={cache}
                   onSelect={(node) => setSelectedId(node.id)}
                   onEndReached={canLoad ? loadNext : undefined}
@@ -203,6 +211,11 @@ export function TrajectoryDrawer({
                   {t("trajectory.loadedRange")} · {nodes.length}{" "}
                   {t("trajectory.nodes")}
                 </small>
+                {empty && availability === "unarchived" && onReset && (
+                  <Button onClick={onReset}>
+                    {t("trajectory.refreshData")}
+                  </Button>
+                )}
                 {query.hasNextPage && (
                   <Button
                     disabled={!query.hasNextPage}

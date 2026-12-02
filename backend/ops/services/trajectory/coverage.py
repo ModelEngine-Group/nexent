@@ -7,19 +7,21 @@ def conversation_coverage(
     meta,
     state,
     *,
+    availability,
     has_more_executions,
     messages_requested,
     has_more_messages,
 ):
-    """Use the whole published manifest rather than the currently returned page."""
+    """Use the snapshot membership rather than the currently returned page."""
     history = service.coverage(meta)
-    history_reasons = list(history["reasons"])
+    unavailable = state.get("unavailable", ())
+    history_reasons = [*history["reasons"], *unavailable]
     window_reasons = [
         reason
         for reason in history_reasons
         if reason not in {"had_expired_history", "unarchived"}
     ]
-    availability = service.conversation_availability(meta, state["publication"])
+    window_reasons.extend(status for status in unavailable if status != "expired")
     if availability != "available":
         history_reasons.append(availability)
         if availability != "expired":
