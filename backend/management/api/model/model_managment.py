@@ -71,6 +71,7 @@ from contracts.model import CapacitySuggestionRequestFields as CapacitySuggestio
 from contracts.roles import has_any_role
 from management.services.permission.identity.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
+from management.utils.model_credentials import sanitize_model_credentials as _sanitize_model_credentials
 from contracts.errors.exceptions import ManagementReadBusyError
 from management.db.model.repository import get_model_by_model_id
 from management.services.model.capacity import (
@@ -161,28 +162,6 @@ def _audit_safe_model_fields(data: dict) -> dict:
 # Control characters (including newlines/tabs) that must never reach a log
 # line: catalog lookups interpolate user-supplied provider/model names.
 _LOG_UNSAFE_CHARS = re.compile(r"[\x00-\x1f\x7f]")
-
-
-def _sanitize_model_credentials(payload: Any) -> Any:
-    """Remove model API keys and custom Headers before returning HTTP data.
-
-    Model records are also consumed by internal services, so credential
-    removal belongs at the HTTP response boundary rather than in the database
-    or model-management service layer. The presence of a configured key is
-    intentionally not returned; callers that need to update a model can omit
-    ``api_key`` to keep the existing value.
-    """
-    if isinstance(payload, list):
-        return [_sanitize_model_credentials(item) for item in payload]
-
-    if isinstance(payload, dict):
-        return {
-            key: _sanitize_model_credentials(value)
-            for key, value in payload.items()
-            if key not in {"api_key", "http_headers"}
-        }
-
-    return payload
 
 
 def _log_safe(value: Any) -> str:

@@ -5,6 +5,7 @@
 import uuid
 from contextlib import asynccontextmanager
 from copy import deepcopy
+from functools import cache
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -36,8 +37,8 @@ from nexent.core.model_service.service import ModelServiceError
 from nexent.core.utils.observer import MessageObserver
 
 
-@pytest.fixture
-def saved_profile():
+@cache
+def _saved_profile_template():
     registry = dict(model_service_references())
     catalog = load_profile_catalog()
     policy = compose_provider_model_policy(
@@ -61,6 +62,11 @@ def saved_profile():
     data["outlet_id"] = 7
     data["connection"]["credential_ref"]["model_id"] = 7
     return type(profile).model_validate(data)
+
+
+@pytest.fixture
+def saved_profile():
+    return _saved_profile_template().model_copy(deep=True)
 
 
 MESSAGES = [{"role": "system", "content": "Instructions"}, {"role": "user", "content": "Latest request"}]
