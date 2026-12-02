@@ -1,21 +1,27 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, sentinel
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from redis.exceptions import RedisError
 from starlette.responses import JSONResponse
 
 from contracts.agentos import (
+    AgentLegacyResume,
+    AgentResume,
     AgentRunReference,
     CompatibilityConversationRun,
     ManagementOperation,
     PreparedAgentRun,
     PreparedConversationIngress,
+    PreparedEphemeralRun,
+    WorkbenchDebugSkillLookup,
 )
 from contracts.constants import environment
+from contracts.errors.exceptions import RunModelControlsError, RuntimeServiceUnavailableError, WorkbenchError
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from management.api.agent import conversation_ingress
@@ -153,3 +159,163 @@ def test_projection_only_processes_a_confirmed_turn(client, monkeypatch, turn_st
         project.assert_awaited_once_with(turn, None)
     else:
         project.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("mode", "status", "detail"), [
+    ("invalid", 422, {"code": "AGENTOS_INVALID_REQUEST"}),
+    ("disabled", 404, {"code": "WORKBENCH_DISABLED"}),
+    ("unsupported", 422, "Agent resources could not be prepared for AgentOS"),
+    ("pending", 409, None),
+])
+def test_prepare_checks_request_and_pending_turn_before_claim(client, mocker, mode, status, detail):
+    request = {"query": "hello", "agent_id": 7, "conversation_id": 42}
+    if mode == "invalid":
+        request["agent_id"] = "invalid"
+    if mode == "disabled":
+        request["entrypoint"] = "workbench"
+    mocker.patch.object(conversation_ingress, "ENABLE_AGENT_WORKBENCH", False)
+    mocker.patch.object(conversation_ingress.prepared_turn, "is_prepared_candidate",
+                        return_value=mode == "disabled")
+    lookup = mocker.patch.object(conversation_ingress.prepared_turn, "find_pending_turn",
+                                 return_value=mode == "pending")
+    claim = mocker.patch.object(conversation_ingress, "submit_conversation")
+
+    response = post(client, ManagementOperation.PREPARE_CONVERSATION,
+                    CompatibilityConversationRun(request=request))
+
+    assert response.status_code == status
+    if detail is not None:
+        assert response.json()["detail"] == detail
+    if mode in {"unsupported", "pending"}:
+        lookup.assert_awaited_once_with(42, ACTOR.user_id, ACTOR.tenant_id)
+    claim.assert_not_awaited()
+
+
+def test_failed_staging_releases_the_claim_before_returning_unprocessable(client, mocker):
+    async def submit(payload, user_id, tenant_id, stage, **kwargs):
+        return await stage(payload, user_id, tenant_id)
+
+    mocker.patch.object(conversation_ingress, "submit_conversation", side_effect=submit)
+    mocker.patch.object(conversation_ingress, "_agentos_client", return_value=SimpleNamespace(find_active_run=None))
+    mocker.patch.object(conversation_ingress.prepared_turn, "stage_conversation_turn", return_value=None)
+    reject = mocker.patch.object(conversation_ingress.prepared_turn, "reject_unstaged_turn")
+
+    response = post(client, ManagementOperation.PREPARE_CONVERSATION, PAYLOAD)
+
+    assert response.status_code == 422
+    reject.assert_awaited_once()
+    assert reject.await_args.args[1:] == (ACTOR.user_id, ACTOR.tenant_id)
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_confirmation_maps_missing_turn_and_runtime_failure(client, mocker, exists):
+    turn = SimpleNamespace(reference=REFERENCE) if exists else None
+    mocker.patch.object(conversation_ingress, "run_blocking", return_value=turn)
+    mocker.patch.object(conversation_ingress, "_agentos_client", return_value=None)
+    confirm = mocker.patch.object(conversation_ingress.prepared_turn, "confirm_conversation_turn",
+                                  side_effect=RuntimeServiceUnavailableError("offline"))
+
+    response = post(client, ManagementOperation.CONFIRM_CONVERSATION, REFERENCE)
+
+    assert response.status_code == (503 if exists else 404)
+    assert response.json()["detail"]["code"] == (
+        "AGENTOS_ADMISSION_UNAVAILABLE" if exists else "AGENTOS_RUN_NOT_FOUND"
+    )
+    assert confirm.await_count == int(exists)
+
+
+@pytest.mark.parametrize("kind", ["empty", "settled", "pending", "prepared", "legacy", "fallback"])
+def test_resolve_cursorless_resume_keeps_distinct_legacy_and_prepared_plans(client, mocker, kind):
+    cursor = AgentResume(**REFERENCE.model_dump())
+    current = {
+        "empty": conversation_ingress.prepared_turn.store.NO_ASSISTANT_MESSAGE,
+        "settled": "completed",
+        "pending": SimpleNamespace(assistant_message_id=None),
+        "prepared": SimpleNamespace(assistant_message_id=19, reference=REFERENCE),
+    }.get(kind)
+    service = sentinel.runtime
+    mocker.patch.object(conversation_ingress, "_agentos_client", return_value=service)
+    resolve = mocker.patch.object(conversation_ingress.prepared_turn, "resolve_cursorless_resume", return_value=current)
+    find = mocker.patch.object(conversation_ingress.prepared_turn, "find_legacy_resume_cursor",
+                               return_value=(cursor, 3) if kind == "legacy" else None)
+
+    response = post(client, ManagementOperation.RESOLVE_CURSORLESS_CONVERSATION, AgentLegacyResume(conversation_id=42))
+
+    assert response.status_code == 200
+    assert response.json()["kind"] == kind
+    if kind in {"prepared", "legacy"}:
+        assert response.json()["cursor"]["run_id"] == REFERENCE.run_id
+    if kind == "settled":
+        assert response.json()["status"] == "completed"
+    resolve.assert_awaited_once_with(42, ACTOR.user_id, ACTOR.tenant_id, service)
+    assert find.await_count == int(kind in {"legacy", "fallback"})
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_reject_closes_only_unconfirmed_turn(client, mocker, exists):
+    turn = SimpleNamespace(reference=REFERENCE) if exists else None
+    call = mocker.patch.object(conversation_ingress, "run_blocking", return_value=turn)
+
+    response = post(client, ManagementOperation.REJECT_CONVERSATION, REFERENCE)
+
+    assert response.status_code == 200
+    assert call.await_count == (2 if exists else 1)
+    if exists:
+        assert call.await_args.args == ("agentos-reject-prepared-turn", conversation_ingress.prepared_turn.store.close_turn, turn)
+        assert call.await_args.kwargs["only_unconfirmed"] is True
+
+
+@pytest.mark.parametrize(("failure", "status", "detail"), [
+    (RunModelControlsError("model_unavailable"), 409, {"code": "model_unavailable"}),
+    (WorkbenchError("WORKBENCH_DISABLED", status_code=404), 404, {"code": "WORKBENCH_DISABLED"}),
+    (None, 422, "Agent resources could not be prepared for AgentOS"),
+])
+def test_debug_preparation_failure_never_allocates_a_grant(client, mocker, failure, status, detail):
+    prepare = mocker.patch.object(conversation_ingress, "prepare_debug_snapshot",
+                                  return_value=None, side_effect=failure)
+    grant = mocker.patch.object(conversation_ingress, "grant_prepared_debug")
+    payload = CompatibilityConversationRun(request={"query": "hello", "agent_id": 7, "is_debug": True})
+
+    response = post(client, ManagementOperation.PREPARE_DEBUG_CONVERSATION, payload)
+
+    assert response.status_code == status
+    assert response.json()["detail"] == detail
+    prepare.assert_awaited_once()
+    grant.assert_not_awaited()
+
+
+def test_debug_preparation_returns_snapshot_and_scoped_grant(client, mocker):
+    snapshot = PreparedEphemeralRun(
+        mode="nexent", run_id=REFERENCE.run_id, resource=SNAPSHOT.resource,
+        models=SNAPSHOT.models, input=SNAPSHOT.input, language="en", debug=True,
+    )
+    scope = WorkbenchDebugSkillLookup(run_id=REFERENCE.run_id, agent_id=7, agent_version=2)
+    staged = SimpleNamespace(payload=snapshot, workbench=None, knowledge=None)
+    prepare = mocker.patch.object(conversation_ingress, "prepare_debug_snapshot", return_value=staged)
+    grant = mocker.patch.object(conversation_ingress, "grant_prepared_debug", return_value=scope)
+    payload = CompatibilityConversationRun(request={"query": "hello", "agent_id": 7, "is_debug": True},
+                                           language="en", timezone="UTC")
+
+    response = post(client, ManagementOperation.PREPARE_DEBUG_CONVERSATION, payload)
+
+    assert response.status_code == 200
+    assert response.json()["snapshot"]["run_id"] == REFERENCE.run_id
+    assert response.json()["grant"] == scope.model_dump()
+    assert response.json()["opening_events"] == []
+    assert response.json()["preserve_image_grant"] is False
+    assert prepare.await_args.kwargs == {"language": "en", "timezone": "UTC"}
+    grant.assert_awaited_once_with(staged, ACTOR.user_id, ACTOR.tenant_id)
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_release_debug_grant_uses_signed_scope_and_maps_coordination_failure(client, mocker, unavailable):
+    call = mocker.patch.object(conversation_ingress, "run_blocking", side_effect=RedisError if unavailable else None)
+    scope = WorkbenchDebugSkillLookup(run_id=REFERENCE.run_id, agent_id=7, agent_version=2)
+
+    response = post(client, ManagementOperation.RELEASE_DEBUG_CONVERSATION, scope)
+
+    assert response.status_code == (503 if unavailable else 200)
+    call.assert_awaited_once_with(
+        "release-workbench-debug-grant", conversation_ingress.release_workbench_debug_grant,
+        scope, ACTOR, lane="control-io", owner="management",
+    )

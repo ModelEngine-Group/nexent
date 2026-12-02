@@ -8,10 +8,11 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from starlette.responses import StreamingResponse
+from starlette.responses import JSONResponse, StreamingResponse
 
 from contracts.agentos import PreparedEphemeralRun
 from contracts.constants import environment
+from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared, NorthboundA2AResult, NorthboundA2ATask
 from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
 from gateway.identity.middleware import GatewayIdentityMiddleware
@@ -123,3 +124,94 @@ def test_jsonrpc_get_task_uses_signed_lookup_without_opening_worker(client, runt
     )
     manager.prepare_northbound_a2a.assert_not_awaited()
     open_run.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("suffix", "method", "error", "status", "expected"), [
+    ("message:send", None, RuntimeUpstreamError(404, b'{"detail":{"code":"A2A_ENDPOINT_NOT_FOUND","message":"missing endpoint"}}', {}),
+     404, "missing endpoint"),
+    ("message:send", None, RuntimeUpstreamError(500, b"unstructured", {}), 500, "Failed to send message"),
+    ("message:send", None, RuntimeServiceUnavailableError("offline"), 500, "Failed to send message"),
+    ("message:stream", None, RuntimeServiceUnavailableError("offline"), 200, "TASK_STATE_FAILED"),
+    ("v1", "SendStreamingMessage", RuntimeUpstreamError(503, b'{"detail":{"message":"disabled"}}', {}), 200, "disabled"),
+    ("v1", "SendStreamingMessage", RuntimeServiceUnavailableError("offline"), 200, "Internal error"),
+    ("v1", "SendMessage", RuntimeUpstreamError(409, b'{"detail":{"code":"A2A_UNSUPPORTED_OPERATION"}}', {}),
+     200, "Unsupported operation"),
+    ("v1", "SendMessage", RuntimeServiceUnavailableError("offline"), 200, "Internal error"),
+])
+def test_a2a_management_rejection_preserves_transport_errors(client, runtime, suffix, method, error, status, expected):
+    manager, _, open_run, _ = runtime
+    manager.prepare_northbound_a2a.side_effect = error
+    path = f"/nb/a2a/agent/{suffix}"
+    payload = {"jsonrpc": "2.0", "id": 13, "method": method, "params": MESSAGE} if method else MESSAGE
+
+    response = client.post(path, headers=headers(path), json=payload)
+
+    assert response.status_code == status
+    assert expected in response.text
+    if suffix == "message:stream" or method == "SendStreamingMessage":
+        assert response.headers["content-type"].startswith("text/event-stream")
+    manager.project_northbound_a2a.assert_not_awaited()
+    open_run.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("method", "code"), [("GetTask", -32603), ("CancelTask", -32601)])
+def test_rpc_rejects_missing_task_id_or_unsupported_method_without_worker(client, runtime, method, code):
+    manager, _, open_run, _ = runtime
+    path = "/nb/a2a/agent/v1"
+    response = client.post(path, headers=headers(path), json={
+        "jsonrpc": "2.0", "id": 13, "method": method, "params": {},
+    })
+
+    assert response.status_code == 200
+    assert response.json()["error"]["code"] == code
+    manager.get_northbound_a2a_task.assert_not_awaited()
+    manager.prepare_northbound_a2a.assert_not_awaited()
+    open_run.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("suffix", "failure", "safe_message"), [
+    ("message:send", "missing", "Agent resources could not be prepared for AgentOS"),
+    ("message:stream", "rejected", "Worker is busy"),
+    ("message:stream", "unexpected", "Agent execution failed"),
+])
+def test_runtime_failure_is_projected_without_exposing_internal_details(client, runtime, suffix, failure, safe_message):
+    manager, _, open_run, lifecycle = runtime
+    if failure == "missing":
+        manager.prepare_northbound_a2a.return_value.snapshot = None
+    if failure == "rejected":
+        open_run.return_value = JSONResponse({"message": "Worker is busy"}, status_code=429)
+    if failure == "unexpected":
+        open_run.side_effect = RuntimeError("private failure")
+        manager.project_northbound_a2a.side_effect = RuntimeError("database disconnected")
+    path = f"/nb/a2a/agent/{suffix}"
+
+    response = client.post(path, headers=headers(path), json=MESSAGE)
+
+    assert response.status_code == 200
+    assert safe_message in response.text
+    assert "private failure" not in response.text
+    if suffix == "message:stream":
+        assert "TASK_STATE_FAILED" in response.text
+        assert "TASK_STATE_COMPLETED" not in response.text
+    manager.project_northbound_a2a.assert_awaited_once_with(
+        NorthboundA2AResult(endpoint_id="agent", task_id="task", text=safe_message, failed=True), "actor", "tenant",
+    )
+    assert open_run.await_count == int(failure != "missing")
+    assert lifecycle == []
+
+
+def test_simple_a2a_request_returns_agent_message_without_task(client, runtime):
+    manager, _, _, lifecycle = runtime
+    manager.prepare_northbound_a2a.return_value = manager.prepare_northbound_a2a.return_value.model_copy(
+        update={"task_id": None, "is_complex": False},
+    )
+    path = "/nb/a2a/agent/message:send"
+    response = client.post(path, headers=headers(path), json=MESSAGE)
+
+    assert response.status_code == 200
+    assert response.json()["message"]["role"] == "ROLE_AGENT"
+    assert "answer" in response.text
+    assert lifecycle == ["open", "close"]
+    manager.project_northbound_a2a.assert_awaited_once_with(
+        NorthboundA2AResult(endpoint_id="agent", task_id=None, text="answer"), "actor", "tenant",
+    )

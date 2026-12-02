@@ -19,7 +19,7 @@ from contracts.agentos import PreparedAgentCreatorRun, PreparedEphemeralRun, Pre
 from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
 from infrastructure.agent_output.agentos_events import present_ephemeral_stream
 from infrastructure.agentos_identity import ServicePrincipal
-from nexent.core.concurrency import ThreadCapacityExceeded
+from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos import ephemeral, prepared_evaluation
 
 ACTOR = ServicePrincipal("actor", "tenant")
@@ -44,6 +44,21 @@ async def test_public_projection_preserves_local_debug_registration_and_release(
     runtime.release.assert_called_once()
     runtime.discard.assert_called_once_with(runtime.info)
     assert b"answer" in b"".join(call.args[0].get("body", b"") for call in send.await_args_list)
+
+
+@pytest.mark.parametrize(("error", "code"), [
+    (ThreadCapacityExceeded("agent-run", 1, 0), "RUNTIME_CAPACITY_FULL"),
+    (ThreadQueueTimedOut("agent-run", 1.0), "RUNTIME_QUEUE_TIMEOUT"),
+])
+async def test_local_ephemeral_admission_maps_queue_rejection_without_streaming(payload, mocker, error, code):
+    submit = mocker.patch.object(ephemeral, "_open_ephemeral", side_effect=error)
+
+    response = await ephemeral.open_ephemeral_run(None, payload, ACTOR, watch_disconnect=False)
+
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) >= 1
+    assert json.loads(response.body)["code"] == code
+    submit.assert_awaited_once_with(payload, ACTOR)
 
 
 @pytest.fixture

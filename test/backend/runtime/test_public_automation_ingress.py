@@ -1,15 +1,18 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from contracts.agentos import AgentRunReference, AgentStop, PreparedAgentRun
 from contracts.automation_ingress import AutomationManualCompletion
 from contracts.constants import environment
+from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_client import AgentOSClient
@@ -20,6 +23,86 @@ from runtime.api import agent_automation
 PATH = "/api/agent/automations/runs/42/cancel"
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("failure", "remaining", "outcome"), [
+    (agent_automation.AgentRunConcurrencyExceededError(), 10, "rejected"),
+    (HTTPException(409, detail={"code": "AGENTOS_RUN_ALREADY_ACTIVE"}), 10, "skipped"),
+    (HTTPException(422), 10, "rejected"),
+    (HTTPException(503), 10, None),
+    (None, 0, "timeout"),
+])
+async def test_manual_admission_classifies_known_rejections_and_stops_on_deadline(mocker, failure, remaining, outcome):
+    manager = SimpleNamespace(complete_automation_run=AsyncMock(return_value={"status": "terminal"}))
+    reference = AgentRunReference(run_id=RUN_ID, conversation_id=7)
+    run = {"run_id": 42, "status": "RUNNING"}
+    prepared = SimpleNamespace(run=run, snapshot=reference, remaining_seconds=remaining)
+    if remaining == 0:
+        async def admit(*args):
+            await asyncio.sleep(1)
+
+        mocker.patch.object(agent_automation, "start_prepared_run", side_effect=admit)
+    else:
+        mocker.patch.object(agent_automation, "start_prepared_run", side_effect=failure)
+    stop = mocker.patch.object(agent_automation, "stop_run", side_effect=HTTPException(404))
+
+    result = await agent_automation._run_manual_task(manager, prepared, ACTOR)
+
+    if outcome is None:
+        assert result is run
+        manager.complete_automation_run.assert_not_awaited()
+    else:
+        assert result == {"status": "terminal"}
+        manager.complete_automation_run.assert_awaited_once_with(
+            AutomationManualCompletion(run_id=42, reference=reference, outcome=outcome), "actor", "tenant",
+        )
+    if outcome == "timeout":
+        stop.assert_awaited_once_with(AgentStop(**reference.model_dump(), prevent_start=True), ACTOR)
+    else:
+        stop.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("receipt", [None, AgentRunReference(run_id="b" * 32, conversation_id=7)])
+async def test_manual_task_does_not_complete_when_no_owned_admission_exists(mocker, receipt):
+    manager = SimpleNamespace(complete_automation_run=AsyncMock())
+    reference = AgentRunReference(run_id=RUN_ID, conversation_id=7)
+    run = {"run_id": 42, "status": "RUNNING"}
+    prepared = SimpleNamespace(run=run, snapshot=reference if receipt else None, remaining_seconds=10)
+    start = mocker.patch.object(agent_automation, "start_prepared_run", return_value=receipt)
+
+    assert await agent_automation._run_manual_task(manager, prepared, ACTOR) is run
+
+    assert start.await_count == int(receipt is not None)
+    manager.complete_automation_run.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("failure", "status"), [
+    (RuntimeServiceTimeoutError("slow"), 503),
+    (RuntimeUpstreamError(401, b"internal token", {}), 503),
+    (RuntimeUpstreamError(409, b"known conflict", {"Retry-After": "1"}), 409),
+])
+@pytest.mark.parametrize("cancel", [False, True])
+def test_public_automation_routes_map_service_errors(mocker, failure, status, cancel):
+    mocker.patch.object(agent_automation, "trusted_identity",
+                        return_value={"kind": "session", "user_id": "actor", "tenant_id": "tenant"})
+    manager = SimpleNamespace(prepare_automation_run=AsyncMock(side_effect=failure),
+                              cancel_automation_run=AsyncMock(side_effect=failure))
+    mocker.patch.object(agent_automation, "_management_client", return_value=manager)
+    app = FastAPI()
+    app.include_router(agent_automation.router)
+    path = "/agent/automations/" + ("runs/42/cancel" if cancel else "8/run")
+
+    with TestClient(app) as client:
+        result = client.post(path)
+
+    assert result.status_code == status
+    if status == 409:
+        assert result.content == b"known conflict"
+        assert result.headers["retry-after"] == "1"
+    else:
+        assert result.json() == {"detail": "Automation service is unavailable"}
 
 
 @pytest.mark.parametrize("won", [True, False])

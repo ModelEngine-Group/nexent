@@ -1,15 +1,19 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import asyncio
-from uuid import UUID
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import UUID
 
 import httpx
-from fastapi import FastAPI
+import pytest
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from contracts.agentos import EvaluationAgentResult, EvaluationAgentRun, PreparedEvaluationRun
 from contracts.constants import environment
+from contracts.errors.exceptions import AppException, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from contracts.evaluation import AgentEvaluationTrialRunRequest
 from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_client import AgentOSClient
@@ -74,3 +78,38 @@ def test_runtime_trial_executes_once_then_sends_the_observations_to_signed_manag
     assert score.call_args.kwargs["runtime_events"] == events
     assert score.call_args.kwargs["user_id"] == "actor"
     remote_run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("failure", "status"), [
+    (RuntimeUpstreamError(401, b"internal authorization", {}), 503),
+    (RuntimeUpstreamError(404, b'{"detail":"unknown evaluator"}', {}), 404),
+    (RuntimeServiceUnavailableError("offline"), None),
+])
+async def test_public_trial_preserves_safe_preparation_errors_without_executing(mocker, failure, status):
+    mocker.patch.object(evaluation_trial, "trusted_identity",
+                        return_value={"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id})
+    manager = SimpleNamespace(prepare_evaluation_trial=AsyncMock(side_effect=failure), score_evaluation_trial=AsyncMock())
+    mocker.patch.object(evaluation_trial, "_management_client", return_value=manager)
+    execute = mocker.patch.object(evaluation_trial, "execute_prepared_evaluation")
+    trial = AgentEvaluationTrialRunRequest(agent_id=7, agent_version_no=2, query="question",
+                                           judge_model_id=9, evaluator_ids=[5])
+
+    async def connected(_, operation):
+        return await operation
+
+    mocker.patch.object(evaluation_trial, "run_until_disconnect", side_effect=connected)
+    if status == 404:
+        response = await evaluation_trial.trial_run(trial, object())
+        assert (response.status_code, response.body) == (404, b'{"detail":"unknown evaluator"}')
+    elif status == 503:
+        with pytest.raises(HTTPException) as error:
+            await evaluation_trial.trial_run(trial, object())
+        assert (error.value.status_code, error.value.detail) == (503, "Evaluation service is unavailable")
+    else:
+        with pytest.raises(AppException, match="Failed to run trial evaluation"):
+            await evaluation_trial.trial_run(trial, object())
+
+    manager.prepare_evaluation_trial.assert_awaited_once_with(trial, ACTOR.user_id, ACTOR.tenant_id)
+    execute.assert_not_awaited()
+    manager.score_evaluation_trial.assert_not_awaited()

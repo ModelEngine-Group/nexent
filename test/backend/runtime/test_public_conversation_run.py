@@ -9,6 +9,9 @@ from starlette.responses import JSONResponse
 
 from contracts.agentos import AgentLegacyResume, AgentResume
 from contracts.constants import environment
+from contracts.errors.exceptions import (
+    ForbiddenError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, ValidationError,
+)
 from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_identity import ServicePrincipal
@@ -85,3 +88,43 @@ def test_runtime_preserves_cursorless_and_debug_dispatch(client, monkeypatch):
     cursorless.assert_awaited_once_with(AgentLegacyResume(conversation_id=42), ACTOR)
     debug.assert_awaited_once()
     assert debug.await_args.args[-1] == 42
+
+
+@pytest.mark.parametrize(("query", "body", "expected"), [
+    (f"run_id={RUN_ID}", {"conversation_id": 42, "query": ""}, "AGENTOS_INVALID_RESUME_REQUEST"),
+    ("resume=true", {"query": ""}, "AGENTOS_INVALID_RESUME_REQUEST"),
+    ("", {"query": "hello", "conversation_id": 42, "entrypoint": "workbench"}, "WORKBENCH_DISABLED"),
+])
+def test_invalid_or_disabled_resume_and_workbench_requests_do_not_dispatch(client, mocker, query, body, expected):
+    mocker.patch.object(conversation_run, "ENABLE_AGENT_WORKBENCH", False)
+    start = mocker.patch.object(conversation_run, "open_conversation")
+    replay = mocker.patch.object(conversation_run, "resume_conversation")
+    legacy = mocker.patch.object(conversation_run, "resume_cursorless_conversation")
+
+    response = call(client, body, query)
+
+    assert response.status_code == (404 if expected == "WORKBENCH_DISABLED" else 422)
+    assert response.json()["detail"]["code"] == expected
+    start.assert_not_awaited()
+    replay.assert_not_awaited()
+    legacy.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("failure", "status", "detail"), [
+    (ForbiddenError("forbidden"), 403, "forbidden"),
+    (ValidationError("invalid"), 422, "invalid"),
+    (RuntimeServiceTimeoutError("offline"), 504, "Management service timed out"),
+    (RuntimeServiceUnavailableError("offline"), 503, "Conversation service is unavailable"),
+    (RuntimeUpstreamError(401, b"internal authorization", {}), 503, "Conversation service is unavailable"),
+    (RuntimeUpstreamError(409, b'{"detail":"conflict"}', {"X-Stream-Status": "conflict"}), 409, "conflict"),
+])
+def test_public_run_sanitizes_service_errors_but_preserves_business_conflict(client, mocker, failure, status, detail):
+    start = mocker.patch.object(conversation_run, "open_conversation", side_effect=failure)
+
+    response = call(client, {"agent_id": 7, "query": "hello"}, **{"X-User-Timezone": "t" * 129})
+
+    assert response.status_code == status
+    assert response.json()["detail"] == detail
+    assert start.await_args.args[0].timezone is None
+    if status == 409:
+        assert response.headers["x-stream-status"] == "conflict"
