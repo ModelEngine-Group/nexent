@@ -6755,6 +6755,7 @@
   "accountMenu.about": "About",
   "accountMenu.version": "Current version",
   "accountMenu.github": "GitHub",
+  "accountMenu.openThirdPartyMonitoringDashboard": "Open third-party monitoring dashboard",
   "accountMenu.selectedLanguage": "Current language",
   "sidebar.pin": "Keep sidebar expanded",
   "sidebar.unpin": "Collapse sidebar",

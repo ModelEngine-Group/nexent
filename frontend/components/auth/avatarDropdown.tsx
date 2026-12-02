@@ -5,7 +5,6 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Dropdown, Avatar, Spin, Button, Tag, ConfigProvider } from "antd";
 import {
-  Activity,
   Check,
   ChevronRight,
   ArrowUpRight,
@@ -243,10 +242,14 @@ export function AvatarDropdown({
           {
             key: "monitoring",
             className: "account-menu-secondary",
-            icon: <Activity size={20} />,
             label: (
               <a href={monitoringUrl} target="_blank" rel="noopener noreferrer">
-                {t("monitoring.topbar.openDashboard")}
+                {t("accountMenu.openThirdPartyMonitoringDashboard")}
+                <ArrowUpRight
+                  size={12}
+                  className="ml-0.5 inline-block align-middle opacity-60"
+                  aria-hidden="true"
+                />
               </a>
             ),
           },

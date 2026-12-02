@@ -156,9 +156,15 @@ test("account menu retains identity, profile and external links without copyrigh
     "href",
     "https://github.com/nexent-hub/nexent?tab=License-1-ov-file#readme"
   );
+  const monitoringLink = screen.getByRole("link", {
+    name: "accountMenu.openThirdPartyMonitoringDashboard",
+  });
+  expect(monitoringLink).toHaveAttribute("rel", "noopener noreferrer");
+  expect(monitoringLink).toHaveAttribute("target", "_blank");
+  expect(monitoringLink.lastElementChild).toHaveClass("lucide-arrow-up-right");
   expect(
-    screen.getByRole("link", { name: "monitoring.topbar.openDashboard" })
-  ).toHaveAttribute("rel", "noopener noreferrer");
+    monitoringLink.closest("li")?.querySelector(".lucide-activity")
+  ).toBeNull();
   expect(screen.queryByText(/appearance/i)).toBeNull();
 });
 
@@ -185,7 +191,9 @@ test("closed about settings hide links while retaining version fallback and lang
   expect(screen.queryByRole("link", { name: "accountMenu.github" })).toBeNull();
   expect(screen.queryByRole("link", { name: "page.termsOfUse" })).toBeNull();
   expect(
-    screen.queryByRole("link", { name: "monitoring.topbar.openDashboard" })
+    screen.queryByRole("link", {
+      name: "accountMenu.openThirdPartyMonitoringDashboard",
+    })
   ).toBeNull();
 });
 
