@@ -4,9 +4,10 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { journey, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
+import { journey, observeAgentRunBodies, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
 
 journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
+  const readRunBody = await observeAgentRunBodies(page);
   const config = readFixtureConfig("NEXENT_REAL_WORKBENCH_HITL_CONFIG");
   const container = config.container || "nexent-config";
   const base = process.env.NEXENT_BASE_URL!;
@@ -96,7 +97,7 @@ journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
       response.request().postDataJSON().conversation_id ||
       Number(response.headers()["conversation_id"]);
     expect(cid).toBeGreaterThan(0);
-    const wire = (await response.text())
+    const wire = (await readRunBody())
       .split(/\r?\n/)
       .filter((line: string) => line.startsWith("data:"))
       .map((line: string) => JSON.parse(line.slice(5)));
