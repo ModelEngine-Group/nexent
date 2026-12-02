@@ -5,15 +5,18 @@ import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from fastapi import HTTPException
 from starlette.responses import JSONResponse
 
-from contracts.agentos import REPLAY_COUNT_HEADER, AgentMessageRunLookup, AgentResume, AgentRunLookup, AgentRunReference, AgentStop
+from contracts.agentos import REPLAY_COUNT_HEADER, AgentMessageRunLookup, AgentResume, AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
 from contracts.conversation import MessageSource
+from contracts.knowledge import ResolvedKnowledgeScope
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
@@ -30,6 +33,9 @@ from management.services.agent.preparation.evaluation_snapshot import prepare_co
 from management.services.agent.prepared_projection import acknowledge_projection, resume_assistant_projection
 from management.services.automation.confirmation import route_chat_confirmation
 from nexent.core.concurrency import run_blocking
+
+if TYPE_CHECKING:
+    from management.services.agent.workbench import PreparedWorkbench
 
 logger = logging.getLogger(__name__)
 _STAGED_TIMEOUT = timedelta(minutes=1)
@@ -110,12 +116,21 @@ async def reject_unstaged_turn(payload, user_id, tenant_id):
               conversation_id=None, journal_available=False)
 
 
-async def start_turn(
-    payload, request, user_id, tenant_id, client, *, include_journal_controls=True, metadata_from_northbound=False,
+@dataclass(frozen=True)
+class StagedConversationTurn:
+    turn: store.PreparedTurn
+    snapshot: PreparedAgentRun
+    created: bool
+    workbench: "PreparedWorkbench | None"
+    knowledge: ResolvedKnowledgeScope | None
+
+
+async def stage_conversation_turn(
+    payload, request, user_id, tenant_id, *, find_active_run, metadata_from_northbound=False,
     saved_user: store.SavedUserTurn | None = None,
     omitted_user: bool = False,
-    complete_answer: bool = False,
-):
+) -> StagedConversationTurn | None:
+    """Authorize and stage a conversation without admitting its execution."""
     if omitted_user and (request.conversation_id is not None or request.is_debug or saved_user is not None):
         raise ValueError("Only an internal new conversation can omit its user message")
     run_id = payload.claimed_run_id
@@ -188,7 +203,7 @@ async def start_turn(
         if snapshot is None:
             return None
         if (initial_title is None
-                and await client.find_active_run(reference.conversation_id, user_id, tenant_id) is not None):
+                and await find_active_run(reference.conversation_id, user_id, tenant_id) is not None):
             raise active_turn_conflict()
         knowledge = workbench.knowledge if workbench is not None else (
             native_knowledge.resolution if native_knowledge is not None else None
@@ -273,16 +288,45 @@ async def start_turn(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         raise
 
+    return StagedConversationTurn(
+        turn=turn, snapshot=snapshot, created=initial_title is not None, workbench=workbench, knowledge=knowledge,
+    )
+
+
+async def start_turn(
+    payload, request, user_id, tenant_id, client, *, include_journal_controls=True, metadata_from_northbound=False,
+    saved_user: store.SavedUserTurn | None = None,
+    omitted_user: bool = False,
+    complete_answer: bool = False,
+):
+    staged = await stage_conversation_turn(
+        payload, request, user_id, tenant_id, find_active_run=client.find_active_run,
+        metadata_from_northbound=metadata_from_northbound, saved_user=saved_user, omitted_user=omitted_user,
+    )
+    if staged is None:
+        return None
+    turn = staged.turn
     try:
-        admitted = await client.start_prepared_run(snapshot, user_id, tenant_id)
+        admitted = await client.start_prepared_run(staged.snapshot, user_id, tenant_id)
     except RuntimeUpstreamError as exc:
         if _definitive_rejection(exc):
             await _io("prepared-turn-rejected", store.close_turn, turn)
         if exc.status_code == 409:
             exc.headers["X-Stream-Status"] = "conflict"
         raise
-    if admitted != reference:
+    if admitted != turn.reference:
         raise RuntimeServiceUnavailableError("AgentOS returned a different conversation run")
+    confirmed = await confirm_conversation_turn(turn, client)
+    return await _stream_turn(
+        confirmed, client, metadata_version=staged.snapshot.runtime_metadata_version, created=staged.created,
+        include_journal_controls=include_journal_controls, workbench=staged.workbench, knowledge=staged.knowledge,
+        complete_answer=complete_answer,
+    )
+
+
+
+async def confirm_conversation_turn(turn: store.PreparedTurn, client) -> store.PreparedTurn:
+    """Commit the staged conversation after Runtime acknowledges admission."""
     try:
         confirmed = await _io("prepared-turn-confirm", store.confirm_turn, turn)
     except (AdmissionScopeError, store.PreparedTurnConflict, RuntimeMetadataVersionConflict,
@@ -299,11 +343,7 @@ async def start_turn(
         raise active_turn_conflict() from exc
     if confirmed is None:
         raise RuntimeServiceUnavailableError("Prepared conversation admission is no longer pending")
-    return await _stream_turn(
-        confirmed, client, metadata_version=snapshot.runtime_metadata_version, created=initial_title is not None,
-        include_journal_controls=include_journal_controls, workbench=workbench, knowledge=knowledge,
-        complete_answer=complete_answer,
-    )
+    return confirmed
 
 
 async def _cancel_unbound_turn(client, turn):
