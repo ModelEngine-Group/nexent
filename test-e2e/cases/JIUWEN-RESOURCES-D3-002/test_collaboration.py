@@ -462,6 +462,9 @@ def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch,
         model_results = {item["tool_call_id"]: item["content"]
                          for item in state["requests"]["root0"][1]["messages"] if item["role"] == "tool"}
         assert {event["provider_call_id"]: event["result"] for event in calls} == model_results
+        script_ids = {event["local_call_id"] for event in calls}
+        assert not any(event["type"] == "execution_logs" and event.get("tool_call_id") in script_ids
+                       for event in outputs[0])
         if fail_generated:
             assert "RuntimeError: controlled failure" in model_results["skill-2"]
             assert "started before failure" in model_results["skill-2"]

@@ -356,6 +356,7 @@ class JiuwenAdapter(AgentCoreAdapter):
         )
 
     def _resource_result(self, result):
+        workflow_output = getattr(self.run_info.agent_config, "response_mode", "chat") == "python_workflow"
         value = result.model_dump() if hasattr(result, "model_dump") else result
         if isinstance(value, str):
             try:
@@ -381,14 +382,18 @@ class JiuwenAdapter(AgentCoreAdapter):
                 self._resource_failure(RuntimeError("Resource returned failure"), active[3], active[2])
                 if is_error else None
             )
-            if not self._defer_skill_result(active, rendered, diagnostic):
+            deferred = self._defer_skill_result(active, rendered, diagnostic)
+            if deferred and not workflow_output:
+                # Management projects the native result into the chat tool card.
+                return
+            if not deferred:
                 self.events.tool_result(*active[:2], rendered, is_error, error=diagnostic, parent_call_id=active[4])
                 if self.context_bridge is not None:
                     self.context_bridge.completed_tool(
                         active[2], rendered, active[0], provider_call_id=active[1], parent_call_id=active[4])
         # Keep legacy side channels for artifacts and existing consumers.
         log_text = str(result)
-        if getattr(self.run_info.agent_config, "response_mode", "chat") == "python_workflow":
+        if workflow_output:
             if is_error:
                 return
             # MCPTool.invoke wraps the compact transport text in one result

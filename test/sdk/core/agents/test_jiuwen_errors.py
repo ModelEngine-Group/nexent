@@ -97,6 +97,7 @@ async def test_skill_results_match_core_message_by_call_id(adapter, mocker):
     ))
     events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
     results = [event for event in events if event["type"] == "tool_result"]
+    assert not any(event["type"] == "execution_logs" for event in events)
     assert [(event["provider_call_id"], event["result"], event["is_error"]) for event in results] == [
         ("second", message, True), ("first", "", False),
     ]
