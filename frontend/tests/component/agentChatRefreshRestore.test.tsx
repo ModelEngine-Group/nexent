@@ -53,6 +53,8 @@ const queryClientMock = vi.hoisted(() => ({
   getQueryState: vi.fn(),
   removeQueries: vi.fn(),
   invalidateQueries: vi.fn().mockResolvedValue(undefined),
+  getQueriesData: vi.fn(() => []),
+  getQueryCache: vi.fn(() => ({ subscribe: vi.fn(() => () => {}) })),
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {

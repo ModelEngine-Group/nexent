@@ -39,6 +39,7 @@ import type {
   AgentConversationGroup,
   ConversationListItem,
 } from "@/types/conversation";
+import type { HistoryAgentSelectionMeta } from "../deletedAgentHistory";
 import { cn } from "@/lib/utils";
 import log from "@/lib/logger";
 import { ConversationRunIndicator } from "@/components/common/ConversationRunIndicator";
@@ -91,7 +92,10 @@ export interface AgentHistoryListProps {
   serverConversationIds?: ReadonlyMap<string, string>;
   selectedAgentId?: number;
   generatedTitles?: ReadonlyMap<string, string>;
-  onHistoryAgentSelected?: (agentId: number) => void;
+  onHistoryAgentSelected?: (
+    agentId: number,
+    meta?: HistoryAgentSelectionMeta
+  ) => void;
   onRenameSuccess?: (
     threadId: string,
     remoteId: string | undefined,
@@ -764,7 +768,10 @@ interface AgentHistoryGroupSectionProps {
   generatedTitles?: ReadonlyMap<string, string>;
   batch?: AgentHistoryBatchControls | null;
   onToggleGroup: () => void;
-  onHistoryAgentSelected?: (agentId: number) => void;
+  onHistoryAgentSelected?: (
+    agentId: number,
+    meta?: HistoryAgentSelectionMeta
+  ) => void;
   onRenameSuccess?: AgentHistoryListProps["onRenameSuccess"];
   onNewConversation?: AgentHistoryListProps["onNewConversation"];
   onVisibleIdsChange: (groupKey: string, ids: readonly string[]) => void;
@@ -1360,7 +1367,15 @@ function AgentHistoryGroupSection({
                     pinDisabled={!pinned?.canPin(pinKey)}
                     batch={batch}
                     onSelect={() => aui.threads.switchToThread(id)}
-                    onHistoryAgentSelected={onHistoryAgentSelected}
+                    onHistoryAgentSelected={
+                      onHistoryAgentSelected
+                        ? (agentId) =>
+                            onHistoryAgentSelected(agentId, {
+                              agentName: group.agent_name,
+                              agentDeleted: group.agent_deleted,
+                            })
+                        : undefined
+                    }
                     onRenameSuccess={onRenameSuccess}
                     onNewConversation={onNewConversation}
                     onInvalidate={() => {
@@ -1446,7 +1461,10 @@ interface AgentHistoryRowProps {
   pinDisabled: boolean;
   batch?: AgentHistoryBatchControls | null;
   onSelect: () => void | Promise<void>;
-  onHistoryAgentSelected?: (agentId: number) => void;
+  onHistoryAgentSelected?: (
+    agentId: number,
+    meta?: HistoryAgentSelectionMeta
+  ) => void;
   onRenameSuccess?: AgentHistoryListProps["onRenameSuccess"];
   onNewConversation?: AgentHistoryListProps["onNewConversation"];
   onInvalidate: () => void;

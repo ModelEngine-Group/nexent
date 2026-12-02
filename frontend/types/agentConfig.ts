@@ -197,6 +197,11 @@ export interface Agent {
   business_logic_model_name?: string;
   business_logic_model_id?: number;
   is_available?: boolean;
+  /**
+   * Frontend-only marker for a soft-deleted Agent placeholder used to open its
+   * history read-only. Never set on Agents from the selectable list.
+   */
+  is_deleted?: boolean;
   is_new?: boolean;
   sub_agent_id_list?: number[];
   sub_agent_relations?: Array<{

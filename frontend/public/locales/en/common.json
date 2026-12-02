@@ -365,6 +365,7 @@
   "chatInterface.turnLimitExceeded": "This conversation has reached the limit of {{limit}} turns",
   "chatInterface.errorFetchingConversationList": "Failed to fetch conversation list during initialization:",
   "chatInterface.errorFetchingConversationDetailsError": "Error fetching conversation details:",
+  "chatInterface.deletedAgentReadOnly": "This agent has been deleted. You can only view its history messages.",
   "chatInterface.errorFetchingAttachmentUrl": "Failed to fetch attachment URL: {{object_name}}",
   "chatInterface.renameFailed": "Rename failed:",
   "chatInterface.deleteConversation": "Delete Conversation",
