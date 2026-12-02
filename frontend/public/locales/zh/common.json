@@ -6000,7 +6000,6 @@
   "tagManagement.form.singleSelectHint": "请选择一个标签值",
   "tagManagement.form.multiSelectHint": "可选择多个标签值",
   "tagManagement.column.name": "名称",
-  "tagManagement.column.key": "标识",
   "tagManagement.column.mode": "模式",
   "tagManagement.column.status": "状态",
   "tagManagement.column.valueCapacity": "值容量",
