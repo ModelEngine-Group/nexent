@@ -580,7 +580,8 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     monkeypatch.setattr(prepared_turn, "run_blocking", inline)
     monkeypatch.setattr(prepared_turn, "set_conversation_admission", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(prepared_turn.store, "allocate_conversation_id", lambda: 63)
-    monkeypatch.setattr(prepared_turn.store, "stage_turn", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(prepared_turn.store, "stage_turn",
+                        lambda _scope, reference, *_args, **_kwargs: SimpleNamespace(reference=reference))
     monkeypatch.setattr(prepared_turn.store, "confirm_turn", lambda turn: turn)
     monkeypatch.setattr(prepared_turn, "_stream_turn", stream)
     monkeypatch.setattr(runtime_client, "_agentos_client", lambda: runtime_client_instance)
