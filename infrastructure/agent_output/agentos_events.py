@@ -12,19 +12,11 @@ from contracts.agentos import EVENT_ID_PATTERN, REPLAY_COUNT_HEADER, AgentResume
 from contracts.constants.constants import LANGUAGE, SAFE_AGENT_STREAM_ERROR_MESSAGE, STREAM_STATUS_EVENT
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from infrastructure.agent_output.artifacts import is_run_output_object
-from infrastructure.agent_output.stream import AssistantMessageProjection
+from infrastructure.agent_output.stream import AssistantMessageProjection, ClosingStreamingResponse
 from infrastructure.agent_output.nexent_output import NexentOutputAdapter
 
 _OBSERVER_LINE = b"event: agentos_observer"
 _PUBLIC_ERROR = b"data: " + json.dumps({"type": "error", "content": SAFE_AGENT_STREAM_ERROR_MESSAGE}).encode("utf-8")
-
-
-class _EphemeralProjectionResponse(StreamingResponse):
-    async def stream_response(self, send):
-        try:
-            await super().stream_response(send)
-        finally:
-            await self.body_iterator.aclose()
 
 
 def active_run_error_response(language: str) -> StreamingResponse:
@@ -174,7 +166,7 @@ def present_ephemeral_stream(
             yield _public_sse(event)
 
     headers = {name: value for name, value in response.headers.items() if name != "content-length"}
-    return _EphemeralProjectionResponse(
+    return ClosingStreamingResponse(
         events(), media_type="text/event-stream", headers=headers, background=response.background,
     )
 

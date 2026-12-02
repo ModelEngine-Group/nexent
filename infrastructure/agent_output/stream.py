@@ -6,6 +6,8 @@ import json
 import logging
 from typing import Any, Dict, Optional
 
+from starlette.responses import StreamingResponse
+
 from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
 from contracts.errors.exceptions import sampling_configuration_error_payload
 from infrastructure.agent_output.runtime_output import is_runtime_event
@@ -17,6 +19,16 @@ except ImportError:  # Compatibility with slim test/runtime consts stubs.
 
 
 logger = logging.getLogger(__name__)
+
+
+class ClosingStreamingResponse(StreamingResponse):
+    """Close the async producer when sending finishes, including on disconnect."""
+
+    async def stream_response(self, send):
+        try:
+            await super().stream_response(send)
+        finally:
+            await self.body_iterator.aclose()
 
 
 def finalize_buffered_unit_fragments(message_units: list[dict[str, Any]]) -> int:

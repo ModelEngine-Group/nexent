@@ -6,26 +6,19 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
 from redis.exceptions import RedisError
-from starlette.responses import JSONResponse, StreamingResponse
+from starlette.responses import JSONResponse
 
 from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest
 from contracts.creator_ingress import CreatorIngressRequest
 from contracts.errors.exceptions import RuntimeCoordinationUnavailableError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from gateway.identity.context import trusted_identity
+from infrastructure.agent_output.stream import ClosingStreamingResponse
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis.creator_ingress import creator_stream_bus
 from runtime.agentos.conversation_ingress import _management_client
 from runtime.agentos.creator_ingress import start_creator_observation
 
 router = APIRouter()
-
-
-class CreatorStreamResponse(StreamingResponse):
-    async def stream_response(self, send):
-        try:
-            await super().stream_response(send)
-        finally:
-            await self.body_iterator.aclose()
 
 
 async def _create(creation, kind, resume):
@@ -67,7 +60,7 @@ async def _create(creation, kind, resume):
             async for frame in upstream:
                 yield frame
 
-    return CreatorStreamResponse(
+    return ClosingStreamingResponse(
         frames(), status_code=projection.status_code, headers=projection.headers, background=projection.background,
     )
 

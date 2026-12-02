@@ -12,6 +12,7 @@ from backend.http.server.agentos_lifecycle import run_until_disconnect
 from contracts.a2a import JSONRPCRequest
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2ATask
+from infrastructure.agent_output.stream import ClosingStreamingResponse
 from runtime.agentos.a2a_ingress import send_message, stream_message
 from runtime.agentos.conversation_ingress import _management_client
 from runtime.api.northbound_chat import _identity
@@ -29,14 +30,6 @@ _RPC_ERRORS = {
     "A2A_TASK_NOT_FOUND": (-32001, "Task not found"),
     "A2A_UNSUPPORTED_OPERATION": (-32004, "Unsupported operation"),
 }
-
-
-class _A2AStreamingResponse(StreamingResponse):
-    async def stream_response(self, send):
-        try:
-            await super().stream_response(send)
-        finally:
-            await self.body_iterator.aclose()
 
 
 def _detail(exc: RuntimeUpstreamError) -> dict:
@@ -70,7 +63,7 @@ def _stream_response(request, endpoint_id, prepared, actor, manager, wrap):
             async for event in events:
                 yield f"data: {json.dumps(wrap(event))}\n\n"
 
-    return _A2AStreamingResponse(
+    return ClosingStreamingResponse(
         frames(), media_type="text/event-stream", headers={**_STREAM_HEADERS, **_run_headers(prepared)},
     )
 
