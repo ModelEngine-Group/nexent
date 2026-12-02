@@ -12,6 +12,7 @@ import pytest
 
 agent_repository_consts = MagicMock()
 agent_repository_consts.STATUS_NOT_SHARED = "not_shared"
+agent_repository_consts.STATUS_PENDING_REVIEW = "pending_review"
 install_shared_contract_stub(agent_repository_consts, 'agent_repository')
 
 client_mock = MagicMock()
@@ -160,16 +161,29 @@ def test_reset_repository_status_resets_matching_peer_records(monkeypatch, mock_
     assert statement.values.call_args.kwargs == {"status": "not_shared"}
 
 
-def test_retire_inactive_snapshots_clears_payload_and_preserves_selected_slot(monkeypatch, mock_session):
+@pytest.mark.parametrize("include_pending_review", [False, True])
+def test_retire_inactive_snapshots_clears_payload_and_preserves_selected_slot(
+    monkeypatch, mock_session, include_pending_review
+):
     session, _ = mock_session
     statement = _patch_update(monkeypatch)
+    status = MagicMock()
+    monkeypatch.setattr(_SkillRepositoryModel, "status", status)
 
     repo_db.retire_inactive_skill_listings(
-        8, "tenant-1", user_id="user-1", db_session=session, keep_repository_id=5
+        8,
+        "tenant-1",
+        user_id="user-1",
+        db_session=session,
+        keep_repository_id=5,
+        include_pending_review=include_pending_review,
     )
 
+    expected_statuses = ("not_shared", "pending_review") if include_pending_review else ("not_shared",)
+    status.in_.assert_called_once_with(expected_statuses)
     assert statement.where.call_count == 2
     values = statement.values.call_args.kwargs
+    assert values["status"] == "not_shared"
     assert values["delete_flag"] == "Y"
     assert values["skill_zip_base64"] == ""
     assert values["skill_info_json"] == {}

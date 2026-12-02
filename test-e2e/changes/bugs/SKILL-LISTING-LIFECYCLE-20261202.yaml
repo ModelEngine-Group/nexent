@@ -5,12 +5,12 @@ change:
   bug_id: SKILL-LISTING-LIFECYCLE-20261202
   title: Reuse inactive Skill listings and retire obsolete snapshots
   description: Repair listing lifecycle after withdrawal, takedown, and source Skill deletion.
-  observed_behavior: Resubmission inserts another listing after every withdrawal or takedown. Deleting the source leaves inactive snapshots accessible by ID.
-  expected_behavior: Resubmission refreshes a reusable listing. Deletion retires inactive snapshots and preserves independently shared snapshots until takedown.
+  observed_behavior: Resubmission inserts another listing after every withdrawal or takedown. Deleting the source leaves inactive snapshots and pending listings that can still be approved.
+  expected_behavior: Resubmission refreshes a reusable listing. Deletion retires inactive and pending snapshots, blocks stale approvals, and preserves independently shared snapshots until takedown.
   escaped_stage: production
   coverage_gap:
     type: missing_assertion
-    description: API-084 asserts withdrawal success but omits resubmission and listing readback after source deletion.
+    description: API-084 asserts withdrawal success but omits resubmission, pending source deletion, and approval attempts using stale listing IDs.
   feature_contract_changed: false
   affected_features:
     existing: [F-080]
@@ -31,7 +31,8 @@ change:
     - test/backend/services/test_skill_service.py::TestSkillServiceDeleteSkill
     behaviors:
     - Reuse an inactive listing after pending and rejected candidates are exhausted and refresh its snapshot.
-    - Retire inactive snapshots when deleting the source, while preserving shared snapshots and other tenants.
+    - Retire inactive and pending snapshots when deleting the source, while preserving shared snapshots and other tenants.
+    - Reject a pending-to-shared transition if the source no longer exists.
     - Handle a failed refresh, stale source and subsequent takedown without exposing retired snapshots.
     reason: Repository and service tests verify the mutation rules and failures. The API case checks observable identity, visibility and cleanup.
   notes: >-
@@ -49,3 +50,10 @@ change:
     A process using the deployed Management routes and a controlled identity verified
     both workflows with local PostgreSQL. Each resubmission reused the original ID and
     refreshed the description, and cleanup removed the listing from API reads and cleared its payload.
+    The pending-source deletion scenario failed on 895bb46ab before the follow-up.
+    On that revision plus the follow-up, all three D2 scenarios passed. PostgreSQL replay
+    of migration 021 retired pending rows with deleted or missing sources while preserving
+    live pending and previously shared fixtures. The rebuilt local Management image applied
+    migration 021. A deployed-route check found one pending application before source deletion,
+    zero afterward, HTTP 400 on stale approval and zero shared listings. Database readback
+    confirmed the listing was retired and its snapshot payload was cleared.

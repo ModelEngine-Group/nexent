@@ -1898,7 +1898,9 @@ class TestDeleteSkill:
         assert skill_to_delete.delete_flag == 'Y'
         assert skill_to_delete.updated_by == 'deleter1'
         mock_filter.with_for_update.assert_called_once()
-        retire.assert_called_once_with(5, 'tenant1', user_id='deleter1', db_session=session)
+        retire.assert_called_once_with(
+            5, 'tenant1', user_id='deleter1', db_session=session, include_pending_review=True
+        )
         session.commit.assert_not_called()
 
     def test_delete_skill_without_updated_by(self, monkeypatch, mock_session):
@@ -1928,7 +1930,9 @@ class TestDeleteSkill:
         result = delete_skill('to_delete', 'tenant1')
 
         assert result is True
-        retire.assert_called_once_with(5, 'tenant1', user_id=None, db_session=session)
+        retire.assert_called_once_with(
+            5, 'tenant1', user_id=None, db_session=session, include_pending_review=True
+        )
 
     def test_delete_skill_already_deleted(self, monkeypatch, mock_session):
         """Test deleting a skill that is already deleted returns False."""

@@ -73,3 +73,36 @@ async def test_skill_listing_reuse_and_retirement(tenant_a_admin, first_transiti
             finally:
                 if not source_deleted:
                     await _delete_skill(tenant_a_admin, name)
+
+
+@pytest.mark.stage("D2")
+@pytest.mark.case_id("SKILL-LISTING-D2-001")
+@pytest.mark.asyncio
+async def test_deleted_pending_skill_cannot_be_approved(tenant_a_admin):
+    skill = await _create_skill(tenant_a_admin, "listing-deleted-pending")
+    name, skill_id = skill["name"], int(skill["skill_id"])
+    source_deleted = False
+    async with client("config", token=tenant_a_admin.access_token) as api:
+        try:
+            submitted = await api.post(f"/repository/skill/{skill_id}")
+            assert_status(submitted, 200)
+            listing_id = submitted.json()["skill_repository_id"]
+            pending = await _listings(api, skill_id, status="pending_review")
+            assert [item["skill_repository_id"] for item in pending] == [listing_id]
+
+            await _delete_skill(tenant_a_admin, name)
+            source_deleted = True
+            pending = await _listings(api, skill_id, status="pending_review")
+            approval = await api.patch(f"/repository/skill/{listing_id}/status", json={"status": "shared"})
+            shared = await _listings(api, skill_id, status="shared")
+            assert pending == []
+            assert_status(approval, 400)
+            assert shared == []
+        finally:
+            try:
+                for item in await _listings(api, skill_id):
+                    if item["status"] in ("pending_review", "shared"):
+                        await _transition(api, item["skill_repository_id"], "not_shared")
+            finally:
+                if not source_deleted:
+                    await _delete_skill(tenant_a_admin, name)

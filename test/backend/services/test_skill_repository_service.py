@@ -403,6 +403,22 @@ def test_cannot_submit_after_source_skill_was_deleted():
     srs.create_repository_pending_review_notification.assert_not_called()
 
 
+def test_cannot_approve_pending_listing_after_source_skill_was_deleted():
+    _user_tenant_db_mock.get_user_tenant_by_user_id.return_value = {"user_role": "ADMIN"}
+    _skill_repo_db_mock.lock_skill_repository_source.return_value = False
+    _skill_repo_db_mock.get_skill_repository_by_id_and_publisher.return_value = _repository_record(
+        status="pending_review"
+    )
+
+    with pytest.raises(ValueError, match="Skill not found"):
+        srs.update_skill_repository_status_impl(
+            skill_repository_id=1, status="shared", user_id="admin-1", tenant_id="tenant-1"
+        )
+
+    _skill_repo_db_mock.update_skill_repository_status_by_id.assert_not_called()
+    srs.create_repository_review_notification.assert_not_called()
+
+
 @pytest.mark.parametrize("source_active, kept_id", [(True, 1), (False, None)])
 def test_takedown_retires_or_keeps_slot_based_on_source(source_active, kept_id):
     _skill_repo_db_mock.lock_skill_repository_source.return_value = source_active

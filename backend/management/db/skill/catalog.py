@@ -6,7 +6,7 @@ from typing import Any, Collection, Dict, List, Optional
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from contracts.constants.constants import STATUS_NOT_SHARED
+from contracts.constants.constants import STATUS_NOT_SHARED, STATUS_PENDING_REVIEW
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.client import get_db_session
 from management.db.models import SkillInfo, SkillRepository
@@ -115,19 +115,26 @@ def retire_inactive_skill_listings(
     user_id: str | None,
     db_session: Session,
     keep_repository_id: int | None = None,
+    include_pending_review: bool = False,
 ) -> None:
-    """Hide obsolete inactive listings and release their frozen payloads."""
+    """Hide obsolete listings and release their frozen payloads."""
+    statuses = (STATUS_NOT_SHARED, STATUS_PENDING_REVIEW) if include_pending_review else (STATUS_NOT_SHARED,)
     statement = update(SkillRepository).where(
         SkillRepository.skill_id == skill_id,
         SkillRepository.publisher_tenant_id == publisher_tenant_id,
-        SkillRepository.status == STATUS_NOT_SHARED,
+        SkillRepository.status.in_(statuses),
         SkillRepository.delete_flag != "Y",
     )
     if keep_repository_id is not None:
         statement = statement.where(SkillRepository.skill_repository_id != keep_repository_id)
     audit_values = {"updated_by": user_id} if user_id is not None else {}
     db_session.execute(statement.values(
-        delete_flag="Y", skill_zip_base64="", skill_info_json={}, update_time=func.now(), **audit_values
+        status=STATUS_NOT_SHARED,
+        delete_flag="Y",
+        skill_zip_base64="",
+        skill_info_json={},
+        update_time=func.now(),
+        **audit_values,
     ))
 
 

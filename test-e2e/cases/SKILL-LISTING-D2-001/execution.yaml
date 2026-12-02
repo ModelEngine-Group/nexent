@@ -10,6 +10,8 @@ acceptance_bindings:
   - test_skill_listing_reuse_and_retirement
   AC-02:
   - test_skill_listing_reuse_and_retirement
+  AC-03:
+  - test_deleted_pending_skill_cannot_be_approved
 preparation:
   families: []
   anchors: true

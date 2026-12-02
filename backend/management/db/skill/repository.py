@@ -812,7 +812,9 @@ def delete_skill(skill_name: str, tenant_id: str, updated_by: Optional[str] = No
             SkillInstance.skill_id == skill_id, SkillInstance.delete_flag != "Y"
         ).update({SkillInstance.delete_flag: "Y", "updated_by": updated_by})
 
-        retire_inactive_skill_listings(skill_id, tenant_id, user_id=updated_by, db_session=session)
+        retire_inactive_skill_listings(
+            skill_id, tenant_id, user_id=updated_by, db_session=session, include_pending_review=True
+        )
         return True
 
 

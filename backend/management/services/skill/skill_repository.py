@@ -724,7 +724,8 @@ def update_skill_repository_status_impl(
     skill_id = record["skill_id"]
     with get_db_session() as session:
         source_active = lock_skill_repository_source(skill_id, db_session=session)
-        if not source_active and status == STATUS_PENDING_REVIEW:
+        reviewing_pending = current_status == STATUS_PENDING_REVIEW and status in (STATUS_SHARED, STATUS_REJECTED)
+        if not source_active and (status == STATUS_PENDING_REVIEW or reviewing_pending):
             raise ValueError("Skill not found")
 
         rows_affected = update_skill_repository_status_by_id(
