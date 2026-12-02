@@ -20,6 +20,7 @@ change:
     behaviors:
     - Route public execution and control to the Runtime audience with exact credential matching.
     - Keep signed, scoped cancellation for ordinary, debug, and creator runs.
+    - Open inbound REST and JSON-RPC A2A runs in Runtime and scope task callbacks by endpoint, tenant and user.
     reason: Router and lifecycle behavior require unit checks alongside the signed service transport and existing browser journeys.
     test_selectors:
     - test/backend/gateway/test_exposure.py
@@ -31,3 +32,5 @@ change:
     - test/backend/runtime/test_public_conversation_run.py
     - test/backend/runtime/test_public_northbound_chat.py
     - test/backend/app/test_agentos_northbound_ingress.py
+    - test/backend/runtime/test_public_northbound_a2a.py
+    - test/backend/app/test_agentos_a2a_ingress.py

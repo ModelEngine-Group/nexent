@@ -3791,8 +3791,8 @@
       "method": "POST",
       "path": "/api/nb/a2a/{endpoint_id}/message:send",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/northbound_a2a.py",
       "route_id": "route-d518b1bb25155772",
       "credential_kinds": [
         "api_key"
@@ -3802,8 +3802,8 @@
       "method": "POST",
       "path": "/api/nb/a2a/{endpoint_id}/message:stream",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/northbound_a2a.py",
       "route_id": "route-8ce9b7f404de6d99",
       "credential_kinds": [
         "api_key"
@@ -3824,8 +3824,8 @@
       "method": "POST",
       "path": "/api/nb/a2a/{endpoint_id}/v1",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/northbound_a2a.py",
       "route_id": "route-348b756ddefd2bf4",
       "credential_kinds": [
         "api_key"
@@ -6148,8 +6148,8 @@
       "method": "POST",
       "path": "/nb/a2a/{endpoint_id}/message:send",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/northbound_a2a.py",
       "route_id": "route-9abf7557b97b4835",
       "credential_kinds": [
         "api_key"
@@ -6159,8 +6159,8 @@
       "method": "POST",
       "path": "/nb/a2a/{endpoint_id}/message:stream",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/northbound_a2a.py",
       "route_id": "route-d1bc59a2e287e190",
       "credential_kinds": [
         "api_key"
@@ -6181,8 +6181,8 @@
       "method": "POST",
       "path": "/nb/a2a/{endpoint_id}/v1",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/northbound_a2a.py",
       "route_id": "route-7b0756239bad92b1",
       "credential_kinds": [
         "api_key"

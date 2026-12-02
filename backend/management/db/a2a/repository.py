@@ -1410,6 +1410,43 @@ def update_task_state(task_id: str, task_state: str, result_data: Optional[Dict[
         return True
 
 
+def finish_task(
+    task_id: str, endpoint_id: str, tenant_id: str, user_id: str, text: str, *, failed: bool,
+) -> bool:
+    """Record one terminal result and one agent message in the same transaction."""
+    with _get_db_session() as session:
+        task = session.query(A2ATask).filter(
+            A2ATask.id == task_id,
+            A2ATask.endpoint_id == endpoint_id,
+            A2ATask.caller_tenant_id == tenant_id,
+            A2ATask.caller_user_id == user_id,
+        ).with_for_update().first()
+        if task is None:
+            return False
+        if task.task_state in ("TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED"):
+            return True
+
+        now = datetime.now(timezone.utc)
+        task.task_state = "TASK_STATE_FAILED" if failed else "TASK_STATE_COMPLETED"
+        task.result_data = {"error": text} if failed else {"message": text}
+        task.state_timestamp = task.update_time = task.completed_at = now
+        message_text = f"Error: {text}" if failed else text
+        metadata = {"endpoint_id": endpoint_id}
+        if failed:
+            metadata["error"] = True
+        message_index = session.query(A2AMessage).filter(A2AMessage.task_id == task_id).count()
+        session.add(A2AMessage(
+            message_id=_generate_message_id(),
+            task_id=task_id,
+            message_index=message_index,
+            role="ROLE_AGENT",
+            parts=[{"text": message_text, "mediaType": "text/plain"}] if message_text else [],
+            meta_data=metadata,
+            create_time=now,
+        ))
+        return True
+
+
 def fail_active_tasks_on_startup() -> int:
     """Move A2A work owned by the previous northbound process to FAILED."""
     now = datetime.now(timezone.utc)

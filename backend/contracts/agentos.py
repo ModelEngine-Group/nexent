@@ -951,6 +951,9 @@ class ManagementOperation(str, Enum):
     NORTHBOUND_CHAT_AUDIT = NAMESPACE + "v1/northbound/chat/audit"
     LOOKUP_NORTHBOUND_STOP = NAMESPACE + "v1/northbound/chat/lookup-stop"
     RECONCILE_NORTHBOUND_STOP = NAMESPACE + "v1/northbound/chat/reconcile-stop"
+    PREPARE_NORTHBOUND_A2A = NAMESPACE + "v1/northbound/a2a/prepare"
+    GET_NORTHBOUND_A2A_TASK = NAMESPACE + "v1/northbound/a2a/task"
+    PROJECT_NORTHBOUND_A2A = NAMESPACE + "v1/northbound/a2a/project"
 
 
 MANAGEMENT_OPERATION_PATHS = frozenset(operation.value for operation in ManagementOperation)

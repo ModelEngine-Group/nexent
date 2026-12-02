@@ -15,6 +15,9 @@ from uuid import uuid4
 
 from management.db.a2a import repository as a2a_agent_db
 from contracts.constants.constants import PROTOCOL_HTTP_JSON, PROTOCOL_JSONRPC
+from infrastructure.agent_output.a2a import (
+    build_agent_run_event_parts, coalesce_consecutive_events, extract_final_answer,
+)
 from infrastructure.rdb.client import get_db_session
 from contracts.a2a import A2AAgentCard, A2AAgentCapabilities, A2AAgentProvider
 from contracts.constants.environment import NORTHBOUND_EXTERNAL_URL
@@ -584,48 +587,9 @@ class A2AServerService:
         except Exception as exc:
             logger.warning("Failed to close runtime response stream: %s", exc)
 
-    def _extract_final_answer(self, events: List[Dict[str, Any]]) -> str:
-        """Extract the final answer for task persistence and completion metadata."""
-        return "".join(
-            str(event.get("content", ""))
-            for event in events
-            if event.get("type") == "final_answer"
-        )
-
-    def _coalesce_consecutive_events(self, events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Merge adjacent string-content events with identical non-content fields."""
-        coalesced = []
-        for event in events:
-            content = event.get("content")
-            if not isinstance(content, str) or not coalesced:
-                coalesced.append(dict(event))
-                continue
-
-            previous = coalesced[-1]
-            previous_content = previous.get("content")
-            if (
-                isinstance(previous_content, str)
-                and event.get("type") == previous.get("type")
-                and {key: value for key, value in event.items() if key != "content"}
-                == {key: value for key, value in previous.items() if key != "content"}
-            ):
-                previous["content"] += content
-            else:
-                coalesced.append(dict(event))
-        return coalesced
-
-    def _build_agent_run_event_parts(
-        self,
-        events: List[Dict[str, Any]],
-    ) -> List[Dict[str, Any]]:
-        """Represent every agent/run event as an A2A JSON data part."""
-        return [
-            {
-                "data": event,
-                "mediaType": "application/json",
-            }
-            for event in events
-        ]
+    _extract_final_answer = staticmethod(extract_final_answer)
+    _coalesce_consecutive_events = staticmethod(coalesce_consecutive_events)
+    _build_agent_run_event_parts = staticmethod(build_agent_run_event_parts)
 
     async def _collect_stream_text(self, stream_response) -> str:
         """Collect text from a streaming response for legacy callers."""

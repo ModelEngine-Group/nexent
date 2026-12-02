@@ -56,10 +56,13 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     registry = default_registry()
     public = [row for row in baseline if "internal" not in row[1].split("/")]
     assert len(public) == 30
+    runtime_paths = {
+        "/nb/v1/chat/run", "/nb/v1/chat/stop/{conversation_id}",
+        "/nb/a2a/{endpoint_id}/message:send", "/nb/a2a/{endpoint_id}/message:stream", "/nb/a2a/{endpoint_id}/v1",
+    }
     for method, path, _ in public:
         route = registry.match(method, path)
-        chat_runtime_paths = {"/nb/v1/chat/run", "/nb/v1/chat/stop/{conversation_id}"}
-        expected = "runtime" if path in chat_runtime_paths else "management"
+        expected = "runtime" if path in runtime_paths else "management"
         assert route and route.target == expected, (method, path)
 
 
@@ -86,6 +89,10 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     ("POST", "/nb/v1/chat/run", "runtime"), ("GET", "/nb/v1/chat/run", None),
     ("POST", "/api/nb/v1/chat/run", "runtime"),
     ("GET", "/nb/v1/chat/stop/42", "runtime"), ("GET", "/api/nb/v1/chat/stop/42", "runtime"),
+    ("POST", "/nb/a2a/agent/message:send", "runtime"), ("POST", "/api/nb/a2a/agent/message:send", "runtime"),
+    ("POST", "/nb/a2a/agent/message:stream", "runtime"), ("POST", "/api/nb/a2a/agent/message:stream", "runtime"),
+    ("POST", "/nb/a2a/agent/v1", "runtime"), ("POST", "/api/nb/a2a/agent/v1", "runtime"),
+    ("GET", "/nb/a2a/agent/tasks/task", "management"), ("GET", "/api/nb/a2a/agent/tasks/task", "management"),
     ("HEAD", "/api/model/list", None), ("GET", "/api/not-registered", None),
 ])
 def test_regular_backend_and_northbound_have_explicit_targets(method, path, target):
