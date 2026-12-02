@@ -167,6 +167,39 @@ def test_cancelled_prepare_does_not_allocate_resources(adapter, mocker):
     resources.assert_not_called()
 
 
+@pytest.mark.parametrize(("configured_name", "enabled"), [(None, True), ("render_skill", True), (None, False)])
+def test_prepare_registers_result_rail_for_configured_skill_script(adapter, mocker, configured_name, enabled):
+    from nexent.core.agents.cores.jiuwen import collaboration
+    from nexent.core.agents.cores.jiuwen.skills import SkillResultRail
+
+    name = configured_name or "run_skill_script"
+    config = ToolConfig(name=configured_name, class_name="RunSkillScriptTool", source="builtin")
+    adapter.tool_configs = [config] if enabled else []
+    adapter.visible_tool_names = {name} if enabled else set()
+    adapter.context_items = []
+    tool = Mock()
+    tool.name, tool.description, tool.inputs = name, "Run a Skill script", {}
+    resources = mocker.patch("nexent.core.agents.cores.jiuwen.adapter.AgentResources").return_value
+    resources.create_tool.return_value = tool
+    resources._prepare_file_workspace.return_value = "Latest task"
+    capture_registration(adapter, mocker)
+    factory = mocker.patch.object(collaboration, "create_collaboration_host", return_value=adapter.native_agent)
+    mocker.patch("nexent.core.agents.cores.jiuwen.context.JiuwenContextBridge")
+    mocker.patch.object(adapter, "_create_model", return_value=SimpleNamespace())
+    mocker.patch.object(adapter, "_compile_context", return_value="Instructions")
+    mocker.patch.object(adapter, "_bind_skill_sandbox")
+    mocker.patch.object(adapter, "_skill_rails", return_value=[])
+    mocker.patch.object(adapter, "_bind_text_executor")
+
+    adapter.prepare()
+
+    settings = factory.call_args.kwargs
+    assert [entry.card.name for entry in settings["tools"]] == ([name] if enabled else [])
+    rails = [rail for rail in settings["rails"] if isinstance(rail, SkillResultRail)]
+    assert len(rails) == int(enabled)
+    assert adapter._skill_result_name == (name if enabled else None)
+
+
 @pytest.mark.parametrize("level", [None, SandboxLevel.LOCAL, SandboxLevel.DOCKER])
 def test_skill_execution_uses_configured_sandbox_and_sync_callback(adapter, mocker, level):
     adapter.run_info.sandbox_config = None if level is None else SandboxConfig(level=level, network_disabled=True)

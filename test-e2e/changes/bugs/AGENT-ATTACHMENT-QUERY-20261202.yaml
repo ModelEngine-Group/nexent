@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-ATTACHMENT-QUERY-20261202
+  change_type: bugfix
+  bug_id: AGENT-ATTACHMENT-QUERY-20261202
+  title: Keep all collected attachments in the Agent query
+  description: Remove the fixed character budget from the shared attachment renderer.
+  observed_behavior: Long presigned links or a long user query silently suppress later attachment descriptions.
+  expected_behavior: The full user query and all collected attachment descriptions reach execution in their original order.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The signed evaluation case used a short user query and a single attachment.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [AOS-TRANSPORT]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AOS-TRANSPORT-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Preserve 17 attachments with long links for both a short query and an 11,000-character query.
+    - Enforce the existing default count limit of 50 attachments.
+    reason: Exercise the shared formatter separately from signed Runtime materialization and access checks.
+    test_selectors:
+    - test/backend/agents/test_create_agent_info.py
+    - test/backend/app/test_agentos_prepared_attachments.py
+  notes: >-
+    The existing signed AgentOS Case owns its HTTP listener and synthetic attachments and preserves its access
+    and fresh-signing assertions. Runtime consumes the resulting query without a fixed character cutoff.

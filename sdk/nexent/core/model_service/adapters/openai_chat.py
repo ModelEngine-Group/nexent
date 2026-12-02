@@ -17,6 +17,7 @@ from nexent.core.model_service.profiles.parameter_rules import compile_parameter
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError, validate_sampling_parameters
 from nexent.core.model_service.profiles.request_parameters import _set, _tokens, apply_extra_api_parameters
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
+from nexent.core.models.message_utils import merge_system_messages
 from nexent.core.models.sampling import without_unset_sampling
 
 
@@ -153,6 +154,7 @@ class OpenAIChatAdapter:
         if request.tools and profile.capabilities.tools.status != "supported":
             raise ModelAdapterError("NATIVE_TOOL_PROTOCOL_UNAVAILABLE")
         mappings = profile.instruction_mapping.mappings.model_dump()
+        system_messages = []
         messages = []
         for message in request.messages:
             role = mappings.get(message.semantic_role, message.semantic_role)
@@ -201,8 +203,14 @@ class OpenAIChatAdapter:
                 ):
                     raise ModelAdapterError("MODEL_REASONING_FORMAT_UNSUPPORTED")
                 wire["reasoning_content"] = "".join(part["text"] for part in message.reasoning_parts)
-            messages.append(wire)
-        body = {"model": profile.identity.request_model_id, "messages": messages, "stream": request.stream}
+            (system_messages if role == "system" else messages).append(wire)
+        if len(system_messages) > 1:
+            system_messages = merge_system_messages(system_messages)
+        body = {
+            "model": profile.identity.request_model_id,
+            "messages": system_messages + messages,
+            "stream": request.stream,
+        }
         if request.tools:
             body["tools"] = [
                 {

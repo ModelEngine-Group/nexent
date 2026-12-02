@@ -23,7 +23,7 @@ from nexent.core.utils.observer import MessageObserver
 
 async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox_workspace=None, sandbox_timeout=False,
                              sandbox_ready=None, repeat_sandbox_child=False, skill_fixture=None,
-                             sandbox_scope=SandboxScope.SYSTEM):
+                             sandbox_scope=SandboxScope.SYSTEM, skill_response_mode="chat"):
     import nexent.core.tools as tools
     from openjiuwen.core.runner import Runner
 
@@ -239,6 +239,7 @@ async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox
                         tools=[helper, uploader] if use_sandbox else [helper])
                     if skill_fixture is not None:
                         library, generated = skill_fixture
+                        config.response_mode = skill_response_mode
                         (workspace / "outputs").mkdir(parents=True)
                         (workspace / "outputs" / "generated.py").write_text(generated, encoding="utf-8")
                         (workspace / "outputs" / "previous.txt").write_text("prepared", encoding="utf-8")
