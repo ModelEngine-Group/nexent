@@ -1191,7 +1191,8 @@ def _execute_with_tool_context(
     if trace_execution:
         traced_execute = getattr(type(executor), "execute_with_trace", None)
         if callable(traced_execute):
-            return traced_execute(executor, code, capture_output=capture_output)
+            trace_options = {} if capture_output else {"capture_output": False}
+            return traced_execute(executor, code, **trace_options)
 
         from nexent.monitor.phase_capture import trace_phase
         with trace_phase(

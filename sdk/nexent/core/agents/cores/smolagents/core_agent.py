@@ -1819,8 +1819,9 @@ Additional Args:
                 from nexent.core.agents.sandbox.execution import _execute_with_tool_context
 
                 memory_step.execution_dispatched = True
+                trace_options = {} if guardrail_engine is None else {"capture_output": False}
                 code_output = _execute_with_tool_context(
-                    self.python_executor, code_action, trace_execution=True, capture_output=guardrail_engine is None,
+                    self.python_executor, code_action, trace_execution=True, **trace_options,
                 )
                 if self.stop_event.is_set():
                     raise RunTerminated()

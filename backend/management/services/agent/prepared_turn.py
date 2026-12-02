@@ -361,8 +361,9 @@ async def _stream_turn(
     if workbench is not None:
         response.headers["X-Workbench-Config-Version"] = str(workbench.version)
     response.headers["conversation_id"] = str(reference.conversation_id)
-    if turn.source_user_message_id is not None:
-        response.headers["X-User-Message-Id"] = str(turn.source_user_message_id)
+    source_user_message_id = getattr(turn, "source_user_message_id", None)
+    if source_user_message_id is not None:
+        response.headers["X-User-Message-Id"] = str(source_user_message_id)
         response.headers["X-User-Message-Index"] = str(turn.message_index - 1)
     if include_journal_controls:
         response.headers["run_id"] = reference.run_id

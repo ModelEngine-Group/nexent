@@ -288,6 +288,7 @@ class DeferredToolExecutor:
         """Time only the selected code invocation after executor preparation."""
         from nexent.core.agents.sandbox.execution import _execute_with_tool_context
 
+        trace_options = {} if capture_output else {"capture_output": False}
         with self._lock:
             self._check_active()
             if self.remote is None:
@@ -314,7 +315,7 @@ class DeferredToolExecutor:
                     try:
                         if trace_execution:
                             return _execute_with_tool_context(
-                                self.local, code, trace_execution=True, capture_output=capture_output,
+                                self.local, code, trace_execution=True, **trace_options,
                             )
                         return self.local(code)
                     finally:
@@ -344,7 +345,7 @@ class DeferredToolExecutor:
                 self.remote = executor
             if trace_execution:
                 return _execute_with_tool_context(
-                    self.remote, code, trace_execution=True, capture_output=capture_output,
+                    self.remote, code, trace_execution=True, **trace_options,
                 )
             return _execute_with_tool_context(self.remote, code)
 
