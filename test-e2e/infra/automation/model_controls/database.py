@@ -14,6 +14,7 @@ from infrastructure import agent_model_config
 from management.services.model import run_bindings
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, MODEL_CONFIG_MAPPING
 from infrastructure.rdb import client
+from infrastructure.system_configuration.models import SystemConfiguration
 from management.db import models as db_models
 from model_controls.api import CAPABILITY, BUDGET
 
@@ -38,6 +39,7 @@ def database_fixture(monkeypatch, provider):
     try:
         with engine.begin() as connection:
             db_models.ModelRecord.metadata.create_all(connection)
+            SystemConfiguration.__table__.create(connection, checkfirst=True)
             if db_models.RolePermission.metadata is not db_models.ModelRecord.metadata:
                 db_models.RolePermission.metadata.create_all(connection)
     except BaseException:

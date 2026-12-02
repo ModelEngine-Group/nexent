@@ -46,6 +46,7 @@ ENABLE_TERMINAL_SAVED="N"
 TERMINAL_MOUNT_DIR_SAVED="${TERMINAL_MOUNT_DIR:-}"
 APP_VERSION=""
 
+DOCKER_DEPLOY_CALLER_DIR="$(pwd -P)"
 cd "$SCRIPT_DIR"
 
 deployment_start_log "$PROJECT_ROOT" "$@" || exit 1
@@ -1084,6 +1085,14 @@ update_sql_files_checksum() {
   echo "   SQL files checksum: $NEXENT_SQL_FILES_CHECKSUM"
 }
 
+prepare_agent_workspace() {
+  local workspace="$ROOT_DIR/agent-workspace"
+  mkdir -p -- "$workspace" || return 1
+
+  # The sandbox user needs to traverse the bind root to reach its run directory.
+  [ -n "$(find -H "$workspace" -maxdepth 0 -perm -111 -print)" ] || chmod a+x -- "$workspace"
+}
+
 prepare_directory_and_data() {
   # Initialize the sql script permission
   chmod 644 "$SQL_DIR/init.sql"
@@ -1094,11 +1103,12 @@ prepare_directory_and_data() {
   create_dir_with_permission "$ROOT_DIR/minio/data" 775
   create_dir_with_permission "$ROOT_DIR/redis" 775
   create_dir_with_permission "$ROOT_DIR/memory-provider-plugins" 775
+  prepare_agent_workspace || return 1
   prepare_project_config_dir || return 1
   migrate_legacy_project_config || return 1
 
   cp -rn "$DOCKER_ASSETS_DIR/volumes" "$ROOT_DIR"
-  chmod -R 775 $ROOT_DIR/volumes
+  chmod -R 775 "$ROOT_DIR/volumes"
   echo "   📁 Directory $ROOT_DIR/volumes has been created and permissions set to 775."
 
 
@@ -1410,29 +1420,44 @@ deploy_monitoring() {
   fi
 }
 
+resolve_docker_root_dir() {
+  local path="$1" base_dir="$2"
+  [ -n "$path" ] || return 1
+  [ "$path" != "-" ] || path="./-"
+  (
+    unset CDPATH
+    cd -- "$base_dir" && mkdir -p -- "$path" && cd -P -- "$path" || exit 1
+    if is_windows_env; then
+      pwd -W
+    else
+      pwd -P
+    fi
+  )
+}
+
 configure_root_dir_from_env() {
+  local root_dir root_dir_base="$DOCKER_DEPLOY_CALLER_DIR"
   if [ -n "$ROOT_DIR_PARAM" ]; then
-    ROOT_DIR="$ROOT_DIR_PARAM"
-    echo "   📁 Using ROOT_DIR from parameter: $ROOT_DIR"
-    update_env_var "ROOT_DIR" "$ROOT_DIR"
-    persist_log_dir
-  elif grep -q "^ROOT_DIR=" "$ROOT_ENV_FILE"; then
-    ROOT_DIR="$(grep "^ROOT_DIR=" "$ROOT_ENV_FILE" | cut -d'=' -f2 | sed 's/^"//;s/"$//')"
-    echo "   📁 Use existing ROOT_DIR path: $ROOT_DIR"
-    persist_log_dir
+    root_dir="$ROOT_DIR_PARAM"
+    echo "   📁 Using ROOT_DIR from parameter: $root_dir"
+  elif root_dir="$(deployment_get_env_var_file "$ROOT_ENV_FILE" ROOT_DIR)"; then
+    # Preserve the host location of bind mounts from an existing relative value.
+    root_dir_base="$COMPOSE_DIR"
+    echo "   📁 Use existing ROOT_DIR path: $root_dir"
   else
     local default_root_dir="$HOME/nexent-data"
     if deployment_should_prompt_root_dir && [ -t 0 ]; then
       local user_root_dir
-      read -p "   📁 Enter ROOT_DIR path (default: $default_root_dir): " user_root_dir
-      ROOT_DIR="${user_root_dir:-$default_root_dir}"
+      IFS= read -r -p "   📁 Enter ROOT_DIR path (default: $default_root_dir): " user_root_dir
+      root_dir="${user_root_dir:-$default_root_dir}"
     else
-      ROOT_DIR="$default_root_dir"
+      root_dir="$default_root_dir"
     fi
-    update_env_var "ROOT_DIR" "$ROOT_DIR"
-    persist_log_dir
   fi
-  prepare_log_dir_on_host
+  ROOT_DIR="$(resolve_docker_root_dir "$root_dir" "$root_dir_base")" || return 1
+  update_env_var "ROOT_DIR" "$ROOT_DIR" || return 1
+  persist_log_dir || return 1
+  prepare_log_dir_on_host || return 1
   export ROOT_DIR
   echo ""
   echo "--------------------------------"

@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { expect, Locator, Page } from "playwright/test";
 import { appPath } from "../runner/runtime-config";
 
@@ -18,7 +20,45 @@ export class ResourcePage {
     return this.page.getByText(name, { exact: true }).first();
   }
 
+  /**
+   * The tenant sidebar renders a paginated window; walk it when the target
+   * tenant is not on the current page. Scoped to the sidebar container via a
+   * tenant row ancestor so the detail tab panels' own pagination controls are
+   * never clicked.
+   */
+  private async revealTenantInList(name: string): Promise<void> {
+    const row = this.page.locator("div.group.p-2").first();
+    if (!(await row.isVisible().catch(() => false))) return;
+    const sidebar = row.locator(
+      "xpath=ancestor::div[.//ul[contains(@class,'ant-pagination')]][1]"
+    );
+    const next = sidebar.locator(
+      ".ant-pagination-next:not(.ant-pagination-disabled) button"
+    );
+    const active = sidebar.locator(".ant-pagination-item-active");
+    const seen = new Set<string>();
+    for (let index = 0; index < 100; index += 1) {
+      if (await this.tenant(name).isVisible().catch(() => false)) return;
+      if (!(await next.count()) || !(await next.isEnabled())) break;
+      const current = (await active.innerText().catch(() => "")).trim();
+      if (current && seen.has(current)) {
+        throw new Error("tenant list pagination did not advance");
+      }
+      if (current) seen.add(current);
+      await next.click();
+      if (current) {
+        await expect(active).not.toHaveText(current, { timeout: 10000 });
+      } else {
+        await this.page.waitForLoadState("networkidle").catch(() => undefined);
+      }
+    }
+    if (!(await this.tenant(name).isVisible().catch(() => false))) {
+      throw new Error(`tenant ${name} not found after walking the tenant list pagination`);
+    }
+  }
+
   async selectTenant(name: string): Promise<void> {
+    await this.revealTenantInList(name);
     await expect(this.tenant(name)).toBeVisible();
     await this.tenant(name).click();
     await expect(this.page.getByRole("heading", { name, exact: true })).toBeVisible();
@@ -69,6 +109,7 @@ export class ResourcePage {
   }
 
   async deleteTenant(name: string): Promise<void> {
+    await this.revealTenantInList(name);
     const row = this.tenant(name).locator("xpath=ancestor::div[contains(concat(' ',normalize-space(@class),' '),' group ')][1]");
     await row.hover();
     await row.getByRole("button").last().click();
@@ -78,6 +119,49 @@ export class ResourcePage {
     await modal.getByRole("button", { name: /确\s*定/ }).click();
     const response = await responsePromise;
     if (!response.ok()) throw new Error(`tenant delete returned ${response.status()}`);
+    await expect(this.tenant(name)).toHaveCount(0);
+  }
+
+  async deleteTenantWithInjectedFailure(name: string): Promise<void> {
+    // Exercise the delete-confirmation failure contract: one DELETE request
+    // is fulfilled with a 500, the modal must stay open with the inline
+    // error, and the retry (let through by the route) completes the delete.
+    await this.revealTenantInList(name);
+    const row = this.tenant(name).locator("xpath=ancestor::div[contains(concat(' ',normalize-space(@class),' '),' group ')][1]");
+    await row.hover();
+    await row.getByRole("button").last().click();
+    const modal = this.page.locator('[role="dialog"]:visible').filter({ hasText: name });
+    await expect(modal).toBeVisible();
+
+    let deleteAttempts = 0;
+    await this.page.route("**/api/tenants/**", (route) => {
+      if (route.request().method() === "DELETE" && deleteAttempts++ === 0) {
+        return route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ message: "injected delete failure" }),
+        });
+      }
+      return route.continue();
+    });
+    try {
+      const failedPromise = this.page.waitForResponse((r) => /\/api\/tenants\//.test(r.url()) && r.request().method() === "DELETE");
+      await modal.getByRole("button", { name: /确\s*定/ }).click();
+      const failed = await failedPromise;
+      if (failed.status() !== 500) throw new Error(`expected injected delete failure, got ${failed.status()}`);
+
+      // The modal stays open and shows the inline delete-failure feedback.
+      await expect(modal).toBeVisible();
+      await expect(modal.getByText("删除租户失败")).toBeVisible();
+
+      // Retry while the route lets the real delete through.
+      const retryPromise = this.page.waitForResponse((r) => /\/api\/tenants\//.test(r.url()) && r.request().method() === "DELETE");
+      await modal.getByRole("button", { name: /确\s*定/ }).click();
+      const retry = await retryPromise;
+      if (!retry.ok()) throw new Error(`tenant delete retry returned ${retry.status()}`);
+    } finally {
+      await this.page.unroute("**/api/tenants/**");
+    }
     await expect(this.tenant(name)).toHaveCount(0);
   }
 

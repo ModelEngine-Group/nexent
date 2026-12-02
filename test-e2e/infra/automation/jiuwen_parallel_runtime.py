@@ -22,7 +22,8 @@ from nexent.core.utils.observer import MessageObserver
 
 
 async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox_workspace=None, sandbox_timeout=False,
-                             sandbox_ready=None, repeat_sandbox_child=False):
+                             sandbox_ready=None, repeat_sandbox_child=False, skill_fixture=None,
+                             sandbox_scope=SandboxScope.SYSTEM):
     import nexent.core.tools as tools
     from openjiuwen.core.runner import Runner
 
@@ -72,9 +73,13 @@ async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox
 
     class Echo:
         name, description = ("read_file" if protocol == "native" else "echo"), "Return one read-only fixture value"
-        inputs = {"label": {"type": "string"}}
+        inputs = {"file_path" if protocol == "native" else "label": {"type": "string"}}
 
-        def forward(self, label):
+        def _validate_path(self, file_path):
+            return Path.cwd() / file_path.replace(":", "-")
+
+        def forward(self, label=None, file_path=None):
+            label = file_path or label
             if protocol == "native":
                 key = label.rsplit(":", 1)[0]
                 with read_batch_lock:
@@ -134,9 +139,10 @@ async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox
                 if use_sandbox:
                     name = "nexent_execute_python"
                     args = {"code": (
-                        "import time\nfrom pathlib import Path\n"
+                        "import os\nimport time\nfrom pathlib import Path\n"
+                        f"assert Path(os.environ['NEXENT_WORKSPACE']) == Path({str(sandbox_workspace / f'root{root}')!r})\n"
+                        "assert Path.cwd() == Path(os.environ['NEXENT_WORKSPACE']) / 'outputs'\n"
                         "started = time.monotonic()\n"
-                        f"Path('same.txt').write_text({letter!r}, encoding='utf-8')\n"
                         f"barrier = Path({sandbox_barrier!r})\n"
                         "barrier.mkdir(exist_ok=True)\n"
                         f"(barrier / {letter!r}).touch()\n"
@@ -145,17 +151,33 @@ async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox
                         "        raise RuntimeError('Native Python children did not overlap')\n"
                         "    time.sleep(0.05)\n"
                         + ("time.sleep(45)\n" if cancel_one or (sandbox_timeout and letter == "A") else "")
+                        + f"Path('child-{letter}.txt').write_text({letter!r}, encoding='utf-8')\n"
                         + f"print('SANDBOX_INTERVAL {letter}', started, time.monotonic())\n"
                     )}
             else:
                 name, args = None, None
             calls, text = [], f"DONE_{route}"
+            if skill_fixture is not None and first:
+                calls = [
+                    {"id": f"skill-{index}", "type": "function", "function": {
+                        "name": "run_skill_script", "arguments": json.dumps({
+                            "skill_name": "sample", "script_path": script, "source": source,
+                            "params": f'"{sandbox_workspace / route / "inputs" / "attached.txt"}" {label}',
+                        }),
+                    }}
+                    for index, (script, source, label) in enumerate((
+                        ("scripts/bundled.py", "skill", "bundled-a"),
+                        ("scripts/bundled.py", "skill", "bundled-b"),
+                        ("outputs/generated.py", "workspace", "generated"),
+                    ))
+                ]
+                name, text = None, ""
             if name and protocol == "native":
                 text = ""
                 actions = [(task["tool_name"], task["arguments"]) for task in args["tasks"]] if (
                     name == "parallel_executor"
                 ) else [(name, args)] if use_sandbox else [
-                    (name, {"label": f"{args['label']}:{side}"}) for side in ("L", "R")
+                    (name, {"file_path": f"{args['label']}:{side}"}) for side in ("L", "R")
                 ]
                 calls = [{"id": f"call-{route}-{len(state['requests'][route])}-{i}", "type": "function",
                           "function": {"name": tool_name, "arguments": json.dumps(arguments)}}
@@ -215,13 +237,28 @@ async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox
                     config = AgentConfig(name=f"root{root}", description="Parallel fixture", model_name=f"root{root}",
                         agent_core="jiuwen", max_steps=3, worker_agents=children,
                         tools=[helper, uploader] if use_sandbox else [helper])
+                    if skill_fixture is not None:
+                        library, generated = skill_fixture
+                        (workspace / "outputs").mkdir(parents=True)
+                        (workspace / "outputs" / "generated.py").write_text(generated, encoding="utf-8")
+                        (workspace / "outputs" / "previous.txt").write_text("prepared", encoding="utf-8")
+                        (workspace / "inputs").mkdir()
+                        (workspace / "inputs" / "attached.txt").write_text("authorized input", encoding="utf-8")
+                        config.worker_agents = []
+                        config.tools.append(ToolConfig(
+                            name="run_skill_script", class_name="RunSkillScriptTool", source="builtin",
+                            params={"local_skills_dir": str(library), "workspace_path": str(workspace),
+                                    "authorized_skill_names": ["sample"], "isolated_skills_root": True,
+                                    "publish_file_artifacts": True},
+                            metadata={"tenant_id": "spike-tenant"},
+                        ))
                     current.append(AgentRunInfo(query=f"Run batch {batch}", agent_config=config,
                         model_config_list=models, observer=MessageObserver(lang="en"), stop_event=Event(),
                         thread_manager=manager, tenant_id="spike-tenant", user_id="fixture",
                         collaboration_timeout_seconds=25 if sandbox_timeout else 60 if use_sandbox else 10,
                         workspace_path=str(workspace) if use_sandbox else None,
                         workspace_run_id=workspace.name if use_sandbox else None,
-                        sandbox_config=SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM,
+                        sandbox_config=SandboxConfig(level=SandboxLevel.DOCKER, scope=sandbox_scope,
                             docker_image="nexent/nexent-sandbox-full:latest", failure_policy="error")
                         if use_sandbox else None))
                 infos.extend(current)

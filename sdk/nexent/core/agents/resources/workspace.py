@@ -33,6 +33,44 @@ def validate_container_root(value: str) -> PurePosixPath:
 
 
 @dataclass(frozen=True)
+class DockerWorkspaceMount:
+    """A bind mount addressed in the Docker daemon's filesystem."""
+
+    source: str
+    target: PurePosixPath
+
+    def __post_init__(self):
+        posix_source = PurePosixPath(self.source)
+        if posix_source.is_absolute():
+            object.__setattr__(self, 'source', str(posix_source))
+        elif not PureWindowsPath(self.source).is_absolute():
+            raise ValueError("Docker workspace source must be an absolute path")
+
+    @property
+    def mount_id(self) -> str:
+        payload = json.dumps([os.path.normcase(self.source), str(self.target)])
+        return hashlib.sha256(payload.encode()).hexdigest()
+
+    def matches_mount(self, mount: dict) -> bool:
+        """Check the writable bind, including Desktop's Linux view of Windows paths."""
+        source = str(mount.get('Source', '')).replace('\\', '/')
+        expected = self.source.replace('\\', '/')
+        if PureWindowsPath(self.source).drive:
+            for prefix in ('/run/desktop/mnt/host/', '/host_mnt/'):
+                if source.startswith(prefix):
+                    tail = source[len(prefix):]
+                    if len(tail) >= 2 and tail[1] == '/':
+                        source = tail[0] + ':' + tail[1:]
+                    break
+            source, expected = source.casefold(), expected.casefold()
+        return (
+            mount.get('Type') == 'bind' and mount.get('RW') is True
+            and mount.get('Destination') == str(self.target)
+            and source.rstrip('/') == expected.rstrip('/')
+        )
+
+
+@dataclass(frozen=True)
 class SandboxWorkspace:
     host_root: Path
     container_root: PurePosixPath
@@ -74,26 +112,11 @@ class SandboxWorkspace:
 
     @property
     def mount_id(self) -> str:
-        payload = json.dumps([os.path.normcase(str(self.host_root)), str(self.container_root)])
-        return hashlib.sha256(payload.encode()).hexdigest()
+        return DockerWorkspaceMount(str(self.host_root), self.container_root).mount_id
 
     def matches_mount(self, mount: dict) -> bool:
         """Compare Desktop's Linux view of drive paths with the configured source."""
-        source = str(mount.get('Source', '')).replace('\\', '/')
-        expected = str(self.host_root).replace('\\', '/')
-        if self.host_root.drive:
-            for prefix in ('/run/desktop/mnt/host/', '/host_mnt/'):
-                if source.startswith(prefix):
-                    tail = source[len(prefix):]
-                    if len(tail) >= 2 and tail[1] == '/':
-                        source = tail[0] + ':' + tail[1:]
-                    break
-            source, expected = source.casefold(), expected.casefold()
-        return (
-            mount.get('Type') == 'bind' and mount.get('RW') is True
-            and mount.get('Destination') == str(self.container_root)
-            and source.rstrip('/') == expected.rstrip('/')
-        )
+        return DockerWorkspaceMount(str(self.host_root), self.container_root).matches_mount(mount)
 
 
 def probe_workspace(container, workspace: PurePosixPath) -> None:
@@ -218,12 +241,25 @@ class WorkspaceResources:
         self._workspace_uploads.append(upload)
 
 
-    def _prepare_file_workspace(self, query: str) -> str:
+    def _prepare_file_workspace(self, query: str, *, inherited: bool = False) -> str:
         """Create the run workspace and download current-request attachments."""
         if not self.workspace_path:
             return query
 
         workspace = Path(self.workspace_path)
+        if not inherited:
+            self._prepare_workspace_inputs(workspace)
+            self._push_file_workspace_to_sandbox()
+
+        language = getattr(self.observer, "lang", "en")
+        mapping = getattr(self, "workspace_mapping", None)
+        display_workspace = mapping.container_root if mapping is not None else workspace
+        workspace_note = render_user_context(language, "workspace_note", {"workspace": display_workspace})
+        self._initialize_sandbox_workspaces()
+        return query + workspace_note
+
+
+    def _prepare_workspace_inputs(self, workspace: Path) -> None:
         (workspace / "inputs").mkdir(parents=True, exist_ok=True)
         (workspace / "outputs").mkdir(parents=True, exist_ok=True)
         download_tool = (getattr(self.agent, "tools", {}) or {}).get("download_from_s3")
@@ -245,17 +281,6 @@ class WorkspaceResources:
             local_filename = f"inputs/{index:03d}_{filename}"
             result = json.loads(download_tool.forward(source_url, local_filename))
             downloaded.append({"name": filename, "path": result["local_path"]})
-
-        language = getattr(self.observer, "lang", "en")
-        mapping = getattr(self, "workspace_mapping", None)
-        display_workspace = mapping.container_root if mapping is not None else workspace
-        workspace_note = render_user_context(language, "workspace_note", {
-            "workspace": display_workspace,
-        })
-        self._push_file_workspace_to_sandbox()
-        self._initialize_sandbox_workspaces()
-        return query + workspace_note
-
 
     def _sandbox_container(self) -> Any:
         """Return the active Docker container when the executor exposes one."""
@@ -288,13 +313,16 @@ class WorkspaceResources:
 
 
     def _uses_shared_file_workspace(self) -> bool:
-        """Return whether the runtime and sandbox use the same workspace volume."""
+        """Return whether the runtime and sandbox share workspace storage."""
         if getattr(self, "workspace_mapping", None) is not None:
             return True
         extra_kwargs = getattr(self.sandbox_config, "extra_kwargs", {}) or {}
         return bool(
             extra_kwargs.get("shared_workspace")
-            and extra_kwargs.get("workspace_volume_name")
+            and (
+                extra_kwargs.get("workspace_volume_name")
+                or getattr(self.sandbox_config, "docker_workspace_source", None)
+            )
         )
 
 
@@ -487,7 +515,7 @@ class WorkspaceResources:
                 )
 
 
-    def _pull_file_workspace_from_sandbox(self) -> None:
+    def _pull_file_workspace_from_sandbox(self, *, strict: bool = False) -> None:
         """Copy outputs from every Docker sandbox back to the host workspace."""
         containers = self._sandbox_containers()
         if not containers or not self.workspace_path:
@@ -509,12 +537,14 @@ class WorkspaceResources:
                             raise RuntimeError("Sandbox workspace archive contains an unsupported entry")
                         target = (extraction_root / member.name).resolve()
                         try:
-                            target.relative_to(extraction_root)
+                            target.relative_to(workspace if strict else extraction_root)
                         except ValueError as exc:
                             raise RuntimeError("Sandbox workspace archive escapes the run root") from exc
                         members.append(member)
                     tar.extractall(extraction_root, members=members)
             except Exception as exc:
+                if strict:
+                    raise
                 logger.warning("Failed to copy sandbox workspace back to host: %s", exc)
 
 

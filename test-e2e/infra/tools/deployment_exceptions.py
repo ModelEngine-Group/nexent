@@ -30,6 +30,10 @@ from suite_runtime import BatchLock, deployment_lock, finalize, fingerprint, log
 
 CATALOG = "test-e2e/infra/config/deployment-exceptions.yaml"
 MARKER = "state/deployment-exceptions/pending.json"
+A2A_TIMEOUT_KEY = "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS"
+A2A_RETRY_PROFILE = "a2a-retry-timeout"
+A2A_RETRY_CASES = {"CTR-038", "CTR-043"}
+A2A_DEFAULT_TIMEOUT = 900.0
 TFP_CASES = {"TFP-D3-001", "TFP-D4-001"}
 TFP_LOCAL_SMOKE = "PW-KB-LOCAL-01"
 TFP_OVERRIDE = "test-e2e/infra/config/compose.tfp.override.yaml"
@@ -83,6 +87,12 @@ def catalog(repo, records=None):
                 raise ValueError("Invalid Jiuwen deployment profile")
         elif TFP_MODE.keys() & environment.keys():
             raise ValueError("Core and TFP deployment settings require the corresponding profile")
+        if profile == A2A_RETRY_PROFILE:
+            selected = {key for key, mode in value["cases"].items() if mode == profile}
+            if set(environment) != {A2A_TIMEOUT_KEY} or not selected <= A2A_RETRY_CASES:
+                raise ValueError("Invalid A2A retry deployment profile or Case selection")
+        elif A2A_TIMEOUT_KEY in environment:
+            raise ValueError("The A2A timeout override requires the A2A retry profile")
     # Kept only for readers of older catalog versions; never schedules or gates recovery.
     value.setdefault("recovery_cases", [])
     if records is not None:
@@ -341,6 +351,7 @@ class ModeSwitch:
         self.originals = {}
         self.baseline_values = {}
         self.switched = False
+        self.a2a_retry_requested = False
         self.tfp_requested = False
         self.tfp_switched = False
         self.jiuwen_requested = False
@@ -361,7 +372,7 @@ class ModeSwitch:
             raise RuntimeError("Deployment campaign must start from the configured Local baseline")
         self.baseline_values = {key: value for key, value in values.items()
                                 if key in {"ENABLE_AIDP_KNOWLEDGE", "MODEL_ENGINE_ENABLED", "AIDP_SERVER_URL",
-                                           "AIDP_API_KEY", "AIDP_TENANT_ID", CORE_KEY}}
+                                           "AIDP_API_KEY", "AIDP_TENANT_ID", A2A_TIMEOUT_KEY, CORE_KEY}}
         if not self.settings["hooks"].get("deploy") or not self.settings["hooks"].get("preflight"):
             raise RuntimeError("Mode switching requires explicit deploy and preflight hooks")
         self.backup.mkdir(parents=True, mode=0o700)
@@ -455,6 +466,16 @@ class ModeSwitch:
                                  if key in {"AIDP_SERVER_URL", "AIDP_TENANT_ID", "AIDP_API_KEY"}})
                 actual = [dict(item.split("=", 1) for item in container["Config"]["Env"] if "=" in item)
                           for container in containers]
+                a2a_timeout = None
+                a2a_matched = True
+                if self.a2a_retry_requested:
+                    management = next((values for container, values in zip(containers, actual)
+                                       if container["Name"] == "/nexent-config"), None)
+                    expected_timeout = float(updates.get(
+                        A2A_TIMEOUT_KEY, self.baseline_values.get(A2A_TIMEOUT_KEY, A2A_DEFAULT_TIMEOUT)))
+                    if management is not None:
+                        a2a_timeout = float(management.get(A2A_TIMEOUT_KEY, A2A_DEFAULT_TIMEOUT))
+                    a2a_matched = a2a_timeout == expected_timeout
                 matched = all(all(values.get(key, "false" if key.endswith("ENABLED") or key == "ENABLE_AIDP_KNOWLEDGE"
                                                           else "") == value for key, value in expected.items())
                               for values in actual)
@@ -481,7 +502,7 @@ class ModeSwitch:
                     tfp_matched = tfp_matched and self.tfp_baseline_mount == (workspace, mount)
                     tfp_matched = tfp_matched and all(item.get("Destination") != self.tfp_workspace.as_posix()
                                                      for item in runtime.get("Mounts", []))
-                if data.get("enable_aidp_knowledge") is expected_aidp and matched and tfp_matched and core_matched:
+                if data.get("enable_aidp_knowledge") is expected_aidp and matched and tfp_matched and a2a_matched and core_matched:
                     if label == "local" and self.tfp_requested:
                         self.tfp_baseline = tfp_actual
                         self.tfp_baseline_mount = workspace, mount
@@ -489,6 +510,7 @@ class ModeSwitch:
                         "aidp_enabled": expected_aidp, "modelengine_enabled": expected["MODEL_ENGINE_ENABLED"],
                         **({"agent_core": expected_core} if self.jiuwen_requested else {}),
                         **({"tfp_mode_verified": True} if label == "tfp" else {}),
+                        **({"a2a_invocation_timeout_seconds": a2a_timeout} if self.a2a_retry_requested else {}),
                         "containers_verified": [container["Name"] for container in containers], "verified_at": now()})
                     return
                 last = "mode mismatch"
@@ -641,6 +663,7 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
         # The named deployment is shared across checkouts on the Linux worker.
         host_lock = BatchLock(Path("/tmp/nexent-e2e-primary-deployment.lock")) if sys.platform == "linux" else nullcontext()
         with host_lock, deployment_lock(repo):
+            switch.a2a_retry_requested = A2A_RETRY_PROFILE in selected
             tfp_blocked_reason = None
             jiuwen_blocked_reason = None
             if "jiuwen" in selected:

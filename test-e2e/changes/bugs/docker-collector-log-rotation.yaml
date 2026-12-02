@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: DOCKER-COLLECTOR-LOG-ROTATION
+  change_type: bugfix
+  bug_id: DOCKER-COLLECTOR-LOG-ROTATION
+  title: Bound Docker container logs
+  description: Apply Docker log rotation to Redis, all monitoring services, and Docker-created sandbox and MCP tool containers.
+  observed_behavior: The Collector inherited the daemon logging policy without service-level limits. An unbounded production log file grew to 124 GB. Redis, the Phoenix and Langfuse services, and SDK-created sandbox and MCP containers also lacked explicit limits.
+  expected_behavior: The affected containers use json-file for stdout and stderr, rotate at 10 MB, and retain three files including the active log.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_case
+    description: DEP-01 omits the monitoring component, REL-12 checks application log directories, and NB-OTEL-D3-001 checks trace export. Their assertions do not cover Docker log rotation options.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-173]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [DEPLOY-COLLECTOR-LOGGING-D5-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Supply the required Docker log driver, threshold and retention count for both sandbox creation paths and for MCP tool container creation.
+    - Preserve the sandbox fallback policy when Docker dependencies are unavailable and reuse existing running MCP containers.
+    reason: Traditional unit tests can assert Docker SDK creation arguments. The formal deployment Case checks the Compose renderer and its joined service configuration.
+    test_selectors:
+    - test/sdk/core/agents/test_sandbox_workspace.py::test_deployment_bind_mount_uses_docker_host_source
+    - test/sdk/core/agents/test_sandbox_workspace.py::test_missing_docker_dependency_respects_failure_policy
+    - test/sdk/container/test_docker_client.py::TestStartContainer::test_start_container_not_found
+    - test/sdk/container/test_docker_client.py::TestStartContainer::test_start_container_existing_stopped
+    - test/sdk/container/test_docker_client.py::TestStartContainer::test_start_container_existing_running
+  notes: >-
+    F-173 routes to deployment. The Case renders both main stacks and all monitoring provider configurations
+    and verifies removal of its temporary directory. AGENT-CALLABLE-D3-001 and PW-MCP-CONTAINER-01 cover
+    existing Docker sandbox and MCP runtime journeys. They do not assert Docker log rotation and require live
+    runtime prerequisites. Verifying effective Docker options on existing containers requires recreation.

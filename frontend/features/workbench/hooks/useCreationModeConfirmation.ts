@@ -21,6 +21,7 @@ interface Options {
   canCreateSkill: boolean;
   changeMode: (mode: CreationMode) => Promise<boolean>;
   onSaved: (conversationId: string) => void;
+  onAgentCreationConfirmed?: (messageId: number, query: string) => void;
 }
 
 export function useCreationModeConfirmation(
@@ -102,11 +103,13 @@ export function useCreationModeConfirmation(
           metadata: { custom: { clarificationResponse: response } },
         });
         const summary = question.creation_request!.trim();
-        runtime.thread.composer.setText(
+        const creationQuery =
           originalRequest.trim() && originalRequest.trim() !== summary
             ? `${summary}\n\n${t("workbench.creationConfirmation.originalRequest")}\n${originalRequest}`
-            : summary
-        );
+            : summary;
+        if (mode === "agent_create")
+          active.onAgentCreationConfirmed?.(receipt.message_id, creationQuery);
+        runtime.thread.composer.setText(creationQuery);
       } finally {
         pending.current.delete(key);
       }

@@ -1,0 +1,25 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-SAVED-IMPORT-STARTUP-20261130
+  change_type: test-fix
+  title: Isolate Ops startup for the saved trajectory import case
+  description: >-
+    Disable background Ops monitoring and live trajectory storage in the
+    fixture so the real application lifespan can start and stop without
+    Elasticsearch or PostgreSQL. Keep archive export, upload and reopening
+    on a fresh Ops application instance.
+  affected_features:
+    existing: [CHAT-TRAJECTORY]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-SAVED-IMPORT-D3-001]
+    retired: []
+  notes: >-
+    The case owns the temporary archive and two Ops application lifetimes.
+    It closes both clients and checks that each application's ThreadManager
+    releases its workers. No shared preparation family or monitoring backend
+    is required for saved imports.

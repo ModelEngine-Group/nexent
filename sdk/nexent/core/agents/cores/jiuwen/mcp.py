@@ -19,6 +19,7 @@ from nexent.consts.mcp_errors import (
     MCPToolResultError,
     MCPToolTimeoutError,
 )
+from nexent.core.agents.cores.jiuwen.parallel import ResourceAccess, remote_endpoint
 from nexent.core.agents.resources.mcp import ManagedMCPToolCollection
 from nexent.core.agents.resources.tool_user_context import USER_CONTEXT_FIELDS
 from nexent.core.concurrency import ManagedTaskSpec
@@ -164,6 +165,14 @@ class _ObservedMCPTool(MCPTool):
         self._observe = observe
         self._emit_result = emit_result
 
+    @property
+    def parallel_access(self):
+        endpoint = remote_endpoint(self._mcp_client.server_url)
+        if endpoint is None:
+            return None
+        read_only = (self.card.properties or {}).get("mcp_read_only") is True
+        return ResourceAccess("remote", endpoint, write=not read_only)
+
     async def invoke(self, inputs, **kwargs):
         with self._observe(self.card.name, inputs) or nullcontext():
             # Empty collections and explicit null are valid MCP argument values.
@@ -219,4 +228,7 @@ class _ConfiguredNativeClient(StreamableHttpClient):
     async def list_tools(self, *, timeout):
         response = await self._session.list_tools()
         return [McpToolCard(name=tool.name, server_name=self._name, description=tool.description or "",
-                            input_params=tool.inputSchema) for tool in response.tools]
+                            input_params=tool.inputSchema,
+                            properties={"mcp_read_only": getattr(getattr(tool, "annotations", None),
+                                                                 "readOnlyHint", None) is True})
+                for tool in response.tools]

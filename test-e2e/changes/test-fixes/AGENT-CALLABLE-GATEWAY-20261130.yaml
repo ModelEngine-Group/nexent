@@ -1,0 +1,22 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-CALLABLE-GATEWAY-20261130
+  change_type: test-fix
+  title: Run the live callable acceptance case through the Gateway
+  description: Discover and invoke the owned A2A endpoints through the current Gateway and retain independent cleanup of staged sources and owned API resources.
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: Only the formal integration case and its runtime probe change.
+  affected_features:
+    existing: [F-096]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [AGENT-CALLABLE-D3-001]
+    added: []
+    modified: []
+    retired: []
+  no_case_change_reason: The external business contract and acceptance mappings are preserved.
+  notes: The case uses the existing runtime, verified Docker kernels, and a real configured model. It revokes only run-owned resources and releases staged sources even if a resource cleanup fails.

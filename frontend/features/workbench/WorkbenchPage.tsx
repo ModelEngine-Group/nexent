@@ -166,6 +166,11 @@ const HomeContent: FC = () => {
   const [skillDraft, setSkillDraft] = useState(initialSkillCreationDraft);
   const [savedSkillName, setSavedSkillName] = useState<string | null>(null);
   const creationReturnRef = useRef<string | null>(null);
+  const agentCreationConfirmation = useRef<{
+    threadId: string;
+    messageId: number;
+    query: string;
+  } | null>(null);
   const [localThreadSnapshots, setLocalThreadSnapshots] = useState(
     new Map<
       string,
@@ -1070,6 +1075,14 @@ const HomeContent: FC = () => {
             runtimeMode: "nl2agent" as const,
             persistCreationHistory: true,
             creationWorkbenchConfig: effectiveWorkbenchConfig,
+            resolveAgentCreationConfirmation: (query: string) => {
+              const confirmation = agentCreationConfirmation.current;
+              return confirmation &&
+                confirmation.threadId === activeThreadId &&
+                confirmation.query.trim() === query.trim()
+                ? confirmation.messageId
+                : undefined;
+            },
             autoCreateAgentDraft: shouldAutoCreateAgentDraft(
               activeConversationId,
               activeThreadId != null &&
@@ -1408,6 +1421,11 @@ const HomeContent: FC = () => {
     canCreateSkill: hasPermission("skill:create"),
     changeMode: changeCreationMode,
     onSaved: (id) => conversationDetails.invalidate(id),
+    onAgentCreationConfirmed: (messageId, query) => {
+      const threadId = runtime.threads.getState().mainThreadId;
+      if (threadId)
+        agentCreationConfirmation.current = { threadId, messageId, query };
+    },
   });
 
   const handleSaveSkill = async (

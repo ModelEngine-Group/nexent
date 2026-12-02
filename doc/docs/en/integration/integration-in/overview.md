@@ -8,8 +8,8 @@ Nexent supports three main types of resource integration:
 
 | Resource Type | Description | Integration Method | Typical Sources |
 |--------------|-------------|-------------------|----------------|
-| **MCP Services** | Model Context Protocol tool services | URL link, Container config, API-to-MCP | ModelScope, Third-party self-hosted |
-| **Skills** | Reusable capability packages containing tools, configuration, and documentation | Upload SKILL.md, Upload ZIP | Third-party skill packages |
+| **MCP Services** | Model Context Protocol tool services | URL link, Container config, API-to-MCP, Image upload | ModelScope, Third-party self-hosted |
+| **Skills** | Reusable capability packages containing tools, configuration, and documentation | Upload SKILL.md, Upload ZIP, AI generation | Third-party skill packages |
 | **Agents** | Third-party Agents conforming to A2A protocol | URL discovery, Nacos discovery | Enterprise internal systems, Third-party platforms |
 
 ## Why Integrate External Resources?
@@ -34,10 +34,11 @@ By integrating third-party Agents via the A2A protocol, your Agents can collabor
 1. Prepare MCP service ──► 2. Choose integration method ──► 3. Configure and test ──► 4. Assign to Agent
 ```
 
-Nexent provides three MCP integration methods:
-- **Remote URL**: For independently deployed MCP services
+Nexent provides the following MCP integration methods:
+- **Remote URL**: For independently deployed MCP services (SSE / Streamable HTTP)
 - **Container**: For MCP services running in Docker
 - **API-to-MCP**: Quickly convert enterprise REST APIs to MCP tools
+- **Upload MCP Image**: For services already packaged as a Docker image (.tar file); requires an administrator to enable "Upload Image"
 
 For detailed steps, see [MCP Service Integration](./mcp).
 
@@ -47,9 +48,10 @@ For detailed steps, see [MCP Service Integration](./mcp).
 1. Prepare skill package ──► 2. Choose upload method ──► 3. Check and save ──► 4. Assign to Agent
 ```
 
-Nexent supports two Skill integration methods:
+Nexent supports the following Skill integration methods:
 - **Upload SKILL.md**: Single-file skill, suitable for simple scenarios
 - **Upload ZIP package**: Multi-file skill with scripts and resources
+- **AI Generation (Interactive Creation)**: Generate a skill automatically from a natural-language description
 
 For detailed steps, see [Skill Integration](./skills).
 

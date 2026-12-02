@@ -4,15 +4,21 @@ implementations:
 - framework: pytest
   file: test_collaboration.py
   selector: test_
-timeout_seconds: 240
+timeout_seconds: 270
 acceptance_bindings:
+  AC-09:
+  - test_same_endpoint_a2a_inspects_each_image_in_a_bounded_batch
+  AC-08:
+  - test_native_resource_batches_overlap_and_serialize_conflicts
+  AC-07:
+  - test_native_skill_and_workspace_scripts_reuse_the_run_workspace
   AC-06:
   - test_configured_collaboration
   - test_native_a2a_stream_has_same_child_result_live_and_in_history
   - test_native_a2a_polls_known_task_without_resending_message
   - test_native_a2a_ends_child_without_publishing_failed_partial_result
   AC-05:
-  - test_native_python_children_overlap_with_distinct_system_kernel_leases
+  - test_native_python_children_overlap_in_parent_workspace
   AC-04:
   - test_parallel_roots_and_first_child_attempts_share_a_managed_runner_loop
   - test_identical_child_calls_keep_read_only_contract

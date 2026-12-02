@@ -115,6 +115,7 @@ class SandboxSkillScriptRunner:
         workspace_path: Optional[str] = None,
         network_enabled: bool = False,
         workspace_mapping: Optional[SandboxWorkspace] = None,
+        pin_staged_skills: bool = False,
     ) -> None:
         self._executor = executor
         self._container = getattr(executor, "container", None)
@@ -124,6 +125,7 @@ class SandboxSkillScriptRunner:
         if workspace_mapping is not None:
             self._workspace_path = str(workspace_mapping.container_root)
         self._network_enabled = bool(network_enabled)
+        self._pin_staged_skills = pin_staged_skills
         self._pnpm_store_path = ""
         self._pnpm_store_seeded = False
         self._root = (
@@ -133,7 +135,7 @@ class SandboxSkillScriptRunner:
         )
         self._staged_skills: dict[str, str] = {}
         self._staged_script_fingerprints: dict[tuple[str, str], tuple[int, int]] = {}
-        self._stage_lock = threading.Lock()
+        self._stage_lock = threading.RLock()
 
     @property
     def available(self) -> bool:
@@ -266,7 +268,9 @@ class SandboxSkillScriptRunner:
         with self._stage_lock:
             staged_dir = self._staged_skills.get(local_skill_root)
             staged_fingerprint = self._staged_script_fingerprints.get(script_key)
-            if staged_dir and staged_fingerprint != script_fingerprint:
+            if staged_dir and self._pin_staged_skills and staged_fingerprint is not None:
+                return f"{staged_dir}/{relative_script.as_posix()}", normalized_script
+            if staged_dir and not self._pin_staged_skills and staged_fingerprint != script_fingerprint:
                 self._run_container_command(["rm", "-rf", "--", staged_dir], user="0")
                 self._staged_skills.pop(local_skill_root, None)
                 self._staged_script_fingerprints = {
@@ -275,13 +279,13 @@ class SandboxSkillScriptRunner:
                     if key[0] != local_skill_root
                 }
 
-        sandbox_skill_dir = self._stage_skill_directory(
-            local_skill_dir,
-            skill_name,
-            skills_root,
-        )
-        self._staged_script_fingerprints[script_key] = script_fingerprint
-        return f"{sandbox_skill_dir}/{relative_script.as_posix()}", normalized_script
+            sandbox_skill_dir = self._stage_skill_directory(local_skill_dir, skill_name, skills_root)
+            sandbox_script = f"{sandbox_skill_dir}/{relative_script.as_posix()}"
+            if normalized_script.endswith(".sh") and staged_fingerprint != script_fingerprint:
+                # Normalize the copy before exposing the script to concurrent callers.
+                self._normalize_staged_shell(sandbox_script)
+            self._staged_script_fingerprints[script_key] = script_fingerprint
+            return sandbox_script, normalized_script
 
     def _stage_skill_directory(
         self,
@@ -348,11 +352,6 @@ class SandboxSkillScriptRunner:
                 skills_root,
             )
             skill_python_path = sandbox_script[: -(len(normalized_script) + 1)]
-            if normalized_script.endswith(".sh"):
-                # Some third-party skill archives store shell scripts with
-                # CRLF line endings. Preserve the uploaded source and only
-                # normalize the run-scoped, read-only staging copy.
-                self._normalize_staged_shell(sandbox_script)
             interpreter_args = [
                 "python" if normalized_script.endswith(".py") else "bash",
                 sandbox_script,
@@ -440,7 +439,8 @@ class SandboxSkillScriptRunner:
             ),
         }
         if self._network_enabled and interpreter_args[0] == "bash":
-            self._ensure_network_pnpm_store(workspace_dir)
+            with self._stage_lock:
+                self._ensure_network_pnpm_store(workspace_dir)
         result = self._execute_process(
             command,
             user="sandbox",
@@ -2372,15 +2372,21 @@ class SandboxPoolManager:
             if removed:
                 self._destroy_executor(owner, logger_)
 
-        def get_or_create_owner() -> Any:
-            self._check_system_startup_cancelled(cancellation_scope)
+        def get_existing_owner() -> Any:
             with self._lock:
                 owner = self._system_containers.get(pool_key)
                 if owner is not None:
                     previous = getattr(owner, "_nexent_sandbox_config", None)
-                    if isinstance(previous, SandboxConfig):
-                        if previous.bind_workspace() != config.bind_workspace():
-                            raise RuntimeError("System sandbox workspace changed; restart runtime before reuse")
+                    if isinstance(previous, SandboxConfig) and (
+                        previous.bind_workspace() != config.bind_workspace()
+                        or previous.docker_workspace() != config.docker_workspace()
+                    ):
+                        raise RuntimeError("System sandbox workspace changed; restart runtime before reuse")
+                return owner
+
+        def get_or_create_owner() -> Any:
+            self._check_system_startup_cancelled(cancellation_scope)
+            owner = get_existing_owner()
             if owner is not None and self._is_alive(owner):
                 return owner
             if owner is not None:
@@ -2390,8 +2396,7 @@ class SandboxPoolManager:
                 self._check_system_startup_cancelled(cancellation_scope)
             try:
                 self._check_system_startup_cancelled(cancellation_scope)
-                with self._lock:
-                    owner = self._system_containers.get(pool_key)
+                owner = get_existing_owner()
                 if owner is not None and self._is_alive(owner):
                     return owner
                 if owner is not None:
@@ -2729,7 +2734,7 @@ class SandboxPoolManager:
 
             workspace_volume_name = config.extra_kwargs.get("workspace_volume_name")
             workspace_root = config.extra_kwargs.get("workspace_root")
-            mapping = config.bind_workspace()
+            mapping = config.docker_workspace()
             if mapping is not None:
                 mounts = container.attrs.get("Mounts") or []
                 if labels.get("com.nexent.workspace") != mapping.mount_id or not any(
@@ -3143,9 +3148,11 @@ class SandboxPoolManager:
         """Construct a Docker executor with Nexent hardening."""
         try:
             from nexent.core.agents.sandbox.compatibility import DockerExecutor
+            from nexent.utils.docker_logging import bounded_docker_log_config
 
             if DockerExecutor is None:
                 raise ImportError("DockerExecutor is unavailable")
+            log_config = bounded_docker_log_config()
         except ImportError:
             if config.failure_policy == "error":
                 raise RuntimeError("Docker sandbox FAILED phase=dependency; local fallback is disabled")
@@ -3162,6 +3169,7 @@ class SandboxPoolManager:
 
         network_mode = "host bridge" if host_tools_exist else ("none" if config.network_disabled else "bridge")
         container_run_kwargs = {
+            "log_config": log_config,
             "mem_limit": f"{config.memory_limit_mb}m",
             "cpu_period": 100000,
             "cpu_quota": int(config.cpu_quota * 100000),
@@ -3186,13 +3194,14 @@ class SandboxPoolManager:
             container_environment.update(_ONLINE_PACKAGE_ENV)
             container_run_kwargs["environment"] = container_environment
         workspace_root = config.extra_kwargs.get("workspace_root")
-        mapping = config.bind_workspace()
+        mapping = config.docker_workspace()
         if mapping is not None:
             from docker.types import Mount
 
-            mapping.host_root.mkdir(parents=True, exist_ok=True)
+            if not config.docker_workspace_source:
+                Path(mapping.source).mkdir(parents=True, exist_ok=True)
             container_run_kwargs["mounts"] = [Mount(
-                source=str(mapping.host_root), target=str(mapping.container_root), type="bind",
+                source=mapping.source, target=str(mapping.target), type="bind",
             )]
             container_run_kwargs["labels"] = {"com.nexent.workspace": mapping.mount_id}
         elif workspace_root:

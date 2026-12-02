@@ -31,7 +31,8 @@ def test_executor_registration_owns_sandbox_and_keeps_self_out_of_bindings(mocke
     build = mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor", return_value=executor)
     config = SandboxConfig(level=SandboxLevel.DOCKER)
     adapter = JiuwenAdapter(SimpleNamespace(
-        agent_config=SimpleNamespace(name="files"), tool_call_timeout_seconds=900, sandbox_config=config,
+        agent_config=SimpleNamespace(name="files", response_mode="chat"),
+        tool_call_timeout_seconds=900, sandbox_config=config,
     ))
     adapter.scope = RunCancellationScope()
     adapter.text_protocol = text_mode
@@ -104,8 +105,9 @@ def test_saved_tool_cannot_replace_runtime_owned_execution_entry(saved_profile, 
 
 @pytest.mark.parametrize("class_name", ["ReadSkillMdTool", "ReadSkillConfigTool", "RunSkillScriptTool"])
 @pytest.mark.parametrize("authorized", [None, [], ["docx"]])
-def test_native_skill_rail_requires_explicit_snapshot_for_every_skill_tool(class_name, authorized, tmp_path):
-    adapter = JiuwenAdapter(SimpleNamespace(agent_config=SimpleNamespace(name="files")))
+def test_native_skill_rail_requires_explicit_snapshot_for_every_skill_tool(class_name, authorized, tmp_path, mocker):
+    adapter = JiuwenAdapter(SimpleNamespace(agent_config=SimpleNamespace(name="files", response_mode="chat")))
+    preload = mocker.patch("nexent.core.agents.cores.jiuwen.adapter.import_module")
     params = {"local_skills_dir": str(tmp_path)}
     if authorized is not None:
         params["authorized_skill_names"] = authorized
@@ -118,3 +120,6 @@ def test_native_skill_rail_requires_explicit_snapshot_for_every_skill_tool(class
         assert len(rails) == bool(authorized)
         if rails:
             assert rails[0]._names == frozenset({"docx"})
+            preload.assert_called_once_with("nexent.skills")
+    if not authorized:
+        preload.assert_not_called()

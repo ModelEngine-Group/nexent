@@ -59,6 +59,22 @@ def test_confirmation_commits_one_response_and_exact_retry_is_idempotent(confirm
     assert confirmation_store.execute(text("SELECT count(*) FROM nexent.conversation_message_t")).scalar() == 2
 
 
+def test_load_creation_confirmation_requires_the_owned_user_message_and_unit(confirmation_store):
+    first = creation_mode.save_creation_response(1, response(), "Confirmed", "owner")
+    message_id = first["message_id"]
+
+    saved = creation_mode.read_creation_response(message_id, "owner")
+    assert saved.conversation_id == 1
+    assert json.loads(saved.unit_content) == first["clarification_response"]
+    assert creation_mode.read_creation_response(message_id, "another") is None
+    assert creation_mode.read_creation_response(10, "owner") is None
+
+    confirmation_store.execute(text("UPDATE nexent.conversation_message_unit_t SET delete_flag='Y' "
+                                    "WHERE message_id=:message_id"), {"message_id": message_id})
+    confirmation_store.commit()
+    assert creation_mode.read_creation_response(message_id, "owner") is None
+
+
 @pytest.mark.parametrize("variant", ["foreign", "stopped", "wrong_form", "wrong_unit", "creation_mode"])
 def test_ineligible_confirmation_never_writes(confirmation_store, variant):
     raw = response().model_dump()

@@ -174,9 +174,13 @@ def test_jiuwen_requires_agreement_between_gateway_and_service_containers(tmp_pa
 
 
 @pytest.mark.parametrize("variant", ["docker-compose.yml", "docker-compose.prod.yml"])
-def test_runtime_workspace_mount_keeps_the_named_volume_as_default(variant):
+def test_runtime_workspace_mount_matches_the_docker_sandbox_source(variant):
     compose = yaml.safe_load((REPO / "deploy/docker/compose" / variant).read_bytes())
-    assert "nexent_agent_workspace:/mnt/nexent/workdir" in compose["services"]["nexent-runtime"]["volumes"]
+    runtime = compose["services"]["nexent-runtime"]
+    assert "${ROOT_DIR}/agent-workspace:/mnt/nexent/workdir" in runtime["volumes"]
+    assert runtime["environment"]["NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE"] == "${ROOT_DIR}/agent-workspace"
+    overlay = yaml.safe_load((REPO / modes.TFP_OVERRIDE).read_bytes())["services"]["nexent-runtime"]
+    assert overlay["environment"]["NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE"] == overlay["environment"]["AGENT_WORKSPACE_ROOT"]
 
 
 @pytest.mark.parametrize("configuration", ["same", "wrong-project", "wrong-root", "different-hash"])
@@ -384,6 +388,31 @@ def test_mode_verification_authenticates_via_gateway(tmp_path, monkeypatch, mode
         assert json.loads(receipt)["aidp_enabled"] is True
         assert "fixture-token" not in receipt
     assert [request.method for request in requests[:2]] == ["POST", "GET"]
+
+
+def test_a2a_retry_profile_verifies_timeout_and_restoration(tmp_path, monkeypatch):
+    switch = modes.ModeSwitch(REPO, tmp_path, tmp_path, {}, {}, None)
+    switch.a2a_retry_requested = True
+
+    async def deployment_mode():
+        return {"enable_aidp_knowledge": False}
+
+    management_env = ["A2A_AGENT_INVOCATION_TIMEOUT_SECONDS=900"]
+    monkeypatch.setattr(switch, "_gateway_deployment_mode", deployment_mode)
+    monkeypatch.setattr(modes.time, "sleep", lambda _: None)
+    monkeypatch.setattr(modes.subprocess, "check_output", lambda *_args, **_kwargs: json.dumps([
+        {"Name": "/nexent-config", "Config": {"Env": management_env}},
+        {"Name": "/nexent-runtime", "Config": {"Env": []}},
+    ]))
+
+    with pytest.raises(RuntimeError, match="mode mismatch"):
+        switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "3"}, "a2a-retry-timeout")
+    management_env[:] = ["A2A_AGENT_INVOCATION_TIMEOUT_SECONDS=3"]
+    switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "3"}, "a2a-retry-timeout")
+    with pytest.raises(RuntimeError, match="mode mismatch"):
+        switch.verify({}, "restore-local")
+    management_env.clear()
+    switch.verify({}, "restore-local")
 
 
 @pytest.mark.asyncio

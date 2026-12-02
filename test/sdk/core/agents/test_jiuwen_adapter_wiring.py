@@ -12,6 +12,7 @@ import pytest
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
+from nexent.core.agents.cores.jiuwen.parallel import ResourceAccess
 from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.concurrency.cancellation import RunTerminated
@@ -60,6 +61,7 @@ def test_prepare_registers_agent_cards_separately_from_tools(adapter, mocker, te
     adapter.run_info.agent_config.worker_agents = [child]
     adapter.tool_configs, adapter.visible_tool_names = tools, {"lookup", "child", "remote", "parallel_executor"}
     external = SimpleNamespace(invocation_name="remote", description="Remote", name="Remote", agent_id=9,
+                               url="https://fixture.invalid/agent", protocol_type="JSONRPC",
                                to_a2a_agent_info=Mock(return_value="external-info"))
     adapter.external_agents = [external]
     local, worker = Mock(), Mock()
@@ -150,7 +152,7 @@ def test_prepare_registers_agent_cards_separately_from_tools(adapter, mocker, te
         assert delegate.card.id.startswith(adapter.owner_id)
         assert adapter.events.local_tool_schemas[delegate.card.name] == delegate.card.input_params
         assert delegate.parent_session == adapter.session_id
-        assert call.kwargs == {"parallel_safe": False}
+        assert call.kwargs == {"parallel_safe": not text_protocol and delegate.card.name == "remote"}
     card, terminal = native.ability_manager.add_ability.call_args.args
     assert card.name == adapter.clarification.name
     with pytest.raises(RuntimeError, match="escaped the model boundary"):
@@ -212,17 +214,27 @@ def test_parallel_registration_limits_calls_to_authorized_bindings(adapter, mock
         scheduler.forward.assert_not_called()
 
 
-@pytest.mark.parametrize("visible", [False, True])
-def test_mcp_connection_uses_only_visible_authorized_tools_and_resolved_deadlines(adapter, mocker, visible):
+@pytest.mark.parametrize("visible,parallel_access,text_protocol", [
+    (False, None, False),
+    (True, None, False),
+    (True, ResourceAccess("remote", "fixture"), False),
+    (True, ResourceAccess("remote", "fixture"), True),
+])
+def test_mcp_connection_uses_only_visible_authorized_tools_and_resolved_deadlines(
+    adapter, mocker, visible, parallel_access, text_protocol,
+):
     allowed = ToolConfig(name="lookup", class_name="Lookup", source="mcp")
     hidden = ToolConfig(name="hidden", class_name="Hidden", source="mcp")
     adapter.tool_configs, adapter.visible_tool_names = [allowed, hidden], {"lookup"} if visible else set()
+    adapter.text_protocol = text_protocol
+    abilities = adapter.native_agent.ability_manager
+    abilities.resource_accesses = {}
     adapter.run_info.mcp_host = ["http://fixture.invalid/mcp"]
     adapter.run_info.user_context = {"user_id": "captured", "tenant_id": "tenant"}
     collection = MagicMock()
     from openjiuwen.core.foundation.tool import ToolCard
     card = ToolCard(name="lookup", description="Remote lookup", properties={"provider": "fixture"})
-    collection.__enter__.return_value.tools = [SimpleNamespace(card=card)]
+    collection.__enter__.return_value.tools = [SimpleNamespace(card=card, parallel_access=parallel_access)]
     adapter.run_info.tool_call_timeout_seconds = 900
     owner = mocker.patch("nexent.core.agents.cores.jiuwen.mcp.JiuwenMCPCollection", return_value=collection)
     adapter._connect_mcp()
@@ -234,9 +246,17 @@ def test_mcp_connection_uses_only_visible_authorized_tools_and_resolved_deadline
     assert values["authorized_tools"] == [allowed] and values["user_context"] == adapter.run_info.user_context
     assert values["server_parameters"] == adapter.run_info.mcp_host
     assert values["cancellation_scope"] is adapter.scope and values["connect_timeout_seconds"] == 10.0
-    adapter.native_agent.ability_manager.add_ability.assert_called_once_with(
-        card, collection.__enter__.return_value.tools[0])
+    abilities.add_ability.assert_called_once_with(card, collection.__enter__.return_value.tools[0])
     assert card.properties == {"provider": "fixture", "resilience": {"timeout_s": 900}}
+    allowed_to_overlap = not text_protocol and parallel_access is not None
+    assert card.parallel_safe is allowed_to_overlap
+    if allowed_to_overlap:
+        assert set(abilities.resource_accesses) == {"lookup"}
+        assert abilities.resource_accesses["lookup"]({}) == (parallel_access,)
+        abilities.dispatch_tools.add.assert_called_once_with("lookup")
+    else:
+        assert not abilities.resource_accesses
+        abilities.dispatch_tools.add.assert_not_called()
 
 
 @pytest.mark.asyncio

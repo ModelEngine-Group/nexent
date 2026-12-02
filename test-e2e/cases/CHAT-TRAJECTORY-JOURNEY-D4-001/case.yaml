@@ -117,7 +117,6 @@ case:
     description: 清理不受列表用户/Agent筛选影响，SU须在弹窗选择租户，POST包含目标tenant_id且不含path；OPS固定本租户；未确认不发请求，执行中不显示停止入口且不能关闭或通过Esc取消，自动续批，部分失败不显示全部完成并保留弹窗，全部批次成功且无待处理/失败项时自动关闭弹窗并刷新列表，零删除也关闭；释放独占浏览器和路由资源。
     steps:
     - 6
-    - 8
     expected_results:
     - 6
     forbidden_side_effects:
@@ -135,6 +134,8 @@ case:
     - 8
     expected_results:
     - 8
+    forbidden_side_effects:
+    - 2
   source:
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md
     acceptance_criteria:
@@ -152,11 +153,13 @@ case:
     - AC-013
     - AC-SCHEDULE-01
     blocked_reason: >-
-      The fixed browser journey covers only part of the contract. Delayed
-      facet, snapshot and body reads, in-page identity changes, capture gaps
-      and storage failures, full byte and cache budgets, cross-tenant list
-      scope, cleanup transport failures and conversation switching remain
-      incomplete. Formal activation requires a complete audited browser run.
+      The fixed browser journey includes stale list and facet cancellation,
+      snapshot and body cancellation on conversation changes, storage retry,
+      and cleanup continuation after a transport failure. It still needs the
+      conversation viewer to render capture-gap reasons. The fixed journey
+      also lacks in-page identity changes, chat draft preservation,
+      cross-tenant list scope, and full wire-size and cache-budget assertions.
+      Formal activation requires a complete audited browser run.
   execution:
     profiles:
     - name: mock
@@ -169,6 +172,8 @@ case:
   - 延迟旧列表/facet/snapshot/正文响应并切换过滤/身份；归档新执行后触发焦点再显式查询。
   - 查看未归档/未采集/过期/缺口/损坏/存储故障/snapshot_reset，使用普通角色直接访问。
   - 明确租户后输入7天确认清理，检查多批固定截止和累计统计，模拟pending/failed及错误重试；关闭/切租户/离开。
+  - 查看同一会话的失败和成功轮次并切换会话，核对跨轮节点和迟到请求。
+  - 保存并重读定时清理策略，验证租户范围、输入、错误重试及手动清理隔离。
   final_business_result:
   - 管理员通过用户、智能体和会话ID检查历史轨迹；不需要实时读取或重放，普通用户不可进入。
   - 管理员可按天数主动清理并看到真实批次结果；新运行、聊天和范围外文件保持。

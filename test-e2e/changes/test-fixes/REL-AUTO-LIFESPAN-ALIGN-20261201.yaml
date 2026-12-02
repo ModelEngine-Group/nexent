@@ -1,0 +1,48 @@
+schema_version: '1.0'
+change:
+  change_id: REL-AUTO-LIFESPAN-ALIGN-20261201
+  change_type: test-fix
+  title: Align REL-AUTO lifespan acceptance with the northbound-owned startup chain
+  description: >-
+    Acceptance-modified repair of REL-AUTO-AF6CA560E762D682 from the Nov 23 batch. The
+    product removed workbench startup backfill entirely (schedule_workbench_main_backfill
+    no longer exists), moved upload cleanup into recover_northbound_tasks_on_startup
+    (per CONFIG/NORTHBOUND owner), and moved thread-manager start/default-registration/
+    shutdown ownership into northbound_lifespan, which config_lifespan now nests. The
+    startup chain also gained outlet migration, automation recovery and the prepared-turn
+    lifespan. AC-01, step 1, expected result 1, test_data and the feature description are
+    updated to the current chain; the workbench_enabled parameter is retired. The fixture
+    and startup_probe patch the actual current lookup sites (northbound_application
+    manager and default registration, system configuration runtime, management.recovery
+    northbound/upload boundaries, application-bound recover_config_tasks and
+    start_eval_maintenance, automation scheduler, prepared_turn, creator_runtime stream
+    shutdown, NEXENT_RECOVERY_MODE=startup) and add the model-tool-io lane used by
+    run_blocking. All seven acceptance obligations keep real execution proof; the
+    recovery-fault ordering assertion now reflects that northbound upload cleanup
+    precedes config task recovery.
+  affected_features:
+    existing: []
+    added: []
+    modified: [V5-REL-AUTO-AF6CA560E762D682]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [REL-AUTO-AF6CA560E762D682]
+    retired: []
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: >-
+      The change is confined to test-e2e case assets (contract, script, probe, binding);
+      no product code changed. The product evolution being aligned to shipped through
+      #4358 and the northbound lifespan refactor with their own UT.
+  notes: >-
+    Acceptance change rationale: the retired workbench backfill is a deliberate product
+    removal, not a defect, so the case contract is updated rather than weakened silently;
+    startup validation, readiness, forced-restart recovery and shutdown guarantees are
+    preserved unchanged (AC-02..AC-07). Verified 2026-12-01 through run_cases.py on the
+    local stack: 12 tests pass in 286 s including three real Uvicorn fault/replacement
+    subprocess cycles; acceptance-execution maps all seven obligations after the binding
+    rename to test_startup_order_and_recovery_boundaries. Responsibility routing resolves
+    through the feature's existing 系统管理 category with no new mapping.

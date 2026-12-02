@@ -4,7 +4,16 @@ implementations:
 - framework: playwright
   file: test.spec.ts
   selector: PW-RESOURCE-01
-notes: V5 source binding migrated; runtime parity is not yet certified.
+acceptance_bindings:
+  AC-01:
+  - PW-RESOURCE-01
+  AC-02:
+  - PW-RESOURCE-01
+  AC-03:
+  - PW-RESOURCE-01
+notes: V5 source binding migrated; runtime parity is not yet certified. Fixed D4
+  journeys report outcomes under the Case ID, so each obligation binds to it and
+  relies on the complete journey/step audit.
 preparation:
   families: []
   anchors: true

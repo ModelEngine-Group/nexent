@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { expect, type FileChooser, type Locator, type Page, type Request, type Response } from "playwright/test";
+import { expect, type FileChooser, type Locator, type Page, type Response } from "playwright/test";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appPath } from "../runner/runtime-config";
@@ -198,6 +198,7 @@ export class ChatPage {
       rawConversationId = requestBody?.conversation_id === undefined ? undefined : String(requestBody.conversation_id);
     }
     const conversationId = Number(rawConversationId);
+    this.lastRunConversationId = undefined;
     if (Number.isInteger(conversationId) && conversationId > 0) {
       this.lastRunConversationId = conversationId;
       this.lastServerConversationId = conversationId;
@@ -259,50 +260,35 @@ export class ChatPage {
   }
 
   async waitForCompletion(timeout = 300_000, options: CompletionOptions = {}): Promise<void> {
-    // Wait for the SSE response body to end, not just for an early completion
-    // badge: a new conversation can expose the stop-less placeholder before
-    // the final answer has rendered.
+    // Completion is proven by the rendered terminal state plus the persisted
+    // assistant status. The browser-visible SSE body can stay open behind the
+    // frontend proxy after the terminal event, so transport EOF is not a
+    // reliable completion signal; a stop-less placeholder never shows the
+    // completion badge that the first check requires.
     const deadline = performance.now() + timeout;
     const remaining = (phase: string): number => {
       const ms = Math.ceil(deadline - performance.now());
       if (ms <= 0) throw new ChatCompletionTimeoutError(phase, timeout);
       return ms;
     };
-    const run = this.lastRunResponse;
-    if (run) {
-      const phase = "SSE response completion (/api/agent/run)";
-      const request = run.request();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let reportFailure!: (error: string) => void;
-      const failed = new Promise<string>(resolve => { reportFailure = resolve; });
-      const onFailed = (candidate: Request) => {
-        if (candidate === request) reportFailure(candidate.failure()?.errorText ?? "request failed");
-      };
-      this.page.on("requestfailed", onFailed);
-      try {
-        // A short browser subscription can already be cancelled when this wait starts.
-        if (request.failure()) onFailed(request);
-        const expires = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new ChatCompletionTimeoutError(phase, timeout)), remaining(phase));
-        });
-        const failure = await Promise.race([failed, run.finished().then(error => error?.message), expires]);
-        if (failure === "net::ERR_ABORTED" && options.confirmAbortedRunInHistory) {
-          await this.confirmAbortedTurn(run, Math.min(30_000, remaining("persisted completion")));
-          await expect(this.completionIndicator()).toBeVisible({ timeout: remaining("UI completion") });
-        } else if (failure) {
-          throw new Error(`Agent run SSE request failed: ${failure}`);
-        }
-      } finally {
-        clearTimeout(timer);
-        this.page.off("requestfailed", onFailed);
-      }
-    }
     const uiTimeout = () => remaining("UI completion");
     const last = this.assistantMessages().last();
     await expect(last).toContainText(/已完成|Completed|失败|Error/i, { timeout: uiTimeout() });
     await expect(this.stopControl()).toHaveCount(0, { timeout: uiTimeout() });
     await expect.poll(async () => (await last.innerText()).trim(), { timeout: uiTimeout() })
       .not.toMatch(/Thinking\.\.\.|思考中/);
+    await expect.poll(async () => {
+      const { ok, status, payload } = await this.readConversation(this.currentConversationId());
+      if (!ok) return `history_unavailable_${status}`;
+      const history = payload.data?.[0];
+      if (history?.streaming_message?.status === "streaming") return "streaming";
+      const assistant = history?.message?.filter((item: any) => item.role === "assistant").at(-1);
+      return assistant?.status || "missing";
+    }, { timeout: uiTimeout(), intervals: [500, 1000, 2000] }).toMatch(/^(stopped|completed|failed)$/);
+    const run = this.lastRunResponse;
+    if (options.confirmAbortedRunInHistory && run?.request().failure()?.errorText === "net::ERR_ABORTED") {
+      await this.confirmAbortedTurn(run, Math.min(30_000, remaining("persisted completion")));
+    }
   }
 
   private async confirmAbortedTurn(run: Response, timeout: number): Promise<void> {

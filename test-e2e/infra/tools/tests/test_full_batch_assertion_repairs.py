@@ -322,7 +322,9 @@ function load(file) {
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const resolve=(name)=>name==='playwright/test'?require(PACKAGE+'/test'):
   name.includes('runtime-config')?{appPath:x=>x}:
-  name==='./atomic-file'?load('test-e2e/infra/automation/d4/runner/atomic-file.ts'):require(name);
+  name==='./atomic-file'?load('test-e2e/infra/automation/d4/runner/atomic-file.ts'):
+  name==='../runner/generation-progress'?load('test-e2e/infra/automation/d4/runner/generation-progress.ts'):
+  require(name);
  new Function('require','module','exports',source)(resolve,mod,mod.exports);
  return mod.exports;
 }
@@ -334,11 +336,12 @@ function load(file) {
  assert.equal(kind.call({},Object.assign(new Error('dependency'),{name:'DependencyFailure'})),'BLOCKED_BY_DEPENDENCY');
  const browser=await chromium.launch({headless:true});
  let phase='setup';
+ let runEvent = {type:'model_output_thinking', content:'not an answer'};
  const deadline=setTimeout(()=>{console.error('debug fixture stalled: '+phase);void browser.close();},18000);
  const server=require('node:http').createServer((request,response)=>{
   response.writeHead(200,{'Content-Type':request.url.startsWith('/api/')?'text/event-stream':'text/html'});
   if(request.url==='/api/agent/run'){
-   response.write('data: {"type":"model_output_thinking","content":"not an answer"}\n\n');
+   response.write('data: ' + JSON.stringify(runEvent) + '\n\n');
    setTimeout(()=>response.end('data: [DONE]\n\n'),250);
   } else response.end(request.url.startsWith('/api/')?'data: [DONE]\n\n':'<html><body></body></html>');
  });
@@ -373,6 +376,13 @@ function load(file) {
   phase='empty answer';
   await assert.rejects(agents.sendDebug('empty','MISSING'),{name:'ProductFailure'});
   assert(Date.now()-emptyStart<10000,'Completed empty answer must not poll for five minutes');
+  phase='model TLS error';
+  runEvent = {type:'error', content:'The model service TLS connection failed.'};
+  await assert.rejects(agents.sendDebug('empty','MISSING'), error => {
+   assert.match(error.message, /Agent Debug: model service TLS connection or certificate verification failed/);
+   assert.equal(kind.call({currentKind:'steps'}, error), 'FAIL');
+   return true;
+  });
  } finally { phase='cleanup'; await browser.close(); await new Promise(resolve=>server.close(resolve)); clearTimeout(deadline); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
@@ -469,23 +479,31 @@ def test_chart_restore_uses_only_its_owned_conversation_label():
     script = r'''
 const assert=require('node:assert/strict'),fs=require('node:fs'),ts=require(__TS_PATH__);
 let pending,handlers,cleanup,title,seeded=false,opened=false,deleted=false;
-const page={request:{post:async(path,options)=>{
- assert.equal(path,'/api/conversation/rename');assert.equal(options.data.conversation_id,7);
- title=options.data.name;assert.equal(title,'chart-fixture');return {ok:()=>true,json:async()=>({code:0})};
-},get:async(path)=>{
- assert.equal(path,'/api/conversation/7');return {ok:()=>true,json:async()=>({data:[
-  {conversation_id:8,message:[{role:'assistant',message_id:88}]},
-  {conversation_id:7,message:[{role:'assistant',message_id:90}]},
- ]})};
-}},on:()=>{},reload:async()=>{assert.equal(seeded,true);}};
+const page={evaluate:async(callback,args)=>{
+ const execute=new Function('fetch','args','return ('+callback.toString()+')(args)');
+ return execute(async(path,options)=>{
+  assert.equal(path,'/api/conversation/rename');assert.equal(options.method,'POST');
+  const body=JSON.parse(options.body);
+  assert.equal(body.conversation_id,7);title=body.name;assert.equal(title,'chart-fixture');
+  return {status:200,json:async()=>({code:0})};
+ },args);
+},on:()=>{},reload:async()=>{assert.equal(seeded,true);}};
 const expect=value=>({toBe:other=>assert.equal(value,other),toBeGreaterThan:other=>assert(value>other)});
 const modules={
  'journey':{journey:(id,fn)=>pending=fn({page,expect,contract:{deferCleanup:fn=>cleanup=fn}})},
  'scenario':{executeFixedScenario:async(context,value)=>{handlers=value;}},
  'runtime-config':{runToken:()=> 'fixture'},'sessions':{},'assets':{},
  'chat.page':{ChatPage:class{
-  async sendAndWait(){} currentConversationId(){return 7;}
+  async startMessage(){} async waitForDisplayedCompletion(){}
+  registerOwnedConversation(caseId){
+   assert.equal(caseId,'PW-CHART-01');cleanup=()=>this.deleteConversationById(7);return 7;
+  }
+  async sendAndWaitForDisplayedCompletion(){} currentConversationId(){return 7;}
   currentThreadTitle(){throw new Error('duplicate default titles must not select shared history');}
+  async readConversation(id){assert.equal(id,7);return {status:200,payload:{data:[
+   {conversation_id:8,message:[{role:'assistant',message_id:88}]},
+   {conversation_id:7,message:[{role:'assistant',message_id:90}]},
+  ]}};}
   async persistedThreadTitle(id){assert.equal(id,7);return title;}
   async openThread(label,occurrence){assert.equal(label,title);assert.equal(occurrence,undefined);opened=true;}
   async deleteConversationById(id){assert.equal(id,7);deleted=true;}
@@ -496,7 +514,7 @@ const source=ts.transpileModule(fs.readFileSync(__SOURCE_PATH__,'utf8'),{compile
 new Function('require','module','exports',source)(name=>name==='node:child_process'?{
  execFileSync:(python,args)=>{assert.equal(args[args.indexOf('--conversation-id')+1],'7');assert.equal(args[args.indexOf('--message-id')+1],'90');seeded=true;}
 }:modules[name.split('/').pop()]||require(name),mod,mod.exports);
-(async()=>{await pending;await handlers.steps[9]();assert.equal(opened,true);await cleanup();assert.equal(deleted,true);})()
+(async()=>{await pending;await handlers.steps[0]();await handlers.steps[9]();assert.equal(opened,true);await cleanup();assert.equal(deleted,true);})()
  .catch(error=>{console.error(error);process.exitCode=1;});
 '''
     for name, value in [('__TS_PATH__', ROOT / 'frontend/node_modules/typescript/lib/typescript.js'),

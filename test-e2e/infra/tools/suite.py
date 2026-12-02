@@ -214,6 +214,49 @@ def runtime_blocks(repo, home, records, *, environment=None):
     return blocked
 
 
+def _ensure_ops_monitoring_runtime(repo, records, blocked_runtime, directory):
+    """Start the shared isolated Ops monitoring environment once per batch.
+
+    Returns the running runtime on success (the caller cleans it up in the
+    batch ``finally``).  On failure the three monitoring cases are marked
+    blocked and any partially-created resources are reclaimed immediately;
+    every other case keeps executing.
+    """
+    automation = str(repo / "test-e2e/infra/automation")
+    if automation not in sys.path:
+        sys.path.insert(0, automation)
+    from shared.ops_monitoring_runtime import (
+        OpsMonitoringRuntime, eligible_monitoring_cases, monitoring_block_rows,
+    )
+    monitoring = eligible_monitoring_cases(records, blocked=set(blocked_runtime))
+    if not monitoring:
+        return None
+    runtime = OpsMonitoringRuntime(repo, record_dir=directory / "ops-monitoring")
+    try:
+        runtime.start()
+        return runtime
+    except Exception as exc:
+        reason = f"Isolated Ops monitoring environment unavailable: {type(exc).__name__}: {str(exc)[:500]}"
+        rows = monitoring_block_rows(records, reason)
+        for case_id, problems in rows.items():
+            blocked_runtime.setdefault(case_id, []).extend(problems)
+        save(directory / "d0/ops-monitoring-runtime.json", {
+            "schema_version": 1, "ready": False, "reason": reason, "blocked_cases": sorted(rows),
+        })
+        try:
+            runtime.cleanup()
+        except Exception:
+            pass
+        return None
+    except BaseException:
+        # KeyboardInterrupt / SystemExit must terminate the batch, never become a
+        # dependency block.  Reclaim this batch's resources first and re-raise.
+        try:
+            runtime.cleanup()
+        except Exception:
+            pass
+        raise
+
 
 
 def execute_hooks(name, settings, repo, home, directory, env):
@@ -693,6 +736,7 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
         save(directory / "asset-validation.json", validation_report)
     reused_rows = {row["case_id"]: row for row in resume["rows"]} if resume else {}
     rows, error = [], None
+    ops_runtime = None
     previous_handler = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     state = {"status": "RUNNING", "started_at": now(), "stages": {f"D{i}": "PENDING" for i in range(7)}}
     save(directory / "status.json", state)
@@ -734,6 +778,7 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
         blocked_runtime = runtime_blocks(repo, home, records, environment=env)
         for case_id, problems in blocked_assets.items():
             blocked_runtime.setdefault(case_id, []).extend(problems)
+        ops_runtime = _ensure_ops_monitoring_runtime(repo, records, blocked_runtime, directory)
         save(directory / "d0/runtime-preflight.json", {"blocked_cases": blocked_runtime})
         workers = settings.get("d1_case_workers", 1) if deployment_profile in {None, "local"} else 1
 
@@ -806,7 +851,8 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
                     case_dir = directory / "cases" / case_id
                     if completed_worker is None:
                         command, log, timeout = case_worker_command(record, home, directory, settings)
-                        with case_worker_environment(record, env) as worker_env:
+                        case_env = ops_runtime.case_environment(case_id, env) if ops_runtime is not None else env
+                        with case_worker_environment(record, case_env) as worker_env:
                             code = logged(command, repo, worker_env, log, timeout)
                     else:
                         code, case_started_at, duration = completed_worker
@@ -876,6 +922,12 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
                     cleanup = 2
                 if cleanup:
                     error = error or "TFP worker stopped before owned asset cleanup could complete"
+        if ops_runtime is not None:
+            try:
+                if not ops_runtime.cleanup():
+                    error = error or "Ops monitoring runtime cleanup failed; inspect ops-monitoring/cleanup-record.json"
+            except Exception as exc:
+                error = error or f"Ops monitoring runtime cleanup failed: {type(exc).__name__}"
         summary = finalize(directory, report_records, rows, error, environment=env)
         for stage, status in state["stages"].items():
             if status in {"PENDING", "RUNNING"}:

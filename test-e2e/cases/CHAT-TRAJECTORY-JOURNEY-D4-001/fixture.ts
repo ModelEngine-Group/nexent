@@ -3,6 +3,7 @@
 import type { Page, Request } from "playwright/test";
 
 export const bodyChunkBytes = 64 * 1024;
+export const archivedConversationId = "9223372036854775807";
 
 export const modelInput = JSON.stringify({
   model: "DeepSeek",
@@ -43,9 +44,15 @@ export async function installTrajectoryFixture(
     cleanups: [] as Record<string, unknown>[],
     writes: [] as string[],
     failure: "",
+    contentExpired: false,
     availability: "available",
     delayedList: null as {
       id: string;
+      wait: Promise<void>;
+      release: () => void;
+    } | null,
+    delayedRead: null as {
+      matches: (url: URL) => boolean;
       wait: Promise<void>;
       release: () => void;
     } | null,
@@ -54,6 +61,8 @@ export async function installTrajectoryFixture(
     cleanupPaused: false,
     releaseCleanup: null as (() => void) | null,
     cleanupPartial: true,
+    failCleanupContinuation: false,
+    cleanupEmpty: false,
     multiRound: false,
     segmentCount: 1,
     schedules: {} as Record<
@@ -218,6 +227,8 @@ export async function installTrajectoryFixture(
       });
       return;
     }
+    const delayed = state.delayedRead;
+    if (delayed?.matches(url)) await delayed.wait;
     if (path.endsWith("/trajectory/cleanup/schedule")) {
       if (request.method() === "PUT") {
         const payload = request.postDataJSON();
@@ -272,6 +283,7 @@ export async function installTrajectoryFixture(
     } else if (path.endsWith("/trajectory/records")) {
       state.records.push(url);
       const facet = url.searchParams.get("facet");
+      const facetSearch = url.searchParams.get("search");
       const idQuery = url.searchParams.get("id_query");
       const delayed = state.delayedList;
       if (!facet && delayed && delayed.id === idQuery) await delayed.wait;
@@ -279,6 +291,7 @@ export async function installTrajectoryFixture(
       const owner = url.searchParams.get("target_user_id");
       const recordedRow = {
         ...row,
+        ...(state.multiRound ? { round_count: 2, execution_count: 2 } : {}),
         ...(owner === "alternate-owner"
           ? { user_id: owner, user_name: "Alternate Owner" }
           : {}),
@@ -335,8 +348,10 @@ export async function installTrajectoryFixture(
                   recordedRow,
                   {
                     ...row,
-                    conversation_id: "9223372036854775807",
+                    conversation_id: archivedConversationId,
                     conversation_title: "Newly archived execution",
+                    root_agent_name: "Archive assistant",
+                    trajectory_id: "archived-execution",
                   },
                 ]
               : [recordedRow],
@@ -357,18 +372,40 @@ export async function installTrajectoryFixture(
               coverage: { complete: true },
             },
           };
+      if (facet === "users" && facetSearch) {
+        data = {
+          items: [
+            {
+              id: `searched:${facetSearch}`,
+              name: facetSearch,
+              tenant_id: "tenant",
+              tenant_name: "Fixture Tenant",
+            },
+          ],
+          next_cursor: null,
+        };
+      }
     } else if (/\/trajectory\/conversations\/[^/]+$/.test(path)) {
       state.reads.push(url);
+      const archived = path.endsWith(`/${archivedConversationId}`);
       const second = url.searchParams.get("cursor") === "second-round";
       data = {
-        snapshot_id: "conversation-snapshot",
-        conversation_id: row.conversation_id,
+        snapshot_id: archived
+          ? "archive-conversation-snapshot"
+          : "conversation-snapshot",
+        conversation_id: archived
+          ? archivedConversationId
+          : row.conversation_id,
         availability: state.availability,
         coverage: { complete: true },
         active_execution_count: 0,
         executions: [
           {
-            trajectory_id: second ? "execution-2" : "execution",
+            trajectory_id: archived
+              ? "archived-execution"
+              : second
+                ? "execution-2"
+                : "execution",
             round_no: second ? 2 : 1,
             turn_no: second ? 2 : 1,
             root_agent_id: "12",
@@ -379,13 +416,21 @@ export async function installTrajectoryFixture(
             matches_filters: !second,
           },
         ],
-        next_cursor: state.multiRound && !second ? "second-round" : null,
+        next_cursor:
+          state.multiRound && !second && !archived ? "second-round" : null,
       };
     } else if (path.endsWith("/snapshot")) {
       state.reads.push(url);
       if (state.failure) {
+        const status =
+          state.failure === "content_expired"
+            ? 410
+            : state.failure === "storage_unavailable"
+              ? 503
+              : 409;
+        if (status === 503) expectMock5xx(request, status);
         await route.fulfill({
-          status: state.failure === "content_expired" ? 410 : 409,
+          status,
           json: { detail: { code: state.failure } },
         });
         return;
@@ -394,28 +439,44 @@ export async function installTrajectoryFixture(
         url.searchParams.get("cursor")?.replace("segment-", "") ?? 0,
       );
       const second = url.searchParams.get("trajectory_id") === "execution-2";
+      const archived =
+        url.searchParams.get("trajectory_id") === "archived-execution";
       data = {
-        snapshot_id: "snapshot",
-        conversation_id: row.conversation_id,
-        trajectory_id: second ? "execution-2" : row.trajectory_id,
+        snapshot_id: archived ? "archive-snapshot" : "snapshot",
+        conversation_id: archived
+          ? archivedConversationId
+          : row.conversation_id,
+        trajectory_id: archived
+          ? "archived-execution"
+          : second
+            ? "execution-2"
+            : row.trajectory_id,
         root_node_id: "root",
-        nodes: second
-          ? [makeNode("root", null, "agent", "重试成功")]
-          : segment
+        nodes:
+          second || archived
             ? [
                 makeNode(
-                  `later-${segment}`,
                   "root",
-                  "tool",
-                  `Later tool ${segment}`,
+                  null,
+                  "agent",
+                  archived ? "Archive assistant" : "重试成功",
                 ),
               ]
-            : state.segmentCount > 1
-              ? fullSegment
-              : nodes,
+            : segment
+              ? [
+                  makeNode(
+                    `later-${segment}`,
+                    "root",
+                    "tool",
+                    `Later tool ${segment}`,
+                  ),
+                ]
+              : state.segmentCount > 1
+                ? fullSegment
+                : nodes,
         context_nodes: segment ? [nodes[0]] : [],
         next_cursor:
-          second || segment >= state.segmentCount
+          second || archived || segment >= state.segmentCount
             ? null
             : `segment-${segment + 1}`,
         coverage: { complete: true },
@@ -427,10 +488,10 @@ export async function installTrajectoryFixture(
       };
     } else if (path.includes("/contents/")) {
       state.reads.push(url);
-      if (state.failure) {
+      if (state.contentExpired) {
         await route.fulfill({
-          status: 409,
-          json: { detail: { code: state.failure } },
+          status: 410,
+          json: { detail: { code: "content_expired" } },
         });
         return;
       }
@@ -447,6 +508,10 @@ export async function installTrajectoryFixture(
     } else if (path.endsWith("/trajectory/cleanup")) {
       const payload = request.postDataJSON();
       state.cleanups.push(payload);
+      if (payload.cursor && state.failCleanupContinuation) {
+        await route.abort("failed");
+        return;
+      }
       if (state.cleanupPaused)
         await new Promise<void>((resolve) => {
           state.releaseCleanup = resolve;
@@ -454,14 +519,15 @@ export async function installTrajectoryFixture(
       state.releaseCleanup = null;
       data = {
         cutoff_at: "2026-11-03T01:00:00Z",
-        scanned_runs: 2,
-        deleted_runs: 1,
-        deleted_bytes: 100,
+        scanned_runs: state.cleanupEmpty ? 0 : 2,
+        deleted_runs: state.cleanupEmpty ? 0 : 1,
+        deleted_bytes: state.cleanupEmpty ? 0 : 100,
         skipped_active: 0,
         pending_runs: payload.cursor && state.cleanupPartial ? 1 : 0,
         failed_runs: payload.cursor && state.cleanupPartial ? 1 : 0,
-        next_cursor: payload.cursor ? null : "cleanup-next",
-        done: !!payload.cursor,
+        next_cursor:
+          payload.cursor || state.cleanupEmpty ? null : "cleanup-next",
+        done: !!payload.cursor || state.cleanupEmpty,
       };
     } else if (path.endsWith("/user/current_user_info")) {
       await route.fulfill({

@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: NL2AGENT-CREATION-INTENT-20261128
+  change_type: refactor
+  title: Drive NL2Agent creation with confirmed intent and tool outcomes
+  description: Use an owned Workbench confirmation or a successful model-declared complete goal to start full creation on either core. Use persisted tool outcomes to determine completion.
+  affected_features:
+    existing: [F-045]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [NL2A-COMPLETION-D3-001]
+    retired: []
+  feature_contract_changed: false
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Resolve the saved confirmation within the current actor's scope and only accept it on the first turn.
+    - Activate full creation after a successful matching context read with the complete goal.
+    - Require a verified model goal if a new name was the only field saved and intent was not declared.
+    - Continue from a premature final answer while preserving verified saves and hide any rejected final answer.
+    reason: Unit tests isolate ownership, verified context and terminal boundaries. The existing D3 case proves model dispatch, trusted receipts and persisted draft fields on both cores without an additional D1 case.
+    test_selectors:
+    - test/backend/services/test_creation_mode_confirmation.py
+    - test/backend/services/test_creation_mode_service.py
+    - test/backend/services/test_shared_creator_runtime.py
+    - test/backend/services/test_agentos_nl2agent_receipts.py
+    - test/backend/services/test_nl2agent_resource_tools.py
+    - test/sdk/core/agents/test_core_agent_final_answer_stream.py
+  notes: >-
+    The D3 fixture owns its PostgreSQL schema, Redis state, model provider, MCP listener,
+    workspace, and workers. It has no shared preparation families.

@@ -43,6 +43,7 @@ from nexent.core.agents.contracts.clarification import (
     render_question_text,
 )
 from nexent.core.agents.contracts.config import AgentVerificationConfig
+from nexent.core.agents.cores.nl2agent_prompt import GENERATION_ACTIONS
 from nexent.core.agents.cores.smolagents.context_contracts import (
     ContextRuntime,
     UnconfiguredContextRuntime,
@@ -60,6 +61,7 @@ from nexent.core.agents.cores.smolagents.output_protocol import (
     classify_model_output,
     contains_runtime_record_echo,
     extract_clarification_form,
+    extract_max_step_summary,
     has_meaningful_visible_content,
     is_raw_final_answer_candidate,
     is_stray_code_closer_only,
@@ -127,6 +129,10 @@ def _strip_reserved_metadata_keys(node: Any) -> Any:
 
 class NonterminalThoughtTurn(Exception):
     """A model turn produced visible text without an executable action."""
+
+
+class _CreatorCompletionRequired(Exception):
+    """A confirmed creator workflow still has a pending action."""
 
 
 _ACTION_FORMAT_REMINDER = (
@@ -1106,6 +1112,7 @@ Additional Args:
     ) -> ActionOutput:
         """Keep the pre-whitelist CodeAgent response and ordinary step-error flow."""
 
+        self._require_creator_completion()
         self._resolve_deferred_model_attempt(memory_step.model_output_message, accepted=True)
         outside_final = re.sub(
             r"<final_answer>.*?</final_answer>", "", str(model_output), flags=re.IGNORECASE | re.DOTALL
@@ -1163,6 +1170,7 @@ Additional Args:
         finish_reason = getattr(self.model, "last_finish_reason", None) or diagnostics.get("finish_reason")
         if finish_reason == "length":
             return False
+        self._require_creator_completion()
         self._resolve_deferred_model_attempt(memory_step.model_output_message, accepted=True)
         self._protocol_repair_messages.clear()
         self._pending_thought_continuation = False
@@ -1388,6 +1396,12 @@ Additional Args:
             tail_overlay.append(self._thought_continuation_message())
         return system_overlay, tail_overlay
 
+    def _require_creator_completion(self):
+        pending = getattr(self.observer, "pending_full_generation_action", None)
+        stage = pending() if callable(pending) else None
+        if isinstance(stage, str) and stage in GENERATION_ACTIONS:
+            raise _CreatorCompletionRequired(stage)
+
     def _step_stream(self, memory_step: ActionStep) -> Generator[Any]:
         """
         Perform one step in the ReAct framework: the agent thinks, acts, and observes the result.
@@ -1578,6 +1592,8 @@ Additional Args:
                         if not isinstance(parsed, ExecutableAction):
                             raise ValueError("Expected an executable action")
                         code_action = parsed.code
+                except _CreatorCompletionRequired:
+                    raise
                 except Exception:
                     yield self._legacy_parse_fallback(memory_step, model_output, finish_reason)
                     return
@@ -1615,6 +1631,7 @@ Additional Args:
                     raise RuntimeFinalAnswer(self._empty_model_response_hint(), "empty_model_output")
                 raise NonterminalThoughtTurn()
             if isinstance(classified_output, ExplicitFinalAnswer):
+                self._require_creator_completion()
                 self._resolve_deferred_model_attempt(
                     memory_step.model_output_message,
                     accepted=not additional_args.get("_suppress_attempt_stream", False),
@@ -1755,7 +1772,7 @@ Additional Args:
                 return
             self._resolve_deferred_model_attempt(memory_step.model_output_message, accepted=False)
             raise
-        except (AgentExecutionError, AgentGenerationError):
+        except (AgentExecutionError, AgentGenerationError, _CreatorCompletionRequired):
             raise
         except Exception:
             if legacy_code_action:
@@ -2166,6 +2183,7 @@ Additional Args:
         self._consecutive_clarification_errors = 0
         self._protocol_repair_messages: list[ChatMessage] = []
         self._pending_thought_continuation = False
+        creator_corrections = set()
         final_verification_round = 0
 
         verification_config = getattr(
@@ -2291,6 +2309,19 @@ Additional Args:
                     "runtime_final_answer",
                     final_answer_source=terminal.source,
                 )
+
+            except _CreatorCompletionRequired as error:
+                interrupted = True
+                self._resolve_deferred_model_attempt(action_step.model_output_message, accepted=False)
+                stage = str(error)
+                if stage in creator_corrections:
+                    raise ModelOutputProtocolExhaustedError(self._controlled_protocol_failure()) from error
+                creator_corrections.add(stage)
+                self._protocol_repair_messages[:] = [ChatMessage(
+                    role=MessageRole.USER,
+                    content=[{"type": "text", "text": GENERATION_ACTIONS[stage] + " " + _ACTION_FORMAT_REMINDER}],
+                )]
+                continue
 
             except DelegationError as error:
                 if self.stop_event.is_set():
@@ -2499,6 +2530,10 @@ Additional Args:
             and getattr(self.observer, "turn_complete", False) is not True
             and self.step_number == max_steps + 1
         ):
+            try:
+                self._require_creator_completion()
+            except _CreatorCompletionRequired as error:
+                raise ModelOutputProtocolExhaustedError(self._controlled_protocol_failure()) from error
             max_steps_data = json.dumps({
                 "completedSteps": self.step_number - 1,
                 "maxSteps": max_steps,
@@ -2511,8 +2546,6 @@ Additional Args:
             if getattr(self, "_delegation", None) is not None and self._delegation.pending:
                 raise ModelOutputProtocolExhaustedError("DELEGATION_REQUIRED")
             final_answer = self._handle_max_steps_reached(task)
-            if not has_meaningful_visible_content(final_answer):
-                final_answer = self._controlled_protocol_failure()
             self._record_output_protocol(
                 "runtime_final_answer",
                 final_answer_source="max_steps",
@@ -2672,64 +2705,66 @@ Additional Args:
             timing=Timing(start_time=action_step_start_time),
         )
 
-        # Track accumulated content and token usage for streaming
-        accumulated_content = []
-        total_input_tokens = 0
-        total_output_tokens = 0
-        role = None
+        strict_envelope = getattr(self, "output_protocol", "code_action") == "final_envelope"
+        no_summary_messages = {
+            "en": (
+                "The Agent reached its step limit and could not generate a summary. "
+                "Completed step results are available."
+            ),
+            "zh": "已达到步数上限，未能生成总结。已完成步骤的结果仍可查看。",
+        }
         chat_message = None
-
         try:
-            # Use streaming call (model.__call__) to generate final answer
-            # This will trigger observer.add_model_new_token() and
-            # observer.add_model_reasoning_content() in OpenAIModel
             model_kwargs: dict[str, Any] = {}
             if getattr(self.model, "supports_deferred_attempt_commit", False) is True:
                 model_kwargs["_defer_attempt_commit"] = True
             self.context_runtime.capture_request(messages, self._context_tools(), self.model)
-            chat_message = self.model(
-                messages,
-                **model_kwargs,
-            )
-
-            # Update role and content from the completed message
-            role = chat_message.role
+            chat_message = self.model(messages, **model_kwargs)
             model_output = chat_message.content or ""
-
-            # Accumulate token usage if available
-            if chat_message.token_usage:
-                total_input_tokens = chat_message.token_usage.input_tokens
-                total_output_tokens = chat_message.token_usage.output_tokens
-
         except ModelInvocationTerminalError:
             raise
-        except Exception as e:
-            # Fallback to error message if streaming fails
-            model_output = f"Error in generating final LLM output: {e}"
-            self.logger.log(f"Error in final answer generation: {e}", level=LogLevel.ERROR)
+        except Exception as exc:
+            if not strict_envelope:
+                raise ModelInvocationTerminalError(
+                    ModelErrorCode.UNKNOWN_ERROR, 1, cause=exc, public_messages=no_summary_messages,
+                ) from exc
+            self.logger.log(f"Error in final answer generation: {exc}", level=LogLevel.ERROR)
+            model_output = f"Error in generating final LLM output: {exc}"
 
-        accepted_context_response = None
-        if has_meaningful_visible_content(model_output):
-            try:
-                classified_output = classify_model_output(
-                    model_output,
-                    protocol="final_envelope",
-                    finish_reason=getattr(self.model, "last_finish_reason", None),
-                    logger=self.logger,
-                )
-                model_output = classified_output.answer
-                accepted_context_response = chat_message
-            except ModelOutputProtocolError:
-                model_output = self._controlled_protocol_failure()
-        else:
-            model_output = (
-                "The agent was unable to generate a valid response after reaching "
-                "the maximum number of steps. Please try rephrasing your request."
-            )
-            logger.warning(
-                "_handle_max_steps_reached: model returned empty content, using fallback"
-            )
+        # Publish the accepted summary text once after discarding raw streamed fragments.
         self._resolve_deferred_model_attempt(chat_message, accepted=False)
+        accepted_context_response = None
+        if strict_envelope:
+            # Preserve the structured creator's existing output contract.
+            if has_meaningful_visible_content(model_output):
+                try:
+                    model_output = classify_model_output(
+                        model_output,
+                        protocol="final_envelope",
+                        finish_reason=getattr(self.model, "last_finish_reason", None),
+                        logger=self.logger,
+                    ).answer
+                    accepted_context_response = chat_message
+                except ModelOutputProtocolError:
+                    model_output = self._controlled_protocol_failure()
+            else:
+                model_output = (
+                    "The agent was unable to generate a valid response after reaching "
+                    "the maximum number of steps. Please try rephrasing your request."
+                )
+        else:
+            model_output = extract_max_step_summary(model_output)
+            if not has_meaningful_visible_content(model_output):
+                raise ModelInvocationTerminalError(
+                    ModelErrorCode.EMPTY_RESPONSE_EXHAUSTED, 1, public_messages=no_summary_messages,
+                )
+            final_memory_step.model_output_message = ChatMessage(
+                role=MessageRole.ASSISTANT, content=model_output, token_usage=chat_message.token_usage,
+            )
+
+        usage = chat_message.token_usage if chat_message is not None else None
+        total_input_tokens = usage.input_tokens if usage else 0
+        total_output_tokens = usage.output_tokens if usage else 0
 
         # Finalize the memory step
         final_memory_step.timing.end_time = time.time()
@@ -2741,7 +2776,8 @@ Additional Args:
 
         self._finalize_step(final_memory_step)
         final_memory_step.model_output = model_output
-        final_memory_step.model_output_message = accepted_context_response
+        if strict_envelope:
+            final_memory_step.model_output_message = accepted_context_response
         self.memory.steps.append(final_memory_step)
         if accepted_context_response is not None:
             system_overlay, tail_overlay = self._context_request_overlays()

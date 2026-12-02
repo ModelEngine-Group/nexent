@@ -5,9 +5,12 @@ import hashlib
 import json
 import logging
 import time
+from contextlib import aclosing
+from http import HTTPStatus
 from os.path import basename
 from typing import Any, Dict, List, Literal, Optional
 
+from anyio import CancelScope
 from fastapi import UploadFile
 from fastapi.responses import StreamingResponse
 from nexent.core.concurrency import ManagedTaskSpec
@@ -42,6 +45,7 @@ from management.services.conversation.service import (
     update_conversation_title as update_conversation_title_service,
 )
 from management.services.model.management import list_models_for_tenant
+from management.utils.model_credentials import sanitize_model_credentials
 from contracts.runtime_metadata import (
     runtime_metadata_hash,
     validate_runtime_metadata,
@@ -51,6 +55,9 @@ from management.db.file.attachment import get_file_url, get_file_size_from_minio
 from nexent.multi_modal.utils import parse_s3_url
 
 logger = logging.getLogger("northbound_service")
+
+_SSE_HEARTBEAT_INTERVAL_SECONDS = 30.0
+_SSE_HEARTBEAT = b": keep-alive\n\n"
 
 
 # Runtime metadata validation reason -> northbound API error code.
@@ -354,6 +361,45 @@ def _build_title_update_idempotency_key(tenant_id: str, conversation_id: int, ti
 # -----------------------------
 
 
+async def _with_sse_heartbeat(source):
+    """Send SSE comments while waiting for complete public event chunks."""
+    events = aiter(source)
+    pending = None
+    try:
+        while True:
+            if pending is None:
+                pending = asyncio.ensure_future(anext(events))
+            # A timeout leaves the same upstream read pending.
+            await asyncio.wait((pending,), timeout=_SSE_HEARTBEAT_INTERVAL_SECONDS)
+            if not pending.done():
+                yield _SSE_HEARTBEAT
+                continue
+            chunk = pending.result()
+            pending = None
+            yield chunk
+    except StopAsyncIteration:
+        return
+    finally:
+        with CancelScope(shield=True):
+            if pending is not None:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+            close = getattr(events, "aclose", None)
+            if close is not None:
+                await close()
+
+
+def _finish_chat_response(response: StreamingResponse, request_id: str, conversation_id: int) -> StreamingResponse:
+    response.headers["X-Request-Id"] = request_id
+    response.headers["conversation_id"] = str(conversation_id)
+    response.headers["X-Accel-Buffering"] = "no"
+    media_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if response.status_code == HTTPStatus.OK and media_type == "text/event-stream":
+        del response.headers["content-length"]
+        response.body_iterator = _with_sse_heartbeat(response.body_iterator)
+    return response
+
+
 async def start_streaming_chat(
     ctx: NorthboundContext,
     conversation_id: Optional[int],
@@ -465,22 +511,18 @@ async def start_streaming_chat(
         except Exception as e:
             logger.warning(f"Failed to log token usage: {str(e)}")
 
-    # Attach northbound response headers used by streaming clients and proxies.
-    response.headers["X-Request-Id"] = ctx.request_id
-    response.headers["conversation_id"] = str(conversation_id)
-    response.headers["X-Accel-Buffering"] = "no"
-
     if new_conversation_data is not None and response.status_code < 400:
         original_body_iterator = response.body_iterator
 
         async def body_iterator_with_conversation_created():
             yield ("data: " + json.dumps({"type": "conversation_created", "content": {"conversation_id": conversation_id}}, ensure_ascii=False) + "\n\n").encode("utf-8")
-            async for chunk in original_body_iterator:
-                yield chunk
+            async with aclosing(original_body_iterator) as events:
+                async for chunk in events:
+                    yield chunk
 
         response.body_iterator = body_iterator_with_conversation_created()
 
-    return response
+    return _finish_chat_response(response, ctx.request_id, conversation_id)
 
 
 async def resume_streaming_chat(ctx: NorthboundContext, conversation_id: int | None, replay_cursor: str):
@@ -491,10 +533,7 @@ async def resume_streaming_chat(ctx: NorthboundContext, conversation_id: int | N
     )
     await check_and_consume_rate_limit(ctx.tenant_id)
     response = await forward_conversation_resume(cursor, ctx.user_id, ctx.tenant_id)
-    response.headers["X-Request-Id"] = ctx.request_id
-    response.headers["conversation_id"] = str(conversation_id)
-    response.headers["X-Accel-Buffering"] = "no"
-    return response
+    return _finish_chat_response(response, ctx.request_id, conversation_id)
 
 
 async def stop_chat(ctx: NorthboundContext, conversation_id: int, meta_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -539,7 +578,7 @@ async def list_conversations(ctx: NorthboundContext) -> Dict[str, Any]:
 async def list_configured_models(ctx: NorthboundContext) -> Dict[str, Any]:
     """List the models configured for the authenticated tenant."""
     models = await list_models_for_tenant(ctx.tenant_id)
-    return {"message": "success", "data": models, "requestId": ctx.request_id}
+    return {"message": "success", "data": sanitize_model_credentials(models), "requestId": ctx.request_id}
 
 
 async def get_conversation_history_internal(ctx: NorthboundContext, conversation_id: int) -> Dict[str, Any]:

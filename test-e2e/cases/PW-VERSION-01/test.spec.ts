@@ -117,23 +117,19 @@ journey("PW-VERSION-01", async (context) => {
         return `Publish validated/saved the Draft and submitted required version name ${versionOne}`;
       },
       async () => {
-        await expect(
-          page.getByText(versionOne, { exact: true }).first(),
-        ).toBeVisible();
+        await agents.expectCurrentVersion(versionOne);
         await publication.assertLanding(editorUrl);
-        return "real publish selected publication in the same editor and refreshed the version tag";
+        return "real publish selected publication in the same editor and refreshed the current-version tooltip";
       },
       async () => {
-        totalText = await page
-          .getByText(/共\s*\d+\s*个版本/)
-          .first()
-          .innerText();
-        expect(totalText).toMatch(/共\s*1\s*个版本/);
-        return `current tag=${versionOne}; ${totalText}`;
+        await agents.expectCurrentVersion(versionOne);
+        return `the version management tooltip shows ${versionOne}`;
       },
       async () => {
-        await agents.openVersionManage(versionOne);
-        return "clicked the current-version tag and opened the Version Manage panel";
+        await agents.openVersionManage();
+        const count = page.getByText("共 1 个版本", { exact: true });
+        await expect(count).toBeVisible();
+        return "opened version management and confirmed exactly one published version";
       },
       async () => {
         await agents.expandVersionDetails(versionOne);
@@ -145,22 +141,20 @@ journey("PW-VERSION-01", async (context) => {
           `PW-VERSION-01 comparison release ${token}`,
           { expectPublication: true },
         );
-        await agents.openVersionManage(versionTwo);
+        await agents.openVersionManage();
         await agents.compareLatestVersions();
         return `loaded ${versionOne} detail, published ${versionTwo}, and received a real comparison for the two versions`;
       },
       async () => {
-        await page
-          .getByRole("dialog", { name: "版本对比" })
-          .getByRole("button", { name: /取\s*消|关\s*闭/ })
+        const comparison = page.getByRole("dialog", { name: "版本对比" });
+        await comparison.getByRole("button", { name: /取\s*消|关\s*闭/ })
           .click()
           .catch(async () => page.keyboard.press("Escape"));
+        await expect(comparison).toBeHidden();
         await agents.closeVersionManage();
         await publication.configure();
         await agents.setDescription(draftDescription);
-        await expect(
-          page.getByText(versionTwo, { exact: true }).first(),
-        ).toBeVisible();
+        await agents.expectCurrentVersion(versionTwo);
         return "changed a Config field after publishing; the current version stayed v2 while the editable configuration became a Draft";
       },
       async () => {
@@ -168,9 +162,7 @@ journey("PW-VERSION-01", async (context) => {
         await agents.select(agentDisplay);
         // The editor now loads version details, not the legacy current_version
         // request. Verify the refreshed UI plus the persisted read-only API.
-        await expect(
-          page.getByText(versionTwo, { exact: true }).first(),
-        ).toBeVisible();
+        await agents.expectCurrentVersion(versionTwo);
         const currentResponse = await page.request.get(
           `/api/agent/${agentId}/current_version`,
         );
@@ -180,7 +172,7 @@ journey("PW-VERSION-01", async (context) => {
         await expect(
           page.getByRole("textbox", { name: "智能体描述", exact: true }),
         ).toHaveValue(draftDescription);
-        await agents.openVersionManage(versionTwo);
+        await agents.openVersionManage();
         totalText = await page
           .getByText(/共\s*\d+\s*个版本/)
           .last()
@@ -216,7 +208,7 @@ journey("PW-VERSION-01", async (context) => {
       },
       async () => {
         expect(totalText).toMatch(/共\s*2\s*个版本/);
-        return "the refreshed Version Manage panel remained consistent with two versions and the current-version tag";
+        return "the refreshed Version Manage panel remained consistent with two versions and the current-version tooltip";
       },
       async () => {
         await publication.open();
