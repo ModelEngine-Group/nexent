@@ -432,7 +432,7 @@ def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch,
             "    time.sleep(0.05)\n"
         )
         if fail:
-            return content + "raise RuntimeError('controlled failure')\n"
+            return content + "print('started before failure')\nraise RuntimeError('controlled failure')\n"
         content += "output.write_text(label)\n"
         if bundled:
             content += (
@@ -454,20 +454,27 @@ def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch,
             skill_fixture=(library, script(False, fail_generated)),
         ))
         assert infos[0].attempt_outcome == "completed"
-        assert not list(workspaces.glob("*"))
-        assert not pool._executors and not pool._lease_owners
         calls = [event for event in outputs[0] if event["type"] == "tool_result"]
         assert {event["provider_call_id"]: event["is_error"] for event in calls} == {
             "skill-0": False, "skill-1": False, "skill-2": fail_generated,
         }
+        assert len(state["requests"]["root0"]) == 2
+        model_results = {item["tool_call_id"]: item["content"]
+                         for item in state["requests"]["root0"][1]["messages"] if item["role"] == "tool"}
+        assert {event["provider_call_id"]: event["result"] for event in calls} == model_results
+        if fail_generated:
+            assert "RuntimeError: controlled failure" in model_results["skill-2"]
+            assert "started before failure" in model_results["skill-2"]
+        else:
+            assert model_results["skill-2"] == "generated\n"
+        assert not list(workspaces.glob("*"))
+        assert not pool._executors and not pool._lease_owners
         assert package_copies == package_removals == [str(workspaces / "root0" / "skills")]
         expected = ["bundled-a", "bundled-b"] + ([] if fail_generated else ["generated"])
         uploads = {key: value for key, value in state["uploads"].items() if value in expected}
         assert sorted(uploads.values()) == expected
         assert all(key.endswith(f"/root0/outputs/{value}.txt") for key, value in uploads.items())
-        assert len(state["requests"]["root0"]) == 2
-        results = [item["content"] for item in state["requests"]["root0"][1]["messages"] if item["role"] == "tool"]
-        assert all(any(f"s3://fixture/{key}" in result for result in results)
+        assert all(any(f"s3://fixture/{key}" in result for result in model_results.values())
                    for key, value in uploads.items() if value.startswith("bundled"))
     finally:
         try:

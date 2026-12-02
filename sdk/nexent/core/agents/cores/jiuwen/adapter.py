@@ -105,6 +105,8 @@ class JiuwenAdapter(AgentCoreAdapter):
         self.artifact_output = getattr(run_info.agent_config, "response_mode", "chat") == "artifact"
         self.events.artifact_output = self.artifact_output
         self._active_resource = ContextVar("jiuwen_resource", default=None)
+        self._skill_result_name = None
+        self._pending_skill_results = {}
         self._child_context = ContextVar("jiuwen_child_context", default=(None, None))
         self._run_completed = False
         self.tool_configs = []
@@ -263,19 +265,37 @@ class JiuwenAdapter(AgentCoreAdapter):
                     yield
                 except BaseException as error:
                     diagnostic = self._resource_failure(error, source, name)
-                    self.events.tool_result(
-                        call_id, provider_id,
-                        (public_error(diagnostic, self.run_info.observer.lang).safe_message
-                         if diagnostic else "Cancelled"),
-                        is_error=diagnostic is not None, error=diagnostic, parent_call_id=parent_call_id,
-                    )
-                    if self.context_bridge is not None:
-                        self.context_bridge.completed_tool(
-                            name, "Resource failed", call_id, provider_call_id=provider_id,
-                            parent_call_id=parent_call_id)
+                    result = (public_error(diagnostic, self.run_info.observer.lang).safe_message
+                              if diagnostic else "Cancelled")
+                    if diagnostic is None or not self._defer_skill_result(self._active_resource.get(), result, diagnostic):
+                        self.events.tool_result(
+                            call_id, provider_id, result, is_error=diagnostic is not None,
+                            error=diagnostic, parent_call_id=parent_call_id,
+                        )
+                        if self.context_bridge is not None:
+                            self.context_bridge.completed_tool(
+                                name, "Resource failed", call_id, provider_call_id=provider_id,
+                                parent_call_id=parent_call_id)
                     raise
         finally:
             self._active_resource.reset(token)
+
+    def _defer_skill_result(self, resource, result, diagnostic):
+        call_id, provider_id, name, _, parent_call_id = resource
+        if name != self._skill_result_name or not provider_id or parent_call_id is not None:
+            return False
+        self._pending_skill_results[provider_id] = call_id, name, result, diagnostic
+        return True
+
+    def _publish_skill_result(self, provider_id, rendered_result):
+        pending = self._pending_skill_results.pop(provider_id, None)
+        if pending is None:
+            return
+        call_id, name, fallback, diagnostic = pending
+        content = fallback if rendered_result is None else rendered_result
+        self.events.tool_result(call_id, provider_id, content, is_error=diagnostic is not None, error=diagnostic)
+        if self.context_bridge is not None:
+            self.context_bridge.completed_tool(name, content, call_id, provider_call_id=provider_id)
 
     def _resource_source(self, name):
         if any((tool.name or tool.class_name) == name and tool.source == "mcp" for tool in self.tool_configs):
@@ -361,10 +381,11 @@ class JiuwenAdapter(AgentCoreAdapter):
                 self._resource_failure(RuntimeError("Resource returned failure"), active[3], active[2])
                 if is_error else None
             )
-            self.events.tool_result(*active[:2], rendered, is_error, error=diagnostic, parent_call_id=active[4])
-            if self.context_bridge is not None:
-                self.context_bridge.completed_tool(
-                    active[2], rendered, active[0], provider_call_id=active[1], parent_call_id=active[4])
+            if not self._defer_skill_result(active, rendered, diagnostic):
+                self.events.tool_result(*active[:2], rendered, is_error, error=diagnostic, parent_call_id=active[4])
+                if self.context_bridge is not None:
+                    self.context_bridge.completed_tool(
+                        active[2], rendered, active[0], provider_call_id=active[1], parent_call_id=active[4])
         # Keep legacy side channels for artifacts and existing consumers.
         log_text = str(result)
         if getattr(self.run_info.agent_config, "response_mode", "chat") == "python_workflow":
@@ -490,6 +511,15 @@ class JiuwenAdapter(AgentCoreAdapter):
                 self._business_handler(reader.name, reader.forward),
             ))
         rails = self._skill_rails()
+        for tool in self.tool_configs:
+            if tool.source == "builtin" and tool.class_name == "RunSkillScriptTool":
+                name = tool.name or "run_skill_script"
+                if name in self.business_tools:
+                    from nexent.core.agents.cores.jiuwen.skills import SkillResultRail
+
+                    self._skill_result_name = name
+                    rails.append(SkillResultRail(name, self._publish_skill_result))
+                    break
         model = self._create_model()
         from nexent.core.agents.cores.jiuwen.context import JiuwenContextBridge
 

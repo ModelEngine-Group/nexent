@@ -338,7 +338,7 @@ class TestExecute:
         )
 
     def test_execute_workspace_failure_stops_followup_actions(self, temp_skills_dir):
-        backend = MagicMock(return_value=json.dumps({"error": "SyntaxError: bad.js:12"}))
+        backend = MagicMock(return_value=json.dumps({"error": "SyntaxError: bad.js:12", "output": "Starting render\n"}))
         on_complete = MagicMock()
         tool = RunSkillScriptTool(
             local_skills_dir=temp_skills_dir,
@@ -349,9 +349,10 @@ class TestExecute:
         )
         tool.skill_manager = MagicMock()
 
-        with pytest.raises(SkillScriptExecutionError, match="Repair the script"):
+        with pytest.raises(SkillScriptExecutionError, match="Repair the script") as error:
             tool.execute("pptx", "outputs/create.js", source="workspace")
 
+        assert str(error.value).endswith("SyntaxError: bad.js:12\n\nstdout:\nStarting render\n")
         on_complete.assert_not_called()
 
     def test_execute_rejects_skill_not_enabled_for_agent(self, temp_skills_dir):
