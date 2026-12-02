@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import re
 from enum import Enum
+from http.cookies import CookieError, SimpleCookie
 
-_CREDENTIAL_HEADERS = {"authorization", "proxy-authorization", "api-key", "x-api-key", "cookie", "set-cookie"}
+_COOKIE_HEADERS = {"cookie", "set-cookie"}
+_CREDENTIAL_HEADERS = {"authorization", "proxy-authorization", "api-key", "x-api-key"} | _COOKIE_HEADERS
 _AUTH_VALUE = re.compile(r"(?i)\b(Bearer|Basic)\s+([^\s\"'<>;,]+)")
 _OPENAI_KEY = re.compile(r"\bsk-[A-Za-z0-9_*-]+")
 _LABELED_SECRET = re.compile(
@@ -88,6 +90,30 @@ def model_error_summary(error_code: ModelErrorCode, lang: str = "en") -> str:
     return messages.get(lang, messages["en"])
 
 
+def _cookie_values(header: str, *, set_cookie: bool) -> set[str]:
+    """Collect cookie values independently so malformed pairs do not hide later cookies."""
+    # A Set-Cookie header starts with one cookie pair followed by attributes.
+    pairs = [header.partition(";")[0]] if set_cookie else header.split(";")
+    values = set()
+    for pair in pairs:
+        name, separator, value = pair.partition("=")
+        value = value.strip()
+        if not separator or not name.strip() or not value:
+            continue
+
+        values.add(value.strip('"'))
+        if value.startswith('"') and value.endswith('"'):
+            cookie = SimpleCookie()
+            try:
+                cookie.load(f"cookie={value}")
+            except CookieError:
+                continue
+            if "cookie" in cookie and cookie["cookie"].value:
+                values.add(cookie["cookie"].value)
+    values.discard("")
+    return values
+
+
 def model_error_diagnostics(error: BaseException, *, client: object | None = None) -> dict[str, str | int]:
     """Keep the error message while removing known and recognizable credentials."""
     try:
@@ -100,16 +126,22 @@ def model_error_diagnostics(error: BaseException, *, client: object | None = Non
     headers = getattr(request, "headers", None) or {}
     api_key = getattr(client, "api_key", None)
     secrets = {api_key} if isinstance(api_key, str) and api_key else set()
-    for name, value in headers.items():
-        if name.lower() in _CREDENTIAL_HEADERS and isinstance(value, str) and value:
+    multi_items = getattr(headers, "multi_items", None)
+    header_items = multi_items() if callable(multi_items) else headers.items()
+    for name, value in header_items:
+        name = name.lower()
+        if name in _CREDENTIAL_HEADERS and isinstance(value, str) and value:
             secrets.add(value)
+            if name in _COOKIE_HEADERS:
+                secrets.update(_cookie_values(value, set_cookie=name == "set-cookie"))
             scheme = _AUTH_VALUE.fullmatch(value)
             if scheme:
                 secrets.add(scheme.group(2))
 
     message = str(error)
-    for secret in sorted(secrets, key=len, reverse=True):
-        message = message.replace(secret, "[redacted]")
+    if secrets:
+        pattern = "|".join(re.escape(secret) for secret in sorted(secrets, key=len, reverse=True))
+        message = re.sub(pattern, "[redacted]", message)
     message = _AUTH_VALUE.sub(r"\1 [redacted]", message)
     message = _OPENAI_KEY.sub("[redacted]", message)
     message = _LABELED_SECRET.sub(r"\1[redacted]", message)
