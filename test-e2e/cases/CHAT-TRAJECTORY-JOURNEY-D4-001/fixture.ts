@@ -301,9 +301,7 @@ export async function installTrajectoryFixture(
           state.availability === "available" ? row.status : state.availability,
         usage: state.availability === "available" ? row.usage : null,
       };
-      const queryId = url.searchParams.get("query_id");
-      const includeArchived =
-        !idQuery && state.archived && queryId !== "query-snapshot";
+      const includeArchived = !idQuery && state.archived;
       data = facet
         ? {
             items: [
@@ -341,7 +339,6 @@ export async function installTrajectoryFixture(
             next_cursor: null,
           }
         : {
-            query_id: includeArchived ? "query-refreshed" : "query-snapshot",
             as_of: "2026-11-10T01:00:00Z",
             items: includeArchived
               ? [
@@ -413,7 +410,7 @@ export async function installTrajectoryFixture(
             root_agent_version_name: null,
             business_status: second ? "completed" : "failed",
             availability: state.availability,
-            matches_filters: !second,
+            matches_filters: true,
           },
         ],
         next_cursor:
