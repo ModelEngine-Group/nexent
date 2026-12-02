@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -9,10 +11,10 @@ test("skips version detail loading while switching or when no version exists", a
 
   assert.match(
     page,
-    /const shouldFetchVersionDetail\s*=\s*!isRequestedAgentLoading\s*&&\s*total\s*>\s*0\s*;/
+    /const shouldFetchVersionDetail\s*=\s*!isRequestedAgentLoading\s*&&\s*currentVersionNo\s*>\s*0\s*;/
   );
   assert.match(
     page,
-    /useAgentVersionDetail\(\s*currentAgentId,\s*agentInfo\?\.current_version_no\s*\?\?\s*null,\s*shouldFetchVersionDetail\s*\)/
+    /useAgentVersionDetail\(\s*currentAgentId,\s*currentVersionNo\s*\|\|\s*null,\s*shouldFetchVersionDetail\s*\)/
   );
 });
