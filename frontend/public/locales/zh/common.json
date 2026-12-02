@@ -657,7 +657,6 @@
   "page.startChat": "开始问答",
   "page.quickConfig": "快速配置",
   "page.agentSpace": "智能体空间",
-  "page.dataProtection": "免费试用环境不做数据留存，数据可能随更新丢失，请注意",
   "page.coreFeatures": "核心功能",
   "page.features": [
     {
