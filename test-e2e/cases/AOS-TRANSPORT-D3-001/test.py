@@ -3622,7 +3622,7 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
         assert scope == {"agent_id": 7, "user_id": actor.user_id, "tenant_id": actor.tenant_id}
         return SimpleNamespace(content={"text": "Verified editable draft"})
 
-    monkeypatch.setattr(creator_run, "_build_verified_bound_resources_context", verified)
+    monkeypatch.setattr(creator_run, "build_verified_bound_resources_context", verified)
     record = saved_llm_record(monkeypatch, {
         "model_id": 11, "tenant_id": actor.tenant_id, "model_type": "llm", "model_factory": "openai",
         "delete_flag": "N", "display_name": "creator", "model_name": "demo", "model_repo": None,
