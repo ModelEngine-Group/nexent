@@ -1,0 +1,51 @@
+schema_version: '1.0'
+change:
+  change_id: SKILL-LISTING-LIFECYCLE-20261202
+  change_type: bugfix
+  bug_id: SKILL-LISTING-LIFECYCLE-20261202
+  title: Reuse inactive Skill listings and retire obsolete snapshots
+  description: Repair listing lifecycle after withdrawal, takedown, and source Skill deletion.
+  observed_behavior: Resubmission inserts another listing after every withdrawal or takedown. Deleting the source leaves inactive snapshots accessible by ID.
+  expected_behavior: Resubmission refreshes a reusable listing. Deletion retires inactive snapshots and preserves independently shared snapshots until takedown.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: API-084 asserts withdrawal success but omits resubmission and listing readback after source deletion.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-080]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: [SKILL-LISTING-D2-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/services/test_skill_repository_service.py
+    - test/backend/database/test_skill_repository_db.py
+    - test/backend/database/test_skill_db.py::TestDeleteSkill
+    - test/backend/services/test_skill_service.py::TestSkillServiceDeleteSkill
+    behaviors:
+    - Reuse an inactive listing after pending and rejected candidates are exhausted and refresh its snapshot.
+    - Retire inactive snapshots when deleting the source, while preserving shared snapshots and other tenants.
+    - Handle a failed refresh, stale source and subsequent takedown without exposing retired snapshots.
+    reason: Repository and service tests verify the mutation rules and failures. The API case checks observable identity, visibility and cleanup.
+  notes: >-
+    Design in nexent-doc/docs/Developing/skill-listing-lifecycle/design.md.
+    Existing API-084 and API-085 contracts are preserved. The new D2 case owns its temporary
+    Skills and uses the tenant administrator anchor. No additional D1 coverage is needed.
+    The inactive-listing regression failed before the fix. On 4a536632c plus this patch,
+    79 focused UT passed. The optional standalone route test suite stalled and was stopped.
+    SKILL-LISTING-D2-001 passed both variants through the formal runner against local
+    Management routes, an isolated PostgreSQL container and a controlled identity. Readback
+    confirmed retirement of both sources and their two listing payloads. An isolated SQL
+    probe verified both initial application and idempotent replay of the migration.
+    Rechecked the 79 UTs against a1bb9be53 plus this patch before submission. The rebuilt
+    local Management containers applied the migration and cleared three legacy snapshots.
+    A process using the deployed Management routes and a controlled identity verified
+    both workflows with local PostgreSQL. Each resubmission reused the original ID and
+    refreshed the description, and cleanup removed the listing from API reads and cleared its payload.

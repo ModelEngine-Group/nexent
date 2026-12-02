@@ -5,6 +5,7 @@ from test.common.contract_stubs import install_shared_contract_stub
 import base64
 import sys
 import types
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -77,7 +78,9 @@ _skill_repo_db_mock.increment_skill_repository_downloads = MagicMock(return_valu
 _skill_repo_db_mock.insert_skill_repository_record = MagicMock(return_value=1)
 _skill_repo_db_mock.list_skill_repository_by_skill_ids = MagicMock(return_value=[])
 _skill_repo_db_mock.list_skill_repository_summaries = MagicMock()
+_skill_repo_db_mock.lock_skill_repository_source = MagicMock(return_value=True)
 _skill_repo_db_mock.reset_skill_repository_status = MagicMock(return_value=0)
+_skill_repo_db_mock.retire_inactive_skill_listings = MagicMock()
 _skill_repo_db_mock.update_skill_repository_by_id = MagicMock(return_value=1)
 _skill_repo_db_mock.update_skill_repository_status_by_id = MagicMock(return_value=1)
 sys.modules["management.db.skill.catalog"] = _skill_repo_db_mock
@@ -220,11 +223,16 @@ from contracts.constants.constants import EVENT_TYPE_REPOSITORY_REVIEW_PENDING, 
 
 
 @pytest.fixture(autouse=True)
-def reset_notification_mocks():
+def reset_notification_mocks(monkeypatch):
+    monkeypatch.setattr(srs, "get_db_session", lambda: nullcontext(_transaction))
+    monkeypatch.setattr(srs, "enrich_repository_identities", MagicMock())
     srs.create_repository_review_notification.reset_mock()
     srs.create_repository_pending_review_notification.reset_mock()
     srs.deactivate_notifications.reset_mock()
     yield
+
+
+_transaction = object()
 
 
 def teardown_module():
@@ -244,6 +252,7 @@ def setup_function():
     _skill_repo_db_mock.increment_skill_repository_downloads.return_value = 1
     _skill_repo_db_mock.insert_skill_repository_record.return_value = 1
     _skill_repo_db_mock.list_skill_repository_by_skill_ids.return_value = []
+    _skill_repo_db_mock.lock_skill_repository_source.return_value = True
     _skill_repo_db_mock.reset_skill_repository_status.return_value = 0
     _skill_repo_db_mock.update_skill_repository_by_id.return_value = 1
     _skill_repo_db_mock.update_skill_repository_status_by_id.return_value = 1
@@ -357,8 +366,63 @@ def test_create_skill_repository_listing_does_not_repeat_pending_notification():
     srs.create_repository_pending_review_notification.assert_not_called()
 
 
+def test_create_skill_repository_listing_reuses_inactive_snapshot():
+    _skill_repo_db_mock.get_skill_repository_by_skill_id.side_effect = [
+        None, None, _repository_record(status="not_shared")
+    ]
+    pending = _repository_record(status="pending_review")
+    pending["content"] = "fresh submission"
+    _skill_repo_db_mock.get_skill_repository_by_id_and_publisher.return_value = pending
+
+    result = srs.create_skill_repository_listing_impl(
+        10, "tenant-1", "user-1", card_fields={"content": "fresh submission"}
+    )
+
+    assert result["skill_repository_id"] == 1
+    assert result["is_updated"] is True
+    _skill_repo_db_mock.insert_skill_repository_record.assert_not_called()
+    updates = _skill_repo_db_mock.update_skill_repository_by_id.call_args.kwargs["updates"]
+    assert updates["content"] == "fresh submission"
+    assert updates["status"] == "pending_review"
+    assert updates["skill_zip_base64"]
+    assert _skill_repo_db_mock.update_skill_repository_by_id.call_args.kwargs["publisher_user_id"] == "user-1"
+    _skill_repo_db_mock.retire_inactive_skill_listings.assert_called_once_with(
+        10, "tenant-1", user_id="user-1", db_session=_transaction
+    )
+    srs.create_repository_pending_review_notification.assert_called_once()
+
+
+def test_cannot_submit_after_source_skill_was_deleted():
+    _skill_repo_db_mock.lock_skill_repository_source.return_value = False
+
+    with pytest.raises(ValueError, match="Skill not found"):
+        srs.create_skill_repository_listing_impl(10, "tenant-1", "user-1")
+
+    _skill_repo_db_mock.get_skill_repository_by_skill_id.assert_not_called()
+    _skill_repo_db_mock.insert_skill_repository_record.assert_not_called()
+    srs.create_repository_pending_review_notification.assert_not_called()
+
+
+@pytest.mark.parametrize("source_active, kept_id", [(True, 1), (False, None)])
+def test_takedown_retires_or_keeps_slot_based_on_source(source_active, kept_id):
+    _skill_repo_db_mock.lock_skill_repository_source.return_value = source_active
+    _skill_repo_db_mock.get_skill_repository_by_id_and_publisher.side_effect = [
+        _repository_record(status="shared"), _repository_record(status="not_shared")
+    ]
+
+    result = srs.update_skill_repository_status_impl(
+        skill_repository_id=1, status="not_shared", user_id="user-1", tenant_id="tenant-1"
+    )
+
+    assert result["status"] == "not_shared"
+    assert _skill_repo_db_mock.update_skill_repository_status_by_id.call_args.kwargs["expected_status"] == "shared"
+    _skill_repo_db_mock.retire_inactive_skill_listings.assert_called_once_with(
+        10, "tenant-1", user_id="user-1", db_session=_transaction, keep_repository_id=kept_id
+    )
+
+
 def test_create_skill_repository_listing_does_not_overwrite_shared_record():
-    _skill_repo_db_mock.get_skill_repository_by_skill_id.side_effect = [None, None]
+    _skill_repo_db_mock.get_skill_repository_by_skill_id.side_effect = [None, None, None]
     _skill_repo_db_mock.get_skill_repository_by_id_and_publisher.return_value = (
         _repository_record(status="pending_review")
     )
@@ -376,7 +440,7 @@ def test_create_skill_repository_listing_does_not_overwrite_shared_record():
         call.kwargs["statuses"]
         for call in _skill_repo_db_mock.get_skill_repository_by_skill_id.call_args_list
     ]
-    assert requested_statuses == [["pending_review"], ["rejected"]]
+    assert requested_statuses == [["pending_review"], ["rejected"], ["not_shared"]]
 
 
 def test_create_skill_repository_listing_rejects_non_owner_dev():
@@ -425,6 +489,7 @@ def test_update_status_admin_approves_pending_review():
         skill_id=10,
         status="shared",
         publisher_tenant_id="tenant-1",
+        db_session=_transaction,
     )
     srs.create_repository_review_notification.assert_called_once_with(
         resource_type=RESOURCE_TYPE_SKILL_REPOSITORY,

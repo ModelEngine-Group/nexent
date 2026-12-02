@@ -65,7 +65,7 @@ def _session_context(session):
 
 
 def _patch_session(monkeypatch, session):
-    monkeypatch.setattr(repo_db, "get_db_session", lambda: _session_context(session))
+    monkeypatch.setattr(repo_db, "get_db_session", lambda db_session=None: _session_context(db_session or session))
 
 
 def _patch_update(monkeypatch):
@@ -127,7 +127,9 @@ def test_get_repository_by_skill_id_with_optional_tenant(monkeypatch, mock_sessi
         statuses={"pending_review", "rejected"},
     ) == {"skill_id": 8}
     assert query.filter.call_count == 3
-    query.order_by.assert_called_once_with(repo_db.SkillRepository.update_time.desc())
+    query.order_by.assert_called_once_with(
+        repo_db.SkillRepository.update_time.desc().nulls_last(), repo_db.SkillRepository.skill_repository_id.desc()
+    )
 
 
 def test_get_repository_by_skill_id_without_status_filter(monkeypatch, mock_session):
@@ -156,6 +158,23 @@ def test_reset_repository_status_resets_matching_peer_records(monkeypatch, mock_
 
     assert affected == 2
     assert statement.values.call_args.kwargs == {"status": "not_shared"}
+
+
+def test_retire_inactive_snapshots_clears_payload_and_preserves_selected_slot(monkeypatch, mock_session):
+    session, _ = mock_session
+    statement = _patch_update(monkeypatch)
+
+    repo_db.retire_inactive_skill_listings(
+        8, "tenant-1", user_id="user-1", db_session=session, keep_repository_id=5
+    )
+
+    assert statement.where.call_count == 2
+    values = statement.values.call_args.kwargs
+    assert values["delete_flag"] == "Y"
+    assert values["skill_zip_base64"] == ""
+    assert values["skill_info_json"] == {}
+    assert values["updated_by"] == "user-1"
+    session.execute.assert_called_once_with(statement)
 
 
 def test_list_repository_summaries_with_filters(monkeypatch, mock_session):
