@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, sentinel
+from uuid import UUID
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -80,6 +81,21 @@ def test_stop_preserves_accepted_metadata_and_polling_response(client, monkeypat
     assert response.headers["retry-after"] == "1"
     assert response.json()["code"] == "NORTHBOUND_STOP_IN_PROGRESS"
     stop.assert_awaited_once_with(42, ACTOR, "request-123", 17, {"source": "suite"})
+
+
+def test_runtime_assigns_request_id_when_northbound_client_omits_it(client, mocker):
+    path = "/nb/v1/chat/run"
+    signed = headers("POST", path)
+    signed.pop("X-Request-Id")
+    run = mocker.patch.object(northbound_chat, "run_northbound_chat", return_value=JSONResponse({"admitted": True}))
+
+    response = client.post(path, json={"agent_name": "agent", "query": "hello"}, headers=signed)
+
+    assert response.status_code == 200
+    run.assert_awaited_once()
+    _, actor, request_id, token_id = run.await_args.args
+    assert (actor, token_id) == (ACTOR, 17)
+    assert UUID(request_id).version == 4
 
 
 @pytest.mark.asyncio
