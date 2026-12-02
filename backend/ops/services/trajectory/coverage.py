@@ -12,16 +12,14 @@ def conversation_coverage(
     messages_requested,
     has_more_messages,
 ):
-    """Use the snapshot membership rather than the currently returned page."""
+    """Use the snapshot's publication boundary across all pages."""
     history = service.coverage(meta)
-    unavailable = state.get("unavailable", ())
-    history_reasons = [*history["reasons"], *unavailable]
+    history_reasons = list(history["reasons"])
     window_reasons = [
         reason
         for reason in history_reasons
         if reason not in {"had_expired_history", "unarchived"}
     ]
-    window_reasons.extend(status for status in unavailable if status != "expired")
     if availability != "available":
         history_reasons.append(availability)
         if availability != "expired":

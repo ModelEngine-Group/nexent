@@ -37,7 +37,6 @@ class TrajectoryService:
         max_candidates=10_000,
         source_query=None,
         execution_catalog=None,
-        query_cache=None,
     ):
         self.execution_catalog = execution_catalog
         self.archive, self.catalog, self.references = (
@@ -50,10 +49,7 @@ class TrajectoryService:
             seconds,
             max_candidates,
         )
-        self.queries, self.summaries = (
-            query_cache if query_cache is not None else ByteCache(16 * 1024 * 1024),
-            ByteCache(32 * 1024 * 1024),
-        )
+        self.summaries = ByteCache(32 * 1024 * 1024)
 
     def budget(self):
         return Budget(max_bytes=self.max_bytes, seconds=self.seconds)
@@ -99,13 +95,13 @@ class TrajectoryService:
             reasons.append("source_verification_unavailable")
         return {"complete": not reasons, "reasons": reasons, "scope": "conversation"}
 
-    def conversation_availability(self, meta, publication=None, *, unavailable=()):
+    def conversation_availability(self, meta, publication=None):
         """Describe the archives visible within the requested publication boundary."""
         manifest = meta or {}
         upper = (
             manifest.get("publication_no", 0) if publication is None else publication
         )
-        states = set(unavailable)
+        states = set()
         if manifest.get("had_expired_history"):
             states.add("expired")
         for run in manifest.get("runs", []):
@@ -364,7 +360,6 @@ class TrajectoryService:
         include=None,
         message_cursor=None,
         snapshot_id=None,
-        query_id=None,
     ):
         if not 1 <= limit <= 200 or include not in (None, "messages"):
             raise QueryError("invalid_parameters")
@@ -380,57 +375,14 @@ class TrajectoryService:
                 "message_upper": self.catalog.message_upper(conversation_id),
             }
         )
-        if query_id and not reference:
-            query = self.references.resolve(query_id, "query", actor=actor.binding)
-            cached = self.queries.get(query["query"])
-            if cached is None:
-                raise QueryError("snapshot_reset", 409)
-            member = next(
-                (
-                    item
-                    for item in cached["members"]
-                    if all(
-                        item[key] == row[key]
-                        for key in ("tenant_id", "user_id", "conversation_id")
-                    )
-                ),
-                None,
-            )
-            if member is None or cached.get("view") != "conversation":
-                raise QueryError("invalid_reference")
-            if cached.get("pg"):
-                self.execution_catalog.validate([row["tenant_id"]], [member])
-                projected = member["_runs"]
-                state.update(
-                    run_ids=[
-                        run["id"]
-                        for run in projected
-                        if run["status"] in {"success", "error", "cancelled", "partial"}
-                    ],
-                    unavailable=sorted(
-                        {
-                            run["status"]
-                            for run in projected
-                            if run["status"] in {"unarchived", "expired", "corrupt"}
-                        }
-                    ),
-                    matching_runs=[run["id"] for run in projected if run["matches"]],
-                )
-            else:
-                if member["cleanup"] != (meta or {}).get("cleanup_version", 0):
-                    raise QueryError("snapshot_reset", 409)
-                state.update(
-                    publication=member["publication"],
-                    run_ids=member["runs"],
-                    matching_runs=member["matching_runs"],
-                )
+        if "run_ids" in state:
+            # Restart a cursor issued before conversation details stopped using list membership.
+            raise QueryError("snapshot_reset", 409)
         after = state.get("run_after", 0)
-        run_ids = set(state["run_ids"]) if "run_ids" in state else None
         runs = [
             run
             for run in (meta or {}).get("runs", [])
             if run["turn_no"] > after
-            and (run_ids is None or run["trajectory_id"] in run_ids)
             and (run.get("publication_no") or state["publication"] + 1)
             <= state["publication"]
         ]
@@ -458,8 +410,7 @@ class TrajectoryService:
             | {
                 "availability": self.archive.available(run),
                 "round_no": run["turn_no"],
-                "matches_filters": run["trajectory_id"]
-                in state.get("matching_runs", [run["trajectory_id"]]),
+                "matches_filters": True,
             }
             for run in runs[:limit]
         ]
@@ -521,19 +472,13 @@ class TrajectoryService:
         current_runs = {
             run["trajectory_id"]: run
             for run in (current or {}).get("runs", [])
-            if run_ids is None or run["trajectory_id"] in run_ids
         }
         for item in items:
             run = current_runs.get(item["trajectory_id"])
             if run is None:
                 raise QueryError("snapshot_reset", 409)
             item["availability"] = self.archive.available(run)
-        if current is not None and run_ids is not None:
-            # A list query may have frozen membership before the archive was published.
-            current = {**current, "runs": list(current_runs.values())}
-        result["availability"] = self.conversation_availability(
-            current, state["publication"], unavailable=state.get("unavailable", ())
-        )
+        result["availability"] = self.conversation_availability(current, state["publication"])
         result["coverage"] = conversation_coverage(
             self,
             current,

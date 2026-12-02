@@ -19,13 +19,11 @@ import { CopyTraceId, nodeDuration } from "./TrajectoryPresentation";
 
 export function TrajectoryDrawer({
   row,
-  queryId,
   imported,
   onClose,
   onReset,
 }: {
   row: TrajectoryRecord;
-  queryId?: string;
   imported?: ImportedTrajectory;
   onClose: () => void;
   onReset?: () => void;
@@ -36,7 +34,7 @@ export function TrajectoryDrawer({
   const [contentRevision, setContentRevision] = useState(0);
   const cache = useMemo(() => new BodyCache(), []);
   useEffect(() => () => cache.clear(), [cache]);
-  const query = useConversationTrajectory(row, queryId, !imported);
+  const query = useConversationTrajectory(row, !imported);
   const pages = imported?.pages ?? query.data?.pages;
   const nodes = useMemo(
     () => [

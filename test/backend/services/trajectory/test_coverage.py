@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.archive import Archive
+from ops.services.trajectory.pg_collection import records
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
 from ops.services.trajectory.service import TrajectoryService
 
@@ -254,68 +255,65 @@ def test_new_publication_does_not_change_old_snapshot_coverage(service):
     assert "partial" in refreshed["coverage"]["conversation"]["reasons"]
 
 
-def pg_query(service, *runs):
-    service.execution_catalog = Mock()
-    service.queries.put(
-        "frozen",
+def test_legacy_list_bound_cursor_resets_and_fresh_detail_reads_latest_run(service):
+    actor = Actor("admin", "t", "OPS")
+    row = service.catalog.resolve.return_value
+    meta = service.archive.manifest.return_value
+    legacy_state = {
+        **service.binding(actor, row, meta),
+        "message_upper": 3,
+        "run_after": 1,
+        "run_ids": [run["trajectory_id"] for run in meta["runs"]],
+    }
+    legacy_cursor = service.references.issue("runs", legacy_state)
+    latest = {
+        **meta["runs"][-1],
+        "trajectory_id": str(uuid4()),
+        "turn_no": 3,
+        "publication_no": 3,
+    }
+    meta["runs"].append(latest)
+    meta["publication_no"] = 3
+
+    with pytest.raises(QueryError, match="snapshot_reset") as error:
+        view(service, cursor=legacy_cursor)
+    assert error.value.status == 409
+
+    first = view(service, limit=1)
+    assert first["availability"] == "available"
+    assert [item["round_no"] for item in first["executions"]] == [1]
+    remaining = view(service, cursor=first["next_cursor"])
+    assert [item["round_no"] for item in remaining["executions"]] == [2, 3]
+    assert remaining["executions"][-1]["trajectory_id"] == latest["trajectory_id"]
+    assert remaining["next_cursor"] is None
+
+
+def test_detail_reads_published_archive_while_list_projection_lags(service):
+    execution_catalog = service.execution_catalog = Mock()
+    earlier, latest = service.archive.manifest.return_value["runs"]
+    execution_catalog.list_records.return_value = [
         {
-            "view": "conversation",
-            "pg": True,
-            "members": [{**service.catalog.resolve.return_value, "_runs": list(runs)}],
+            **service.catalog.resolve.return_value,
+            "status": None,
+            "availability": "unarchived",
+            "_runs": [{"id": latest["trajectory_id"], "status": "unarchived"}],
         },
-        1024,
-    )
-    return service.references.issue(
-        "query", {"actor": Actor("admin", "t", "OPS").binding, "query": "frozen"}
-    )
+    ]
+    service.catalog.names.return_value = {}
+    service.catalog.agent_names.return_value = {}
+    execution_catalog.statistics.return_value = {}
 
-
-def test_pg_detail_keeps_pending_execution_pending_until_refresh(service):
-    run = service.archive.manifest.return_value["runs"][0]
-    projected = {"id": run["trajectory_id"], "status": "unarchived", "matches": True}
-    query_id = pg_query(service, projected)
-
-    frozen = view(service, query_id=query_id)
-    assert frozen["availability"] == "unarchived"
-    assert frozen["executions"] == [] and frozen["next_cursor"] is None
-    assert frozen["coverage"]["retention_window"]["execution_count"] == 0
-    assert "unarchived" in frozen["coverage"]["conversation"]["reasons"]
-    reopened = view(service, snapshot_id=frozen["snapshot_id"])
-    assert reopened["availability"] == "unarchived"
-
-    fresh_id = pg_query(service, {**projected, "status": "success"})
-    fresh = view(service, query_id=fresh_id)
-    assert fresh["availability"] == "available"
-    assert [item["trajectory_id"] for item in fresh["executions"]] == [run["trajectory_id"]]
-    assert fresh["coverage"]["retention_window"]["execution_count"] == 1
-
-
-@pytest.mark.parametrize("status", ["expired", "corrupt", "not_captured"])
-def test_pg_detail_status_ignores_archives_outside_frozen_membership(service, status):
-    query_id = pg_query(service, {"id": str(uuid4()), "status": status, "matches": True})
-
-    result = view(service, query_id=query_id)
-
-    assert result["availability"] == status
-    assert result["executions"] == []
-
-
-def test_pg_detail_preserves_historical_nodes_with_pending_round(service):
-    ready, pending = service.archive.manifest.return_value["runs"]
-    query_id = pg_query(
-        service,
-        {"id": ready["trajectory_id"], "status": "success", "matches": False},
-        {"id": pending["trajectory_id"], "status": "unarchived", "matches": True},
-    )
-
-    result = view(service, query_id=query_id, limit=1)
-
+    summary = records(service, Actor("admin", "t", "OPS"), {}, view="conversation")
+    assert summary["items"][0]["availability"] == "unarchived"
+    result = view(service)
     assert result["availability"] == "available"
-    assert result["next_cursor"] is None
-    assert [item["trajectory_id"] for item in result["executions"]] == [ready["trajectory_id"]]
-    assert result["executions"][0]["matches_filters"] is False
-    assert result["coverage"]["retention_window"]["execution_count"] == 1
-    assert "unarchived" in result["coverage"]["conversation"]["reasons"]
+    assert [item["trajectory_id"] for item in result["executions"]] == [
+        earlier["trajectory_id"],
+        latest["trajectory_id"],
+    ]
+    assert result["coverage"]["retention_window"]["execution_count"] == 2
+    execution_catalog.list_records.assert_called_once()
+    execution_catalog.validate.assert_called_once()
 
 
 def test_message_page_keeps_snapshot_upper_bound(service):

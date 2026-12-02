@@ -836,7 +836,7 @@ describe("administrator page and cleanup confirmation", () => {
     );
     await waitFor(() => expect(api.records).toHaveBeenCalledTimes(2));
     expect(api.records.mock.calls[1][0].id_query).toBe("9223372036854775806");
-    expect(api.records.mock.calls[1][0].query_id).toBeUndefined();
+    expect(api.records.mock.calls[1][0]).not.toHaveProperty("query_id");
   });
   it("clears lower selectors and pending keyword when a user changes", async () => {
     api.facets.mockImplementation(async (facet) => ({

@@ -1,9 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Freeze bounded PG results; keep list snapshots independent of metric snapshots."""
+"""Read current bounded PG results independently of the metric snapshots."""
 
 import json
 from datetime import UTC, datetime
-from uuid import uuid4
 
 from .access import authorize
 from .primitives import QueryError, fingerprint
@@ -16,7 +15,6 @@ def records(
     filters,
     *,
     view="execution",
-    query_id=None,
     page=1,
     page_size=10,
     sort_by="started_at",
@@ -32,49 +30,25 @@ def records(
     ):
         raise QueryError("invalid_parameters")
     tenants = authorize(service.catalog, actor, filters.get("tenant_id"))
-    binding = fingerprint({"view": view, **filters})
-    key = str(uuid4())
-    if query_id:
-        key = service.references.resolve(
-            query_id, "query", actor=actor.binding, filters=binding
-        )["query"]
-        state = service.queries.get(key)
-        if state is None:
-            raise QueryError("snapshot_reset", 409)
-    else:
-        items = service.execution_catalog.list_records(
-            tenants,
-            filters,
-            view=view,
-            limit=service.max_candidates,
-            sort_by=sort_by,
-            sort_order=sort_order,
-        )
-        names = service.catalog.names(tenants)
-        ids = {i.get("root_agent_id") for i in items if i.get("root_agent_id")}
-        agents = service.catalog.agent_names(tenants, ids)
-        for item in items:
-            item["tenant_name"] = names.get(item["tenant_id"])
-            name = agents.get((item["tenant_id"], item.get("root_agent_id")))
-            item["root_agent_name"] = (
-                name if name != item.get("root_agent_id") else None
-            )
-        apply_builtin_versions(service.catalog, tenants, items)
-        state = {
-            "members": items,
-            "view": view,
-            "as_of": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-            "sort_by": sort_by,
-            "sort_order": sort_order,
-            "pg": True,
-        }
-        if not service.queries.put(
-            key, state, len(json.dumps(state, ensure_ascii=False).encode()) * 4
-        ):
-            raise QueryError("query_membership_budget_exceeded", 503, retry_after=2)
-    service.execution_catalog.validate(tenants, state["members"])
-    # Sorting frozen values never consults a mutable SQL OFFSET on later pages.
-    items = list(state["members"])
+    items = service.execution_catalog.list_records(
+        tenants,
+        filters,
+        view=view,
+        limit=service.max_candidates,
+        sort_by=sort_by,
+        sort_order=sort_order,
+    )
+    as_of = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    names = service.catalog.names(tenants)
+    ids = {item["root_agent_id"] for item in items if item.get("root_agent_id")}
+    agents = service.catalog.agent_names(tenants, ids)
+    for item in items:
+        item["tenant_name"] = names.get(item["tenant_id"])
+        agent_id = item.get("root_agent_id")
+        name = agents.get((item["tenant_id"], agent_id))
+        item["root_agent_name"] = name if name != agent_id else None
+    apply_builtin_versions(service.catalog, tenants, items)
+    service.execution_catalog.validate(tenants, items)
 
     def identity(item):
         return (
@@ -101,10 +75,7 @@ def records(
     if authorize(service.catalog, actor, filters.get("tenant_id")) != tenants:
         raise QueryError("snapshot_reset", 409)
     result = {
-        "query_id": service.references.issue(
-            "query", {"actor": actor.binding, "filters": binding, "query": key}
-        ),
-        "as_of": state["as_of"],
+        "as_of": as_of,
         "total": len(items),
         "page": page,
         "page_size": page_size,

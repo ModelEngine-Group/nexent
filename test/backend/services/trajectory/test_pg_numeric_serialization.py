@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""PG token aggregates keep integer JSON types in cached conversation records."""
+"""PG token aggregates keep integer JSON types across fresh record pages."""
 
 import json
 from contextlib import nullcontext
@@ -11,9 +11,7 @@ from unittest.mock import Mock
 import pytest
 from ops.db.trajectory.queries import ExecutionCatalog
 from ops.services.trajectory.access import Actor
-from ops.services.trajectory.cache import ByteCache
 from ops.services.trajectory.pg_collection import records
-from ops.services.trajectory.primitives import ReferenceStore
 
 
 @pytest.mark.parametrize("view", ["conversation", "execution"])
@@ -22,7 +20,7 @@ from ops.services.trajectory.primitives import ReferenceStore
     "tokens",
     [(3179, 1446, 4625), (None, 0, None), (9007199254740993, 0, 9007199254740993)],
 )
-def test_pg_token_numbers_survive_json_cache_response_and_frozen_paging(
+def test_pg_token_numbers_survive_json_responses_and_fresh_paging(
     mocker, view, tokens, builtin
 ):
     run = "00000000-0000-0000-0000-000000000001"
@@ -69,8 +67,6 @@ def test_pg_token_numbers_survive_json_cache_response_and_frozen_paging(
         execution_catalog=catalog,
         catalog=authority,
         max_candidates=100,
-        queries=ByteCache(),
-        references=ReferenceStore(),
     )
     actor = Actor("admin", "t", "OPS")
     first = records(service, actor, {}, view=view, sort_by="total_tokens", page_size=1)
@@ -88,10 +84,9 @@ def test_pg_token_numbers_survive_json_cache_response_and_frozen_paging(
         actor,
         {},
         view=view,
-        query_id=first["query_id"],
         sort_by="total_tokens",
         page=2,
         page_size=1,
     )
     assert second["items"] == [] and second["total"] == 1
-    assert session.execute.call_count == 1
+    assert session.execute.call_count == 2

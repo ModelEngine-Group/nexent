@@ -133,15 +133,11 @@ def test_projection_retains_metrics_for_large_jiuwen_archive(
     assert samples == [0] + [5] * (model_count - 1)
 
 
-def test_records_never_open_files_and_freeze_pages():
+def test_current_records_never_open_files():
     from ops.services.trajectory.access import Actor
-    from ops.services.trajectory.cache import ByteCache
     from ops.services.trajectory.pg_collection import records
-    from ops.services.trajectory.primitives import ReferenceStore
 
     service = Mock()
-    service.references = ReferenceStore()
-    service.queries = ByteCache(1024 * 1024)
     service.max_candidates = 1000
     service.catalog.names.return_value = {}
     service.catalog.agent_names.return_value = {}
@@ -176,17 +172,14 @@ def test_records_never_open_files_and_freeze_pages():
         actor,
         {},
         view="conversation",
-        query_id=first["query_id"],
         page=2,
         page_size=1,
     )
-    assert (
-        first["total"] == second["total"] == 2
-        and second["items"][0]["conversation_id"] == "2"
-    )
+    assert first["total"] == 2 and first["items"][0]["conversation_id"] == "1"
+    assert second["total"] == 0 and second["items"] == []
     service.archive.manifest.assert_not_called()
     service.load.assert_not_called()
-    service.execution_catalog.list_records.assert_called_once()
+    assert service.execution_catalog.list_records.call_count == 2
     service.execution_catalog.statistics.assert_called_with(["t"], global_scope=False)
 
 
@@ -281,17 +274,12 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
     assert params["id_query"] == "%12%" and "trace" not in params
 
 
-def test_same_scope_statistics_survive_filters_and_reset_rejects_removed_members(
-    mocker,
-):
+def test_same_scope_statistics_survive_filters_and_row_recheck_rejects_removed_members():
     from ops.services.trajectory.access import Actor
-    from ops.services.trajectory.cache import ByteCache
     from ops.services.trajectory.pg_collection import records
-    from ops.services.trajectory.primitives import QueryError, ReferenceStore
+    from ops.services.trajectory.primitives import QueryError
 
     service = Mock(max_candidates=100)
-    service.references = ReferenceStore()
-    service.queries = ByteCache()
     service.catalog.actor_active.return_value = True
     service.catalog.tenants.return_value = ["t"]
     service.catalog.names.return_value = {}
@@ -306,6 +294,8 @@ def test_same_scope_statistics_survive_filters_and_reset_rejects_removed_members
         service, Actor("a", "t", "OPS"), {"model": "unknown"}, view="conversation"
     )
     assert first["total"] == 0 and first["summary"]["conversation_count"] == 30
+    member = {"tenant_id": "t", "user_id": "u", "conversation_id": "1", "_runs": []}
+    service.execution_catalog.list_records.return_value = [member]
     service.execution_catalog.validate.side_effect = QueryError("snapshot_reset", 409)
     with pytest.raises(QueryError, match="snapshot_reset"):
         records(
@@ -313,19 +303,16 @@ def test_same_scope_statistics_survive_filters_and_reset_rejects_removed_members
             Actor("a", "t", "OPS"),
             {"model": "unknown"},
             view="conversation",
-            query_id=first["query_id"],
         )
+    service.execution_catalog.validate.assert_called_with(["t"], [member])
 
 
 def test_list_rechecks_administrator_permission_before_returning_statistics():
     from ops.services.trajectory.access import Actor
-    from ops.services.trajectory.cache import ByteCache
     from ops.services.trajectory.pg_collection import records
-    from ops.services.trajectory.primitives import QueryError, ReferenceStore
+    from ops.services.trajectory.primitives import QueryError
 
     service = Mock(max_candidates=100)
-    service.references = ReferenceStore()
-    service.queries = ByteCache()
     service.catalog.actor_active.side_effect = [True, False]
     service.catalog.tenants.return_value = ["t"]
     service.catalog.names.return_value = {}

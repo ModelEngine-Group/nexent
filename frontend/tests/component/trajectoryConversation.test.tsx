@@ -87,18 +87,20 @@ beforeEach(() => {
 });
 
 it("starts with the first round and appends the next without overwriting duplicate node IDs", async () => {
-  render(<TrajectoryDrawer row={record} queryId="query" onClose={vi.fn()} />, {
-    wrapper,
-  });
+  render(<TrajectoryDrawer row={record} onClose={vi.fn()} />, { wrapper });
   expect(await screen.findByRole("treeitem", { name: /run-1/ })).toBeVisible();
-  expect(api.conversation.mock.calls[0][1]).toMatchObject({
-    query_id: "query",
-  });
+  expect(api.conversation.mock.calls[0][1]).toMatchObject({ limit: 1 });
+  expect(api.conversation.mock.calls[0][1]).not.toHaveProperty("query_id");
   expect(api.snapshot.mock.calls[0][0].trajectory_id).toBe("run-1");
   await userEvent.click(
     screen.getByRole("button", { name: "trajectory.loadMore" })
   );
   expect(await screen.findByRole("treeitem", { name: /run-2/ })).toBeVisible();
+  expect(api.conversation.mock.calls[1][1]).toMatchObject({
+    cursor: "round-2",
+    limit: 1,
+  });
+  expect(api.conversation.mock.calls[1][1]).not.toHaveProperty("query_id");
   expect(screen.getByRole("treeitem", { name: /run-1/ })).toBeVisible();
   await userEvent.click(screen.getByRole("treeitem", { name: /run-1/ }));
   expect(screen.getByRole("heading", { name: "run-1" })).toBeVisible();
@@ -146,18 +148,12 @@ it("keeps earlier readable rounds available when the latest execution was cleane
   expect(api.snapshot.mock.calls[0][0].trajectory_id).toBe("run-1");
 });
 
-it("refreshes the list instead of retrying the frozen unarchived details", async () => {
+it("refreshes the list from an unarchived conversation", async () => {
   const reset = vi.fn();
   api.conversation.mockResolvedValueOnce(emptyDirectory("unarchived"));
-  render(
-    <TrajectoryDrawer
-      row={record}
-      queryId="unarchived-query"
-      onClose={vi.fn()}
-      onReset={reset}
-    />,
-    { wrapper }
-  );
+  render(<TrajectoryDrawer row={record} onClose={vi.fn()} onReset={reset} />, {
+    wrapper,
+  });
 
   expect(
     await screen.findByText("trajectory.availability.unarchived")
@@ -236,7 +232,7 @@ it("keeps pagination visible when an empty first page has more data", async () =
   expect(await screen.findByRole("treeitem", { name: /run-2/ })).toBeVisible();
 });
 
-it("drops loaded nodes on a revoked next segment and refreshes list membership", async () => {
+it("drops loaded nodes on a revoked next segment and refreshes the list", async () => {
   const reset = vi.fn();
   render(<TrajectoryDrawer row={record} onClose={vi.fn()} onReset={reset} />, {
     wrapper,

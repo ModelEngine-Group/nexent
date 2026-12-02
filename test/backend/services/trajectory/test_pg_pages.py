@@ -1,11 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Database-backed page snapshots and facets enforce bounds and trusted scopes."""
+"""Fresh database-backed pages and facet cursors enforce bounds and trusted scopes."""
 
 from unittest.mock import Mock
 
 import pytest
 from ops.services.trajectory.access import Actor
-from ops.services.trajectory.cache import ByteCache
 from ops.services.trajectory.pg_collection import facets, records
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
 
@@ -16,7 +15,6 @@ ACTOR = Actor("admin", "t", "OPS")
 def service():
     instance = Mock(max_candidates=100)
     instance.references = ReferenceStore()
-    instance.queries = ByteCache()
     instance.catalog.actor_active.return_value = True
     instance.catalog.tenants.return_value = ["t", "v"]
     instance.catalog.names.return_value = {"t": "Tenant", "v": "Second"}
@@ -37,7 +35,7 @@ def service():
     return instance
 
 
-def test_token_sort_places_unknown_last_and_preserves_frozen_members(service):
+def test_token_sort_places_unknown_last(service):
     result = records(
         service, ACTOR, {}, sort_by="total_tokens", sort_order="asc", all_items=True
     )
@@ -45,31 +43,23 @@ def test_token_sort_places_unknown_last_and_preserves_frozen_members(service):
     assert result["items"][2]["root_agent_name"] is None
     assert result["items"][1]["root_agent_name"] == "Agent"
     assert all("_runs" not in i for i in result["items"])
-    service.queries.entries.clear()
-    with pytest.raises(QueryError, match="snapshot_reset"):
-        records(service, ACTOR, {}, query_id=result["query_id"])
+    assert "query_id" not in result
 
 
-def test_pg_membership_survives_switching_cache_clients(service):
-    import fakeredis
-    from ops.services.trajectory.redis_cache import RedisByteCache
+def test_next_pg_page_reads_current_candidates_without_using_references(service):
+    service.references = Mock()
+    first = records(service, ACTOR, {}, page_size=1)
+    assert first["total"] == 3 and first["items"][0]["conversation_id"] == "1"
+    assert first["as_of"] and "query_id" not in first
 
-    server = fakeredis.FakeServer()
-    clients = [fakeredis.FakeRedis(server=server) for _ in range(2)]
-    try:
-        service.references = ReferenceStore(cache=RedisByteCache(clients[0], namespace="references"))
-        service.queries = RedisByteCache(clients[0], namespace="queries")
-        first = records(service, ACTOR, {}, page_size=1)
-        service.references = ReferenceStore(cache=RedisByteCache(clients[1], namespace="references"))
-        service.queries = RedisByteCache(clients[1], namespace="queries")
-        service.execution_catalog.list_records.side_effect = AssertionError("Frozen list was recomputed")
-        second = records(service, ACTOR, {}, page_size=1, page=2, query_id=first["query_id"])
-        assert first["total"] == second["total"] == 3
-        assert first["as_of"] == second["as_of"]
-        assert first["items"][0]["conversation_id"] != second["items"][0]["conversation_id"]
-    finally:
-        for client in clients:
-            client.close()
+    current = service.execution_catalog.list_records.return_value[1:]
+    service.execution_catalog.list_records.return_value = current
+    second = records(service, ACTOR, {}, page_size=1, page=2)
+    assert second["total"] == 2 and second["items"][0]["conversation_id"] == "3"
+    assert second["as_of"] and "query_id" not in second
+    assert service.execution_catalog.list_records.call_count == 2
+    assert service.execution_catalog.validate.call_count == 2
+    assert service.references.mock_calls == []
 
 
 @pytest.mark.parametrize(
@@ -88,11 +78,7 @@ def test_invalid_page_parameters_never_query_database(service, params):
     service.execution_catalog.list_records.assert_not_called()
 
 
-def test_membership_cache_and_response_size_are_bounded(service):
-    service.queries = ByteCache(max_bytes=1)
-    with pytest.raises(QueryError, match="query_membership_budget_exceeded"):
-        records(service, ACTOR, {})
-    service.queries = ByteCache(max_bytes=32 * 1024 * 1024)
+def test_response_size_is_bounded(service):
     service.execution_catalog.list_records.return_value[0]["conversation_title"] = (
         "x" * (2 * 1024 * 1024)
     )
