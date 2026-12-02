@@ -92,7 +92,6 @@ export interface TrajectorySummary {
   coverage: Coverage;
 }
 export interface RecordsPage {
-  query_id: string;
   as_of: string;
   items: TrajectoryRecord[];
   total: number;
@@ -102,7 +101,6 @@ export interface RecordsPage {
 }
 export interface RecordsRequest extends TrajectoryFilters {
   view?: "execution" | "conversation";
-  query_id?: string;
   page?: number;
   page_size?: number;
   sort_by?: "started_at" | "duration_ms" | "total_tokens";

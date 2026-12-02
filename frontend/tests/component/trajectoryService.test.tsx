@@ -46,41 +46,45 @@ describe("trajectory HTTP adapter", () => {
       retention_days: 7,
     });
   });
-  it("preserves decimal IDs and forwards cancellation, filters and signed membership", async () => {
+  it("preserves decimal IDs and forwards list filters, sorting and pagination", async () => {
     const signal = new AbortController().signal;
     await trajectoryService.records(
       {
         conversation_id: record.conversation_id,
         id_query: "中文 + ?",
         page: 2,
-        query_id: "signed+/=",
+        page_size: 5,
+        sort_by: "duration_ms",
+        sort_order: "asc",
       },
       signal
     );
     const [url, options] = request.mock.calls[0];
     const parsed = new URL(String(url), "http://localhost");
-    expect(parsed.searchParams.get("conversation_id")).toBe(
-      "9223372036854775806"
-    );
-    expect(parsed.searchParams.get("id_query")).toBe("中文 + ?");
-    expect(parsed.searchParams.get("query_id")).toBe("signed+/=");
+    expect(Object.fromEntries(parsed.searchParams)).toEqual({
+      conversation_id: "9223372036854775806",
+      id_query: "中文 + ?",
+      page: "2",
+      page_size: "5",
+      sort_by: "duration_ms",
+      sort_order: "asc",
+    });
     expect(options).toMatchObject({ signal, cache: "no-store" });
   });
-  it("binds the execution directory to the conversation query and cancellation", async () => {
+  it("uses the execution directory's own cursor and forwards cancellation", async () => {
     const signal = new AbortController().signal;
     await trajectoryService.conversation(
       record,
-      { query_id: "query", cursor: "next-round", limit: 1 },
+      { cursor: "next-round", limit: 1 },
       signal
     );
     const [url, options] = request.mock.calls[0];
     const parsed = new URL(String(url), "http://localhost");
     expect(parsed.pathname).toContain(record.conversation_id);
     expect(parsed.pathname).not.toContain("snapshot");
-    expect(Object.fromEntries(parsed.searchParams)).toMatchObject({
+    expect(Object.fromEntries(parsed.searchParams)).toEqual({
       tenant_id: "tenant",
       target_user_id: "owner",
-      query_id: "query",
       cursor: "next-round",
       limit: "1",
     });

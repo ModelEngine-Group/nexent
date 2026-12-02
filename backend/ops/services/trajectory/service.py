@@ -7,6 +7,8 @@ import json
 
 from infrastructure.trace.trajectory_io import TrajectoryCorrupt
 from infrastructure.trace.trajectory_reader import (
+    PREVIEW_BYTES,
+    TEXT_REFERENCE_BYTES,
     JSONReader,
     Text,
     TrajectoryReadBudgetExceeded,
@@ -35,7 +37,6 @@ class TrajectoryService:
         max_candidates=10_000,
         source_query=None,
         execution_catalog=None,
-        query_cache=None,
     ):
         self.execution_catalog = execution_catalog
         self.archive, self.catalog, self.references = (
@@ -48,10 +49,7 @@ class TrajectoryService:
             seconds,
             max_candidates,
         )
-        self.queries, self.summaries = (
-            query_cache if query_cache is not None else ByteCache(16 * 1024 * 1024),
-            ByteCache(32 * 1024 * 1024),
-        )
+        self.summaries = ByteCache(32 * 1024 * 1024)
 
     def budget(self):
         return Budget(max_bytes=self.max_bytes, seconds=self.seconds)
@@ -99,21 +97,27 @@ class TrajectoryService:
 
     def conversation_availability(self, meta, publication=None):
         """Describe the archives visible within the requested publication boundary."""
-        if meta is None:
-            return "not_captured"
-        upper = meta["publication_no"] if publication is None else publication
-        pending, expired = False, bool(meta.get("had_expired_history"))
-        for run in meta.get("runs", []):
+        manifest = meta or {}
+        upper = (
+            manifest.get("publication_no", 0) if publication is None else publication
+        )
+        states = set()
+        if manifest.get("had_expired_history"):
+            states.add("expired")
+        for run in manifest.get("runs", []):
             number = run.get("publication_no")
-            if number is None or number > upper:
-                pending = True
-            elif self.archive.available(run) == "expired":
-                expired = True
-            else:
+            status = (
+                "unarchived"
+                if number is not None and number > upper
+                else self.archive.available(run)
+            )
+            if status in {"available", "partial"}:
                 return "available"
-        if pending:
-            return "unarchived"
-        return "expired" if expired else "not_captured"
+            states.add(status)
+        return next(
+            (status for status in ("unarchived", "corrupt", "expired") if status in states),
+            "not_captured",
+        )
 
     @staticmethod
     def binding(actor, row, meta, run=None):
@@ -146,47 +150,46 @@ class TrajectoryService:
 
     def load(self, actor, row, run_id, budget, expected=None):
         with self.archive.opened(row, run_id, budget, expected) as (fd, meta, run):
-            cache_key = fingerprint(self.binding(actor, row, meta, run))
-            cached = self.summaries.get(cache_key)
-            if cached is not None:
-                return cached
-            budget.check(size=run["confirmed_bytes"])
-            reader = JSONReader(fd, run["confirmed_bytes"], check=budget.check)
-            try:
-                nodes, root, coverage = build_nodes(
-                    reader.requests(),
-                    conversation_id=row["conversation_id"],
-                    complete=run["capture_state"] == "ready",
-                    check=budget.check,
-                )
-            except TrajectoryReadBudgetExceeded as error:
-                raise QueryError("query_budget_exceeded", 503, retry_after=2) from error
-            except (
-                KeyError,
-                TypeError,
-                ValueError,
-                UnicodeError,
-                RecursionError,
-            ) as error:
-                raise TrajectoryCorrupt("Invalid OTLP node structure") from error
-            for node in nodes:
-                if node["id"] == root and node.get("_agent_id") is None:
-                    node["_agent_id"] = run.get("root_agent_id")
-            apply_builtin_versions(self.catalog, [row["tenant_id"]], nodes, nodes=True)
-            result = (nodes, root, coverage)
-            # Four times serialized previews conservatively accounts for Python containers and strings.
-            size = (
-                len(
-                    json.dumps(
-                        result, ensure_ascii=False, separators=(",", ":")
-                    ).encode()
-                )
-                * 4
-            )
-            self.summaries.put(cache_key, result, size)
-            return result
+            return self._load_opened(actor, row, fd, meta, run, budget)
 
-    def _body(self, actor, row, meta, run, node, slot, value):
+    def _load_opened(self, actor, row, fd, meta, run, budget):
+        cache_key = fingerprint(self.binding(actor, row, meta, run))
+        cached = self.summaries.get(cache_key)
+        if cached is not None:
+            return cached
+        budget.check(size=run["confirmed_bytes"])
+        reader = JSONReader(fd, run["confirmed_bytes"], check=budget.check)
+        try:
+            nodes, root, coverage = build_nodes(
+                reader.requests(),
+                conversation_id=row["conversation_id"],
+                complete=run["capture_state"] == "ready",
+                check=budget.check,
+                defer_previews=True,
+            )
+        except TrajectoryReadBudgetExceeded as error:
+            raise QueryError("query_budget_exceeded", 503, retry_after=2) from error
+        except (KeyError, TypeError, ValueError, UnicodeError, RecursionError) as error:
+            raise TrajectoryCorrupt("Invalid OTLP node structure") from error
+        for node in nodes:
+            if node["id"] == root and node.get("_agent_id") is None:
+                node["_agent_id"] = run.get("root_agent_id")
+        apply_builtin_versions(self.catalog, [row["tenant_id"]], nodes, nodes=True)
+        result = (nodes, root, coverage)
+        references = sum(
+            isinstance(value, Text)
+            for node in nodes
+            for value in node["_bodies"].values()
+        )
+        preview_free_size = len(
+            json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
+        ) * 4
+        self.summaries.put(
+            cache_key, result, preview_free_size + references * TEXT_REFERENCE_BYTES
+        )
+        return result
+
+    def _body(self, actor, row, meta, run, node, slot, value, fd, budget):
         if value is None:
             return {
                 "availability": node.get("_availability", {}).get(slot, "not_returned"),
@@ -211,23 +214,28 @@ class TrajectoryService:
             "bytes": value.byte_count,
             "chars": value.char_count,
         }
+        preview = str(value)
+        if value.byte_count and not preview:
+            preview = read_text(
+                fd, value.start, value.end, limit=PREVIEW_BYTES, check=budget.check
+            )["text"]
         return {
             "availability": "available",
             "type": "text",
-            "text": str(value),
-            "preview": str(value),
+            "text": preview,
+            "preview": preview,
             "byte_count": value.byte_count,
             "char_count": value.char_count,
-            "complete": len(value.encode()) == value.byte_count,
+            "complete": len(preview.encode()) == value.byte_count,
             "content_id": self.references.issue("content", data),
         }
 
-    def _dto(self, actor, row, meta, run, node):
+    def _dto(self, actor, row, meta, run, node, fd, budget):
         dto = {key: value for key, value in node.items() if not key.startswith("_")}
         dto.update(user=row["user_name"], user_id=row["user_id"])
         for slot in ("input", "output", "reasoning", "raw"):
             dto[slot] = self._body(
-                actor, row, meta, run, node, slot, node["_bodies"].get(slot)
+                actor, row, meta, run, node, slot, node["_bodies"].get(slot), fd, budget
             )
         return dto
 
@@ -263,46 +271,23 @@ class TrajectoryService:
             raise QueryError("invalid_reference")
         run = self.archive.run(meta, trajectory_id, state)
         state = state or self.binding(actor, row, meta, run)
-        nodes, root, coverage = self.load(
-            actor, row, trajectory_id, self.budget(), state
-        )
-        ordered = sorted(nodes, key=lambda n: (n["started_at"] or "", n["id"]))
-        if node_id:
-            index = next(
-                (i for i, node in enumerate(ordered) if node["id"] == node_id), None
-            )
-            if index is None:
-                raise QueryError("trajectory_not_found", 404)
-        else:
+        budget = self.budget()
+        with self.archive.opened(row, trajectory_id, budget, state) as (fd, meta, run):
+            nodes, root, coverage = self._load_opened(actor, row, fd, meta, run, budget)
+            ordered = sorted(nodes, key=lambda n: (n["started_at"] or "", n["id"]))
             index = state.get("position", 0)
-        by_id = {node["id"]: node for node in nodes}
-        selected, context, size, position = [], {}, 0, index
-        while position < len(ordered) and len(selected) < limit:
-            node = ordered[position]
-            ancestors, parent = {}, node["parent_id"]
-            while parent in by_id and parent not in ancestors:
-                ancestors[parent] = by_id[parent]
-                parent = by_id[parent]["parent_id"]
-            dto = self._dto(actor, row, meta, run, node)
-            added = {
-                key: self._dto(actor, row, meta, run, value)
-                for key, value in ancestors.items()
-                if key not in context
-            }
-            total_ids = (
-                {n["id"] for n in selected} | set(context) | set(added) | {node["id"]}
+            if node_id:
+                index = next(
+                    (i for i, node in enumerate(ordered) if node["id"] == node_id), None
+                )
+                if index is None:
+                    raise QueryError("trajectory_not_found", 404)
+            selected, context, position = self._snapshot_page(
+                ordered,
+                index,
+                limit,
+                lambda node: self._dto(actor, row, meta, run, node, fd, budget),
             )
-            required = len(
-                json.dumps([dto, *added.values()], ensure_ascii=False).encode()
-            )
-            if len(total_ids) > 500 or size + required > 8 * 1024 * 1024 - 8192:
-                break
-            selected.append(dto)
-            context.update(added)
-            size += required
-            position += 1
-        if not selected and ordered:
-            raise QueryError("node_page_budget_exceeded", 503, retry_after=2)
         selected_ids = {n["id"] for n in selected}
         current = self.archive.manifest(self.recheck(actor, row))
         self.archive.run(current, trajectory_id, state)
@@ -329,6 +314,40 @@ class TrajectoryService:
             },
         }
 
+    @staticmethod
+    def _snapshot_page(ordered, index, limit, render):
+        by_id = {node["id"]: node for node in ordered}
+        selected, context, size, position = [], {}, 0, index
+        selected_ids = set()
+        while position < len(ordered) and len(selected) < limit:
+            node = ordered[position]
+            ancestors, parent = {}, node["parent_id"]
+            while parent in by_id and parent not in ancestors:
+                ancestors[parent] = by_id[parent]
+                parent = by_id[parent]["parent_id"]
+            total_ids = selected_ids | context.keys() | ancestors.keys() | {node["id"]}
+            if len(total_ids) > 500:
+                break
+            dto = context.get(node["id"]) or render(node)
+            added = {
+                key: render(value)
+                for key, value in ancestors.items()
+                if key not in selected_ids and key not in context
+            }
+            required = len(
+                json.dumps([dto, *added.values()], ensure_ascii=False).encode()
+            )
+            if size + required > 8 * 1024 * 1024 - 8192:
+                break
+            selected.append(dto)
+            selected_ids.add(node["id"])
+            context.update(added)
+            size += required
+            position += 1
+        if not selected and ordered:
+            raise QueryError("node_page_budget_exceeded", 503, retry_after=2)
+        return selected, context, position
+
     def conversation(
         self,
         actor,
@@ -341,7 +360,6 @@ class TrajectoryService:
         include=None,
         message_cursor=None,
         snapshot_id=None,
-        query_id=None,
     ):
         if not 1 <= limit <= 200 or include not in (None, "messages"):
             raise QueryError("invalid_parameters")
@@ -357,42 +375,14 @@ class TrajectoryService:
                 "message_upper": self.catalog.message_upper(conversation_id),
             }
         )
-        if query_id and not reference:
-            query = self.references.resolve(query_id, "query", actor=actor.binding)
-            cached = self.queries.get(query["query"])
-            if cached is None:
-                raise QueryError("snapshot_reset", 409)
-            member = next(
-                (
-                    item
-                    for item in cached["members"]
-                    if all(
-                        item[key] == row[key]
-                        for key in ("tenant_id", "user_id", "conversation_id")
-                    )
-                ),
-                None,
-            )
-            if member is None or cached.get("view") != "conversation":
-                raise QueryError("invalid_reference")
-            if cached.get("pg"):
-                self.execution_catalog.validate([row["tenant_id"]], [member])
-                readable = {r["id"] for r in member["_runs"] if r["status"] in {"success", "error", "cancelled", "partial"}}
-                state.update(run_ids=list(readable), matching_runs=[r["id"] for r in member["_runs"] if r["matches"]])
-            elif member["cleanup"] != (meta or {}).get("cleanup_version", 0):
-                raise QueryError("snapshot_reset", 409)
-            if not cached.get("pg"):
-                state.update(
-                    publication=member["publication"],
-                    run_ids=member["runs"],
-                    matching_runs=member["matching_runs"],
-                )
+        if "run_ids" in state:
+            # Restart a cursor issued before conversation details stopped using list membership.
+            raise QueryError("snapshot_reset", 409)
         after = state.get("run_after", 0)
         runs = [
             run
             for run in (meta or {}).get("runs", [])
             if run["turn_no"] > after
-            and ("run_ids" not in state or run["trajectory_id"] in state["run_ids"])
             and (run.get("publication_no") or state["publication"] + 1)
             <= state["publication"]
         ]
@@ -420,20 +410,17 @@ class TrajectoryService:
             | {
                 "availability": self.archive.available(run),
                 "round_no": run["turn_no"],
-                "matches_filters": run["trajectory_id"]
-                in state.get("matching_runs", [run["trajectory_id"]]),
+                "matches_filters": True,
             }
             for run in runs[:limit]
         ]
         apply_builtin_versions(self.catalog, [row["tenant_id"]], items)
-        availability = self.conversation_availability(meta, state["publication"])
         result = {
             "snapshot_id": self.references.issue("conversation", state),
             "conversation_id": conversation_id,
             "trace_id": conversation_id,
             "conversation_title": row["conversation_title"],
             "executions": items,
-            "availability": availability,
             "active_execution_count": sum(
                 1
                 for r in (meta or {}).get("runs", [])
@@ -483,23 +470,23 @@ class TrajectoryService:
         ) != state["cleanup"]:
             raise QueryError("snapshot_reset", 409)
         current_runs = {
-            run["trajectory_id"]: run for run in (current or {}).get("runs", [])
+            run["trajectory_id"]: run
+            for run in (current or {}).get("runs", [])
         }
         for item in items:
             run = current_runs.get(item["trajectory_id"])
             if run is None:
                 raise QueryError("snapshot_reset", 409)
             item["availability"] = self.archive.available(run)
+        result["availability"] = self.conversation_availability(current, state["publication"])
         result["coverage"] = conversation_coverage(
             self,
             current,
             state,
+            availability=result["availability"],
             has_more_executions=len(runs) > limit,
             messages_requested=messages is not None,
             has_more_messages=len(messages) > limit if messages is not None else None,
-        )
-        result["availability"] = self.conversation_availability(
-            current, state["publication"]
         )
         if (
             len(json.dumps(result, ensure_ascii=False).encode())

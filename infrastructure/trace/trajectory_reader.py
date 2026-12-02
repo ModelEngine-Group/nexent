@@ -14,6 +14,8 @@ from .trajectory_io import TrajectoryCorrupt
 
 SPECIAL = re.compile(rb'["\\\x00-\x1f]')
 PREVIEW_BYTES = 16 * 1024
+# Conservative space for a deferred Text object and its source coordinates.
+TEXT_REFERENCE_BYTES = 512
 
 
 class TrajectoryReadBudgetExceeded(RuntimeError):
@@ -29,6 +31,16 @@ class Text(str):
         obj.byte_count, obj.char_count = byte_count, char_count
         obj.digest = digest
         return obj
+
+    def without_preview(self):
+        return Text(
+            "",
+            start=self.start,
+            end=self.end,
+            byte_count=self.byte_count,
+            char_count=self.char_count,
+            digest=self.digest,
+        )
 
 
 class JSONReader:
