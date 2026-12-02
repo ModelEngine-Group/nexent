@@ -4,6 +4,7 @@
 
 import json
 import math
+from copy import deepcopy
 
 from pydantic import ValidationError
 
@@ -133,6 +134,25 @@ def _tool_call(raw, index):
         raise ModelAdapterError("MODEL_TOOL_CALL_INVALID") from None
 
 
+def _merge_system_prefix(messages):
+    """Join leading system fragments without changing historical message boundaries."""
+    boundary = 0
+    while boundary < len(messages) and messages[boundary]["role"] == "system":
+        boundary += 1
+    if boundary < 2:
+        return messages
+    contents = [message["content"] for message in messages[:boundary]]
+    if all(isinstance(content, str) for content in contents):
+        content = "\n\n".join(contents)
+    else:
+        content = []
+        for index, value in enumerate(contents):
+            if index:
+                content.append({"type": "text", "text": "\n\n"})
+            content.extend([{"type": "text", "text": value}] if isinstance(value, str) else deepcopy(value))
+    return [{"role": "system", "content": content}, *messages[boundary:]]
+
+
 class OpenAIChatAdapter:
     """Single-choice messages with declared parameter bindings and wire metadata."""
 
@@ -202,7 +222,8 @@ class OpenAIChatAdapter:
                     raise ModelAdapterError("MODEL_REASONING_FORMAT_UNSUPPORTED")
                 wire["reasoning_content"] = "".join(part["text"] for part in message.reasoning_parts)
             messages.append(wire)
-        body = {"model": profile.identity.request_model_id, "messages": messages, "stream": request.stream}
+        body = {"model": profile.identity.request_model_id, "messages": _merge_system_prefix(messages),
+                "stream": request.stream}
         if request.tools:
             body["tools"] = [
                 {

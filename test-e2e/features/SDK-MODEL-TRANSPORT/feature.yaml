@@ -12,6 +12,8 @@ feature:
   - rule_id: SDK-MODEL-TRANSPORT-RULE-01
     description: Exact prepared URL, headers and body reach the HTTP peer without
       duplicate protocol roots or extra retries. Empty temperature/top_p are omitted from the request body, while zero and configured numeric values are retained.
+      Consecutive leading system instructions are joined in order into one system message after role mapping,
+      preserving content and metadata without moving later conversation messages or mutating the request snapshot.
   - rule_id: SDK-MODEL-TRANSPORT-RULE-02
     description: Sync and async streams preserve event order and separate reasoning,
       content and complete tool calls. Identical usage tails are deduplicated and a

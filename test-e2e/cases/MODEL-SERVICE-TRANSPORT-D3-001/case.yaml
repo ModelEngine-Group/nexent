@@ -32,10 +32,10 @@ case:
   - order: 1
     action: Construct a model through the actual NexentAgent factory with a supplied
       resolved outlet, then send normal and streaming requests through sync and async APIs; capture
-      requests at the HTTP peer, including the resolved gateway asynchronous stream
+      requests at the HTTP peer, including multiple leading system instruction fragments, the resolved gateway asynchronous stream
       and authorized resource conversion after restoring a saved row snapshot.
     expected: Exact root/path/body/auth and one physical request; empty temperature/top_p keys are absent and numeric zero is retained; custom gateway headers stay separate from model-specific Body parameters and credential values stay outside snapshots; content, reasoning,
-      tool arguments and usage are preserved.
+      tool arguments and usage are preserved. Leading system instruction fragments reach the peer as one ordered system message without changing the resource view or frozen snapshot.
   - order: 2
     action: Serve multiline and fragmented SSE frames, including final tool calls
       and usage; repeat identical usage and omit DONE after a valid finish.
@@ -67,7 +67,7 @@ case:
       required_services: []
   acceptance:
   - id: AC-01
-    description: Exact request reaches the real HTTP peer, omitting empty temperature/top_p while preserving zero and configured numbers.
+    description: Exact request reaches the real HTTP peer, joining leading system fragments without input mutation and omitting empty temperature/top_p while preserving zero and configured numbers.
     steps:
     - 1
     expected_results:

@@ -1,0 +1,43 @@
+schema_version: '1.0'
+change:
+  change_id: MODEL-SYSTEM-PREFIX-20261202
+  change_type: bugfix
+  bug_id: MODEL-SYSTEM-PREFIX-20261202
+  title: Merge leading system fragments at the OpenAI-compatible model boundary
+  description: Preserve all leading instructions in a single system message for strict or first-system-only provider templates.
+  observed_behavior: Jiuwen sends protocol, agent and knowledge instructions as separate system messages; a hosted Qwen endpoint rejects the second system message with code 20015.
+  expected_behavior: Join only consecutive leading system messages after role mapping, preserving order, metadata, source requests and all later messages.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Legacy merge UT covers a different path; shared adapter UT and the real-HTTP resource conversion regression used only one system instruction.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [SDK-MODEL-TRANSPORT]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [MODEL-SERVICE-TRANSPORT-D3-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors:
+      - test/sdk/core/model_service/test_openai_system_prefix.py
+      - test/sdk/core/model_service/test_openai_chat_adapter.py
+      - test/sdk/core/model_service/test_resource_conversion.py
+      - test/sdk/core/models/test_system_message_merge.py
+      - test/sdk/core/agents/test_jiuwen_model_service.py
+    behaviors:
+      - Merge mapped leading system messages in order in both streaming modes without changing caller input.
+      - Preserve single-system wire shapes, structured content, cache metadata, tools and nonleading history.
+      - Reject invalid content before serialization and retain existing legacy and Jiuwen behavior.
+    reason: Unit assertions prove prefix boundaries and lossless framing. The existing D3 Case additionally proves real resource conversion, snapshot restoration, service and HTTP sender behavior; no duplicate D1 is added.
+  notes: >-
+    Design nexent-doc/docs/Developing/sdk-system-message-prefix/design.md.
+    SDK-MODEL-TRANSPORT routes to the model responsibility domain.
+    Existing Case preparation remains self-contained with no asset factories: it owns its loopback peer,
+    sender clients, concurrency limiter and temporary journal and releases them through its existing cleanup fixtures.
+    No hosted endpoint, real key, database, UI or deployment changes are required for this proof.

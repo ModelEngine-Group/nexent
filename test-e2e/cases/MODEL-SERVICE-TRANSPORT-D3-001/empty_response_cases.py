@@ -198,7 +198,11 @@ def test_resource_conversion_and_saved_snapshot_reach_real_peer(peer, request, n
     assert not module.records(journal, scenario=scenario)
     resources = RuntimeResourceView(
         instructions=[ResourceItem(source="platform_instruction", order=1,
-            message=ModelMessage(semantic_role="platform_instruction", content_parts=[{"type": "text", "text": "instructions"}]))],
+            message=ModelMessage(semantic_role="platform_instruction", content_parts=[{"type": "text", "text": "instructions"}])),
+            ResourceItem(source="agent_instruction", order=1,
+                message=ModelMessage(semantic_role="application_instruction", content_parts=[{"type": "text", "text": "agent policy"}])),
+            ResourceItem(source="activated_skill_instruction", order=1,
+                message=ModelMessage(semantic_role="application_instruction", content_parts=[{"type": "text", "text": "knowledge summary"}]))],
         references=[ResourceItem(source="knowledge", order=2,
             message=ModelMessage(semantic_role="reference_data", content_parts=[{"type": "text", "text": "selected knowledge"}]))],
         current_user_input=ResourceItem(source="current_input", order=3,
@@ -206,14 +210,18 @@ def test_resource_conversion_and_saved_snapshot_reach_real_peer(peer, request, n
         tool_definitions=[ToolDefinition(name="lookup", description="Find data", input_schema={"type": "object"})],
     )
     reference = frozen.bindings.native_converter if native else frozen.bindings.code_converter
+    original_resources = resources.model_dump()
     converted = ResourceConverterRegistry().resolve(reference).convert(resources, frozen)
+    original_request = converted.request.model_dump()
     result = service.invoke(converted.request, frozen)
     assert result.content_parts == [{"type": "text", "text": "answer"}]
     assert result.usage.input_tokens == 10
     actual = module.records(journal, scenario=scenario)
     assert len(actual) == len(credentials) == 1 and not limiter._entries
     body = actual[0]["body"]
-    assert body["messages"][0] == {"role": "system", "content": "instructions"}
+    assert body["messages"][0] == {"role": "system", "content": "instructions\n\nagent policy\n\nknowledge summary"}
+    assert sum(message["role"] == "system" for message in body["messages"]) == 1
+    assert resources.model_dump() == original_resources and converted.request.model_dump() == original_request
     assert body["messages"][1] == {"role": "user", "content": "selected knowledge"}
     assert body["messages"][-1] == {"role": "user", "content": "hello"}
     assert bool(body.get("tools")) == (native and status == "supported")
