@@ -818,12 +818,21 @@ class AgentAutomationFacade:
         return await agent_automation_runner.execute_task(task, trigger_type="MANUAL")
 
     async def cancel_run(self, run_id: int, tenant_id: str, user_id: str) -> Dict[str, Any]:
+        run, stop_target = self.prepare_run_cancellation(run_id, tenant_id, user_id)
+        if stop_target is not None:
+            from management.services.automation.runner import agent_automation_runner
+            await agent_automation_runner.cancel_runtime_run(
+                stop_target.get("runtime_run_id"), stop_target["conversation_id"], user_id, tenant_id,
+            )
+        return run
+
+    def prepare_run_cancellation(self, run_id: int, tenant_id: str, user_id: str) -> tuple[dict, dict | None]:
         run = agent_automation_db.get_run(run_id, tenant_id, user_id)
         if not run:
             raise AutomationNotFoundError("Automation run not found.")
 
         if run["status"] not in {AutomationRunStatus.QUEUED.value, AutomationRunStatus.RUNNING.value}:
-            return run
+            return run, None
 
         from management.services.automation.runner import agent_automation_runner
 
@@ -831,18 +840,13 @@ class AgentAutomationFacade:
             canceled = agent_automation_db.cancel_run(
                 run_id, tenant_id, user_id, "Automation run was canceled by user.",
             )
-            if canceled:
-                await agent_automation_runner.cancel_runtime_run(
-                    run.get("runtime_run_id"), run["conversation_id"], user_id, tenant_id,
-                )
-            return canceled or agent_automation_db.get_run(run_id, tenant_id, user_id) or run
+            return (
+                canceled or agent_automation_db.get_run(run_id, tenant_id, user_id) or run,
+                run if canceled else None,
+            )
         task = self.get_task(run["task_id"], tenant_id, user_id)
         canceled, won = agent_automation_runner.cancel_run_by_user(run, task)
-        if won:
-            await agent_automation_runner.cancel_runtime_run(
-                run.get("runtime_run_id"), run["conversation_id"], user_id, tenant_id,
-            )
-        return canceled
+        return canceled, run if won else None
 
 
     def delete_run(self, run_id: int, tenant_id: str, user_id: str) -> bool:

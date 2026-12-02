@@ -23,6 +23,7 @@ const agentRunPaths = new Set([
   "/api/nb/v1/chat/run",
   "/nb/v1/chat/run",
 ]);
+const automationRunPath = /^\/api\/agent\/automations\/(?:[1-9]\d*\/run|runs\/[1-9]\d*\/cancel)$/;
 type EvidenceFile = {
   schema_version: number; case_id: string; contract_hash: string; started_at: string; finished_at: string;
   status: string; preconditions: EvidenceRow[]; steps: EvidenceRow[]; assertions: EvidenceRow[];
@@ -290,7 +291,7 @@ export function journey(caseId: string, body: (context: JourneyContext) => Promi
         status: response.status(), resource_type: request.resourceType(),
       });
       const pathname = new URL(response.url()).pathname.replace(/\/$/, "");
-      if (request.method() === "POST" && agentRunPaths.has(pathname)) {
+      if (request.method() === "POST" && (agentRunPaths.has(pathname) || automationRunPath.test(pathname))) {
         const headers = response.headers();
         const runId = headers.run_id || headers["x-agentos-run-id"];
         const conversationId = headers.conversation_id;

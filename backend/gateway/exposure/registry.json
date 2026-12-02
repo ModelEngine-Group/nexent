@@ -446,8 +446,8 @@
       "method": "POST",
       "path": "/api/agent/automations/runs/{run_id}/cancel",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/automation/agent_automation.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/agent_automation.py",
       "route_id": "route-e95b67344aedbd9c",
       "credential_kinds": [
         "session"

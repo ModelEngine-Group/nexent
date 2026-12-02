@@ -54,6 +54,7 @@ from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPrepara
 from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared, NorthboundA2AResult, NorthboundA2ATask
 from contracts.evaluation import AgentEvaluationTrialRunRequest
 from contracts.evaluation_trial import EvaluationTrialScore, PreparedEvaluationTrial
+from contracts.automation_ingress import AutomationCancellationResult, AutomationRunCancellation
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.constants import environment
 from infrastructure.agentos_identity import AgentOSIdentityError, ServicePrincipal, sign_call
@@ -212,6 +213,12 @@ class AgentOSClient:
 
     async def score_evaluation_trial(self, payload: EvaluationTrialScore, user_id: str, tenant_id: str) -> dict:
         return await self._post_json(ManagementOperation.SCORE_EVALUATION_TRIAL, payload, user_id, tenant_id, _MODEL_TIMEOUT)
+
+    async def cancel_automation_run(
+        self, payload: AutomationRunCancellation, user_id: str, tenant_id: str,
+    ) -> AutomationCancellationResult:
+        result = await self._post_json(ManagementOperation.CANCEL_AUTOMATION_RUN, payload, user_id, tenant_id)
+        return self._validate_result(AutomationCancellationResult, result)
 
     async def start_prepared_run(self, payload: PreparedAgentRun, user_id: str, tenant_id: str) -> AgentRunReference:
         result = await self._post_json(AgentOperation.RUN, payload, user_id, tenant_id)
