@@ -8,24 +8,106 @@ from anyio import CancelScope
 from fastapi import APIRouter, HTTPException
 from starlette.responses import Response
 
+from contracts.agentos import AgentRunReference, AgentStop
 from contracts.automation import AutomationResponse
-from contracts.automation_ingress import AutomationRunCancellation
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from contracts.automation_ingress import AutomationManualCompletion, AutomationManualPreparation, AutomationRunCancellation
+from contracts.errors.exceptions import (
+    RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError,
+    RuntimeUpstreamError,
+)
 from gateway.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
+from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.conversation_ingress import _management_client
+from runtime.agentos.prepared_run import start_prepared_run
 from runtime.agentos.resume import stop_run
+from runtime.executions import AgentRunConcurrencyExceededError
 
 router = APIRouter(prefix="/agent/automations")
 logger = logging.getLogger(__name__)
 
 
-@router.post("/runs/{run_id}/cancel", response_model=AutomationResponse)
-async def cancel_automation_run(run_id: int, response: Response):
+def _session_actor() -> ServicePrincipal:
     identity = trusted_identity()
     if identity is None or identity["kind"] != "session":
         raise HTTPException(status_code=401, detail="Unauthorized")
-    actor = ServicePrincipal(identity["user_id"], identity["tenant_id"])
+    return ServicePrincipal(identity["user_id"], identity["tenant_id"])
+
+
+def _public_result(run, response: Response) -> AutomationResponse:
+    if isinstance(execution_id := run.get("runtime_run_id"), str):
+        response.headers["X-AgentOS-Run-ID"] = execution_id
+    return AutomationResponse(data=run)
+
+
+def _upstream_error(exc: RuntimeUpstreamError) -> Response:
+    if exc.status_code == 401:
+        raise HTTPException(status_code=503, detail="Automation service is unavailable") from exc
+    return Response(content=exc.content, status_code=exc.status_code, headers=exc.headers)
+
+
+async def _stop_local(reference: AgentStop, actor: ServicePrincipal) -> None:
+    try:
+        await asyncio.wait_for(stop_run(reference, actor), timeout=3)
+    except (HTTPException, TimeoutError):
+        logger.warning("Unable to stop automation run_id=%s", reference.run_id)
+
+
+async def _run_manual_task(manager, prepared, actor):
+    snapshot = prepared.snapshot
+    if snapshot is None:
+        return prepared.run
+    reference = AgentRunReference(run_id=snapshot.run_id, conversation_id=snapshot.conversation_id)
+
+    async def complete(outcome):
+        payload = AutomationManualCompletion(run_id=prepared.run["run_id"], reference=reference, outcome=outcome)
+        return await manager.complete_automation_run(payload, actor.user_id, actor.tenant_id)
+
+    deadline = asyncio.timeout(prepared.remaining_seconds)
+    try:
+        async with deadline:
+            outcome = "project"
+            try:
+                admitted = await start_prepared_run(snapshot, actor)
+                if admitted != reference:
+                    return prepared.run
+            except (AgentRunConcurrencyExceededError, ThreadCapacityExceeded, ThreadQueueTimedOut):
+                outcome = "rejected"
+            except HTTPException as exc:
+                if exc.status_code == 409 and exc.detail == {"code": "AGENTOS_RUN_ALREADY_ACTIVE"}:
+                    outcome = "skipped"
+                elif exc.status_code in {400, 401, 403, 404, 409, 413, 422}:
+                    outcome = "rejected"
+                else:
+                    return prepared.run
+            return await complete(outcome)
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+        await _stop_local(AgentStop(**reference.model_dump(), prevent_start=True), actor)
+        return await complete("timeout")
+
+
+@router.post("/{task_id}/run", response_model=AutomationResponse)
+async def run_automation_task(task_id: int, response: Response):
+    actor = _session_actor()
+    manager = _management_client()
+    try:
+        prepared = await manager.prepare_automation_run(
+            AutomationManualPreparation(task_id=task_id), actor.user_id, actor.tenant_id,
+        )
+        run = await _run_manual_task(manager, prepared, actor)
+        return _public_result(run, response)
+    except RuntimeUpstreamError as exc:
+        return _upstream_error(exc)
+    except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError) as exc:
+        raise HTTPException(status_code=503, detail="Automation service is unavailable") from exc
+
+
+@router.post("/runs/{run_id}/cancel", response_model=AutomationResponse)
+async def cancel_automation_run(run_id: int, response: Response):
+    actor = _session_actor()
     manager = _management_client()
     try:
         with CancelScope(shield=True):
@@ -33,16 +115,9 @@ async def cancel_automation_run(run_id: int, response: Response):
                 AutomationRunCancellation(run_id=run_id), actor.user_id, actor.tenant_id,
             )
             if result.stop is not None:
-                try:
-                    await asyncio.wait_for(stop_run(result.stop, actor), timeout=3)
-                except (HTTPException, TimeoutError):
-                    logger.warning("Unable to stop automation run_id=%s", result.stop.run_id)
-        if isinstance(execution_id := result.run.get("runtime_run_id"), str):
-            response.headers["X-AgentOS-Run-ID"] = execution_id
-        return AutomationResponse(data=result.run)
+                await _stop_local(result.stop, actor)
+        return _public_result(result.run, response)
     except RuntimeUpstreamError as exc:
-        if exc.status_code == 401:
-            raise HTTPException(status_code=503, detail="Automation service is unavailable") from exc
-        return Response(content=exc.content, status_code=exc.status_code, headers=exc.headers)
+        return _upstream_error(exc)
     except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError) as exc:
         raise HTTPException(status_code=503, detail="Automation service is unavailable") from exc

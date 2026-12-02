@@ -5,14 +5,51 @@ from fastapi import APIRouter, Request
 from fastapi.encoders import jsonable_encoder
 
 from contracts.agentos import AgentStop, ManagementOperation
-from contracts.automation_ingress import AutomationCancellationResult, AutomationRunCancellation
+from contracts.automation_ingress import (
+    AutomationCancellationResult,
+    AutomationManualAdmission,
+    AutomationManualCompletion,
+    AutomationManualPreparation,
+    AutomationRunCancellation,
+)
 from contracts.errors.exceptions import AgentAutomationError
 from management.api.agentos_request import read_agentos_callback
 from management.api.automation.agent_automation import _map_error, _public_run
+from management.services.automation.runner import agent_automation_runner
 from management.services.automation.service import agent_automation_facade
 from nexent.core.concurrency import run_blocking
 
 router = APIRouter()
+
+
+@router.post(ManagementOperation.PREPARE_AUTOMATION_RUN.value, include_in_schema=False)
+async def prepare_automation_run(request: Request) -> AutomationManualAdmission:
+    payload, actor = await read_agentos_callback(
+        request, ManagementOperation.PREPARE_AUTOMATION_RUN, AutomationManualPreparation,
+    )
+    try:
+        task = await run_blocking(
+            "manual-automation-task", agent_automation_facade._get_owned_task,
+            payload.task_id, actor.tenant_id, actor.user_id, lane="control-io", owner="management",
+        )
+        run, snapshot, remaining = await agent_automation_runner.prepare_manual_run(task)
+    except AgentAutomationError as exc:
+        raise _map_error(exc) from exc
+    return AutomationManualAdmission(
+        run=jsonable_encoder(_public_run(run)), snapshot=snapshot, remaining_seconds=remaining,
+    )
+
+
+@router.post(ManagementOperation.COMPLETE_AUTOMATION_RUN.value, include_in_schema=False)
+async def complete_automation_run(request: Request) -> dict:
+    payload, actor = await read_agentos_callback(
+        request, ManagementOperation.COMPLETE_AUTOMATION_RUN, AutomationManualCompletion,
+    )
+    try:
+        result = await agent_automation_runner.complete_manual_run(payload, actor.user_id, actor.tenant_id)
+    except AgentAutomationError as exc:
+        raise _map_error(exc) from exc
+    return jsonable_encoder(_public_run(result))
 
 
 @router.post(ManagementOperation.CANCEL_AUTOMATION_RUN.value, include_in_schema=False)

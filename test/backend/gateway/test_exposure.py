@@ -83,7 +83,7 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     ("POST", "/api/internal/agentos/v1/compat/agent/background", None),
     ("POST", "/api/internal/agentos/v1/compat/agent/inspect", None),
     ("POST", "/api/internal/agentos/v1/memory/stored", None),
-    ("POST", "/api/agent/automations/42/run", "management"),
+    ("POST", "/api/agent/automations/42/run", "runtime"),
     ("POST", "/api/agent/automations/runs/42/cancel", "runtime"),
     ("GET", "/api/conversation/42/automation", "management"),
     ("POST", "/api/file/storage", "management"), ("GET", "/api/file/storage", "management"),

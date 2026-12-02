@@ -512,8 +512,8 @@
       "method": "POST",
       "path": "/api/agent/automations/{task_id}/run",
       "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/automation/agent_automation.py",
+      "target": "runtime",
+      "source": "backend/runtime/api/agent_automation.py",
       "route_id": "route-3e8a2b46eec53820",
       "credential_kinds": [
         "session"

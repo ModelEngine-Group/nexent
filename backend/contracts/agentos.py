@@ -957,6 +957,8 @@ class ManagementOperation(str, Enum):
     PREPARE_EVALUATION_TRIAL = NAMESPACE + "v1/evaluation/trial/prepare"
     SCORE_EVALUATION_TRIAL = NAMESPACE + "v1/evaluation/trial/score"
     CANCEL_AUTOMATION_RUN = NAMESPACE + "v1/automation/cancel-manual-run"
+    PREPARE_AUTOMATION_RUN = NAMESPACE + "v1/automation/prepare-manual-run"
+    COMPLETE_AUTOMATION_RUN = NAMESPACE + "v1/automation/complete-manual-run"
 
 
 MANAGEMENT_OPERATION_PATHS = frozenset(operation.value for operation in ManagementOperation)
