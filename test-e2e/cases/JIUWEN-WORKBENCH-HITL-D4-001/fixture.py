@@ -58,9 +58,14 @@ def main():
             assert any(state["marker"] in (row["message_content"] or "") for row in messages
                        if row["message_role"] == "user")
             units = rows(session, ConversationMessageUnit, ConversationMessageUnit.conversation_id == cid)
+            root_results = []
+            for unit in units:
+                if unit["unit_type"] == "run_terminal" and not unit["invocation_id"]:
+                    result = json.loads(unit["unit_content"])
+                    root_results.append({key: result[key] for key in ("status", "agent_core", "end_reason")})
             print(json.dumps({"mode": (conversation.workbench_config or {}).get("mode"),
                               "messages_hash": digest(messages), "units_hash": digest(units),
-                              "message_count": len(messages)}))
+                              "message_count": len(messages), "root_results": root_results}))
         return
     assert mode == "cleanup"
     with get_db_session() as session:

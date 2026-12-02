@@ -657,14 +657,12 @@ class TestStartStreamingChat:
         """Test that new conversation is created when conversation_id is None."""
         ctx = MockNorthboundContext(token_id=0)
 
-        mock_response = MagicMock()
-        mock_response.headers = {}
-        mock_response.status_code = 200
+        from starlette.responses import StreamingResponse
 
         async def response_chunks():
             yield b"data: {\"type\": \"final_answer\", \"content\": \"ok\"}\n\n"
 
-        mock_response.body_iterator = response_chunks()
+        mock_response = StreamingResponse(response_chunks(), media_type="text/event-stream")
         runtime_proxy_mod.forward_northbound_run.return_value = mock_response
 
         with patch.object(ns, 'check_and_consume_rate_limit', new_callable=AsyncMock), \

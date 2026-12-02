@@ -12,7 +12,7 @@ from redis.exceptions import ConnectionError
 from contracts.agent import WorkbenchSessionConfig
 from contracts.agentos import ToolBinding, WorkbenchDebugSkillLookup, WorkbenchSkillMounts
 from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent import runtime_client
+from management.services.agent import runtime_client, workbench_debug_grant
 
 RUN_ID = "a" * 32
 
@@ -58,3 +58,27 @@ async def test_workbench_debug_grant_is_revoked_unless_the_browser_still_needs_i
         close_grant.assert_not_called()
     else:
         close_grant.assert_called_once_with(RUN_ID)
+
+
+@pytest.mark.parametrize("ownership", ["match", "other_user", "other_tenant", "other_version", "expired"])
+def test_signed_release_only_deletes_the_matching_debug_grant(mocker, ownership):
+    store = mocker.Mock()
+    mocker.patch.object(workbench_debug_grant, "get_redis_client", return_value=store)
+    scope = WorkbenchDebugSkillLookup(run_id=RUN_ID, agent_id=7, agent_version=2)
+    actor = ServicePrincipal("actor", "tenant")
+    workbench_debug_grant.open_workbench_debug_grant(scope, actor, WorkbenchSkillMounts(mounts=[]))
+    key, payload = store.set.call_args.args
+    store.get.return_value = None if ownership == "expired" else payload
+    released_scope = scope.model_copy(update={"agent_version": 3}) if ownership == "other_version" else scope
+    released_actor = ServicePrincipal(
+        "another" if ownership == "other_user" else actor.user_id,
+        "other-tenant" if ownership == "other_tenant" else actor.tenant_id,
+    )
+
+    workbench_debug_grant.release_workbench_debug_grant(released_scope, released_actor)
+
+    store.get.assert_called_once_with(key)
+    if ownership == "match":
+        store.delete.assert_called_once_with(key)
+    else:
+        store.delete.assert_not_called()

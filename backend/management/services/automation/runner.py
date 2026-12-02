@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import asyncio
 import logging
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from uuid import uuid4
@@ -10,12 +10,13 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop
+from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
 from contracts.automation import AutomationRunStatus, ScheduleTrigger
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import (
-    AgentRunAlreadyActiveError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
+    AgentRunAlreadyActiveError, AutomationNotFoundError,
+    RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
     RunModelControlsError, WorkbenchError,
 )
 from management.db.automation import repository as agent_automation_db
@@ -47,6 +48,14 @@ def _parse_dt(value: Any) -> datetime:
     return _utcnow()
 
 
+@dataclass(frozen=True)
+class PreparedAutomationInput:
+    request: AgentRequest
+    snapshot: PreparedAgentRun | None
+    message_index: int
+    source_message_id: int
+
+
 class AgentAutomationRunner:
     def __init__(self) -> None:
         self._local_runs: set[int] = set()
@@ -58,54 +67,9 @@ class AgentAutomationRunner:
         scheduled_fire_at: Optional[datetime] = None,
         lease_owner: Optional[str] = None,
     ) -> Dict[str, Any]:
-        scheduled = scheduled_fire_at or _parse_dt(task.get("next_fire_at"))
-        busy = agent_automation_db.has_active_run_for_conversation(
-            task["conversation_id"], task["user_id"], task["tenant_id"],
-        )
-        inspection_error = None
-        if not busy:
-            try:
-                busy = await forward_active_run(task["conversation_id"], task["user_id"], task["tenant_id"]) is not None
-            except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError) as exc:
-                inspection_error = exc
-        values = {
-            "task_id": task["task_id"], "tenant_id": task["tenant_id"],
-            "user_id": task["user_id"], "conversation_id": task["conversation_id"],
-            "scheduled_fire_at": scheduled, "actual_fire_at": _utcnow(),
-            "trigger_type": trigger_type, "status": AutomationRunStatus.RUNNING.value,
-            "started_at": _utcnow(), "runtime_run_id": uuid4().hex,
-        }
-        occurrence_started = False
-        if trigger_type == "SCHEDULED" and lease_owner:
-            with agent_automation_db.task_run_transaction(
-                task["task_id"], task["tenant_id"], task["user_id"],
-            ) as (session, current, _):
-                if not self._owns_occurrence(session, current, scheduled, lease_owner):
-                    return {}
-                task = current
-                if not busy:
-                    occurrence_started = agent_automation_db.has_started_scheduled_occurrence(
-                        session, task["task_id"], task["tenant_id"], task["user_id"], scheduled,
-                    )
-                run = agent_automation_db.create_run(values, task["user_id"], db_session=session)
-        else:
-            run = agent_automation_db.create_run(values, task["user_id"])
-        if lease_owner:
-            run["_lease_owner"] = lease_owner
-        if busy:
-            return self._finish_run(run, task, AutomationRunStatus.SKIPPED.value, {
-                "error_code": "AUTOMATION_RUN_ALREADY_ACTIVE",
-                "error_message": "Conversation already has an active automation run.",
-            })
-        if occurrence_started:
-            return self._finish_run(run, task, AutomationRunStatus.SKIPPED.value, {
-                "error_code": "AUTOMATION_OCCURRENCE_ALREADY_STARTED",
-                "error_message": "This scheduled occurrence already started before its lease was lost.",
-            })
-
-        if inspection_error is not None:
-            return self._fail_run(run, task, "AUTOMATION_RUN_FAILED", str(inspection_error))
-
+        run, task, admitted = await self._begin_task(task, trigger_type, scheduled_fire_at, lease_owner)
+        if not admitted:
+            return run
         timeout_seconds = float(task.get("timeout_seconds") or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS)
         self._local_runs.add(run["run_id"])
         try:
@@ -156,11 +120,62 @@ class AgentAutomationRunner:
         finally:
             self._local_runs.discard(run["run_id"])
 
-    async def _execute_active_run(
+    async def _begin_task(self, task, trigger_type, scheduled_fire_at=None, lease_owner=None):
+        scheduled = scheduled_fire_at or _parse_dt(task.get("next_fire_at"))
+        busy = agent_automation_db.has_active_run_for_conversation(
+            task["conversation_id"], task["user_id"], task["tenant_id"],
+        )
+        inspection_error = None
+        if not busy:
+            try:
+                busy = await forward_active_run(task["conversation_id"], task["user_id"], task["tenant_id"]) is not None
+            except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError) as exc:
+                inspection_error = exc
+        values = {
+            "task_id": task["task_id"], "tenant_id": task["tenant_id"],
+            "user_id": task["user_id"], "conversation_id": task["conversation_id"],
+            "scheduled_fire_at": scheduled, "actual_fire_at": _utcnow(),
+            "trigger_type": trigger_type, "status": AutomationRunStatus.RUNNING.value,
+            "started_at": _utcnow(), "runtime_run_id": uuid4().hex,
+        }
+        occurrence_started = False
+        if trigger_type == "SCHEDULED" and lease_owner:
+            with agent_automation_db.task_run_transaction(
+                task["task_id"], task["tenant_id"], task["user_id"],
+            ) as (session, current, _):
+                if not self._owns_occurrence(session, current, scheduled, lease_owner):
+                    return {}, task, False
+                task = current
+                if not busy:
+                    occurrence_started = agent_automation_db.has_started_scheduled_occurrence(
+                        session, task["task_id"], task["tenant_id"], task["user_id"], scheduled,
+                    )
+                run = agent_automation_db.create_run(values, task["user_id"], db_session=session)
+        else:
+            run = agent_automation_db.create_run(values, task["user_id"])
+        if lease_owner:
+            run["_lease_owner"] = lease_owner
+        if busy:
+            return self._finish_run(run, task, AutomationRunStatus.SKIPPED.value, {
+                "error_code": "AUTOMATION_RUN_ALREADY_ACTIVE",
+                "error_message": "Conversation already has an active automation run.",
+            }), task, False
+        if occurrence_started:
+            return self._finish_run(run, task, AutomationRunStatus.SKIPPED.value, {
+                "error_code": "AUTOMATION_OCCURRENCE_ALREADY_STARTED",
+                "error_message": "This scheduled occurrence already started before its lease was lost.",
+            }), task, False
+
+        if inspection_error is not None:
+            return self._fail_run(run, task, "AUTOMATION_RUN_FAILED", str(inspection_error)), task, False
+
+        return run, task, True
+
+    async def _prepare_active_run(
         self,
         run: Dict[str, Any],
         task: Dict[str, Any],
-    ) -> Dict[str, Any]:
+    ) -> PreparedAutomationInput | dict:
         source_id = run.get("user_message_id")
         generated_prompt = run.get("generated_prompt") if source_id is not None else None
         if generated_prompt is None:
@@ -270,10 +285,95 @@ class AgentAutomationRunner:
         if snapshot is None and execution is not None:
             return self._fail_run(run, task, "WORKBENCH_CONFIG_UNAVAILABLE",
                                   "The Workbench configuration could not be prepared for this run.")
+        return PreparedAutomationInput(agent_request, snapshot, message_index, turn["user_message_id"])
+
+    async def prepare_manual_run(self, task: dict) -> tuple[dict, PreparedAgentRun | None, float]:
+        run, task, admitted = await self._begin_task(task, "MANUAL")
+        if not admitted:
+            return run, None, 0.0
+        timeout = max(1.0, float(task.get("timeout_seconds") or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS))
+        deadline = asyncio.get_running_loop().time() + timeout
+        try:
+            prepared = await asyncio.wait_for(self._prepare_active_run(run, task), timeout=timeout)
+        except AgentRunAlreadyActiveError:
+            return self._skip_active_run(run, task), None, 0.0
+        except TimeoutError:
+            return self._timeout_run(run, task, timeout), None, 0.0
+        except RunModelControlsError as exc:
+            if exc.code not in {"model_not_available", "model_unavailable", "model_type_invalid"}:
+                return self._fail_run(run, task, "AUTOMATION_RUN_FAILED", str(exc)), None, 0.0
+            failed = self._fail_run(
+                run, task, "AUTOMATION_MODEL_UNAVAILABLE",
+                "No usable model is selected in the source conversation. Select a model and try again.",
+            )
+            return failed, None, 0.0
+        except Exception as exc:
+            return self._fail_run(run, task, "AUTOMATION_RUN_FAILED", str(exc)), None, 0.0
+        if isinstance(prepared, dict):
+            return prepared, None, 0.0
+        if prepared.snapshot is None:
+            failed = self._fail_run(run, task, "AUTOMATION_RUN_FAILED", "Agent resources could not be prepared for AgentOS.")
+            return failed, None, 0.0
+        if not self._bind_run_projection(run, prepared):
+            current = agent_automation_db.get_run(run["run_id"], run["tenant_id"], run["user_id"]) or run
+            return current, None, 0.0
+        return run, prepared.snapshot, max(0.0, deadline - asyncio.get_running_loop().time())
+
+    async def complete_manual_run(self, request, user_id: str, tenant_id: str) -> dict:
+        run = await run_blocking(
+            "manual-automation-result", agent_automation_db.get_run, request.run_id, tenant_id, user_id,
+            lane="control-io", owner="management",
+        )
+        reference = request.reference
+        if run is None or (
+            run.get("trigger_type"), run.get("runtime_run_id"), run.get("conversation_id")
+        ) != ("MANUAL", reference.run_id, reference.conversation_id):
+            raise AutomationNotFoundError("Automation run not found.")
+        if run.get("projection_message_index") is None:
+            return run
+        task = await run_blocking(
+            "manual-automation-task", agent_automation_db.get_task, run["task_id"], tenant_id, user_id,
+            lane="control-io", owner="management",
+        )
+        if task is None:
+            raise AutomationNotFoundError("Automation task not found.")
+        if request.outcome == "timeout":
+            timeout = max(1.0, float(task.get("timeout_seconds") or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS))
+            return self._timeout_run(run, task, timeout)
+        if request.outcome == "skipped":
+            return self._skip_active_run(run, task)
+        projected = None
+        if request.outcome == "project":
+            try:
+                projected = await self._project_prepared_run(_agentos_client(), reference, run)
+            except (RuntimeServiceUnavailableError, RuntimeServiceTimeoutError, RuntimeUpstreamError):
+                logger.warning("Manual automation projection deferred run_id=%s", run["run_id"])
+                return run
+        return self._finish_prepared_projection(run, task, projected)
+
+    def _skip_active_run(self, run, task):
+        return self._finish_run(run, task, AutomationRunStatus.SKIPPED.value, {
+            "error_code": "AUTOMATION_RUN_ALREADY_ACTIVE",
+            "error_message": "Conversation already has an active run.",
+            "projection_message_index": None,
+            "projection_memory_agent_id": None,
+        })
+
+    def _timeout_run(self, run, task, timeout_seconds):
+        return self._finish_run(run, task, AutomationRunStatus.TIMEOUT.value, {
+            "error_code": "AUTOMATION_RUN_TIMEOUT",
+            "error_message": f"Automation run exceeded {timeout_seconds} seconds.",
+        })
+
+    async def _execute_active_run(self, run: dict, task: dict) -> dict:
+        prepared = await self._prepare_active_run(run, task)
+        if isinstance(prepared, dict):
+            return prepared
+        snapshot = prepared.snapshot
         if snapshot is None:
             try:
                 result = await forward_tracked_background(
-                    agent_request=agent_request,
+                    agent_request=prepared.request,
                     run_id=run["runtime_run_id"],
                     user_id=task["user_id"],
                     tenant_id=task["tenant_id"],
@@ -293,18 +393,14 @@ class AgentAutomationRunner:
                     result.assistant_message_id, "completed", result.chunks,
                 ))
             return self._finish_run(run, task, AutomationRunStatus.SUCCEEDED.value, {
-                "generated_prompt": generated_prompt,
-                "user_message_id": turn["user_message_id"],
+                "generated_prompt": prepared.request.query,
+                "user_message_id": prepared.source_message_id,
                 "assistant_message_id": result.assistant_message_id,
             })
 
-        pending = agent_automation_db.update_run(run["run_id"], {
-            "projection_message_index": message_index,
-            "projection_memory_agent_id": snapshot.resource.agent_id if snapshot.memory_enabled else None,
-        }, run["user_id"], expected_statuses=[AutomationRunStatus.RUNNING.value], tenant_id=run["tenant_id"])
-        if pending is None:
+        if not self._bind_run_projection(run, prepared):
             return agent_automation_db.get_run(run["run_id"], run["tenant_id"], run["user_id"]) or run
-        run.update(pending)
+        reference = AgentRunReference(run_id=run["runtime_run_id"], conversation_id=run["conversation_id"])
         client = _agentos_client()
         try:
             admitted = await client.start_prepared_run(snapshot, run["user_id"], run["tenant_id"])
@@ -318,6 +414,18 @@ class AgentAutomationRunner:
             return run
         projected = await self._project_prepared_run(client, reference, run)
         return self._finish_prepared_projection(run, task, projected)
+
+    @staticmethod
+    def _bind_run_projection(run: dict, prepared: PreparedAutomationInput) -> bool:
+        snapshot = prepared.snapshot
+        pending = agent_automation_db.update_run(run["run_id"], {
+            "projection_message_index": prepared.message_index,
+            "projection_memory_agent_id": snapshot.resource.agent_id if snapshot.memory_enabled else None,
+        }, run["user_id"], expected_statuses=[AutomationRunStatus.RUNNING.value], tenant_id=run["tenant_id"])
+        if pending is None:
+            return False
+        run.update(pending)
+        return True
 
     async def _project_prepared_run(self, client, reference, run) -> ProjectedRun:
         receipt = await run_blocking(

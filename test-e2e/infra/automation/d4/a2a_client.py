@@ -118,6 +118,7 @@ async def run(args):
                 }, json={'message': {'messageId': args.nonce, 'role': 'ROLE_USER',
                                     'parts': [{'text': f'只回复 {args.marker}'}]}})
                 payload = response.json() if response.status_code == 200 else {}
+                run_id = response.headers.get('X-AgentOS-Run-ID')
                 task = payload.get('task') or {}
                 messages = [(task.get('status') or {}).get('message') or payload.get('message') or {}]
                 messages.extend(task.get('artifacts') or [])
@@ -128,6 +129,7 @@ async def run(args):
                     # interpretation failures from missing runtime output.
                     'response_payload': payload,
                     'http_status': response.status_code,
+                    'run_id': run_id,
                     'task_state': (task.get('status') or {}).get('state'),
                     'part_count': len(parts),
                     'text_part_count': sum('text' in part for part in parts),
@@ -144,7 +146,7 @@ async def run(args):
                                        if isinstance(part.get('data'), dict) and part['data'].get('type') == 'error'],
                 }, secrets=(secret, identity.access_token, identity.refresh_token))
                 verify_invocation(response, args.marker)
-                return {'status': response.status_code, 'marker_verified': True, 'version': body['version']}
+                return {'status': response.status_code, 'marker_verified': True, 'version': body['version'], 'run_id': run_id}
             finally:
                 if owned_token_id is not None:
                     assert_status(await api.delete(f'/user/tokens/{owned_token_id}'), (200, 404))

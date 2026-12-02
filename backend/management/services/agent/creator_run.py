@@ -182,6 +182,7 @@ async def create_nl2agent_stream(
     *,
     request: NL2AgentRunRequest | None = None,
     initial_frames: Iterable[dict] = (),
+    open_response=None,
 ) -> AsyncIterator[str]:
     granted = False
     try:
@@ -198,7 +199,8 @@ async def create_nl2agent_stream(
                 payload.resource_pending, lane="control-io", owner="management",
             )
             granted = True
-        response = await forward_creator_run(payload, actor.user_id, actor.tenant_id)
+        dispatch = open_response or forward_creator_run
+        response = await dispatch(payload, actor.user_id, actor.tenant_id)
         async with aclosing(_creator_frames(response, payload, actor)) as frames:
             if response.status_code != 200:
                 await anext(frames, None)

@@ -12,12 +12,19 @@ from management.api.identity.gateway_identity import router as gateway_identity_
 from backend.http.server.app_factory import create_app
 from management.api.agent.agent import agent_config_router as agent_router
 from management.api.agent.conversation_run import router as conversation_run_router
+from management.api.agent.conversation_ingress import router as conversation_ingress_router
+from management.api.agent.northbound_ingress import router as northbound_ingress_router
+from management.api.agent.a2a_ingress import router as a2a_ingress_router
+from management.api.agent.automation_ingress import router as automation_ingress_router
+from management.api.agent.creator_ingress import router as creator_ingress_router
+from management.api.agent.evaluation_trial_ingress import router as evaluation_trial_ingress_router
 from management.api.automation.agent_automation import (
     conversation_automation_router,
     router as agent_automation_router,
 )
 from management.api.skill.creation import skill_creator_router
 from management.api.agent.creator import router as agent_creator_router
+from management.api.agent.creator_stop_callback import router as creator_stop_callback_router
 from management.api.dev.clock import router as clock_router
 from management.api.agent.nl2agent_callback import router as nl2agent_callback_router
 from management.api.agent.workbench_callback import router as workbench_callback_router
@@ -222,7 +229,14 @@ app.include_router(model_manager_router)
 app.include_router(config_sync_router)
 app.include_router(agent_router)
 app.include_router(agent_creator_router)
+app.include_router(creator_stop_callback_router)
 app.include_router(conversation_run_router)
+app.include_router(conversation_ingress_router)
+app.include_router(northbound_ingress_router)
+app.include_router(a2a_ingress_router)
+app.include_router(automation_ingress_router)
+app.include_router(creator_ingress_router)
+app.include_router(evaluation_trial_ingress_router)
 app.include_router(agent_automation_router)
 app.include_router(automation_callback_router)
 app.include_router(nl2agent_callback_router)

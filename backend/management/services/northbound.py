@@ -10,7 +10,6 @@ from http import HTTPStatus
 from os.path import basename
 from typing import Any, Dict, List, Literal, Optional
 
-from anyio import CancelScope
 from fastapi import UploadFile
 from fastapi.responses import StreamingResponse
 from nexent.core.concurrency import ManagedTaskSpec
@@ -29,6 +28,8 @@ from management.db.identity.token import get_latest_usage_metadata, log_token_us
 from management.services.agent.management import get_agent_by_name_impl
 from management.services.agent.runtime_client import forward_agent_stop, forward_conversation_resume, forward_northbound_run
 from management.thread_management import config_thread_manager
+from infrastructure.agent_output.northbound import SSE_HEARTBEAT as _SSE_HEARTBEAT
+from infrastructure.agent_output.northbound import announce_chat_creation, finish_chat_response, with_sse_heartbeat
 from infrastructure.redis.run_state import runtime_state_service
 from management.services.agent.versions import list_published_agents_impl
 from management.services.knowledge_base.scope import (
@@ -57,7 +58,6 @@ from nexent.multi_modal.utils import parse_s3_url
 logger = logging.getLogger("northbound_service")
 
 _SSE_HEARTBEAT_INTERVAL_SECONDS = 30.0
-_SSE_HEARTBEAT = b": keep-alive\n\n"
 
 
 # Runtime metadata validation reason -> northbound API error code.
@@ -362,58 +362,27 @@ def _build_title_update_idempotency_key(tenant_id: str, conversation_id: int, ti
 
 
 async def _with_sse_heartbeat(source):
-    """Send SSE comments while waiting for complete public event chunks."""
-    events = aiter(source)
-    pending = None
-    try:
-        while True:
-            if pending is None:
-                pending = asyncio.ensure_future(anext(events))
-            # A timeout leaves the same upstream read pending.
-            await asyncio.wait((pending,), timeout=_SSE_HEARTBEAT_INTERVAL_SECONDS)
-            if not pending.done():
-                yield _SSE_HEARTBEAT
-                continue
-            chunk = pending.result()
-            pending = None
+    async with aclosing(with_sse_heartbeat(source, interval=_SSE_HEARTBEAT_INTERVAL_SECONDS)) as events:
+        async for chunk in events:
             yield chunk
-    except StopAsyncIteration:
-        return
-    finally:
-        with CancelScope(shield=True):
-            if pending is not None:
-                pending.cancel()
-                await asyncio.gather(pending, return_exceptions=True)
-            close = getattr(events, "aclose", None)
-            if close is not None:
-                await close()
 
 
 def _finish_chat_response(response: StreamingResponse, request_id: str, conversation_id: int) -> StreamingResponse:
-    response.headers["X-Request-Id"] = request_id
-    response.headers["conversation_id"] = str(conversation_id)
-    response.headers["X-Accel-Buffering"] = "no"
-    media_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
-    if response.status_code == HTTPStatus.OK and media_type == "text/event-stream":
-        del response.headers["content-length"]
-        response.body_iterator = _with_sse_heartbeat(response.body_iterator)
-    return response
+    return finish_chat_response(response, request_id, conversation_id, heartbeat=_with_sse_heartbeat)
 
 
-async def start_streaming_chat(
+async def prepare_streaming_chat(
     ctx: NorthboundContext,
     conversation_id: Optional[int],
     agent_name: str,
     query: str,
     attachments: Optional[List[Any]] = None,
     metadata: Optional[Dict[str, Any]] = None,
-    meta_data: Optional[Dict[str, Any]] = None,
     tool_params: Optional[ToolParamsRequest] = None,
     model_id: Optional[int] = None,
     idempotency_key: Optional[str] = None,
-    final_answer_mode: Literal["complete", "delta"] = "complete",
     stream_cursor: bool = False,
-) -> StreamingResponse:
+) -> tuple[AgentRequest, bool, str]:
     new_conversation_data: Optional[Dict[str, Any]] = None
     try:
         if metadata is not None:
@@ -490,6 +459,28 @@ async def start_streaming_chat(
     except Exception as exc:
         raise Exception(f"Failed to start streaming chat for conversation_id {conversation_id}: {exc}") from exc
 
+    return agent_request, new_conversation_data is not None, composed_key
+
+
+async def start_streaming_chat(
+    ctx: NorthboundContext,
+    conversation_id: Optional[int],
+    agent_name: str,
+    query: str,
+    attachments: Optional[List[Any]] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+    meta_data: Optional[Dict[str, Any]] = None,
+    tool_params: Optional[ToolParamsRequest] = None,
+    model_id: Optional[int] = None,
+    idempotency_key: Optional[str] = None,
+    final_answer_mode: Literal["complete", "delta"] = "complete",
+    stream_cursor: bool = False,
+) -> StreamingResponse:
+    agent_request, created, composed_key = await prepare_streaming_chat(
+        ctx, conversation_id, agent_name, query, attachments=attachments, metadata=metadata,
+        tool_params=tool_params, model_id=model_id, idempotency_key=idempotency_key, stream_cursor=stream_cursor,
+    )
+    conversation_id = agent_request.conversation_id
     try:
         response = await forward_northbound_run(
             agent_request, ctx.user_id, ctx.tenant_id, final_answer_mode=final_answer_mode,
@@ -511,16 +502,8 @@ async def start_streaming_chat(
         except Exception as e:
             logger.warning(f"Failed to log token usage: {str(e)}")
 
-    if new_conversation_data is not None and response.status_code < 400:
-        original_body_iterator = response.body_iterator
-
-        async def body_iterator_with_conversation_created():
-            yield ("data: " + json.dumps({"type": "conversation_created", "content": {"conversation_id": conversation_id}}, ensure_ascii=False) + "\n\n").encode("utf-8")
-            async with aclosing(original_body_iterator) as events:
-                async for chunk in events:
-                    yield chunk
-
-        response.body_iterator = body_iterator_with_conversation_created()
+    if created:
+        announce_chat_creation(response, conversation_id)
 
     return _finish_chat_response(response, ctx.request_id, conversation_id)
 

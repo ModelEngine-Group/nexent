@@ -55,6 +55,15 @@ class CompatibilityStop(BaseModel):
     conversation_id: PositiveInt
 
 
+class CreatorRunStop(CompatibilityStop):
+    generation: str | None = Field(default=None, pattern=RUN_ID_PATTERN)
+
+
+class CreatorRunStopResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    cancellation_requested: bool | None
+
+
 class BackgroundAgentResult(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     conversation_id: PositiveInt
@@ -707,6 +716,22 @@ class PreparedAgentRun(AgentRunSpec, PreparedConversationScope):
     """Execute an authorized snapshot for an existing conversation."""
 
 
+class PreparedConversationIngress(RunSpecModel):
+    """Authorized input and response metadata for a Runtime conversation entrypoint."""
+
+    snapshot: PreparedAgentRun
+    created: bool
+    opening_events: list[dict[str, JsonValue]]
+    workbench_version: PositiveInt | None = None
+
+
+class CursorlessConversationResume(RunSpecModel):
+    kind: Literal["empty", "settled", "pending", "prepared", "legacy", "fallback"]
+    status: str | None = None
+    cursor: AgentResume | None = None
+    last_unit: int | None = None
+
+
 class PreparedEphemeralRun(AgentRunSpec):
     """Execute a request-owned snapshot without creating a conversation."""
 
@@ -733,6 +758,13 @@ class PreparedEphemeralRun(AgentRunSpec):
     @classmethod
     def validate_metadata(cls, value):
         return validate_runtime_metadata(value)
+
+
+class DebugConversationIngress(RunSpecModel):
+    snapshot: PreparedEphemeralRun
+    opening_events: list[dict[str, JsonValue]]
+    grant: "WorkbenchDebugSkillLookup | None" = None
+    preserve_image_grant: bool = False
 
 
 class SkillCreatorDraft(RunSpecModel):
@@ -906,6 +938,28 @@ class ManagementOperation(str, Enum):
     NL2AGENT_TOOL = NAMESPACE + "v1/agent/nl2agent/tool"
     WORKBENCH_SKILL_MOUNTS = NAMESPACE + "v1/agent/workbench-skill-mounts"
     WORKBENCH_DEBUG_SKILL_MOUNTS = NAMESPACE + "v1/agent/workbench-debug-skill-mounts"
+    CREATOR_RUN_STOP = NAMESPACE + "v1/agent/creator/stop"
+    PREPARE_CONVERSATION = NAMESPACE + "v1/conversation/prepare"
+    CONFIRM_CONVERSATION = NAMESPACE + "v1/conversation/confirm"
+    PROJECT_CONVERSATION = NAMESPACE + "v1/conversation/project"
+    RESOLVE_CURSORLESS_CONVERSATION = NAMESPACE + "v1/conversation/resolve-cursorless"
+    REJECT_CONVERSATION = NAMESPACE + "v1/conversation/reject"
+    PREPARE_DEBUG_CONVERSATION = NAMESPACE + "v1/conversation/prepare-debug"
+    RELEASE_DEBUG_CONVERSATION = NAMESPACE + "v1/conversation/release-debug"
+    PREPARE_NORTHBOUND_CHAT = NAMESPACE + "v1/northbound/chat/prepare"
+    NORTHBOUND_CHAT_RATE = NAMESPACE + "v1/northbound/chat/authorize-replay"
+    NORTHBOUND_CHAT_AUDIT = NAMESPACE + "v1/northbound/chat/audit"
+    LOOKUP_NORTHBOUND_STOP = NAMESPACE + "v1/northbound/chat/lookup-stop"
+    RECONCILE_NORTHBOUND_STOP = NAMESPACE + "v1/northbound/chat/reconcile-stop"
+    PREPARE_NORTHBOUND_A2A = NAMESPACE + "v1/northbound/a2a/prepare"
+    GET_NORTHBOUND_A2A_TASK = NAMESPACE + "v1/northbound/a2a/task"
+    PROJECT_NORTHBOUND_A2A = NAMESPACE + "v1/northbound/a2a/project"
+    PREPARE_EVALUATION_TRIAL = NAMESPACE + "v1/evaluation/trial/prepare"
+    SCORE_EVALUATION_TRIAL = NAMESPACE + "v1/evaluation/trial/score"
+    CANCEL_AUTOMATION_RUN = NAMESPACE + "v1/automation/cancel-manual-run"
+    PREPARE_AUTOMATION_RUN = NAMESPACE + "v1/automation/prepare-manual-run"
+    COMPLETE_AUTOMATION_RUN = NAMESPACE + "v1/automation/complete-manual-run"
+    PREPARE_CREATOR_RUN = NAMESPACE + "v1/creator/project-runtime-run"
 
 
 MANAGEMENT_OPERATION_PATHS = frozenset(operation.value for operation in ManagementOperation)

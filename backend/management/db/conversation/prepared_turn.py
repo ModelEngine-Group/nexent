@@ -566,6 +566,18 @@ def _turn_scope(turn):
     )
 
 
+def read_prepared_turn(reference: AgentRunReference, user_id: str, tenant_id: str) -> PreparedTurn | None:
+    with get_db_session() as session:
+        if _owned(session, reference.conversation_id, user_id, tenant_id) is None:
+            raise AdmissionScopeError
+        admission = ConversationRunAdmission
+        row = session.scalar(_pending(
+            admission.run_id == reference.run_id, admission.conversation_id == reference.conversation_id,
+            admission.created_by == user_id, admission.tenant_id == tenant_id,
+        ))
+        return _view(row, session) if row is not None else None
+
+
 def confirm_turn(turn: PreparedTurn) -> PreparedTurn | None:
     conversation_id = turn.reference.conversation_id
     with get_db_session() as session:
@@ -672,12 +684,14 @@ def confirm_turn(turn: PreparedTurn) -> PreparedTurn | None:
         return _view(row, session)
 
 
-def close_turn(turn: PreparedTurn, *, failure_status: str | None = None) -> None:
+def close_turn(
+    turn: PreparedTurn, *, failure_status: str | None = None, only_unconfirmed: bool = False,
+) -> None:
     with get_db_session() as session:
         conversation_id = turn.reference.conversation_id
         conversation = _owned(session, conversation_id, turn.user_id, turn.tenant_id, lock=True)
         row = session.scalar(_pending(*_turn_scope(turn)).with_for_update())
-        if row is None:
+        if row is None or (only_unconfirmed and row.prepared_assistant_id is not None):
             return
         if row.prepared_assistant_id is None:
             row.status = "rejected"

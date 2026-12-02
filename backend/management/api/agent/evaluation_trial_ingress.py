@@ -1,0 +1,47 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Prepare evaluation snapshots and score Runtime observations under a signed actor."""
+
+from fastapi import APIRouter, Request
+
+from contracts.agentos import MAX_REQUEST_BYTES, EvaluationAgentRun, ManagementOperation
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AppException
+from contracts.evaluation import AgentEvaluationTrialRunRequest
+from contracts.evaluation_trial import EvaluationTrialScore, PreparedEvaluationTrial
+from management.api.agentos_request import read_agentos_callback
+from management.services.agent.preparation.evaluation_snapshot import prepare_evaluation_snapshot
+from management.services.evaluation.runs import load_trial_evaluators, run_evaluation_trial_in_worker
+from nexent.core.concurrency import run_blocking
+
+router = APIRouter()
+
+
+@router.post(ManagementOperation.PREPARE_EVALUATION_TRIAL.value, include_in_schema=False)
+async def prepare_trial(request: Request) -> PreparedEvaluationTrial:
+    trial, actor = await read_agentos_callback(
+        request, ManagementOperation.PREPARE_EVALUATION_TRIAL, AgentEvaluationTrialRunRequest, max_bytes=MAX_REQUEST_BYTES,
+    )
+    evaluators = await run_blocking(
+        "evaluation-trial-evaluators", load_trial_evaluators, trial.evaluator_ids, actor.tenant_id,
+        lane="evaluation", owner="management",
+    )
+    agent = EvaluationAgentRun(agent_id=trial.agent_id, version_no=trial.agent_version_no, query=trial.query)
+    snapshot = await prepare_evaluation_snapshot(agent, actor.user_id, actor.tenant_id)
+    if snapshot is None:
+        raise AppException(ErrorCode.SYSTEM_INTERNAL_ERROR, "Failed to run trial evaluation")
+    return PreparedEvaluationTrial(snapshot=snapshot, evaluator_ids=list(evaluators))
+
+
+@router.post(ManagementOperation.SCORE_EVALUATION_TRIAL.value, include_in_schema=False)
+async def score_trial(request: Request) -> dict:
+    payload, actor = await read_agentos_callback(
+        request, ManagementOperation.SCORE_EVALUATION_TRIAL, EvaluationTrialScore, max_bytes=MAX_REQUEST_BYTES,
+    )
+    trial = payload.trial
+    return await run_blocking(
+        "agent-evaluation-trial-score", run_evaluation_trial_in_worker,
+        lane="evaluation", owner="management",
+        tenant_id=actor.tenant_id, user_id=actor.user_id, agent_id=trial.agent_id,
+        agent_version_no=trial.agent_version_no, query=trial.query, judge_model_id=trial.judge_model_id,
+        language=trial.language, agent_result=payload.result, evaluator_ids=payload.evaluator_ids,
+    )

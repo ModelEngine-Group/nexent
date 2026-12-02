@@ -580,7 +580,8 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     monkeypatch.setattr(prepared_turn, "run_blocking", inline)
     monkeypatch.setattr(prepared_turn, "set_conversation_admission", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(prepared_turn.store, "allocate_conversation_id", lambda: 63)
-    monkeypatch.setattr(prepared_turn.store, "stage_turn", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(prepared_turn.store, "stage_turn",
+                        lambda _scope, reference, *_args, **_kwargs: SimpleNamespace(reference=reference))
     monkeypatch.setattr(prepared_turn.store, "confirm_turn", lambda turn: turn)
     monkeypatch.setattr(prepared_turn, "_stream_turn", stream)
     monkeypatch.setattr(runtime_client, "_agentos_client", lambda: runtime_client_instance)
@@ -1660,6 +1661,40 @@ async def _assert_run_lifecycle_over_signed_http(monkeypatch):
 
 
 
+@pytest.mark.stage("D3")
+@pytest.mark.case_id("AOS-TRANSPORT-D3-001")
+@pytest.mark.asyncio
+async def test_runtime_public_stop_receives_gateway_identity(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
+    from runtime.api import agent_stop
+
+    monkeypatch.setattr(environment, "JWT_SECRET", "runtime-public-stop-fixture-secret")
+    stopped = AsyncMock(return_value=SimpleNamespace(
+        run_id="a" * 32, status="running", cancellation_requested=True,
+    ))
+    monkeypatch.setattr(agent_stop, "stop_run", stopped)
+    public = FastAPI()
+    public.include_router(agent_stop.router, prefix="/api")
+    public.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
+    path = "/api/agent/stop/" + "a" * 32
+    principal = {"kind": "session", "user_id": "stop-user", "tenant_id": "stop-tenant"}
+    with serve(public) as url:
+        async with _local_http_client() as http:
+            wrong_target = sign_identity(principal, "management", "GET", path, b"")
+            unsigned = await http.get(url + path)
+            misdirected = await http.get(url + path, headers={IDENTITY_HEADER: wrong_target})
+            assert unsigned.status_code == misdirected.status_code == 401
+            stopped.assert_not_awaited()
+
+            signature = sign_identity(principal, "runtime", "GET", path, b"")
+            response = await http.get(url + path, headers={IDENTITY_HEADER: signature})
+            assert response.status_code == 200 and response.json()["cancellation_requested"] is True
+            assert response.headers["cache-control"] == "no-store"
+            stopped.assert_awaited_once_with(AgentStop(run_id="a" * 32), ServicePrincipal("stop-user", "stop-tenant"))
+
+
 async def _assert_runtime_legacy_ingress_and_lifecycle(monkeypatch):
     from unittest.mock import patch
     from contracts.agentos import OPERATIONS_BY_PATH
@@ -1668,8 +1703,9 @@ async def _assert_runtime_legacy_ingress_and_lifecycle(monkeypatch):
     retired = ["/internal/agentos/v1/compat/agent/" + leaf for leaf in
                ("run", "conversation-run", "stop", "debug-stop", "evaluation-case", "background", "inspect")]
     retired.append("/internal/agentos/v1/agent/background")
-    registered = {getattr(route, "path", "") for route in app.routes}
-    assert not {"/agent/run", "/agent/stop/{run_id}", "/agent/internal/northbound/run",
+    registered = app.openapi()["paths"].keys()
+    assert {"/agent/run", "/agent/stop/{run_id}"} <= registered
+    assert not {"/agent/internal/northbound/run",
                 "/agent/internal/northbound/stop/{conversation_id}"} & registered
     assert not set(retired) & set(OPERATIONS_BY_PATH)
     with serve(app) as url:
@@ -2018,6 +2054,17 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             raise RuntimeServiceUnavailableError("Synthetic dropped acknowledgement")
 
         monkeypatch.setattr(agentos, "start_prepared_run", start_then_drop_ack)
+        def read_automation_conversation(conversation_id, *, user_id, tenant_id):
+            assert (conversation_id, user_id, tenant_id) == (42, actor.user_id, actor.tenant_id)
+            return {**read_conversation(conversation_id, user_id=user_id, tenant_id=tenant_id),
+                    "selected_model_id": model_record["model_id"]}
+
+        def validate_automation_model(model_id, tenant_id):
+            assert (model_id, tenant_id) == (model_record["model_id"], actor.tenant_id)
+
+        monkeypatch.setattr(automation, "run_blocking", control_io)
+        monkeypatch.setattr(automation, "get_conversation", read_automation_conversation)
+        monkeypatch.setattr(automation, "validate_selected_model", validate_automation_model)
         monkeypatch.setattr(automation, "_agentos_client", lambda: agentos)
         monkeypatch.setattr(automation, "prepare_conversation_snapshot", prepare_automation)
         monkeypatch.setattr(automation, "validate_bindings_available", AsyncMock(return_value={"available": True}))
@@ -2573,8 +2620,9 @@ async def _assert_public_prepared_turn_over_signed_http(
                     "index_names": ["kb-one"], "document_paths": ["report.txt"],
                 }
             assert turn["automation"] == {
-                # Automation retains an explicit request; otherwise the Agent selects its model.
-                "agent_id": 7, "agent_version_no": 2, "model_id": requested_model_id,
+                # Workbench automations retain the authorized model from the prepared snapshot.
+                "agent_id": 7, "agent_version_no": 2,
+                "model_id": snapshot.models.llm.model_id if use_workbench else requested_model_id,
                 "tool_params": automation_params,
                 "has_attachments": False,
             }
@@ -3585,7 +3633,7 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
         assert scope == {"agent_id": 7, "user_id": actor.user_id, "tenant_id": actor.tenant_id}
         return SimpleNamespace(content={"text": "Verified editable draft"})
 
-    monkeypatch.setattr(creator_run, "_build_verified_bound_resources_context", verified)
+    monkeypatch.setattr(creator_run, "build_verified_bound_resources_context", verified)
     record = saved_llm_record(monkeypatch, {
         "model_id": 11, "tenant_id": actor.tenant_id, "model_type": "llm", "model_factory": "openai",
         "delete_flag": "N", "display_name": "creator", "model_name": "demo", "model_repo": None,
