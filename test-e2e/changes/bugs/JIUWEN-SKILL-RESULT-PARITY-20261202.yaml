@@ -27,8 +27,10 @@ change:
     behaviors:
     - Associate each rendered result with the matching provider call ID and preserve the original error status.
     - Preserve failure stdout alongside stderr and project the same text in live and restored conversation results.
+    - Register the result callback for the configured Skill script and preserve the workflow output when rendering is unavailable.
     reason: Cover exact content, call identity and replay separately from real Docker execution.
     test_selectors:
+    - test/sdk/core/agents/test_jiuwen_adapter_wiring.py
     - test/sdk/core/agents/test_jiuwen_errors.py
     - test/sdk/core/tools/test_run_skill_script_tool.py
     - test/backend/utils/test_nexent_output.py
