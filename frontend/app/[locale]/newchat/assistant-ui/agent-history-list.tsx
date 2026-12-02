@@ -1218,7 +1218,12 @@ function AgentHistoryGroupSection({
       >
         <LayoutGrid className="size-5 shrink-0 text-[#191919]" aria-hidden />
         <span className="min-w-0 flex-1 truncate">{title}</span>
-        {group.agent_id !== null && !group.agent_available && (
+        {group.agent_id !== null && group.agent_deleted && (
+          <span className="shrink-0 text-xs text-[#8c8c8c]">
+            {t("common.deletedAgentSuffix")}
+          </span>
+        )}
+        {group.agent_id !== null && !group.agent_available && !group.agent_deleted && (
           <span className="shrink-0 text-xs text-[#8c8c8c]">
             {t("chat.threadList.agentUnavailable")}
           </span>

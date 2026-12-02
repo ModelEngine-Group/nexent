@@ -25,6 +25,7 @@ from contracts.roles import has_any_role, roles_from_record
 from contracts.tool import ToolSourceEnum
 from management.db.a2a.repository import get_server_agent_ids
 from management.db.agent.catalog import list_agent_repository_by_agent_ids
+from management.db.automation import repository as automation_db
 from management.db.agent.repository import (
     clear_agent_new_mark,
     delete_agent_by_id,
@@ -95,6 +96,21 @@ async def delete_agent_impl(agent_id: int, tenant_id: str, user_id: str):
     except Exception as e:
         logger.error(f"Failed to delete agent: {str(e)}")
         raise ValueError(f"Failed to delete agent: {str(e)}")
+
+    # Pause scheduled tasks bound to the deleted Agent so they stop firing.
+    # This linkage is best-effort: a failure here must not roll back the deletion.
+    try:
+        paused = automation_db.pause_tasks_by_agent(agent_id, tenant_id, user_id)
+        if paused:
+            logger.info(
+                "Paused %s automation task(s) bound to deleted agent_id=%s tenant_id=%s",
+                paused, agent_id, tenant_id,
+            )
+    except Exception as pause_error:
+        logger.warning(
+            "Failed to pause automation tasks for deleted agent_id=%s tenant_id=%s: %s",
+            agent_id, tenant_id, pause_error,
+        )
 
 
 async def clear_agent_new_mark_impl(agent_id: int, tenant_id: str, user_id: str):

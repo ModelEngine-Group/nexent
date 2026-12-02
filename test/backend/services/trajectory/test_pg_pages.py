@@ -50,6 +50,19 @@ def test_token_sort_places_unknown_last_and_preserves_frozen_members(service):
         records(service, ACTOR, {}, query_id=result["query_id"])
 
 
+def test_pg_records_flag_deleted_root_agents_and_keep_names(service):
+    service.catalog.agent_names.return_value = {("t", "7"): "7", ("t", "8"): "Deleted Agent"}
+    service.catalog.agent_deleted.return_value = {("t", "8")}
+
+    result = records(service, ACTOR, {}, all_items=True)
+
+    by_conversation = {item["conversation_id"]: item for item in result["items"]}
+    assert by_conversation["2"]["root_agent_name"] == "Deleted Agent"
+    assert by_conversation["2"]["root_agent_deleted"] is True
+    assert by_conversation["1"]["root_agent_deleted"] is False
+    assert by_conversation["3"]["root_agent_deleted"] is False
+
+
 def test_pg_membership_survives_switching_cache_clients(service):
     import fakeredis
     from ops.services.trajectory.redis_cache import RedisByteCache

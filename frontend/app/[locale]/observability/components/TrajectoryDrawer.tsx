@@ -119,7 +119,10 @@ export function TrajectoryDrawer({
         <div className="trajectory-viewer">
           <header className="trajectory-viewer-heading">
             <div className="trajectory-viewer-title">
-              <h1>{row.root_agent_name || t("trajectory.unknownAgent")}</h1>
+              <h1>
+                {row.root_agent_name || t("trajectory.unknownAgent")}
+                {row.root_agent_deleted ? t("common.deletedAgentSuffix") : ""}
+              </h1>
               <span className="trajectory-round-label">
                 {formatMetric(row.round_count, 0)} {t("trajectory.roundUnit")}
               </span>

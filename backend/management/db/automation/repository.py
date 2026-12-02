@@ -286,6 +286,32 @@ def soft_delete_task_by_conversation(conversation_id: int, user_id: str) -> int:
         return result.rowcount or 0
 
 
+def pause_tasks_by_agent(agent_id: int, tenant_id: str, user_id: str) -> int:
+    """Soft-pause active tasks bound to a deleted Agent, keeping their records.
+
+    Uses the existing PAUSED_BY_SYSTEM lifecycle status so owners can still see
+    the task history; scheduler leases are released so no occurrence fires.
+    """
+    with get_db_session() as session:
+        result = session.execute(
+            update(AgentAutomationTask)
+            .where(
+                AgentAutomationTask.agent_id == agent_id,
+                AgentAutomationTask.tenant_id == tenant_id,
+                AgentAutomationTask.delete_flag == "N",
+                AgentAutomationTask.status == "ACTIVE",
+            )
+            .values(
+                status="PAUSED_BY_SYSTEM",
+                lock_owner=None,
+                lock_until=None,
+                update_time=_utcnow(),
+                updated_by=user_id,
+            )
+        )
+        return result.rowcount or 0
+
+
 def create_proposal(proposal_data: Dict[str, Any], user_id: str) -> Dict[str, Any]:
     data = add_creation_tracking({**proposal_data, "delete_flag": "N"}, user_id)
     with get_db_session() as session:
