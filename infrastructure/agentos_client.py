@@ -27,6 +27,8 @@ from contracts.agentos import (
     AgentLegacyResume, AgentResume,
     AgentRunState,
     CompatibilityStop,
+    CreatorRunStop,
+    CreatorRunStopResult,
     EvaluationAgentResult,
     MemoryOperation,
     ModelInvocation,
@@ -101,6 +103,12 @@ class AgentOSClient:
         headers = get_monitoring_manager().get_trace_headers()
         headers.update({"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
         return f"{self.runtime_url}/api{operation.value}", body, headers
+
+    async def stop_creator_run(
+        self, payload: CreatorRunStop, user_id: str, tenant_id: str,
+    ) -> CreatorRunStopResult:
+        result = await self._post_json(ManagementOperation.CREATOR_RUN_STOP, payload, user_id, tenant_id)
+        return self._validate_result(CreatorRunStopResult, result)
 
     async def start_prepared_run(self, payload: PreparedAgentRun, user_id: str, tenant_id: str) -> AgentRunReference:
         result = await self._post_json(AgentOperation.RUN, payload, user_id, tenant_id)

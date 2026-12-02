@@ -387,7 +387,7 @@ case:
     expected_results: [9]
     forbidden_side_effects: [2]
   - id: AC-10
-    description: "Public and Northbound stop preserve exact run identity and reject foreign scope through standard AgentOS; Runtime exposes no public or compatibility start handlers."
+    description: "Public stop requires a Gateway signature with Runtime audience. Public and Northbound stop preserve exact run identity and reject foreign scope. Runtime exposes no retired compatibility start handlers."
     steps: [10]
     expected_results: [10]
     forbidden_side_effects: [2]

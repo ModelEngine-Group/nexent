@@ -18,6 +18,7 @@ from management.api.automation.agent_automation import (
 )
 from management.api.skill.creation import skill_creator_router
 from management.api.agent.creator import router as agent_creator_router
+from management.api.agent.creator_stop_callback import router as creator_stop_callback_router
 from management.api.dev.clock import router as clock_router
 from management.api.agent.nl2agent_callback import router as nl2agent_callback_router
 from management.api.agent.workbench_callback import router as workbench_callback_router
@@ -222,6 +223,7 @@ app.include_router(model_manager_router)
 app.include_router(config_sync_router)
 app.include_router(agent_router)
 app.include_router(agent_creator_router)
+app.include_router(creator_stop_callback_router)
 app.include_router(conversation_run_router)
 app.include_router(agent_automation_router)
 app.include_router(automation_callback_router)

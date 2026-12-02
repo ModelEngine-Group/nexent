@@ -55,6 +55,15 @@ class CompatibilityStop(BaseModel):
     conversation_id: PositiveInt
 
 
+class CreatorRunStop(CompatibilityStop):
+    generation: str | None = Field(default=None, pattern=RUN_ID_PATTERN)
+
+
+class CreatorRunStopResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    cancellation_requested: bool | None
+
+
 class BackgroundAgentResult(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     conversation_id: PositiveInt
@@ -906,6 +915,7 @@ class ManagementOperation(str, Enum):
     NL2AGENT_TOOL = NAMESPACE + "v1/agent/nl2agent/tool"
     WORKBENCH_SKILL_MOUNTS = NAMESPACE + "v1/agent/workbench-skill-mounts"
     WORKBENCH_DEBUG_SKILL_MOUNTS = NAMESPACE + "v1/agent/workbench-debug-skill-mounts"
+    CREATOR_RUN_STOP = NAMESPACE + "v1/agent/creator/stop"
 
 
 MANAGEMENT_OPERATION_PATHS = frozenset(operation.value for operation in ManagementOperation)

@@ -66,7 +66,7 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     ("POST", "/api/skills/nl2skill/run", "management"),
     ("POST", "/api/agent/nl2agent/run", "management"),
     ("POST", "/api/agent/run", "management"), ("GET", "/api/conversation/list", "management"),
-    ("GET", "/api/agent/stop/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "management"),
+    ("GET", "/api/agent/stop/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "runtime"),
     ("GET", "/api/conversation/workbench_pins", "management"),
     ("PUT", "/api/conversation/42/workbench_pin", "management"),
     ("POST", "/api/share/conversation/42", "management"),

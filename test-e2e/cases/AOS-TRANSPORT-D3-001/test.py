@@ -1650,6 +1650,40 @@ async def _assert_run_lifecycle_over_signed_http(monkeypatch):
 
 
 
+@pytest.mark.stage("D3")
+@pytest.mark.case_id("AOS-TRANSPORT-D3-001")
+@pytest.mark.asyncio
+async def test_runtime_public_stop_receives_gateway_identity(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
+    from runtime.api import agent_stop
+
+    monkeypatch.setattr(environment, "JWT_SECRET", "runtime-public-stop-fixture-secret")
+    stopped = AsyncMock(return_value=SimpleNamespace(
+        run_id="a" * 32, status="running", cancellation_requested=True,
+    ))
+    monkeypatch.setattr(agent_stop, "stop_run", stopped)
+    public = FastAPI()
+    public.include_router(agent_stop.router, prefix="/api")
+    public.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
+    path = "/api/agent/stop/" + "a" * 32
+    principal = {"kind": "session", "user_id": "stop-user", "tenant_id": "stop-tenant"}
+    with serve(public) as url:
+        async with _local_http_client() as http:
+            wrong_target = sign_identity(principal, "management", "GET", path, b"")
+            unsigned = await http.get(url + path)
+            misdirected = await http.get(url + path, headers={IDENTITY_HEADER: wrong_target})
+            assert unsigned.status_code == misdirected.status_code == 401
+            stopped.assert_not_awaited()
+
+            signature = sign_identity(principal, "runtime", "GET", path, b"")
+            response = await http.get(url + path, headers={IDENTITY_HEADER: signature})
+            assert response.status_code == 200 and response.json()["cancellation_requested"] is True
+            assert response.headers["cache-control"] == "no-store"
+            stopped.assert_awaited_once_with(AgentStop(run_id="a" * 32), ServicePrincipal("stop-user", "stop-tenant"))
+
+
 async def _assert_runtime_legacy_ingress_and_lifecycle(monkeypatch):
     from unittest.mock import patch
     from contracts.agentos import OPERATIONS_BY_PATH
@@ -1659,7 +1693,8 @@ async def _assert_runtime_legacy_ingress_and_lifecycle(monkeypatch):
                ("run", "conversation-run", "stop", "debug-stop", "evaluation-case", "background", "inspect")]
     retired.append("/internal/agentos/v1/agent/background")
     registered = {getattr(route, "path", "") for route in app.routes}
-    assert not {"/agent/run", "/agent/stop/{run_id}", "/agent/internal/northbound/run",
+    assert "/agent/stop/{run_id}" in registered
+    assert not {"/agent/run", "/agent/internal/northbound/run",
                 "/agent/internal/northbound/stop/{conversation_id}"} & registered
     assert not set(retired) & set(OPERATIONS_BY_PATH)
     with serve(app) as url:
