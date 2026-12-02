@@ -399,7 +399,7 @@ def import_archive(stream, *, limits=None):
                             check=budget.check,
                             defer_previews=True,
                         )
-                        if not nodes:
+                        if not nodes and (state != "partial" or size != 0):
                             raise ValueError("Empty published execution")
                         dtos = []
                         for node in nodes:
