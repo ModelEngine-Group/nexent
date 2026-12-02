@@ -125,7 +125,8 @@ journey("PW-EVAL-RUN-01", async (context) => {
         const modal = page.getByRole("dialog", { name: "试运行结果", exact: true });
         await expect(modal).toContainText("NX-EVAL-92831");
         await expect(modal).toContainText(evaluator);
-        await modal.getByRole("button", { name: "Close", exact: true }).click();
+        await page.keyboard.press("Escape");
+        await expect(modal).toBeHidden();
         return `real Agent/Evaluator trial ${trialRunId} returned the fixed answer and score in the result modal`;
       },
       async () => {
