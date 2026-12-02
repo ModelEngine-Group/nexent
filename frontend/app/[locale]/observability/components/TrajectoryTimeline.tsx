@@ -306,7 +306,9 @@ export function TrajectoryTimeline({
         role="tree"
         aria-label={t("trajectory.timeline")}
       >
-        {rows.length === 0 && <Empty description={t("trajectory.noNodes")} />}
+        {rows.length === 0 && (complete || nodes.length > 0) && (
+          <Empty description={t("trajectory.noNodes")} />
+        )}
         <div
           style={{ height: Math.min(start, rows.length) * 44 }}
           aria-hidden

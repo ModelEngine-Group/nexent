@@ -3,20 +3,14 @@
 
 import asyncio
 import base64
+import hashlib
 import json
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from google.protobuf.json_format import ParseDict
-from infrastructure.trace.trajectory_otlp import span_request
-from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_store import (
-    CaptureIdentity,
-    TrajectoryFileStore,
-)
-from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
-from nexent.monitor.span_processor import MonitoringSpanProcessor
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
@@ -25,6 +19,12 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.sdk.trace.sampling import ALWAYS_OFF, Decision
 from opentelemetry.trace import Link, SpanContext, Status, StatusCode, TraceFlags
+
+from infrastructure.trace.trajectory_otlp import span_request
+from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
+from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
+from nexent.monitor.span_processor import MonitoringSpanProcessor
 
 
 @pytest.fixture
@@ -92,7 +92,7 @@ def test_parent_hierarchy_full_content_and_terminal_archive(capture):
     meta = capture.store.manifest(capture.identity)
     assert meta["runs"][0]["capture_state"] == "ready"
     assert meta["runs"][0]["business_status"] == "completed"
-    spans = {span["name"]: span for span in bodies(capture) if span["name"] != "nexent.trajectory.fragment"}
+    spans = {span["name"]: span for span in bodies(capture)}
     assert set(spans) == {"agent.run", "model", "tool"}
     assert attrs(spans["model"])["input.value"] == "完整请求" * 5000
     assert not any(key.startswith("nexent.local.") for key in attrs(spans["model"]))
@@ -100,15 +100,54 @@ def test_parent_hierarchy_full_content_and_terminal_archive(capture):
     assert attrs(spans["tool"])["nexent.parent_record_id"] == attrs(spans["agent.run"])["nexent.record_id"]
 
 
-def test_active_snapshot_is_durable_but_not_published(capture):
+def test_periodic_flush_writes_only_ended_spans_before_root_publication(capture, mocker):
+    ended_tool_persisted = Event()
+    publish_completed = capture.processor._publish_completed
+
+    def observe_periodic_flush():
+        publish_completed()
+        if any(span["name"] == "tool" for span in bodies(capture)):
+            ended_tool_persisted.set()
+
+    mocker.patch.object(capture.processor, "_publish_completed", side_effect=observe_periodic_flush)
     with capture.tracer.start_as_current_span("agent.run") as root:
-        root.set_attribute("nexent.local.input.value", "尚在执行的输入")
-        assert capture.processor.force_flush(2000)
-        run = capture.store.manifest(capture.identity)["runs"][0]
-        assert run["confirmed_bytes"] > 0 and run["publication_no"] is None
-        fragments = [span for span in bodies(capture) if span["name"] == "nexent.trajectory.fragment"]
-        assert fragments and fragments[0]["events"]
+        root.set_attribute("nexent.local.input.value", "root input")
+        with capture.tracer.start_as_current_span("tool") as tool:
+            tool.set_attribute("nexent.local.output.value", "tool result")
+        assert ended_tool_persisted.wait(5)
+        run, = capture.store.manifest(capture.identity)["runs"]
+        assert run["capture_state"] == "writing" and run["publication_no"] is None
+        assert run["confirmed_bytes"] > 0
+        spans = bodies(capture)
+        assert [span["name"] for span in spans] == ["tool"]
+        assert attrs(spans[0])["output.value"] == "tool result"
     assert capture.processor.force_flush(2000)
+    run, = capture.store.manifest(capture.identity)["runs"]
+    assert run["capture_state"] == "ready" and run["business_status"] == "completed"
+    assert run["publication_no"] == 1
+    spans = bodies(capture)
+    assert [span["name"] for span in spans] == ["tool", "agent.run"]
+    assert spans[0]["parentSpanId"] == spans[1]["spanId"]
+    path, = capture.store.root.rglob("*.otlp.jsonl")
+    data = path.read_bytes()
+    assert len(data) == run["confirmed_bytes"] == run["file_bytes"]
+    assert hashlib.sha256(data).hexdigest() == run["confirmed_sha256"] == run["file_sha256"]
+
+
+def test_root_end_does_not_publish_until_active_descendant_ends(capture):
+    with capture.tracer.start_as_current_span("agent.run"):
+        child = capture.tracer.start_span("tool")
+    try:
+        assert capture.processor.force_flush(2000)
+        pending, = capture.store.manifest(capture.identity)["runs"]
+        assert pending["capture_state"] == "writing" and pending["publication_no"] is None
+        assert [span["name"] for span in bodies(capture)] == ["agent.run"]
+    finally:
+        child.end()
+    assert capture.processor.force_flush(2000)
+    run, = capture.store.manifest(capture.identity)["runs"]
+    assert run["capture_state"] == "ready" and run["publication_no"] == 1
+    assert [span["name"] for span in bodies(capture)] == ["agent.run", "tool"]
 
 
 def test_server_message_identity_reaches_root_and_manifest(capture):
@@ -136,7 +175,7 @@ def test_local_span_duration_is_monotonic_and_does_not_change_remote_span(captur
             clock.value = 10.5
         clock.value = 11.0
     assert capture.processor.force_flush(2000)
-    spans = {body["name"]: attrs(body) for body in bodies(capture) if body["name"] != "nexent.trajectory.fragment"}
+    spans = {body["name"]: attrs(body) for body in bodies(capture)}
     assert spans["agent.run"]["nexent.duration_ms"] == pytest.approx(1000)
     assert spans["tool"]["nexent.duration_ms"] == pytest.approx(300)
     assert all("nexent.duration_ms" not in body.attributes for body in remote.get_finished_spans())
@@ -219,7 +258,7 @@ def test_invocation_ownership_survives_technical_spans_and_remote_projection(cap
                 pass
         root_record = root.attributes["nexent.local.nexent.record_id"]
     assert capture.processor.force_flush(2000)
-    spans = {span["name"]: attrs(span) for span in bodies(capture) if span["name"] != "nexent.trajectory.fragment"}
+    spans = {span["name"]: attrs(span) for span in bodies(capture)}
     assert spans["agent.run"]["nexent.invocation_id"] == root_record
     assert "nexent.parent_invocation_id" not in spans["agent.run"]
     assert spans["root.model"]["nexent.invocation_id"] == root_record
@@ -261,6 +300,7 @@ def test_root_capture_preserves_business_outcome(capture, monkeypatch, business_
     run = capture.store.manifest(capture.identity)["runs"][0]
     assert run["business_status"] == business_status
     assert run["capture_state"] == ("incomplete" if serialization_failed else "ready")
+    assert [span["name"] for span in bodies(capture)] == ([] if serialization_failed else ["agent.run"])
     assert not capture.processor._active and not capture.processor._started
 
 
@@ -268,7 +308,8 @@ def test_revoked_capture_releases_writer_and_seals_only_confirmed_content(captur
     maintenance = TrajectoryFileStore(capture.store.root, authorize=lambda _: None)
     capture.processor._maintenance_store = maintenance
     with capture.tracer.start_as_current_span("agent.run") as root:
-        root.set_attribute("nexent.local.input.value", "authorized-input")
+        with capture.tracer.start_as_current_span("tool") as tool:
+            tool.set_attribute("nexent.local.input.value", "authorized-input")
         assert capture.processor.force_flush(2000)
         before = maintenance.manifest(capture.identity)["runs"][0]
 
@@ -278,16 +319,35 @@ def test_revoked_capture_releases_writer_and_seals_only_confirmed_content(captur
         capture.store.authorize = deny
         root.set_attributes({"nexent.local.input.value": "revoked-input",
                              "nexent.local.output.value": "revoked-output"})
-        assert capture.processor.force_flush(2000)
-        run = maintenance.manifest(capture.identity)["runs"][0]
-        assert run["confirmed_bytes"] == before["confirmed_bytes"]
-        assert run["capture_state"] == "incomplete" and run["business_status"] == "interrupted"
-        assert not capture.processor._writers
-        assert "revoked-output" not in json.dumps(requests(capture))
-        assert "revoked-input" not in json.dumps(requests(capture))
-        maintenance.recover(capture.identity, run["trajectory_id"])
     assert capture.processor.force_flush(2000)
+    run = maintenance.manifest(capture.identity)["runs"][0]
+    assert run["confirmed_bytes"] == before["confirmed_bytes"] > 0
+    assert run["confirmed_sha256"] == before["confirmed_sha256"]
+    assert run["capture_state"] == "incomplete" and run["business_status"] == "interrupted"
+    assert not capture.processor._writers
+    tool_body, = bodies(capture)
+    assert tool_body["name"] == "tool"
+    assert attrs(tool_body)["input.value"] == "authorized-input"
+    maintenance.recover(capture.identity, run["trajectory_id"])
     assert not capture.processor._terminal
+
+
+def test_shutdown_recovers_an_unfinished_root_with_only_ended_children(capture):
+    with capture.tracer.start_as_current_span("agent.run") as root:
+        root.set_attribute("nexent.local.input.value", "unfinished root input")
+        with capture.tracer.start_as_current_span("model") as model:
+            model.set_attribute("nexent.local.output.value", "completed answer")
+        assert capture.processor.force_flush(2000)
+        before, = capture.store.manifest(capture.identity)["runs"]
+        capture.processor.shutdown()
+    run, = capture.store.manifest(capture.identity)["runs"]
+    assert run["business_status"] == "interrupted" and run["capture_state"] == "incomplete"
+    assert run["safe_error"] == "writer_interrupted" and run["publication_no"] == 1
+    assert run["confirmed_bytes"] == before["confirmed_bytes"] > 0
+    assert run["confirmed_sha256"] == before["confirmed_sha256"]
+    spans = bodies(capture)
+    assert [span["name"] for span in spans] == ["model"]
+    assert attrs(spans[0])["output.value"] == "completed answer"
 
 
 def test_overflow_is_explicit_incomplete_and_does_not_block_business(capture):
@@ -407,22 +467,31 @@ def test_remote_private_filter_preserves_otel_dropped_counts():
     provider.shutdown()
 
 
-
-def test_active_snapshots_exclude_generated_content_until_span_end(capture):
+def test_force_flush_waits_until_span_end_to_persist_all_content(capture, mocker):
+    encode = mocker.patch("infrastructure.trace.trajectory_processor.span_request", wraps=span_request)
     with capture.tracer.start_as_current_span("agent.run") as root:
         root.set_attribute("nexent.local.input.value", "stable-input")
-        assert capture.processor.force_flush(2000)
         for text in ("partial-", "partial-answer"):
-            root.set_attributes({"nexent.local.output.value": text,
-                                 "nexent.local.nexent.reasoning.value": "growing-thought",
-                                 "nexent.local.nexent.raw.value": '{"stream":["raw-chunk"]}'})
+            root.set_attributes({
+                "nexent.local.output.value": text,
+                "nexent.local.nexent.reasoning.value": "growing-thought",
+                "nexent.local.nexent.raw.value": '{"stream":["raw-chunk"]}',
+            })
             assert capture.processor.force_flush(2000)
-        active = bodies(capture)
-        assert "partial-" not in json.dumps(active)
-        assert "growing-thought" not in json.dumps(active)
-        assert "raw-chunk" not in json.dumps(active)
-        assert len([s for s in active if s["name"] == "nexent.trajectory.fragment"]) == 1
-        root.set_attribute("nexent.local.output.value", "final-answer")
+            run, = capture.store.manifest(capture.identity)["runs"]
+            assert run["confirmed_bytes"] == 0 and run["publication_no"] is None
+            assert bodies(capture) == []
+            encode.assert_not_called()
+        root.set_attributes({
+            "nexent.local.output.value": "final-answer",
+            "nexent.local.nexent.reasoning.value": "final-thought",
+            "nexent.local.nexent.raw.value": '{"response":"complete"}',
+        })
     assert capture.processor.force_flush(2000)
-    final = next(s for s in bodies(capture) if s["name"] == "agent.run")
+    encode.assert_called_once()
+    final, = bodies(capture)
+    assert final["name"] == "agent.run"
+    assert attrs(final)["input.value"] == "stable-input"
     assert attrs(final)["output.value"] == "final-answer"
+    assert attrs(final)["nexent.reasoning.value"] == "final-thought"
+    assert attrs(final)["nexent.raw.value"] == '{"response":"complete"}'

@@ -186,6 +186,8 @@ def test_missing_body_preserves_capture_availability(availability):
         {"_availability": {"reasoning": availability}},
         "reasoning",
         None,
+        None,
+        None,
     )
     assert body["availability"] == availability and body["text"] is None
     assert body["content_id"] is None and not body["complete"]

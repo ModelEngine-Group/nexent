@@ -634,7 +634,6 @@ export function ObservabilityCenter({ user }: { user: User }) {
         <TrajectoryDrawer
           key={recordKey(selected)}
           row={selected}
-          queryId={records.data?.query_id}
           onReset={refresh}
           onClose={() => setSelected(null)}
         />
