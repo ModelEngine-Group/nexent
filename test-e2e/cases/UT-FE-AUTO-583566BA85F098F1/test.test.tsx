@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { render, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import AgentSetupOrchestrator from "@/app/[locale]/agents/[agentId]/page";
 
@@ -19,7 +19,6 @@ const mocks = vi.hoisted(() => {
   };
   return {
     useAgentVersionDetail: vi.fn(),
-    useAgentVersionList: vi.fn(),
     useAgentInfo: vi.fn(),
     storeState,
     agentIdParam: null as string | null,
@@ -29,10 +28,6 @@ const mocks = vi.hoisted(() => {
 vi.mock("@/hooks/agent/useAgentVersionDetail", () => ({
   useAgentVersionDetail: (...args: unknown[]) =>
     mocks.useAgentVersionDetail(...args),
-}));
-
-vi.mock("@/hooks/agent/useAgentVersionList", () => ({
-  useAgentVersionList: (...args: unknown[]) => mocks.useAgentVersionList(...args),
 }));
 
 vi.mock("@/hooks/agent/useAgentInfo", () => ({
@@ -70,7 +65,7 @@ vi.mock("antd", async (importOriginal) => {
   const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
     ...actual,
-    Button: Box, Spin: Box, Switch: Box, Tag: Box, Tour: Box,
+    Button: Box, Spin: Box, Switch: Box, Tour: Box,
     App: { useApp: () => ({ message: { error: vi.fn() } }) },
     Modal: ({ open, children }: any) => open ? <div>{children}</div> : null,
   };
@@ -163,7 +158,6 @@ describe("Agent 配置页版本切换守卫 shouldFetchVersionDetail", () => {
     mocks.storeState.currentAgentId = 101;
     mocks.agentIdParam = "202";
 
-    mocks.useAgentVersionList.mockReturnValue({ total: 3 });
     mocks.useAgentInfo.mockReturnValue({
       agentInfo: { id: "101", name: "AgentA", current_version_no: 7 },
       refetch: vi.fn(),
@@ -172,28 +166,55 @@ describe("Agent 配置页版本切换守卫 shouldFetchVersionDetail", () => {
 
     const { container } = render(<AgentSetupOrchestrator />);
 
-    expect(mocks.useAgentVersionList).toHaveBeenCalledWith(101);
     expect(mocks.useAgentInfo).toHaveBeenCalledWith(101);
     expect(mocks.useAgentVersionDetail).toHaveBeenCalledWith(101, 7, false);
     expect(hasHiddenMainContent(container)).toBe(true);
+    expect(within(container).queryByText("V7")).toBeNull();
   });
 
-  it("切换完成后 isRequestedAgentLoading=false 且 total>0 时按新 Agent 当前版本加载", () => {
+  it("切换完成后按新 Agent 当前版本号加载并在标题旁显示版本名称", () => {
     mocks.storeState.currentAgentId = 202;
     mocks.agentIdParam = "202";
 
-    mocks.useAgentVersionList.mockReturnValue({ total: 5 });
+    mocks.useAgentInfo.mockReturnValue({
+      agentInfo: { id: "202", name: "AgentB", current_version_no: 9 },
+      refetch: vi.fn(),
+    });
+    mocks.useAgentVersionDetail.mockReturnValue({
+      agentVersionDetail: { version: { version_name: "Production" } },
+    });
+
+    const { container, getByTestId } = render(<AgentSetupOrchestrator />);
+
+    expect(mocks.useAgentInfo).toHaveBeenCalledWith(202);
+    expect(mocks.useAgentVersionDetail).toHaveBeenCalledWith(202, 9, true);
+    expect(hasHiddenMainContent(container)).toBe(false);
+    const header = within(getByTestId("agent-config-page-tabs"));
+    const heading = header.getByRole("heading");
+    const versionTag = header.getByText("Production");
+    expect(heading.parentElement?.nextElementSibling).toBe(versionTag);
+    expect(versionTag.classList.contains("ant-tag")).toBe(true);
+  });
+
+  it("版本名称缺失时显示版本号，未发布时隐藏版本标签", () => {
+    mocks.storeState.currentAgentId = 202;
+    mocks.agentIdParam = "202";
     mocks.useAgentInfo.mockReturnValue({
       agentInfo: { id: "202", name: "AgentB", current_version_no: 9 },
       refetch: vi.fn(),
     });
     mocks.useAgentVersionDetail.mockReturnValue({ agentVersionDetail: null });
 
-    const { container } = render(<AgentSetupOrchestrator />);
+    const { getByTestId, rerender } = render(<AgentSetupOrchestrator />);
+    const header = within(getByTestId("agent-config-page-tabs"));
+    expect(header.getByRole("heading").parentElement?.nextElementSibling?.textContent).toBe("V9");
 
-    expect(mocks.useAgentVersionList).toHaveBeenCalledWith(202);
-    expect(mocks.useAgentInfo).toHaveBeenCalledWith(202);
-    expect(mocks.useAgentVersionDetail).toHaveBeenCalledWith(202, 9, true);
-    expect(hasHiddenMainContent(container)).toBe(false);
+    mocks.useAgentInfo.mockReturnValue({
+      agentInfo: { id: "202", name: "AgentB", current_version_no: 0 },
+      refetch: vi.fn(),
+    });
+    rerender(<AgentSetupOrchestrator />);
+    expect(mocks.useAgentVersionDetail).toHaveBeenLastCalledWith(202, null, false);
+    expect(header.getByRole("heading").parentElement?.nextElementSibling).toBeNull();
   });
 });

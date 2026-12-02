@@ -4,4 +4,10 @@ implementations:
 - framework: vitest
   file: test.test.tsx
   selector: UT-FE-AUTO-583566BA85F098F1
-notes: V5 source binding migrated; runtime parity is not yet certified.
+acceptance_bindings:
+  AC-01:
+  - Agent 配置页版本切换守卫 shouldFetchVersionDetail > UT-FE-AUTO-583566BA85F098F1 切换进行中 isRequestedAgentLoading=true 时跳过旧 Agent 版本详情加载
+  AC-02:
+  - Agent 配置页版本切换守卫 shouldFetchVersionDetail > 切换完成后按新 Agent 当前版本号加载并在标题旁显示版本名称
+  AC-03:
+  - Agent 配置页版本切换守卫 shouldFetchVersionDetail > 版本名称缺失时显示版本号，未发布时隐藏版本标签

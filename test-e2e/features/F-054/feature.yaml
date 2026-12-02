@@ -10,6 +10,8 @@ feature:
   business_rules:
   - rule_id: F-054-RULE-01
     description: 基础信息(名称/描述/标签/图标)/模型(多选与优先级排序)/Prompt/工具/技能/高级设置状态与未保存变更；含标签分配、可用性刷新、选择器URL同步守卫、协作代理版本显示
+  - rule_id: F-054-RULE-02
+    description: 智能体配置页在标题旁显示当前发布版本的名称。已发布但名称暂不可用时显示版本号，未发布及切换到其他智能体期间不显示旧版本。
   required_test_stages:
   - D1
   - D2
