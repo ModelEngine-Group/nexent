@@ -322,7 +322,8 @@ case:
     expected_results: [4]
     forbidden_side_effects: [2]
   - id: AC-05
-    description: Prepared evaluation hydrates its own tenant model under signed AgentOS and cleans up execution.
+    description: Prepared evaluation hydrates its own tenant model under signed AgentOS, preserves all 17 current
+      authorized attachments and a body longer than 10,000 characters in the execution query, and cleans up execution.
     steps: [5]
     expected_results: [5]
     forbidden_side_effects: [1, 2]

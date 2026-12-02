@@ -992,6 +992,8 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
 
     def get_file_url(key, bucket):
         signed_files.append((key, bucket))
+        if key.endswith(".png"):
+            return True, "https://storage.invalid/" + key + "?signature=" + "x" * 800
         return True, "https://storage.invalid/fresh-evaluation-link"
 
     monkeypatch.setattr(minio_client, "get_file_url", get_file_url)
@@ -1215,7 +1217,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         def provider_call(scope, limit):
             return scope, limit
 
-        sdk = SimpleNamespace(observer=None, create_mcp_tool=lambda _: SimpleNamespace(forward=provider_call))
+        sdk = SimpleNamespace(observer=info.observer, create_mcp_tool=lambda _: SimpleNamespace(forward=provider_call))
         for name, expected in (
             ("catalog_lookup", ("private-tool-default", 8)), ("skill_lookup", ("private-skill-tool-value", 9)),
         ):
@@ -1284,9 +1286,11 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         assert host["allowed_tools"] == {"catalog_lookup": "catalog_lookup", "skill_lookup": "skill_lookup"}
         assert info.user_context["user_id"] == "user-a"
         assert "attachments/user-a/report.txt" in info.query
+        assert info.query.endswith(case.query)
+        assert all(f"attachments/user-a/{name}" in info.query for name in image_names)
         assert "fresh-evaluation-link" in info.history[0].content
         assert "earlier" in info.history[0].content
-        assert info.minio_files[0]["url"] == "s3://bucket/attachments/user-a/report.txt"
+        assert [file["name"] for file in info.minio_files] == [*image_names, "report.txt"]
         access = info.agent_config.tools[0].metadata["validate_url_access"]
         access(["s3://bucket/attachments/user-a/allowed.txt"])
         with pytest.raises(PermissionError):
@@ -1325,9 +1329,14 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
                build_local_tool(derived_aidp, "zh", None, None)],
     )
     monkeypatch.setattr(evaluation_snapshot, "get_model_records", lambda _filters, _tenant: [record])
-    case = EvaluationAgentRun(agent_id=7, version_no=2, query="question", conversation_id=-42)
+    image_names = [f"photo-{index}.png" for index in range(16)] + ["photo-9070.png"]
+    image_files = [
+        {"name": name, "url": f"s3://bucket/attachments/user-a/{name}", "presigned_url": "stale-link"}
+        for name in image_names
+    ]
+    case = EvaluationAgentRun(agent_id=7, version_no=2, query="question " + "q" * 11000, conversation_id=-42)
     request_input = evaluation_snapshot.build_evaluation_input(
-        case.query, None, [SimpleNamespace(role="user", content="earlier", minio_files=[{
+        case.query, image_files, [SimpleNamespace(role="user", content="earlier", minio_files=[{
             "name": "report.txt", "url": "s3://bucket/attachments/user-a/report.txt",
             "presigned_url": "previous-link-from-history",
         }])], "user-a", "tenant-a",
@@ -1373,7 +1382,8 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
             {"type": "thought", "content": "step"}, {"type": "final_answer", "content": "answer"},
         ]
         assert "only-in-runtime" not in result.model_dump_json()
-        assert signed_files == [("attachments/user-a/report.txt", "bucket")]
+        expected_signatures = [(f"attachments/user-a/{name}", "bucket") for name in [*image_names, "report.txt"]]
+        assert signed_files == expected_signatures
         invalid_parallel = prepared.model_copy(deep=True)
         parallel_binding = next(tool for tool in invalid_parallel.resource.tools if tool.tool_id == "parallel_executor")
         parallel_binding.parameters["default_timeout_seconds"] = 0
@@ -1382,12 +1392,12 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         assert invalid.value.status_code == 422
         assert "AGENTOS_RESOURCE_UNSUPPORTED" in invalid.value.content.decode()
         assert invocations == [("user-a", "tenant-a", -42)]
-        assert len(signed_files) == 2
+        assert signed_files == expected_signatures * 2
         with pytest.raises(RuntimeUpstreamError) as foreign_attachment:
             await agentos.run_prepared_evaluation(prepared, "user-b", "tenant-a")
         assert foreign_attachment.value.status_code == 403
         assert "AGENTOS_ATTACHMENT_FORBIDDEN" in foreign_attachment.value.content.decode()
-        assert len(signed_files) == 2
+        assert signed_files == expected_signatures * 2
         with pytest.raises(RuntimeUpstreamError) as refused:
             await agentos.run_prepared_evaluation(prepared, "user-a", "tenant-b")
         assert refused.value.status_code == 404
