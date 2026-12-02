@@ -7,7 +7,7 @@ import logging
 import httpx
 from pydantic import ValidationError
 from starlette.background import BackgroundTask
-from starlette.responses import StreamingResponse
+from starlette.responses import Response, StreamingResponse
 
 from contracts.agentos import (
     MAX_REQUEST_BYTES,
@@ -26,6 +26,7 @@ from contracts.agentos import (
     DebugRunReference,
     AgentLegacyResume, AgentResume,
     AgentRunState,
+    CompatibilityConversationRun,
     CompatibilityStop,
     CreatorRunStop,
     CreatorRunStopResult,
@@ -38,6 +39,7 @@ from contracts.agentos import (
     ModelResult,
     PreparedAgentCreatorRun,
     PreparedAgentRun,
+    PreparedConversationIngress,
     PreparedEphemeralRun,
     PreparedEvaluationRun,
     PreparedSkillCreatorRun,
@@ -109,6 +111,27 @@ class AgentOSClient:
     ) -> CreatorRunStopResult:
         result = await self._post_json(ManagementOperation.CREATOR_RUN_STOP, payload, user_id, tenant_id)
         return self._validate_result(CreatorRunStopResult, result)
+
+    async def prepare_conversation_ingress(
+        self, payload: CompatibilityConversationRun, user_id: str, tenant_id: str,
+    ) -> PreparedConversationIngress | Response:
+        response = await self._post_response(
+            ManagementOperation.PREPARE_CONVERSATION, payload, user_id, tenant_id, _MODEL_TIMEOUT,
+        )
+        if response.status_code == 202:
+            return Response(content=response.content, status_code=202, headers=_response_headers(response.headers))
+        return self._validate_result(PreparedConversationIngress, self._json_object(response))
+
+    async def confirm_conversation_ingress(
+        self, payload: AgentRunReference, user_id: str, tenant_id: str,
+    ) -> AgentRunReference:
+        result = await self._post_json(ManagementOperation.CONFIRM_CONVERSATION, payload, user_id, tenant_id)
+        return self._validate_result(AgentRunReference, result)
+
+    async def project_conversation_ingress(
+        self, payload: AgentRunReference, user_id: str, tenant_id: str,
+    ) -> None:
+        await self._post_json(ManagementOperation.PROJECT_CONVERSATION, payload, user_id, tenant_id, _MODEL_TIMEOUT)
 
     async def start_prepared_run(self, payload: PreparedAgentRun, user_id: str, tenant_id: str) -> AgentRunReference:
         result = await self._post_json(AgentOperation.RUN, payload, user_id, tenant_id)
@@ -267,6 +290,10 @@ class AgentOSClient:
             raise RuntimeServiceUnavailableError("Invalid AgentOS response") from exc
 
     async def _post_json(self, operation, payload, user_id, tenant_id, timeout=_REQUEST_TIMEOUT):
+        response = await self._post_response(operation, payload, user_id, tenant_id, timeout)
+        return self._json_object(response)
+
+    async def _post_response(self, operation, payload, user_id, tenant_id, timeout):
         url, body, headers = self._request(operation, payload, user_id, tenant_id)
         try:
             async with self.create_client(headers=headers, timeout=timeout, follow_redirects=False) as client:
@@ -280,6 +307,10 @@ class AgentOSClient:
             raise RuntimeUpstreamError(
                 status_code=response.status_code, content=response.content, headers=_response_headers(response.headers),
             )
+        return response
+
+    @staticmethod
+    def _json_object(response):
         try:
             payload = response.json()
         except ValueError as exc:

@@ -26,3 +26,5 @@ change:
     - test/backend/runtime/test_public_agent_stop.py
     - test/backend/app/test_agentos_creator_stop_callback.py
     - test/backend/app/test_agentos_conversation_ingress.py
+    - test/backend/runtime/test_conversation_ingress.py
+    - test/backend/services/test_agentos_public_artifacts.py
