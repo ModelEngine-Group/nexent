@@ -36,6 +36,7 @@ def main():
     mode, filename = sys.argv[1:3]
     path = Path(filename)
     if mode == "setup":
+        requested_skill = sys.argv[4] if len(sys.argv) > 4 else ""
         with get_db_session() as session:
             agent = session.query(AgentInfo).filter_by(agent_id=int(sys.argv[3]), version_no=0, delete_flag="N").one()
             suffix = path.stem[-12:]
@@ -46,7 +47,11 @@ def main():
                                                 .filter_by(created_by=state["actor"])]
             state["original_agents"] = [r.agent_id for r in session.query(AgentInfo).filter_by(created_by=state["actor"])]
             catalog = asyncio.run(_load_installed_resource_catalog(tenant_id=state["tenant"], user_id=state["actor"]))
-            skills = [r for r in catalog if r["resource_type"] == "skill" and r["config"] == []]
+            skills = [
+                row for row in catalog
+                if row["resource_type"] == "skill" and row["config"] == []
+                and (not requested_skill or row["name"] == requested_skill)
+            ]
             assert skills, "No visible no-configuration Skill"
             skill = sorted(skills, key=lambda r: ("docx" not in r["name"].lower(), r["name"]))[0]
             state["skill"] = {"id": int(skill["candidate_ref"].split(":")[-1]), "name": skill["name"],
@@ -86,11 +91,11 @@ def main():
         for aid in drafts:
             session.query(AgentInfo).filter_by(agent_id=aid, version_no=0, created_by=state["actor"], tenant_id=state["tenant"]).one()
     headers = {"Authorization": "Bearer " + state["access_token"]}
-    with httpx.Client(headers=headers, trust_env=False, timeout=30) as client:
+    with httpx.Client(base_url="http://nexent-gateway:5013/api", headers=headers, trust_env=False, timeout=30) as client:
         for cid in owned:
-            assert client.delete(f"http://nexent-runtime:5014/conversation/{cid}").status_code == 200
+            assert client.delete(f"/conversation/{cid}").status_code == 200
         for aid in drafts:
-            assert client.request("DELETE", "http://nexent-config:5010/agent", json={"agent_id": aid}).status_code == 200
+            assert client.request("DELETE", "/agent", json={"agent_id": aid}).status_code == 200
     with get_db_session() as session:
         assert original(session, state) == state["original_hashes"], "Cleanup changed pre-existing data"
         assert not session.query(AgentInfo).filter(AgentInfo.agent_id.in_(drafts), AgentInfo.delete_flag == "N").count()

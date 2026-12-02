@@ -122,8 +122,7 @@ def test_cancel_retry_rejects_delayed_old_provider_output(runtime, path, workben
                 user_message = session.scalars(select(ConversationMessage).where(ConversationMessage.conversation_id == conversation_id,
                                                                                ConversationMessage.message_role == "user")).one()
                 retry["conversation_id"] = conversation_id
-                if "nl2" in path:
-                    retry.update(retry_user_message_id=user_message.message_id, retry_message_index=user_message.message_index)
+                retry.update(retry_user_message_id=user_message.message_id, retry_message_index=user_message.message_index)
         new = runtime.post(path, label="default-A", generation={"deep_thinking": True, "thinking_effort": "minimal"}, workbench=workbench, version_no=0, **retry)
         assert new.status_code == 200, new.text
         assert any(row["model"] == "fixture-default-A" and row.get("reasoning_effort") == "minimal" for row in runtime.provider.wire), new.text

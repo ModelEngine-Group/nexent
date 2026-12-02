@@ -280,11 +280,11 @@ class DeferredToolExecutor:
     def __call__(self, code: str) -> Any:
         return self.execute(code)
 
-    def execute_with_trace(self, code: str) -> Any:
+    def execute_with_trace(self, code: str, *, capture_output: bool = True) -> Any:
         """Expose code-only tracing without coupling the sandbox to an Agent Core."""
-        return self.execute(code, trace_execution=True)
+        return self.execute(code, trace_execution=True, capture_output=capture_output)
 
-    def execute(self, code: str, *, trace_execution: bool = False) -> Any:
+    def execute(self, code: str, *, trace_execution: bool = False, capture_output: bool = True) -> Any:
         """Time only the selected code invocation after executor preparation."""
         from nexent.core.agents.sandbox.execution import _execute_with_tool_context
 
@@ -313,7 +313,9 @@ class DeferredToolExecutor:
                         import_names.update(_json_import_bindings(statement))
                     try:
                         if trace_execution:
-                            return _execute_with_tool_context(self.local, code, trace_execution=True)
+                            return _execute_with_tool_context(
+                                self.local, code, trace_execution=True, capture_output=capture_output,
+                            )
                         return self.local(code)
                     finally:
                         # Retain only bindings actually established before a local error.
@@ -341,7 +343,9 @@ class DeferredToolExecutor:
                     raise
                 self.remote = executor
             if trace_execution:
-                return _execute_with_tool_context(self.remote, code, trace_execution=True)
+                return _execute_with_tool_context(
+                    self.remote, code, trace_execution=True, capture_output=capture_output,
+                )
             return _execute_with_tool_context(self.remote, code)
 
     def cleanup(self) -> None:

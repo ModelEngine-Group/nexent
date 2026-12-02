@@ -5,17 +5,20 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from functools import partial
 import importlib.metadata
+from itertools import groupby, islice
 import json
 import os
 import shlex
 from pathlib import Path
+import select
 import shutil
 import signal
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import tomllib
 import time
 import uuid
@@ -31,7 +34,9 @@ from launch_runtime import test_python
 from local_preflight import live_service_problems, static_config_problems
 from node_preflight import node_toolchain_problems
 from static_assets import entries as static_entries, inventory as static_inventory
-from suite_runtime import BatchLock, config_fingerprint, finalize, fingerprint, logged, now, render_report, save
+from suite_runtime import (
+    BatchLock, config_fingerprint, finalize, fingerprint, logged, logged_parallel, now, render_report, save,
+)
 from suite_resume import prepare_resume
 from suite_services import controlled_services
 from suite_terminal import notification_text
@@ -42,6 +47,7 @@ STAGES = [f"D{i}" for i in range(1, 6)]
 BLOCKED_RESULTS = {"BLOCKED", "BLOCKED_BY_DEPENDENCY"}
 D4_DEFAULT_CASE_TIMEOUT_SECONDS = 600
 D4_WORKER_GRACE_SECONDS = 60
+D4_WORKER_TEMP_ENV = "NEXENT_D4_WORKER_TEMP_DIR"
 
 
 def case_timeout_seconds(record, settings):
@@ -211,8 +217,19 @@ def runtime_blocks(repo, home, records, *, environment=None):
 
 
 def execute_hooks(name, settings, repo, home, directory, env):
+    commands = settings["hooks"].get(name, [])
+    if name == "build" and commands:
+        from local_preflight import check_default_docker_bridge
+
+        try:
+            bridge = check_default_docker_bridge(env)
+        except RuntimeError as exc:
+            save(directory / "d0/docker-bridge.json", {"status": "FAIL", "reason": str(exc)})
+            raise
+        if bridge is not None:
+            save(directory / "d0/docker-bridge.json", bridge)
     substitutions = {"{python}": sys.executable, "{repo}": str(repo), "{home}": str(home), "{run}": str(directory)}
-    for index, command in enumerate(settings["hooks"].get(name, []), 1):
+    for index, command in enumerate(commands, 1):
         expanded = []
         for value in command:
             for key, replacement in substitutions.items():
@@ -306,17 +323,51 @@ def record_block_diagnostic(directory, row, record, definition, phase, sources, 
 
 def worker(repo, home, record, directory, settings):
     """Run one Case with its own asset registry; never clean another run's assets."""
+    if record["stage"] == "D4" and sys.platform == "linux":
+        inherited = os.environ.get(D4_WORKER_TEMP_ENV)
+        with (nullcontext(inherited) if inherited else d4_worker_temp_directory()) as temporary:
+            return _run_worker(repo, home, record, directory, settings, browser_temp=temporary)
+    return _run_worker(repo, home, record, directory, settings)
+
+
+def _run_worker(repo, home, record, directory, settings, *, browser_temp=None):
     case_started = time.monotonic()
     env = machine_environment(home, repo)
-    managed_tfp = os.environ.get("NEXENT_CASE_DEPLOYMENT_PROFILE") == "tfp"
+    env.pop(D4_WORKER_TEMP_ENV, None)
+    if browser_temp:
+        env.update(TMPDIR=browser_temp, TEMP=browser_temp, TMP=browser_temp)
+    managed_profile = os.environ.get("NEXENT_CASE_DEPLOYMENT_PROFILE")
     env.pop("NEXENT_CASE_DEPLOYMENT_PROFILE", None)
-    if managed_tfp:
-        env["NEXENT_CASE_DEPLOYMENT_PROFILE"] = "tfp"
+    if managed_profile in {"tfp", "jiuwen"}:
+        env["NEXENT_CASE_DEPLOYMENT_PROFILE"] = managed_profile
+    env.pop("NEXENT_CORE_CAMPAIGN", None)
+    env.pop("NEXENT_CORE_PHASE", None)
+    if os.environ.get("NEXENT_CORE_CAMPAIGN"):
+        from deployment_exceptions import CORE_PHASES, catalog
+
+        policy = catalog(repo)["dual_core_cases"].get(record["case_id"])
+        phase = os.environ.get("NEXENT_CORE_PHASE")
+        if policy and phase in CORE_PHASES[policy]:
+            env["NEXENT_CORE_CAMPAIGN"] = os.environ["NEXENT_CORE_CAMPAIGN"]
+            env["NEXENT_CORE_PHASE"] = phase
+            if record["case_id"] == "JIUWEN-DELEGATION-D4-001":
+                env["NEXENT_DELEGATION_CORE"] = "jiuwen" if phase == "jiuwen" else "smolagents"
     # Keep all descendants in the worker group so the controller can terminate it.
     run_logged = partial(logged, new_session=False)
     automation = repo / "test-e2e/infra/automation"
     env["PYTHONPATH"] = os.pathsep.join([str(automation), str(repo), str(repo / "backend"), str(repo / "sdk"), env.get("PYTHONPATH", "")])
     bind_result_directory(env, directory)
+    if record["stage"] == "D1" and os.environ.get("NEXENT_D1_PARALLEL_WORKER") == "1":
+        # Keep framework caches and temporary files private to this Case.
+        temporary = directory / "runtime" / "tmp"
+        temporary.mkdir(parents=True, exist_ok=True)
+        env.update(TMPDIR=str(temporary), TEMP=str(temporary), TMP=str(temporary))
+        framework = record["execution"]["implementations"][0]["framework"]
+        if framework == "pytest":
+            base_temp = shlex.quote(f"--basetemp={temporary / 'pytest'}")
+            env["PYTEST_ADDOPTS"] = f"{env.get('PYTEST_ADDOPTS', '')} -p no:cacheprovider {base_temp}"
+        if framework == "vitest":
+            env["NEXENT_D1_VITE_CACHE_DIR"] = str(temporary / "vite")
     if (home / "runtime/playwright-browsers").is_dir():
         env["PLAYWRIGHT_BROWSERS_PATH"] = str(home / "runtime/playwright-browsers")
     directory.mkdir(parents=True, exist_ok=True)
@@ -423,7 +474,7 @@ def worker(repo, home, record, directory, settings):
                 checkpoint.write_text(json.dumps({"case_id": record["case_id"], "result": outcome}) + "\n", encoding="utf-8")
             try:
                 registered_cleanup_code = registered_cleanup(repo, directory, env, settings["command_timeout_seconds"],
-                                                             run_logged, force=managed_tfp)
+                                                             run_logged, force=managed_profile == "tfp")
                 cleanup_code = cleanup_code or registered_cleanup_code
             except Exception:
                 cleanup_code = 2
@@ -485,8 +536,135 @@ def execute(repo, home, records, settings, *, daily=False, resume=None, publish_
                     validation_report=validation, on_batch_created=on_batch_created)
 
 
+def case_worker_command(record, home, directory, settings):
+    case_id = record["case_id"]
+    timeout = case_timeout_seconds(record, settings)
+    if record["stage"] == "D4":
+        timeout += D4_WORKER_GRACE_SECONDS
+    return ([sys.executable, str(Path(__file__)), "worker", "--test-home", str(home),
+             "--case", case_id, "--batch-dir", str(directory)],
+            directory / "logs" / f"{case_id}.log", timeout)
+
+
+def stop_d4_temp_processes(temporary):
+    """Reclaim detached processes using this worker's private scratch path."""
+    marker = os.fsencode(f"TMPDIR={temporary}")
+    prefix = os.fsencode(temporary) + b"/"
+
+    def owns(process):
+        try:
+            if process.stat().st_uid != os.geteuid():
+                return False
+            for argument in (process / "cmdline").read_bytes().split(b"\0"):
+                if argument.partition(b"=")[2].startswith(prefix):
+                    return True
+            return marker in (process / "environ").read_bytes().split(b"\0")
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            return False
+
+    deadline = time.monotonic() + 5
+    idle_since = None
+    while True:
+        found = False
+        for process in Path("/proc").iterdir():
+            if not process.name.isdecimal() or not owns(process):
+                continue
+            try:
+                pidfd = os.pidfd_open(int(process.name))
+                try:
+                    # Recheck ownership in case the PID was reused before the handle was opened.
+                    if not owns(process):
+                        continue
+                    found = True
+                    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                    exited = select.poll()
+                    exited.register(pidfd)
+                    if not exited.poll(max(0, int((deadline - time.monotonic()) * 1000))):
+                        raise RuntimeError("D4 process did not exit before temporary directory cleanup")
+                finally:
+                    os.close(pidfd)
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        now = time.monotonic()
+        if found:
+            idle_since = None
+        elif idle_since is None:
+            idle_since = now
+        elif now - idle_since >= 0.1:
+            return
+        if now >= deadline:
+            raise RuntimeError("D4 processes remained active during temporary directory cleanup")
+        # A detached Chromium child can still be starting while its parent exits.
+        time.sleep(0.05)
+
+
+@contextmanager
+def d4_worker_temp_directory():
+    # Chromium appends its own directory and a Unix socket name to TMPDIR.
+    with TemporaryDirectory(prefix="nx-d4-", dir="/tmp") as temporary:
+        try:
+            yield temporary
+        finally:
+            # Playwright launches Chromium in a separate process group on Linux.
+            stop_d4_temp_processes(temporary)
+
+
+@contextmanager
+def case_worker_environment(record, env):
+    if record["stage"] == "D4" and sys.platform == "linux":
+        # The controller can remove the directory even if it has to kill the worker.
+        with d4_worker_temp_directory() as temporary:
+            yield dict(env, **{D4_WORKER_TEMP_ENV: temporary})
+    else:
+        yield env
+
+
+def run_case_wave(records, repo, home, directory, settings, env):
+    commands = {record["case_id"]: case_worker_command(record, home, directory, settings) for record in records}
+    with ExitStack() as scratch:
+        environments = {record["case_id"]: scratch.enter_context(case_worker_environment(record, env))
+                        for record in records}
+        return logged_parallel(commands, repo, env, environments)
+
+
+def can_parallelize_d1(record):
+    """Admit active offline D1 Cases with an isolated test framework."""
+    execution = record.get("execution") or {}
+    implementations = execution.get("implementations") or []
+    return (record["stage"] == "D1" and record["status"] == "active"
+            and not record.get("asset_blocked") and not execution.get("run_serial")
+            and len(implementations) == 1
+            and implementations[0]["framework"] in {"pytest", "vitest", "custom"}
+            and set(implementations[0].get("profiles", [])) <= {"mock"}
+            and not execution.get("required_mock_services") and not execution.get("required_assets")
+            and not any((execution.get("preparation") or {}).values()))
+
+
+def dispatch_stage(records, *, workers, eligible, check_source, run_wave):
+    """Preserve serial barriers and journal each wave in the original plan order."""
+    for parallel, group in groupby(records, lambda record: workers > 1 and eligible(record)):
+        if not parallel:
+            for record in group:
+                check_source()
+                yield record, None
+            continue
+        while wave := list(islice(group, workers)):
+            check_source()
+            if len(wave) == 1:
+                yield wave[0], None
+                continue
+            finished, interrupted = run_wave(wave)
+            for record in wave:
+                if record["case_id"] in finished:
+                    yield record, finished[record["case_id"]]
+            if interrupted:
+                raise KeyboardInterrupt
+
+
 def _execute(repo, home, records, settings, *, daily=False, resume=None, publish_latest=False, directory=None,
-             on_result=None, validation_report=None, on_batch_created=None, deployment_profile=None):
+             on_result=None, validation_report=None, on_batch_created=None, deployment_profile=None, core_campaign=None):
+    from deployment_exceptions import ISOLATED_CORE_REASON, catalog
+    isolated_core_cases = set(catalog(repo)["isolated_core_cases"]) if daily or len(records) > 1 else set()
     directory = directory or home / "runs/repository-daily" / (now().replace(":", "").replace("+", "-") + "-" + uuid.uuid4().hex[:8])
     directory.mkdir(parents=True, exist_ok=False)
     if os.name != "nt":
@@ -524,8 +702,13 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
     try:
         env = machine_environment(home, repo)
         env.pop("NEXENT_CASE_DEPLOYMENT_PROFILE", None)
-        if deployment_profile == "tfp":
-            env["NEXENT_CASE_DEPLOYMENT_PROFILE"] = "tfp"
+        env.pop("NEXENT_CORE_CAMPAIGN", None)
+        env.pop("NEXENT_CORE_PHASE", None)
+        if deployment_profile in {"tfp", "jiuwen"}:
+            env["NEXENT_CASE_DEPLOYMENT_PROFILE"] = deployment_profile
+        if core_campaign is not None:
+            env["NEXENT_CORE_CAMPAIGN"] = str(core_campaign)
+            env["NEXENT_CORE_PHASE"] = deployment_profile
         if validation_report is not None and not validation_report.get("ready"):
             raise RuntimeError("Global or unclassified asset validation failure")
         state["stages"]["D0"] = "RUNNING"
@@ -552,6 +735,23 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
         for case_id, problems in blocked_assets.items():
             blocked_runtime.setdefault(case_id, []).extend(problems)
         save(directory / "d0/runtime-preflight.json", {"blocked_cases": blocked_runtime})
+        workers = settings.get("d1_case_workers", 1) if deployment_profile in {None, "local"} else 1
+
+        def eligible(record):
+            case_id = record["case_id"]
+            return (can_parallelize_d1(record) and case_id not in isolated_core_cases
+                    and case_id not in blocked_runtime and case_id not in reused_rows)
+
+        def check_source():
+            current = fingerprint(repo)
+            if any(current.get(key) != provenance.get(key) for key in
+                   ("head", "test_assets_sha256", "tracked_product_diff_sha256", "untracked_product_sha256")) or \
+                    config_fingerprint(home) != provenance["config_sha256"]:
+                raise RuntimeError("Product source, test assets or machine config changed during batch")
+
+        def run_wave(wave):
+            return run_case_wave(wave, repo, home, directory, settings, dict(env, NEXENT_D1_PARALLEL_WORKER="1"))
+
         for stage in STAGES:
             state["stages"][stage] = "RUNNING"
             save(directory / "status.json", state)
@@ -559,12 +759,8 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
             if stage == "D5":
                 trailing_cases = {"PERF-02": 1, "DB-MIGRATION-D5-001": 2}
                 stage_records.sort(key=lambda item: trailing_cases.get(item["case_id"], 0))
-            for record in stage_records:
-                current = fingerprint(repo)
-                if any(current.get(key) != provenance.get(key) for key in
-                       ("head", "test_assets_sha256", "tracked_product_diff_sha256", "untracked_product_sha256")) or \
-                        config_fingerprint(home) != provenance["config_sha256"]:
-                    raise RuntimeError("Product source, test assets or machine config changed during batch")
+            for record, completed_worker in dispatch_stage(stage_records, workers=workers, eligible=eligible,
+                                                          check_source=check_source, run_wave=run_wave):
                 case_id = record["case_id"]
                 case_started_at = now()
                 case_started_clock = time.monotonic()
@@ -581,6 +777,12 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
                            "reason": reason,
                            "acceptance_status": "INCOMPLETE", "evidence": ["asset-validation.json"]}
                     save(directory / "cases" / case_id / "receipt.json", row)
+                elif case_id in isolated_core_cases and record["status"] == "active":
+                    receipt = f"cases/{case_id}/receipt.json"
+                    phase, sources = "DEPLOYMENT_PROFILE", [receipt]
+                    row = {"case_id": case_id, "stage": stage, "result": "BLOCKED_BY_DEPENDENCY",
+                           "reason": ISOLATED_CORE_REASON, "acceptance_status": "INCOMPLETE", "evidence": [receipt]}
+                    save(directory / receipt, row)
                 elif reused:
                     row = reused
                     if record["status"] == "active" and record.get("execution"):
@@ -602,13 +804,12 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
                     phase, sources = "CASE_PLAN", ["plan.json"]
                 else:
                     case_dir = directory / "cases" / case_id
-                    worker_timeout = case_timeout_seconds(record, settings)
-                    if stage == "D4":
-                        worker_timeout += D4_WORKER_GRACE_SECONDS
-                    code = logged([sys.executable, str(Path(__file__)), "worker", "--test-home", str(home),
-                                   "--case", case_id, "--batch-dir", str(directory)], repo, env,
-                                  directory / "logs" / f"{case_id}.log",
-                                  worker_timeout)
+                    if completed_worker is None:
+                        command, log, timeout = case_worker_command(record, home, directory, settings)
+                        with case_worker_environment(record, env) as worker_env:
+                            code = logged(command, repo, worker_env, log, timeout)
+                    else:
+                        code, case_started_at, duration = completed_worker
                     receipt = case_dir / "receipt.json"
                     row = json.loads(receipt.read_text(encoding="utf-8")) if receipt.exists() else {
                         "case_id": case_id, "stage": stage, "result": "TIMEOUT" if code == 124 else "AUTOMATION_ERROR",
@@ -632,7 +833,8 @@ def _execute(repo, home, records, settings, *, daily=False, resume=None, publish
                 attribution = ownership_by_case[case_id]
                 row.update(git_last_modifier=attribution["git_last_modifier"], responsibility=attribution["responsibility"])
                 row.setdefault("executed_at", case_started_at)
-                row.setdefault("duration_seconds", round(time.monotonic() - case_started_clock, 3))
+                row.setdefault("duration_seconds", round(
+                    time.monotonic() - case_started_clock if completed_worker is None else duration, 3))
                 definition_path = repo / "test-e2e/cases" / case_id / "case.yaml"
                 definition = {}
                 if definition_path.is_file():
@@ -762,7 +964,9 @@ def main(argv=None):
             from deployment_exceptions import catalog, groups
             print(json.dumps({"mode": args.mode, "execution_requested": False, "cases": len(records),
                               "deployment_groups": {key: [r["case_id"] for r in group]
-                                                    for key, group in groups(records, catalog(repo)).items()},
+                                                    for key, group in groups(
+                                                        records, catalog(repo), shared=args.mode == "daily" or len(records) > 1
+                                                    ).items()},
                               "stages": dict(Counter(record["stage"] for record in records)),
                               "statuses": dict(Counter(record["status"] for record in records)),
                               "online_cases_without_preparation_declaration": sum(

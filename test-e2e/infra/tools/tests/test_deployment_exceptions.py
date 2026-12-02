@@ -81,6 +81,98 @@ def test_daily_tfp_group_contains_only_the_two_deployed_cases():
     assert [record["case_id"] for record in selected["local"]] == ["TFP-D1-005"]
 
 
+def test_jiuwen_cases_route_by_deployment_requirement():
+    rules = modes.catalog(REPO)
+    fixed = {
+        "JIUWEN-CONCURRENCY-D3-001", "JIUWEN-IMAGE-D3-001", "JIUWEN-RESOURCES-D3-003",
+        "JIUWEN-CLARIFICATION-D4-001", "JIUWEN-CREATOR-RESOURCES-D4-001",
+        "JIUWEN-SKILL-CREATOR-D4-001", "JIUWEN-SKILL-FILES-D4-001", "JIUWEN-WORKBENCH-HITL-D4-001",
+    }
+    roundtrip = {"JIUWEN-RELEASE-D3-001", "JIUWEN-REAL-UI-D4-001"}
+    dual = roundtrip | {"CHAT-RETRY-HISTORY-D4-001", "JIUWEN-DELEGATION-D4-001"}
+    local = {"JIUWEN-OUTPUT-D3-001", "JIUWEN-RESOURCES-D3-001", "JIUWEN-AGENT-CREATOR-D4-001",
+             "JIUWEN-MODEL-BRIDGE-D5-001"}
+    records = [{"case_id": key, "status": "active"} for key in sorted(fixed | local | dual)]
+    grouped = modes.groups(records, rules, shared=True)
+    assert rules["profiles"]["jiuwen"]["environment"] == {"NEXENT_AGENT_CORE": "jiuwen"}
+    assert {label: {r["case_id"] for r in group} for label, group in grouped.items()} == {
+        "local": local | dual, "jiuwen": fixed | dual, "restore-local": roundtrip,
+    }
+    for record in records:
+        if record["case_id"] in dual:
+            selected = modes.groups([record], rules)
+            expected = ["local", "jiuwen", "restore-local"] if record["case_id"] in roundtrip else ["local", "jiuwen"]
+            assert list(selected) == expected
+            assert all(group == [record] for group in selected.values())
+
+
+def test_dual_core_rollup_requires_each_phase_and_preserves_failure():
+    record = {"case_id": "CASE", "stage": "D4"}
+    phases = modes.CORE_PHASES["roundtrip"]
+    passed = {"result": "PASS", "acceptance_status": "MAPPED_EXECUTION_PASSED"}
+    variants = {"local": passed, "jiuwen": passed}
+    assert modes.core_result(record, phases, variants)["result"] == "BLOCKED_BY_DEPENDENCY"
+    variants["jiuwen"] = {"result": "FAIL", "reason": "assertion failed"}
+    outcome = modes.core_result(record, phases, variants)
+    assert outcome["result"] == "FAIL" and outcome["reason"] == "assertion failed"
+    variants.update(jiuwen=passed)
+    variants["restore-local"] = passed
+    outcome = modes.core_result(record, phases, variants)
+    assert outcome["result"] == "PASS" and len(outcome["evidence"]) == 3
+    assert outcome["acceptance_status"] == "MAPPED_EXECUTION_PASSED"
+
+
+def test_d4_plan_partitions_every_step_into_its_deployment_phase(tmp_path):
+    from run_cases import d4_plan
+
+    case = REPO / "test-e2e/cases/JIUWEN-REAL-UI-D4-001/case.yaml"
+    original = yaml.safe_load(case.read_bytes())["case"]["steps"]
+    for phase, indices in {"local": (0,), "jiuwen": (1, 3), "restore-local": (2,)}.items():
+        plan = d4_plan(case, tmp_path / phase, phase)
+        item, = json.loads(plan.read_text(encoding="utf-8"))["items"]
+        assert item["steps"] == "\n".join(f"{number}. {original[index]['action']}"
+                                          for number, index in enumerate(indices, 1))
+    with pytest.raises(ValueError, match="managed deployment phase"):
+        d4_plan(case, tmp_path / "standalone")
+
+
+def test_docker_preflight_rejects_bridge_kept_only_in_engine_metadata(monkeypatch):
+    import local_preflight as preflight
+
+    monkeypatch.setattr(preflight.sys, "platform", "linux")
+    responses = iter([
+        [{"Endpoints": {"docker": {"Host": "unix:///var/run/docker.sock"}}}],
+        [{"Driver": "bridge", "Options": {"com.docker.network.bridge.name": "docker0"}}],
+    ])
+    with patch.object(preflight.subprocess, "run") as run, patch.object(preflight, "Path") as paths:
+        run.side_effect = lambda *_a, **_kw: type("Output", (), {"stdout": json.dumps(next(responses))})()
+        paths.return_value.__truediv__.return_value.__truediv__.return_value.is_dir.return_value = False
+        with pytest.raises(RuntimeError, match="default bridge device docker0 is missing"):
+            preflight.check_default_docker_bridge({})
+    assert [call.args[0][1:3] for call in run.call_args_list] == [["context", "inspect"], ["network", "inspect"]]
+
+
+@pytest.mark.parametrize("mismatch", [None, "gateway", "/nexent-config", "/nexent-runtime"])
+def test_jiuwen_requires_agreement_between_gateway_and_service_containers(tmp_path, mismatch):
+    switch = modes.ModeSwitch(tmp_path, tmp_path, tmp_path / "run", {}, {}, None)
+    switch.jiuwen_requested = True
+    containers = [
+        {"Name": name, "Config": {"Env": ["NEXENT_AGENT_CORE=" + ("jiuwen" if name != mismatch else "smolagents")]}}
+        for name in ("/nexent-config", "/nexent-runtime", "/nexent-web", "/nexent-data-process")
+    ]
+    gateway = {"enable_aidp_knowledge": False, "agent_core": "smolagents" if mismatch == "gateway" else "jiuwen"}
+    with patch.object(switch, "_gateway_deployment_mode", return_value=gateway), \
+            patch.object(modes.subprocess, "check_output", return_value=json.dumps(containers)), \
+            patch.object(modes.time, "sleep"):
+        if mismatch:
+            with pytest.raises(RuntimeError, match="mode mismatch"):
+                switch.verify(modes.JIUWEN_MODE, "jiuwen")
+        else:
+            switch.verify(modes.JIUWEN_MODE, "jiuwen")
+            receipt = json.loads((switch.directory / "jiuwen/mode-verification.json").read_text())
+            assert receipt["agent_core"] == "jiuwen"
+
+
 @pytest.mark.parametrize("variant", ["docker-compose.yml", "docker-compose.prod.yml"])
 def test_runtime_workspace_mount_keeps_the_named_volume_as_default(variant):
     compose = yaml.safe_load((REPO / "deploy/docker/compose" / variant).read_bytes())
@@ -349,6 +441,8 @@ def campaign_fixture(tmp_path):
     shutil.copytree(REPO / "test-e2e/infra/config", repo / "test-e2e/infra/config")
     catalog_path = repo / modes.CATALOG
     rules = yaml.safe_load(catalog_path.read_text(encoding='utf-8'))
+    rules.pop("isolated_core_cases", None)
+    rules.pop("dual_core_cases", None)
     rules['cases'] = {key: value for key, value in rules['cases'].items()
                       if key in {'CTR-047', 'PW-KB-AIDP-01'}}
     catalog_path.write_text(yaml.safe_dump(rules), encoding='utf-8')
@@ -366,11 +460,120 @@ def campaign_fixture(tmp_path):
     return repo, home, env_path, original, records, settings
 
 
+@pytest.mark.parametrize("failed_phase", [None, "local", "restore-local"])
+def test_dual_core_campaign_publishes_one_result_and_keeps_phase_receipts(tmp_path, failed_phase):
+    repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
+    case_id = "JIUWEN-REAL-UI-D4-001"
+    rules_path = repo / modes.CATALOG
+    rules = yaml.safe_load(rules_path.read_bytes())
+    rules["cases"] = {}
+    rules["dual_core_cases"] = {case_id: "roundtrip"}
+    rules_path.write_text(yaml.safe_dump(rules), encoding="utf-8")
+    case = {"case_id": case_id, "stage": "D4", "status": "active", "execution": {"test": True}}
+    recovery = {**records[-1], "execution": {"test": True}}
+    deploys, executions = [], []
+
+    def hook(name, _settings, _repo, _home, directory, _env):
+        if name == "deploy":
+            deploys.append((directory.name, modes.env_file(env_path)[0].get(modes.CORE_KEY, modes.DEFAULT_CORE)))
+
+    def execute(_repo, _home, group, _settings, *, directory, on_result, deployment_profile=None, core_campaign=None):
+        record, = group
+        label = directory.name
+        executions.append(label)
+        if label != "business-smoke":
+            assert deployment_profile == label and core_campaign == directory.parents[1]
+        result = "FAIL" if label == failed_phase else "PASS"
+        row = {"case_id": record["case_id"], "stage": record["stage"], "result": result,
+               "cleanup_exit_code": 0, "acceptance_status": "MAPPED_EXECUTION_PASSED" if result == "PASS" else "FAIL"}
+        save(directory / "cases" / record["case_id"] / "receipt.json", row)
+        on_result(dict(row))
+        finalize(directory, group, [row], None)
+        return int(result != "PASS")
+
+    with patch.object(modes.ModeSwitch, "verify"), patch.object(modes, "cleanup_core_resources", return_value=set()) as cleanup, \
+            patch.object(modes, "fingerprint", return_value={"head": "same", "test_assets_sha256": "same"}), \
+            patch("report_ownership.enrich", side_effect=lambda _, selected, __: (selected, [])):
+        code = modes.execute_campaign(
+            repo, home, [case], {**settings, "command_timeout_seconds": 30},
+            daily=False, publish_latest=False, execute_one=execute, all_records=[case, recovery],
+            hook=hook, machine_env=lambda *_: {},
+        )
+    assert code == int(failed_phase is not None)
+    assert deploys == [("jiuwen", "jiuwen"), ("restore-local", "smolagents")]
+    assert executions == (["local", "business-smoke"] if failed_phase == "local"
+                          else ["local", "jiuwen", "restore-local", "business-smoke"])
+    cleanup.assert_called_once()
+    batch = next((home / "runs/repository-daily").iterdir())
+    rows = (batch / "checkpoints/results.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 1
+    row = json.loads(rows[0])
+    assert row["result"] == ("PASS" if failed_phase is None else "FAIL")
+    assert set(row["deployment_variants"]) == ({"local", "jiuwen"} if failed_phase == "local"
+                                               else set(modes.CORE_PHASES["roundtrip"]))
+    assert env_path.read_bytes() == original
+    assert not (home / modes.MARKER).exists()
+
+
+@pytest.mark.parametrize("failed_switch", [False, True])
+def test_jiuwen_campaign_restores_core_once_and_never_starts_the_isolated_case(tmp_path, failed_switch):
+    repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
+    fixed, isolated = "JIUWEN-IMAGE-D3-001", "JIUWEN-RELEASE-D3-001"
+    path = repo / modes.CATALOG
+    rules = yaml.safe_load(path.read_bytes())
+    rules["cases"] = {fixed: "jiuwen"}
+    rules["isolated_core_cases"] = [isolated]
+    path.write_text(yaml.safe_dump(rules), encoding="utf-8")
+    selected = [{"case_id": case_id, "stage": "D3", "status": "active", "execution": {"test": True}}
+                for case_id in (fixed, isolated)]
+    recovery = {**records[-1], "execution": {"test": True}}
+    calls = []
+
+    def hook(name, _settings, _repo, _home, directory, _env):
+        if name == "deploy":
+            core = modes.env_file(env_path)[0].get(modes.CORE_KEY, modes.DEFAULT_CORE)
+            calls.append((directory.name, core))
+            if core == "jiuwen" and failed_switch:
+                raise RuntimeError("Controlled switch error")
+
+    def execute(_repo, _home, group, _settings, *, directory, on_result, deployment_profile=None):
+        for record in group:
+            case_id = record["case_id"]
+            assert case_id != isolated
+            if case_id == fixed:
+                assert deployment_profile == "jiuwen"
+            else:
+                assert case_id == recovery["case_id"] and directory.name == "business-smoke"
+            calls.append((directory.name, case_id))
+            row = {"case_id": case_id, "stage": record["stage"], "result": "PASS", "cleanup_exit_code": 0}
+            save(directory / "cases" / case_id / "receipt.json", row)
+            on_result(dict(row))
+            finalize(directory, group, [row], None)
+        return 0
+
+    with patch.object(modes.ModeSwitch, "verify"), \
+            patch.object(modes, "fingerprint", return_value={"head": "same", "test_assets_sha256": "same"}), \
+            patch("report_ownership.enrich", side_effect=lambda _, selected, __: (selected, [])):
+        assert modes.execute_campaign(
+            repo, home, selected, settings, daily=False, publish_latest=False, execute_one=execute,
+            all_records=[*selected, recovery], hook=hook, machine_env=lambda *_: {},
+        ) == 1  # The standalone Case is blocked, or the switch failed before it.
+    assert env_path.read_bytes() == original
+    assert calls == [("jiuwen", "jiuwen"), *([] if failed_switch else [("jiuwen", fixed)]),
+                     ("restore-local", "smolagents"), ("business-smoke", recovery["case_id"])]
+    assert not (home / modes.MARKER).exists()
+    batch = next((home / "runs/repository-daily").iterdir())
+    if not failed_switch:
+        row = json.loads((batch / "cases" / isolated / "receipt.json").read_text())
+        assert row["result"] == "BLOCKED_BY_DEPENDENCY"
+
+
 @pytest.mark.parametrize("outcome", ["missing", "passed", "interrupted", "smoke_failed"])
 def test_tfp_profile_restores_private_config_and_checks_local_without_duplicate_rows(tmp_path, outcome):
     repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
     catalog_path = repo / modes.CATALOG
     rules = yaml.safe_load(catalog_path.read_text(encoding="utf-8"))
+    rules.pop("isolated_core_cases", None)
     rules["cases"] = {case_id: "tfp" for case_id in sorted(modes.TFP_CASES)}
     catalog_path.write_text(yaml.safe_dump(rules, sort_keys=False), encoding="utf-8")
     config_path = repo / "deploy/docker/deploy.options"

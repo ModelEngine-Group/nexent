@@ -131,13 +131,26 @@ async def test_memory_hot_update_isolated_inputs_and_wire_guards(monkeypatch, fa
         return {'search': counts[org or 'old']}
     mock.counts = observed
     mock.fault = AsyncMock()
-    state = {'org': 'old', 'ingested': False}
+    state = {'org': 'old', 'ingested': False, 'tenant_memory': True, 'user_memory': True,
+             'personal_agent_memory': True, 'draft_memory': True, 'agent_version_memory': True}
     def response(body, status=200):
         return httpx.Response(status, json=body, request=httpx.Request('POST', 'http://fixture'))
     class API:
         async def post(self, path, json):
             writes.append(path)
-            if path.endswith('/publish') or path in {'/agent/update', '/memory/config/set'}:
+            if path == '/agent/update':
+                state['draft_memory'] = json.get('enable_memory', True)
+                return response({})
+            if path.endswith('/publish'):
+                state['agent_version_memory'] = state['draft_memory']
+                return response({})
+            if path == '/memory/config/set':
+                assert json['key'] == 'MEMORY_SWITCH'
+                state['user_memory'] = json['value']
+                return response({})
+            if path == '/memory/config/disable_agent':
+                assert json['agent_id'] == '1'
+                state['personal_agent_memory'] = False
                 return response({})
             if path == '/memory/long-term/user/versions':
                 assert state.get('hot_checked'), 'Local long-term memory polluted the empty-scope acceptance'
@@ -172,18 +185,36 @@ async def test_memory_hot_update_isolated_inputs_and_wire_guards(monkeypatch, fa
                                  if state['ingested'] and state['org'] == 'old' else []})
             raise AssertionError(path)
         async def put(self, path, json):
-            state['org'] = json['params']['plugin.org_id']
+            if path == '/memory/config/tenant-switch':
+                state['tenant_memory'] = json['enabled']
+            else:
+                assert path == '/memory/providers/1'
+                state['org'] = json['params']['plugin.org_id']
+            return response({})
+        async def delete(self, path):
+            assert path == '/memory/config/disable_agent/1'
+            state['personal_agent_memory'] = True
             return response({})
         async def get(self, path, params=None):
+            if path == '/memory/config/tenant-switch':
+                return response({'enabled': state['tenant_memory'], 'can_edit': True})
             if path == '/memory/long-term/user':
                 return response({'empty': False, 'version': {'content': state['local_marker']}})
             if path == '/memory/context':
                 assert params == {'layers': 'user'}
                 return response({'user_long_term': [{'content': state['local_marker']}]})
-            code = ('timeout' if mock.fault.await_args.args[1] else 'provider_error') if mock.fault.await_args else None
+            assert path == '/memory/providers/1'
+            fault_args = mock.fault.await_args.args if mock.fault.await_args else ()
+            code = ('timeout' if fault_args[1] else 'provider_error') if fault_args else None
             return response({'timeout_seconds': 2, 'last_error_code': code})
     async def run(identity, agent, query, phase, *, expected_external=None):
         assert state['marker'] not in query, 'Answer must never be supplied by the question'
+        if phase.endswith('-memory-off'):
+            switch = phase.removesuffix('-memory-off').replace('-', '_') + '_memory'
+            effective = {key for key, enabled in state.items()
+                         if key.endswith('_memory') and key != 'draft_memory' and not enabled}
+            assert effective == {switch}
+            return 'NOT_FOUND'
         if phase == 'hot-update':
             assert '/memory/long-term/user/versions' not in writes
             counts['old' if fault == 'stale-org' else state['org']] += fault != 'no-search'
@@ -191,11 +222,14 @@ async def test_memory_hot_update_isolated_inputs_and_wire_guards(monkeypatch, fa
             return state['marker'] if fault == 'old-answer' else 'wrong' if fault == 'no-missing-answer' else 'NOT_FOUND'
         if phase == 'recovery':
             assert expected_external == state['marker']
-            assert state['recovery_seeded'] and query == state['lookup']
+            assert state['recovery_seeded'] and query == module.memory_lookup_question(state['lookup'])
             assert state['org'] == 'old' and writes.count('/memory/providers') == 1
-            assert state['local_lookup'].split('-', 1)[1] != query.split('-', 1)[1]
+            assert state['local_lookup'] not in query
             if fault == 'recovery-wrong-answer':
                 return state['local_marker']
+        if phase.startswith('local-'):
+            assert 'User Long-term Memory' in query
+            assert state['local_lookup'] in query and state['local_marker'] not in query
         if not (phase == 'recovery' and fault == 'recovery-no-search'):
             counts[state['org']] += 1
         if phase == 'recovery' and fault == 'recovery-mixed-answer':

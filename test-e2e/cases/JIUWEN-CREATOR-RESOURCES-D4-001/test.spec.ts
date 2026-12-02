@@ -22,7 +22,7 @@ journey(
         docker(
           "exec",
           "-e",
-          "PYTHONPATH=/opt/backend",
+          "PYTHONPATH=/opt:/opt/backend",
           container,
           "/opt/backend/.venv/bin/python",
           target + ".py",
@@ -71,7 +71,7 @@ journey(
         docker(
           "exec",
           container,
-          "python",
+          "/opt/backend/.venv/bin/python",
           "-c",
           `from pathlib import Path;Path('${target}.py').unlink(missing_ok=True)`,
         );
@@ -80,16 +80,7 @@ journey(
     await contract.precondition(
       contract.expectedIds("preconditions")[0],
       async () => {
-        expect(
-          (
-            await (
-              await page.request.get(
-                base + "/api/tenant_config/deployment_version",
-              )
-            ).json()
-          ).agent_core,
-        ).toBe("jiuwen");
-        fixture("setup", config.auth_source_agent_id);
+        fixture("setup", config.auth_source_agent_id, config.skill_name || "");
         setup = true;
         docker("cp", container + ":" + target + ".json", privateState);
         state = JSON.parse(readFileSync(privateState, "utf8"));
@@ -110,6 +101,11 @@ journey(
             expires: state.expires_at,
           },
         ]);
+        const deployment = await page.request.get(base + "/api/tenant_config/deployment_version", {
+          headers: { Authorization: `Bearer ${state.access_token}` },
+        });
+        expect(deployment.ok()).toBe(true);
+        expect((await deployment.json()).agent_core).toBe("jiuwen");
       },
     );
     const pending = () =>
@@ -126,7 +122,7 @@ journey(
         Number(response.headers()["conversation_id"]);
       const events = (await response.text())
         .split(/\r?\n/)
-        .filter((l) => l.startsWith("data:"))
+        .filter((l) => l.startsWith("data:") && l.slice(5).trim() !== "[DONE]")
         .map((l) => JSON.parse(l.slice(5)));
       expect(events.filter((e) => e.type === "error")).toEqual([]);
       streams.push(...events);

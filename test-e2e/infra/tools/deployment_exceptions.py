@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+from contextlib import nullcontext
 import time
 import uuid
 from urllib.parse import urlsplit
@@ -23,9 +24,9 @@ from jsonschema import Draft202012Validator
 
 from local_preflight import env_file, yaml_file
 from recovery_io import protected_write
-from daily_recovery import (TFP_MODE, TFP_MONITORING, configuration_paths, current_retry,
+from daily_recovery import (CORE_KEY, DEFAULT_CORE, JIUWEN_MODE, TFP_MODE, TFP_MONITORING, configuration_paths, current_retry,
                             pending_retry_allowed, plain)
-from suite_runtime import deployment_lock, finalize, fingerprint, logged, now, render_report, save
+from suite_runtime import BatchLock, deployment_lock, finalize, fingerprint, logged, now, render_report, save
 
 CATALOG = "test-e2e/infra/config/deployment-exceptions.yaml"
 MARKER = "state/deployment-exceptions/pending.json"
@@ -34,6 +35,8 @@ TFP_LOCAL_SMOKE = "PW-KB-LOCAL-01"
 TFP_OVERRIDE = "test-e2e/infra/config/compose.tfp.override.yaml"
 TFP_CONTAINER_MODE = {**TFP_MODE, "NEXENT_SANDBOX_DEFAULT_LEVEL": "docker",
                       "ENABLE_TELEMETRY": "true", "MONITORING_PROVIDER": "langfuse", **TFP_MONITORING}
+ISOLATED_CORE_REASON = "Core acceptance requires a single Case run on a separately configured isolated deployment"
+CORE_PHASES = {"both": ("local", "jiuwen"), "roundtrip": ("local", "jiuwen", "restore-local")}
 
 
 def checked_yaml(path, schema):
@@ -59,35 +62,134 @@ def checked_yaml(path, schema):
 def catalog(repo, records=None):
     path = repo / CATALOG
     if not path.exists():
-        return {"profiles": {}, "cases": {}, "recovery_cases": []}
+        return {"profiles": {}, "cases": {}, "recovery_cases": [], "isolated_core_cases": [], "dual_core_cases": {}}
     value = checked_yaml(path, path.with_suffix(".schema.json"))
     if set(value["cases"].values()) - set(value["profiles"]):
         raise ValueError("Deployment exception references an unknown profile")
     tfp_cases = {key for key, profile in value["cases"].items() if profile == "tfp"}
+    isolated = set(value.setdefault("isolated_core_cases", []))
+    dual = value.setdefault("dual_core_cases", {})
+    if (isolated | set(dual)) & value["cases"].keys() or isolated & dual.keys():
+        raise ValueError("A Core Case can only be assigned to one deployment policy")
+    if dual and "jiuwen" not in value["profiles"]:
+        raise ValueError("Dual Core Cases require the Jiuwen deployment profile")
     for profile, definition in value["profiles"].items():
         environment = definition["environment"]
         if profile == "tfp":
             if environment != TFP_MODE or not tfp_cases <= TFP_CASES:
                 raise ValueError("Invalid TFP deployment profile or Case selection")
+        elif profile == "jiuwen":
+            if environment != JIUWEN_MODE:
+                raise ValueError("Invalid Jiuwen deployment profile")
         elif TFP_MODE.keys() & environment.keys():
-            raise ValueError("TFP deployment settings require the TFP profile")
+            raise ValueError("Core and TFP deployment settings require the corresponding profile")
     # Kept only for readers of older catalog versions; never schedules or gates recovery.
     value.setdefault("recovery_cases", [])
     if records is not None:
         available = {record["case_id"] for record in records}
-        missing = set(value["cases"]) - available
+        missing = (set(value["cases"]) | isolated | set(dual)) - available
         if missing:
             raise ValueError("Deployment exceptions reference unknown Case IDs: " + ", ".join(sorted(missing)))
     return value
 
 
-def groups(records, rules):
+def groups(records, rules, *, shared=False):
     result = {}
+    isolated = set(rules.get("isolated_core_cases", ())) if shared else set()
     for record in records:
         # Inactive historical Cases never cause a deployment switch.
-        profile = rules["cases"].get(record["case_id"], "local") if record["status"] == "active" else "local"
+        case_id = record["case_id"]
+        if record["status"] == "active" and case_id in rules.get("dual_core_cases", {}):
+            for phase in CORE_PHASES[rules["dual_core_cases"][case_id]]:
+                result.setdefault(phase, []).append(record)
+            continue
+        profile = rules["cases"].get(case_id, "local") if record["status"] == "active" else "local"
+        if record["status"] == "active" and case_id in isolated:
+            profile = "isolated-core"
         result.setdefault(profile, []).append(record)
-    return {key: result[key] for key in ["local", *rules["profiles"]] if key in result}
+    # TFP changes monitoring and mounts a workspace until baseline restoration.
+    profiles = [profile for profile in rules["profiles"] if profile != "tfp"]
+    return {key: result[key] for key in ["local", *profiles, "tfp", "isolated-core", "restore-local"] if key in result}
+
+
+def core_result(record, phases, variants, *, cleanup_failed=False):
+    """Aggregate one logical case while retaining each phase's original result."""
+    case_id = record["case_id"]
+    missing = [phase for phase in phases if phase not in variants]
+    failed = next((row for phase in phases if (row := variants.get(phase))
+                   and row["result"] not in {"PASS", "NOT_EXECUTED"}), None)
+    complete = all(phase in variants and variants[phase]["result"] == "PASS" for phase in phases)
+    if failed:
+        status = failed["result"]
+        reason = failed.get("reason") or "A required Core phase did not pass"
+    elif not complete:
+        status = "BLOCKED_BY_DEPENDENCY"
+        reason = "Required Core phases did not complete: " + ", ".join(
+            phase for phase in phases if phase in missing or variants[phase]["result"] == "NOT_EXECUTED")
+    else:
+        status, reason = "PASS", None
+    acceptance = "INCOMPLETE"
+    if complete and not cleanup_failed:
+        acceptance = ("MAPPED_EXECUTION_PASSED" if all(
+            row.get("acceptance_status") == "MAPPED_EXECUTION_PASSED" for row in variants.values()) else "UNREVIEWED")
+    evidence = [f"profiles/{phase}/cases/{case_id}/receipt.json" for phase in phases if phase in variants]
+    if cleanup_failed:
+        evidence.append(f"restore-local/logs/{case_id}-cleanup.log")
+    return {"case_id": case_id, "stage": record["stage"],
+            "result": "CLEANUP_FAILED" if cleanup_failed and status == "PASS" else status, "reason": reason,
+            "test_result": status, "execution_status": status, "acceptance_status": acceptance,
+            "cleanup_exit_code": max([int(cleanup_failed), *(row.get("cleanup_exit_code") or 0 for row in variants.values())]),
+            "deployment_profile": "dual-core", "deployment_variants": variants,
+            "evidence": evidence}
+
+
+CORE_FIXTURE_CLEANUP = """\
+import subprocess, sys
+from pathlib import Path
+
+kind, path, *args = sys.argv[1:]
+target = Path(path)
+script = target.with_suffix(".py")
+state = target.with_suffix(".json")
+if state.exists():
+    if kind == "ui":
+        subprocess.run([sys.executable, script, "refresh-session", state], check=True)
+        command = [sys.executable, script, "cleanup", state]
+    else:
+        native, text, tenant, actor = args
+        command = [sys.executable, script, native, text, tenant,
+                   "cleanup", actor, state, target.with_name(target.name + "-provider.py")]
+    subprocess.run(command, check=True)
+script.unlink(missing_ok=True)
+if kind == "ui":
+    if target.parent.is_dir():
+        target.parent.rmdir()
+else:
+    target.with_name(target.name + "-provider.py").unlink(missing_ok=True)
+    target.with_suffix(".progress.json").unlink(missing_ok=True)
+"""
+
+
+def cleanup_core_resources(directory, selected, repo, env, timeout):
+    """Release campaign-owned cross-phase fixtures on the restored deployment."""
+    suffix = hashlib.sha256(str(directory).encode()).hexdigest()[:24]
+    paths = {}
+    if "JIUWEN-REAL-UI-D4-001" in selected:
+        paths["JIUWEN-REAL-UI-D4-001"] = ("ui", f"/mnt/nexent/.nexent-e2e-core-{suffix}/nexent_real_ui", [])
+    marker = directory / "core-state/JIUWEN-RELEASE-D3-001-cleanup.json"
+    if "JIUWEN-RELEASE-D3-001" in selected and marker.is_file():
+        state = json.loads(marker.read_text(encoding="utf-8"))
+        paths["JIUWEN-RELEASE-D3-001"] = (
+            "release", f"/mnt/nexent/.nexent-e2e-jiuwen-release-{suffix}", [*state["values"], state["actor"]])
+    failures = set()
+    for case_id, (kind, path, values) in paths.items():
+        command = ["docker", "exec", "-e", "PYTHONPATH=/opt:/opt/backend", "-w", "/opt/backend", "nexent-config",
+                   "/opt/backend/.venv/bin/python", "-c", CORE_FIXTURE_CLEANUP, kind, path, *values]
+        if logged(command, repo, env, directory / "restore-local/logs" / f"{case_id}-cleanup.log", timeout):
+            failures.add(case_id)
+        elif kind == "release":
+            marker.unlink()
+    return failures
 
 
 def enabled(repo, home):
@@ -241,6 +343,8 @@ class ModeSwitch:
         self.switched = False
         self.tfp_requested = False
         self.tfp_switched = False
+        self.jiuwen_requested = False
+        self.jiuwen_switched = False
         self.tfp_baseline = {}
         self.tfp_baseline_mount = None
         self.tfp_workspace = home / "runtime/tfp-workspaces" / directory.name
@@ -257,7 +361,7 @@ class ModeSwitch:
             raise RuntimeError("Deployment campaign must start from the configured Local baseline")
         self.baseline_values = {key: value for key, value in values.items()
                                 if key in {"ENABLE_AIDP_KNOWLEDGE", "MODEL_ENGINE_ENABLED", "AIDP_SERVER_URL",
-                                           "AIDP_API_KEY", "AIDP_TENANT_ID"}}
+                                           "AIDP_API_KEY", "AIDP_TENANT_ID", CORE_KEY}}
         if not self.settings["hooks"].get("deploy") or not self.settings["hooks"].get("preflight"):
             raise RuntimeError("Mode switching requires explicit deploy and preflight hooks")
         self.backup.mkdir(parents=True, mode=0o700)
@@ -273,7 +377,8 @@ class ModeSwitch:
                              "sha256": hashlib.sha256(content).hexdigest() if content is not None else None})
         save(self.backup / "index.json", {"files": metadata})
         save(self.home / MARKER, {"batch": str(self.directory), "backup": str(self.backup),
-                                 "status": "PREPARED", "owner_pid": os.getpid(), "files": metadata})
+                                 "status": "PREPARED", "owner_pid": os.getpid(), "files": metadata,
+                                 "jiuwen_requested": self.jiuwen_requested})
         self.marker_digest = hashlib.sha256((self.home / MARKER).read_bytes()).hexdigest()
         if self.retry is not None:
             self.retry.record("ADOPTED_BY_REDEPLOY", batch=str(self.directory))
@@ -297,6 +402,8 @@ class ModeSwitch:
             workspace.mkdir(mode=0o700)
             self.tfp_switched = True
         self.switched = True  # Set before the first write so any partial failure restores.
+        if profile == "jiuwen":
+            self.jiuwen_switched = True
         original = self.originals[self.paths[0]]
         protected_write(self.paths[0], patch_env(original, updates))
         if profile == "tfp":
@@ -357,6 +464,11 @@ class ModeSwitch:
                               for container, values in zip(containers, actual)
                               if container["Name"] in {"/nexent-config", "/nexent-runtime"}}
                 tfp_matched = all(tfp_actual.get(name) == values for name, values in tfp_expected.items())
+                expected_core = updates.get(CORE_KEY, self.baseline_values.get(CORE_KEY, DEFAULT_CORE))
+                core_matched = (not self.jiuwen_requested or
+                                (data.get("agent_core") == expected_core and
+                                 all(name in tfp_actual and (tfp_actual[name][CORE_KEY] or DEFAULT_CORE) == expected_core
+                                     for name in ("/nexent-config", "/nexent-runtime"))))
                 runtime, runtime_env = next(((container, values) for container, values in zip(containers, actual)
                                              if container["Name"] == "/nexent-runtime"), ({}, {}))
                 workspace = runtime_env.get("AGENT_WORKSPACE_ROOT", "/mnt/nexent/workdir")
@@ -369,12 +481,13 @@ class ModeSwitch:
                     tfp_matched = tfp_matched and self.tfp_baseline_mount == (workspace, mount)
                     tfp_matched = tfp_matched and all(item.get("Destination") != self.tfp_workspace.as_posix()
                                                      for item in runtime.get("Mounts", []))
-                if data.get("enable_aidp_knowledge") is expected_aidp and matched and tfp_matched:
+                if data.get("enable_aidp_knowledge") is expected_aidp and matched and tfp_matched and core_matched:
                     if label == "local" and self.tfp_requested:
                         self.tfp_baseline = tfp_actual
                         self.tfp_baseline_mount = workspace, mount
                     save(self.directory / label / "mode-verification.json", {
                         "aidp_enabled": expected_aidp, "modelengine_enabled": expected["MODEL_ENGINE_ENABLED"],
+                        **({"agent_core": expected_core} if self.jiuwen_requested else {}),
                         **({"tfp_mode_verified": True} if label == "tfp" else {}),
                         "containers_verified": [container["Name"] for container in containers], "verified_at": now()})
                     return
@@ -416,7 +529,7 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
     from report_ownership import enrich
 
     rules = catalog(repo, all_records)
-    selected = groups(records, rules)
+    selected = groups(records, rules, shared=True)
     if not enabled(repo, home):
         raise RuntimeError("Deployment exceptions selected; explicitly enable config/deployment-switch.yaml")
     assert_recovered(home, allow_retry=daily)
@@ -439,6 +552,11 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
         save(directory / "asset-validation.json", validation_report)
     switch = ModeSwitch(repo, home, directory, settings, env, hook)
     recovery_case = next((record for record in all_records if record["case_id"] == TFP_LOCAL_SMOKE), None)
+    dual_policy = rules.get("dual_core_cases", {})
+    dual = {r["case_id"]: (r, CORE_PHASES[dual_policy[r["case_id"]]])
+            for r in records if r["status"] == "active" and r["case_id"] in dual_policy}
+    variant_rows = {case_id: {} for case_id in dual}
+    started_dual, failed_cleanup = set(), set()
     rows, error, restoration_ok = [], None, False
     old_handler = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     print(f"Deployment campaign: {directory}", flush=True)
@@ -450,6 +568,15 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
         def record_result(row):
             if row["case_id"] not in seen:
                 case_id = row["case_id"]
+                if case_id in dual:
+                    variant_rows[case_id][label] = {**row, "deployment_profile": label}
+                    seen.add(case_id)
+                    receipt = child_dir / "cases" / case_id / "receipt.json"
+                    if not receipt.exists():
+                        save(receipt, row)
+                    save(directory / "profiles" / label / "core-results.json",
+                         {key: value[label] for key, value in variant_rows.items() if label in value})
+                    return
                 for section in ("cases", "logs"):
                     source = child_dir / section / (case_id if section == "cases" else case_id + ".log")
                     if source.exists():
@@ -473,17 +600,35 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
                                               "RUNNING" if row["stage"] == stage or expected & accounted else "PENDING")
                 save(directory / "status.json", state)
 
-        if blocked_reason:
-            for record in group:
+        runnable, preblocked = [], []
+        for record in group:
+            case_id = record["case_id"]
+            reason = blocked_reason
+            if label == "jiuwen" and case_id in dual and "restore-local" in dual[case_id][1]:
+                if variant_rows[case_id].get("local", {}).get("result") != "PASS":
+                    reason = reason or "The preceding Local phase did not provide a passing checkpoint"
+            if reason:
                 receipt = f"cases/{record['case_id']}/receipt.json"
                 row = {"case_id": record["case_id"], "stage": record["stage"], "result": "BLOCKED_BY_DEPENDENCY",
-                       "reason": blocked_reason, "acceptance_status": "INCOMPLETE", "evidence": [receipt]}
-                save(child_dir / receipt, row)
+                       "reason": reason, "acceptance_status": "INCOMPLETE", "evidence": [receipt]}
+                preblocked.append(row)
+            else:
+                runnable.append(record)
+        execution_options = {"deployment_profile": label} if label in {"tfp", "jiuwen"} else {}
+        if any(record["case_id"] in dual for record in runnable):
+            execution_options.update(deployment_profile=label, core_campaign=directory)
+        try:
+            if runnable:
+                started_dual.update(record["case_id"] for record in runnable if record["case_id"] in dual)
+                execute_one(repo, home, runnable, {**settings, "notify": False}, directory=child_dir,
+                            on_result=record_result, **execution_options)
+        finally:
+            # The runner creates its own group directory before any receipt is written.
+            for row in preblocked:
+                save(child_dir / row["evidence"][0], row)
                 record_result(row)
+        if not runnable:
             return
-        execution_options = {"deployment_profile": label} if label == "tfp" else {}
-        execute_one(repo, home, group, {**settings, "notify": False}, directory=child_dir, on_result=record_result,
-                    **execution_options)
         summary = json.loads((child_dir / "summary.json").read_text())
         results = [json.loads(line) for line in (child_dir / "checkpoints/results.jsonl").read_text().splitlines() if line]
         # Finalization can add NOT_EXECUTED rows after an interruption.
@@ -493,9 +638,15 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
             raise RuntimeError("Incomplete or unsafe deployment group: " + label)
 
     try:
-        # Also excludes other opted-in test homes operating on this checkout.
-        with deployment_lock(repo):
+        # The named deployment is shared across checkouts on the Linux worker.
+        host_lock = BatchLock(Path("/tmp/nexent-e2e-primary-deployment.lock")) if sys.platform == "linux" else nullcontext()
+        with host_lock, deployment_lock(repo):
             tfp_blocked_reason = None
+            jiuwen_blocked_reason = None
+            if "jiuwen" in selected:
+                if not recovery_case or recovery_case["status"] != "active" or not recovery_case.get("execution"):
+                    jiuwen_blocked_reason = "Jiuwen requires the active PW-KB-LOCAL-01 recovery check"
+                switch.jiuwen_requested = jiuwen_blocked_reason is None
             if "tfp" in selected:
                 local_config = configuration_paths(repo, home, monitoring=True)[5]
                 if local_config.is_symlink():
@@ -524,10 +675,13 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
                     switch.retry.record("REDEPLOY_VERIFIED", batch=str(directory))
                 state["stages"]["D0"] = "COMPLETE"
                 for label, group in selected.items():
+                    if label == "restore-local":
+                        continue
                     current = fingerprint(repo)
                     if current != {key: provenance[key] for key in current}:
                         raise RuntimeError("Source changed during deployment campaign")
-                    blocked_reason = tfp_blocked_reason if label == "tfp" else None
+                    blocked_reason = {"tfp": tfp_blocked_reason, "jiuwen": jiuwen_blocked_reason,
+                                      "isolated-core": ISOLATED_CORE_REASON}.get(label)
                     if label != "local" and not blocked_reason:
                         updates = {key: mock_product_url(env) if value == "{mock_product_url}" else
                                    "mock-aidp-key" if value == "{mock_aidp_key}" else value
@@ -540,7 +694,20 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
                 state["profile"] = "restore-local"
                 save(directory / "status.json", state)
                 switch.restore()
-                if switch.tfp_switched:
+                try:
+                    if switch.jiuwen_switched and "restore-local" in selected:
+                        eligible = [r for r in selected["restore-local"] if all(
+                            variant_rows[r["case_id"]].get(phase, {}).get("result") == "PASS"
+                            for phase in ("local", "jiuwen"))]
+                        if eligible:
+                            child("restore-local", eligible)
+                finally:
+                    if started_dual:
+                        failed_cleanup.update(cleanup_core_resources(
+                            directory, started_dual, repo, env, settings["command_timeout_seconds"]))
+                    if failed_cleanup:
+                        raise RuntimeError("Managed Core fixture cleanup failed: " + ", ".join(sorted(failed_cleanup)))
+                if switch.tfp_switched or switch.jiuwen_switched:
                     smoke_dir = directory / "restore-local" / "business-smoke"
                     code = execute_one(repo, home, [recovery_case], {**settings, "notify": False}, directory=smoke_dir,
                                        on_result=lambda _: None)
@@ -551,7 +718,8 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
                         "case_id": TFP_LOCAL_SMOKE, "status": "PASS" if passed else "FAILED",
                         "evidence": receipt.relative_to(directory).as_posix()})
                     if not passed:
-                        raise RuntimeError("TFP Local recovery check did not pass; inspect restore-local/business-smoke")
+                        profile = "Jiuwen" if switch.jiuwen_switched else "TFP"
+                        raise RuntimeError(f"{profile} Local recovery check did not pass; inspect restore-local/business-smoke")
                 switch.complete()
                 restoration_ok = True
                 current = fingerprint(repo)
@@ -561,6 +729,12 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
         error = "Interrupted" if isinstance(exc, KeyboardInterrupt) else str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
     finally:
         signal.signal(signal.SIGTERM, old_handler)
+        for case_id, (record, phases) in dual.items():
+            row = core_result(record, phases, variant_rows[case_id], cleanup_failed=case_id in failed_cleanup)
+            save(directory / "cases" / case_id / "receipt.json", row)
+            with (directory / "results.journal.jsonl").open("a", encoding="utf-8") as out:
+                out.write(json.dumps(row, ensure_ascii=False) + "\n")
+            rows.append(row)
         summary = finalize(directory, report_records, rows, error, environment=env)
         state.update(status=summary["status"], finished_at=now(), error=error, local_restored_and_verified=restoration_ok)
         state["stages"] = {f"D{i}": "COMPLETE" if summary["execution_complete"] else "INTERRUPTED" for i in range(7)}

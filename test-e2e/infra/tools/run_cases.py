@@ -122,19 +122,30 @@ def machine_environment(home: Path, repo: Path) -> dict[str, str]:
     return env
 
 
-def d4_plan(case_path: Path, result_dir: Path) -> Path:
+def d4_plan(case_path: Path, result_dir: Path, phase: str | None = None) -> Path:
     source = yaml.safe_load(case_path.read_text(encoding="utf-8"))
     case = source["case"]
     def numbered(values: list[str]) -> str:
         return "\n".join(f"{number}. {value}" for number, value in enumerate(values, 1))
     steps = [entry["action"] for entry in case["steps"]]
+    preconditions, assertions = case["preconditions"], case["expected_results"]
+    phases = (case.get("test_data") or {}).get("deployment_phases")
+    if phases:
+        scheduled = [index for selected in phases.values() for index in selected["steps"]]
+        if sorted(scheduled) != list(range(1, len(steps) + 1)):
+            raise ValueError("Each D4 contract step must belong to exactly one deployment phase")
+        if phase not in phases:
+            raise ValueError("This D4 case requires a managed deployment phase")
+        selected = phases[phase]
+        steps = [steps[index - 1] for index in selected["steps"]]
+        preconditions, assertions = selected["preconditions"], selected["assertions"]
     source_ref = case.get("source") or {}
     item = {
         "id": case["case_id"], "stage": "D4", "kind": "journey", "priority": case["priority"],
         "title": case["title"], "source_sheet": source_ref.get("legacy_sheet", "case.yaml"),
         "source_row": source_ref.get("legacy_row", 0),
-        "preconditions": numbered(case["preconditions"]),
-        "steps": numbered(steps), "assertions": numbered(case["expected_results"]),
+        "preconditions": numbered(preconditions),
+        "steps": numbered(steps), "assertions": numbered(assertions),
         "local_assets": str(case.get("test_data") or "case-local declared assets"),
         "blocking_rule": str(case.get("objective") or "All listed assertions must pass"),
     }
@@ -187,7 +198,8 @@ def command_for(record: dict, repo: Path, result_dir: Path, env: dict[str, str],
         env["FIXED_TEST_PYTHON"] = sys.executable
         env["D4_PLAYWRIGHT_OUTPUT_DIR"] = str(result_dir / "d4/.playwright-internal")
         control = repo / "test-e2e/infra/automation/d4/control.py"
-        plan = d4_plan(repo / "test-e2e/cases" / record["case_id"] / "case.yaml", result_dir)
+        plan = d4_plan(repo / "test-e2e/cases" / record["case_id"] / "case.yaml", result_dir,
+                       phase=env.get("NEXENT_CORE_PHASE"))
         queue = result_dir / "agent-input/d4-queue.json"
         results = result_dir / "checkpoints/results.jsonl"
         results.parent.mkdir(parents=True, exist_ok=True)
@@ -473,11 +485,15 @@ def main() -> int:
     home = home.resolve()
     if home.is_relative_to(repo):
         parser.error("Test home must be outside the Git checkout")
-    from deployment_exceptions import assert_recovered, catalog
+    from deployment_exceptions import ISOLATED_CORE_REASON, assert_recovered, catalog
     assert_recovered(home)
     env = machine_environment(home, repo)
-    exceptions = catalog(repo)["cases"]
-    if any(case_id in exceptions for case_id in args.case_ids):
+    rules = catalog(repo)
+    requested = set(args.case_ids)
+    if len(requested) > 1 and requested.intersection(rules["isolated_core_cases"]):
+        parser.error(ISOLATED_CORE_REASON)
+    exceptions = rules["cases"]
+    if requested.intersection(exceptions.keys() | rules["dual_core_cases"].keys()):
         command = [sys.executable, str(repo / "test-e2e/infra/scripts/run-suite.py"),
                    "run", "--test-home", str(home), "--execute"]
         for case_id in dict.fromkeys(args.case_ids):

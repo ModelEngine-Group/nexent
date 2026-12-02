@@ -1184,12 +1184,14 @@ def _install_host_tool_bridge(
     return executor
 
 
-def _execute_with_tool_context(executor: Any, code: str, *, trace_execution: bool = False) -> Any:
-    """Bind remote callbacks to the caller's active Python tool span."""
+def _execute_with_tool_context(
+    executor: Any, code: str, *, trace_execution: bool = False, capture_output: bool = True
+) -> Any:
+    """Bind remote callbacks to the active span and optionally capture raw output."""
     if trace_execution:
         traced_execute = getattr(type(executor), "execute_with_trace", None)
         if callable(traced_execute):
-            return traced_execute(executor, code)
+            return traced_execute(executor, code, capture_output=capture_output)
 
         from nexent.monitor.phase_capture import trace_phase
         with trace_phase(
@@ -1197,10 +1199,11 @@ def _execute_with_tool_context(executor: Any, code: str, *, trace_execution: boo
             attributes={"execution.backend": getattr(executor, "_nexent_backend", "local")},
         ) as phase:
             result = _execute_with_tool_context(executor, code)
-            phase.set_output({
-                "output": getattr(result, "output", None),
-                "logs": getattr(result, "logs", ""),
-            })
+            if capture_output:
+                phase.set_output({
+                    "output": getattr(result, "output", None),
+                    "logs": getattr(result, "logs", ""),
+                })
             return result
     bridge = getattr(executor, "_nexent_tool_bridge", None)
     if not isinstance(bridge, _ToolBridge):
