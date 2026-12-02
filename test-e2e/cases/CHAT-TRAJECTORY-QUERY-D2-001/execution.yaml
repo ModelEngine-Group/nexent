@@ -28,6 +28,8 @@ notes: Self-contained HTTP contract with actual FastAPI routing, ThreadManager a
   a success body. The current-detail regression publishes a real temporary archive while the PG list
   summary remains stale, then reads the new root snapshot and verifies detail-only publication bounds. The many-body fixture publishes a
   multi-batch archive with the production writer and reads a cold snapshot with default budgets.
+  The pagination regression controls the SQL page and total while checking only page tenants and Agents
+  are enriched, skipped past-end pages retain the exact total, and an unauthorized query never reaches SQL.
 acceptance_bindings:
   AC-08:
   - test_trj_query_keyless_references_remain_scoped_and_can_be_refreshed
@@ -89,3 +91,5 @@ acceptance_bindings:
   - test_trj_query_pg_detail_opens_current_manifest_and_keeps_its_own_snapshot
   AC-14:
   - test_trj_query_many_large_bodies_use_bounded_pages
+  AC-15:
+  - test_trj_query_pg_paginates_before_enriching_matches

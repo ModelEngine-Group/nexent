@@ -152,21 +152,14 @@ def test_current_records_never_open_files():
             "_runs": [],
             "started_at": None,
         },
-        {
-            "conversation_id": "2",
-            "tenant_id": "t",
-            "user_id": "u",
-            "_runs": [],
-            "started_at": None,
-        },
-    ]
+    ], 2
     service.execution_catalog.statistics.return_value = {
         "complete": False,
         "computed_at": None,
     }
     actor = Actor("admin", "t", "OPS")
     first = records(service, actor, {}, view="conversation", page_size=1)
-    service.execution_catalog.list_records.return_value = []
+    service.execution_catalog.list_records.return_value = [], 0
     second = records(
         service,
         actor,
@@ -248,7 +241,9 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
     from ops.db.trajectory.queries import ExecutionCatalog
 
     session = Mock()
-    session.execute.return_value.mappings.return_value.all.return_value = []
+    session.execute.return_value.mappings.return_value.all.return_value = [
+        {"trajectory_id": None, "total": 15},
+    ]
 
     @contextmanager
     def scoped():
@@ -260,18 +255,84 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
         {"id_query": " 12 ", "agent_id": "7", "model": "m", "status": status},
         view="conversation",
         limit=20,
+        offset=40,
         sort_by="duration_ms",
         sort_order="desc",
     )
-    assert result == []
+    assert result == ([], 15)
+    session.execute.assert_called_once()
     statement, params = session.execute.call_args.args
     sql = str(statement)
     assert "CAST(b.conversation_id AS varchar) LIKE :id_query" in sql
-    assert "l.status = :status" in sql and "g.matches" in sql
+    assert "l.status = :status" in sql and "AND EXISTS" in sql
     assert params["status"] == status
     assert "b.agent_id = :agent_id AND b.models @> ARRAY[:model]::varchar(100)[]" in sql
     assert "count(input_tokens) FILTER" in sql and "THEN sum(input_tokens)" in sql
     assert params["id_query"] == "%12%" and "trace" not in params
+    assert params["limit"] == 20 and params["offset"] == 40
+    assert "page AS MATERIALIZED" in sql and "LIMIT :limit OFFSET :offset" in sql
+    assert "SELECT count(*) AS total FROM candidates" in sql
+    assert "FROM totals LEFT JOIN page" in sql
+    assert sql.index("FROM totals LEFT JOIN page") < sql.index("jsonb_agg")
+
+
+@pytest.mark.parametrize("view", ["conversation", "execution"])
+@pytest.mark.parametrize("sort_order", ["asc", "desc"])
+def test_pg_query_orders_nulls_and_ties_before_paging(mocker, view, sort_order):
+    from contextlib import nullcontext
+
+    from ops.db.trajectory.queries import ExecutionCatalog
+
+    session = Mock()
+    session.execute.return_value.mappings.return_value.all.return_value = [
+        {"trajectory_id": None, "total": 0},
+    ]
+    mocker.patch("ops.db.trajectory.queries._session", lambda: nullcontext(session))
+
+    assert ExecutionCatalog().list_records(
+        ["t"], {}, view=view, limit=5, offset=10, sort_by="started_at", sort_order=sort_order,
+    ) == ([], 0)
+    statement, _ = session.execute.call_args.args
+    sql = str(statement)
+    paging_sort = sql.split("LIMIT :limit OFFSET :offset", 1)[0]
+    assert f"c.sort_value {sort_order.upper()} NULLS LAST" in paging_sort
+    assert 'c.tenant_id COLLATE "C", c.user_id COLLATE "C", c.conversation_id' in paging_sort
+    assert "c.trajectory_id" in paging_sort.rsplit("ORDER BY", 1)[-1]
+    if view == "conversation":
+        assert "ranking.sort_value" not in sql
+    else:
+        assert "c.readable, c.trajectory_id" in paging_sort
+
+
+def test_pg_page_rechecks_each_tenant_association_for_shared_execution(mocker):
+    from contextlib import nullcontext
+
+    from ops.db.trajectory.queries import ExecutionCatalog
+    from ops.services.trajectory.primitives import QueryError
+
+    run_id = "00000000-0000-0000-0000-000000000001"
+    members = [
+        {
+            "tenant_id": tenant,
+            "user_id": "owner",
+            "_runs": [{"id": run_id, "status": "success"}],
+        }
+        for tenant in ("a", "b")
+    ]
+    session = Mock()
+    session.execute.return_value.all.side_effect = [
+        [(run_id, "b", "owner", "success"), (run_id, "a", "owner", "success")],
+        [(run_id, "b", "owner", "success")],
+    ]
+    mocker.patch("ops.db.trajectory.queries._session", lambda: nullcontext(session))
+    catalog = ExecutionCatalog()
+
+    catalog.validate(["a", "b"], members)
+    with pytest.raises(QueryError, match="snapshot_reset") as error:
+        catalog.validate(["a", "b"], members)
+
+    assert error.value.status == 409
+    assert session.execute.call_args.args[1] == {"tenants": ["a", "b"], "ids": [run_id]}
 
 
 def test_same_scope_statistics_survive_filters_and_row_recheck_rejects_removed_members():
@@ -285,7 +346,7 @@ def test_same_scope_statistics_survive_filters_and_row_recheck_rejects_removed_m
     service.catalog.names.return_value = {}
     service.catalog.agent_names.return_value = {}
     service.catalog.builtin_agent_ids.return_value = set()
-    service.execution_catalog.list_records.return_value = []
+    service.execution_catalog.list_records.return_value = [], 0
     service.execution_catalog.statistics.return_value = {
         "complete": True,
         "conversation_count": 30,
@@ -295,7 +356,7 @@ def test_same_scope_statistics_survive_filters_and_row_recheck_rejects_removed_m
     )
     assert first["total"] == 0 and first["summary"]["conversation_count"] == 30
     member = {"tenant_id": "t", "user_id": "u", "conversation_id": "1", "_runs": []}
-    service.execution_catalog.list_records.return_value = [member]
+    service.execution_catalog.list_records.return_value = [member], 1
     service.execution_catalog.validate.side_effect = QueryError("snapshot_reset", 409)
     with pytest.raises(QueryError, match="snapshot_reset"):
         records(
@@ -318,7 +379,7 @@ def test_list_rechecks_administrator_permission_before_returning_statistics():
     service.catalog.names.return_value = {}
     service.catalog.agent_names.return_value = {}
     service.catalog.builtin_agent_ids.return_value = set()
-    service.execution_catalog.list_records.return_value = []
+    service.execution_catalog.list_records.return_value = [], 0
     service.execution_catalog.statistics.return_value = {}
     with pytest.raises(QueryError) as caught:
         records(service, Actor("admin", "t", "OPS"), {}, view="conversation")

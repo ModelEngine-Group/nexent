@@ -298,7 +298,7 @@ def test_detail_reads_published_archive_while_list_projection_lags(service):
             "availability": "unarchived",
             "_runs": [{"id": latest["trajectory_id"], "status": "unarchived"}],
         },
-    ]
+    ], 1
     service.catalog.names.return_value = {}
     service.catalog.agent_names.return_value = {}
     execution_catalog.statistics.return_value = {}

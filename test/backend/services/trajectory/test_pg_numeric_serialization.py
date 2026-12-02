@@ -49,7 +49,10 @@ def test_pg_token_numbers_survive_json_responses_and_fresh_paging(
             Decimal(value) if value is not None else None
         )
     session = Mock()
-    session.execute.return_value.mappings.return_value.all.return_value = [row]
+    session.execute.return_value.mappings.return_value.all.side_effect = [
+        [{**row, "total": 1}],
+        [{"trajectory_id": None, "total": 1}],
+    ]
     mocker.patch(
         "ops.db.trajectory.queries._session",
         side_effect=lambda: nullcontext(session),
