@@ -342,6 +342,7 @@ export default function TagDefinitionManagementPanel({
       title: t("tagManagement.column.name"),
       dataIndex: "definition_name",
       key: "definition_name",
+      width: 280,
       render: (_, definition) => (
         <HighlightedText
           text={getTagDefinitionDisplayName(
@@ -407,7 +408,6 @@ export default function TagDefinitionManagementPanel({
     {
       title: t("tagManagement.column.actions"),
       key: "actions",
-      width: 260,
       render: (_, definition) => (
         <Space size="small">
           <Button
