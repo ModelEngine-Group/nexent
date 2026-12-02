@@ -27,18 +27,19 @@ change:
     behaviors:
     - Preserve absent optional fields, explicit null, empty/falsy values and schema defaults recursively.
     - Keep schema validation before dispatch and isolate inputs for concurrent calls on one tool.
-    - Classify JSON-RPC -32603 as a safe nonretryable tool failure and retain real protocol failures.
+    - Classify JSON-RPC -32603 only at actual Jiuwen tool dispatch; leave startup and other cores unchanged.
+    - Resolve local schema references and choose applicable union branches before retaining defaults.
     test_selectors:
     - test/sdk/core/agents/test_jiuwen_mcp_values.py
     - test/sdk/core/agents/test_jiuwen_mcp_names.py
     - test/sdk/core/agents/test_jiuwen_mcp_transport.py
-    - test/sdk/core/agents/test_jiuwen_errors.py
+    - test/sdk/core/agents/test_jiuwen_parallel_resources.py
     - test/sdk/core/consts/test_mcp_errors.py
     reason: Strengthen unit assertions; existing D3 adds real Agent and MCP wire evidence, with no new D1.
   notes: >-
     Design ../nexent-doc/docs/Developing/jiuwen-mcp-arguments/design.md.
     The historical runtime-agent-core-factory SPEC is unavailable in this checkout and the main document tree;
     preserve JIUWEN-RESOURCES-RULE-001 and existing D3 AC-02. Extend the controlled peer with an omitted
-    optional style property and capture actual arguments in native/text paths. Preparation is self-contained
+    optional style property with an inactive oneOf branch default; capture actual arguments in native/text paths. Preparation is self-contained
     with empty shared asset families. Existing cleanup reclaims temporary files, listeners, workers and
     optional Docker sandbox containers. D2 public routes, D4 UI interactions and D5 recovery are unchanged.

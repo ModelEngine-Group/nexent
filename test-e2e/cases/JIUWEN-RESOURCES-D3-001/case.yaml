@@ -28,7 +28,7 @@ case:
     expected: Native and text protocols execute authorized local/MCP/Skills once,
       inject hidden caller identity and return actual observations. Valid empty arrays,
       objects and explicit null, including nested positions, reach the actual MCP peer unchanged.
-      Omitted optional parameters without defaults remain absent at the wire boundary.
+      Omitted optional parameters remain absent at the wire boundary even when an inactive union branch declares a null default.
   - order: 2
     action: Execute the resource scenario through the actual factory and controlled
       protocol endpoints.

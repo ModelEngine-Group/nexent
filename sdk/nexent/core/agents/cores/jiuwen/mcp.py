@@ -11,6 +11,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from types import SimpleNamespace
 
+from mcp.shared.exceptions import McpError
 from openjiuwen.core.foundation.tool.mcp.base import McpServerConfig, MCPTool, McpToolCard
 from openjiuwen.core.foundation.tool.mcp.client.streamable_http_client import StreamableHttpClient
 
@@ -20,6 +21,7 @@ from nexent.consts.mcp_errors import (
     MCPToolResultError,
     MCPToolTimeoutError,
 )
+from nexent.core.agents.cores.jiuwen.mcp_arguments import MCPArgumentPresence
 from nexent.core.agents.cores.jiuwen.parallel import ResourceAccess, remote_endpoint
 from nexent.core.agents.resources.mcp import ManagedMCPToolCollection
 from nexent.core.agents.resources.tool_user_context import USER_CONTEXT_FIELDS
@@ -153,6 +155,11 @@ class _ManagedNativeClient:
             except asyncio.CancelledError:
                 owner.request_close()
                 raise
+            except McpError as exc:
+                if exc.error.code == -32603:
+                    # Attribute internal server errors only at the actual tool-call boundary.
+                    raise MCPToolResultError() from exc
+                raise
             if getattr(result, "isError", False):
                 # The native client returns CallToolResult unchanged, so the
                 # protocol failure reaches the fact without changing the result.
@@ -160,42 +167,12 @@ class _ManagedNativeClient:
             return result
 
 
-_MISSING_ARGUMENT = object()
-
-
-def _preserve_argument_presence(value, supplied, schema):
-    """Remove formatter-created nulls while retaining explicit values and schema defaults."""
-    schema = schema if isinstance(schema, dict) else {}
-    if isinstance(value, dict):
-        properties = dict(schema.get("properties", {}))
-        for keyword in ("anyOf", "oneOf", "allOf"):
-            for branch in schema.get(keyword, []):
-                properties.update(branch.get("properties", {}))
-        supplied = supplied if isinstance(supplied, dict) else {}
-        result = {}
-        for name, item in value.items():
-            child = properties.get(name, schema.get("additionalProperties", {}))
-            child = child if isinstance(child, dict) else {}
-            original = supplied.get(name, _MISSING_ARGUMENT)
-            if original is _MISSING_ARGUMENT:
-                if "default" in child:
-                    original = child["default"]
-                elif item is None:
-                    continue
-            result[name] = _preserve_argument_presence(item, original, child)
-        return result
-    if isinstance(value, list):
-        original = supplied if isinstance(supplied, list) else []
-        return [_preserve_argument_presence(item, original[index] if index < len(original) else _MISSING_ARGUMENT,
-                                           schema.get("items", {})) for index, item in enumerate(value)]
-    return value
-
-
 class _ArgumentPreservingClient:
     """Keep native validation/formatting while restoring input presence at the wire boundary."""
 
     def __init__(self, client, schema):
-        self.client, self.schema = client, schema
+        self.client = client
+        self.presence = MCPArgumentPresence(schema)
         self.inputs = ContextVar("jiuwen_mcp_inputs")
 
     def __getattr__(self, name):
@@ -204,7 +181,7 @@ class _ArgumentPreservingClient:
     async def call_tool(self, tool_name, arguments):
         return await self.client.call_tool(
             tool_name=tool_name,
-            arguments=_preserve_argument_presence(arguments, self.inputs.get(), self.schema),
+            arguments=self.presence.restore(arguments, self.inputs.get()),
         )
 
 

@@ -45,6 +45,7 @@ class MCPConnectionFailure(Exception):
 class MCPToolResultError(Exception):
     """Protocol-level tool failure reported by ``CallToolResult.isError``.
 
+    Also wraps internal JSON-RPC errors at an actual tool-call boundary.
     Tool adapters render an error result as plain content, so the failure is
     carried out-of-band from the protocol result into the monitoring fact
     without changing what the Agent receives.
@@ -171,8 +172,7 @@ def _classify_leaf_exception(leaf: BaseException) -> str | None:
 
     mcp_error_type = _mcp_sdk_error_type()
     if mcp_error_type is not None and isinstance(leaf, mcp_error_type):
-        # JSON-RPC internal errors report a server execution failure, not a version mismatch.
-        return "tool_error" if leaf.error.code == -32603 else "protocol_error"
+        return "protocol_error"
     if isinstance(leaf, json.JSONDecodeError):
         return "not_mcp_endpoint"
 

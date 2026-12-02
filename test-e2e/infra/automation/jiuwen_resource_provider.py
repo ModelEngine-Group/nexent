@@ -45,7 +45,7 @@ mcp.add_middleware(CaptureArguments())
 
 @mcp.tool(name="multiply-values")
 async def multiply(a: int, b: int, user_id: str | None = None, payload: dict[str, Any] | None = None,
-                   style: dict[str, Any] | None = None) -> int:
+                   style: dict[str, Any] | None = None, mode: str = "a") -> int:
     state["mcp_calls"] += 1
     state["user_id"] = user_id
     state["payload"] = payload
@@ -207,7 +207,7 @@ async def completions(request: Request):
                "nested": [[], {}, None, {"value": None}, False, 0, ""]}
     chain = [
         ("add", {"a": 2, "b": 3}),
-        ("multiply", {"a": 5, "b": 99, "payload": payload}),
+        ("multiply", {"a": 5, "b": 99, "payload": payload, "mode": "a"}),
         ("read_skill_md", {"skill_name": "fixture_skill"}),
         ("run_skill_script", {"skill_name": "fixture_skill", "script_path": "scripts/hello.py"}),
     ]
@@ -222,7 +222,7 @@ async def completions(request: Request):
         chain = [("multiply", {"a": 999, "b": 4})]
     if "PARALLEL_MARKER" in json.dumps(messages):
         chain = [("parallel_executor", {"tasks": [{"tool_name": "add", "arguments": {"a": 2, "b": 3}},
-                   {"tool_name": "multiply", "arguments": {"a": 5, "b": 99, "payload": payload}}]})]
+                   {"tool_name": "multiply", "arguments": {"a": 5, "b": 99, "payload": payload, "mode": "a"}}]})]
     if text_mode:
         completed = sum("historical_tool_result" in str(message.get("content", "")) for message in messages)
         remaining = chain[completed:]
@@ -295,7 +295,12 @@ mcp_app = mcp.http_app(path="/mcp")
 @asynccontextmanager
 async def lifespan(app):
     tools = await mcp.get_tools()
-    tools["multiply-values"].parameters["properties"]["style"].pop("default", None)
+    parameters = tools["multiply-values"].parameters
+    parameters["properties"]["style"].pop("default", None)
+    parameters["oneOf"] = [
+        {"properties": {"mode": {"const": "a"}}},
+        {"properties": {"mode": {"const": "b"}, "style": {"default": None}}},
+    ]
     async with mcp_app.lifespan(app):
         yield
 
