@@ -110,20 +110,23 @@ async def test_skill_results_match_core_message_by_call_id(adapter, mocker):
 
 
 @pytest.mark.asyncio
-async def test_skill_result_without_rendered_message_keeps_workflow_output(adapter):
+@pytest.mark.parametrize("rendered", [True, False])
+async def test_skill_workflow_publishes_one_native_result(adapter, rendered):
     name = "run_skill_script"
     adapter._skill_result_name = name
     adapter.run_info.agent_config.response_mode = "python_workflow"
     rail = SkillResultRail(name, adapter._publish_skill_result)
 
+    result = "workflow stdout\n" if rendered else '{"logs":"workflow output"}'
     with adapter._observe_tool(name, {}, provider_call_id="workflow"):
-        adapter._resource_result('{"logs":"workflow output"}')
+        adapter._resource_result(result)
     call = SimpleNamespace(name=name, id="workflow")
-    await rail.after_tool_call(SimpleNamespace(inputs=ToolCallInputs(tool_call=call), exception=None))
+    message = ToolMessage(content=result, tool_call_id=call.id) if rendered else None
+    await rail.after_tool_call(SimpleNamespace(inputs=ToolCallInputs(tool_call=call, tool_msg=message), exception=None))
 
     events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
-    assert [event["content"] for event in events if event["type"] == "execution_logs"] == ["workflow output"]
-    assert [event["result"] for event in events if event["type"] == "tool_result"] == ['{"logs":"workflow output"}']
+    assert not any(event["type"] == "execution_logs" for event in events)
+    assert [event["result"] for event in events if event["type"] == "tool_result"] == [result]
     assert not adapter._pending_skill_results
 
 

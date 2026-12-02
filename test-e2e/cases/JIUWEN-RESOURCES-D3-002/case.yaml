@@ -111,6 +111,7 @@ case:
     no failed partial response, native event envelope, spoofed identity or duplicate remote message is exposed.
   - Parallel Skill scripts preserve provider call IDs and reuse one Skill package and the parent run workspace.
     Each result event contains the exact text sent to the model, including the failure and stdout when a script fails.
+    A Python workflow shows one result per script in both live and restored output.
   - Skill reads, independent MCP/A2A requests and file operations actually overlap. Dependent file operations and
     same-server MCP writes finish in order without overlapping writes.
   - A same-endpoint image batch uses separate requests under the default batch limit of four and the available
@@ -134,6 +135,7 @@ case:
   - id: AC-07
     description: Native Docker Skill and workspace scripts overlap under their existing authorization and output policy.
       Successful and failed script results match the model-facing messages.
+      A successful Python workflow emits one result per script in live and restored output.
     steps: [8]
     expected_results: [8]
     forbidden_side_effects: [1]
