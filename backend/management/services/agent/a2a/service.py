@@ -8,6 +8,7 @@ for external callers.
 import asyncio
 import json
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Dict, List, Optional
 from uuid import uuid4
@@ -64,6 +65,17 @@ def _generate_task_id() -> str:
 def _generate_endpoint_id(agent_id: int) -> str:
     """Generate a unique endpoint ID."""
     return f"a2a_{agent_id}_{uuid4().hex[:8]}"
+
+
+@dataclass(frozen=True)
+class A2AMessagePreparation:
+    parsed_message: dict[str, Any]
+    context: A2AExecutionContext
+    agent_id: int
+    version_no: int
+    task_id: str | None
+    context_id: str | None
+    is_complex: bool
 
 
 class A2AServerService:
@@ -679,6 +691,55 @@ class A2AServerService:
                 result_data={"error": error}
             )
 
+    def prepare_message(
+        self,
+        endpoint_id: str,
+        message: Dict[str, Any],
+        token_id: int | None,
+        user_id: str | None,
+        tenant_id: str | None,
+    ) -> A2AMessagePreparation:
+        server_agent = self._validate_endpoint(endpoint_id)
+        version_no = self._published_version_no(server_agent)
+        effective_tenant_id = tenant_id or server_agent["tenant_id"]
+        parsed_message = self.adapter.parse_a2a_message(message)
+        message_obj = parsed_message.get("message", {})
+        task_id, context_id, is_complex = self._resolve_task_id(
+            parsed_message, endpoint_id, user_id, tenant_id, server_agent,
+        )
+        context = A2AExecutionContext(
+            task_id=task_id or "simple",
+            endpoint_id=endpoint_id,
+            token_id=token_id,
+            user_id=user_id,
+            tenant_id=effective_tenant_id,
+            correlation_id=message.get("correlationId"),
+            metadata=self.adapter.extract_runtime_metadata(parsed_message),
+            is_debug=True,
+        )
+        self._store_user_message(task_id, message_obj, endpoint_id)
+        return A2AMessagePreparation(
+            parsed_message, context, server_agent["agent_id"], version_no, task_id, context_id, is_complex,
+        )
+
+    def build_run_request(self, prepared: A2AMessagePreparation) -> dict[str, Any]:
+        return self.adapter.build_agent_request(prepared.parsed_message, prepared.context, prepared.agent_id)
+
+    @staticmethod
+    def make_agent_request(prepared: A2AMessagePreparation, internal_request: dict[str, Any]) -> AgentRequest:
+        return AgentRequest(
+            conversation_id=None,
+            agent_id=internal_request["agent_id"],
+            version_no=prepared.version_no,
+            query=internal_request["query"],
+            history=internal_request.get("history", []),
+            minio_files=None,
+            is_debug=internal_request.get("is_debug", True),
+            metadata=(
+                internal_request.get("metadata") if "metadata" in (prepared.parsed_message.get("message") or {}) else None
+            ),
+        )
+
     async def handle_message_send(
         self,
         endpoint_id: str,
@@ -707,52 +768,14 @@ class A2AServerService:
             EndpointNotFoundError: If endpoint not found.
             AgentNotEnabledError: If agent is not enabled.
         """
-        server_agent = self._validate_endpoint(endpoint_id)
-        version_no = self._published_version_no(server_agent)
-        effective_tenant_id = tenant_id or server_agent.get("tenant_id")
-        parsed_message = self.adapter.parse_a2a_message(message)
-        message_obj = parsed_message.get("message", {})
-
-        task_id, context_id, is_complex_request = self._resolve_task_id(
-            parsed_message, endpoint_id, user_id, tenant_id, server_agent
-        )
-
-        context = A2AExecutionContext(
-            task_id=task_id or "simple",
-            endpoint_id=endpoint_id,
-            token_id=token_id,
-            user_id=user_id,
-            tenant_id=effective_tenant_id,
-            correlation_id=message.get("correlationId"),
-            metadata=self.adapter.extract_runtime_metadata(parsed_message),
-            is_debug=True
-        )
-
-        self._store_user_message(task_id, message_obj, endpoint_id)
-
-        internal_request = self.adapter.build_agent_request(
-            parsed_message,
-            context,
-            server_agent["agent_id"]
-        )
-
+        prepared = self.prepare_message(endpoint_id, message, token_id, user_id, tenant_id)
+        task_id, context_id = prepared.task_id, prepared.context_id
+        internal_request = self.build_run_request(prepared)
         try:
-            agent_request = AgentRequest(
-                conversation_id=None,
-                agent_id=internal_request["agent_id"],
-                version_no=version_no,
-                query=internal_request["query"],
-                history=internal_request.get("history", []),
-                minio_files=None,
-                is_debug=internal_request.get("is_debug", True),
-                # An absent A2A Message.metadata is not an empty metadata update.
-                metadata=(internal_request.get("metadata")
-                          if "metadata" in (parsed_message.get("message") or {}) else None),
-            )
             stream_response = await forward_a2a_run(
-                agent_request=agent_request,
+                agent_request=self.make_agent_request(prepared, internal_request),
                 user_id=user_id,
-                tenant_id=effective_tenant_id,
+                tenant_id=prepared.context.tenant_id,
             )
             await self._ensure_runtime_stream_success(stream_response)
 
@@ -763,7 +786,7 @@ class A2AServerService:
                 self._coalesce_consecutive_events(events)
             )
 
-            if is_complex_request:
+            if prepared.is_complex:
                 return self.adapter.build_a2a_task_response(
                     task_id=task_id,
                     status="TASK_STATE_COMPLETED",
@@ -817,59 +840,21 @@ class A2AServerService:
             EndpointNotFoundError: If endpoint not found.
             AgentNotEnabledError: If agent is not enabled.
         """
-        server_agent = self._validate_endpoint(endpoint_id)
-        version_no = self._published_version_no(server_agent)
-        effective_tenant_id = tenant_id or server_agent.get("tenant_id")
-        parsed_message = self.adapter.parse_a2a_message(message)
-        message_obj = parsed_message.get("message", {})
-
-        task_id, context_id, _ = self._resolve_task_id(
-            parsed_message, endpoint_id, user_id, tenant_id, server_agent
-        )
-
-        context = A2AExecutionContext(
-            task_id=task_id or "simple",
-            endpoint_id=endpoint_id,
-            token_id=token_id,
-            user_id=user_id,
-            tenant_id=effective_tenant_id,
-            correlation_id=message.get("correlationId"),
-            metadata=self.adapter.extract_runtime_metadata(parsed_message),
-            is_debug=True
-        )
-
-        self._store_user_message(task_id, message_obj, endpoint_id)
-
-        # Yield initial working status
+        prepared = self.prepare_message(endpoint_id, message, token_id, user_id, tenant_id)
+        task_id, context_id = prepared.task_id, prepared.context_id
         yield self.adapter.build_a2a_task_event(
             task_id=task_id or "simple",
             event_type="taskStatusUpdate",
             data={"status": {"state": "TASK_STATE_WORKING"}},
-            context_id=context_id
+            context_id=context_id,
         )
 
-        internal_request = self.adapter.build_agent_request(
-            parsed_message,
-            context,
-            server_agent["agent_id"]
-        )
-
+        internal_request = self.build_run_request(prepared)
         try:
-            agent_request = AgentRequest(
-                conversation_id=None,
-                agent_id=internal_request["agent_id"],
-                version_no=version_no,
-                query=internal_request["query"],
-                history=internal_request.get("history", []),
-                minio_files=None,
-                is_debug=internal_request.get("is_debug", True),
-                metadata=(internal_request.get("metadata")
-                          if "metadata" in (parsed_message.get("message") or {}) else None),
-            )
             stream_response = await forward_a2a_run(
-                agent_request=agent_request,
+                agent_request=self.make_agent_request(prepared, internal_request),
                 user_id=user_id,
-                tenant_id=effective_tenant_id,
+                tenant_id=prepared.context.tenant_id,
             )
             await self._ensure_runtime_stream_success(stream_response)
 
