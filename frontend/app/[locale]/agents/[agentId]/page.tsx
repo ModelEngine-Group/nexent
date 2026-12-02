@@ -19,6 +19,7 @@ import {
   RefreshCw,
   Sparkles,
   ArrowLeft,
+  Tag as TagIcon,
   X,
 } from "lucide-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -504,6 +505,7 @@ function AgentSetupContent({
                   currentVersionName && (
                     <Tag
                       color="blue"
+                      icon={<TagIcon size={12} aria-hidden="true" />}
                       className="!m-0 min-w-0 max-w-[45%] shrink-0 truncate"
                       title={currentVersionLabel}
                       aria-label={currentVersionLabel}
