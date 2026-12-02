@@ -17,12 +17,33 @@ from starlette.requests import ClientDisconnect
 
 from contracts.agentos import PreparedAgentCreatorRun, PreparedEphemeralRun, PreparedSkillCreatorRun
 from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
+from infrastructure.agent_output.agentos_events import present_ephemeral_stream
 from infrastructure.agentos_identity import ServicePrincipal
 from nexent.core.concurrency import ThreadCapacityExceeded
 from runtime.agentos import ephemeral, prepared_evaluation
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
+
+
+async def test_public_projection_preserves_local_debug_registration_and_release(payload, runtime, mocker):
+    async def events(*_args, **_kwargs):
+        yield json.dumps({"type": "text", "content": "answer"})
+        runtime.execution.future.set_result(None)
+
+    mocker.patch.object(ephemeral, "agent_run", side_effect=events)
+    response = await ephemeral._open_ephemeral(payload, ACTOR)
+    projected = present_ephemeral_stream(
+        response, ACTOR.user_id, RUN_ID, sign_outputs=AsyncMock(), stream_session=response.consume,
+    )
+    send = AsyncMock()
+
+    await projected({"type": "http", "asgi": {"spec_version": "2.4"}}, AsyncMock(), send)
+
+    runtime.registry.register_agent_run.assert_called_once()
+    runtime.release.assert_called_once()
+    runtime.discard.assert_called_once_with(runtime.info)
+    assert b"answer" in b"".join(call.args[0].get("body", b"") for call in send.await_args_list)
 
 
 @pytest.fixture

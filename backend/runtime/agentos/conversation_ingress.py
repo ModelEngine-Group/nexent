@@ -2,6 +2,7 @@
 """Admit and present a conversation opened at Runtime."""
 
 import logging
+from contextlib import nullcontext
 from functools import partial
 
 from anyio import CancelScope
@@ -196,6 +197,7 @@ async def open_debug_conversation(
         public = present_ephemeral_stream(
             response, actor.user_id, prepared.snapshot.run_id, sign_outputs=sign_outputs,
             opening_events=prepared.opening_events,
+            stream_session=getattr(response, "consume", nullcontext),
         )
         if public.status_code == 200 and conversation_id is not None:
             public.headers["conversation_id"] = str(conversation_id)

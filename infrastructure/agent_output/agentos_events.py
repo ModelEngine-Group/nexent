@@ -4,7 +4,7 @@
 import json
 import re
 from collections.abc import Sequence
-from contextlib import aclosing
+from contextlib import aclosing, nullcontext
 
 from starlette.responses import StreamingResponse
 
@@ -17,6 +17,14 @@ from infrastructure.agent_output.nexent_output import NexentOutputAdapter
 
 _OBSERVER_LINE = b"event: agentos_observer"
 _PUBLIC_ERROR = b"data: " + json.dumps({"type": "error", "content": SAFE_AGENT_STREAM_ERROR_MESSAGE}).encode("utf-8")
+
+
+class _EphemeralProjectionResponse(StreamingResponse):
+    async def stream_response(self, send):
+        try:
+            await super().stream_response(send)
+        finally:
+            await self.body_iterator.aclose()
 
 
 def active_run_error_response(language: str) -> StreamingResponse:
@@ -126,6 +134,7 @@ def debug_preparation_events(prepared) -> list[dict]:
 
 def present_ephemeral_stream(
     response: StreamingResponse, user_id: str, run_id: str, *, sign_outputs, opening_events: Sequence[dict] = (),
+    stream_session=nullcontext,
 ) -> StreamingResponse:
     """Preserve complete observer frames and publish only run-owned file references."""
     if response.status_code != 200:
@@ -135,7 +144,7 @@ def present_ephemeral_stream(
         outputs = {}
         native_output = NexentOutputAdapter(channel="ephemeral_stream")
         prefix = iter(opening_events)
-        async with aclosing(iter_sse_frames(response)) as frames:
+        async with stream_session(), aclosing(iter_sse_frames(response)) as frames:
             async for frame in frames:
                 # Enter the Runtime iterator before emitting so a disconnect also closes upstream.
                 for event in prefix:
@@ -165,7 +174,9 @@ def present_ephemeral_stream(
             yield _public_sse(event)
 
     headers = {name: value for name, value in response.headers.items() if name != "content-length"}
-    return StreamingResponse(events(), media_type="text/event-stream", headers=headers, background=response.background)
+    return _EphemeralProjectionResponse(
+        events(), media_type="text/event-stream", headers=headers, background=response.background,
+    )
 
 
 def _public_sse(event: dict) -> bytes:
