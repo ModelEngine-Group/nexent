@@ -660,7 +660,6 @@
   "page.startChat": "Start Chatting",
   "page.quickConfig": "Quick Setup",
   "page.agentSpace": "Agent Space",
-  "page.dataProtection": "Free trial environment does not retain data. Data may be lost during updates - please take note.",
   "page.coreFeatures": "Core Features",
   "page.features": [
     {

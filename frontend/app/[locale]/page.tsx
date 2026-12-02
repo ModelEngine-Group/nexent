@@ -12,14 +12,12 @@ import {
   MessagesSquare,
   Unplug,
   TextQuote,
-  AlertTriangle,
 } from "lucide-react";
 import { Button, Row, Col, Card, Result } from "antd";
 import { motion } from "framer-motion";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { useGlobalConfigStore } from "@/stores/global";
 
 const SECTION_ONLY_ROUTES = new Set(["/resource-space", "/agent-dev"]);
 
@@ -42,7 +40,6 @@ export default function Homepage() {
     refetch: retryAuthorization,
   } = useAuthorizationContext();
   const router = useRouter();
-  const { config } = useGlobalConfigStore();
   const [isRetrying, setIsRetrying] = useState(false);
 
   const needsAuthorization = isAuthenticated || isSpeedMode;
@@ -204,19 +201,6 @@ export default function Homepage() {
             )}
           </Row>
         </motion.div>
-
-        {/* Data protection notice - only shown in full version */}
-        {!isSpeedMode && config.aboutConfig === "open" && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.5 }}
-            className="mt-12 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-slate-400"
-          >
-            <AlertTriangle className="h-4 w-4" />
-            <span>{t("page.dataProtection")}</span>
-          </motion.div>
-        )}
       </section>
 
       {/* Feature cards */}
