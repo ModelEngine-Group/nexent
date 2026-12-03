@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from contracts.agentos import NL2AgentToolCall
+from contracts.errors.exceptions import AgentDraftEditError
+from contracts.nl2agent_resources import MAX_REQUIREMENTS
 from runtime.agentos import nl2agent_draft_tools as tools
 from runtime.agentos import prepared_agent_creator
 
@@ -147,3 +149,82 @@ async def test_tag_configuration_reads_and_writes_in_the_authorized_scope(mocker
     receipt = (await tools.execute_draft_tool(update, ACTOR))["meta"][NL2AGENT_RECEIPT_KEY]
     assert receipt["payload"]["updated_fields"] == ["tags"]
     save.assert_called_once_with(7, "tenant", "owner", "tags", patch)
+
+
+def test_installed_search_dispatches_locally_without_http(mocker):
+    local = mocker.patch.object(prepared_agent_creator, "invoke_draft_tool", return_value={"status": "success"})
+    network = mocker.patch.object(prepared_agent_creator.httpx, "Client")
+    requirements = [{"requirement_id": "weather", "query": "weather forecast"}]
+    assert prepared_agent_creator._invoke_tool(
+        RUN_ID, ACTOR, "search_installed_resources", 7, requirements=requirements,
+    ) == {"status": "success"}
+    assert local.call_args.args[0].arguments == {"requirements": requirements}
+    network.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_installed_search_ranks_only_the_authorized_catalog(mocker, draft_io):
+    records = {
+        "tool_catalog": [
+            {"name": "weather_forecast", "source": "mcp", "tool_id": 12,
+             "usage": "tenant_weather", "description": "Weather forecast", "is_available": True},
+            {"name": "weather_forecast", "source": "mcp", "tool_id": 13,
+             "usage": "private_weather", "description": "Weather forecast", "is_available": True},
+        ],
+        "skill_catalog": [], "policy": None, "mcp_names": {"tenant_weather"},
+    }
+    read = mocker.patch.object(tools, "read_creator_catalog_records", return_value=records)
+    call = NL2AgentToolCall(run_id=RUN_ID, agent_id=7, tool="search_installed_resources", arguments={
+        "requirements": [{"requirement_id": "weather", "query": "weather forecast"}],
+    })
+    result = await tools.execute_draft_tool(call, ACTOR)
+
+    assert result["status"] == "success"
+    assert result["uncovered_requirement_ids"] == []
+    assert [(item["candidate_ref"], item["requirement_ids"]) for item in result["candidates"]] == [
+        ("tool:12", ["weather"]),
+    ]
+    read.assert_called_once_with(7, "tenant", "owner")
+    draft_io.assert_called_once_with(call, ACTOR)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("requirements,code", [
+    ([], "invalid_requirements"),
+    ([{"requirement_id": "r", "query": "weather"}] * 2, "invalid_requirements"),
+    ([{"requirement_id": "r", "query": "weather"}] * (MAX_REQUIREMENTS + 1), "requirements_limit_exceeded"),
+])
+async def test_invalid_installed_search_does_not_read_the_database(mocker, draft_io, requirements, code):
+    read = mocker.patch.object(tools, "read_creator_catalog_records")
+    call = NL2AgentToolCall(
+        run_id=RUN_ID, agent_id=7, tool="search_installed_resources", arguments={"requirements": requirements},
+    )
+    result = await tools.execute_draft_tool(call, ACTOR)
+
+    assert result == {
+        "status": "error", "code": code, "retryable": False,
+        "candidates": [], "resources": [], "uncovered_requirement_ids": [],
+        **({"max_requirements": MAX_REQUIREMENTS} if code == "requirements_limit_exceeded" else {}),
+    }
+    read.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure,code,retryable", [
+    (AgentDraftEditError("agent_read_only"), "agent_read_only", False),
+    (PermissionError(), "unauthorized", False),
+    (RuntimeError("storage unavailable"), "resource_search_failed", True),
+])
+async def test_installed_search_preserves_error_contract(mocker, draft_io, failure, code, retryable):
+    read = mocker.patch.object(tools, "read_creator_catalog_records", side_effect=failure)
+    call = NL2AgentToolCall(run_id=RUN_ID, agent_id=7, tool="search_installed_resources", arguments={
+        "requirements": [{"requirement_id": "r", "query": "weather"}],
+    })
+    result = await tools.execute_draft_tool(call, ACTOR)
+
+    assert result == {"status": "error", "code": code, "retryable": retryable,
+                      "candidates": [], "resources": [], "uncovered_requirement_ids": []}
+    read.reset_mock()
+    draft_io.return_value = None
+    assert await tools.execute_draft_tool(call, ACTOR) is None
+    read.assert_not_called()

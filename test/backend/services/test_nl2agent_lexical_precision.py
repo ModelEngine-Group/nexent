@@ -2,6 +2,7 @@
 """Relevance gates reject partial lexical matches without curated word lists."""
 
 import pytest
+from infrastructure import nl2agent_resource_ranking as ranking
 
 from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
 from services import nl2agent_resource_flow as flow
@@ -51,7 +52,7 @@ def test_interfaces_and_labels_alone_cannot_admit_a_resource():
 
 
 def test_ranking_bonuses_cannot_cross_relevance_threshold(mocker):
-    mocker.patch.object(service, "_resource_similarity", return_value=.6)
+    mocker.patch.object(ranking, "_resource_similarity", return_value=.6)
     row = resource("opaque", "send email")
     requirement = ResourceRequirement(requirement_id="r", query="send email")
     plain = service._score_resource_requirement(requirement, {**row, "installed": False, "quality": 0})

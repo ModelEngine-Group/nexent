@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Execute Creator draft writes and final validation in the Runtime process."""
+"""Execute local Creator tools with run-scoped grants inside Runtime."""
 
 import asyncio
 import json
@@ -11,13 +11,20 @@ from contracts.errors.exceptions import (
     AgentDraftEditError,
     TagManagementConflictError,
     TagManagementNotFoundError,
+    UnauthorizedError,
 )
 from contracts.errors.exceptions import (
     ValidationError as DomainValidationError,
 )
 from contracts.nl2agent_configuration import PATCH_MODELS
+from contracts.nl2agent_resource_tools import (
+    SearchInstalledResourcesInput,
+    _dump_resource_search_input_error,
+    _dump_resource_tool_error,
+)
 from nexent.core.concurrency import ManagedTaskSpec, run_blocking
 from pydantic import ValidationError
+from runtime.agentos.nl2agent_catalog import project_creator_catalog
 from runtime.agentos.nl2agent_prompt import (
     propose_creator_prompt,
     read_generation_context,
@@ -41,11 +48,13 @@ from infrastructure.nl2agent_draft_validation import (
     Nl2AgentDraftSaveError,
 )
 from infrastructure.nl2agent_receipt import extract_nl2agent_receipt
+from infrastructure.nl2agent_resource_ranking import _rank_resource_catalog
 from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY
 from infrastructure.nl2agent_tool_scope import (
     NL2AgentToolScope,
     load_nl2agent_tool_grant,
 )
+from infrastructure.rdb.nl2agent_binding_records import read_creator_catalog_records
 from infrastructure.rdb.nl2agent_configuration import (
     read_draft_configuration,
     save_draft_configuration,
@@ -62,6 +71,7 @@ _TIMEOUT_SECONDS = 180
 
 
 _ARGUMENTS = {
+    "search_installed_resources": ({"requirements"}, set()),
     "validate_agent_generation_complete": (set(), set()),
     "save_agent_draft_fields": ({"fields"}, set()),
     "read_generation_context": (set(), {"goal"}),
@@ -233,6 +243,28 @@ async def _configuration_tool(scope, call):
     return _tool_result(json.dumps(error), None)
 
 
+def _rank_installed_resources(scope: NL2AgentToolScope, payload: SearchInstalledResourcesInput) -> dict:
+    records = read_creator_catalog_records(scope.agent_id, scope.tenant_id, scope.user_id)
+    catalog = project_creator_catalog(records, scope.tenant_id)
+    return _rank_resource_catalog(requirements=payload.requirements, catalog=catalog).model_dump(mode="json")
+
+
+async def _search_installed_resources(scope: NL2AgentToolScope, requirements) -> dict:
+    try:
+        payload = SearchInstalledResourcesInput(requirements=requirements)
+    except ValidationError as exc:
+        return _dump_resource_search_input_error(exc)
+    try:
+        return await _draft_io("nl2agent-search-installed", _rank_installed_resources, scope, payload)
+    except AgentDraftEditError as exc:
+        return _dump_resource_tool_error(exc.code, retryable=False)
+    except (PermissionError, UnauthorizedError):
+        return _dump_resource_tool_error("unauthorized", retryable=False)
+    except Exception:
+        logger.exception("Runtime could not search installed NL2Agent resources")
+        return _dump_resource_tool_error("resource_search_failed", retryable=True)
+
+
 async def execute_draft_tool(call: NL2AgentToolCall, actor: ServicePrincipal) -> dict | str | None:
     if not handles_draft_tool(call):
         raise ValueError("Unsupported local NL2Agent draft operation")
@@ -244,6 +276,8 @@ async def execute_draft_tool(call: NL2AgentToolCall, actor: ServicePrincipal) ->
         return None
     if call.tool in {"read_agent_configuration", "save_agent_configuration"}:
         return await _configuration_tool(scope, call)
+    if call.tool == "search_installed_resources":
+        return await _search_installed_resources(scope, call.arguments["requirements"])
     if call.tool == "read_generation_context":
         return await _generation_context(scope, call.arguments.get("goal", "prompt"))
     if call.tool == "save_agent_draft_fields":

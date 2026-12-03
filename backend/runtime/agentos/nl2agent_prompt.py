@@ -4,16 +4,10 @@
 import logging
 from functools import partial
 
-from contracts.constants import environment
 from nexent.core.concurrency import run_blocking
-from nexent.skills import SkillManager
+from runtime.agentos.nl2agent_catalog import project_creator_catalog
 
-from infrastructure.local_tool_catalog import (
-    get_local_tools_description_zh,
-    project_catalog_tool,
-)
 from infrastructure.nl2agent_binding_facts import verified_binding_facts
-from infrastructure.nl2agent_catalog import build_creator_catalog
 from infrastructure.nl2agent_draft_validation import AGENT_DRAFT_FIELD_ORDER
 from infrastructure.nl2agent_prompt_workflow import (
     apply_prompt_action,
@@ -35,38 +29,12 @@ from infrastructure.redis.nl2agent_state import (
     read_resource_state,
     update_resource_state,
 )
-from infrastructure.skill_local_config import (
-    SkillConfigPaths,
-    overlay_skill_config_files,
-)
-from infrastructure.skill_yaml import (
-    _parse_skill_params_from_config_bytes,
-    _parse_skill_schema_from_yaml_bytes,
-)
-from infrastructure.skill_yaml_cache import skill_yaml_cache
-
 logger = logging.getLogger(__name__)
 
 
 def _load_generation_state(scope):
     records = read_creator_binding_records(scope.agent_id, scope.tenant_id, scope.user_id)
-    descriptions = get_local_tools_description_zh() if records["tool_catalog"] else {}
-    tools = [project_catalog_tool(tool, descriptions) for tool in records["tool_catalog"]]
-    skills = records["skill_catalog"]
-    if skills and environment.CONTAINER_SKILLS_PATH:
-        root = environment.CONTAINER_SKILLS_PATH
-        directory = SkillManager(base_skills_dir=root).resolve_tenant_dir(tenant_id=scope.tenant_id)
-        paths = SkillConfigPaths(directory, allowed_root=root)
-        skills = [
-            overlay_skill_config_files(
-                skill, paths.files_for(skill["name"]), cache=skill_yaml_cache,
-                parse_config=_parse_skill_params_from_config_bytes, parse_schema=_parse_skill_schema_from_yaml_bytes,
-                logger=logger,
-            ) for skill in skills
-        ]
-    catalog = build_creator_catalog(
-        tools, skills, records["mcp_names"], policy=records["policy"], enable_aidp=environment.ENABLE_AIDP_KNOWLEDGE,
-    )
+    catalog = project_creator_catalog(records, scope.tenant_id)
     facts = verified_binding_facts(catalog, records["tools"], records["skills"])
     draft = records["draft"]
     return {

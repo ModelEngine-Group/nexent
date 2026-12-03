@@ -5,6 +5,7 @@
 from unittest.mock import AsyncMock
 
 import pytest
+from infrastructure import nl2agent_resource_ranking as ranking
 
 from contracts.nl2agent_resources import VerificationCheck
 from management.services.agent import nl2agent as legacy
@@ -65,9 +66,9 @@ def test_native_bonus_is_small_and_uses_resource_identity(setup_policy, monkeypa
     from management.services.agent.nl2agent_tools import ResourceRequirement
 
     requirement = ResourceRequirement(requirement_id="r", query="retrieve documents")
-    monkeypatch.setattr(legacy, "_resource_similarity",
+    monkeypatch.setattr(ranking, "_resource_similarity",
                         lambda query, value: .8 if value == "retrieve documents" else .2)
-    monkeypatch.setattr(legacy, "_resource_name_similarity", lambda query, value: .2)
+    monkeypatch.setattr(ranking, "_resource_name_similarity", lambda query, value: .2)
     native = tool("tool:2", "knowledge_base_search", "retrieve documents")
     alternative = {**native, "name": "other", "names": ["other"]}
     native_score = legacy._score_resource_requirement(requirement, native)
