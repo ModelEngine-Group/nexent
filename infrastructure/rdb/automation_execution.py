@@ -5,9 +5,9 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, insert, select, update
 
-from infrastructure.rdb.audit_fields import add_update_tracking
+from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
 from infrastructure.rdb.automation_ownership import AgentAutomationRun, AgentAutomationTask
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
@@ -192,3 +192,15 @@ def finish_prepared_run(run: dict, run_values: dict, task_values: dict) -> dict 
         task.update_time = now
         task.updated_by = user_id
         return as_dict(updated)
+
+
+def create_task(task_data: Dict[str, Any], user_id: str, db_session=None) -> Dict[str, Any]:
+    data = {
+        **task_data,
+        "delete_flag": "N",
+    }
+    data = add_creation_tracking(data, user_id)
+    with get_db_session(db_session) as session:
+        stmt = insert(AgentAutomationTask).values(**data).returning(AgentAutomationTask)
+        task = session.execute(stmt).scalar_one()
+        return as_dict(task)

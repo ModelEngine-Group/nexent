@@ -1,14 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
-from contracts.agent import WorkbenchSessionConfig
-from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS, AGENT_AUTOMATION_MIN_INTERVAL_SECONDS
+from contracts.constants.environment import AGENT_AUTOMATION_MIN_INTERVAL_SECONDS
 from infrastructure.automation_execution import prepare_run_cancellation
+from infrastructure.automation_confirmation import build_task_record, confirm_proposal
+from infrastructure.automation_proposal import create_proposal
 from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation
 from management.services.conversation.service import (
@@ -19,13 +19,10 @@ from management.services.automation import agent_identity as agent_identity_adap
 from management.services.automation.capabilities import resolve_agent_capabilities, validate_bindings_available
 from management.services.automation.conversation import automation_conversation_adapter
 from contracts.errors.exceptions import AutomationCapabilityBindingInvalidError, AutomationCapabilityNotReadyError, AutomationConversationAlreadyBoundError, AutomationNotFoundError, AutomationScheduleInvalidError
-from management.services.automation.intent import AutomationIntentContext, automation_intent_analyzer
-from contracts.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationProposalStatus, AutomationRunStatus, AutomationSource, AutomationTaskCreateRequest, AutomationTaskPatchRequest, AutomationTaskStatus, ScheduleTrigger
+from management.services.automation.intent import automation_intent_analyzer
+from contracts.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationProposalStatus, AutomationRunStatus, AutomationTaskCreateRequest, AutomationTaskPatchRequest, AutomationTaskStatus, ScheduleTrigger
 from management.services.automation.prompt import (
-    AutomationPromptContext,
-    AutomationTaskContent,
     automation_prompt_generator,
-    detect_instruction_language,
 )
 from management.services.automation.scheduler import compute_next_fire_at, is_valid_cron_expression
 
@@ -122,24 +119,6 @@ def _parse_trigger(raw: Dict[str, Any] | ScheduleTrigger) -> ScheduleTrigger:
     return raw if isinstance(raw, ScheduleTrigger) else ScheduleTrigger.model_validate(raw)
 
 
-def _proposal_response_from_row(proposal: Dict[str, Any]) -> Dict[str, Any]:
-    proposed_task = proposal.get("proposed_task") or {}
-    public_task = {
-        key: value for key, value in proposed_task.items() if not key.startswith("_")
-    }
-    resolution = proposal.get("capability_resolution") or {}
-    return {
-        "proposal_id": proposal["proposal_id"],
-        "conversation_id": proposal["conversation_id"],
-        "confidence": 1.0,
-        "executable": bool(resolution.get("executable", True)),
-        "task": public_task,
-        "capability_resolution": resolution,
-        "intent_analysis_source": "existing",
-        "task_content_source": "existing",
-    }
-
-
 def _validate_schedule_policy(trigger: ScheduleTrigger) -> None:
     if trigger.mode.value == "ONCE" and _as_utc(trigger.start_at) <= _utcnow():
         raise AutomationScheduleInvalidError(
@@ -165,6 +144,52 @@ def _validate_schedule_policy(trigger: ScheduleTrigger) -> None:
         )
 
 
+def _prepare_proposal_conversation(request: AutomationProposalCreateRequest, title: str, user_id: str) -> int:
+    conversation_id = request.conversation_id
+    if conversation_id is None:
+        conversation = create_new_conversation(
+            title,
+            user_id,
+            agent_id=request.agent_id,
+        )
+        conversation_id = conversation["conversation_id"]
+    else:
+        conversation = get_conversation(conversation_id, user_id)
+    if not conversation:
+        raise AutomationNotFoundError("Conversation does not exist or is not accessible.")
+    if conversation_id == request.conversation_id:
+        update_conversation_agent_id_service(
+            conversation_id,
+            request.agent_id,
+            user_id,
+        )
+    return conversation_id
+
+
+def _persist_proposal_exchange(request, response, proposed_task, tenant_id, user_id):
+    try:
+        message_refs = automation_conversation_adapter.append_proposal_exchange(
+            response["conversation_id"],
+            request.message,
+            response,
+            user_id,
+            tenant_id,
+        )
+        stored_task = {
+            **proposed_task,
+            "_conversation_message_id": message_refs["message_id"],
+            "_conversation_unit_id": message_refs["unit_id"],
+        }
+        agent_automation_db.update_proposal_task(
+            response["proposal_id"],
+            tenant_id,
+            user_id,
+            stored_task,
+        )
+    except Exception as exc:
+        logger.warning("Failed to persist automation proposal card: %s", exc, exc_info=True)
+
+
 class AgentAutomationFacade:
     async def create_proposal(
         self,
@@ -176,163 +201,14 @@ class AgentAutomationFacade:
         source_message_id: Optional[int] = None,
         force_llm: bool = False,
     ) -> Dict[str, Any]:
-        if source_message_id is not None:
-            existing = agent_automation_db.get_proposal_by_source_message(
-                source_message_id,
-                tenant_id,
-                user_id,
-            )
-            if existing:
-                return _proposal_response_from_row(existing)
-        try:
-            parsed = await automation_intent_analyzer.analyze(AutomationIntentContext(
-                tenant_id=tenant_id,
-                user_id=user_id,
-                message=request.message,
-                timezone=request.timezone,
-                model_id=request.model_id,
-                force_llm=force_llm,
-            ))
-        except ValueError as exc:
-            raise AutomationScheduleInvalidError(
-                f"无法解析任务执行时间：{exc}",
-                details={"input": request.message, "timezone": request.timezone},
-            ) from exc
-        if not parsed.get("is_automation_intent"):
-            return {
-                "proposal_id": None,
-                "conversation_id": request.conversation_id,
-                "confidence": parsed.get("confidence", 0),
-                "executable": False,
-                "task": None,
-                "capability_resolution": None,
-                "intent_analysis_source": parsed.get("analysis_source", "rule"),
-                "task_content_source": parsed.get("task_content_source"),
-            }
-        if parsed.get("schedule_error") or not parsed.get("schedule_trigger"):
-            raise AutomationScheduleInvalidError(
-                parsed.get("schedule_error") or "Unable to determine the automation schedule.",
-                details={
-                    "input": request.message,
-                    "timezone": request.timezone,
-                    "missing_fields": parsed.get("missing_fields") or [],
-                    "clarification_question": parsed.get("clarification_question"),
-                },
-            )
-        _validate_schedule_policy(parsed["schedule_trigger"])
-
-        if parsed.get("task_content_generated"):
-            task_content = AutomationTaskContent(
-                title=parsed["title"],
-                instruction=parsed["instruction"],
-            )
-        else:
-            task_content = await automation_prompt_generator.generate_task_content(AutomationPromptContext(
-                tenant_id=tenant_id,
-                instruction=parsed["instruction"],
-                language=detect_instruction_language(parsed["instruction"]),
-            ))
-
-        conversation_id = request.conversation_id
-        if conversation_id is None:
-            conversation = create_new_conversation(
-                task_content.title,
-                user_id,
-                agent_id=request.agent_id,
-            )
-            conversation_id = conversation["conversation_id"]
-        else:
-            conversation = get_conversation(conversation_id, user_id)
-        if not conversation:
-            raise AutomationNotFoundError("Conversation does not exist or is not accessible.")
-        if conversation_id == request.conversation_id:
-            update_conversation_agent_id_service(
-                conversation_id,
-                request.agent_id,
-                user_id,
-            )
-        if agent_automation_db.get_task_by_conversation(conversation_id, user_id):
-            raise AutomationConversationAlreadyBoundError("Conversation already has an active automation task.")
-
-        resolution = await resolve_agent_capabilities(
-            agent_id=request.agent_id,
-            tenant_id=tenant_id,
-            user_id=user_id,
-            instruction=task_content.instruction,
-            version_no=request.agent_version_no or 0,
+        return await create_proposal(
+            request, tenant_id, user_id, store=agent_automation_db, source_message_id=source_message_id,
+            force_llm=force_llm, analyze=automation_intent_analyzer.analyze,
+            generate_content=automation_prompt_generator.generate_task_content,
+            resolve_capabilities=resolve_agent_capabilities, prepare_conversation=_prepare_proposal_conversation,
+            validate_schedule=_validate_schedule_policy, clock=_utcnow,
+            persist_exchange=_persist_proposal_exchange if persist_conversation_exchange else None,
         )
-        agent_name = (
-            resolution.agent_snapshot.get("display_name")
-            or resolution.agent_snapshot.get("name")
-            or f"Agent #{request.agent_id}"
-        )
-        proposed_task = {
-            "title": task_content.title,
-            "instruction": task_content.instruction,
-            "original_instruction": parsed["instruction"],
-            "agent_id": request.agent_id,
-            "agent_name": agent_name,
-            "agent_version_no": request.agent_version_no,
-            "model_id": request.model_id,
-            "tool_params": request.tool_params,
-            "schedule_trigger": parsed["schedule_trigger"].model_dump(mode="json"),
-        }
-        proposal_values = {
-            "tenant_id": tenant_id,
-            "user_id": user_id,
-            "conversation_id": conversation_id,
-            "agent_id": request.agent_id,
-            "source_message_id": source_message_id,
-            "proposed_task": proposed_task,
-            "capability_resolution": resolution.model_dump(mode="json"),
-            "status": AutomationProposalStatus.PENDING.value,
-            "expires_at": _utcnow() + timedelta(hours=24),
-        }
-        try:
-            proposal = agent_automation_db.create_proposal(proposal_values, user_id)
-        except IntegrityError:
-            if source_message_id is not None:
-                existing = agent_automation_db.get_proposal_by_source_message(
-                    source_message_id,
-                    tenant_id,
-                    user_id,
-                )
-                if existing:
-                    return _proposal_response_from_row(existing)
-            raise
-        response = {
-            "proposal_id": proposal["proposal_id"],
-            "conversation_id": conversation_id,
-            "confidence": parsed["confidence"],
-            "executable": resolution.executable,
-            "task": proposed_task,
-            "capability_resolution": resolution.model_dump(mode="json"),
-            "intent_analysis_source": parsed.get("analysis_source", "rule"),
-            "task_content_source": parsed.get("task_content_source", "rule"),
-        }
-        if persist_conversation_exchange:
-            try:
-                message_refs = automation_conversation_adapter.append_proposal_exchange(
-                    conversation_id,
-                    request.message,
-                    response,
-                    user_id,
-                    tenant_id,
-                )
-                stored_task = {
-                    **proposed_task,
-                    "_conversation_message_id": message_refs["message_id"],
-                    "_conversation_unit_id": message_refs["unit_id"],
-                }
-                agent_automation_db.update_proposal_task(
-                    proposal["proposal_id"],
-                    tenant_id,
-                    user_id,
-                    stored_task,
-                )
-            except Exception as exc:
-                logger.warning("Failed to persist automation proposal card: %s", exc, exc_info=True)
-        return response
 
     async def update_proposal(
         self,
@@ -449,57 +325,11 @@ class AgentAutomationFacade:
         tenant_id: str,
         user_id: str,
     ) -> Dict[str, Any]:
-        proposal = agent_automation_db.get_proposal(proposal_id, tenant_id, user_id)
-        if proposal and proposal["status"] == AutomationProposalStatus.ACCEPTED.value:
-            confirmed_task_id = proposal.get("confirmed_task_id")
-            if confirmed_task_id:
-                existing_task = agent_automation_db.get_task(confirmed_task_id, tenant_id, user_id)
-                if existing_task is not None:
-                    task = _enrich_task_with_agent_name(existing_task, tenant_id, user_id)
-                    self._update_confirmed_card(proposal, task, user_id)
-                    return task
-        if not proposal or proposal["status"] != AutomationProposalStatus.PENDING.value:
-            raise AutomationNotFoundError("Automation proposal does not exist or is not pending.")
-        expires_at = proposal.get("expires_at")
-        if expires_at and _as_utc(expires_at) <= _utcnow():
-            agent_automation_db.update_proposal_status(
-                proposal_id,
-                tenant_id,
-                user_id,
-                AutomationProposalStatus.EXPIRED.value,
-            )
-            raise AutomationNotFoundError("Automation proposal has expired.")
-
-        proposed_task = proposal["proposed_task"]
-        instruction = request.instruction or proposed_task["instruction"]
-        resolution = await resolve_agent_capabilities(
-            agent_id=proposal["agent_id"],
-            tenant_id=tenant_id,
-            user_id=user_id,
-            instruction=instruction,
-            version_no=proposed_task.get("agent_version_no") or 0,
+        return await confirm_proposal(
+            proposal_id, request, tenant_id, user_id, store=agent_automation_db,
+            enrich_task=_enrich_task_with_agent_name, update_card=self._update_confirmed_card,
+            resolve_capabilities=resolve_agent_capabilities, create_task=self.create_task, clock=_utcnow,
         )
-        if not resolution.executable:
-            raise AutomationCapabilityNotReadyError(
-                "Required automation capabilities are not ready.",
-                details=resolution.model_dump(mode="json"),
-            )
-
-        create_request = AutomationTaskCreateRequest(
-            title=proposed_task["title"],
-            agent_id=proposal["agent_id"],
-            instruction=instruction,
-            original_instruction=proposed_task.get("original_instruction") or instruction,
-            schedule_trigger=_parse_trigger(proposed_task["schedule_trigger"]),
-            conversation_id=proposal["conversation_id"],
-            agent_version_no=proposed_task.get("agent_version_no"),
-            model_id=proposed_task.get("model_id"),
-            tool_params=proposed_task.get("tool_params"),
-            capability_bindings=resolution.matched_capabilities,
-        )
-        task = await self.create_task(create_request, tenant_id, user_id, confirming_proposal=proposal)
-        self._update_confirmed_card(proposal, task, user_id)
-        return task
 
     @staticmethod
     def _update_confirmed_card(proposal: dict, task: dict, user_id: str) -> None:
@@ -575,55 +405,9 @@ class AgentAutomationFacade:
             bindings = resolution.model_dump(mode="json")["matched_capabilities"]
 
         next_fire_at = compute_next_fire_at(trigger, _utcnow(), 0)
-        runtime_snapshot = {
-            **resolution.agent_snapshot,
-            "display_name": (
-                resolution.agent_snapshot.get("display_name")
-                or resolution.agent_snapshot.get("name")
-                or f"Agent #{request.agent_id}"
-            ),
-            "model_id": request.model_id,
-            "tool_params": request.tool_params,
-            "original_instruction": request.original_instruction or request.instruction,
-        }
-        workbench = agent_automation_db.workbench_execution_config(
-            None, conversation.get("workbench_config"), conversation.get("workbench_config_version"),
+        task_data = build_task_record(
+            request, tenant_id, user_id, conversation, resolution, bindings, next_fire_at,
         )
-        if workbench is not None:
-            try:
-                config = WorkbenchSessionConfig.model_validate(workbench["config"])
-            except ValidationError as exc:
-                raise AutomationCapabilityNotReadyError(
-                    "The configuration saved for this Workbench conversation is invalid.",
-                ) from exc
-            runtime_snapshot[agent_automation_db.WORKBENCH_EXECUTION_KEY] = {
-                **workbench, "config": config.model_dump(mode="json"),
-            }
-        task_data = {
-            "tenant_id": tenant_id,
-            "user_id": user_id,
-            "conversation_id": conversation_id,
-            "agent_id": request.agent_id,
-            "agent_version_no": request.agent_version_no,
-            "title": request.title,
-            "instruction": request.instruction,
-            "status": AutomationTaskStatus.ACTIVE.value,
-            "source": AutomationSource.CHAT_INTENT.value,
-            "schedule_mode": trigger.mode.value,
-            "schedule_rule_type": trigger.rule_type.value,
-            "schedule_expr": trigger.cron_expr or str(trigger.interval_seconds or trigger.start_at),
-            "schedule_config": trigger.model_dump(mode="json"),
-            "capability_requirements": resolution.model_dump(mode="json"),
-            "capability_bindings": bindings,
-            "runtime_snapshot": runtime_snapshot,
-            "timezone": trigger.timezone,
-            "next_fire_at": next_fire_at,
-            "fire_count": 0,
-            "consecutive_failures": 0,
-            "timeout_seconds": request.timeout_seconds or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS,
-            "overlap_policy": "SKIP",
-            "misfire_policy": "SKIP" if trigger.mode.value == "RECURRING" else "RUN_ONCE",
-        }
         try:
             if confirming_proposal is None:
                 task = agent_automation_db.create_task(task_data, user_id)

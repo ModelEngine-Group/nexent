@@ -1,4 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from infrastructure import automation_capabilities
+
 from types import SimpleNamespace
 
 import pytest
@@ -21,10 +23,10 @@ def test_binding_helpers_preserve_runtime_identity_and_metadata():
         metadata=None,
     )
 
-    knowledge = capability_resolver._tool_binding(knowledge_tool)
-    tool = capability_resolver._tool_binding(regular_tool)
-    skill = capability_resolver._skill_binding({"name": "report", "description": "Write reports"})
-    managed = capability_resolver._agent_binding(
+    knowledge = automation_capabilities._tool_binding(knowledge_tool)
+    tool = automation_capabilities._tool_binding(regular_tool)
+    skill = automation_capabilities._skill_binding({"name": "report", "description": "Write reports"})
+    managed = automation_capabilities._agent_binding(
         SimpleNamespace(agent_id=9, description=None),
         CapabilityType.WORKER_AGENT,
     )
@@ -37,8 +39,8 @@ def test_binding_helpers_preserve_runtime_identity_and_metadata():
     assert tool.reason == "Search the public web"
     assert skill.binding_ref == "skill:report"
     assert managed.name == "9"
-    assert capability_resolver._safe_text("ABC", None) == "abc "
-    assert capability_resolver._flatten_bindings([tool]) == {"tool:web_search": tool}
+    assert automation_capabilities._safe_text("ABC", None) == "abc "
+    assert automation_capabilities._flatten_bindings([tool]) == {"tool:web_search": tool}
 
 
 @pytest.mark.asyncio

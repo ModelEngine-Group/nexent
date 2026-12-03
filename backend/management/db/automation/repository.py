@@ -5,11 +5,10 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy import desc, func, insert, select, text, update
 
-from contracts.automation import AutomationProposalStatus
-from contracts.errors.exceptions import AutomationNotFoundError
 from infrastructure.rdb.automation_execution import (
     _owned_tasks as _owned_tasks,
     cancel_run as cancel_run,
+    create_task as create_task,
     finish_prepared_run as finish_prepared_run,
     get_run as get_run,
     get_task as get_task,
@@ -20,6 +19,8 @@ from infrastructure.rdb.automation_execution import (
 )
 from infrastructure.rdb.automation_proposal_store import (
     create_proposal as create_proposal,
+    create_task_from_proposal as create_task_from_proposal,
+    update_proposal_status as update_proposal_status,
     get_proposal as get_proposal,
     list_confirmation_proposals as list_confirmation_proposals,
     get_proposal_by_source_message as get_proposal_by_source_message,
@@ -36,18 +37,6 @@ from management.utils.audit_fields import add_creation_tracking, add_update_trac
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def create_task(task_data: Dict[str, Any], user_id: str, db_session=None) -> Dict[str, Any]:
-    data = {
-        **task_data,
-        "delete_flag": "N",
-    }
-    data = add_creation_tracking(data, user_id)
-    with get_db_session(db_session) as session:
-        stmt = insert(AgentAutomationTask).values(**data).returning(AgentAutomationTask)
-        task = session.execute(stmt).scalar_one()
-        return as_dict(task)
 
 
 def get_task_by_conversation(
@@ -227,56 +216,6 @@ def soft_delete_task_by_conversation(conversation_id: int, user_id: str) -> int:
             )
         )
         return result.rowcount or 0
-
-
-def create_task_from_proposal(task_data: dict, expected_proposal: dict, user_id: str) -> dict:
-    """Serialize confirmation and commit its task and receipt together."""
-    tenant_id = task_data["tenant_id"]
-    proposal = AgentAutomationProposal
-    with get_db_session() as session:
-        row = session.scalar(select(proposal).where(
-            proposal.proposal_id == expected_proposal["proposal_id"],
-            proposal.conversation_id == task_data["conversation_id"],
-            proposal.tenant_id == tenant_id,
-            proposal.user_id == user_id,
-            proposal.delete_flag == "N",
-        ).with_for_update())
-        if row is not None and row.status == AutomationProposalStatus.ACCEPTED and row.confirmed_task_id:
-            task = get_task(row.confirmed_task_id, tenant_id, user_id, db_session=session)
-            if task is not None:
-                return task
-        if row is None or row.status != AutomationProposalStatus.PENDING or row.expires_at <= _utcnow():
-            raise AutomationNotFoundError("Automation proposal does not exist or is no longer pending.")
-        # Card projection can link the private message IDs while confirmation is preparing.
-        if any(
-            row.proposed_task.get(key) != expected_proposal["proposed_task"].get(key)
-            for key in row.proposed_task.keys() | expected_proposal["proposed_task"].keys()
-            if not key.startswith("_")
-        ):
-            raise AutomationNotFoundError("Automation proposal changed. Review the current draft and confirm again.")
-
-        task = create_task(task_data, user_id, db_session=session)
-        row.status = AutomationProposalStatus.ACCEPTED.value
-        row.confirmed_task_id = task["task_id"]
-        row.update_time = _utcnow()
-        row.updated_by = user_id
-        return task
-
-
-def update_proposal_status(proposal_id: int, tenant_id: str, user_id: str, status: str) -> bool:
-    with get_db_session() as session:
-        result = session.execute(
-            update(AgentAutomationProposal)
-            .where(
-                AgentAutomationProposal.proposal_id == proposal_id,
-                AgentAutomationProposal.tenant_id == tenant_id,
-                AgentAutomationProposal.user_id == user_id,
-                AgentAutomationProposal.status == AutomationProposalStatus.PENDING,
-                AgentAutomationProposal.delete_flag == "N",
-            )
-            .values(status=status, update_time=_utcnow(), updated_by=user_id)
-        )
-        return bool(result.rowcount)
 
 
 def update_proposal_task(

@@ -1,0 +1,139 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Validate and confirm automation proposals using service-local dependencies."""
+
+from datetime import datetime, timezone
+
+from pydantic import ValidationError
+
+from contracts.agent import WorkbenchSessionConfig
+from contracts.automation import (
+    AutomationProposalConfirmRequest, AutomationProposalStatus, AutomationSource, AutomationTaskCreateRequest,
+    AutomationTaskStatus, CapabilityResolution, ScheduleTrigger,
+)
+from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
+from contracts.errors.exceptions import AutomationCapabilityNotReadyError, AutomationNotFoundError
+from infrastructure.rdb.workbench_mounts import WORKBENCH_EXECUTION_KEY, workbench_execution_config
+
+
+def _as_utc(value: datetime | str) -> datetime:
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def parse_trigger(raw: dict | ScheduleTrigger) -> ScheduleTrigger:
+    return raw if isinstance(raw, ScheduleTrigger) else ScheduleTrigger.model_validate(raw)
+
+
+async def confirm_proposal(
+    proposal_id: int, request: AutomationProposalConfirmRequest, tenant_id: str, user_id: str,
+    *, store, enrich_task, update_card, resolve_capabilities, create_task, clock,
+) -> dict:
+    proposal = store.get_proposal(proposal_id, tenant_id, user_id)
+    if proposal and proposal["status"] == AutomationProposalStatus.ACCEPTED.value:
+        confirmed_task_id = proposal.get("confirmed_task_id")
+        if confirmed_task_id:
+            existing_task = store.get_task(confirmed_task_id, tenant_id, user_id)
+            if existing_task is not None:
+                task = enrich_task(existing_task, tenant_id, user_id)
+                update_card(proposal, task, user_id)
+                return task
+    if not proposal or proposal["status"] != AutomationProposalStatus.PENDING.value:
+        raise AutomationNotFoundError("Automation proposal does not exist or is not pending.")
+    expires_at = proposal.get("expires_at")
+    if expires_at and _as_utc(expires_at) <= clock():
+        store.update_proposal_status(
+            proposal_id,
+            tenant_id,
+            user_id,
+            AutomationProposalStatus.EXPIRED.value,
+        )
+        raise AutomationNotFoundError("Automation proposal has expired.")
+
+    proposed_task = proposal["proposed_task"]
+    instruction = request.instruction or proposed_task["instruction"]
+    resolution = await resolve_capabilities(
+        agent_id=proposal["agent_id"],
+        tenant_id=tenant_id,
+        user_id=user_id,
+        instruction=instruction,
+        version_no=proposed_task.get("agent_version_no") or 0,
+    )
+    if not resolution.executable:
+        raise AutomationCapabilityNotReadyError(
+            "Required automation capabilities are not ready.",
+            details=resolution.model_dump(mode="json"),
+        )
+
+    create_request = AutomationTaskCreateRequest(
+        title=proposed_task["title"],
+        agent_id=proposal["agent_id"],
+        instruction=instruction,
+        original_instruction=proposed_task.get("original_instruction") or instruction,
+        schedule_trigger=parse_trigger(proposed_task["schedule_trigger"]),
+        conversation_id=proposal["conversation_id"],
+        agent_version_no=proposed_task.get("agent_version_no"),
+        model_id=proposed_task.get("model_id"),
+        tool_params=proposed_task.get("tool_params"),
+        capability_bindings=resolution.matched_capabilities,
+    )
+    task = await create_task(create_request, tenant_id, user_id, confirming_proposal=proposal)
+    update_card(proposal, task, user_id)
+    return task
+
+
+def build_task_record(
+    request: AutomationTaskCreateRequest, tenant_id: str, user_id: str, conversation: dict,
+    resolution: CapabilityResolution, bindings: list[dict], next_fire_at: datetime | None,
+) -> dict:
+    trigger = request.schedule_trigger
+    runtime_snapshot = {
+        **resolution.agent_snapshot,
+        "display_name": (
+            resolution.agent_snapshot.get("display_name")
+            or resolution.agent_snapshot.get("name")
+            or f"Agent #{request.agent_id}"
+        ),
+        "model_id": request.model_id,
+        "tool_params": request.tool_params,
+        "original_instruction": request.original_instruction or request.instruction,
+    }
+    workbench = workbench_execution_config(
+        None, conversation.get("workbench_config"), conversation.get("workbench_config_version"),
+    )
+    if workbench is not None:
+        try:
+            config = WorkbenchSessionConfig.model_validate(workbench["config"])
+        except ValidationError as exc:
+            raise AutomationCapabilityNotReadyError(
+                "The configuration saved for this Workbench conversation is invalid.",
+            ) from exc
+        runtime_snapshot[WORKBENCH_EXECUTION_KEY] = {
+            **workbench, "config": config.model_dump(mode="json"),
+        }
+    task_data = {
+        "tenant_id": tenant_id,
+        "user_id": user_id,
+        "conversation_id": request.conversation_id,
+        "agent_id": request.agent_id,
+        "agent_version_no": request.agent_version_no,
+        "title": request.title,
+        "instruction": request.instruction,
+        "status": AutomationTaskStatus.ACTIVE.value,
+        "source": AutomationSource.CHAT_INTENT.value,
+        "schedule_mode": trigger.mode.value,
+        "schedule_rule_type": trigger.rule_type.value,
+        "schedule_expr": trigger.cron_expr or str(trigger.interval_seconds or trigger.start_at),
+        "schedule_config": trigger.model_dump(mode="json"),
+        "capability_requirements": resolution.model_dump(mode="json"),
+        "capability_bindings": bindings,
+        "runtime_snapshot": runtime_snapshot,
+        "timezone": trigger.timezone,
+        "next_fire_at": next_fire_at,
+        "fire_count": 0,
+        "consecutive_failures": 0,
+        "timeout_seconds": request.timeout_seconds or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS,
+        "overlap_policy": "SKIP",
+        "misfire_policy": "SKIP" if trigger.mode.value == "RECURRING" else "RUN_ONCE",
+    }
+    return task_data
