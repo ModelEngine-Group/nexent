@@ -2,41 +2,32 @@
 
 """Server-owned generated prompts, separate from resource recommendation state."""
 
-import asyncio
-import hashlib
 import json
-from uuid import uuid4
 
 from nexent.core.agents.context import ContextItemInput, ContextItemType
 from nexent.core.concurrency import run_blocking
 
-from management.db.agent.repository import agent_draft_operation_lock, update_agent_draft_fields
+from infrastructure.rdb.nl2agent_drafts import agent_draft_operation_lock, write_creator_prompt
+from infrastructure.nl2agent_prompt_workflow import (
+    apply_prompt_action,
+    binding_revision as binding_revision,
+    card_payload as card_payload,
+    propose_prompt,
+    read_pending_prompt,
+    read_prompt_continuation,
+    refresh_prompt_basis,
+    revision as revision,
+    save_approved_prompt,
+    serialize_prompt_action,
+)
 from infrastructure.redis.nl2agent_prompt_state import (
     PromptScope as PromptScope,
     prompt_key as _key,
     require_no_pending as _require_no_pending,
 )
 from services.nl2agent_state_service import (
-    ResourceScope, ResourceStateError, read_resource_state, update_resource_state,
+    ResourceScope, read_resource_state, update_resource_state,
 )
-
-
-
-
-def revision(value):
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
-
-
-def binding_revision(facts, tools, skills):
-    # Only the digest is retained server-side; private configuration never enters model/card data.
-    records = [
-        ["tool", row.get("tool_instance_id"), row.get("tool_id"), row.get("params")]
-        for row in tools
-    ] + [
-        ["skill", row.get("skill_instance_id"), row.get("skill_id"), row.get("config_values"), row.get("config_schemas")]
-        for row in skills
-    ]
-    return revision({"facts": facts, "instances": sorted(records, key=lambda row: str(row[:3]))})
 
 
 async def snapshot(scope):
@@ -56,14 +47,10 @@ async def begin_run(scope):
 
 
 async def refresh_basis(scope, state, *, complete_generation=False):
-    """Record the verified context supplied to the model as its generation basis."""
-    basis = {"prompt": state["draft_fields"].get("prompt"), "bindings": state["binding_revision"]}
-    pending = await read_resource_state(_key(scope))
-    if (pending and pending.get("conversation_id") == scope.conversation_id
-            and pending.get("status") == "pending"):
-        complete_generation = complete_generation or pending.get("resume", False)
-    await update_resource_state(_key(scope, "run:" + scope.run_id),
-                                lambda _: {**basis, "complete_generation": complete_generation})
+    return await refresh_prompt_basis(
+        scope, state, read_state=read_resource_state, update_state=update_resource_state,
+        complete_generation=complete_generation,
+    )
 
 
 async def build_verified_bound_resources_context(
@@ -94,201 +81,36 @@ async def build_verified_bound_resources_context(
 
 
 async def read_pending(scope):
-    state = await read_resource_state(_key(scope))
-    if state and state.get("conversation_id") == scope.conversation_id and state.get("status") == "pending":
-        return card_payload(scope, state)
-    return None
+    return await read_pending_prompt(scope, read_state=read_resource_state)
 
 
 async def read_continuation(scope):
-    state = await read_resource_state(scope)
-    return bool(state and state.get("conversation_id") == scope.conversation_id
-                and state.get("run_id") == scope.run_id and state.get("purpose") == "generate"
-                and state.get("card") is None)
-
-
-def card_payload(scope, state):
-    return {
-        "subtype": "prompt_generation", "agent_id": scope.agent_id,
-        "conversation_id": state["conversation_id"], "run_id": state["run_id"],
-        "card_id": state["card_id"], "prompt_revision": state["prompt_revision"],
-        "proposed_prompt": state["proposed_prompt"], "status": state["status"],
-    }
+    return await read_prompt_continuation(scope, read_state=read_resource_state)
 
 
 async def _save(scope, basis, text):
-    try:
-        count = await run_blocking(
-            "nl2agent-apply-prompt", update_agent_draft_fields,
-            agent_id=scope.agent_id, tenant_id=scope.tenant_id,
-            fields={"prompt": text, "updated_by": scope.user_id},
-            expected_fields={"prompt": basis["prompt"]}, lane="control-io", owner=__name__,
-        )
-    except Exception as exc:
-        raise ResourceStateError("prompt_save_failed", retryable=True) from exc
-    if count != 1:
-        raise ResourceStateError("prompt_revision_conflict")
+    await save_approved_prompt(scope, basis, text, write=write_creator_prompt, dispatch=run_blocking, owner=__name__)
 
 
 async def propose(scope, text):
-    basis = await read_resource_state(_key(scope, "run:" + scope.run_id))
-    if basis is None:
-        raise ResourceStateError("prompt_context_required")
-    complete_generation = bool(basis and basis.get("complete_generation"))
-    if basis is not None:
-        basis = {key: basis[key] for key in ("prompt", "bindings")}
-    current = await snapshot(scope)
-    if basis is None or basis != current:
-        raise ResourceStateError("prompt_revision_conflict")
-    if not isinstance(text, str) or not text.strip():
-        raise ResourceStateError("invalid_prompt")
-    if not str(current["prompt"] or "").strip():
-        def invalidate(previous):
-            if previous and previous.get("status") == "applying":
-                raise ResourceStateError("prompt_application_in_progress", retryable=True)
-            if previous and previous.get("status") == "pending":
-                return {**previous, "status": "superseded"}
-            return previous or {}
-        await update_resource_state(_key(scope), invalidate)
-        await _save(scope, basis, text)
-        return {"status": "success", "agent_id": scope.agent_id, "created": False, "updated_fields": ["prompt"]}
-    state = {
-        "card_id": uuid4().hex, "prompt_revision": revision(basis), "basis": basis,
-        "proposed_prompt": text, "conversation_id": scope.conversation_id, "run_id": scope.run_id,
-        "status": "pending", "resume": complete_generation or await read_continuation(scope),
-    }
-
-    def publish(previous):
-        if previous and previous.get("status") == "applying":
-            raise ResourceStateError("prompt_application_in_progress", retryable=True)
-        if previous and previous.get("run_id") == scope.run_id and previous.get("status") == "pending":
-            if previous["proposed_prompt"] == text:
-                return previous
-            raise ResourceStateError("prompt_confirmation_required")
-        return state
-
-    published = await update_resource_state(_key(scope), publish)
-    return card_payload(scope, published)
-
-
-def _require_card(scope, state, data):
-    if (not isinstance(data, dict) or not {"card_id", "prompt_revision"} <= set(data)
-            or set(data) - {"card_id", "prompt_revision", "prompt"}
-            or not state or state["conversation_id"] != scope.conversation_id
-            or state["card_id"] != data.get("card_id")
-            or state["prompt_revision"] != data.get("prompt_revision")):
-        raise ResourceStateError("prompt_card_stale")
-    return state
+    return await propose_prompt(
+        scope, text, snapshot=snapshot, save=_save, read_state=read_resource_state,
+        update_state=update_resource_state, read_continuation=read_continuation,
+    )
 
 
 async def apply_action(scope, action, data, *, resume_confirmation=False):
-    # Keep serialization until the database worker finishes, even on disconnect.
-    task = asyncio.create_task(_serialized_action(scope, action, data, resume_confirmation))
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        try:
-            await task
-        finally:
-            raise
-
-
-async def _serialized_action(scope, action, data, resume_confirmation):
-    lock = agent_draft_operation_lock(scope.agent_id, scope.tenant_id, "prompt-confirmation")
-    acquired = await run_blocking("nl2agent-prompt-lock", lock.__enter__, lane="control-io", owner=__name__)
-    try:
-        if not acquired:
-            raise ResourceStateError("prompt_application_in_progress", retryable=True)
-        return await _apply_action(scope, action, data, resume_confirmation=resume_confirmation)
-    finally:
-        await run_blocking("nl2agent-prompt-unlock", lock.__exit__, None, None, None,
-                           lane="control-io", owner=__name__)
+    return await serialize_prompt_action(
+        scope, lambda: _apply_action(scope, action, data, resume_confirmation=resume_confirmation),
+        lock_factory=agent_draft_operation_lock, dispatch=run_blocking, owner=__name__,
+    )
 
 
 async def _apply_action(scope, action, data, *, resume_confirmation=False):
-    if action not in {"apply", "cancel"}:
-        raise ResourceStateError("invalid_prompt_action")
-    state = _require_card(scope, await read_resource_state(_key(scope)), data)
-    if "prompt" in data and (action != "apply" or not isinstance(data["prompt"], str) or not data["prompt"].strip()):
-        raise ResourceStateError("invalid_prompt")
-    if state["status"] == "superseded":
-        raise ResourceStateError("prompt_card_stale")
-    submitted = state.get("submitted_prompt", state["proposed_prompt"])
-    text = data.get("prompt", submitted)
-    target_status = "applied" if action == "apply" else "cancelled"
-    # Acquiring the database lock proves that no earlier confirmation is still
-    # writing. Reconcile its outcome before allowing either retries or cancellation.
-    current = await snapshot(scope) if action == "apply" or state["status"] == "applying" else None
-    if state["status"] == "applying":
-        if current == {**state["basis"], "prompt": submitted}:
-            def recover(previous):
-                previous = _require_card(scope, previous, data)
-                return {**previous, "status": "applied", "proposed_prompt": submitted,
-                        "resume_run_id": scope.run_id}
-            state = await update_resource_state(_key(scope), recover)
-            if action == "apply" and text == submitted:
-                return {"card": card_payload(scope, state), "saved": True, "resume": state["resume"]}
-        elif current == state["basis"]:
-            state = await update_resource_state(_key(scope), lambda previous: {
-                **_require_card(scope, previous, data), "status": "pending",
-            })
-        else:
-            raise ResourceStateError("prompt_revision_conflict")
-    if state["status"] in {"applied", "cancelled"}:
-        if state["status"] != target_status:
-            raise ResourceStateError("prompt_card_stale")
-        if action == "apply" and text != state["proposed_prompt"]:
-            raise ResourceStateError("prompt_revision_conflict")
-        if action == "apply" and state["resume"] and resume_confirmation:
-            if await snapshot(scope) != {**state["basis"], "prompt": state["proposed_prompt"]}:
-                raise ResourceStateError("prompt_revision_conflict")
-            def retry(current_state):
-                current_state = _require_card(scope, current_state, data)
-                return {**current_state, "resume_run_id": scope.run_id}
-            state = await update_resource_state(_key(scope), retry)
-            return {"card": card_payload(scope, state), "saved": False, "resume": True}
-        return {"card": card_payload(scope, state), "saved": False, "resume": False}
-
-    token = uuid4().hex
-
-    def claim(current):
-        current = _require_card(scope, current, data)
-        if current["status"] != "pending":
-            raise ResourceStateError("prompt_application_in_progress", retryable=True)
-        return {**current, "status": "applying" if action == "apply" else "cancelled", "claim": token,
-                **({"submitted_prompt": text} if action == "apply" else {})}
-
-    state = await update_resource_state(_key(scope), claim)
-    if action == "cancel":
-        return {"card": card_payload(scope, state), "saved": False, "resume": False}
-    try:
-        if current != state["basis"]:
-            raise ResourceStateError("prompt_revision_conflict")
-        await _save(scope, state["basis"], text)
-    except ResourceStateError as exc:
-        # A failed readback leaves a recoverable applying state, never an unsafe
-        # permission to overwrite. The next serialized request reconciles it.
-        try:
-            persisted = await snapshot(scope) if exc.code == "prompt_save_failed" else None
-        except Exception:
-            raise exc
-        if persisted != {**state["basis"], "prompt": text}:
-            def release(current_state):
-                current_state = _require_card(scope, current_state, data)
-                return ({**current_state, "status": "pending"}
-                        if current_state.get("claim") == token else current_state)
-            await update_resource_state(_key(scope), release)
-            raise
-
-    def finish(current_state):
-        current_state = _require_card(scope, current_state, data)
-        if current_state["status"] == "applied":
-            return current_state
-        return {**current_state, "status": "applied", "proposed_prompt": text, "resume_run_id": scope.run_id}
-
-    state = await update_resource_state(_key(scope), finish)
-    return {"card": card_payload(scope, state), "saved": True,
-            "resume": state["resume"] and state.get("resume_run_id") == scope.run_id}
+    return await apply_prompt_action(
+        scope, action, data, snapshot=snapshot, save=_save, read_state=read_resource_state,
+        update_state=update_resource_state, resume_confirmation=resume_confirmation,
+    )
 
 
 async def require_no_pending(scope):

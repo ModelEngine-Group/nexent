@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Authorize and write ordinary Agent Creator draft fields in PostgreSQL."""
 
+from contextlib import contextmanager
+
 from contracts.constants.constants import (
     ASSET_OWNER_ROLE,
     ASSET_OWNER_TENANT_ID,
@@ -9,7 +11,7 @@ from contracts.constants.constants import (
 )
 from contracts.errors.exceptions import AgentDraftEditError
 from contracts.roles import has_any_role
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from infrastructure.nl2agent_draft_fields import AgentDraftFields
 from infrastructure.nl2agent_draft_validation import (
@@ -83,3 +85,26 @@ def validate_creator_draft_completion(agent_id: int, tenant_id: str, user_id: st
     with get_db_session() as session:
         row = _owned_editable_draft(session, agent_id, tenant_id, user_id)
         validate_draft_completion(as_dict(row))
+
+
+@contextmanager
+def agent_draft_operation_lock(agent_id: int, tenant_id: str, operation: str, *, sessions=get_db_session):
+    """Serialize recoverable Creator writes across processes without waiting."""
+    with sessions() as session:
+        acquired = session.execute(
+            text("SELECT pg_try_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+            {"lock_key": f"agent-draft:{tenant_id}:{agent_id}:{operation}"},
+        ).scalar()
+        yield bool(acquired)
+
+
+def write_creator_prompt(agent_id: int, tenant_id: str, user_id: str, value: str, expected: str | None) -> int:
+    """Apply only the approved prompt and recheck ownership under the target row lock."""
+    with get_db_session() as session:
+        row = _owned_editable_draft(session, agent_id, tenant_id, user_id, for_update=True)
+        if row.prompt != expected:
+            return 0
+        row.prompt = value
+        row.updated_by = user_id
+        row.update_time = func.now()
+        return 1

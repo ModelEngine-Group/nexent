@@ -10,6 +10,7 @@ from typing import Any
 from rapidfuzz import fuzz
 
 from contracts.constants.constants import MANAGED_KNOWLEDGE_TOOL_NAMES as MANAGED_KNOWLEDGE_NAMES
+from infrastructure.nl2agent_binding_facts import selection_values as selection_values
 
 
 _GENERIC_TERMS = {
@@ -25,28 +26,6 @@ _GENERIC_TERMS = {
     "knowledge_base_search",
     "aidp_search",
 }
-
-
-def selection_values(value: Any) -> list[str]:
-    """Read local arrays and legacy AIDP JSON/CSV ranges without losing IDs."""
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except ValueError:
-            value = value.split(",") if not value.strip().startswith("[") else []
-    return (
-        list(
-            dict.fromkeys(
-                str(item).strip()
-                for item in value
-                if isinstance(item, (str, int))
-                and not isinstance(item, bool)
-                and str(item).strip()
-            )
-        )
-        if isinstance(value, list)
-        else []
-    )
 
 
 def load_visible_knowledge(

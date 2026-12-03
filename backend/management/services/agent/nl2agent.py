@@ -2,7 +2,6 @@
 
 """NL2Agent draft authorization, resource recommendations and persisted completion checks."""
 
-import ast
 import json
 import logging
 import re
@@ -15,6 +14,14 @@ from rapidfuzz import fuzz
 from contracts.constants.environment import ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.exceptions import AgentDraftEditError
 from contracts.tool import ToolSourceEnum
+from infrastructure.nl2agent_binding_facts import (
+    _bound_config_ready as _bound_config_ready,
+    _collapse_whitespace,
+    _normalize_skill_config as _normalize_skill_config,
+    _normalize_tool_config as _normalize_tool_config,
+    _parse_tool_inputs,
+    verified_binding_facts,
+)
 from infrastructure.nl2agent_draft_validation import (
     AGENT_DRAFT_FIELD_ORDER,
     Nl2AgentCompletionError as Nl2AgentCompletionError,
@@ -27,7 +34,6 @@ from management.db.agent.repository import query_all_agent_info_by_tenant_id, up
 from management.db.skill.repository import query_enabled_skill_instances
 from management.db.tool.repository import query_all_enabled_tool_instances, query_all_tools
 from management.services.agent.authorization import require_agent_draft_edit
-from management.services.agent.runtime_inputs import runtime_input_contract as _runtime_input_contract
 from management.services.knowledge_base.recommendation import (
     MANAGED_KNOWLEDGE_NAMES, load_visible_knowledge, merge_selection, rank_knowledge, selection_values,
 )
@@ -138,42 +144,6 @@ def _normalize_labels(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(label) for label in value if label is not None]
-
-
-def _collapse_whitespace(value: str) -> str:
-    return re.sub(r"\s+", " ", value).strip()
-
-
-def _normalize_input_strings(value: Any) -> Any:
-    if isinstance(value, str):
-        return _collapse_whitespace(value)
-    if isinstance(value, dict):
-        return {
-            key: _normalize_input_strings(item)
-            for key, item in value.items()
-        }
-    if isinstance(value, (list, tuple)):
-        return [_normalize_input_strings(item) for item in value]
-    return value
-
-
-def _parse_tool_inputs(value: Any) -> dict[str, Any]:
-    if isinstance(value, dict):
-        parsed = value
-    elif isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError:
-            try:
-                parsed = ast.literal_eval(value)
-            except (SyntaxError, ValueError):
-                return {}
-    else:
-        return {}
-
-    if not isinstance(parsed, dict):
-        return {}
-    return _normalize_input_strings(parsed)
 
 
 def _build_tool_document(tool: dict[str, Any]) -> str:
@@ -347,64 +317,6 @@ def _flatten_resource_text(value: Any, *, limit: int = 4000) -> list[str]:
 
     visit(value)
     return values
-
-
-def _normalize_frontend_param_type(value: Any) -> str:
-    return {
-        "integer": "number",
-        "float": "number",
-        "number": "number",
-        "boolean": "boolean",
-        "array": "array",
-        "object": "object",
-    }.get(str(value), "string")
-
-
-def _normalize_tool_config(params: Any) -> list[dict[str, Any]]:
-    if not isinstance(params, list):
-        return []
-    normalized: list[dict[str, Any]] = []
-    for param in params:
-        if not isinstance(param, dict) or not str(param.get("name") or "").strip():
-            continue
-        item = {
-            "name": str(param["name"]),
-            "type": _normalize_frontend_param_type(param.get("type")),
-            "required": not bool(param.get("optional")),
-            "value": param.get("default"),
-            "description": str(param.get("description") or ""),
-            "description_zh": str(param.get("description_zh") or ""),
-        }
-        if param.get("depends_on") is not None:
-            item["depends_on"] = str(param["depends_on"])
-        normalized.append(item)
-    return normalized
-
-
-def _normalize_skill_config(skill: dict[str, Any]) -> list[dict[str, Any]]:
-    schemas = skill.get("config_schemas")
-    defaults = skill.get("config_values")
-    if not isinstance(schemas, list):
-        return []
-    default_values = defaults if isinstance(defaults, dict) else {}
-    normalized: list[dict[str, Any]] = []
-    for schema in schemas:
-        if not isinstance(schema, dict) or not str(schema.get("name") or "").strip():
-            continue
-        item = dict(schema)
-        item["name"] = str(schema["name"])
-        item["type"] = _normalize_frontend_param_type(schema.get("type"))
-        item["required"] = bool(
-            schema.get("required", not bool(schema.get("optional")))
-        )
-        if item["name"] in default_values:
-            item["value"] = default_values[item["name"]]
-        elif "value" not in item and "default" in item:
-            item["value"] = item["default"]
-        item.pop("optional", None)
-        item.pop("default", None)
-        normalized.append(item)
-    return normalized
 
 
 async def _load_installed_resource_catalog(
@@ -1277,20 +1189,6 @@ def _requires_policy_clarification(query: str) -> bool:
 
 
 
-def _bound_config_ready(resource: dict, values: Any) -> bool:
-    values = values if isinstance(values, dict) else {}
-    for param in resource["config"]:
-        if not param.get("required"):
-            continue
-        value = values.get(param["name"], param.get("value"))
-        if value is None or value == "" or value == []:
-            return False
-    for name, field in (("aidp_search", "kds_list"), ("knowledge_base_search", "index_names")):
-        if name in resource.get("names", []) and not selection_values(values.get(field)):
-            return False
-    return True
-
-
 async def _load_verified_nl2agent_state(
     *,
     agent_id: int,
@@ -1307,8 +1205,6 @@ async def _load_verified_nl2agent_state(
         tenant_id=tenant_id,
         user_id=user_id,
     )
-    by_ref = {item["candidate_ref"]: item for item in catalog}
-    facts: list[dict[str, Any]] = []
     tools = query_all_enabled_tool_instances(
         agent_id=agent_id,
         tenant_id=tenant_id,
@@ -1319,36 +1215,7 @@ async def _load_verified_nl2agent_state(
         tenant_id=tenant_id,
         version_no=0,
     )
-    for instance in tools:
-        tool_id = instance.get("tool_id")
-        resource = by_ref.get(f"tool:{tool_id}")
-        if resource is None:
-            continue
-        params = instance.get("params")
-        if not _bound_config_ready(resource, params):
-            continue
-        facts.append({
-            "resource_type": "tool",
-            "resource_id": tool_id,
-            "name": resource["name"],
-            "description": resource["description"],
-            "runtime_inputs": _runtime_input_contract(resource, set(params) if isinstance(params, dict) else set()),
-        })
-    for instance in skills:
-        skill_id = instance.get("skill_id")
-        resource = by_ref.get(f"skill:{skill_id}")
-        if resource is None:
-            continue
-        if not _bound_config_ready(resource, instance.get("config_values")):
-            continue
-        facts.append({
-            "resource_type": "skill",
-            "resource_id": skill_id,
-            "name": resource["name"],
-            "description": resource["description"],
-            "runtime_inputs": [],
-        })
-    facts.sort(key=lambda item: (item["resource_type"], item["resource_id"]))
+    facts = verified_binding_facts(catalog, tools, skills, config_ready=_bound_config_ready)
     if include_binding_revision:
         from services.nl2agent_prompt_service import binding_revision
 

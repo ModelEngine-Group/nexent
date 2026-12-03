@@ -1,7 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import logging
-from contextlib import contextmanager
 from typing import List, Optional, Sequence, Tuple
 from sqlalchemy import String, and_, cast, func, or_, text, tuple_, update
 from sqlalchemy.orm import aliased
@@ -9,6 +8,7 @@ from sqlalchemy.orm import aliased
 from infrastructure.rdb.agent_snapshot_records import read_child_agent_relations, resolve_child_agent_version
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id as search_agent_info_by_agent_id
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.nl2agent_drafts import agent_draft_operation_lock as _shared_agent_draft_operation_lock
 from infrastructure.rdb.orm import as_dict, filter_property
 from management.db.models import AgentInfo, ToolInstance, AgentRelation, AgentVersion
 from management.db.agent.version import query_current_version_no
@@ -21,20 +21,8 @@ from management.utils.serialization import convert_list_to_string
 logger = logging.getLogger("agent_db")
 
 
-@contextmanager
 def agent_draft_operation_lock(agent_id: int, tenant_id: str, operation: str):
-    """Serialize recoverable draft operations across processes without waiting.
-
-    The owning transaction releases the advisory lock even after process failure.
-    This is separate from row locks so existing conditional update helpers can
-    commit on their own connections while the operation remains serialized.
-    """
-    with get_db_session() as session:
-        acquired = session.execute(
-            text("SELECT pg_try_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
-            {"lock_key": f"agent-draft:{tenant_id}:{agent_id}:{operation}"},
-        ).scalar()
-        yield bool(acquired)
+    return _shared_agent_draft_operation_lock(agent_id, tenant_id, operation, sessions=get_db_session)
 
 
 def _enforce_tenant_agent_limit(session, tenant_id: str) -> None:
