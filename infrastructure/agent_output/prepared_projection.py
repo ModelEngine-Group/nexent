@@ -18,6 +18,13 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
+class ProjectedRun:
+    assistant_message_id: int
+    status: str
+    chunks: int
+
+
+@dataclass(frozen=True)
 class AssistantHistoryOutput:
     projection: AssistantMessageProjection
     answer: str

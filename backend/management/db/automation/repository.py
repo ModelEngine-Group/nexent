@@ -10,6 +10,7 @@ from contracts.errors.exceptions import AutomationNotFoundError
 from infrastructure.rdb.automation_execution import (
     _owned_tasks as _owned_tasks,
     cancel_run as cancel_run,
+    finish_prepared_run as finish_prepared_run,
     get_run as get_run,
     get_task as get_task,
     lease_is_unexpired as lease_is_unexpired,
@@ -621,44 +622,6 @@ def list_pending_projections(after_run_id: int, limit: int) -> list[dict]:
             ).order_by(run.run_id).limit(limit)
         )
         return [as_dict(row) for row in rows]
-
-
-def finish_prepared_run(run: dict, run_values: dict, task_values: dict) -> dict | None:
-    """Advance the task and finish its projected run atomically."""
-    task_model, run_model = AgentAutomationTask, AgentAutomationRun
-    user_id, tenant_id = run["user_id"], run["tenant_id"]
-    scheduled = run["trigger_type"] == "SCHEDULED"
-    with get_db_session() as session:
-        task = session.scalar(select(task_model).where(
-            task_model.task_id == run["task_id"], task_model.delete_flag == "N",
-            task_model.user_id == user_id, task_model.tenant_id == tenant_id,
-            task_model.conversation_id == run["conversation_id"],
-        ).with_for_update())
-        if task is None:
-            return None
-        if scheduled and task.lock_until and task.lock_until > _utcnow():
-            if task.lock_owner != run.get("_lease_owner"):
-                return None
-        now = _utcnow()
-        updated = session.scalar(update(run_model).where(
-            run_model.run_id == run["run_id"], run_model.task_id == task.task_id,
-            run_model.user_id == user_id, run_model.tenant_id == tenant_id,
-            run_model.conversation_id == run["conversation_id"],
-            run_model.delete_flag == "N", run_model.status == run["status"],
-            run_model.projection_message_index.is_not(None),
-        ).values(**run_values, update_time=now, updated_by=user_id).returning(run_model))
-        if updated is None:
-            return None
-        task_values = task_values.copy()
-        if task.status in ("PAUSED", "PAUSED_BY_SYSTEM"):
-            task_values["status"] = task.status
-        if not scheduled:
-            task_values = {key: task_values[key] for key in ("last_fire_at", "last_run_status", "last_error")}
-        for key, value in task_values.items():
-            setattr(task, key, value)
-        task.update_time = now
-        task.updated_by = user_id
-        return as_dict(updated)
 
 
 def claim_due_tasks(instance_id: str, batch_size: int, lease_seconds: float) -> List[Dict[str, Any]]:

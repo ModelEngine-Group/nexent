@@ -3,7 +3,6 @@
 
 import asyncio
 import logging
-from dataclasses import dataclass
 
 from contracts.agentos import (
     AgentRunReference,
@@ -14,20 +13,13 @@ from contracts.errors.exceptions import (
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
-from infrastructure.agent_output.prepared_projection import read_assistant_projection
+from infrastructure.agent_output.prepared_projection import ProjectedRun as ProjectedRun, read_assistant_projection
 from management.db.conversation.repository import persist_prepared_assistant_projection
 
 from nexent.core.concurrency import run_blocking
 
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class ProjectedRun:
-    assistant_message_id: int
-    status: str
-    chunks: int
 
 
 async def acknowledge_projection(client, reference, user_id, tenant_id):

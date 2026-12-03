@@ -23,6 +23,7 @@ from gateway.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.automation_execution import prepare_run_cancellation
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
+from runtime.agentos.automation_completion import complete_manual_run
 from runtime.agentos.conversation_ingress import _management_client
 from runtime.agentos.prepared_run import start_prepared_run
 from runtime.agentos.resume import stop_run
@@ -58,7 +59,7 @@ async def _stop_local(reference: AgentStop, actor: ServicePrincipal) -> None:
         logger.warning("Unable to stop automation run_id=%s", reference.run_id)
 
 
-async def _run_manual_task(manager, prepared, actor):
+async def _run_manual_task(prepared, actor):
     snapshot = prepared.snapshot
     if snapshot is None:
         return prepared.run
@@ -66,7 +67,7 @@ async def _run_manual_task(manager, prepared, actor):
 
     async def complete(outcome):
         payload = AutomationManualCompletion(run_id=prepared.run["run_id"], reference=reference, outcome=outcome)
-        return await manager.complete_automation_run(payload, actor.user_id, actor.tenant_id)
+        return await complete_manual_run(payload, actor)
 
     deadline = asyncio.timeout(prepared.remaining_seconds)
     try:
@@ -101,8 +102,10 @@ async def run_automation_task(task_id: int, response: Response):
         prepared = await manager.prepare_automation_run(
             AutomationManualPreparation(task_id=task_id), actor.user_id, actor.tenant_id,
         )
-        run = await _run_manual_task(manager, prepared, actor)
-        return _public_result(run, response)
+        run = await _run_manual_task(prepared, actor)
+        return _public_result(jsonable_encoder(public_automation_run(run)), response)
+    except AgentAutomationError as exc:
+        raise automation_http_error(exc) from exc
     except RuntimeUpstreamError as exc:
         return _upstream_error(exc)
     except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError) as exc:

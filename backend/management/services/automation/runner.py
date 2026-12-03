@@ -19,7 +19,7 @@ from contracts.errors.exceptions import (
     RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
     RunModelControlsError, WorkbenchError,
 )
-from infrastructure.automation_execution import finish_legacy_run
+from infrastructure.automation_execution import finish_legacy_run, finish_prepared_projection, finish_prepared_run_state
 from infrastructure.automation_schedule import advance_scheduled_task
 from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation, get_prepared_projection_receipt
@@ -506,27 +506,9 @@ class AgentAutomationRunner:
         )
 
     def _finish_prepared_projection(self, run, task, projected: ProjectedRun | None):
-        extra = {"projection_message_index": None, "projection_memory_agent_id": None}
-        if projected is not None:
-            extra["assistant_message_id"] = projected.assistant_message_id
-        if run["status"] == AutomationRunStatus.CANCELED.value:
-            return self._finish_run(run, task, AutomationRunStatus.CANCELED.value, {
-                **extra, "error_message": run.get("error_message"),
-            })
-        if run["status"] == AutomationRunStatus.TIMEOUT.value:
-            updated = run
-        elif projected is not None and projected.status == "completed":
-            updated = self._finish_run(run, task, AutomationRunStatus.SUCCEEDED.value, extra)
-        else:
-            updated = self._finish_run(run, task, AutomationRunStatus.FAILED.value, {
-                **extra, "error_code": "AUTOMATION_RUN_FAILED",
-                "error_message": "AgentOS did not complete the automation run with a recoverable output.",
-            })
-        if updated["status"] == AutomationRunStatus.TIMEOUT.value:
-            updated = agent_automation_db.update_run(
-                run["run_id"], extra, run["user_id"], expected_statuses=[updated["status"]],
-            ) or updated
-        return updated
+        return finish_prepared_projection(
+            run, task, projected, finish_run=self._finish_run, store=agent_automation_db,
+        )
 
     async def cancel_for_conversation(self, conversation_id: int, user_id: str, tenant_id: str) -> None:
         for run_id in agent_automation_db.list_active_runtime_run_ids(conversation_id, user_id, tenant_id):
@@ -596,68 +578,10 @@ class AgentAutomationRunner:
         status: str,
         extra: Dict[str, Any],
     ) -> Dict[str, Any]:
-        now = _utcnow()
-        started_at = _parse_dt(run.get("started_at"))
-        duration_ms = int((now - started_at).total_seconds() * 1000)
-        run_values = {**extra, "status": status, "finished_at": now, "duration_ms": duration_ms}
-        prepared = run.get("projection_message_index") is not None
-        if prepared and status == AutomationRunStatus.CANCELED.value:
-            run_values["finished_at"] = run["finished_at"]
-            run_values["duration_ms"] = int((_parse_dt(run["finished_at"]) - started_at).total_seconds() * 1000)
-        if not prepared:
-            updated_run = agent_automation_db.update_run(
-                run["run_id"], run_values, task["user_id"], expected_statuses=[AutomationRunStatus.RUNNING.value],
-            )
-            if not updated_run:
-                return agent_automation_db.get_run(run["run_id"], task["tenant_id"], task["user_id"]) or run
-
-        fire_count = int(task.get("fire_count") or 0)
-        next_fire_at = task.get("next_fire_at")
-        task_status = task.get("status", "ACTIVE")
-        consecutive_failures = int(task.get("consecutive_failures") or 0)
-        is_scheduled_run = run.get("trigger_type") == "SCHEDULED"
-        if is_scheduled_run:
-            fire_count, next_fire_at, task_status = self._advance_scheduled_task(task, now)
-            if status == AutomationRunStatus.SUCCEEDED.value:
-                consecutive_failures = 0
-            elif status in {AutomationRunStatus.FAILED.value, AutomationRunStatus.TIMEOUT.value}:
-                consecutive_failures += 1
-                if consecutive_failures >= 5 and next_fire_at is not None:
-                    task_status = "PAUSED_BY_SYSTEM"
-
-        current_task = agent_automation_db.get_task(
-            task["task_id"],
-            task["tenant_id"],
-            task["user_id"],
+        return finish_prepared_run_state(
+            run, task, status, extra, store=agent_automation_db, clock=_utcnow,
+            advance_schedule=self._advance_scheduled_task,
         )
-        if current_task and current_task.get("status") in {
-            "PAUSED",
-            "PAUSED_BY_SYSTEM",
-        }:
-            task_status = current_task["status"]
-
-        task_values = {
-            "status": task_status,
-            "last_fire_at": now,
-            "last_run_status": status,
-            "last_error": extra.get("error_message"),
-            "consecutive_failures": consecutive_failures,
-            "fire_count": fire_count,
-            "next_fire_at": next_fire_at,
-            "lock_owner": None,
-            "lock_until": None,
-        }
-        if prepared:
-            return (agent_automation_db.finish_prepared_run(run, run_values, task_values)
-                    or agent_automation_db.get_run(run["run_id"], task["tenant_id"], task["user_id"])
-                    or run)
-        self._update_task_state(
-            task,
-            task_values,
-            str(run.get("trigger_type") or "SCHEDULED"),
-            run.get("_lease_owner"),
-        )
-        return updated_run or run
 
     @staticmethod
     def _update_task_state(

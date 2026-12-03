@@ -26,6 +26,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb import automation_execution as store
 from infrastructure.rdb.automation_ownership import AgentAutomationRun, AgentAutomationTask
 from management.api.agent import automation_ingress
+from runtime.agentos import automation_completion
 from runtime.api import agent_automation
 
 PATH = "/api/agent/automations/runs/42/cancel"
@@ -42,7 +43,7 @@ RUN_ID = "a" * 32
     (None, 0, "timeout"),
 ])
 async def test_manual_admission_classifies_known_rejections_and_stops_on_deadline(mocker, failure, remaining, outcome):
-    manager = SimpleNamespace(complete_automation_run=AsyncMock(return_value={"status": "terminal"}))
+    complete = mocker.patch.object(agent_automation, "complete_manual_run", return_value={"status": "terminal"})
     reference = AgentRunReference(run_id=RUN_ID, conversation_id=7)
     run = {"run_id": 42, "status": "RUNNING"}
     prepared = SimpleNamespace(run=run, snapshot=reference, remaining_seconds=remaining)
@@ -55,15 +56,15 @@ async def test_manual_admission_classifies_known_rejections_and_stops_on_deadlin
         mocker.patch.object(agent_automation, "start_prepared_run", side_effect=failure)
     stop = mocker.patch.object(agent_automation, "stop_run", side_effect=HTTPException(404))
 
-    result = await agent_automation._run_manual_task(manager, prepared, ACTOR)
+    result = await agent_automation._run_manual_task(prepared, ACTOR)
 
     if outcome is None:
         assert result is run
-        manager.complete_automation_run.assert_not_awaited()
+        complete.assert_not_awaited()
     else:
         assert result == {"status": "terminal"}
-        manager.complete_automation_run.assert_awaited_once_with(
-            AutomationManualCompletion(run_id=42, reference=reference, outcome=outcome), "actor", "tenant",
+        complete.assert_awaited_once_with(
+            AutomationManualCompletion(run_id=42, reference=reference, outcome=outcome), ACTOR,
         )
     if outcome == "timeout":
         stop.assert_awaited_once_with(AgentStop(**reference.model_dump(), prevent_start=True), ACTOR)
@@ -74,16 +75,16 @@ async def test_manual_admission_classifies_known_rejections_and_stops_on_deadlin
 @pytest.mark.asyncio
 @pytest.mark.parametrize("receipt", [None, AgentRunReference(run_id="b" * 32, conversation_id=7)])
 async def test_manual_task_does_not_complete_when_no_owned_admission_exists(mocker, receipt):
-    manager = SimpleNamespace(complete_automation_run=AsyncMock())
+    complete = mocker.patch.object(agent_automation, "complete_manual_run")
     reference = AgentRunReference(run_id=RUN_ID, conversation_id=7)
     run = {"run_id": 42, "status": "RUNNING"}
     prepared = SimpleNamespace(run=run, snapshot=reference if receipt else None, remaining_seconds=10)
     start = mocker.patch.object(agent_automation, "start_prepared_run", return_value=receipt)
 
-    assert await agent_automation._run_manual_task(manager, prepared, ACTOR) is run
+    assert await agent_automation._run_manual_task(prepared, ACTOR) is run
 
     assert start.await_count == int(receipt is not None)
-    manager.complete_automation_run.assert_not_awaited()
+    complete.assert_not_awaited()
 
 
 @pytest.mark.parametrize(("failure", "status"), [
@@ -214,7 +215,7 @@ def test_runtime_cancels_owned_automation_with_no_management_route(monkeypatch, 
         assert (task["status"], task["fire_count"], task["lock_owner"]) == ("ACTIVE", 0, "test-scheduler")
 
 
-def test_runtime_admits_manual_automation_before_management_projects(monkeypatch, mocker):
+def test_runtime_admits_manual_automation_then_completes_locally(monkeypatch, mocker):
     monkeypatch.setattr(environment, "JWT_SECRET", "automation-manual-test")
     management = FastAPI(root_path="/api")
     management.include_router(automation_ingress.router)
@@ -247,14 +248,16 @@ def test_runtime_admits_manual_automation_before_management_projects(monkeypatch
     start = AsyncMock(return_value=reference)
     monkeypatch.setattr(agent_automation, "start_prepared_run", start)
 
-    async def complete(payload, user_id, tenant_id):
+    async def complete(payload, actor):
         start.assert_awaited_once_with(snapshot, ACTOR)
         assert payload == AutomationManualCompletion(run_id=42, reference=reference, outcome="project")
-        assert (user_id, tenant_id) == ("actor", "tenant")
+        assert actor == ACTOR
         return terminal
 
     project = AsyncMock(side_effect=complete)
-    monkeypatch.setattr(automation_ingress.agent_automation_runner, "complete_manual_run", project)
+    monkeypatch.setattr(agent_automation, "complete_manual_run", project)
+    remote = mocker.patch.object(automation_ingress.agent_automation_runner, "complete_manual_run",
+                                 side_effect=AssertionError("Runtime must finish the run locally"))
     path = "/api/agent/automations/8/run"
     identity = {"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id}
     with TestClient(runtime) as client:
@@ -266,3 +269,97 @@ def test_runtime_admits_manual_automation_before_management_projects(monkeypatch
     task_lookup.assert_called_once_with(8, "tenant", "actor")
     stage.assert_awaited_once_with(task)
     project.assert_awaited_once()
+    remote.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("outcome", "in_status", "expected"), [
+    ("project", "RUNNING", "SUCCEEDED"),
+    ("skipped", "RUNNING", "SKIPPED"),
+    ("rejected", "RUNNING", "FAILED"),
+    ("timeout", "RUNNING", "TIMEOUT"),
+    ("timeout", "CANCELED", "CANCELED"),
+    ("project", "CANCELED", "CANCELED"),
+])
+async def test_manual_completion_updates_local_state_with_an_owned_receipt(
+    mocker, cancellation_database, outcome, in_status, expected,
+):
+    async def inline(_task, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    mocker.patch.object(automation_completion, "_io", side_effect=inline)
+    receipt = mocker.patch.object(automation_completion, "get_prepared_projection_receipt", return_value=(32, "completed"))
+    ack = mocker.patch.object(automation_completion, "acknowledge_projection")
+    now = datetime.now(timezone.utc)
+    with cancellation_database() as session:
+        session.add(AgentAutomationTask(
+            task_id=8, tenant_id="tenant", user_id="actor", conversation_id=7, agent_id=5,
+            title="test", instruction="run", status="PAUSED", source="MANUAL",
+            schedule_mode="ONCE", schedule_rule_type="AT", timezone="UTC", schedule_config={},
+            fire_count=7, timeout_seconds=60, overlap_policy="SKIP", misfire_policy="SKIP",
+        ))
+        session.add(AgentAutomationRun(
+            run_id=42, task_id=8, tenant_id="tenant", user_id="actor", conversation_id=7,
+            runtime_run_id=RUN_ID, projection_message_index=2, scheduled_fire_at=now,
+            started_at=now, finished_at=now if in_status == "CANCELED" else None,
+            trigger_type="MANUAL", status=in_status,
+        ))
+    reference = AgentRunReference(run_id=RUN_ID, conversation_id=7)
+    completion = AutomationManualCompletion(run_id=42, reference=reference, outcome=outcome)
+    with pytest.raises(automation_completion.AutomationNotFoundError):
+        await automation_completion.complete_manual_run(completion, ServicePrincipal("actor", "other"))
+    with pytest.raises(automation_completion.AutomationNotFoundError):
+        await automation_completion.complete_manual_run(
+            completion.model_copy(update={"reference": AgentRunReference(run_id="b" * 32, conversation_id=7)}), ACTOR,
+        )
+    result = await automation_completion.complete_manual_run(completion, ACTOR)
+    retry = await automation_completion.complete_manual_run(completion, ACTOR)
+
+    assert result["status"] == retry["status"] == expected
+    task = store.get_task(8, "tenant", "actor")
+    assert (task["status"], task["fire_count"]) == ("PAUSED", 7)
+    if outcome == "project":
+        assert result["assistant_message_id"] == retry["assistant_message_id"] == 32
+        assert receipt.call_count == 1
+        ack.assert_awaited_once_with(reference, ACTOR)
+    else:
+        receipt.assert_not_called()
+        ack.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_local_automation_projection_persists_output_before_acknowledging(mocker):
+    calls = []
+    reference = AgentRunReference(run_id=RUN_ID, conversation_id=7)
+    run = {"projection_message_index": 5, "projection_memory_agent_id": 8, "user_message_id": 41}
+    mocker.patch.object(automation_completion, "get_prepared_projection_receipt", return_value=None)
+    resume = mocker.patch.object(automation_completion, "resume_run", return_value=object())
+    projection = SimpleNamespace(units=[], search_records=[], image_urls=[], automation_proposals=[])
+
+    async def read_output(read, expected_reference, user_id, tenant_id):
+        assert (expected_reference, user_id, tenant_id) == (reference, ACTOR.user_id, ACTOR.tenant_id)
+        await read(reference, user_id, tenant_id)
+        return SimpleNamespace(projection=projection, answer="reply", status="completed", chunks=4,
+                               skill_files=[], checkpoints=[])
+
+    async def inline(_task, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    def persist(**kwargs):
+        assert kwargs["message_source"].value == "AUTOMATION"
+        assert (kwargs["memory_agent_id"], kwargs["memory_source_message_id"]) == (8, 41)
+        assert kwargs["message_content"] == "reply"
+        calls.append("commit")
+        return 44
+
+    async def ack(*_):
+        calls.append("ack")
+
+    mocker.patch.object(automation_completion, "_io", side_effect=inline)
+    mocker.patch.object(automation_completion, "read_assistant_projection", side_effect=read_output)
+    mocker.patch.object(automation_completion, "persist_prepared_assistant_projection", side_effect=persist)
+    mocker.patch.object(automation_completion, "acknowledge_projection", side_effect=ack)
+    result = await automation_completion._project(reference, run, ACTOR)
+    assert result == automation_completion.ProjectedRun(44, "completed", 4)
+    resume.assert_awaited_once_with(reference, ACTOR)
+    assert calls == ["commit", "ack"]
