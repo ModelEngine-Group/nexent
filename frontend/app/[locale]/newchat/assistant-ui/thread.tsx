@@ -60,7 +60,6 @@ import {
   useAui,
   useAuiState,
 } from "@assistant-ui/react";
-import { Sources } from "../ui/sources";
 import { SourcesPanel } from "../ui/sources-panel";
 import { ConversationArtifactsPanel } from "../ui/artifacts-panel";
 import { ConversationToolbar } from "./conversation-toolbar";
@@ -1700,6 +1699,7 @@ const AssistantMessage: FC<{
         </header>
         <MessagePrimitive.GroupedParts
           groupBy={(part) => {
+            if (part.type === "source") return [];
             // Sub-agent parts first enter a shared calls summary, then a
             // run-specific group. Distinct `runId` suffixes keep repeated or
             // parallel invocations as separate cards inside the summary.
@@ -1736,9 +1736,7 @@ const AssistantMessage: FC<{
                   ? ["group-chainOfThought", "group-execution-code"]
                   : part.type === "tool-call"
                     ? ["group-chainOfThought", "group-tool"]
-                    : part.type === "source"
-                      ? ["group-source"]
-                      : ["group-default"];
+                    : ["group-default"];
             if (subagentId !== undefined) {
               const groupKey =
                 `group-subagent-${subagentId}-${runId ?? "unknown"}` as const;
@@ -1825,15 +1823,6 @@ const AssistantMessage: FC<{
               }
               case "group-execution-code":
                 return <div data-slot="aui_execution-code">{children}</div>;
-              case "group-source":
-                return (
-                  <SourceGroupButton
-                    indices={
-                      (part as typeof part & { indices?: unknown[] }).indices ??
-                      []
-                    }
-                  />
-                );
               case "group-default":
                 return <>{children}</>;
               case "text": {
@@ -1907,10 +1896,7 @@ const AssistantMessage: FC<{
               case "indicator":
                 return <AssistantWorkingIndicator />;
               case "source":
-                if ((part as SourcePartLike).isImage) {
-                  return <GlobalSearchImage source={part as SourcePartLike} />;
-                }
-                return <Sources {...part} />;
+                return false;
               case "data":
                 if (
                   (part as typeof part & { name?: string }).name ===
@@ -1988,6 +1974,7 @@ const AssistantMessage: FC<{
             }
           }}
         </MessagePrimitive.GroupedParts>
+        <SearchResultsButton />
         {nl2a?.content.subtype === "requirement_resources" ? (
           <InstalledResourceBindingCard
             key={nl2a.content.card_id}
@@ -2274,15 +2261,6 @@ const GlobalSearchImage: FC<{ source: SourcePartLike }> = ({ source }) => {
 };
 
 /**
- * Trigger button rendered in place of the inline source chips. The actual
- * content is hidden until the user opens the side panel so a search run that
- * produced many sources doesn't push the assistant message around.
- */
-interface SourceGroupButtonProps {
-  indices: readonly number[];
-}
-
-/**
  * Renders the tool-style summary for all sub-agent invocations in a message.
  * Each invocation is counted once by runId while its existing nested card
  * remains responsible for the task details and streamed execution content.
@@ -2439,13 +2417,13 @@ const SubAgentGroupRenderer: FC<{
   );
 };
 
-const SourceGroupButton: FC<SourceGroupButtonProps> = ({ indices }) => {
+const SearchResultsButton: FC = () => {
   const { t } = useTranslation();
   const { messageId, sources, images } = useMessageSources();
   const total = sources.length + images.length;
 
   const { toggle, selection, isOpen } = useSourcesPanel();
-  const groupId = indices.length > 0 ? indices.join(",") : "default";
+  const groupId = "search-results";
   const isActive =
     isOpen &&
     selection !== null &&
@@ -2473,11 +2451,8 @@ const SourceGroupButton: FC<SourceGroupButtonProps> = ({ indices }) => {
         aria-pressed={isActive}
         className="aui-source-group-button inline-flex items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-accent/50"
       >
-        <span
-          aria-hidden
-          className="inline-flex items-center gap-1 text-muted-foreground"
-        >
-          <FileTextIcon className="size-3.5" />
+        <span className="inline-flex items-center gap-1 text-muted-foreground">
+          <FileTextIcon className="size-3.5" aria-hidden />
           {t("chat.thread.searchResults")}
         </span>
         <span className="text-foreground">
