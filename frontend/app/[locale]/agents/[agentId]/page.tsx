@@ -13,12 +13,13 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Spin, Tooltip } from "antd";
+import { App, Button, Spin, Tag, Tooltip } from "antd";
 import {
   History,
   RefreshCw,
   Sparkles,
   ArrowLeft,
+  Tag as TagIcon,
   X,
 } from "lucide-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -49,8 +50,8 @@ import { useAgentInfo } from "@/hooks/agent/useAgentInfo";
 import { useAgentEditorDraft } from "@/hooks/agent/useAgentEditorDraft";
 import { draftLoadErrorMessage } from "./draftLoadErrorMessage";
 import { useAgentVersionDetail } from "@/hooks/agent/useAgentVersionDetail";
-import { useAgentVersionList } from "@/hooks/agent/useAgentVersionList";
 import { searchAgentInfo } from "@/services/agentConfigService";
+import type { Agent } from "@/types/agentConfig";
 import log from "@/lib/logger";
 import { canReturnToAgentEditorReferrer } from "@/lib/agentEditorNavigation";
 import type {
@@ -78,6 +79,7 @@ function resolveDraftFocusTarget(
 
 interface PanelCardProps {
   title: string;
+  titleSuffix?: ReactNode;
   children: ReactNode;
   className?: string;
   headerClassName?: string;
@@ -92,6 +94,7 @@ interface PanelCardProps {
 
 function PanelCard({
   title,
+  titleSuffix,
   children,
   className = "",
   headerClassName = "",
@@ -113,22 +116,25 @@ function PanelCard({
           data-testid={headerTestId}
           className={`flex min-h-12 shrink-0 items-center justify-between border-b border-gray-200 px-4 ${headerClassName}`}
         >
-          <div
-            className={
-              headerTestId === "agent-config-page-tabs"
-                ? "flex h-10 min-w-[140px] max-w-full items-center gap-2 rounded-lg bg-white px-3 [font-family:'HarmonyOS_Sans_SC',sans-serif]"
-                : "flex min-w-0 items-center gap-2"
-            }
-          >
-            {headerTestId === "agent-config-page-tabs" && leftAction}
-            {icon}
-            <h3
-              title={title}
-              className="min-w-0 truncate text-sm font-normal leading-[22px] text-[#191919]"
+          <div className="flex min-w-0 max-w-full items-center gap-2">
+            <div
+              className={
+                headerTestId === "agent-config-page-tabs"
+                  ? "flex h-10 min-w-[140px] items-center gap-2 rounded-lg bg-white px-3 [font-family:'HarmonyOS_Sans_SC',sans-serif]"
+                  : "flex min-w-0 items-center gap-2"
+              }
             >
-              {title}
-            </h3>
-            {headerTestId !== "agent-config-page-tabs" && leftAction}
+              {headerTestId === "agent-config-page-tabs" && leftAction}
+              {icon}
+              <h3
+                title={title}
+                className="min-w-0 truncate text-sm font-normal leading-[22px] text-[#191919]"
+              >
+                {title}
+              </h3>
+              {headerTestId !== "agent-config-page-tabs" && leftAction}
+            </div>
+            {titleSuffix}
           </div>
           {rightAction}
         </div>
@@ -139,9 +145,13 @@ function PanelCard({
 }
 
 function AgentSetupContent({
+  agentInfo,
+  refetchAgentInfo,
   onBack,
   onManageVersions,
 }: {
+  agentInfo: Agent | null;
+  refetchAgentInfo: () => Promise<Agent | null>;
   onBack: () => void;
   onManageVersions: () => void;
 }) {
@@ -184,18 +194,23 @@ function AgentSetupContent({
     Number.isInteger(requestedAgentId) &&
     requestedAgentId > 0 &&
     requestedAgentId !== currentAgentId;
-  const { agentInfo, refetch: refetchAgentInfo } = useAgentInfo(currentAgentId);
-  const { total } = useAgentVersionList(currentAgentId);
-  const shouldFetchVersionDetail = !isRequestedAgentLoading && total > 0;
+  const currentVersionNo =
+    Number(agentInfo?.id) === currentAgentId
+      ? (agentInfo?.current_version_no ?? 0)
+      : 0;
+  const shouldFetchVersionDetail =
+    !isRequestedAgentLoading && currentVersionNo > 0;
   const { agentVersionDetail } = useAgentVersionDetail(
     currentAgentId,
-    agentInfo?.current_version_no ?? null,
+    currentVersionNo || null,
     shouldFetchVersionDetail
   );
-  const currentVersionName = agentInfo?.current_version_no
-    ? agentVersionDetail?.version.version_name ||
-      `V${agentInfo.current_version_no}`
+  const currentVersionName = shouldFetchVersionDetail
+    ? agentVersionDetail?.version.version_name?.trim() || `V${currentVersionNo}`
     : null;
+  const currentVersionLabel = currentVersionName
+    ? `${t("agent.version.current")}: ${currentVersionName}`
+    : undefined;
   const permissionReadOnly = useAgentStore((state) => state.isReadOnly);
   const {
     agentId: flowAgentId,
@@ -487,6 +502,19 @@ function AgentSetupContent({
                     agentInfo?.name ||
                     t("agent.page.panel.config"),
                 })}
+                titleSuffix={
+                  currentVersionName && (
+                    <Tag
+                      color="blue"
+                      icon={<TagIcon size={12} aria-hidden="true" />}
+                      className="!m-0 min-w-0 max-w-[45%] shrink-0 truncate"
+                      title={currentVersionLabel}
+                      aria-label={currentVersionLabel}
+                    >
+                      {currentVersionName}
+                    </Tag>
+                  )
+                }
                 className={"flex-1"}
                 headerClassName="min-h-16 flex-wrap gap-x-3 gap-y-2 border-[#dfdfdf] px-6 py-3"
                 leftAction={
@@ -519,14 +547,12 @@ function AgentSetupContent({
                       closeDebug();
                       setIsPublicationVisible(true);
                     }}
-                    published={Boolean(agentInfo?.current_version_no)}
+                    published={currentVersionNo > 0}
                     actionAreaRef={actionAreaRef}
                     versionAction={
                       <Tooltip
                         title={
-                          currentVersionName
-                            ? `${t("agent.version.current")}: ${currentVersionName}`
-                            : t("agent.version.manage")
+                          currentVersionLabel ?? t("agent.version.manage")
                         }
                       >
                         <Button
@@ -659,6 +685,8 @@ export default function AgentEditor() {
       <div className="min-h-0 flex-1">
         <Nl2AgentFlowProvider>
           <AgentSetupContent
+            agentInfo={agentInfo}
+            refetchAgentInfo={refetchAgentInfo}
             onBack={() => {
               isReturningRef.current = true;
               reset();

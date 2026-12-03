@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 import { useMemo, useState } from "react";
 import {
@@ -597,8 +599,10 @@ export function VersionCardItem({
           release_note: version.release_note,
         }}
         onUpdated={() => {
-          // Refresh version list using the proper invalidate function
           invalidateAgentVersionList();
+          void queryClient.invalidateQueries({
+            queryKey: ["agentVersionDetail", agentId, version.version_no],
+          });
         }}
       />
     </div>

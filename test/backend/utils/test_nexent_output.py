@@ -72,6 +72,26 @@ def test_tools_keep_empty_arguments_errors_and_provider_association(invocation):
     assert result["provider_call_id"] == "provider" and result["is_error"]
 
 
+def test_skill_error_text_is_identical_in_live_and_restored_tool_results():
+    text = "Tool execution error: certificate verify failed\n\nstdout:\nstarting render\n"
+    events = [
+        event("tool", 1, local_call_id="call", tool_name="run_skill_script", provider_call_id="provider"),
+        event("tool_result", 2, local_call_id="call", provider_call_id="provider", result=text, is_error=True),
+        body(3),
+        terminal(4),
+    ]
+    adapter = NexentOutputAdapter()
+    live = [item for entry in events for item in adapter.push(entry) if item["type"] == "execution_logs"]
+    restored, status = normalize_nexent_history(saved(events), "completed")
+    restored_result = [item for item in restored if item["type"] == "execution_logs"]
+    assert status == "completed"
+    assert len(live) == len(restored_result) == 1
+    for result in [live[0], restored_result[0]]:
+        assert result["content"] == text
+        assert result["provider_call_id"] == "provider"
+        assert result["is_error"] is True
+
+
 @pytest.mark.parametrize("fault,expected", [("missing", "NEXENT_TERMINAL_MISSING"),
     ("duplicate", "NEXENT_OUTPUT_AFTER_TERMINAL"), ("order", "NEXENT_OUTPUT_ORDER_INVALID"),
     ("unpaired", "NEXENT_TOOL_RESULT_UNPAIRED"), ("invalid", "NEXENT_TERMINAL_INVALID")])

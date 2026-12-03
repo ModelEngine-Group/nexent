@@ -6,6 +6,7 @@ case:
   feature_id: CHAT-TRAJECTORY
   requirement_ids:
   - CHAT-TRAJECTORY-IMPORT-EXPORT-20261117
+  - CHAT-TRAJECTORY-FINISH-ONLY-CAPTURE-20261202
   business_rule_ids:
   - TRJ-RULE-010
   - TRJ-RULE-011
@@ -44,11 +45,15 @@ case:
   - order: 4
     action: 向POST /trajectory/import上传原会话目录ZIP，目标无来源实体；测试meta版本、丢失JSONL、长度/hash及源路径归属不一致，正常请求及取消后检查暂存。
     expected: 仅合法meta与原JSONL被接收，完整节点和内嵌正文作为有界JSON返回页面，包内身份不能授权或覆盖运行目录；无效包422、超限413，响应private,no-store，请求完成/取消后临时文件释放，无持久档案。
+  - order: 5
+    action: 导出同时含正常归档及零字节中断归档的同一会话，再向无来源实体的Ops服务上传此ZIP。
+    expected: 归档保留校验一致的零字节文件；导入返回部分采集的无节点轮次及另一轮的完整节点和正文。
   expected_results:
   - 200 application/zip，Content-Disposition安全文件名、Content-Length与private,no-store正确；原会话路径下的meta.json及其引用的.otlp.jsonl包含全部可读归档节点和正文，不要求预先生成export_plan。
   - 401/403/404/422/413/409/503依合同明确返回，不泄漏标题/正文/路径；没有半份ZIP成功响应，临时文件回收，既有服务轨迹读取与统计保持。
   - 缺失状态明确，未发布正文不导出，长正文和历史版本/null正确；仅请求期导入解析，无持久去重、档案管理或目标租户选择。
   - 仅合法meta与原JSONL被接收，完整节点和内嵌正文作为有界JSON返回页面，包内身份不能授权或覆盖运行目录；无效包422、超限413，响应private,no-store，请求完成/取消后临时文件释放，无持久档案。
+  - 归档保留校验一致的零字节文件；导入返回部分采集的无节点轮次及另一轮的完整节点和正文。
   forbidden_side_effects:
   - 不得新增持久导入记录、数据库记录、持久档案、导入列表或业务用量，不得请求来源资源或调用模型工具。
   - 不得持久化文件到localStorage/sessionStorage/IndexedDB/Cache或Service Worker；恶意内容不得执行脚本或自动加载外链。
@@ -88,3 +93,9 @@ case:
     - 4
     expected_results:
     - 4
+  - id: AC-05
+    description: 同一原生ZIP可同时还原零字节的部分归档轮次及正常轮次，不生成虚构节点或丢失其他轮次正文。
+    steps:
+    - 5
+    expected_results:
+    - 5

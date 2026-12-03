@@ -2022,9 +2022,8 @@ export const fetchSkillFileContent = async (
   content: string;
   encoding?: string;
 }> => {
-  const encodedPath = encodeURIComponent(filePath);
   const response = await fetch(
-    `${API_ENDPOINTS.skills.fileContent(skillName, encodedPath)}`,
+    API_ENDPOINTS.skills.fileContent(skillName, filePath),
     {
       headers: getAuthHeaders(),
     }

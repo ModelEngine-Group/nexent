@@ -7,6 +7,8 @@ export type McpCatalogService =
       name: string;
       type: "container" | "remote";
       group_ids: number[] | null;
+      /** DB-derived tool directory; monitoring filters never live-connect. */
+      tool_names?: string[];
     }
   | {
       service_id: null;
@@ -14,6 +16,7 @@ export type McpCatalogService =
       type: "builtin";
       instance_count?: number;
       group_ids: number[] | null;
+      tool_names?: string[];
     };
 
 export type McpServerType =
@@ -24,6 +27,8 @@ export interface McpServiceFilter {
   name: string;
   type: McpServerType | null;
   group_ids?: number[] | null;
+  /** DB-derived tool directory carried by monitoring catalog entries. */
+  tool_names?: string[];
 }
 
 export interface McpMonitoringSelection extends MonitoringDateScope {

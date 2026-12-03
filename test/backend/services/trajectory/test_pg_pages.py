@@ -1,11 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Database-backed page snapshots and facets enforce bounds and trusted scopes."""
+"""Fresh database-backed pages and facet cursors enforce bounds and trusted scopes."""
 
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 from ops.services.trajectory.access import Actor
-from ops.services.trajectory.cache import ByteCache
 from ops.services.trajectory.pg_collection import facets, records
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
 
@@ -16,14 +15,13 @@ ACTOR = Actor("admin", "t", "OPS")
 def service():
     instance = Mock(max_candidates=100)
     instance.references = ReferenceStore()
-    instance.queries = ByteCache()
     instance.catalog.actor_active.return_value = True
     instance.catalog.tenants.return_value = ["t", "v"]
     instance.catalog.names.return_value = {"t": "Tenant", "v": "Second"}
     instance.catalog.agent_names.return_value = {("t", "7"): "7", ("t", "8"): "Agent"}
     instance.catalog.builtin_agent_ids.return_value = set()
     instance.execution_catalog.statistics.return_value = {"complete": True}
-    instance.execution_catalog.list_records.return_value = [
+    rows = [
         {
             "tenant_id": "t",
             "user_id": "u",
@@ -34,10 +32,14 @@ def service():
         }
         for i, agent, tokens in ((1, "7", None), (2, "8", 20), (3, None, 10))
     ]
+    instance.execution_catalog.list_records.return_value = rows, len(rows)
     return instance
 
 
-def test_token_sort_places_unknown_last_and_preserves_frozen_members(service):
+def test_database_order_is_used_without_resorting_or_leaking_private_fields(service):
+    catalog = service.execution_catalog
+    (unknown, highest, lowest), total = catalog.list_records.return_value
+    catalog.list_records.return_value = [lowest, highest, unknown], total
     result = records(
         service, ACTOR, {}, sort_by="total_tokens", sort_order="asc", all_items=True
     )
@@ -45,9 +47,7 @@ def test_token_sort_places_unknown_last_and_preserves_frozen_members(service):
     assert result["items"][2]["root_agent_name"] is None
     assert result["items"][1]["root_agent_name"] == "Agent"
     assert all("_runs" not in i for i in result["items"])
-    service.queries.entries.clear()
-    with pytest.raises(QueryError, match="snapshot_reset"):
-        records(service, ACTOR, {}, query_id=result["query_id"])
+    assert "query_id" not in result
 
 
 def test_pg_records_flag_deleted_root_agents_and_keep_names(service):
@@ -63,26 +63,50 @@ def test_pg_records_flag_deleted_root_agents_and_keep_names(service):
     assert by_conversation["3"]["root_agent_deleted"] is False
 
 
-def test_pg_membership_survives_switching_cache_clients(service):
-    import fakeredis
-    from ops.services.trajectory.redis_cache import RedisByteCache
+def test_next_pg_page_enriches_and_validates_only_its_rows(service):
+    catalog = service.execution_catalog
+    service.references = Mock()
+    (first_row, later_row, _), _ = catalog.list_records.return_value
+    catalog.list_records.side_effect = [([first_row], 3), ([later_row], 10_012)]
+    filters = {"model": "model", "status": "success"}
 
-    server = fakeredis.FakeServer()
-    clients = [fakeredis.FakeRedis(server=server) for _ in range(2)]
-    try:
-        service.references = ReferenceStore(cache=RedisByteCache(clients[0], namespace="references"))
-        service.queries = RedisByteCache(clients[0], namespace="queries")
-        first = records(service, ACTOR, {}, page_size=1)
-        service.references = ReferenceStore(cache=RedisByteCache(clients[1], namespace="references"))
-        service.queries = RedisByteCache(clients[1], namespace="queries")
-        service.execution_catalog.list_records.side_effect = AssertionError("Frozen list was recomputed")
-        second = records(service, ACTOR, {}, page_size=1, page=2, query_id=first["query_id"])
-        assert first["total"] == second["total"] == 3
-        assert first["as_of"] == second["as_of"]
-        assert first["items"][0]["conversation_id"] != second["items"][0]["conversation_id"]
-    finally:
-        for client in clients:
-            client.close()
+    first = records(service, ACTOR, filters, view="conversation", page_size=1)
+    assert first["total"] == 3 and first["items"][0]["conversation_id"] == "1"
+    assert first["as_of"] and "query_id" not in first
+
+    second = records(service, ACTOR, filters, view="conversation", page_size=1, page=2)
+    assert second["total"] == 10_012 and second["items"][0]["conversation_id"] == "2"
+    assert second["as_of"] and "query_id" not in second
+    assert catalog.list_records.call_args_list == [
+        call(
+            ["t", "v"], filters, view="conversation", limit=1, offset=offset,
+            sort_by="started_at", sort_order="desc",
+        )
+        for offset in (0, 1)
+    ]
+    assert catalog.validate.call_args_list == [
+        call(["t"], [row]) for row in (first_row, later_row)
+    ]
+    assert service.catalog.agent_names.call_args_list == [
+        call(["t"], {"7"}), call(["t"], {"8"}),
+    ]
+    assert service.references.mock_calls == []
+
+
+def test_page_beyond_results_keeps_total_without_row_enrichment(service):
+    catalog = service.execution_catalog
+    catalog.list_records.return_value = [], 23
+
+    result = records(service, ACTOR, {}, page_size=10, page=4)
+
+    assert result["items"] == [] and result["total"] == 23
+    assert result["page"] == 4 and result["page_size"] == 10
+    assert catalog.list_records.call_args.kwargs["offset"] == 30
+    assert result["summary"] == {"complete": True}
+    service.catalog.names.assert_not_called()
+    service.catalog.agent_names.assert_not_called()
+    service.catalog.builtin_agent_ids.assert_not_called()
+    catalog.validate.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -101,16 +125,33 @@ def test_invalid_page_parameters_never_query_database(service, params):
     service.execution_catalog.list_records.assert_not_called()
 
 
-def test_membership_cache_and_response_size_are_bounded(service):
-    service.queries = ByteCache(max_bytes=1)
-    with pytest.raises(QueryError, match="query_membership_budget_exceeded"):
-        records(service, ACTOR, {})
-    service.queries = ByteCache(max_bytes=32 * 1024 * 1024)
-    service.execution_catalog.list_records.return_value[0]["conversation_title"] = (
+def test_response_size_is_bounded(service):
+    rows, _ = service.execution_catalog.list_records.return_value
+    rows[0]["conversation_title"] = (
         "x" * (2 * 1024 * 1024)
     )
     with pytest.raises(QueryError, match="record_page_budget_exceeded"):
         records(service, ACTOR, {}, all_items=True)
+
+
+def test_all_items_keeps_candidate_bound(service):
+    catalog = service.execution_catalog
+    rows, _ = catalog.list_records.return_value
+    catalog.list_records.return_value = rows, service.max_candidates + 1
+
+    with pytest.raises(QueryError, match="candidate_budget_exceeded"):
+        records(service, ACTOR, {}, all_items=True)
+
+    catalog.list_records.assert_called_once_with(
+        ["t", "v"],
+        {},
+        view="execution",
+        limit=service.max_candidates,
+        offset=0,
+        sort_by="started_at",
+        sort_order="desc",
+    )
+    catalog.validate.assert_not_called()
 
 
 def test_global_statistics_scope_is_rechecked_before_return(service):

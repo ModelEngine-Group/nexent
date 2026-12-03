@@ -378,10 +378,15 @@ def test_native_python_children_overlap_in_parent_workspace(monkeypatch, tmp_pat
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Run the Docker legacy workspace fixture from a Linux worker")
-@pytest.mark.parametrize("fail_generated", [False, True])
-def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch, tmp_path, fail_generated):
+@pytest.mark.parametrize(("fail_generated", "workflow"), [
+    (False, False), (True, False), (False, True),
+], ids=["chat-success", "chat-failure", "workflow-success"])
+def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch, tmp_path, fail_generated, workflow):
     import docker
 
+    from management.services.agent.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
+    from management.services.conversation.nexent_output import NexentOutputAdapter, normalize_nexent_history
+    from management.services.conversation.runtime_output import project_runtime_history
     from nexent.core.agents.sandbox import execution as sandbox
 
     name = f"jiuwen-parallel-test-{uuid4().hex[:12]}"
@@ -423,16 +428,19 @@ def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch,
             "assert Path.cwd() == Path(os.environ['NEXENT_WORKSPACE']) / 'outputs'\n"
             "label = sys.argv[2]\n"
             "output = Path(f'{label}.txt')\n"
-            "barrier = Path('.cache/parallel')\n"
-            "barrier.mkdir(parents=True, exist_ok=True)\n"
-            "(barrier / label).touch()\n"
-            "deadline = time.monotonic() + 8\n"
-            "while len(list(barrier.iterdir())) < 3:\n"
-            "    assert time.monotonic() < deadline, 'Skill subprocesses did not overlap'\n"
-            "    time.sleep(0.05)\n"
         )
+        if not workflow:
+            content += (
+                "barrier = Path('.cache/parallel')\n"
+                "barrier.mkdir(parents=True, exist_ok=True)\n"
+                "(barrier / label).touch()\n"
+                "deadline = time.monotonic() + 8\n"
+                "while len(list(barrier.iterdir())) < 3:\n"
+                "    assert time.monotonic() < deadline, 'Skill subprocesses did not overlap'\n"
+                "    time.sleep(0.05)\n"
+            )
         if fail:
-            return content + "raise RuntimeError('controlled failure')\n"
+            return content + "print('started before failure')\nraise RuntimeError('controlled failure')\n"
         content += "output.write_text(label)\n"
         if bundled:
             content += (
@@ -452,22 +460,57 @@ def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch,
         infos, outputs, state = asyncio.run(run_parallel_roots(
             monkeypatch, "native", sandbox_workspace=workspaces,
             skill_fixture=(library, script(False, fail_generated)),
+            skill_response_mode="python_workflow" if workflow else "chat",
         ))
         assert infos[0].attempt_outcome == "completed"
-        assert not list(workspaces.glob("*"))
-        assert not pool._executors and not pool._lease_owners
         calls = [event for event in outputs[0] if event["type"] == "tool_result"]
         assert {event["provider_call_id"]: event["is_error"] for event in calls} == {
             "skill-0": False, "skill-1": False, "skill-2": fail_generated,
         }
+        assert len(state["requests"]["root0"]) == 2
+        model_results = {item["tool_call_id"]: item["content"]
+                         for item in state["requests"]["root0"][1]["messages"] if item["role"] == "tool"}
+        assert {event["provider_call_id"]: event["result"] for event in calls} == model_results
+        script_ids = {event["local_call_id"] for event in calls}
+        assert not any(event["type"] == "execution_logs" and event.get("tool_call_id") in script_ids
+                       for event in outputs[0])
+        if workflow:
+            projection = NexentOutputAdapter()
+            storage = AssistantMessageProjection(persist_units=True)
+            live = []
+            for event in outputs[0]:
+                live.extend(projection.push(event))
+                storage.project(json.dumps(event))
+            live.extend(projection.close("completed"))
+            finalize_buffered_unit_fragments(storage.units)
+            _, units, invalid = project_runtime_history(infos[0].run_result.final_content, storage.units)
+            assert not invalid
+            restored, status = normalize_nexent_history([
+                {"type": unit["unit_type"], "content": unit["unit_content"], "unit_index": unit["unit_index"],
+                 "tool_call_id": unit["tool_call_id"], "invocation_id": unit["invocation_id"]}
+                for unit in units
+            ], "completed")
+            assert status == "completed"
+            for stream in (live, restored):
+                public_ids = {event["tool_call_id"] for event in stream
+                              if event["type"] == "tool" and event["tool_name"] == "run_skill_script"}
+                assert len(public_ids) == len(model_results)
+                results = [(event["provider_call_id"], event["content"]) for event in stream
+                           if event["type"] == "execution_logs" and event.get("tool_call_id") in public_ids]
+                assert sorted(results) == sorted(model_results.items())
+        if fail_generated:
+            assert "RuntimeError: controlled failure" in model_results["skill-2"]
+            assert "started before failure" in model_results["skill-2"]
+        else:
+            assert model_results["skill-2"] == "generated\n"
+        assert not list(workspaces.glob("*"))
+        assert not pool._executors and not pool._lease_owners
         assert package_copies == package_removals == [str(workspaces / "root0" / "skills")]
         expected = ["bundled-a", "bundled-b"] + ([] if fail_generated else ["generated"])
         uploads = {key: value for key, value in state["uploads"].items() if value in expected}
         assert sorted(uploads.values()) == expected
         assert all(key.endswith(f"/root0/outputs/{value}.txt") for key, value in uploads.items())
-        assert len(state["requests"]["root0"]) == 2
-        results = [item["content"] for item in state["requests"]["root0"][1]["messages"] if item["role"] == "tool"]
-        assert all(any(f"s3://fixture/{key}" in result for result in results)
+        assert all(any(f"s3://fixture/{key}" in result for result in model_results.values())
                    for key, value in uploads.items() if value.startswith("bundled"))
     finally:
         try:

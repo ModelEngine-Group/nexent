@@ -4,6 +4,7 @@
 import io
 import zipfile
 from dataclasses import replace
+from uuid import uuid4
 
 import pytest
 from ops.api import trajectory as api
@@ -100,6 +101,32 @@ def test_archive_http_import_validation(tmp_path, monkeypatch):
             assert invalid.status_code == 422
             assert "data" not in invalid.json()
         assert imported(target, b"broken").status_code == 422
+
+
+def test_archive_http_round_trips_empty_interrupted_execution(tmp_path, monkeypatch):
+    source = seed(tmp_path, count=1)
+    run_id = str(uuid4())
+    with source.store.start(source.owner, run_id, str(uuid4()), core_type="jiuwen"):
+        pass
+    source.store.recover(source.owner, run_id)
+
+    with http_app(monkeypatch, source) as http:
+        raw = exported(http).content
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        assert archive.read(f"source/owner/7/123/{run_id}.otlp.jsonl") == b""
+
+    with http_app(monkeypatch) as target:
+        response = imported(target, raw)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "private,no-store"
+        completed, interrupted = response.json()["data"]["pages"]
+        assert completed["run"]["trajectory_id"] == source.runs[0]
+        assert completed["snapshot"]["nodes"][0]["output"]["text"] == "answer"
+        assert interrupted["run"]["trajectory_id"] == run_id
+        assert interrupted["run"]["availability"] == "partial"
+        assert interrupted["snapshot"]["nodes"] == []
+        assert interrupted["snapshot"]["root_node_id"] is None
+        assert not interrupted["snapshot"]["coverage"]["complete"]
 
 
 def test_archive_http_missing_states_and_snapshot_recheck(tmp_path, monkeypatch):

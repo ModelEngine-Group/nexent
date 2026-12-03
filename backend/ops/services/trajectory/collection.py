@@ -1,16 +1,15 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Stable execution membership, exact whole-result metrics and authorized facets."""
+"""Current execution records, exact whole-result metrics and authorized facets."""
 
 from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from uuid import uuid4
 
 from infrastructure.trace.trajectory_store import parse_time
 
 from .access import authorize
-from .conversation_view import frozen_runs, project
+from .conversation_view import project
 from .primitives import QueryError, fingerprint, percentiles
 from .versions import apply_builtin_versions
 
@@ -112,7 +111,6 @@ def records(
     filters,
     *,
     view="execution",
-    query_id=None,
     page=1,
     page_size=10,
     sort_by="started_at",
@@ -121,8 +119,11 @@ def records(
 ):
     if service.execution_catalog is not None:
         from .pg_collection import records as pg_records
-        return pg_records(service, actor, filters, view=view, query_id=query_id, page=page, page_size=page_size,
-                          sort_by=sort_by, sort_order=sort_order, all_items=all_items)
+
+        return pg_records(
+            service, actor, filters, view=view, page=page, page_size=page_size,
+            sort_by=sort_by, sort_order=sort_order, all_items=all_items,
+        )
     if (
         view not in {"execution", "conversation"}
         or (
@@ -136,27 +137,15 @@ def records(
     ):
         raise QueryError("invalid_parameters")
     tenants = authorize(service.catalog, actor, filters.get("tenant_id"))
-    budget, filter_hash = service.budget(), fingerprint({"view": view, **filters})
-    previous, query_key = None, str(uuid4())
-    if query_id:
-        token = service.references.resolve(
-            query_id, "query", actor=actor.binding, filters=filter_hash
-        )
-        query_key = token["query"]
-        previous = service.queries.get(query_key)
-        if previous is None:
-            raise QueryError("snapshot_reset", 409)
-        candidates, as_of = previous["members"], previous["as_of"]
-    else:
-        candidates = service.catalog.candidates(
-            tenants,
-            target_user_id=filters.get("target_user_id"),
-            conversation_id=filters.get("conversation_id"),
-            limit=service.max_candidates,
-        )
-        as_of = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    budget = service.budget()
+    candidates = service.catalog.candidates(
+        tenants,
+        target_user_id=filters.get("target_user_id"),
+        conversation_id=filters.get("conversation_id"),
+        limit=service.max_candidates,
+    )
     names = service.catalog.names(tenants)
-    result, ttfts, durations, members = [], [], [], []
+    result, ttfts, durations = [], [], []
     validations, read_ids, conversation_durations = [], set(), []
     for candidate in candidates:
         budget.check(nodes=1)
@@ -179,24 +168,15 @@ def records(
             if error.status == 404:
                 continue
             raise
-        if previous and (meta or {}).get("cleanup_version", 0) != candidate["cleanup"]:
-            raise QueryError("snapshot_reset", 409)
-        upper = (
-            candidate["publication"]
-            if previous
-            else (meta or {}).get("publication_no", 0)
-        )
+        manifest = meta or {}
+        upper = manifest.get("publication_no", 0)
         if view == "conversation":
-            runs = frozen_runs(meta, candidate, previous)
+            runs = sorted(manifest.get("runs", []), key=lambda run: run["turn_no"])
             uncaptured = (
-                candidate["latest_uncaptured"]
-                if previous
-                else (
-                    (meta or {}).get("source_coverage_verified") is True
-                    and (meta or {}).get("latest_source_captured") is False
-                )
+                manifest.get("source_coverage_verified") is True
+                and manifest.get("latest_source_captured") is False
             )
-            item, samples, model_samples, matching, loaded = project(
+            item, samples, model_samples, loaded = project(
                 service,
                 actor,
                 row,
@@ -207,12 +187,8 @@ def records(
                 _row,
                 _matches,
                 latest_uncaptured=uncaptured,
-                latest_execution=candidate.get("latest_execution")
-                if previous
-                else (meta or {}).get("latest_execution"),
-                execution_count=candidate.get("execution_count")
-                if previous
-                else (meta or {}).get("next_turn_no", len(runs) + 1) - 1,
+                latest_execution=manifest.get("latest_execution"),
+                execution_count=manifest.get("next_turn_no", len(runs) + 1) - 1,
             )
             read_ids.update(loaded)
             if item is not None:
@@ -221,34 +197,13 @@ def records(
                 ttfts.extend(model_samples)
                 if samples:
                     conversation_durations.append(sum(samples))
-            members.append(
-                {
-                    **row,
-                    "publication": upper,
-                    "cleanup": (meta or {}).get("cleanup_version", 0),
-                    "runs": [run["trajectory_id"] for run in runs],
-                    "frozen_runs": [dict(run) for run in runs],
-                    "latest_uncaptured": uncaptured,
-                    "matching_runs": matching,
-                    "execution_count": candidate.get("execution_count")
-                    if previous
-                    else (meta or {}).get("next_turn_no", len(runs) + 1) - 1,
-                    "latest_execution": candidate.get("latest_execution")
-                    if previous
-                    else (meta or {}).get("latest_execution"),
-                }
-            )
-            validations.append((row, (meta or {}).get("cleanup_version", 0)))
+            validations.append((row, manifest.get("cleanup_version", 0)))
             continue
-        selected_ids = candidate["runs"] if previous else None
-        run_members, visible = [], 0
-        for run in (meta or {}).get("runs", []):
+        visible = False
+        for run in manifest.get("runs", []):
             budget.check(nodes=1)
             if run.get("publication_no") is None or run["publication_no"] > upper:
                 continue
-            if selected_ids is not None and run["trajectory_id"] not in selected_ids:
-                continue
-            run_members.append(run["trajectory_id"])
             if not _run_matches(run, filters):
                 continue
             availability = service.archive.available(run)
@@ -266,7 +221,7 @@ def records(
             item = _row(service, row, meta, run, nodes, root, coverage)
             if _matches(item, nodes, filters):
                 result.append(item)
-                visible += 1
+                visible = True
                 if coverage["complete"] and item["duration_ms"] is not None:
                     durations.append(item["duration_ms"])
                 for node in nodes:
@@ -308,15 +263,7 @@ def records(
             }
             if _matches(placeholder, [], filters):
                 result.append(placeholder)
-        members.append(
-            {
-                **row,
-                "publication": upper,
-                "cleanup": (meta or {}).get("cleanup_version", 0),
-                "runs": run_members,
-            }
-        )
-        validations.append((row, (meta or {}).get("cleanup_version", 0)))
+        validations.append((row, manifest.get("cleanup_version", 0)))
     # Revalidate every owner and expiry before emitting a previously assembled aggregate.
     now = service.archive.store.clock()
     result_ids = (
@@ -382,13 +329,6 @@ def records(
     )
     known.sort(key=value, reverse=sort_order == "desc")
     result = known + unknown
-    if not previous:
-        as_of = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-        cached = {"members": members, "as_of": as_of, "view": view}
-        if not service.queries.put(
-            query_key, cached, len(json.dumps(cached).encode()) * 4
-        ):
-            raise QueryError("query_membership_budget_exceeded", 503, retry_after=2)
     summary = {
         "conversation_count": len(
             {(r["tenant_id"], r["user_id"], r["conversation_id"]) for r in result}
@@ -411,11 +351,7 @@ def records(
         },
     }
     response = {
-        "query_id": service.references.issue(
-            "query",
-            {"actor": actor.binding, "filters": filter_hash, "query": query_key},
-        ),
-        "as_of": as_of,
+        "as_of": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "items": result
         if all_items
         else result[(page - 1) * page_size : page * page_size],
