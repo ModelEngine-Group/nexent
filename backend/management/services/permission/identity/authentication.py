@@ -45,6 +45,7 @@ from management.db.identity.account import (
     get_account_by_email,
 )
 from management.db.identity.group import query_group_ids_by_user
+from management.db.identity.local_session import revoke_local_sessions_by_user
 from management.db.identity.oauth_account import list_oauth_accounts_by_user_id
 from management.db.identity.token import (
     create_token as create_token_record,
@@ -104,8 +105,8 @@ def get_provider_username(user_id: str, provider: str) -> Optional[str]:
     return None
 
 
-def build_token_response(user_id: str, token_version: int | None = None) -> dict:
-    return issue_local_session(user_id, token_version)
+def build_token_response(user_id: str, token_version: int | None = None, *, db_session=None) -> dict:
+    return issue_local_session(user_id, token_version, db_session=db_session)
 
 
 async def check_auth_service_health():
@@ -378,11 +379,16 @@ def validate_password_strength(password: str) -> bool:
     return has_upper and has_lower and has_digit
 
 
-async def update_password(user_id: str, old_password: str, new_password: str) -> bool:
+async def update_password(user_id: str, old_password: str, new_password: str) -> dict:
     """Update user password with old password verification.
 
     This method first re-authenticates the user with their old password,
-    then updates to the new password.
+    then updates to the new password. The password change bumps token_version,
+    which invalidates every previously issued access token. To keep the current
+    client signed in, all existing session rows are revoked and one fresh
+    session carrying the new token_version is issued for the caller. The three
+    writes share one transaction, so a failure while revoking or issuing rolls
+    back the password change too and leaves the old credentials usable.
 
     Args:
         user_id: The user ID to update password for.
@@ -390,7 +396,7 @@ async def update_password(user_id: str, old_password: str, new_password: str) ->
         new_password: The new password to set.
 
     Returns:
-        True if password was updated successfully.
+        A fresh local session dict for the current client.
 
     Raises:
         UnauthorizedError: If old password is incorrect.
@@ -406,6 +412,19 @@ async def update_password(user_id: str, old_password: str, new_password: str) ->
     account = require_active_account(user_id)
     if not account["password_login_enabled"] or not verify_password(old_password, account.get("password_hash") or ""):
         raise UnauthorizedError("Invalid old password")
-    if not change_password(user_id, account["password_hash"], hash_password(new_password)):
-        raise UnauthorizedError("Credentials changed concurrently; please log in again")
-    return True
+    new_hash = hash_password(new_password)
+    # The password write, old-session revocation and replacement-session
+    # issuance share one transaction. A failure in any step rolls back all of
+    # them, so the old password stays valid and no session is left revoked
+    # without a usable replacement.
+    with get_db_session() as session:
+        if not change_password(user_id, account["password_hash"], new_hash, db_session=session):
+            raise UnauthorizedError("Credentials changed concurrently; please log in again")
+        # The compare-and-swap above matched the hash read with this account, so a
+        # successful update advanced token_version exactly once. Revoke every old
+        # session row (current client and other devices), then issue the replacement
+        # session for the current client only.
+        revoke_local_sessions_by_user(user_id, db_session=session)
+        response = build_token_response(user_id, account["token_version"] + 1, db_session=session)
+    # get_db_session commits on exit; only a committed rotation is returned.
+    return response
