@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { AgentConfigurationDrawer } from "@/app/agents/[agentId]/components/AgentConfigurationDrawer";
 import styles from "@/components/resource-picker/ResourcePickerDrawer.module.css";
+import { ApiError } from "@/services/api";
 import { render } from "./resourceDrawerTestUtils";
 
 const fixtures = vi.hoisted(() => {
@@ -34,9 +35,15 @@ const fixtures = vi.hoisted(() => {
       },
     ],
     relations,
-    saveCollaborators: vi.fn(async () => undefined),
+    external: [] as { id: number; name: string }[],
+    externalIds: [] as number[],
+    addRelation: vi.fn(async () => ({ success: true })),
+    saveCollaborators: vi.fn<
+      (previous: unknown, next: unknown) => Promise<void>
+    >(async () => {}),
     invalidate: vi.fn(async () => undefined),
-    updateExternalSubAgentIds: vi.fn(),
+    applyPersistedExternalSubAgentIds:
+      vi.fn<(agentId: number, ids: number[]) => void>(),
   };
 });
 
@@ -56,9 +63,12 @@ vi.mock("@/hooks/agent/usePublishedAgentList", () => ({
 }));
 vi.mock("@/hooks/agent/useExternalAgents", () => ({
   useExternalAgents: () => ({
-    availableAgents: [],
+    availableAgents: fixtures.external,
     invalidate: fixtures.invalidate,
   }),
+}));
+vi.mock("@/services/a2aService", () => ({
+  a2aClientService: { addRelation: fixtures.addRelation },
 }));
 vi.mock("@/services/tagManagementService", () => ({
   tagManagementApi: {
@@ -71,13 +81,17 @@ vi.mock("@/stores/agentStore", () => {
   const agent = {
     sub_agent_id_list: [2, 3],
     sub_agent_relations: fixtures.relations,
+    get external_sub_agent_id_list() {
+      return fixtures.externalIds;
+    },
   };
   const state = {
     agentId: 1,
     editedAgent: agent,
     savedAgent: agent,
     saveCollaborators: fixtures.saveCollaborators,
-    updateExternalSubAgentIds: fixtures.updateExternalSubAgentIds,
+    applyPersistedExternalSubAgentIds:
+      fixtures.applyPersistedExternalSubAgentIds,
   };
   return {
     useAgentStore: Object.assign(
@@ -90,8 +104,54 @@ vi.mock("@/stores/agentStore", () => {
 const key = "agent.collaborative.version.";
 
 beforeEach(() => {
+  vi.clearAllMocks();
+  fixtures.saveCollaborators.mockReset();
+  fixtures.saveCollaborators.mockResolvedValue(undefined);
+  fixtures.applyPersistedExternalSubAgentIds.mockImplementation(
+    (_agentId, ids) => {
+      fixtures.externalIds = ids;
+    }
+  );
+  fixtures.external = [];
+  fixtures.externalIds = [];
   fixtures.internal[0].current_version_no = 3;
   fixtures.internal[1].current_version_no = 2;
+});
+
+it("shows a persisted external selection after a local conflict and reopening", async () => {
+  fixtures.external = [{ id: 5, name: "External collaborator" }];
+  fixtures.saveCollaborators.mockRejectedValueOnce(
+    new ApiError("collaborator_binding_changed", "Stale")
+  );
+  const close = vi.fn();
+  const view = render(<AgentConfigurationDrawer open onClose={close} />);
+  const first = await screen.findByRole("option", { name: "First child" });
+  fireEvent.click(
+    within(first).getByRole("button", { name: `${key}updateTo v3` })
+  );
+  fireEvent.click(screen.getByRole("button", { name: "外部智能体" }));
+  fireEvent.click(
+    await screen.findByRole("option", { name: "External collaborator" })
+  );
+  fireEvent.click(screen.getByRole("button", { name: "确认" }));
+
+  expect(await screen.findByText(`${key}changed`)).toBeVisible();
+  expect(fixtures.addRelation).toHaveBeenCalledOnce();
+  expect(fixtures.applyPersistedExternalSubAgentIds).toHaveBeenCalledWith(
+    1,
+    [5]
+  );
+  expect(close).not.toHaveBeenCalled();
+
+  view.rerender(<AgentConfigurationDrawer open={false} onClose={close} />);
+  view.rerender(<AgentConfigurationDrawer open onClose={close} />);
+  fireEvent.click(await screen.findByRole("button", { name: "外部智能体" }));
+  expect(
+    await screen.findByRole("option", { name: "External collaborator" })
+  ).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(screen.getByRole("button", { name: "确认" }));
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(fixtures.addRelation).toHaveBeenCalledOnce();
 });
 
 it("stages a batch, supports undo on a selected card, and saves only the rest", async () => {

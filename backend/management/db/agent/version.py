@@ -28,7 +28,7 @@ def lock_agent_versions(session, agent_id: int, tenant_id: str, version_no: int 
 
 
 def require_collaborator_snapshots(session, tenant_id: str, relations: list[dict]):
-    """Keep selected snapshots available until their parent publication commits."""
+    """Keep selected snapshots available until the relationship transaction commits."""
     targets = sorted({(row["selected_agent_id"], row.get("selected_agent_version_no") or 0)
                       for row in relations})
     for agent_id, version_no in targets:
@@ -44,7 +44,27 @@ def require_collaborator_snapshots(session, tenant_id: str, relations: list[dict
             raise ValueError(f"Sub-agent {agent_id} version {version_no} is unavailable")
 
 
-def reject_published_collaborator_references(
+def pin_unversioned_draft_collaborators(session, agent_id, tenant_id, user_id, relations):
+    """Resolve legacy NULL bindings under the caller's parent draft lock."""
+    for relation in relations:
+        if relation.get("selected_agent_version_no") is not None:
+            continue
+        child_id = relation["selected_agent_id"]
+        target = query_current_version_no(child_id, tenant_id, db_session=session)
+        if not target or target <= 0:
+            raise ValueError(f"Sub-agent {child_id} has no published version")
+        session.query(AgentRelation).filter(
+            AgentRelation.parent_agent_id == agent_id,
+            AgentRelation.tenant_id == tenant_id,
+            AgentRelation.version_no == 0,
+            AgentRelation.selected_agent_id == child_id,
+            AgentRelation.selected_agent_version_no.is_(None),
+            AgentRelation.delete_flag == "N",
+        ).update({"selected_agent_version_no": target, "updated_by": user_id})
+        relation["selected_agent_version_no"] = target
+
+
+def reject_collaborator_references(
     session, agent_id: int, tenant_id: str, user_id: str, version_no: int | None = None,
 ):
     parent = aliased(AgentInfo)
@@ -55,7 +75,7 @@ def reject_published_collaborator_references(
     )).filter(
         AgentRelation.selected_agent_id == agent_id,
         AgentRelation.delete_flag == "N",
-        parent.version_no > 0,
+        or_(parent.version_no > 0, AgentRelation.selected_agent_version_no > 0),
         parent.delete_flag == "N",
     )
     if tenant_id != ASSET_OWNER_TENANT_ID:
@@ -64,7 +84,7 @@ def reject_published_collaborator_references(
         query = query.filter(AgentRelation.selected_agent_version_no == version_no)
     else:
         query = query.filter(parent.agent_id != agent_id)
-    parents = query.all()
+    parents = query.order_by(parent.agent_id, parent.version_no).all()
     if parents:
         references = [
             {"agent_id": row.agent_id, "version_no": row.version_no,
@@ -654,6 +674,11 @@ def restore_agent_draft(
     """
 
     with get_db_session() as session:
+        if not lock_agent_versions(session, agent_id, tenant_id, 0):
+            raise ValueError("Agent draft not found")
+        require_collaborator_snapshots(session, tenant_id, [
+            row for row in target_relation_snapshots if (row.get("selected_agent_version_no") or 0) > 0
+        ])
         # 1. Hard-delete current draft tools to free up (tool_instance_id, version_no=0) keys
         session.execute(
             delete(ToolInstance).where(

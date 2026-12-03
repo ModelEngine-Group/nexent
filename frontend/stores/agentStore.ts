@@ -105,6 +105,7 @@ interface AgentStoreState {
     relations: NonNullable<AgentDraft["sub_agent_relations"]>
   ) => Promise<void>;
   updateExternalSubAgentIds: (ids: number[]) => void;
+  applyPersistedExternalSubAgentIds: (agentId: number, ids: number[]) => void;
   setDefaultLlmConfig: (
     config: { id: number | null; name: string; displayName: string } | null
   ) => void;
@@ -737,6 +738,22 @@ export const useAgentStore = create<AgentStoreState>((set) => {
     },
     updateExternalSubAgentIds: (external_sub_agent_id_list) =>
       enqueue({ external_sub_agent_id_list }),
+    applyPersistedExternalSubAgentIds: (agentId, external_sub_agent_id_list) =>
+      set((state) => {
+        if (
+          state.agentId !== agentId ||
+          state.currentAgentId !== agentId ||
+          !state.editedAgent ||
+          !state.savedAgent
+        ) {
+          return state;
+        }
+        const patch = { external_sub_agent_id_list };
+        return {
+          editedAgent: mergeDraft(state.editedAgent, patch),
+          savedAgent: mergeDraft(state.savedAgent, patch),
+        };
+      }),
     setDefaultLlmConfig: (defaultLlmConfig) => set({ defaultLlmConfig }),
     setIsGenerating: (isGenerating) => set({ isGenerating }),
     applyPersistedResourceBindings: (agentId, resources) => {

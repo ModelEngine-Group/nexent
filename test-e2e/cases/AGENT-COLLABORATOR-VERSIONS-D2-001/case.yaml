@@ -25,7 +25,7 @@ case:
     action: Submit an authorized draft update with matching original versions and current target, then send the original binding with a different revision.
     expected: The first request saves only the requested update and the stale request returns 409 without overwriting it.
   - order: 3
-    action: Request deletion of a historical version referenced by a published parent snapshot.
+    action: Request deletion of a historical version with a live reference, once from a published parent snapshot and once from a draft only.
     expected: The route returns 409 agent_version_in_use with the authorized parent reference and performs no deletion.
   expected_results:
   - Conditional updates distinguish authentication, permission and version conflicts, and preserve the draft on rejected writes.

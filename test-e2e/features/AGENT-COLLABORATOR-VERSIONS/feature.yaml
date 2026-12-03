@@ -11,9 +11,9 @@ feature:
   - rule_id: AGENT-COLLABORATOR-VERSIONS-RULE-001
     description: Local collaborator changes require a matching draft binding and explicit available target. Stale batches leave all local bindings intact.
   - rule_id: AGENT-COLLABORATOR-VERSIONS-RULE-002
-    description: An active published parent snapshot blocks deletion of its referenced local collaborator version. The conflict discloses only authorized parent references.
+    description: An active draft binding or published parent snapshot blocks deletion of its referenced local collaborator version. The conflict discloses only authorized parent references.
   - rule_id: AGENT-COLLABORATOR-VERSIONS-RULE-003
-    description: Publication copies the stored binding and execution uses that published snapshot. The editor offers updates and undo for selected collaborators whose published version differs.
+    description: Publication resolves legacy empty bindings to the current published version and saves them with the draft. Publication copies explicit bindings and execution uses the published snapshot. The editor offers updates and undo for selected collaborators whose published version differs.
   required_test_stages: [D2, D4]
   source:
     requirement_ids: [AGENT-COLLABORATOR-VERSIONS-20261202]

@@ -33,7 +33,8 @@ from management.db.agent.version import (
     insert_version,
     lock_agent_versions,
     query_agent_draft,
-    reject_published_collaborator_references,
+    pin_unversioned_draft_collaborators,
+    reject_collaborator_references,
     require_collaborator_snapshots,
     query_agent_snapshot,
     query_agent_snapshots,
@@ -131,8 +132,7 @@ def publish_version_impl(
         agent_draft, tools_draft, relations_draft = query_agent_draft(agent_id, tenant_id, db_session=session)
         if not agent_draft:
             raise ValueError("Agent draft not found")
-
-
+        pin_unversioned_draft_collaborators(session, agent_id, tenant_id, user_id, relations_draft)
         require_collaborator_snapshots(session, tenant_id, relations_draft)
 
         publish_as_a2a = bool(agent_draft.get("is_a2a", False))
@@ -599,7 +599,7 @@ def delete_version_impl(
         if version_no == 0:
             raise ValueError("Cannot delete draft version")
 
-        reject_published_collaborator_references(session, agent_id, tenant_id, user_id, version_no)
+        reject_collaborator_references(session, agent_id, tenant_id, user_id, version_no)
 
         # Soft delete version metadata
         rows_affected = delete_version(

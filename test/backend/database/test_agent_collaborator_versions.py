@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine, text
 from sqlalchemy.orm import Session, registry
 
-from contracts.errors.exceptions import AgentRelationConflict
+from contracts.errors.exceptions import AgentRelationConflict, AgentRelationValidationError
 from management.db.agent import repository, version
 
 
@@ -36,6 +36,7 @@ def bindings(monkeypatch):
         Column("selected_agent_version_no", Integer),
         Column("version_no", Integer),
         Column("tenant_id", String),
+        Column("created_by", String),
         Column("updated_by", String),
         Column("delete_flag", String, default="N"),
     )
@@ -105,18 +106,68 @@ def test_stale_batch_changes_no_pins_and_success_preserves_published_snapshot(bi
                 for row in session.query(relation).all()} == {(0, 2): 3, (1, 2): 2, (0, 3): 2}
 
 
-def test_historical_published_reference_blocks_deletion_and_limits_details(bindings):
-    transaction, agent, _ = bindings
+def test_draft_and_published_references_block_deletion_and_limit_details(bindings):
+    transaction, agent, relation = bindings
     with transaction() as session:
         with pytest.raises(AgentRelationConflict) as owner:
-            version.reject_published_collaborator_references(session, 2, "tenant", "owner", 2)
-        assert owner.value.references == [{"agent_id": 1, "version_no": 1, "display_name": "Agent 1"}]
+            version.reject_collaborator_references(session, 2, "tenant", "owner", 2)
+        assert owner.value.references == [
+            {"agent_id": 1, "version_no": 0, "display_name": "Agent 1"},
+            {"agent_id": 1, "version_no": 1, "display_name": "Agent 1"},
+        ]
         with pytest.raises(AgentRelationConflict) as another_user:
-            version.reject_published_collaborator_references(session, 2, "tenant", "another", 2)
+            version.reject_collaborator_references(session, 2, "tenant", "another", 2)
         assert another_user.value.references == []
-        version.reject_published_collaborator_references(session, 2, "other-tenant", "owner", 2)
+        version.reject_collaborator_references(session, 2, "other-tenant", "owner", 2)
         session.query(agent).filter_by(agent_id=1, version_no=1).update({"delete_flag": "Y"})
-        version.reject_published_collaborator_references(session, 2, "tenant", "owner", 2)
+        with pytest.raises(AgentRelationConflict) as draft_only:
+            version.reject_collaborator_references(session, 2, "tenant", "owner", 2)
+        assert draft_only.value.references == [{"agent_id": 1, "version_no": 0, "display_name": "Agent 1"}]
+        session.query(relation).filter_by(parent_agent_id=1, selected_agent_id=2, version_no=0).update({
+            "selected_agent_version_no": 3,
+        })
+        version.reject_collaborator_references(session, 2, "tenant", "owner", 2)
+
+
+def test_id_only_save_fills_an_empty_pin_and_preserves_an_explicit_pin(bindings):
+    transaction, _, relation = bindings
+    with transaction() as session:
+        session.query(relation).filter_by(selected_agent_id=3, version_no=0).update({"selected_agent_version_no": None})
+
+    repository.update_related_agents(1, "tenant", "owner", related_agents=[{"agent_id": 2}, {"agent_id": 3}])
+
+    with transaction() as session:
+        assert {row.selected_agent_id: row.selected_agent_version_no
+                for row in session.query(relation).filter_by(version_no=0)} == {2: 2, 3: 3}
+
+
+def test_id_only_save_binds_a_new_child_and_rejects_an_unpublished_child(bindings):
+    transaction, agent, relation = bindings
+    with transaction() as session:
+        session.query(relation).filter_by(selected_agent_id=3, version_no=0).delete()
+        session.add(agent(agent_id=4, version_no=0, tenant_id="tenant", created_by="owner"))
+
+    with pytest.raises(AgentRelationValidationError, match="Sub-agent 4 has no published version"):
+        repository.update_related_agents(1, "tenant", "owner", related_agents=[{"agent_id": 3}, {"agent_id": 4}])
+    with transaction() as session:
+        assert session.query(relation).filter_by(version_no=0).one().selected_agent_id == 2
+
+    repository.update_related_agents(1, "tenant", "owner", related_agents=[{"agent_id": 2}, {"agent_id": 3}])
+    with transaction() as session:
+        assert session.query(relation).filter_by(selected_agent_id=3, version_no=0).one().selected_agent_version_no == 3
+
+
+def test_publication_fills_only_null_draft_pins(bindings):
+    transaction, _, relation = bindings
+    with transaction() as session:
+        session.query(relation).filter_by(selected_agent_id=3, version_no=0).update({"selected_agent_version_no": None})
+        draft = [{"selected_agent_id": 2, "selected_agent_version_no": 2},
+                 {"selected_agent_id": 3, "selected_agent_version_no": None}]
+        version.pin_unversioned_draft_collaborators(session, 1, "tenant", "owner", draft)
+        version.require_collaborator_snapshots(session, "tenant", draft)
+        assert [row["selected_agent_version_no"] for row in draft] == [2, 3]
+    with transaction() as session:
+        assert session.query(relation).filter_by(selected_agent_id=3, version_no=0).one().selected_agent_version_no == 3
 
 
 @pytest.mark.parametrize("target", [None, 0, 7])
@@ -130,12 +181,16 @@ def test_publication_requires_a_present_positive_pin(bindings, target):
 
 
 @pytest.mark.skipif(not os.environ.get("NEXENT_COLLABORATOR_TEST_DATABASE"), reason="Requires isolated PostgreSQL")
-@pytest.mark.parametrize("publication_first", [True, False])
-def test_publication_and_deletion_serialize_on_target_snapshot(bindings, publication_first):
+@pytest.mark.parametrize("write_first", [True, False])
+@pytest.mark.parametrize("parent_version", [0, 2], ids=["draft", "publication"])
+def test_relationship_write_and_deletion_serialize_on_target_snapshot(bindings, monkeypatch, write_first, parent_version):
     transaction, agent, relation = bindings
     with transaction() as session:
         assert session.bind.dialect.name == "postgresql"
         session.query(agent).filter_by(agent_id=1, version_no=1).update({"delete_flag": "Y"})
+        session.query(relation).filter_by(parent_agent_id=1, selected_agent_id=2, version_no=0).update({
+            "selected_agent_version_no": 3,
+        })
         session.add(agent(agent_id=1, version_no=2, tenant_id="tenant", created_by="owner"))
 
     first_locked = Event()
@@ -143,17 +198,35 @@ def test_publication_and_deletion_serialize_on_target_snapshot(bindings, publica
     release_first = Event()
     pins = [{"selected_agent_id": 2, "selected_agent_version_no": 2}]
 
-    def publish(first):
+    def wait_before_commit():
+        first_locked.set()
+        assert release_first.wait(timeout=5)
+
+    @contextmanager
+    def draft_transaction():
         with transaction() as session:
             session.execute(text("SET LOCAL lock_timeout = '5s'"))
-            if not first:
-                second_started.set()
+            yield session
+            if write_first:
+                wait_before_commit()
+
+    monkeypatch.setattr(repository, "get_db_session", draft_transaction)
+
+    def bind(first):
+        if not first:
+            second_started.set()
+        if parent_version == 0:
+            repository.update_related_agents(1, "tenant", "owner", related_agents=[
+                {"agent_id": 2, "version_no": 2}, {"agent_id": 3, "version_no": 2},
+            ])
+            return
+        with transaction() as session:
+            session.execute(text("SET LOCAL lock_timeout = '5s'"))
             version.require_collaborator_snapshots(session, "tenant", pins)
             session.add(relation(parent_agent_id=1, selected_agent_id=2, selected_agent_version_no=2,
                                  version_no=2, tenant_id="tenant"))
             if first:
-                first_locked.set()
-                assert release_first.wait(timeout=5)
+                wait_before_commit()
 
     def delete(first):
         with transaction() as session:
@@ -161,13 +234,12 @@ def test_publication_and_deletion_serialize_on_target_snapshot(bindings, publica
             if not first:
                 second_started.set()
             snapshots = version.lock_agent_versions(session, 2, "tenant", 2)
-            version.reject_published_collaborator_references(session, 2, "tenant", "owner", 2)
+            version.reject_collaborator_references(session, 2, "tenant", "owner", 2)
             snapshots[0].delete_flag = "Y"
             if first:
-                first_locked.set()
-                assert release_first.wait(timeout=5)
+                wait_before_commit()
 
-    first, second = (publish, delete) if publication_first else (delete, publish)
+    first, second = (bind, delete) if write_first else (delete, bind)
     with ThreadPoolExecutor(max_workers=2) as pool:
         primary = pool.submit(first, True)
         try:
@@ -178,11 +250,13 @@ def test_publication_and_deletion_serialize_on_target_snapshot(bindings, publica
         finally:
             release_first.set()
         primary.result(timeout=5)
-        error = AgentRelationConflict if publication_first else ValueError
+        error = AgentRelationConflict if write_first else ValueError
         with pytest.raises(error):
             competing.result(timeout=5)
 
     with transaction() as session:
         snapshot = session.query(agent).filter_by(agent_id=2, version_no=2).one()
-        assert (snapshot.delete_flag == "N") is publication_first
-        assert bool(session.query(relation).filter_by(parent_agent_id=1, version_no=2).count()) is publication_first
+        assert (snapshot.delete_flag == "N") is write_first
+        assert bool(session.query(relation).filter_by(
+            parent_agent_id=1, version_no=parent_version, selected_agent_id=2, selected_agent_version_no=2,
+        ).count()) is write_first

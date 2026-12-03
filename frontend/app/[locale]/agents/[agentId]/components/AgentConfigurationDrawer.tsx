@@ -325,10 +325,16 @@ export function AgentConfigurationDrawer({
             externalIds,
             a2aClientService
           );
+          if (useAgentStore.getState().agentId !== agentId) {
+            throw new Error(t("a2a.service.addRelationFailed"));
+          }
           synchronizedIds.current = nextIds;
+          if (succeeded > 0) {
+            useAgentStore
+              .getState()
+              .applyPersistedExternalSubAgentIds(agentId, nextIds);
+          }
           if (failed > 0) {
-            if (succeeded > 0)
-              useAgentStore.getState().updateExternalSubAgentIds(nextIds);
             throw new Error(
               succeeded > 0
                 ? t("a2a.service.syncRelationsPartialFailed", {
@@ -368,15 +374,6 @@ export function AgentConfigurationDrawer({
             }
             throw error;
           }
-        }
-        const store = useAgentStore.getState();
-        const currentExternalIds =
-          store.savedAgent?.external_sub_agent_id_list ?? [];
-        if (
-          externalIds.length !== currentExternalIds.length ||
-          externalIds.some((id) => !currentExternalIds.includes(id))
-        ) {
-          store.updateExternalSubAgentIds(externalIds);
         }
       }}
     />

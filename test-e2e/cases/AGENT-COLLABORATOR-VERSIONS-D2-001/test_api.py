@@ -75,14 +75,15 @@ def test_conditional_relationship_write(client, monkeypatch):
     assert draft == {2: 3, 3: 4}
 
 
-def test_referenced_version_delete_conflict(client, monkeypatch):
-    references = [{"agent_id": 1, "version_no": 1, "display_name": "Parent"}]
+@pytest.mark.parametrize("parent_version", [0, 1], ids=["draft", "published"])
+def test_referenced_version_delete_conflict(client, monkeypatch, parent_version):
+    references = [{"agent_id": 1, "version_no": parent_version, "display_name": "Parent"}]
     monkeypatch.setattr(versions, "is_system_agent", lambda *_: False)
     monkeypatch.setattr(versions, "get_db_session", lambda: nullcontext(object()))
     monkeypatch.setattr(versions, "lock_agent_versions", Mock())
     monkeypatch.setattr(versions, "search_version_by_version_no", lambda *_, **__: {"version_no": 2})
     monkeypatch.setattr(versions, "query_current_version_no", lambda *_, **__: 3)
-    monkeypatch.setattr(versions, "reject_published_collaborator_references",
+    monkeypatch.setattr(versions, "reject_collaborator_references",
                         Mock(side_effect=AgentRelationConflict("agent_version_in_use", references)))
     delete = Mock()
     monkeypatch.setattr(versions, "delete_version", delete)

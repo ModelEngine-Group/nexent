@@ -298,12 +298,20 @@ export function VersionCardItem({
         invalidateAgentVersionList?.();
         queryClient.invalidateQueries({ queryKey: ["agents"] });
       } else if (result.errorCode === "agent_version_in_use") {
-        const references = result.references?.map((reference) =>
-          `${reference.display_name || `#${reference.agent_id}`} V${reference.version_no}`
+        const references = result.references?.map((reference) => {
+          const label =
+            reference.version_no === 0
+              ? t("agent.version.draftVersion")
+              : formatAgentVersion(reference.version_no);
+          return `${reference.display_name || `#${reference.agent_id}`} ${label}`;
+        });
+        message.error(
+          references?.length
+            ? t("agent.collaborative.version.inUseBy", {
+                references: references.join(", "),
+              })
+            : t("agent.collaborative.version.inUse")
         );
-        message.error(references?.length
-          ? t("agent.collaborative.version.inUseBy", { references: references.join(", ") })
-          : t("agent.collaborative.version.inUse"));
       } else {
         message.error(result.message || t("agent.version.deleteError"));
       }

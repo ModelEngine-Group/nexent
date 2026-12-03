@@ -6014,7 +6014,7 @@
   "agent.collaborative.version.unbound": "Version not pinned",
   "agent.collaborative.version.unavailable": "Bound version unavailable",
   "agent.collaborative.version.changed": "The collaborator version or binding changed. Refresh and confirm again.",
-  "agent.collaborative.version.inUse": "A published agent still references this version, so it cannot be deleted.",
+  "agent.collaborative.version.inUse": "An agent draft or published version still references this version, so it cannot be deleted.",
   "agent.collaborative.version.inUseBy": "This version is still referenced by {{references}} and cannot be deleted.",
   "agent.collaborative.selector.title": "Select Collaborative Agent",
   "agent.collaborative.selector.tab.internal": "Internal Collaborative Agents",
