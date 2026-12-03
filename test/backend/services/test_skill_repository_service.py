@@ -593,11 +593,13 @@ def test_install_skill_from_repository_success_increments_downloads():
             tenant_id="tenant-1",
             user_id="user-1",
             target_name="Skill A Copy",
+            language="zh",
         )
 
     assert result["name"] == "Skill A Copy"
     assert result["source"] == "repository"
     assert create_kwargs["ingroup_permission"] == "READ_ONLY"
+    _skill_db_mock.get_skill_by_name.assert_not_called()
     _skill_repo_db_mock.increment_skill_repository_downloads.assert_called_once_with(
         repository_id=1,
         user_id="user-1",
@@ -930,26 +932,40 @@ def test_install_rejects_target_name_over_100_characters():
     _skill_repo_db_mock.increment_skill_repository_downloads.assert_not_called()
 
 
-def test_install_generates_copy_name_and_tolerates_download_count_failure():
+@pytest.mark.parametrize(
+    ("language", "target_name", "occupied_names", "expected_name"),
+    [
+        ("en", None, (), "Skill A"),
+        ("en", None, ("Skill A",), "Skill A Copy"),
+        ("en", "  ", ("Skill A", "Skill A Copy"), "Skill A Copy 2"),
+        ("zh", None, ("Skill A", "Skill A 副本"), "Skill A 副本 2"),
+    ],
+)
+def test_install_generates_copy_name_and_tolerates_download_count_failure(
+    language, target_name, occupied_names, expected_name
+):
     encoded_zip = base64.b64encode(b"zip").decode("ascii")
     _skill_repo_db_mock.get_skill_repository_by_id_and_publisher.return_value = {
         **_repository_record(status="shared"),
         "skill_zip_base64": encoded_zip,
     }
-    _skill_db_mock.get_skill_by_name.side_effect = [
-        {"skill_id": 1},
-        None,
-    ]
+    _skill_db_mock.get_skill_by_name.side_effect = (
+        lambda name, tenant_id: {"skill_id": 1} if name in occupied_names else None
+    )
     _skill_repo_db_mock.increment_skill_repository_downloads.return_value = 0
 
     result = srs.install_skill_from_repository_impl(
         skill_repository_id=1,
         tenant_id="tenant-1",
         user_id="user-1",
+        target_name=target_name,
+        language=language,
     )
 
-    assert result["name"] != "Skill A"
-    assert _skill_db_mock.get_skill_by_name.call_count == 2
+    assert result["name"] == expected_name
+    assert [call.args for call in _skill_db_mock.get_skill_by_name.call_args_list] == [
+        (name, "tenant-1") for name in (*occupied_names, expected_name)
+    ]
 
 
 def test_mine_list_validates_ownership_and_supports_padding():

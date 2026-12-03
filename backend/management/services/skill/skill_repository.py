@@ -9,6 +9,7 @@ from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 from contracts.constants.constants import (
     EVENT_TYPE_REPOSITORY_REVIEW_PENDING,
+    LANGUAGE,
     OWNERSHIP_ALL,
     OWNERSHIP_CREATED,
     OWNERSHIP_OTHERS,
@@ -819,6 +820,7 @@ def _generate_available_copy_skill_name(
     *,
     base_name: str,
     tenant_id: str,
+    language: str = LANGUAGE["ZH"],
 ) -> str:
     """Generate an available skill name for repository copy within the tenant."""
     unavailable_names: set[str] = set()
@@ -826,6 +828,7 @@ def _generate_available_copy_skill_name(
         candidate = generate_available_copy_skill_name(
             base_name,
             unavailable_names,
+            language=language,
         )
         if not get_skill_by_name(candidate, tenant_id):
             return candidate
@@ -838,6 +841,7 @@ def install_skill_from_repository_impl(
     tenant_id: str,
     user_id: str,
     target_name: Optional[str] = None,
+    language: str = LANGUAGE["ZH"],
 ) -> Dict[str, Any]:
     """Install a shared skill repository listing into the current tenant."""
     record = get_skill_repository_by_id_and_publisher(
@@ -863,6 +867,7 @@ def install_skill_from_repository_impl(
         copy_skill_name = _generate_available_copy_skill_name(
             base_name=str(record.get("name") or "").strip(),
             tenant_id=tenant_id,
+            language=language,
         )
     if not copy_skill_name:
         raise ValueError("Skill name is required")
