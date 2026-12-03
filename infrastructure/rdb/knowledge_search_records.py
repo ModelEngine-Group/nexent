@@ -67,6 +67,24 @@ def read_knowledge_search_records(tenant_id: str, index_names: list[str]) -> lis
         return [dict(row) for row in session.execute(query).mappings()]
 
 
+def read_local_knowledge_by_ids(knowledge_ids: list[int], tenant_id: str) -> list[dict]:
+    """Read tenant-owned override targets, preserving user selection order."""
+    if not knowledge_ids:
+        return []
+    from infrastructure.rdb.client import get_db_session
+
+    record = KnowledgeRecord
+    statement = select(
+        record.knowledge_id, record.index_name, record.knowledge_name, record.embedding_model_id,
+        record.embedding_model_name,
+    ).where(
+        record.tenant_id == tenant_id, record.knowledge_id.in_(knowledge_ids), record.delete_flag != "Y",
+    )
+    with get_db_session() as session:
+        by_id = {row["knowledge_id"]: dict(row) for row in session.execute(statement).mappings()}
+    return [by_id[knowledge_id] for knowledge_id in knowledge_ids if knowledge_id in by_id]
+
+
 def read_knowledge_search_actor(user_id: str, tenant_id: str) -> tuple[dict | None, list[int]]:
     """Read the account role array, preferring membership in the signed tenant."""
     from infrastructure.rdb.account_access import query_group_ids_by_user_in_tenant

@@ -76,3 +76,16 @@ def read_tool_definitions(tool_ids: list[int]) -> list[dict]:
         return [as_dict(row) for row in session.scalars(select(ToolInfo).where(
             ToolInfo.tool_id.in_(tool_ids), ToolInfo.delete_flag != "Y",
         ))]
+
+
+
+def read_managed_knowledge_tool(tenant_id: str, class_name: str) -> dict | None:
+    """Read the available managed retrieval tool from this tenant's catalog."""
+    tool = ToolInfo
+    statement = select(tool).where(
+        tool.author == tenant_id, tool.class_name == class_name, tool.is_available.is_(True),
+        tool.delete_flag != "Y",
+    ).order_by(tool.tool_id).limit(1)
+    with get_db_session() as session:
+        row = session.scalar(statement)
+        return as_dict(row) if row is not None else None
