@@ -45,6 +45,7 @@ from management.db.identity.account import (
     get_account_by_email,
 )
 from management.db.identity.group import query_group_ids_by_user
+from management.db.identity.local_session import revoke_local_sessions_by_user
 from management.db.identity.oauth_account import list_oauth_accounts_by_user_id
 from management.db.identity.token import (
     create_token as create_token_record,
@@ -378,11 +379,14 @@ def validate_password_strength(password: str) -> bool:
     return has_upper and has_lower and has_digit
 
 
-async def update_password(user_id: str, old_password: str, new_password: str) -> bool:
+async def update_password(user_id: str, old_password: str, new_password: str) -> dict:
     """Update user password with old password verification.
 
     This method first re-authenticates the user with their old password,
-    then updates to the new password.
+    then updates to the new password. The password change bumps token_version,
+    which invalidates every previously issued access token. To keep the current
+    client signed in, all existing session rows are revoked and one fresh
+    session carrying the new token_version is issued for the caller.
 
     Args:
         user_id: The user ID to update password for.
@@ -390,7 +394,7 @@ async def update_password(user_id: str, old_password: str, new_password: str) ->
         new_password: The new password to set.
 
     Returns:
-        True if password was updated successfully.
+        A fresh local session dict for the current client.
 
     Raises:
         UnauthorizedError: If old password is incorrect.
@@ -408,4 +412,9 @@ async def update_password(user_id: str, old_password: str, new_password: str) ->
         raise UnauthorizedError("Invalid old password")
     if not change_password(user_id, account["password_hash"], hash_password(new_password)):
         raise UnauthorizedError("Credentials changed concurrently; please log in again")
-    return True
+    # The compare-and-swap above matched the hash read with this account, so a
+    # successful update advanced token_version exactly once. Revoke every old
+    # session row (current client and other devices), then issue the replacement
+    # session for the current client only.
+    revoke_local_sessions_by_user(user_id)
+    return build_token_response(user_id, account["token_version"] + 1)

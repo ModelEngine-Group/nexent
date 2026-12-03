@@ -1240,9 +1240,16 @@ class TestUpdatePasswordEndpoint:
     @patch('management.api.identity.user_management.update_password', new_callable=AsyncMock)
     @patch('management.api.identity.user_management.get_current_user_id')
     def test_update_password_success(self, mock_get_user_id, mock_update_password):
-        """Test successful password update."""
+        """Test successful password update returns the replacement session."""
         mock_get_user_id.return_value = ("user-123", "tenant-456")
-        mock_update_password.return_value = True
+        session = {
+            "access_token": "fresh-access",
+            "refresh_token": "fresh-refresh",
+            "expires_at": 1760000000,
+            "expires_in_seconds": 3600,
+            "refresh_expires_at": 1760003600,
+        }
+        mock_update_password.return_value = session
 
         response = client.put(
             "/user/password",
@@ -1256,6 +1263,9 @@ class TestUpdatePasswordEndpoint:
         assert response.status_code == HTTPStatus.OK
         data = response.json()
         assert data["message"] == "Password updated successfully"
+        # The signin-style envelope lets the web proxy inject session cookies
+        # so the current client stays signed in after the password change.
+        assert data["data"] == {"session": session}
         mock_update_password.assert_awaited_once_with(
             user_id="user-123",
             old_password="OldPass123",

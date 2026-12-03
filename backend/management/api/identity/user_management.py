@@ -451,14 +451,19 @@ async def update_password_endpoint(
                 status_code=HTTPStatus.UNAUTHORIZED, detail="Unauthorized: missing user_id in JWT token"
             )
 
-        await update_password(
+        session = await update_password(
             user_id=str(user_id), old_password=request.old_password, new_password=request.new_password
         )
 
         logger.info(f"Password updated successfully for user {user_id}")
 
         record_security_event("password_update", request=http_request, user_id=user_id, tenant_id=tenant_id)
-        return JSONResponse(status_code=HTTPStatus.OK, content={"message": "Password updated successfully"})
+        # Mirror the signin envelope so the web proxy injects the replacement
+        # session cookies and the current client stays signed in.
+        return JSONResponse(
+            status_code=HTTPStatus.OK,
+            content={"message": "Password updated successfully", "data": {"session": session}},
+        )
 
     except UnauthorizedError as e:
         logger.warning(f"Password update unauthorized for user: {str(e)}")

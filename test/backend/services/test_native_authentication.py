@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import jwt
 import pytest
 
-from contracts.errors.exceptions import UnauthorizedError, TenantResourceLimitError
+from contracts.errors.exceptions import AppException, UnauthorizedError, TenantResourceLimitError
 from management.utils.account_passwords import hash_password
 from management.services.permission.identity import registration
 from management.db.models import TenantInvitationCode
@@ -100,15 +100,59 @@ async def test_password_change_verifies_old_hash_and_detects_concurrent_updates(
     monkeypatch.setattr(auth, "require_active_account", lambda uid: account)
     update = MagicMock(return_value=True)
     monkeypatch.setattr(auth, "change_password", update)
+    revoke = MagicMock()
+    monkeypatch.setattr(auth, "revoke_local_sessions_by_user", revoke)
+    issued = {"access_token": "fresh", "refresh_token": "fresh-refresh", "expires_at": 4242}
+    issue = MagicMock(return_value=issued)
+    monkeypatch.setattr(auth, "build_token_response", issue)
     with pytest.raises(UnauthorizedError):
         await auth.update_password("user-native", "wrong", "NewPassword456")
     update.assert_not_called()
-    assert await auth.update_password("user-native", "Password123", "NewPassword456")
+    revoke.assert_not_called()
+    issue.assert_not_called()
+    session = await auth.update_password("user-native", "Password123", "NewPassword456")
+    assert session is issued
     assert update.call_args.args[1] == account["password_hash"]
     assert "NewPassword456" not in update.call_args.args[2]
+    # Every old session row (current client and other devices) is revoked
+    # before the replacement session is issued with the bumped version.
+    revoke.assert_called_once_with("user-native")
+    issue.assert_called_once_with("user-native", account["token_version"] + 1)
     update.return_value = False
+    revoke.reset_mock()
+    issue.reset_mock()
     with pytest.raises(UnauthorizedError):
         await auth.update_password("user-native", "Password123", "NewPassword456")
+    revoke.assert_not_called()
+    issue.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "new_password,error_code",
+    [
+        ("weakpass", "PROFILE_PASSWORD_WEAK"),
+        ("Password123", "PROFILE_PASSWORD_SAME_AS_OLD"),
+    ],
+)
+async def test_password_change_rejects_weak_or_unchanged_password_without_session_rotation(
+    monkeypatch, account, new_password, error_code
+):
+    from contracts.errors.codes import ErrorCode
+
+    monkeypatch.setattr(auth, "require_active_account", lambda uid: account)
+    update = MagicMock(return_value=True)
+    monkeypatch.setattr(auth, "change_password", update)
+    revoke = MagicMock()
+    monkeypatch.setattr(auth, "revoke_local_sessions_by_user", revoke)
+    issue = MagicMock()
+    monkeypatch.setattr(auth, "build_token_response", issue)
+    with pytest.raises(AppException) as exc_info:
+        await auth.update_password("user-native", "Password123", new_password)
+    assert exc_info.value.error_code == getattr(ErrorCode, error_code)
+    update.assert_not_called()
+    revoke.assert_not_called()
+    issue.assert_not_called()
 
 
 def test_jwt_signature_type_and_account_revision(monkeypatch, account):
