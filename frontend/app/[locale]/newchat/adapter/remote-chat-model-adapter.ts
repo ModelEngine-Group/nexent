@@ -1404,13 +1404,18 @@ export function extractMarkdownImageUrls(texts: readonly string[]): string[] {
   return urls;
 }
 
+export const INDEPENDENT_AIDP_THUMBNAIL_PART = "ind-aidp-thumbnail";
+
 export function buildSearchThumbnailParts(
   images: readonly Pick<SearchSource, "url" | "imageKey">[],
   answerTexts: readonly string[]
 ) {
   const displayedUrls = new Set(extractMarkdownImageUrls(answerTexts));
   const inlineImageKeys = new Set([...displayedUrls].map(getAidpImageMarkerKey));
-  const parts: { type: "image"; image: string }[] = [];
+  const parts: (
+    | { type: "image"; image: string }
+    | { type: "data"; name: typeof INDEPENDENT_AIDP_THUMBNAIL_PART; data: string }
+  )[] = [];
 
   for (const { url, imageKey } of images) {
     if (imageKey && inlineImageKeys.has(imageKey)) {
@@ -1421,7 +1426,12 @@ export function buildSearchThumbnailParts(
   for (const { url } of images) {
     if (displayedUrls.has(url)) continue;
     displayedUrls.add(url);
-    parts.push({ type: "image", image: url });
+    // assistant-ui drops relative URLs in native image parts during history import.
+    parts.push(
+      url.startsWith("/api/ind-aidp/images/")
+        ? { type: "data", name: INDEPENDENT_AIDP_THUMBNAIL_PART, data: url }
+        : { type: "image", image: url }
+    );
   }
 
   return parts;

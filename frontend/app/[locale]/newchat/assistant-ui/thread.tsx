@@ -154,6 +154,7 @@ import {
   ToolGroupTrigger,
 } from "../ui/tool-group";
 import {
+  INDEPENDENT_AIDP_THUMBNAIL_PART,
   skillFileUploadsRegistry,
   type Nl2aMessage,
   type Nl2SkillFileCardData,
@@ -1713,8 +1714,7 @@ const AssistantMessage: FC<{
             const subagentId = meta?.subagentId;
             const runId = meta?.runId;
             const isImagePart =
-              (part.type === "image" &&
-                Boolean((part as { image?: string }).image)) ||
+              Boolean(getSearchThumbnailUrl(part)) ||
               (part.type === "text" &&
                 Boolean(
                   (
@@ -1779,6 +1779,20 @@ const AssistantMessage: FC<{
                 <VerificationPanel
                   results={verificationPanel.results ?? []}
                   completed={verificationPanel.completed === true}
+                />
+              );
+            }
+
+            const thumbnailUrl = getSearchThumbnailUrl(part);
+            if (thumbnailUrl) {
+              return (
+                <GlobalSearchImage
+                  source={{
+                    type: "source",
+                    sourceType: "url",
+                    url: thumbnailUrl,
+                    title: thumbnailUrl,
+                  }}
                 />
               );
             }
@@ -1870,20 +1884,6 @@ const AssistantMessage: FC<{
                   );
                 }
                 return <MarkdownText />;
-              }
-              case "image": {
-                const imageUrl = (part as typeof part & { image?: string })
-                  .image;
-                return imageUrl ? (
-                  <GlobalSearchImage
-                    source={{
-                      type: "source",
-                      sourceType: "url",
-                      url: imageUrl,
-                      title: imageUrl,
-                    }}
-                  />
-                ) : null;
               }
               case "reasoning":
                 return <Reasoning {...part} />;
@@ -2259,6 +2259,22 @@ const GlobalSearchImage: FC<{ source: SourcePartLike }> = ({ source }) => {
     </figure>
   );
 };
+
+function getSearchThumbnailUrl(part: {
+  type: string;
+  image?: string;
+  name?: string;
+  data?: unknown;
+}): string | undefined {
+  if (part.type === "image") return part.image;
+  if (
+    part.type === "data" &&
+    part.name === INDEPENDENT_AIDP_THUMBNAIL_PART &&
+    typeof part.data === "string"
+  ) {
+    return part.data;
+  }
+}
 
 /**
  * Renders the tool-style summary for all sub-agent invocations in a message.

@@ -489,6 +489,39 @@ it.each([true, false])(
   }
 );
 
+it("restores an unreferenced independent AIDP thumbnail with a relative proxy URL", async () => {
+  const url = "/api/ind-aidp/images/mock-signed-reference";
+  const detail = {
+    conversation_id: "42",
+    create_time: 0,
+    message: [
+      {
+        role: "assistant",
+        message_id: 5,
+        message: [
+          { type: "final_answer", content: "Answer without an image marker" },
+        ],
+        picture: [url],
+      },
+    ],
+  } as ApiConversationDetail;
+  const adapter = new RemoteConversationHistoryAdapter(
+    () => "42",
+    async () => ({ remoteId: "42", externalId: "42" }),
+    async () => detail
+  );
+
+  const { messages } = await adapter.load();
+  expect(messages[0].message.content).toEqual([
+    expect.objectContaining({
+      type: "text",
+      text: "Answer without an image marker",
+    }),
+    { type: "data", name: "ind-aidp-thumbnail", data: url },
+    expect.objectContaining({ type: "source", isImage: true, url }),
+  ]);
+});
+
 it("restores separate image hits with the same URL and different metadata", async () => {
   const imageUrl = "https://aidp.example/images/shared.png";
   const images = sourceHits.map((hit, index) => ({
