@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+from infrastructure import agent_snapshot
+
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -41,7 +43,7 @@ def skill_snapshot(mocker, tmp_path):
 
     row = {"instance_id": 23, "name": "summarize", "description": "Summarize",
            "config": {"value": "tenant-secret-value"}}
-    mocker.patch.object(evaluation_snapshot, "read_bound_skills", return_value=[row])
+    mocker.patch("infrastructure.agent_snapshot.read_bound_skills", return_value=[row])
     runtime_read = mocker.patch.object(prepared_skills, "read_bound_skills", return_value=[row])
     model = model_record(model_id=11)
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model])
@@ -119,7 +121,7 @@ def test_evaluation_skill_snapshot_authorizes_and_pins_local_files(skill_snapsho
 def test_evaluation_skill_snapshot_uses_bound_skill_id_for_regular_agent(skill_snapshot, mocker):
     agent, binding, _, row, _ = skill_snapshot
     bound = {**row, "skill_id": 53}
-    mocker.patch.object(evaluation_snapshot, "read_bound_skills", return_value=[bound])
+    mocker.patch("infrastructure.agent_snapshot.read_bound_skills", return_value=[bound])
     for tool in agent.tools:
         if tool.name in {"run_skill_script", "read_skill_md"}:
             tool.params["skill_name_to_id"] = {"summarize": 53}
@@ -175,7 +177,7 @@ def test_published_skill_export_rejects_extra_parameters_with_valid_authorizatio
 def test_published_skill_export_rejects_reordered_authorization(skill_snapshot, mocker, tool_name):
     agent, binding, _, row, _ = skill_snapshot
     other = {"instance_id": 24, "name": "another-skill", "description": "Another", "config": {}}
-    mocker.patch.object(evaluation_snapshot, "read_bound_skills", return_value=[row, other])
+    mocker.patch("infrastructure.agent_snapshot.read_bound_skills", return_value=[row, other])
     agent.context_items.append({"id": "skill:another-skill", "type": "skill",
                                 "content": {"name": "another-skill", "description": "Another"}})
     for tool in agent.tools:
@@ -266,9 +268,9 @@ def test_skill_derived_mcp_binding(skill_snapshot, mocker, change, status):
         "authorization_token": "private-mcp-token", "custom_headers": None, "enabled": True,
     }
     agent.tools.append(build_mcp_tool(row))
-    mocker.patch.object(evaluation_snapshot, "read_bound_mcp_tools", return_value=[])
-    mocker.patch.object(evaluation_snapshot, "read_skill_derived_mcp_tools", return_value=[row])
-    mocker.patch.object(evaluation_snapshot, "read_mcp_execution_servers", return_value=[server])
+    mocker.patch("infrastructure.agent_snapshot.read_bound_mcp_tools", return_value=[])
+    mocker.patch("infrastructure.agent_snapshot.read_skill_derived_mcp_tools", return_value=[row])
+    mocker.patch("infrastructure.agent_snapshot.read_mcp_execution_servers", return_value=[server])
     direct = mocker.patch.object(prepared_mcp, "read_bound_mcp_tools", return_value=[])
     derived = mocker.patch.object(prepared_mcp, "read_skill_derived_mcp_tools", return_value=[row])
     mocker.patch.object(prepared_mcp, "read_mcp_execution_servers", return_value=[server])
@@ -371,7 +373,7 @@ def test_workbench_skills_pin_the_owned_configuration(skill_snapshot, mocker, tm
         53, row["name"], row["description"], (), row["config"],
         files=tuple(capture_skill_files(owner, row["name"]).items()),
     )
-    resource = evaluation_snapshot._export_resource(
+    resource = agent_snapshot._export_resource(
         agent, {}, "tenant-a", "en", None, {}, workbench_skills=(skill,),
     )
     assert resource.workbench_skill_refs[0].skill_id == 53
@@ -431,7 +433,7 @@ def test_runtime_materialization_rebuilds_skill_id_mapping_and_emits_usage(skill
     for tool in agent.tools:
         if tool.name in {"run_skill_script", "read_skill_md"}:
             tool.params["skill_name_to_id"] = {"summarize": 53}
-    mocker.patch.object(evaluation_snapshot, "read_bound_skills", return_value=[bound])
+    mocker.patch("infrastructure.agent_snapshot.read_bound_skills", return_value=[bound])
     snapshot = evaluation_snapshot.export_snapshot(
         agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
     )
@@ -474,15 +476,15 @@ def test_workbench_snapshot_allows_only_knowledge_tools_omitted_by_authorized_sc
         53, row["name"], row["description"], (91,), row["config"],
         files=tuple(capture_skill_files("tenant-a", row["name"]).items()),
     )
-    mocker.patch.object(evaluation_snapshot, "read_workbench_derived_tools", return_value=[
+    mocker.patch("infrastructure.agent_snapshot.read_workbench_derived_tools", return_value=[
         {"source": "local", "name": "catalog_search", "class_name": class_name},
     ])
     options = {"workbench_skills": (skill,), "workbench_knowledge_tools": selected}
     if not allowed:
         with pytest.raises(ValueError, match="omitted by the compiled scope"):
-            evaluation_snapshot._export_resource(agent, {}, "tenant-a", "en", None, {}, **options)
+            agent_snapshot._export_resource(agent, {}, "tenant-a", "en", None, {}, **options)
         return
 
-    resource = evaluation_snapshot._export_resource(agent, {}, "tenant-a", "en", None, {}, **options)
+    resource = agent_snapshot._export_resource(agent, {}, "tenant-a", "en", None, {}, **options)
     assert [ref.skill_id for ref in resource.workbench_skill_refs] == [53]
     assert all(tool.tool_id != "catalog_search" for tool in resource.tools)

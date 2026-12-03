@@ -2,6 +2,8 @@
 
 """Validate which compiled settings can cross the signed snapshot boundary."""
 
+from infrastructure import agent_snapshot
+
 from types import SimpleNamespace
 
 import pytest
@@ -60,14 +62,14 @@ def test_memory_search_export_rejects_unowned_or_inconsistent_observer_events(ma
     else:
         events.pop()
     with pytest.raises(ValueError, match="Invalid prepared Memory search|Unsupported prepared resource"):
-        snapshot._export_memory_search(SimpleNamespace(pre_run_tool_events=events), allow)
+        agent_snapshot._export_memory_search(SimpleNamespace(pre_run_tool_events=events), allow)
 
 
 def test_memory_search_export_preserves_long_context_query():
     query = "q" * 82_601
     events = PreparedMemorySearch(query=query, result="No relevant memories found.").observer_events()
 
-    exported = snapshot._export_memory_search(SimpleNamespace(pre_run_tool_events=events), allow_memory=True)
+    exported = agent_snapshot._export_memory_search(SimpleNamespace(pre_run_tool_events=events), allow_memory=True)
 
     assert exported.query == query
 
@@ -82,17 +84,17 @@ def test_file_binding_exports_description_but_never_request_local_state(params, 
     tool = ToolConfig(name=kind.value, class_name=kind.class_name, source="builtin", description="Download")
     tool = tool.model_copy(update={"params": params, "metadata": metadata})
     if params and "workspace_path" in params:
-        binding = snapshot._file_tool_binding(tool)
+        binding = agent_snapshot._file_tool_binding(tool)
         assert binding.tool_id == kind.value
         assert binding.parameters == {"description": "Download", "description_zh": None, "inputs": None, "output_type": None}
     else:
-        assert snapshot._file_tool_binding(tool) is None
+        assert agent_snapshot._file_tool_binding(tool) is None
 
 
 def test_analysis_binding_never_accepts_a_different_source():
     tool = ToolConfig(name="analyze", class_name=EvaluationAnalysisTool.IMAGE.class_name, source="mcp")
     with pytest.raises(ValueError, match="Unsupported analysis tool configuration"):
-        snapshot._export_analysis_binding(tool)
+        agent_snapshot._export_analysis_binding(tool)
 
 
 @pytest.mark.parametrize("case", ["wrong-revision", "unknown", "default", "default-foreign", "unsupported"])
@@ -144,11 +146,11 @@ def test_snapshot_rejects_incomplete_planning_and_unapproved_memory_tools():
         agent_id=7, version_no=3, name="Agent", description="", model_name="llm", enable_planning=True, tools=[],
     )
     with pytest.raises(ValueError, match="Unsupported prepared planning scope"):
-        snapshot._export_resource(resource, {}, "tenant", "en", None, {}, allow_public_tools=True)
+        agent_snapshot._export_resource(resource, {}, "tenant", "en", None, {}, allow_public_tools=True)
     resource.enable_planning = False
-    resource.tools = [snapshot.build_store_memory_tool(None)]
+    resource.tools = [agent_snapshot.build_store_memory_tool(None)]
     with pytest.raises(ValueError, match="Unsupported evaluation tool"):
-        snapshot._export_resource(resource, {}, "tenant", "en", None, {}, allow_memory=False)
+        agent_snapshot._export_resource(resource, {}, "tenant", "en", None, {}, allow_memory=False)
 
 
 @pytest.mark.parametrize("mode", ["persisted", "draft", "denied", "invalid", "unsupported"])
@@ -206,8 +208,8 @@ def test_snapshot_rejects_incomplete_or_ambiguous_skill_bindings(mocker, case):
         tools.pop()
     row = {"name": "reports", "config": {}, "instance_id": 11}
     rows = [row, {**row, "instance_id": 12}] if case == "duplicate-config" else [row]
-    read = mocker.patch.object(snapshot, "read_bound_skills", return_value=rows)
-    mocker.patch.object(snapshot, "validate_skill_context")
+    read = mocker.patch("infrastructure.agent_snapshot.read_bound_skills", return_value=rows)
+    mocker.patch("infrastructure.agent_snapshot.validate_skill_context")
     agent = AgentConfig(
         agent_id=7, version_no=3, name="Agent", description="", model_name="llm", tools=tools,
     )
@@ -217,7 +219,7 @@ def test_snapshot_rejects_incomplete_or_ambiguous_skill_bindings(mocker, case):
         "tool-drift": "Unsupported evaluation skill tool configuration",
     }[case]
     with pytest.raises(ValueError, match=error):
-        snapshot._export_skill_bindings(agent, "tenant", [])
+        agent_snapshot._export_skill_bindings(agent, "tenant", [])
     if case == "incomplete":
         read.assert_not_called()
     else:
@@ -268,18 +270,18 @@ def test_snapshot_accepts_builtin_authorized_skill_configuration(mocker):
         ),
     ]
     mocker.patch.object(
-        snapshot,
+        agent_snapshot,
         "read_bound_skills",
         return_value=[{"name": "reports", "config": {}, "instance_id": 11}],
     )
-    mocker.patch.object(snapshot, "validate_skill_context")
-    mocker.patch.object(snapshot, "capture_skill_files", return_value={})
-    mocker.patch.object(snapshot, "skill_execution_revision", return_value="0" * 64)
+    mocker.patch("infrastructure.agent_snapshot.validate_skill_context")
+    mocker.patch("infrastructure.agent_snapshot.capture_skill_files", return_value={})
+    mocker.patch("infrastructure.agent_snapshot.skill_execution_revision", return_value="0" * 64)
     agent = AgentConfig(
         agent_id=7, version_no=3, name="Agent", description="", model_name="llm", tools=tools,
     )
 
-    result = snapshot._export_skill_bindings(agent, "tenant", [])
+    result = agent_snapshot._export_skill_bindings(agent, "tenant", [])
 
     assert [binding.instance_id for binding in result] == [11]
 
@@ -292,14 +294,14 @@ def test_snapshot_never_exports_unapproved_execution_settings(case):
         fields["sandbox_policy"] = {"level": "local"}
     elif case == "plan":
         fields["enable_planning"] = True
-        tools = snapshot.build_plan_tool_configs()
+        tools = agent_snapshot.build_plan_tool_configs()
         tools[0] = tools[0].model_copy(update={"source": "local"})
     elif case == "proposal":
-        tools = [snapshot.build_automation_proposal_tool().model_copy(update={"source": "local"})]
+        tools = [agent_snapshot.build_automation_proposal_tool().model_copy(update={"source": "local"})]
     else:
-        tools = [snapshot.build_parallel_executor_tool_config(30).model_copy(update={"source": "builtin"})]
+        tools = [agent_snapshot.build_parallel_executor_tool_config(30).model_copy(update={"source": "builtin"})]
     agent = AgentConfig(
         agent_id=7, version_no=3, name="Agent", description="", model_name="llm", tools=tools, **fields,
     )
     with pytest.raises(ValueError, match="Unsupported"):
-        snapshot._export_resource(agent, {}, "tenant", "en", None, {}, allow_public_tools=True)
+        agent_snapshot._export_resource(agent, {}, "tenant", "en", None, {}, allow_public_tools=True)

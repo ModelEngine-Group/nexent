@@ -435,8 +435,8 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
     )
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model_row])
     stub_resolved_model_catalog(mocker, model_row)
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.read_bound_mcp_tools", return_value=[tool_row])
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.read_mcp_execution_servers", return_value=[server])
+    mocker.patch("infrastructure.agent_snapshot.read_bound_mcp_tools", return_value=[tool_row])
+    mocker.patch("infrastructure.agent_snapshot.read_mcp_execution_servers", return_value=[server])
     mocker.patch("management.services.agent.tool_identity.resolve_tool_user_context", return_value={
         "tenant_name": "Tenant A", "user_groups": ["Support"], "tenant_id": "ignored", "user_id": "ignored",
     })

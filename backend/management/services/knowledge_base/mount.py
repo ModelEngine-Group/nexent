@@ -4,9 +4,8 @@ from copy import deepcopy
 
 from contracts.constants.environment import ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.exceptions import ValidationError
+from infrastructure.knowledge_search import MANAGED_KNOWLEDGE_TOOL_CLASSES as MANAGED_CLASSES
 from management.db.tool.repository import query_all_tools
-
-MANAGED_CLASSES = {"KnowledgeBaseSearchTool", "AidpSearchTool"}
 
 
 def mount_knowledge_records(records, scope, tenant_id):
