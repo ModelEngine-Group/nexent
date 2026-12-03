@@ -28,6 +28,7 @@ from ...monitor.monitoring import (
     _monitoring_operation,
 )
 from ..concurrency import RunCancellationScope, run_blocking
+from ..model_errors import model_error_diagnostics
 from ..utils.observer import MessageObserver, ProcessType
 from ..utils.token_estimation import estimate_tokens_text
 from .capacity_budget import (
@@ -668,10 +669,7 @@ class OpenAIModel(OpenAIServerModel):
                         # Safety check: skip non-standard chunks that lack expected attributes
                         # This handles edge cases where API returns error responses as chunks
                         if not hasattr(chunk, 'choices'):
-                            # Log warning and continue processing
-                            if hasattr(chunk, '__str__'):
-                                chunk_str = str(chunk)
-                                logger.warning(f"Received non-standard chunk (no 'choices'): {chunk_str[:200]}")
+                            logger.warning("Received non-standard model chunk (no 'choices')")
                             chunk_list.append(chunk)
                             nonstandard_chunk_count += 1
                             continue
@@ -915,12 +913,12 @@ class OpenAIModel(OpenAIServerModel):
                         _trajectory_capture.end()
                     return message
 
-                except Exception as e:
+                except EmptyModelResponseError as e:
                     if token_tracker:
-                        self._monitoring.add_span_event("error_occurred", {"error_type": type(
-                            e).__name__, "error_message": str(e)})
-
-                    raise e
+                        self._monitoring.add_span_event(
+                            "error_occurred", model_error_diagnostics(e, client=self.client)
+                        )
+                    raise
             except EmptyModelResponseError as empty_error:
                 rollback_attempt = getattr(self.observer, "rollback_model_attempt", None)
                 if callable(rollback_attempt) and not _suppress_attempt_stream:
@@ -979,14 +977,13 @@ class OpenAIModel(OpenAIServerModel):
                 if self.stop_event.is_set() or self.cancellation_scope.cancelled:
                     if _trajectory_capture is not None:
                         _trajectory_capture.end(cancelled=True)
-                    raise RuntimeError(STOP_EVENT_INTERRUPTED_MESSAGE) from e
+                    raise RuntimeError(STOP_EVENT_INTERRUPTED_MESSAGE) from None
                 if isinstance(e, ModelConcurrencyExceeded):
                     raise
+                diagnostics = model_error_diagnostics(e, client=self.client)
+                error_message = str(diagnostics["error_message"])
                 if token_tracker:
-                    self._monitoring.add_span_event("error_occurred", {
-                        "error_type": type(e).__name__,
-                        "error_message": str(e),
-                    })
+                    self._monitoring.add_span_event("error_occurred", diagnostics)
                 if is_provider_context_overflow(e):
                     if _trajectory_capture is not None:
                         _trajectory_capture.legacy_failure(
@@ -996,20 +993,19 @@ class OpenAIModel(OpenAIServerModel):
                         )
                     if first_token_received or context_rebuild is None:
                         overflow_error = ProviderContextOverflowRetryUnsafe(
-                            "Provider context overflow cannot be safely rebuilt: "
-                            f"{e}"
+                            f"Provider context overflow cannot be safely rebuilt: {error_message}"
                         )
                         raise ModelInvocationTerminalError(
                             ModelErrorCode.CONTEXT_OVERFLOW,
                             attempt,
                             cause=overflow_error,
-                        ) from e
+                        ) from overflow_error
                     if attempt >= self.retry_config.max_attempts:
                         raise ModelInvocationTerminalError(
                             ModelErrorCode.CONTEXT_OVERFLOW,
                             attempt,
-                            cause=e,
-                        ) from e
+                            message=error_message,
+                        ) from None
                     if _overflow_recovery_ordinal >= 2:
                         overflow_error = ProviderContextOverflowRetryExhausted(
                             "Provider context overflow persisted after two recovery dispatches"
@@ -1018,7 +1014,7 @@ class OpenAIModel(OpenAIServerModel):
                             ModelErrorCode.CONTEXT_OVERFLOW,
                             attempt,
                             cause=overflow_error,
-                        ) from e
+                        ) from overflow_error
                     rebuilt = context_rebuild()
                     rebuilt_messages = getattr(rebuilt, "messages", rebuilt)
                     if not isinstance(rebuilt_messages, list):
@@ -1079,24 +1075,23 @@ class OpenAIModel(OpenAIServerModel):
                     raise ModelInvocationTerminalError(
                         classification.error_code,
                         attempt,
-                        cause=e,
-                    ) from e
+                        message=error_message,
+                    ) from None
                 if attempt >= self.retry_config.max_attempts:
                     if not is_timeout:
-                        logger.exception(
-
+                        logger.error(
                             "event=model_retry_exhausted attempt=%d/%d "
-                            "error_type=%s error_code=%s",
+                            "error_code=%s diagnostics=%s",
                             attempt,
                             self.retry_config.max_attempts,
-                            type(e).__name__,
                             classification.error_code.value,
+                            diagnostics,
                         )
                     raise ModelInvocationTerminalError(
                         classification.error_code,
                         attempt,
-                        cause=e,
-                    ) from e
+                        message=error_message,
+                    ) from None
                 backoff = self.retry_config.calculate_backoff(attempt)
                 retry_after = get_retry_after_seconds(e)
                 if retry_after is not None:
@@ -1134,12 +1129,12 @@ class OpenAIModel(OpenAIServerModel):
                 if close_stream_once is not None:
                     try:
                         close_stream_once()
-                    except Exception:
+                    except Exception as error:
                         if not self.stop_event.is_set():
                             logger.warning(
-                                "event=model_stream_close_failed model_id=%s",
+                                "event=model_stream_close_failed model_id=%s diagnostics=%s",
                                 self.model_id,
-                                exc_info=True,
+                                model_error_diagnostics(error, client=self.client),
                             )
                 if concurrency_permit is not None:
                     concurrency_permit.release()
@@ -1223,7 +1218,7 @@ class OpenAIModel(OpenAIServerModel):
             if _is_reasoning_parameter_error(exc, completion_kwargs):
                 raise ReasoningConfigurationError(
                     "The provider rejected the configured reasoning parameters"
-                ) from exc
+                ) from None
             # Reasoning-only models (kimi-k3, o1-mini, ...) reject any
             # sampling value other than their enforced default, which makes
             # the instance-level default temperature/top_p (possibly just a
@@ -1506,7 +1501,7 @@ class OpenAIModel(OpenAIServerModel):
             logger.warning("event=explicit_sampling_rejected model_id=%s fields=%s", self.model_id, self.explicit_sampling)
             raise SamplingConfigurationError(
                 "The provider rejected the selected temperature or top_p; restore defaults or change the settings"
-            ) from exc
+            ) from None
         return {
             k: v
             for k, v in completion_kwargs.items()
@@ -1609,5 +1604,8 @@ class OpenAIModel(OpenAIServerModel):
             # If no exception is raised, the connection is successful
             return True
         except Exception as e:
-            logger.error(f"Connection test failed: {str(e)}")
+            logger.error(
+                "Connection test failed: %s",
+                model_error_diagnostics(e, client=getattr(self, "client", None)),
+            )
             return False

@@ -1443,6 +1443,44 @@ class TestSkillServiceUpdateSkill:
 class TestSkillServiceDeleteSkill:
     """Test SkillService.delete_skill method."""
 
+    @pytest.mark.parametrize("caller", ["another-user", None])
+    def test_delete_skill_checks_ownership_before_side_effects(self, mocker, caller):
+        mocker.patch.object(skill_permission, "_get_user_role", return_value=("USER",))
+        mocker.patch.object(skill_permission, "query_group_ids_by_user", return_value=[1])
+        lookup = mocker.patch.object(
+            skill_service.skill_db,
+            "get_skill_by_name",
+            return_value={
+                "skill_id": 1,
+                "created_by": "admin-user",
+                "group_ids": [1],
+                "ingroup_permission": "EDIT",
+            },
+        )
+        delete = mocker.patch.object(skill_service.skill_db, "delete_skill")
+        manager = MagicMock()
+        service = SkillService(skill_manager=manager, tenant_id="test-tenant")
+
+        with pytest.raises(skill_service.ForbiddenError, match="Not authorized to delete this skill"):
+            service.delete_skill("shared-skill", user_id=caller)
+
+        lookup.assert_called_once_with("shared-skill", "test-tenant")
+        manager.resolve_tenant_dir.assert_not_called()
+        delete.assert_not_called()
+
+    def test_delete_skill_allows_existing_tenant_manager(self, mocker):
+        mocker.patch.object(skill_permission, "_get_user_role", return_value=("ADMIN",))
+        mocker.patch.object(
+            skill_service.skill_db,
+            "get_skill_by_name",
+            return_value={"skill_id": 1, "created_by": "owner"},
+        )
+        delete = mocker.patch.object(skill_service.skill_db, "delete_skill", return_value=True)
+        service = create_test_service("test-tenant")
+
+        assert service.delete_skill("shared-skill", user_id="admin-user") is True
+        delete.assert_called_once_with("shared-skill", "test-tenant", updated_by="admin-user")
+
     def test_delete_skill_success(self, mocker):
         mocker.patch(
             'management.services.skill.service.skill_db.delete_skill',
@@ -1454,7 +1492,7 @@ class TestSkillServiceDeleteSkill:
         )
         mocker.patch(
             'management.services.skill.service.skill_db.get_skill_by_name',
-            return_value={"skill_id": 1, "name": "skill_to_delete"}
+            return_value={"skill_id": 1, "name": "skill_to_delete", "created_by": "user123"}
         )
 
         mock_manager = MagicMock()
@@ -1472,7 +1510,7 @@ class TestSkillServiceDeleteSkill:
     def test_delete_skill_cleans_up_tags_after_successful_delete(self, mocker):
         mocker.patch(
             'management.services.skill.service.skill_db.get_skill_by_name',
-            return_value={"skill_id": 1, "name": "skill_to_delete"},
+            return_value={"skill_id": 1, "name": "skill_to_delete", "created_by": "user123"},
         )
         mocker.patch(
             'management.services.skill.service.skill_db.delete_skill',
@@ -1500,7 +1538,7 @@ class TestSkillServiceDeleteSkill:
         )
         mocker.patch(
             'management.services.skill.service.skill_db.get_skill_by_name',
-            return_value={"skill_id": 1, "name": "del_skill"}
+            return_value={"skill_id": 1, "name": "del_skill", "created_by": "user123"}
         )
 
         mock_manager = MagicMock()
@@ -3363,7 +3401,7 @@ class TestDeleteSkillFilePathTraversal:
 
         mocker.patch(
             'management.services.skill.service.skill_db.get_skill_by_name',
-            return_value={"skill_id": 1, "name": "test_skill"}
+            return_value={"skill_id": 1, "name": "test_skill", "created_by": "user123"}
         )
         mocker.patch(
             'management.services.skill.service.skill_db.delete_skill',
@@ -3379,7 +3417,7 @@ class TestDeleteSkillFilePathTraversal:
 
         with patch.object(skill_support, 'CONTAINER_SKILLS_PATH', TEST_LOCAL_SKILLS_DIR):
             with patch('os.path.isdir', return_value=False):
-                result = service.delete_skill("test_skill", tenant_id="test-tenant")
+                result = service.delete_skill("test_skill", tenant_id="test-tenant", user_id="user123")
 
         assert result is True
 
@@ -4117,7 +4155,7 @@ class TestSkillServiceDeleteWithLocalDir:
         )
         mocker.patch(
             'management.services.skill.service.skill_db.get_skill_by_name',
-            return_value={"skill_id": 1, "name": "to_delete"}
+            return_value={"skill_id": 1, "name": "to_delete", "created_by": "user123"}
         )
 
         mock_manager = MagicMock()
@@ -4149,7 +4187,7 @@ class TestSkillServiceDeleteWithNoLocalDir:
         )
         mocker.patch(
             'management.services.skill.service.skill_db.get_skill_by_name',
-            return_value={"skill_id": 1, "name": "to_delete"}
+            return_value={"skill_id": 1, "name": "to_delete", "created_by": "user123"}
         )
 
         mock_manager = MagicMock()
@@ -4454,7 +4492,7 @@ class TestSkillServiceDeleteError:
         """Test delete_skill raises exception on error."""
         mocker.patch(
             'management.services.skill.service.skill_db.get_skill_by_name',
-            return_value={"skill_id": 1, "name": "to_delete"}
+            return_value={"skill_id": 1, "name": "to_delete", "created_by": "user123"}
         )
         mocker.patch(
             'management.services.skill.service.skill_db.delete_skill',
@@ -4469,7 +4507,7 @@ class TestSkillServiceDeleteError:
 
         from contracts.errors.exceptions import SkillException
         try:
-            service.delete_skill("to_delete", tenant_id="test-tenant")
+            service.delete_skill("to_delete", tenant_id="test-tenant", user_id="user123")
             assert False, "Should have raised"
         except SkillException as e:
             assert "Failed to delete" in str(e)
@@ -5588,7 +5626,7 @@ class TestSkillServiceDeleteSkillRmtreeError:
         )
         mocker.patch(
             'management.services.skill.service.skill_db.get_skill_by_name',
-            return_value={"skill_id": 1, "name": "to_delete"}
+            return_value={"skill_id": 1, "name": "to_delete", "created_by": "user123"}
         )
 
         mock_manager = MagicMock()
@@ -5601,7 +5639,7 @@ class TestSkillServiceDeleteSkillRmtreeError:
             with patch('shutil.rmtree', side_effect=Exception("rmtree error")):
                 from contracts.errors.exceptions import SkillException
                 try:
-                    service.delete_skill("to_delete", tenant_id="test-tenant")
+                    service.delete_skill("to_delete", tenant_id="test-tenant", user_id="user123")
                     assert False, "Should have raised"
                 except SkillException as e:
                     assert "Failed to delete" in str(e)
@@ -5816,7 +5854,7 @@ class TestSkillServiceDeleteSkillWithTenant:
         """Test delete_skill uses explicit tenant_id parameter."""
         mocker.patch(
             'management.services.skill.service.skill_db.get_skill_by_name',
-            return_value={"skill_id": 1, "name": "to_delete"}
+            return_value={"skill_id": 1, "name": "to_delete", "created_by": "user123"}
         )
         mock_delete = mocker.patch(
             'management.services.skill.service.skill_db.delete_skill',
@@ -5828,7 +5866,7 @@ class TestSkillServiceDeleteSkillWithTenant:
         )
 
         service = create_test_service()
-        result = service.delete_skill("to_delete", tenant_id="explicit-tenant")
+        result = service.delete_skill("to_delete", tenant_id="explicit-tenant", user_id="user123")
 
         assert result is True
         mock_delete.assert_called_once()
