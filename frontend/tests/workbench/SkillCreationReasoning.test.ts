@@ -176,3 +176,17 @@ it("restores standalone Skill summary and files without a Workbench declaration"
     })
   );
 });
+
+it("restores old Skill model_output fragments as continuous intermediate Markdown", async () => {
+  const fragments = ["1", ". **", "分析请求", "**：\n", "- 目标：", "会议纪要整理"];
+  const content = await restoreSkillTurn([
+    ...fragments.map((fragment) => ({ type: "model_output", content: fragment })),
+    { type: "summary", content: "Ready." },
+  ]);
+  expect(content.filter((part) => part.type === "reasoning")).toEqual([
+    expect.objectContaining({ text: fragments.join("") }),
+  ]);
+  expect(content.filter((part) => part.type === "text")).toEqual([
+    expect.objectContaining({ text: "Ready." }),
+  ]);
+});

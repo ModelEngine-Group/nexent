@@ -28,14 +28,15 @@ async function renderSkillStream(
   events: SkillCreationEvent[],
   onNl2SkillEvent?: (event: SkillCreationEvent) => void,
   messages?: unknown[],
-  custom?: Record<string, unknown>
+  custom?: Record<string, unknown>,
+  bufferedTail = false
 ) {
   runAgent.mockImplementationOnce(async () =>
     new ReadableStream<Uint8Array>({
       start(controller) {
-        for (const event of events) {
+        for (const [index, event] of events.entries()) {
           controller.enqueue(
-            new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)
+            new TextEncoder().encode(`data: ${JSON.stringify(event)}${bufferedTail && index === events.length - 1 ? "" : "\n\n"}`)
           );
         }
         controller.close();
@@ -230,3 +231,17 @@ it("sends the original request when continuing after an empty failed response", 
     { role: "assistant", content: "" },
   ]);
 });
+
+for (const bufferedTail of [false, true]) {
+  it(`accumulates projected Jiuwen intermediate Markdown (buffered tail: ${bufferedTail})`, async () => {
+    const fragments = ["1", ". **", "分析请求", "**：\n", "- 目标：", "会议纪要整理"];
+    const content = await renderSkillStream(
+      fragments.map((fragment) => ({ type: "model_output_thinking", content: fragment })),
+      undefined, undefined, undefined, bufferedTail
+    );
+    expect(content.filter((part) => part.type === "reasoning")).toEqual([
+      expect.objectContaining({ text: fragments.join("") }),
+    ]);
+    expect(content.filter((part) => part.type === "text")).toEqual([]);
+  });
+}

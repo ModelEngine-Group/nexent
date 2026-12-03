@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: NL2SKILL-JIUWEN-DISPLAY-20261203
+  change_type: bugfix
+  bug_id: NL2SKILL-JIUWEN-DISPLAY-20261203
+  title: Accumulate Jiuwen Skill creator intermediate text
+  description: Normalize non-artifact model output to the existing accumulating reasoning channel and restore old Skill transcripts consistently.
+  observed_behavior: Jiuwen model_output deltas outside artifact tags become individual text parts with broken Markdown.
+  expected_behavior: Intermediate text accumulates without changing generated files, summary, provider reasoning, rollback or ordinary chat.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Existing parser tests verify tagged artifacts but omit native model_output before tags; frontend tests omit that fragmented intermediate channel.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-078]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Native intermediate Markdown accumulates with exact content and provenance across arbitrary delta boundaries.
+    - Generated files and summary retain their semantic channels, including split tags and provider reasoning isolation.
+    - Live and buffered SSE tails and historical Skill transcripts use a continuous intermediate block.
+    - Ordinary conversation model_output remains unchanged and failed attempts leave no generated file residue.
+    reason: Strengthen existing parser and frontend adapter tests; no duplicate D1. AGT-040 covers broad runtime generation but does not assert incremental display. Real browser/model acceptance remains separately required and is blocked without the mandated VM.
+    test_selectors:
+    - test/backend/services/test_nl2skill_history_protocol.py
+    - test/backend/services/test_nl2skill_stream.py
+    - frontend/tests/workbench/SkillCreationReasoningStream.test.ts
+    - frontend/tests/workbench/SkillCreationReasoning.test.ts
+  notes: 'SPEC: nexent-doc/docs/Developing/chat-skill-stream-display/design.md, linked baseline nexent-doc/nexent/agent-workbench/design.md NL2SKILL-STREAM-20261019. User approved design and early PR push on 2026-12-03. F-078 routes to the existing Skill responsibility domain. No formal asset or new D1 quota is introduced for isolated event conversion. Historical AGT-040 acceptance completeness remains unreviewed; no formal runtime PASS is claimed.'
