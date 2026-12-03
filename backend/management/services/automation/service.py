@@ -5,9 +5,9 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.exc import IntegrityError
 
-from contracts.constants.environment import AGENT_AUTOMATION_MIN_INTERVAL_SECONDS
 from infrastructure.automation_execution import prepare_run_cancellation
 from infrastructure.automation_confirmation import build_task_record, confirm_proposal
+from infrastructure.automation_schedule import validate_schedule_policy
 from infrastructure.automation_proposal import create_proposal
 from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation
@@ -24,7 +24,7 @@ from contracts.automation import AutomationProposalConfirmRequest, AutomationPro
 from management.services.automation.prompt import (
     automation_prompt_generator,
 )
-from management.services.automation.scheduler import compute_next_fire_at, is_valid_cron_expression
+from management.services.automation.scheduler import compute_next_fire_at
 
 logger = logging.getLogger("agent_automation.facade")
 
@@ -120,28 +120,7 @@ def _parse_trigger(raw: Dict[str, Any] | ScheduleTrigger) -> ScheduleTrigger:
 
 
 def _validate_schedule_policy(trigger: ScheduleTrigger) -> None:
-    if trigger.mode.value == "ONCE" and _as_utc(trigger.start_at) <= _utcnow():
-        raise AutomationScheduleInvalidError(
-            "Automation execution time must be in the future.",
-            details={"start_at": trigger.start_at.isoformat()},
-        )
-    if trigger.rule_type.value == "CRON" and not is_valid_cron_expression(trigger.cron_expr or ""):
-        raise AutomationScheduleInvalidError(
-            "Automation cron expression is invalid.",
-            details={"cron_expr": trigger.cron_expr},
-        )
-    if (
-        trigger.rule_type.value == "INTERVAL"
-        and trigger.interval_seconds is not None
-        and trigger.interval_seconds < AGENT_AUTOMATION_MIN_INTERVAL_SECONDS
-    ):
-        raise AutomationScheduleInvalidError(
-            f"Automation interval must be at least {AGENT_AUTOMATION_MIN_INTERVAL_SECONDS} seconds.",
-            details={
-                "min_interval_seconds": AGENT_AUTOMATION_MIN_INTERVAL_SECONDS,
-                "interval_seconds": trigger.interval_seconds,
-            },
-        )
+    validate_schedule_policy(trigger, _utcnow())
 
 
 def _prepare_proposal_conversation(request: AutomationProposalCreateRequest, title: str, user_id: str) -> int:

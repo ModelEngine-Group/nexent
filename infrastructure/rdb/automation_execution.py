@@ -33,6 +33,27 @@ def get_task(task_id: int, tenant_id: str, user_id: str, db_session=None) -> Opt
         return as_dict(task) if task else None
 
 
+def get_task_by_conversation(
+    conversation_id: int,
+    user_id: str,
+    include_deleted: bool = False,
+) -> Optional[Dict[str, Any]]:
+    with get_db_session() as session:
+        conditions = [
+            AgentAutomationTask.conversation_id == conversation_id,
+            AgentAutomationTask.user_id == user_id,
+        ]
+        if not include_deleted:
+            conditions.extend(
+                [
+                    AgentAutomationTask.delete_flag == "N",
+                    AgentAutomationTask.status != "DELETED",
+                ]
+            )
+        task = session.execute(select(AgentAutomationTask).where(*conditions)).scalar_one_or_none()
+        return as_dict(task) if task else None
+
+
 def update_task(task_id: int, tenant_id: str, user_id: str, values: Dict[str, Any], db_session=None) -> Optional[Dict[str, Any]]:
     data = add_update_tracking(
         {

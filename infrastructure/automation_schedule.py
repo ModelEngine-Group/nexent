@@ -1,10 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Calculate automation fire times without constructing the scheduler."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from contracts.automation import ScheduleTrigger
-from nexent.scheduler import ScheduleSpec, compute_next_fire_at as compute_sdk_next_fire_at
+from contracts.constants.environment import AGENT_AUTOMATION_MIN_INTERVAL_SECONDS
+from contracts.errors.exceptions import AutomationScheduleInvalidError
+from nexent.scheduler import ScheduleSpec, compute_next_fire_at as compute_sdk_next_fire_at, is_valid_cron_expression
 
 
 def compute_next_fire_at(
@@ -32,3 +34,32 @@ def advance_scheduled_task(task: dict, after: datetime, *, compute_next=compute_
     next_fire_at = compute_next(trigger, after, fire_count)
     status = task.get("status", "ACTIVE") if next_fire_at is not None else "COMPLETED"
     return fire_count, next_fire_at, status
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def validate_schedule_policy(trigger: ScheduleTrigger, now: datetime) -> None:
+    if trigger.mode.value == "ONCE" and _as_utc(trigger.start_at) <= _as_utc(now):
+        raise AutomationScheduleInvalidError(
+            "Automation execution time must be in the future.",
+            details={"start_at": trigger.start_at.isoformat()},
+        )
+    if trigger.rule_type.value == "CRON" and not is_valid_cron_expression(trigger.cron_expr or ""):
+        raise AutomationScheduleInvalidError(
+            "Automation cron expression is invalid.",
+            details={"cron_expr": trigger.cron_expr},
+        )
+    if (
+        trigger.rule_type.value == "INTERVAL"
+        and trigger.interval_seconds is not None
+        and trigger.interval_seconds < AGENT_AUTOMATION_MIN_INTERVAL_SECONDS
+    ):
+        raise AutomationScheduleInvalidError(
+            f"Automation interval must be at least {AGENT_AUTOMATION_MIN_INTERVAL_SECONDS} seconds.",
+            details={
+                "min_interval_seconds": AGENT_AUTOMATION_MIN_INTERVAL_SECONDS,
+                "interval_seconds": trigger.interval_seconds,
+            },
+        )

@@ -33,6 +33,19 @@ class AutomationToolRuntimeContext:
     confirmation_before_index: int | None = None
 
 
+def read_proposal_context(turn, read_source) -> AutomationToolRuntimeContext | None:
+    source = read_source(turn)
+    if source is None:
+        return None
+    source = dict(source)
+    if source.get("confirm_from_chat"):
+        source["confirmation_before_index"] = turn.message_index - 1
+    return AutomationToolRuntimeContext(
+        tenant_id=turn.tenant_id, user_id=turn.user_id,
+        conversation_id=turn.reference.conversation_id, **source,
+    )
+
+
 async def propose_from_tool(context: AutomationToolRuntimeContext, create_proposal) -> dict:
     # The model argument is intentionally not forwarded to extraction. The
     # persisted current user message is the authoritative business input.

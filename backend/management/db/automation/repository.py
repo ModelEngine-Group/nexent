@@ -12,6 +12,7 @@ from infrastructure.rdb.automation_execution import (
     finish_prepared_run as finish_prepared_run,
     get_run as get_run,
     get_task as get_task,
+    get_task_by_conversation as get_task_by_conversation,
     lease_is_unexpired as lease_is_unexpired,
     task_run_transaction as task_run_transaction,
     update_run as update_run,
@@ -37,27 +38,6 @@ from management.utils.audit_fields import add_creation_tracking, add_update_trac
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def get_task_by_conversation(
-    conversation_id: int,
-    user_id: str,
-    include_deleted: bool = False,
-) -> Optional[Dict[str, Any]]:
-    with get_db_session() as session:
-        conditions = [
-            AgentAutomationTask.conversation_id == conversation_id,
-            AgentAutomationTask.user_id == user_id,
-        ]
-        if not include_deleted:
-            conditions.extend(
-                [
-                    AgentAutomationTask.delete_flag == "N",
-                    AgentAutomationTask.status != "DELETED",
-                ]
-            )
-        task = session.execute(select(AgentAutomationTask).where(*conditions)).scalar_one_or_none()
-        return as_dict(task) if task else None
 
 
 def _escape_like_pattern(value: str) -> str:
