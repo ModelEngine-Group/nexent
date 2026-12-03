@@ -798,7 +798,7 @@ async def test_install_bundle_with_skills():
         },
     ):
         result = await official_agent_service._install_bundle(
-            bundle, "tenant-1", "u", "auth"
+            bundle, "tenant-1", "u", "auth", language="en"
         )
 
     assert result == 100
@@ -811,6 +811,7 @@ async def test_install_bundle_with_skills():
         bundle.skills,
         AuthenticatedIdentity("u", "tenant-1"),
         skill_resolutions=None,
+        language="en",
     )
     fake_agent.import_agent_impl.assert_not_awaited()
 

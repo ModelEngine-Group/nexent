@@ -18,7 +18,7 @@ from typing import Dict, List, Optional
 from nexent.core.agent_names import validate_agent_name
 
 from management.services.agent.preparation.tools import create_tool_config_list
-from contracts.constants.constants import MODEL_CONFIG_MAPPING
+from contracts.constants.constants import LANGUAGE, MODEL_CONFIG_MAPPING
 from contracts.errors.exceptions import ForbiddenError, SkillDuplicateError
 from contracts.agent import ExportAndImportAgentInfo, ExportAndImportDataFormat, MCPInfo
 from contracts.skill import SkillInstanceInfoRequest, SkillResolution, SkillZipEntry
@@ -731,6 +731,8 @@ async def import_agent_with_skills_impl(
     force_import: bool = False,
     skill_resolutions: Optional[List[SkillResolution]] = None,
     resolve_name_conflicts: bool = False,
+    *,
+    language: str = LANGUAGE["ZH"],
 ):
     """Import an agent with skills bundled from a ZIP export.
 
@@ -769,6 +771,7 @@ async def import_agent_with_skills_impl(
     skill_conflicts = build_skill_import_conflicts(
         list(skill_name_to_zip_base64),
         existing_skill_names,
+        language=language,
     )
     duplicate_names = [conflict["skill_name"] for conflict in skill_conflicts]
     resolutions_by_name = {
@@ -861,6 +864,8 @@ async def import_agent_with_skills_impl(
 def build_skill_import_conflicts(
     skill_names: List[str],
     existing_skill_names: set[str],
+    *,
+    language: str = LANGUAGE["ZH"],
 ) -> List[Dict[str, str]]:
     """Build duplicate skill resolutions without creating any data."""
     ordered_skill_names = list(dict.fromkeys(skill_names))
@@ -873,6 +878,7 @@ def build_skill_import_conflicts(
         suggested_name = generate_available_copy_skill_name(
             skill_name,
             unavailable_names,
+            language=language,
         )
         unavailable_names.add(suggested_name)
         conflicts.append(
@@ -888,6 +894,8 @@ def build_skill_import_conflicts(
 def check_skill_conflicts_impl(
     skill_names: List[str],
     identity: AuthenticatedIdentity,
+    *,
+    language: str = LANGUAGE["ZH"],
 ) -> List[Dict[str, str]]:
     """Check agent import skill names against the current tenant."""
     tenant_id = identity.tenant_id
@@ -896,4 +904,4 @@ def check_skill_conflicts_impl(
         for skill in skill_db.list_skills(tenant_id)
         if skill.get("name")
     }
-    return build_skill_import_conflicts(skill_names, existing_skill_names)
+    return build_skill_import_conflicts(skill_names, existing_skill_names, language=language)

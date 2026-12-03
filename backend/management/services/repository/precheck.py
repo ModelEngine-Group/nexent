@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from contracts.model import ModelConnectStatusEnum
 from contracts.agent import RepositoryImportPrecheckResponse, RepositoryImportRequirementItem
+from contracts.constants.constants import LANGUAGE
 from contracts.tool import ToolSourceEnum
 from management.services.model.resolver import is_model_available
 from management.db.skill import repository as skill_db
@@ -283,6 +284,7 @@ def build_repository_import_precheck(
     snapshot: Any,
     tenant_id: str,
     require_kb_embedding_model: bool = False,
+    language: str = LANGUAGE["ZH"],
 ) -> RepositoryImportPrecheckResponse:
     """Build import precheck response for a repository listing snapshot."""
     tenant_tools = _build_tenant_tool_map(tenant_id)
@@ -359,6 +361,7 @@ def build_repository_import_precheck(
             suggested_new_name = generate_available_copy_skill_name(
                 skill_name,
                 existing_skill_names,
+                language=language,
             )
         items.append(RepositoryImportRequirementItem(
             type="skill",

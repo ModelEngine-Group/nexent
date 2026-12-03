@@ -309,6 +309,7 @@ def test_build_precheck_mcp_not_found(
     assert mcp_items[0].reason_code == "mcp_not_found"
 
 
+@pytest.mark.parametrize(("language", "suffix"), [("zh", "副本"), ("en", "Copy")])
 @patch("management.services.repository.precheck.skill_db.list_skills")
 @patch("management.services.repository.precheck.query_all_tools")
 @patch("management.services.repository.precheck.get_model_by_model_id")
@@ -318,11 +319,13 @@ def test_build_precheck_skill_duplicate(
     mock_get_model_by_id,
     mock_query_tools,
     mock_list_skills,
+    language,
+    suffix,
 ):
     mock_get_model_id.return_value = 1
     mock_get_model_by_id.return_value = {"connect_status": "available"}
     mock_query_tools.return_value = []
-    mock_list_skills.return_value = [{"name": "dup-skill"}]
+    mock_list_skills.return_value = [{"name": "dup-skill"}, {"name": f"dup-skill {suffix}"}]
 
     snapshot = _snapshot(
         skills=[SimpleNamespace(skill_name="dup-skill", skill_zip_base64="e30=")],
@@ -333,12 +336,14 @@ def test_build_precheck_skill_duplicate(
         display_name="Writer",
         snapshot=snapshot,
         tenant_id="tenant_a",
+        language=language,
     )
 
     skill_items = [item for item in result.items if item.type == "skill"]
     assert len(skill_items) == 1
     assert skill_items[0].available is False
     assert skill_items[0].reason_code == "skill_duplicate"
+    assert skill_items[0].suggested_new_name == f"dup-skill {suffix} 2"
 
 
 @pytest.mark.parametrize(

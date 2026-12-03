@@ -73,6 +73,7 @@ export function AgentRepositoryCopyDialog({
   onSuccess,
 }: AgentRepositoryCopyDialogProps) {
   const { t } = useTranslation("common");
+  const copySuffix = t("ui.localization.copySuffix");
   const { message } = App.useApp();
   const router = useRouter();
   const params = useParams<{ locale: string }>();
@@ -221,7 +222,10 @@ export function AgentRepositoryCopyDialog({
           action: (skillResolutionActions[item.name] ?? "rename") as
             "rename" | "use_existing",
           ...(skillResolutionActions[item.name] !== "use_existing"
-            ? { new_name: item.suggested_new_name || `${item.name} 副本` }
+            ? {
+                new_name:
+                  item.suggested_new_name || `${item.name} ${copySuffix}`,
+              }
             : {}),
         }))
       : undefined;
@@ -458,8 +462,8 @@ export function AgentRepositoryCopyDialog({
                               {
                                 name:
                                   item.suggested_new_name ||
-                                  `${item.name} 副本`,
-                                defaultValue: `New name: ${item.suggested_new_name || `${item.name} 副本`}`,
+                                  `${item.name} ${copySuffix}`,
+                                defaultValue: "New name: {{name}}",
                               }
                             )}
                           </span>
@@ -512,7 +516,7 @@ export function AgentRepositoryCopyDialog({
                           {t("ui.localization.createKnowledge")}
                           <span className="ml-2 text-xs text-slate-600 dark:text-slate-400">
                             {t("ui.localization.newName")}
-                            {item.name} {t("ui.localization.copySuffix")}
+                            {item.name} {copySuffix}
                           </span>
                         </Radio>
                       </Space>

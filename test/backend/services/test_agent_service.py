@@ -9137,7 +9137,7 @@ def test_build_skill_import_conflicts_avoids_bundle_and_existing_names():
 
     unavailable_snapshots = []
 
-    def generate_name(base_name, unavailable_names):
+    def generate_name(base_name, unavailable_names, *, language):
         unavailable_snapshots.append((base_name, set(unavailable_names)))
         return "SkillA 副本 2" if base_name == "SkillA" else "SkillB 副本"
 
@@ -9332,11 +9332,11 @@ async def test_import_agent_with_skills_impl_no_main_agent():
 
 
 @pytest.mark.asyncio
-async def test_import_agent_with_skills_impl_resolves_existing_and_renamed_per_agent():
+@pytest.mark.parametrize(("language", "suffix"), [("zh", "副本"), ("en", "Copy")])
+async def test_import_agent_with_skills_impl_resolves_existing_and_renamed_per_agent(language, suffix):
     """Use-existing and renamed skills should link to their original owning agents."""
     from contracts.skill import SkillResolution
     from management.services.agent.service import import_agent_with_skills_impl
-    from management.services.agent import transfer as ag_svc
 
     agent_info = types.SimpleNamespace(
         agent_id=1,
@@ -9357,17 +9357,43 @@ async def test_import_agent_with_skills_impl_resolves_existing_and_renamed_per_a
         types.SimpleNamespace(skill_name="RenamedSkill", skill_zip_base64="eA=="),
         types.SimpleNamespace(skill_name="NewSkill", skill_zip_base64="eA=="),
     ]
-    rename_target = "RenamedSkill \u526f\u672c"
-    resolutions = [
-        SkillResolution(skill_name="ExistingSkill", action="use_existing"),
-        SkillResolution(
-            skill_name="RenamedSkill", action="rename", new_name=rename_target
-        ),
+    rename_target = f"RenamedSkill {suffix} 2"
+    identity = AuthenticatedIdentity("user_123", "tenant_abc")
+    existing_skills = [
+        {"name": "ExistingSkill", "skill_id": 10},
+        {"name": "RenamedSkill", "skill_id": 11},
+        {"name": f"RenamedSkill {suffix}", "skill_id": 12},
     ]
     mock_skill_service = MagicMock()
-    mock_skill_service.create_skill_from_zip_bytes.side_effect = [{'skill_id': 20}, {'skill_id': 30}]
-    with patch.object(agent_transfer.skill_db, 'list_skills', return_value=[{'name': 'ExistingSkill', 'skill_id': 10}, {'name': 'RenamedSkill', 'skill_id': 11}]), patch.object(agent_transfer, 'generate_available_copy_skill_name', side_effect=lambda base_name, _: f'{base_name} 副本'), patch.object(agent_transfer, 'SkillService', return_value=mock_skill_service), patch.object(agent_transfer, 'import_agent_impl', new_callable=AsyncMock, return_value={1: 101, 2: 102}), patch.object(agent_transfer.skill_db, 'create_or_update_skill_by_skill_info') as mock_create_instance:
-        result = await import_agent_with_skills_impl(agent_info=agent_info, skills=skills, identity=AuthenticatedIdentity('user_123', 'tenant_abc'), skill_resolutions=resolutions)
+    create_skill = mock_skill_service.create_skill_from_zip_bytes
+    create_skill.side_effect = [{"skill_id": 20}, {"skill_id": 30}]
+    with (
+        patch.object(agent_transfer, "query_all_tools", return_value=[]),
+        patch.object(agent_transfer.skill_db, "list_skills", return_value=existing_skills),
+        patch.object(agent_transfer, "SkillService", return_value=mock_skill_service),
+        patch.object(agent_transfer, "import_agent_impl", new_callable=AsyncMock, return_value={1: 101, 2: 102}) as mock_import,
+        patch.object(agent_transfer.skill_db, "create_or_update_skill_by_skill_info") as mock_create_instance,
+    ):
+        precheck = agent_transfer.check_skill_conflicts_impl(
+            [skill.skill_name for skill in skills], identity, language=language
+        )
+        assert precheck[1] == {"skill_name": "RenamedSkill", "suggested_new_name": rename_target}
+        with pytest.raises(agent_transfer.SkillDuplicateError) as error:
+            await import_agent_with_skills_impl(agent_info, skills, identity, language=language)
+        assert error.value.skill_conflicts == precheck
+        create_skill.assert_not_called()
+        mock_import.assert_not_awaited()
+        mock_create_instance.assert_not_called()
+
+        resolutions = [
+            SkillResolution(skill_name="ExistingSkill", action="use_existing"),
+            SkillResolution(
+                skill_name="RenamedSkill", action="rename", new_name=precheck[1]["suggested_new_name"]
+            ),
+        ]
+        result = await import_agent_with_skills_impl(
+            agent_info, skills, identity, skill_resolutions=resolutions, language=language
+        )
     assert result == {1: 101, 2: 102}
     assert [call.kwargs['skill_name'] for call in mock_skill_service.create_skill_from_zip_bytes.call_args_list] == [rename_target, 'NewSkill']
     assert all((call.kwargs['skip_duplicate_check'] is False for call in mock_skill_service.create_skill_from_zip_bytes.call_args_list))

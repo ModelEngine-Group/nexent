@@ -46,11 +46,34 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: routerPush }) }));
 const empty = vi.hoisted(() => []);
 
 it.each([
-  ["zh", "导入预检", "取消", "导入并选择"],
-  ["en", "Import precheck", "Cancel", "Import and select"],
+  ["zh", "导入预检", "取消", "导入并选择", "Invoice Skill 副本"],
+  [
+    "en",
+    "Import precheck",
+    "Cancel",
+    "Import and select",
+    "Invoice Skill Copy",
+  ],
 ])(
-  "localizes import precheck actions in %s and cancels without importing",
-  async (language, title, cancel, confirm) => {
+  "localizes import precheck actions and the fallback skill name in %s",
+  async (language, title, cancel, confirm, skillCopyName) => {
+    vi.mocked(fetchRepositoryImportPrecheck).mockResolvedValue({
+      agent_repository_id: 20,
+      display_name: "Repository A",
+      has_abnormal: true,
+      available_count: 0,
+      total_count: 1,
+      percent: 0,
+      items: [
+        {
+          type: "skill",
+          key: "invoice",
+          name: "Invoice Skill",
+          available: false,
+          reason_code: "skill_duplicate",
+        },
+      ],
+    });
     const i18n = createInstance();
     await i18n.init({
       lng: language,
@@ -94,6 +117,7 @@ it.each([
     const dialog = modalTitle.closest('[role="dialog"]') as HTMLElement;
     expect(dialog).not.toBeNull();
     await waitFor(() => expect(dialog).toBeVisible());
+    expect(dialog).toHaveTextContent(skillCopyName);
     expect(within(dialog).getByRole("button", { name: confirm })).toBeEnabled();
     await userEvent.click(
       within(dialog).getByRole("button", {

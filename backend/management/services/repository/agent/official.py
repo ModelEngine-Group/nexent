@@ -22,6 +22,7 @@ import zipfile
 from typing import Dict, List, Optional
 
 from contracts.authentication import AuthenticatedIdentity
+from contracts.constants.constants import LANGUAGE
 from contracts.constants.environment import OFFICIAL_AGENTS_PATH
 from contracts.knowledge import KnowledgeBaseResolution
 from contracts.agent import KnowledgeBaseSeedDoc, OfficialAgentAgentInfo, OfficialAgentBundle, OfficialAgentInstallItem, OfficialAgentInstallStep, OfficialAgentListItem, OfficialAgentMcpPreview
@@ -854,6 +855,8 @@ async def _install_bundle(
     steps: Optional[List[OfficialAgentInstallStep]] = None,
     existing_agent_id: Optional[int] = None,
     knowledge_base_resolutions: Optional[List[KnowledgeBaseResolution]] = None,
+    *,
+    language: str = LANGUAGE["ZH"],
 ) -> Optional[int]:
     """Install one official agent bundle, returning the new main agent id.
 
@@ -931,6 +934,7 @@ async def _install_bundle(
                 bundle.skills,
                 identity,
                 skill_resolutions=skill_resolutions,
+                language=language,
             ),
         )
     elif existing_agent_id is not None:
@@ -987,6 +991,8 @@ async def install_official_agents(
     embedding_model_ids: Optional[Dict[str, int]] = None,
     skill_resolutions: Optional[List[SkillResolution]] = None,
     knowledge_base_resolutions: Optional[List[KnowledgeBaseResolution]] = None,
+    *,
+    language: str = LANGUAGE["ZH"],
 ) -> List[OfficialAgentInstallItem]:
     """Install the requested official agents for a tenant.
 
@@ -1101,6 +1107,7 @@ async def install_official_agents(
                 knowledge_base_resolutions=knowledge_base_resolutions,
                 steps=steps,
                 existing_agent_id=existing_agent_id,
+                language=language,
             )
             results.append(
                 OfficialAgentInstallItem(

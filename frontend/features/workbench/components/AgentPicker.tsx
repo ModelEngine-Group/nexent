@@ -106,6 +106,7 @@ export function AgentPicker({
   const [refreshRevision, setRefreshRevision] = useState(0);
   const queryClient = useQueryClient();
   const { t } = useTranslation();
+  const copySuffix = t("ui.localization.copySuffix");
 
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -271,7 +272,9 @@ export function AgentPicker({
         skill_name: item.name,
         action: skillResolutions[item.name] ?? "rename",
         ...((skillResolutions[item.name] ?? "rename") === "rename"
-          ? { new_name: item.suggested_new_name || `${item.name} 副本` }
+          ? {
+              new_name: item.suggested_new_name || `${item.name} ${copySuffix}`,
+            }
           : {}),
       }));
       const result = duplicateSkills.length
@@ -605,7 +608,7 @@ export function AgentPicker({
                         }
                       />
                       {t("ui.localization.renameTo")}{" "}
-                      {item.suggested_new_name || `${item.name} 副本`}
+                      {item.suggested_new_name || `${item.name} ${copySuffix}`}
                     </label>
                     <label>
                       <input
