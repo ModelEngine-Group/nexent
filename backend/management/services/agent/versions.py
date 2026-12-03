@@ -999,18 +999,15 @@ def _collect_published_agents(
             selected_versions[agent["agent_id"]] = (
                 current if any(v["version_no"] == current for v in versions) else versions[0]["version_no"]
             )
-    snapshots = (
-        query_published_discovery_snapshots(
+    if discovery:
+        snapshots = query_published_discovery_snapshots(
             selected_versions, tenant_id, include_search_fields=bool(search),
         )
-        if discovery
-        else {
-            key: snapshot[0]
-            for key, snapshot in query_agent_snapshots(selected_versions, tenant_id).items()
-        }
-    )
-    if discovery:
         snapshots = _discovery_candidates(snapshots, visible_agents, matching_ids, search)
+        full_snapshots = {}
+    else:
+        full_snapshots = query_agent_snapshots(selected_versions, tenant_id)
+        snapshots = {key: snapshot[0] for key, snapshot in full_snapshots.items()}
     read_context = load_agent_list_context(list(snapshots.values()), tenant_id)
     model_cache = read_context.model_cache()
     for agent in visible_agents:
@@ -1050,6 +1047,11 @@ def _collect_published_agents(
                 None,
             ),
         }
+        if not discovery:
+            _, tools_snapshot, relations_snapshot = full_snapshots[agent_id]
+            agent_info["tools"] = tools_snapshot
+            agent_info["sub_agent_id_list"] = [relation["selected_agent_id"] for relation in relations_snapshot]
+            agent_info["sub_agent_relations"] = _build_sub_agent_relations(relations_snapshot)
 
         # Filter out deleted models (delete_flag='Y' in model_record_t)
         raw_model_ids = agent_info.get("model_ids") or []
