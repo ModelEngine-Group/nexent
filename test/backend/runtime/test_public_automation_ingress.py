@@ -28,7 +28,11 @@ from fastapi.testclient import TestClient
 from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from management.api.agent import automation_ingress
-from runtime.agentos import automation_admission, automation_completion
+from runtime.agentos import (
+    automation_admission,
+    automation_completion,
+    automation_snapshot,
+)
 from runtime.api import agent_automation
 from sqlalchemy import JSON, Integer, MetaData, create_engine
 from sqlalchemy.dialects.postgresql import JSONB
@@ -585,3 +589,65 @@ def test_signed_snapshot_callback_rejects_a_stale_task_revision(monkeypatch, moc
     assert response.status_code == 400
     assert response.json()["detail"]["code"] == "AUTOMATION_CAPABILITY_BINDING_INVALID"
     prepare.assert_not_awaited()
+
+
+@pytest.mark.parametrize("workbench", [False, True])
+def test_local_automation_compiler_preserves_the_saved_turn_boundary(mocker, workbench):
+    source = AutomationPreparedSource(model_id=11, message_id=21, task_revision="b" * 64)
+    task_config = {"mode": "generic_chat", "requested_output_tokens": 128}
+    task = {
+        "agent_id": 2, "agent_version_no": 4,
+        "runtime_snapshot": {"_workbench_execution": {"version": 3, "config": task_config}} if workbench else {},
+    }
+    run = {"runtime_run_id": RUN_ID, "conversation_id": 7, "generated_prompt": "scheduled prompt"}
+    conversation = {
+        "workbench_config": {"mode": "generic_chat"} if workbench else None, "workbench_config_version": 8,
+        "runtime_metadata": {"customer": "alpha", "_mcp_headers": {"Authorization": "private"}},
+        "runtime_metadata_version": 2,
+    }
+    history = {
+        "current_user_message_index": 6,
+        "conversation_turns": [
+            {"user_message": "prior", "assistant_final_answer": "reply", "user_message_id": 10,
+             "assistant_message_id": 11},
+        ],
+    }
+    read = mocker.patch.object(automation_snapshot, "read_manual_automation_turn", return_value=SimpleNamespace(
+        task=task, run=run, conversation=conversation, history=history,
+    ))
+    mocker.patch.object(automation_snapshot, "ENABLE_AGENT_WORKBENCH", True)
+    native = mocker.patch.object(automation_snapshot, "compile_native_conversation_snapshot")
+    mounted = mocker.patch.object(automation_snapshot, "compile_workbench_snapshot")
+
+    prepared = automation_snapshot.compile_manual_automation_turn(8, 42, source, ACTOR)
+
+    read.assert_called_once_with(8, 42, source, ACTOR.user_id, ACTOR.tenant_id)
+    selected, other = (mounted, native) if workbench else (native, mounted)
+    other.assert_not_called()
+    scope, run_input, actor = selected.call_args.args[-3:]
+    assert prepared.snapshot == selected.return_value
+    assert prepared.assistant_message_index == 7
+    assert (scope.run_id, scope.conversation_id, actor) == (RUN_ID, 7, ACTOR)
+    assert scope.runtime_metadata == {"customer": "alpha"}
+    assert scope.runtime_metadata_version == 2
+    assert scope.historical_context.conversation_turns[0].assistant_message_id == 11
+    assert run_input.trace_query == "scheduled prompt"
+    assert [item.content for item in run_input.history] == ["prior", "reply"]
+    assert selected.call_args.kwargs["model_id"] == 11
+    if workbench:
+        assert scope.workbench_config_version == 3
+        assert selected.call_args.args[0].requested_output_tokens == 128
+    else:
+        assert selected.call_args.args[:2] == (2, 4)
+        assert scope.workbench_config_version is None
+
+
+def test_local_automation_compiler_does_not_reopen_a_terminal_run(mocker):
+    source = AutomationPreparedSource(model_id=11, message_id=21, task_revision="b" * 64)
+    mocker.patch.object(automation_snapshot, "read_manual_automation_turn", return_value=None)
+    native = mocker.patch.object(automation_snapshot, "compile_native_conversation_snapshot")
+    mounted = mocker.patch.object(automation_snapshot, "compile_workbench_snapshot")
+
+    assert automation_snapshot.compile_manual_automation_turn(8, 42, source, ACTOR) is None
+    native.assert_not_called()
+    mounted.assert_not_called()

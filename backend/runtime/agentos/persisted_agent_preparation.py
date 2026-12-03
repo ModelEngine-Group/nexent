@@ -15,10 +15,12 @@ from contracts.constants.constants import LANGUAGE
 from contracts.constants.environment import NEXENT_AGENT_CORE
 from contracts.conversation import HistoryItem
 from contracts.errors.exceptions import (
+    ForbiddenError,
     RunModelControlsError,
     ValidationError,
     WorkbenchError,
 )
+from contracts.knowledge import ConversationKnowledgeScopeRequest
 from contracts.model import ModelConnectStatusEnum
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.cores.smolagents.agent import (
@@ -49,6 +51,8 @@ from infrastructure.agent_core_policy import apply_agent_core_policy
 from infrastructure.agent_knowledge_scope import (
     build_runtime_knowledge_resources,
     resolve_runtime_workbench_knowledge,
+    resolve_tree_knowledge_scope,
+    snapshot_runtime_knowledge_tree,
 )
 from infrastructure.agent_model_catalog import load_agent_model_catalog
 from infrastructure.agent_model_config import validate_selected_record
@@ -61,7 +65,10 @@ from infrastructure.agent_portable_tools import (
     prepare_bound_portable_tools,
 )
 from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools
-from infrastructure.agent_preparation_tools import merge_runtime_tool_records
+from infrastructure.agent_preparation_tools import (
+    merge_runtime_tool_records,
+    read_runtime_tool_records,
+)
 from infrastructure.agent_prompt_catalog import (
     filter_agent_prompt_tools,
     load_agent_prompt_bundle,
@@ -150,10 +157,7 @@ def compile_workbench_snapshot(
         records, agent_id=agent_id, version_no=version, tenant_id=tenant, user_id=user,
         agent_name=info["name"], language=language, tool_params=tool_params, runtime_knowledge_tools=knowledge_tools,
     )
-    preferences = {
-        key: without_outlet_token_limits(value) if isinstance(value, dict) else value
-        for key, value in (model_parameter_preferences or {}).items()
-    }
+    preferences = _snapshot_model_preferences(model_parameter_preferences)
     preparation = _PersistedAgentPreparation(actor, language)
     if model_id is not None:
         validate_selected_record(preparation.read_model(model_id))
@@ -171,10 +175,58 @@ def compile_workbench_snapshot(
     )
 
 
+def compile_native_conversation_snapshot(
+    agent_id: int, version: int, scope: PreparedConversationScope, run_input: RunInput,
+    actor: ServicePrincipal, *, model_id: int | None = None, tool_params: ToolParamsRequest | None = None,
+    selection: ConversationKnowledgeScopeRequest | None = None, model_parameter_preferences: dict | None = None,
+    language: str = _LANGUAGE,
+) -> PreparedAgentRun:
+    tenant, user = actor.tenant_id, actor.user_id
+    authorized_tools = knowledge_context = None
+    if selection is not None:
+        tree = snapshot_runtime_knowledge_tree(agent_id, tenant, version)
+        knowledge = resolve_tree_knowledge_scope(
+            selection, tenant_id=tenant, user_id=user, request_tool_params=tool_params, agent_tree=tree,
+        )
+        authorized_tools = {
+            (node["agent_id"], node["version_no"]): knowledge.managed_tool_overrides.get(node["agent_name"], {})
+            for node in tree
+        }
+        tool_params = knowledge.tool_params
+        knowledge_context = build_runtime_knowledge_resources(knowledge)
+        scope = scope.model_copy(update={"native_knowledge": True})
+    preferences = _snapshot_model_preferences(model_parameter_preferences)
+    preparation = _PersistedAgentPreparation(actor, language, tool_params=tool_params, authorized_tools=authorized_tools)
+    root_info = preparation.read_agent(agent_id, version)
+    if model_id is not None:
+        validate_selected_record(preparation.read_model(model_id))
+        configured = root_info.get("model_ids") or []
+        if configured and model_id not in configured:
+            raise ForbiddenError("The selected model is not configured for this Agent")
+    root, models, overrides, versions = preparation.compile_tree(
+        agent_id, version, root_info=root_info, knowledge_scope=knowledge_context,
+        model_id=model_id, model_parameter_preferences=preferences,
+    )
+    return compile_snapshot(
+        root, models, run_input.query, None, tenant_id=tenant, user_id=user, language=language,
+        conversation_id=scope.conversation_id, run_input=run_input, prepared_conversation=scope,
+        agent_model_overrides=overrides, catalog_model_versions=versions, model_parameter_preferences=preferences,
+    )
+
+
+def _snapshot_model_preferences(preferences):
+    return {
+        key: without_outlet_token_limits(value) if isinstance(value, dict) else value
+        for key, value in (preferences or {}).items()
+    }
+
+
 class _PersistedAgentPreparation:
-    def __init__(self, actor: ServicePrincipal, language: str = _LANGUAGE):
+    def __init__(self, actor: ServicePrincipal, language: str = _LANGUAGE, *, tool_params=None, authorized_tools=None):
         self.actor = actor
         self.language = language
+        self.tool_params = tool_params
+        self.authorized_tools = authorized_tools
         tenant = actor.tenant_id
         self.read_agent = cache(lambda agent_id, version: search_agent_info_by_agent_id(agent_id, tenant, version))
         self.read_model = cache(partial(get_model_by_model_id, tenant_id=tenant))
@@ -250,7 +302,14 @@ class _PersistedAgentPreparation:
 
         external = _external_agents(agent_id, tenant)
         tools = root_tools
-        if tools is None:
+        if tools is None and (self.tool_params is not None or self.authorized_tools is not None):
+            tools = compile_portable_tool_records(
+                read_runtime_tool_records(agent_id, tenant, version),
+                agent_id=agent_id, version_no=version, tenant_id=tenant, user_id=self.actor.user_id,
+                agent_name=info["name"], language=self.language, tool_params=self.tool_params,
+                authorized_knowledge_tools=self.authorized_tools,
+            )
+        elif tools is None:
             tools = prepare_bound_portable_tools(
                 agent_id, version, tenant_id=tenant, user_id=self.actor.user_id,
                 agent_name=info["name"], language=self.language,

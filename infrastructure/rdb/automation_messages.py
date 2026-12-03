@@ -2,9 +2,16 @@
 
 """Atomic creation of an automation message and its run reference."""
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from contracts.automation_ingress import AutomationPreparedSource
 from contracts.conversation import MessageSource
+from contracts.errors.exceptions import (
+    AutomationCapabilityBindingInvalidError,
+    AutomationNotFoundError,
+    RunModelControlsError,
+)
 from sqlalchemy import insert, select, update
 
 from infrastructure.automation_execution import automation_task_revision
@@ -18,13 +25,71 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_admission_state import (
     next_message_index_in_session,
 )
+from infrastructure.rdb.conversation_history import read_historical_context_in_session
 from infrastructure.rdb.conversation_message_write import insert_conversation_message
 from infrastructure.rdb.conversation_record import (
     ConversationMessage,
     ConversationMessageUnit,
     ConversationRecord,
 )
+from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.rdb.orm import as_dict
+
+
+@dataclass(frozen=True)
+class SavedAutomationTurn:
+    task: dict
+    run: dict
+    conversation: dict
+    history: dict
+
+
+def read_manual_automation_turn(
+    task_id: int, run_id: int, source: AutomationPreparedSource, user_id: str, tenant_id: str,
+) -> SavedAutomationTurn | None:
+    """Load the admitted task, source and prior history under one execution scope."""
+    task, run, conversation, message = AgentAutomationTask, AgentAutomationRun, ConversationRecord, ConversationMessage
+    with get_db_session() as session:
+        if not tenant_membership_matches(session, user_id, tenant_id):
+            raise AutomationNotFoundError("Automation run not found.")
+        row = session.execute(
+            select(task, run, conversation, message)
+            .select_from(run)
+            .join(task, task.task_id == run.task_id)
+            .join(conversation, conversation.conversation_id == run.conversation_id)
+            .outerjoin(message, message.message_id == run.user_message_id)
+            .where(
+                task.task_id == task_id, task.tenant_id == tenant_id, task.user_id == user_id, task.delete_flag == "N",
+                run.run_id == run_id, run.tenant_id == tenant_id, run.user_id == user_id, run.delete_flag == "N",
+                run.trigger_type == "MANUAL", run.conversation_id == task.conversation_id,
+                conversation.created_by == user_id, conversation.delete_flag == "N",
+            ),
+        ).one_or_none()
+        if row is None:
+            raise AutomationNotFoundError("Automation run not found.")
+        task_row, run_row, conversation_row, source_row = row
+        if run_row.status != "RUNNING":
+            return None
+        task_data = as_dict(task_row)
+        if (
+            automation_task_revision(task_data) != source.task_revision
+            or source_row is None
+            or source_row.message_id != source.message_id
+            or source_row.conversation_id != run_row.conversation_id
+            or source_row.created_by != user_id
+            or source_row.delete_flag != "N"
+            or source_row.message_role != "user"
+            or source_row.message_source != MessageSource.AUTOMATION.value
+            or source_row.message_content != run_row.generated_prompt
+            or source_row.message_content != task_row.instruction.strip()
+        ):
+            raise AutomationCapabilityBindingInvalidError("Automation preparation has changed.")
+        if conversation_row.selected_model_id != source.model_id:
+            raise RunModelControlsError("model_not_available")
+        history = read_historical_context_in_session(session, run_row.conversation_id, source.message_id, user_id)
+        if history is None or history["current_user_message_index"] != source_row.message_index:
+            raise AutomationCapabilityBindingInvalidError("Automation source changed while reading history.")
+        return SavedAutomationTurn(task_data, as_dict(run_row), as_dict(conversation_row), history)
 
 
 def create_run_message(
