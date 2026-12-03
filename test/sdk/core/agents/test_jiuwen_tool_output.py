@@ -9,6 +9,7 @@ from openjiuwen.core.foundation.llm.schema.message import ToolMessage
 from openjiuwen.core.foundation.tool.mcp.base import McpToolResult
 from openjiuwen.core.single_agent.ability_manager import AbilityManager
 from openjiuwen.core.single_agent.rail.base import ToolCallInputs
+from smolagents.agents import AgentError
 
 from nexent.core.agents.cores.jiuwen.tool_results import ToolResultRail
 from nexent.core.agents.resources.workspace import SandboxWorkspace
@@ -83,3 +84,37 @@ async def test_structured_failure_reaches_model_and_chat(adapter, name, payload)
     assert result["is_error"] is True
     assert result["content"] == message.content
     assert json.loads(message.content) == (payload.model_dump() if isinstance(payload, McpToolResult) else payload)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("logs", [None, "", "  before failure\nstderr line\n"])
+async def test_python_tool_uses_only_the_kernel_execution_output(adapter, mocker, logs):
+    adapter.resources = SimpleNamespace(agent=SimpleNamespace(python_executor=mocker.Mock()))
+    adapter.resource_bridge = mocker.Mock()
+    adapter.native_agent = mocker.Mock()
+    mocker.patch.object(adapter, "_business_handler", side_effect=lambda _name, execute, **_options: execute)
+
+    error = AgentError("ValueError: execution failed", mocker.Mock())
+    if logs is not None:
+        error.execution_logs = logs
+    mocker.patch("nexent.core.agents.sandbox.execution._execute_with_tool_context", side_effect=error)
+
+    adapter._bind_text_executor()
+    tool = adapter.native_agent.ability_manager.add_ability.call_args.args[1]
+    if logs is None:
+        with pytest.raises(AgentError) as caught:
+            await tool.invoke({"code": "raise ValueError()"})
+        assert caught.value is error
+    else:
+        expected = f"{logs}\n\n{error}" if logs else str(error)
+        with pytest.raises(SandboxCallbackPublicError) as caught:
+            await tool.invoke({"code": "raise ValueError()"})
+        assert caught.value.public_message == expected
+
+
+def test_upload_invalid_target_reports_its_validation_error(tmp_path):
+    (tmp_path / "input.txt").write_text("fixture", encoding="utf-8")
+    tool = UploadToS3Tool(workspace_path=str(tmp_path), user_id="user", run_id="test", minio_client=object())
+
+    with pytest.raises(SandboxCallbackPublicError, match="Target filename must stay within the output prefix"):
+        tool.forward("input.txt", "../invalid.txt")
