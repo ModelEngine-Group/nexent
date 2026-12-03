@@ -18,8 +18,7 @@ import log from "@/lib/logger";
 import EmbeddingModelConfigDialog from "@/components/tool-config/EmbeddingModelConfigDialog";
 import {
   getKnowledgeBaseEmbeddingIdentity,
-  isEmbeddingModelCompatible as isEmbeddingModelCompatibleBase,
-  isMultimodalConstraintMismatch as isMultimodalConstraintMismatchBase,
+  isMultimodalConstraintMismatch,
 } from "@/lib/knowledgeBaseCompatibility";
 import { ResourceDrawer } from "./ResourceDrawer";
 import {
@@ -54,12 +53,7 @@ export interface KnowledgeDrawerProps {
   isAidpSearch?: boolean;
   /** Refresh action (wired to the drawer's refresh button). */
   onRefresh?: () => void;
-  // Embedding-model compatibility inputs for nexent-source validation.
   toolMultimodal?: boolean | null;
-  currentEmbeddingModel?: string | null;
-  currentMultiEmbeddingModel?: string | null;
-  currentEmbeddingModelId?: number | null;
-  currentMultiEmbeddingModelId?: number | null;
 }
 
 export function KnowledgeDrawer({
@@ -76,10 +70,6 @@ export function KnowledgeDrawer({
   isAidpSearch = false,
   onRefresh,
   toolMultimodal = null,
-  currentEmbeddingModel = null,
-  currentMultiEmbeddingModel = null,
-  currentEmbeddingModelId = null,
-  currentMultiEmbeddingModelId = null,
 }: KnowledgeDrawerProps) {
   const { t } = useTranslation("common");
   const [previousOpen, setPreviousOpen] = useState(open);
@@ -174,7 +164,6 @@ export function KnowledgeDrawer({
     }
   }
 
-  // ---- Selection validation (parity with KnowledgeSelectorDrawer) ----
   const checkCanSelect = useCallback(
     (kb: KnowledgeBase): boolean => {
       if (isAidpSearch) return true;
@@ -183,29 +172,12 @@ export function KnowledgeDrawer({
         (kb.documentCount || 0) === 0 && (kb.chunkCount || 0) === 0;
       if (isEmpty) return false;
 
-      if (kb.source === "nexent") {
-        if (isMultimodalConstraintMismatchBase(kb, toolMultimodal)) {
-          return false;
-        }
-        return isEmbeddingModelCompatibleBase(
-          kb,
-          currentEmbeddingModel,
-          currentMultiEmbeddingModel,
-          currentEmbeddingModelId,
-          currentMultiEmbeddingModelId
-        );
-      }
-
-      return true;
+      return (
+        kb.source !== "nexent" ||
+        !isMultimodalConstraintMismatch(kb, toolMultimodal)
+      );
     },
-    [
-      isAidpSearch,
-      toolMultimodal,
-      currentEmbeddingModel,
-      currentMultiEmbeddingModel,
-      currentEmbeddingModelId,
-      currentMultiEmbeddingModelId,
-    ]
+    [isAidpSearch, toolMultimodal]
   );
 
   const toggleSelection = useCallback(

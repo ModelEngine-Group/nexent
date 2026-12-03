@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { render, changePageSize } from "./resourceDrawerTestUtils";
 import { KnowledgeDrawer } from "@/components/resource-picker/KnowledgeDrawer";
+import { Nl2AgentKnowledgePicker } from "@/app/newchat/ui/nl2agent-knowledge-picker";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type { KnowledgeBase } from "@/types/knowledgeBase";
 
@@ -42,6 +43,24 @@ vi.mock("@/hooks/knowledge/useKnowledgeList", () => ({
 vi.mock("@/hooks/group/useGroupList", () => ({
   useGroupList: () => ({ data: { groups: [] } }),
 }));
+vi.mock("@/hooks/useConfig", () => ({
+  useConfig: () => ({ data: { models: { embedding: { id: 11 } } } }),
+}));
+vi.mock("@/hooks/useKnowledgeBaseSelector", () => ({
+  useKnowledgeBasesForToolConfig: () => ({
+    data: [
+      {
+        id: "alternate",
+        index_name: "alternate",
+        name: "Alternate model knowledge",
+        source: "nexent",
+        embeddingModelId: 99,
+        documentCount: 1,
+      },
+    ],
+    isLoading: false,
+  }),
+}));
 vi.mock("@/components/tool-config/KnowledgeModelMismatchModal", () => ({
   KnowledgeModelMismatchModal: () => null,
 }));
@@ -61,6 +80,26 @@ const knowledgeBases = [
     updatedAt: "2026-10-15T12:00:00Z",
   },
 ] as KnowledgeBase[];
+
+it("lets NL2Agent select a nonempty knowledge base using a nondefault model", () => {
+  render(
+    <Nl2AgentKnowledgePicker
+      toolName="knowledge_base_search"
+      params={[]}
+      open
+      disabled={false}
+      onOpen={vi.fn()}
+      onClose={vi.fn()}
+      onChange={vi.fn()}
+    />
+  );
+  const option = screen.getByRole("option", {
+    name: "Alternate model knowledge",
+  });
+  expect(option).toBeEnabled();
+  fireEvent.click(option);
+  expect(option).toHaveAttribute("aria-selected", "true");
+});
 
 it("changes the actual page size, returns to page one and retains off-page selection", async () => {
   const items = Array.from({ length: 21 }, (_, index) => ({

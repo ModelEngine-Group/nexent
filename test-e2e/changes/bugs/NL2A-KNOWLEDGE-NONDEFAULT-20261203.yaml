@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: NL2A-KNOWLEDGE-NONDEFAULT-20261203
+  change_type: bugfix
+  bug_id: NL2A-KNOWLEDGE-NONDEFAULT-20261203
+  title: Allow NL2Agent knowledge bases with nondefault embedding models
+  description: Align the NL2Agent picker and recommendation eligibility with explicit knowledge model bindings.
+  observed_behavior: The picker disables and the recommendation endpoint excludes otherwise eligible knowledge bases with nondefault models.
+  expected_behavior: A knowledge base may be selected or recommended with its own configured embedding model. Automatic selection uses one model per local search tool.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The HTTP case expected nondefault model exclusion. The picker tests did not exercise the real NL2Agent drawer with a different tenant default.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-045]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [NL2A-COVERAGE-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - The real picker enables a compatible nonempty knowledge base whose model differs from the tenant default.
+    - Recommendation and saved selections include nondefault models and automatic selection groups by the leading match's model.
+    - Catalog modality comes from the bound model and unavailable knowledge remains excluded.
+    reason: Component and service tests isolate eligibility and grouping. The existing D3 knowledge recommendation obligation covers HTTP behavior, provider fallback and write isolation.
+    test_selectors:
+    - frontend/tests/component/knowledgeDrawer.test.tsx
+    - test/backend/services/test_nl2agent_knowledge_auto.py
+  notes: See nexent-doc/docs/Developing/chat-nl2agent-resource-card/design.md for the picker, recommendation and model-binding behavior.
