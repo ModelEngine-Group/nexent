@@ -3,7 +3,7 @@ from typing import Any, Dict, List
 
 from management.services.automation.agent_identity import resolve_agent_display_names
 from contracts.automation import CapabilityResolution
-from infrastructure.automation_capabilities import _flatten_bindings, assess_capabilities
+from infrastructure.automation_capabilities import assess_capabilities, check_capability_bindings
 
 
 async def resolve_agent_capabilities(
@@ -62,14 +62,4 @@ async def validate_bindings_available(
     resolution = await resolve_agent_capabilities(
         agent_id, tenant_id, user_id, instruction, version_no, model_id=model_id,
     )
-    available = _flatten_bindings(resolution.matched_capabilities)
-    unavailable = []
-    for binding in bindings or []:
-        ref = binding.get("binding_ref")
-        if ref and ref not in available:
-            unavailable.append(binding)
-    return {
-        "available": not unavailable and resolution.executable,
-        "unavailable_bindings": unavailable,
-        "resolution": resolution.model_dump(mode="json"),
-    }
+    return check_capability_bindings(resolution, bindings)

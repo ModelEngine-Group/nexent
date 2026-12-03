@@ -3,9 +3,13 @@
 
 from typing import Literal
 
-from pydantic import JsonValue, PositiveInt
-
-from contracts.agentos import AgentRunReference, AgentStop, PreparedAgentRun, RunSpecModel
+from contracts.agentos import (
+    AgentRunReference,
+    AgentStop,
+    PreparedAgentRun,
+    RunSpecModel,
+)
+from pydantic import Field, JsonValue, PositiveInt, model_validator
 
 
 class AutomationRunCancellation(RunSpecModel):
@@ -17,9 +21,22 @@ class AutomationCancellationResult(RunSpecModel):
     stop: AgentStop | None = None
 
 
+class AutomationPreparedSource(RunSpecModel):
+    model_id: PositiveInt
+    message_id: PositiveInt
+    task_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class AutomationManualPreparation(RunSpecModel):
     task_id: int
     run_id: PositiveInt | None = None
+    source: AutomationPreparedSource | None = None
+
+    @model_validator(mode="after")
+    def require_source_run(self):
+        if self.source is not None and self.run_id is None:
+            raise ValueError("An admitted run is required for a prepared source")
+        return self
 
 
 class AutomationManualAdmission(RunSpecModel):

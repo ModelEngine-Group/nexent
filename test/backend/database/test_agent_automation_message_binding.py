@@ -170,3 +170,21 @@ def test_scheduled_prompt_rejects_a_stale_lease_without_writing(
     assert session.execute.call_count == reads
     assert session.scalar.called is check_clock
     create.assert_not_called()
+
+
+def test_manual_source_rejects_task_edited_after_capability_check(store, monkeypatch):
+    session, create = store
+    current = {"task_id": 7, "instruction": "edited prompt"}
+    before = {"task_id": 7, "instruction": "original prompt"}
+    monkeypatch.setattr(messages, "as_dict", lambda _task: current)
+    session.execute.side_effect = [Mock(scalar_one_or_none=Mock(return_value=object()))]
+
+    with pytest.raises(ValueError, match="task changed during preparation"):
+        messages.create_run_message(
+            42, {"conversation_id": 1, "role": "user", "content": before["instruction"]}, "owner", "tenant",
+            expected_task_revision=messages.automation_task_revision(before),
+        )
+
+    query = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "agent_automation_task_t" in query and query.endswith("FOR UPDATE")
+    create.assert_not_called()

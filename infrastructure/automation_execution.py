@@ -1,7 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Apply automation run state transitions under shared task and run locks."""
 
+import json
 from datetime import datetime, timezone
+from hashlib import sha256
 
 from contracts.automation import AutomationRunStatus
 from contracts.errors.exceptions import AutomationNotFoundError
@@ -197,3 +199,15 @@ def finish_prepared_projection(
             run["run_id"], extra, run["user_id"], expected_statuses=[updated["status"]],
         ) or updated
     return updated
+
+
+
+def automation_task_revision(task: dict) -> str:
+    """Pin the execution settings read before capability validation."""
+    keys = (
+        "task_id", "tenant_id", "user_id", "conversation_id", "agent_id", "agent_version_no",
+        "instruction", "capability_bindings", "runtime_snapshot", "timeout_seconds",
+    )
+    payload = {key: task.get(key) for key in keys}
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+    return sha256(encoded).hexdigest()

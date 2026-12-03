@@ -560,6 +560,7 @@ def read_automation_conversation(conversation_id: int, tenant_id: str, user_id: 
         if conversation is None:
             return None
         return {
+            "selected_model_id": conversation.selected_model_id,
             "workbench_config": conversation.workbench_config,
             "workbench_config_version": conversation.workbench_config_version,
         }

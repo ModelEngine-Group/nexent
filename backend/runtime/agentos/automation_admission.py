@@ -8,9 +8,13 @@ from contracts.agentos import AgentRunReference, CompatibilityStop
 from contracts.automation_ingress import (
     AutomationManualAdmission,
     AutomationManualPreparation,
+    AutomationPreparedSource,
 )
+from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.errors.exceptions import (
+    AutomationCapabilityNotReadyError,
     AutomationNotFoundError,
+    RunModelControlsError,
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
@@ -22,12 +26,22 @@ from nexent.core.concurrency import (
     ThreadQueueTimedOut,
     run_blocking,
 )
+from runtime.agentos.automation_capabilities import resolve_agent_capabilities
 from runtime.agentos.resume import find_active
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend.http.server.automation import public_automation_run
+from infrastructure.agent_model_config import validate_selected_record
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.automation_execution import finish_legacy_run
+from infrastructure.automation_capabilities import check_capability_bindings
+from infrastructure.automation_execution import (
+    automation_task_revision,
+    finish_legacy_run,
+)
 from infrastructure.rdb import automation_execution as store
+from infrastructure.rdb.automation_messages import create_run_message
+from infrastructure.rdb.conversation_admission_state import read_automation_conversation
+from infrastructure.rdb.model_records import get_model_by_model_id
 
 
 async def prepare_manual_admission(task_id: int, actor: ServicePrincipal, prepare_snapshot) -> AutomationManualAdmission:
@@ -54,8 +68,16 @@ async def prepare_manual_admission(task_id: int, actor: ServicePrincipal, prepar
     if run["status"] != "RUNNING":
         return AutomationManualAdmission(run=jsonable_encoder(public_automation_run(run)))
 
+    timeout = max(1.0, float(task.get("timeout_seconds") or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS))
+    loop = asyncio.get_running_loop()
+    expires_at = loop.time() + timeout
+    deadline = asyncio.timeout_at(expires_at)
     try:
-        prepared = await prepare_snapshot(AutomationManualPreparation(task_id=task_id, run_id=run["run_id"]), actor)
+        async with deadline:
+            source = await _prepare_source(task, run, actor)
+            prepared = await prepare_snapshot(
+                AutomationManualPreparation(task_id=task_id, run_id=run["run_id"], source=source), actor,
+            )
         reference = AgentRunReference(run_id=run["runtime_run_id"], conversation_id=run["conversation_id"])
         identity = (run["run_id"], reference.run_id, reference.conversation_id)
         if (
@@ -66,14 +88,75 @@ async def prepare_manual_admission(task_id: int, actor: ServicePrincipal, prepar
             ) != (reference.run_id, reference.conversation_id))
         ):
             raise RuntimeServiceUnavailableError("Automation snapshot does not match the admitted run")
-        return prepared
-    except (asyncio.CancelledError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError):
+        remaining = max(0.0, expires_at - loop.time())
+        return prepared.model_copy(update={"remaining_seconds": min(prepared.remaining_seconds, remaining)})
+    except AutomationNotFoundError:
+        return await _finish_preparation(
+            run, task, "FAILED", "AUTOMATION_CONVERSATION_UNAVAILABLE",
+            "The conversation bound to this task is unavailable.",
+        )
+    except RunModelControlsError:
+        return await _finish_preparation(
+            run, task, "FAILED", "AUTOMATION_MODEL_UNAVAILABLE",
+            "No usable model is selected in the source conversation. Select a model and try again.",
+        )
+    except AutomationCapabilityNotReadyError:
+        return await _finish_preparation(
+            run, task, "FAILED", "AUTOMATION_CAPABILITY_UNAVAILABLE", "Required automation capability is unavailable.",
+        )
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+        return await _finish_preparation(
+            run, task, "TIMEOUT", "AUTOMATION_RUN_TIMEOUT", f"Automation run exceeded {timeout} seconds.",
+        )
+    except ValueError:
+        return await _finish_preparation(
+            run, task, "FAILED", "AUTOMATION_RUN_FAILED", "Automation resources changed during preparation.",
+        )
+    except (asyncio.CancelledError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
+            SQLAlchemyError, ThreadCapacityExceeded, ThreadQueueTimedOut):
         with CancelScope(shield=True):
-            await run_blocking(
-                "manual-automation-preparation-failed", finish_legacy_run, run, task, "FAILED", {
-                    "error_code": "AUTOMATION_RUN_FAILED",
-                    "error_message": "Automation resources could not be prepared.",
-                },
-                lane="control-io", owner="runtime",
+            await _finish_preparation(
+                run, task, "FAILED", "AUTOMATION_RUN_FAILED", "Automation resources could not be prepared.",
             )
         raise
+
+
+async def _prepare_source(task: dict, run: dict, actor: ServicePrincipal) -> AutomationPreparedSource:
+    conversation = await run_blocking(
+        "automation-conversation", read_automation_conversation, run["conversation_id"], actor.tenant_id, actor.user_id,
+        lane="control-io", owner="runtime",
+    )
+    if conversation is None:
+        raise AutomationNotFoundError("Automation conversation not found.")
+    model_id = conversation.get("selected_model_id")
+    if model_id is None:
+        raise RunModelControlsError("model_not_available")
+    model = await run_blocking(
+        "automation-model", get_model_by_model_id, model_id, actor.tenant_id, lane="control-io", owner="runtime",
+    )
+    validate_selected_record(model)
+    instruction = task["instruction"]
+    resolution = await resolve_agent_capabilities(
+        task["agent_id"], actor.tenant_id, actor.user_id, instruction, task.get("agent_version_no") or 0,
+    )
+    if not check_capability_bindings(resolution, task.get("capability_bindings") or [])["available"]:
+        raise AutomationCapabilityNotReadyError("Required automation capability is unavailable.")
+    revision = automation_task_revision(task)
+    with CancelScope(shield=True):
+        message_id = await run_blocking(
+            "automation-source-message", create_run_message, run["run_id"], {
+                "conversation_id": run["conversation_id"], "role": "user", "content": instruction.strip(),
+            },
+            actor.user_id, actor.tenant_id, expected_task_revision=revision, lane="control-io", owner="runtime",
+        )
+    return AutomationPreparedSource(model_id=model_id, message_id=message_id, task_revision=revision)
+
+
+async def _finish_preparation(run, task, status, code, message) -> AutomationManualAdmission:
+    final, _ = await run_blocking(
+        "manual-automation-preparation-finished", finish_legacy_run, run, task, status,
+        {"error_code": code, "error_message": message}, lane="control-io", owner="runtime",
+    )
+    return AutomationManualAdmission(run=jsonable_encoder(public_automation_run(final)))

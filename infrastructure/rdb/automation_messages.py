@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from contracts.conversation import MessageSource
 from sqlalchemy import insert, select, update
 
+from infrastructure.automation_execution import automation_task_revision
 from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
 from infrastructure.rdb.automation_execution import lease_is_unexpired
 from infrastructure.rdb.automation_ownership import (
@@ -23,11 +24,12 @@ from infrastructure.rdb.conversation_record import (
     ConversationMessageUnit,
     ConversationRecord,
 )
+from infrastructure.rdb.orm import as_dict
 
 
 def create_run_message(
     run_id: int, message_data: dict, user_id: str, tenant_id: str,
-    *, lease_owner: str | None = None,
+    *, lease_owner: str | None = None, expected_task_revision: str | None = None,
 ) -> int:
     """Serialize with deletion and cancellation; commit both records or neither."""
     role = message_data["role"]
@@ -36,7 +38,7 @@ def create_run_message(
     conversation_id = int(message_data["conversation_id"])
     field = "user_message_id" if role == "user" else "assistant_message_id"
     with get_db_session() as session:
-        if lease_owner is not None:
+        if lease_owner is not None or expected_task_revision is not None:
             run_task_id = select(AgentAutomationRun.task_id).where(
                 AgentAutomationRun.run_id == run_id, AgentAutomationRun.tenant_id == tenant_id,
                 AgentAutomationRun.user_id == user_id, AgentAutomationRun.delete_flag == "N",
@@ -45,8 +47,12 @@ def create_run_message(
                 AgentAutomationTask.task_id == run_task_id, AgentAutomationTask.tenant_id == tenant_id,
                 AgentAutomationTask.user_id == user_id, AgentAutomationTask.delete_flag == "N",
             ).with_for_update()).scalar_one_or_none()
-            if task is None or task.lock_owner != lease_owner or task.lock_until is None:
+            if lease_owner is not None and (task is None or task.lock_owner != lease_owner or task.lock_until is None):
                 raise ValueError("Automation task lease is no longer owned")
+            if expected_task_revision is not None and (
+                task is None or automation_task_revision(as_dict(task)) != expected_task_revision
+            ):
+                raise ValueError("Automation task changed during preparation")
         # All message writers lock the conversation before messages. The run
         # lock prevents creation after cancellation and serializes retries.
         conversation = session.execute(select(ConversationRecord.conversation_id).where(

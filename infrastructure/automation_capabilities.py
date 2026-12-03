@@ -148,3 +148,17 @@ def assess_capabilities(
         },
         executable=len(missing) == 0,
     )
+
+
+def check_capability_bindings(resolution: CapabilityResolution, bindings: list[dict]) -> dict:
+    available = _flatten_bindings(resolution.matched_capabilities)
+    unavailable = []
+    for binding in bindings or []:
+        ref = binding.get("binding_ref")
+        if ref and ref not in available:
+            unavailable.append(binding)
+    return {
+        "available": not unavailable and resolution.executable,
+        "unavailable_bindings": unavailable,
+        "resolution": resolution.model_dump(mode="json"),
+    }

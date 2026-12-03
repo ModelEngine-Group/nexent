@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
 from contracts.automation import AutomationRunStatus
+from contracts.automation_ingress import AutomationPreparedSource
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import (
@@ -180,6 +181,7 @@ class AgentAutomationRunner:
         self,
         run: Dict[str, Any],
         task: Dict[str, Any],
+        *, source: AutomationPreparedSource | None = None,
     ) -> PreparedAutomationInput | dict:
         source_id = run.get("user_message_id")
         generated_prompt = run.get("generated_prompt") if source_id is not None else None
@@ -200,22 +202,26 @@ class AgentAutomationRunner:
             "automation-model", validate_selected_model, model_id, run["tenant_id"],
             lane="control-io", owner="management",
         )
-        capability_status = await validate_bindings_available(
-            agent_id=task["agent_id"],
-            tenant_id=task["tenant_id"],
-            user_id=task["user_id"],
-            instruction=generated_prompt if source_id is not None else task["instruction"],
-            bindings=task.get("capability_bindings") or [],
-            version_no=task.get("agent_version_no") or 0,
-            model_id=model_id,
-        )
-        if not capability_status["available"]:
-            return self._fail_run(
-                run,
-                task,
-                "AUTOMATION_CAPABILITY_UNAVAILABLE",
-                "Required automation capability is unavailable.",
+        if source is not None and model_id != source.model_id:
+            return self._fail_run(run, task, "AUTOMATION_MODEL_UNAVAILABLE",
+                                  "The selected model changed during automation preparation.")
+        if source is None:
+            capability_status = await validate_bindings_available(
+                agent_id=task["agent_id"],
+                tenant_id=task["tenant_id"],
+                user_id=task["user_id"],
+                instruction=generated_prompt if source_id is not None else task["instruction"],
+                bindings=task.get("capability_bindings") or [],
+                version_no=task.get("agent_version_no") or 0,
+                model_id=model_id,
             )
+            if not capability_status["available"]:
+                return self._fail_run(
+                    run,
+                    task,
+                    "AUTOMATION_CAPABILITY_UNAVAILABLE",
+                    "Required automation capability is unavailable.",
+                )
 
         stored_snapshot = task.get("runtime_snapshot") or {}
         if source_id is None:
@@ -298,13 +304,16 @@ class AgentAutomationRunner:
             return run, None, 0.0
         return await self.prepare_admitted_manual_run(task, run)
 
-    async def prepare_admitted_manual_run(self, task: dict, run: dict) -> tuple[dict, PreparedAgentRun | None, float]:
+    async def prepare_admitted_manual_run(
+        self, task: dict, run: dict, *, source: AutomationPreparedSource | None = None,
+    ) -> tuple[dict, PreparedAgentRun | None, float]:
         if run["status"] != AutomationRunStatus.RUNNING.value:
             return run, None, 0.0
         timeout = max(1.0, float(task.get("timeout_seconds") or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS))
         deadline = asyncio.get_running_loop().time() + timeout
         try:
-            prepared = await asyncio.wait_for(self._prepare_active_run(run, task), timeout=timeout)
+            options = {"source": source} if source is not None else {}
+            prepared = await asyncio.wait_for(self._prepare_active_run(run, task, **options), timeout=timeout)
         except AgentRunAlreadyActiveError:
             return self._skip_active_run(run, task), None, 0.0
         except TimeoutError:
