@@ -339,7 +339,8 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     mocker.patch("management.db.model.outlets.get_resolved_model_record", return_value=model.resolved_profile)
     if legacy_default:
         model = create_tenant_default_model_config(record, "main_model", include_logprobs=True)
-        mocker.patch.object(evaluation_snapshot.tenant_config_manager, "get_model_config", return_value=record)
+        mocker.patch("infrastructure.agent_snapshot_models.get_bound_model", return_value=record)
+        mocker.patch.object(compiler.tenant_config_manager, "get_model_config", return_value=record)
 
     agent_model_overrides = {"11": {"parameter_values": {"temperature": 0.2}}}
 

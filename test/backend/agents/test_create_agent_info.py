@@ -622,6 +622,7 @@ import management.services.agent.preparation.run as run_preparation
 import management.services.agent.preparation.tools as tool_preparation
 import management.services.model.run_budget as model_budget
 import management.services.model.run_bindings as model_bindings
+from infrastructure import agent_model_catalog
 
 preparation_compiler.get_agent_prompt_template = MagicMock()
 run_preparation.urljoin = MagicMock()
@@ -658,7 +659,7 @@ from management.services.agent.preparation.run import create_agent_run_info
 
 @pytest.fixture(autouse=True)
 def _default_system_configuration(monkeypatch):
-    for module in (preparation_compiler, model_bindings):
+    for module in (preparation_compiler, agent_model_catalog):
         monkeypatch.setattr(
             module,
             "get_config_snapshot",
@@ -712,7 +713,6 @@ ValidationError = sys.modules["contracts.errors.exceptions"].ValidationError
 ToolParamsRequest = sys.modules["contracts.tool"].ToolParamsRequest
 
 # Import constants for testing
-from contracts.constants.constants import MODEL_CONFIG_MAPPING
 
 
 class TestResolveInputBudget:
@@ -4232,9 +4232,9 @@ class TestCreateModelConfigList:
         mock_model_config.reset_mock()
         monkeypatch.setattr("infrastructure.agent_model_config.ModelConfig", mock_model_config)
 
-        with patch('management.services.model.run_bindings.get_model_records') as mock_get_records, \
-                patch('management.services.model.run_bindings.tenant_config_manager') as mock_manager, \
-                patch('management.services.model.run_bindings.get_model_name_from_config') as mock_get_model_name, \
+        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
+                patch('infrastructure.agent_model_catalog.get_model_name_from_config') as mock_get_model_name, \
                 patch('infrastructure.agent_model_config.add_repo_to_name') as mock_add_repo:
 
             # Mock database records
@@ -4256,7 +4256,7 @@ class TestCreateModelConfigList:
             ]
 
             # Mock tenant config for main_model and sub_model
-            mock_manager.get_model_config.return_value = {
+            mock_manager.return_value = {
                 "api_key": "main_key",
                 "model_name": "main_model",
                 "base_url": "http://main.url"
@@ -4275,8 +4275,7 @@ class TestCreateModelConfigList:
             mock_get_records.assert_called_once_with({"model_type": "llm"}, "tenant_1")
 
             # Verify tenant_config_manager was called for default models
-            mock_manager.get_model_config.assert_called_once_with(
-                key=MODEL_CONFIG_MAPPING["llm"], tenant_id="tenant_1")
+            mock_manager.assert_called_once_with("tenant_1", "llm")
 
             # Verify ModelConfig was called 4 times
             assert mock_model_config.call_count == 4
@@ -4314,8 +4313,8 @@ class TestCreateModelConfigList:
         mock_model_config.reset_mock()
         monkeypatch.setattr("infrastructure.agent_model_config.ModelConfig", mock_model_config)
         capability = {"status": "supported", "levels": ["low", "high"], "default": "high"}
-        with patch('management.services.model.run_bindings.get_model_records') as records, \
-                patch('management.services.model.run_bindings.tenant_config_manager') as manager, \
+        with patch('infrastructure.agent_model_catalog.get_model_records') as records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as manager, \
                 patch('infrastructure.agent_model_config.get_model_name_from_config', return_value="default"), \
                 patch('infrastructure.agent_model_config.add_repo_to_name', return_value="openai/o3"), \
                 patch('infrastructure.agent_model_config._resolve_reasoning_capability', return_value=capability):
@@ -4328,7 +4327,7 @@ class TestCreateModelConfigList:
                 "model_factory": "openai",
                 "extra_params": {"enable_thinking": True, "reasoning_effort": "low"},
             }]
-            manager.get_model_config.return_value = {
+            manager.return_value = {
                 "api_key": "key",
                 "model_name": "default",
                 "base_url": "https://api.openai.com/v1",
@@ -4347,15 +4346,15 @@ class TestCreateModelConfigList:
         # Reset mock call count before test
         mock_model_config.reset_mock()
 
-        with patch('management.services.model.run_bindings.get_model_records') as mock_get_records, \
-                patch('management.services.model.run_bindings.tenant_config_manager') as mock_manager, \
+        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
                 patch('infrastructure.agent_model_config.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
 
             # Mock tenant config for main_model and sub_model
-            mock_manager.get_model_config.return_value = {
+            mock_manager.return_value = {
                 "api_key": "main_key",
                 "model_name": "main_model",
                 "base_url": "http://main.url"
@@ -4382,15 +4381,15 @@ class TestCreateModelConfigList:
         # Reset mock call count before test
         mock_model_config.reset_mock()
 
-        with patch('management.services.model.run_bindings.get_model_records') as mock_get_records, \
-                patch('management.services.model.run_bindings.tenant_config_manager') as mock_manager, \
+        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
                 patch('infrastructure.agent_model_config.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
 
             # Mock tenant config without model_name
-            mock_manager.get_model_config.return_value = {
+            mock_manager.return_value = {
                 "api_key": "main_key",
                 "base_url": "http://main.url"
                 # No model_name field

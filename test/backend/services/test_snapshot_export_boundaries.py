@@ -106,7 +106,7 @@ def test_legacy_model_export_does_not_rebind_a_frozen_or_foreign_outlet(mocker, 
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=rows)
     mocker.patch("infrastructure.agent_snapshot_models.model_record_revision", return_value="current")
     mocker.patch("infrastructure.agent_snapshot_models.normalize_model_revision", side_effect=lambda value: value)
-    read_default = mocker.patch.object(snapshot.tenant_config_manager, "get_model_config", return_value=record)
+    read_default = mocker.patch("infrastructure.agent_snapshot_models.get_bound_model", return_value=record)
     create_default = mocker.patch("infrastructure.agent_snapshot_models.create_tenant_default_model_config", return_value=model)
     if case == "default-foreign":
         record["tenant_id"] = "another-tenant"

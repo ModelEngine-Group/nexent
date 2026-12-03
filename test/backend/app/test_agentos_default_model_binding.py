@@ -36,7 +36,7 @@ def test_default_alias_roundtrips_canonical_sdk_config(mocker, profile, explicit
     record = canonical_record(_LEGACY_RECORD)
     stub_resolved_model_catalog(mocker, record)
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[])
-    get_default = mocker.patch.object(evaluation_snapshot.tenant_config_manager, "get_model_config", return_value=record)
+    get_default = mocker.patch("infrastructure.agent_snapshot_models.get_bound_model", return_value=record)
     read_runtime = mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=record)
     original = create_tenant_default_model_config(record, "main_model", include_logprobs=profile == "logprobs")
     generation = TurnModelGeneration(settings=WorkbenchGenerationConfig(temperature=0.2)) if explicit_generation else None
@@ -55,7 +55,7 @@ def test_default_alias_roundtrips_canonical_sdk_config(mocker, profile, explicit
     assert restored == effective
     read_runtime.assert_called_once_with(17, "tenant")
     if explicit_generation:
-        assert get_default.call_args.kwargs["tenant_id"] == "tenant"
+        get_default.assert_called_once_with("tenant", "llm")
     else:
         get_default.assert_not_called()
 
@@ -66,7 +66,7 @@ def test_real_catalog_model_wins_when_its_name_matches_reserved_alias(mocker):
     default = create_tenant_default_model_config(canonical_record(_LEGACY_RECORD), "main_model", include_logprobs=False)
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
-    get_default = mocker.patch.object(evaluation_snapshot.tenant_config_manager, "get_model_config")
+    get_default = mocker.patch("infrastructure.agent_snapshot_models.get_bound_model")
     binding = evaluation_snapshot._export_model("main_model", [listed, default], "tenant", resource("main_model"), {})
     assert binding.tenant_default_profile is None
     get_default.assert_not_called()

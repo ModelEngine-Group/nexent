@@ -9,7 +9,11 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from contracts.agentos import PreparedConversationScope, TurnModelGeneration
 from contracts.errors.exceptions import RunModelControlsError
 from contracts.tool import ToolParamsRequest
-from infrastructure.agent_model_overrides import apply_turn_model_generation, merge_provider_body
+from infrastructure.agent_model_overrides import (
+    apply_legacy_root_model_overrides,
+    apply_turn_model_generation,
+    bind_agent_model_profiles,
+)
 from infrastructure.agent_snapshot_input import build_evaluation_input
 from management.db.agent.repository import search_agent_info_by_agent_id
 from management.db.agent.version import query_current_version_no, update_agent_snapshot
@@ -235,69 +239,13 @@ async def create_agent_run_info(
     _agent_info_for_override = search_agent_info_by_agent_id(
         agent_id=agent_id, tenant_id=tenant_id, version_no=version_no)
     model_params_override = (_agent_info_for_override or {}).get("model_params_override") or {}
-    from management.services.agent.model_parameters import bind_agent_model_profiles
-
     bind_agent_model_profiles(model_list, agent_config, _agent_info_for_override or {},
         lambda selected_agent_id, selected_version: search_agent_info_by_agent_id(
             agent_id=selected_agent_id, tenant_id=tenant_id, version_no=selected_version))
-    if model_params_override:
-        for model_id_str, override_entry in model_params_override.items():
-            if not isinstance(override_entry, dict):
-                continue
-            try:
-                override_model_id = int(model_id_str)
-            except (ValueError, TypeError):
-                continue
-            override_model_info = get_model_by_model_id(
-                override_model_id, tenant_id=tenant_id
-            )
-            if not override_model_info:
-                continue
-            display_name = override_model_info.get("display_name")
-            if not display_name:
-                continue
-            for mc in model_list:
-                if isinstance(getattr(mc, "resolved_profile", None), ResolvedModelProfile):
-                    continue  # Saved outlets were bound independently for each Agent above.
-                if mc.cite_name == display_name:
-                    if override_entry.get("temperature") is not None:
-                        mc.temperature = override_entry["temperature"]
-                    if override_entry.get("top_p") is not None:
-                        mc.top_p = override_entry["top_p"]
-                    override_extra = override_entry.get("extra_params")
-                    if override_extra and isinstance(override_extra, dict):
-                        for k, v in override_extra.items():
-                            if k == "enable_thinking":
-                                if isinstance(v, bool):
-                                    mc.enable_thinking = v
-                                    if not v:
-                                        mc.reasoning_effort = None
-                                        mc.reasoning_budget_tokens = None
-                                continue
-                            if k == "reasoning_effort":
-                                if isinstance(v, str):
-                                    mc.reasoning_effort = v
-                                continue
-                            if k == "reasoning_budget_tokens":
-                                if (
-                                    isinstance(v, int)
-                                    and not isinstance(v, bool)
-                                    and v > 0
-                                ):
-                                    mc.reasoning_budget_tokens = v
-                                continue
-                        mc.extra_body = merge_provider_body(mc.extra_body, override_extra)
-                    if override_entry.get("reasoning_effort") is not None:
-                        mc.reasoning_effort = override_entry["reasoning_effort"]
-                    if override_entry.get("reasoning_budget_tokens") is not None:
-                        budget = override_entry["reasoning_budget_tokens"]
-                        if (
-                            isinstance(budget, int)
-                            and not isinstance(budget, bool)
-                            and budget > 0
-                        ):
-                            mc.reasoning_budget_tokens = budget
-                    break
+    apply_legacy_root_model_overrides(
+        model_list, model_params_override,
+        lambda model_id: get_model_by_model_id(model_id, tenant_id=tenant_id),
+    )
     # Request-scoped settings apply only to the root model.
     if turn_generation is not None:
         selected = next((model for model in model_list if model.cite_name == agent_config.model_name), None)

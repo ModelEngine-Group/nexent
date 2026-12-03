@@ -13,7 +13,6 @@ from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.agentos import (
     AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun, PreparedHistoryCheckpoint,
 )
-from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
     AppException, ForbiddenError, RuntimeMetadataValidationError, RuntimeMetadataVersionConflict, SnapshotCompilationError, ValidationError,
@@ -21,12 +20,11 @@ from contracts.errors.exceptions import (
 from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields, validate_runtime_metadata
 from infrastructure.agent_attachments import validate_attachment_references
-from infrastructure.agent_snapshot import compile_snapshot as compile_agent_snapshot
+from infrastructure.agent_snapshot import compile_snapshot as compile_snapshot
 from infrastructure.agent_snapshot_input import _export_attachments, build_evaluation_input as build_evaluation_input
-from infrastructure.agent_snapshot_models import export_model_binding
+from infrastructure.agent_snapshot_models import export_model_binding as _export_model
 from management.db.conversation.repository import get_conversation, get_historical_context
 from management.services.agent.context import prepend_current_time
-from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.configuration.user.memory import get_memory_switch
 from nexent.core.concurrency import run_blocking
 
@@ -457,22 +455,6 @@ async def prepare_conversation_snapshot(
             if catalog is not None:
                 snapshot = snapshot.model_copy(update={"monitoring_mcp_servers": catalog})
     return snapshot
-
-
-def _load_default_llm(tenant_id: str) -> dict:
-    return tenant_config_manager.get_model_config(MODEL_CONFIG_MAPPING["llm"], tenant_id=tenant_id)
-
-
-def _export_model(*args, **kwargs):
-    return export_model_binding(*args, load_default_llm=_load_default_llm, **kwargs)
-
-
-def compile_snapshot(*args, **kwargs):
-    from management.services.agent.tool_identity import resolve_tool_user_context
-
-    return compile_agent_snapshot(
-        *args, load_default_llm=_load_default_llm, resolve_tool_identity=resolve_tool_user_context, **kwargs,
-    )
 
 
 @wraps(compile_snapshot)
