@@ -7,6 +7,38 @@ export interface WorkbenchPinServer {
   rejectSave: boolean;
 }
 
+export async function mockAgentChatDiscovery(
+  page: Page,
+  agents: Array<{ agent_id: number; name: string; [field: string]: unknown }>,
+) {
+  const calls = {
+    fullListRequests: 0,
+    pageRequests: [] as Array<{ tab: string; page: number; pageSize: number }>,
+    detailRequests: [] as number[],
+  };
+  await page.route("**/api/agent/published_list", (route) => {
+    calls.fullListRequests += 1;
+    return route.fulfill({ json: agents });
+  });
+  await page.route(/\/api\/agent\/published_list\/page(?:\?|$)/, (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const number = Number(query.get("page"));
+    const pageSize = Number(query.get("page_size"));
+    calls.pageRequests.push({ tab: query.get("tab") ?? "all", page: number, pageSize });
+    const start = (number - 1) * pageSize;
+    return route.fulfill({ json: { items: agents.slice(start, start + pageSize), total: agents.length } });
+  });
+  await page.route(/\/api\/agent\/\d+\/published$/, (route) => {
+    const agentId = Number(new URL(route.request().url()).pathname.split("/").at(-2));
+    calls.detailRequests.push(agentId);
+    const agent = agents.find((candidate) => candidate.agent_id === agentId);
+    return agent
+      ? route.fulfill({ json: agent })
+      : route.fulfill({ status: 404, json: { detail: "Published Agent not found." } });
+  });
+  return calls;
+}
+
 /** Controlled tenant APIs; no runtime generation or persistent writes are needed. */
 export async function prepareWorkbench(page: Page, resourceCount = 1, options: { histories?: Array<Record<string, any>>; reasoning?: boolean; longDescriptions?: boolean; modelEffort?: string; agentEffort?: string; pinServer?: WorkbenchPinServer; samplingDefaults?: {temperature:number;top_p:number}; agentSamplingDefaults?: {temperature?:number;top_p?:number} } = {}) {
   const pinServer = options.pinServer ?? { scopes: new Map<string, number[]>(), rejectSave: false };
@@ -31,7 +63,6 @@ export async function prepareWorkbench(page: Page, resourceCount = 1, options: {
     else if (pathname === "/api/user/current_user_info") result = { data: { user: { user_id: authorization.userId, tenant_id: authorization.tenantId, user_email: "fixture@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: authorization.permissions, accessiblePages: ["/", "/agents", "/workbench", "/newchat", "/skill-space", "/knowledge"] } } };
     else if (pathname === "/api/agent/workbench/bootstrap") result = { data: { schema_version: 3, modes: Object.fromEntries(["generic_chat", "single_agent_chat", "multi_agent_chat", "agent_create", "skill_create"].map(mode => [mode, { enabled: true }])), generic_agent: { agent_id: 1, version_no: 1, display_name: "Assistant", default_skill_resources: [] } } };
     else if (pathname === "/api/memory/config/load") result = { MEMORY_SWITCH: "N" };
-    else if (pathname === "/api/agent/published_list") result = Array.from({ length: resourceCount }, (_, i) => ({ ...agent, id: String(7 + i), agent_id: 7 + i, name: i ? `Internal Analyst ${i}` : agent.name, display_name: i ? `Internal Analyst ${i}` : agent.display_name }));
     else if (pathname.endsWith("knowledge-capabilities")) result = { code: 0, data: capabilities };
     else if (pathname === "/api/agent/workbench/capabilities/preview") result = { data: { agent_id: 7, version_no: 3, default_skill_mounts: [], default_skill_resources: [], knowledge: capabilities } };
     else if (pathname === "/api/model/list") result = { data: [
@@ -87,6 +118,10 @@ export async function prepareWorkbench(page: Page, resourceCount = 1, options: {
     else if (pathname.includes("conversation") || pathname.includes("tool")) result = { code: 0, data: [], conversations: [], tools: [] };
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(result) });
   });
+  await mockAgentChatDiscovery(page, Array.from({ length: resourceCount }, (_, index) => {
+    const name = index ? `Internal Analyst ${index}` : agent.name;
+    return { ...agent, id: String(7 + index), agent_id: 7 + index, name, display_name: name };
+  }));
   await page.goto(`${process.env.NEXENT_BASE_URL ?? "http://localhost:3031"}/zh/workbench`);
   return { writes, filters, authorization, pinServer };
 }
