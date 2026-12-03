@@ -7,13 +7,17 @@ import { assertSuccessfulRunStream } from "../runner/generation-progress";
 export class AgentPage {
   constructor(readonly page: Page) {}
 
+  createButton(): Locator {
+    return this.page.getByRole("button", { name: /^(新建|新建智能体|创建智能体)$/ }).first();
+  }
+
   async open(): Promise<void> {
     await this.page.goto(appPath("/agents"), { waitUntil: "domcontentloaded" });
-    await expect(this.page.getByRole("button", { name: /^(新建|新建智能体|创建智能体)$/ }).first()).toBeVisible();
+    await expect(this.createButton()).toBeVisible();
   }
 
   async create(displayName: string, variableName: string): Promise<number> {
-    await this.page.getByRole("button", { name: /^(新建|新建智能体|创建智能体)$/ }).first().click();
+    await this.createButton().click();
     const modal = this.page.getByRole("dialog", { name: "创建智能体" });
     const nameInput = modal.getByRole("textbox");
     await expect(nameInput).toHaveCount(1);

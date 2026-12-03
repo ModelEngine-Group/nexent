@@ -1,0 +1,24 @@
+schema_version: '1.0'
+change:
+  change_id: MODEL-REFACTOR-CASE-ALIGNMENT-20261130
+  change_type: test-fix
+  title: Align model relocation and probe Cases with the service split
+  description: Follow canonical source locations and dispatch the cancellation test through the authenticated probe contract.
+  affected_features:
+    existing: [MSRF-001, V5-PW-MODEL-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [MSRF-D1-001, MSRF-D1-002, MODEL-PROBE-D3-001]
+    retired: []
+  notes: >-
+    Model management owns these Cases. Architecture checks retain source size,
+    acyclic dependencies, immutable results, and signature assertions across
+    Management, Runtime and shared adapters. The snapshot records contract
+    changes that already landed. The probe test controls the AgentOS transport
+    while using the real Runtime probe and its owned local HTTP server. It
+    checks the authenticated actor, cancellation and lack of persistence. No
+    deployed test resources are required by these three Cases.

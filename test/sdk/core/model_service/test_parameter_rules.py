@@ -2,6 +2,8 @@
 
 """Parameter policy preserves values and enforces explicit permissions."""
 
+import subprocess
+import sys
 from copy import deepcopy
 
 import pytest
@@ -10,6 +12,21 @@ from nexent.core.model_service.profiles.parameter_rules import (
     compile_parameter_rules,
 )
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
+
+
+def test_sampling_validation_does_not_import_provider_models():
+    result = subprocess.run(
+        [sys.executable, "-c", """
+import sys
+from nexent.core.model_service.profiles.parameter_schema import validate_sampling_parameters
+
+validate_sampling_parameters({'temperature': 0, 'top_p': 1})
+assert 'nexent.core.models' not in sys.modules
+assert 'openai' not in sys.modules
+"""],
+        capture_output=True, text=True, timeout=15, check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def rule(key="custom_parameter", **overrides):
