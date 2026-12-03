@@ -57,21 +57,18 @@ def insert_skill_repository_record(
 
 def get_skill_repository_by_id_and_publisher(
     repository_id: int,
-    publisher_tenant_id: str,
+    publisher_tenant_id: Optional[str] = None,
     *,
     db_session: Session | None = None,
 ) -> Optional[dict]:
     """Fetch a repository listing scoped to the publisher tenant."""
     with get_db_session(db_session) as session:
-        record = (
-            session.query(SkillRepository)
-            .filter(
-                SkillRepository.skill_repository_id == repository_id,
-                SkillRepository.publisher_tenant_id == publisher_tenant_id,
-                SkillRepository.delete_flag != "Y",
-            )
-            .first()
+        query = session.query(SkillRepository).filter(
+            SkillRepository.skill_repository_id == repository_id,
+            SkillRepository.delete_flag != "Y",
+            or_(publisher_tenant_id is None, SkillRepository.publisher_tenant_id == publisher_tenant_id),
         )
+        record = query.first()
         return as_dict(record) if record else None
 
 
@@ -176,7 +173,7 @@ def _apply_skill_repository_filters(
 
 
 def list_skill_repository_summaries(
-    publisher_tenant_id: str,
+    publisher_tenant_id: Optional[str] = None,
     *,
     status: Optional[str] = None,
     skill_id: Optional[int] = None,
@@ -195,6 +192,7 @@ def list_skill_repository_summaries(
     with get_db_session() as session:
         query = session.query(
             SkillRepository.skill_repository_id,
+            SkillRepository.publisher_tenant_id,
             SkillRepository.skill_id,
             SkillRepository.publisher_user_id,
             SkillRepository.submitted_by,
@@ -231,6 +229,7 @@ def list_skill_repository_summaries(
     items = [
         {
             "skill_repository_id": row.skill_repository_id,
+            "publisher_tenant_id": getattr(row, "publisher_tenant_id", None),
             "skill_id": row.skill_id,
             "publisher_user_id": row.publisher_user_id,
             "submitted_by": row.submitted_by,
@@ -258,7 +257,7 @@ def list_skill_repository_summaries(
     }
 
 
-def list_skill_repository_tag_stats(publisher_tenant_id: str) -> List[Dict[str, Any]]:
+def list_skill_repository_tag_stats(publisher_tenant_id: Optional[str] = None) -> List[Dict[str, Any]]:
     """Return shared repository tags and their listing counts for one tenant."""
     with get_db_session() as session:
         rows = (
@@ -268,7 +267,10 @@ def list_skill_repository_tag_stats(publisher_tenant_id: str) -> List[Dict[str, 
             )
             .filter(
                 SkillRepository.delete_flag != "Y",
-                SkillRepository.publisher_tenant_id == publisher_tenant_id,
+                or_(
+                    publisher_tenant_id is None,
+                    SkillRepository.publisher_tenant_id == publisher_tenant_id,
+                ),
                 SkillRepository.status == "shared",
             )
             .group_by("tag")

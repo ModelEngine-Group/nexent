@@ -14,6 +14,7 @@ from contracts.constants.constants import (
     STATUS_SHARED,
     VALID_MARKET_STATUSES,
 )
+from contracts.constants.environment import ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
 from contracts.errors.exceptions import (
     MCPConnectionError,
     McpNameConflictError,
@@ -259,7 +260,7 @@ async def list_community_mcp_services(
             logger.warning(f"Failed to query user group ids: user_id={user_id}, err={e}")
 
     list_kwargs = dict(
-        tenant_id=tenant_id,
+        tenant_id=(None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id),
         search=search,
         tag=tag,
         transport_type=transport_type,
@@ -282,6 +283,10 @@ async def list_community_mcp_services(
 
 
 def list_community_mcp_tag_stats(tenant_id: str) -> List[Dict[str, Any]]:
+    if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY:
+        from management.db.mcp.market import get_mcp_market_tag_stats
+
+        return get_mcp_market_tag_stats()
     return get_mcp_market_tag_stats_by_tenant(tenant_id=tenant_id)
 
 

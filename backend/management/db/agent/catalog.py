@@ -62,19 +62,16 @@ def insert_agent_repository_record(
 
 def get_agent_repository_by_id(
     repository_id: int,
-    publisher_tenant_id: str,
+    publisher_tenant_id: Optional[str] = None,
 ) -> Optional[dict]:
-    """Fetch a repository listing scoped to the publisher tenant."""
+    """Fetch a repository listing, optionally scoped to its publisher tenant."""
     with get_db_session() as session:
-        record = (
-            session.query(AgentRepository)
-            .filter(
-                AgentRepository.agent_repository_id == repository_id,
-                AgentRepository.publisher_tenant_id == publisher_tenant_id,
-                AgentRepository.delete_flag != "Y",
-            )
-            .first()
+        query = session.query(AgentRepository).filter(
+            AgentRepository.agent_repository_id == repository_id,
+            AgentRepository.delete_flag != "Y",
+            or_(publisher_tenant_id is None, AgentRepository.publisher_tenant_id == publisher_tenant_id),
         )
+        record = query.first()
         return as_dict(record) if record else None
 
 
@@ -160,7 +157,7 @@ def upsert_agent_repository_record(
 
 
 def list_agent_repository_summaries(
-    publisher_tenant_id: str,
+    publisher_tenant_id: Optional[str] = None,
     *,
     status: Optional[str] = None,
     agent_id: Optional[int] = None,
@@ -169,6 +166,7 @@ def list_agent_repository_summaries(
     with get_db_session() as session:
         query = session.query(
             AgentRepository.agent_repository_id,
+            AgentRepository.publisher_tenant_id,
             AgentRepository.agent_id,
             AgentRepository.version_no,
             AgentRepository.author,
@@ -186,7 +184,7 @@ def list_agent_repository_summaries(
             AgentRepository.create_time,
         ).filter(
             AgentRepository.delete_flag != "Y",
-            AgentRepository.publisher_tenant_id == publisher_tenant_id,
+            or_(publisher_tenant_id is None, AgentRepository.publisher_tenant_id == publisher_tenant_id),
         )
         if status:
             query = query.filter(AgentRepository.status == status)
@@ -196,6 +194,7 @@ def list_agent_repository_summaries(
         return [
             {
                 "agent_repository_id": row.agent_repository_id,
+                "publisher_tenant_id": getattr(row, "publisher_tenant_id", None),
                 "agent_id": row.agent_id,
                 "version_no": row.version_no,
                 "author": row.author,

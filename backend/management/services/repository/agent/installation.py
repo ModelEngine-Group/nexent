@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 
 from contracts.authentication import AuthenticatedIdentity
 from contracts.constants.constants import LANGUAGE, STATUS_SHARED, SYSTEM_TENANT_ID
+from contracts.constants.environment import ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
 from contracts.agent import AgentRepositorySnapshot
 from contracts.knowledge import KnowledgeBaseResolution
 from contracts.skill import SkillResolution
@@ -28,9 +29,9 @@ def check_repository_import_precheck_impl(
     """Check whether the current tenant can import a shared repository listing."""
     record = get_agent_repository_by_id(
         agent_repository_id,
-        tenant_id,
+        None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id,
     )
-    if not record:
+    if not record and not ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY:
         record = get_agent_repository_by_id(
             agent_repository_id,
             SYSTEM_TENANT_ID,
@@ -102,9 +103,9 @@ async def import_agent_from_repository_impl(
     """Import an agent tree from a marketplace repository listing into the current tenant."""
     record = get_agent_repository_by_id(
         agent_repository_id,
-        tenant_id,
+        None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id,
     )
-    if not record:
+    if not record and not ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY:
         record = get_agent_repository_by_id(
             agent_repository_id,
             SYSTEM_TENANT_ID,

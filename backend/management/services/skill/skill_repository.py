@@ -25,6 +25,7 @@ from contracts.constants.constants import (
     VALID_OWNERSHIP_FILTERS,
     VALID_REPOSITORY_STATUSES,
 )
+from contracts.constants.environment import ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
 from contracts.errors.exceptions import (
     ForbiddenError,
     SkillDuplicateError,
@@ -850,7 +851,7 @@ def install_skill_from_repository_impl(
     """Install a shared skill repository listing into the current tenant."""
     record = get_skill_repository_by_id_and_publisher(
         skill_repository_id,
-        tenant_id,
+        None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id,
     )
     if not record:
         raise ValueError(_REPOSITORY_LISTING_NOT_FOUND)
@@ -1147,7 +1148,7 @@ def list_skill_repository_listings_impl(
         skill_ids = [int(skill_id) for skill_id in matched_ids]
 
     result = list_skill_repository_summaries(
-        publisher_tenant_id=tenant_id,
+        publisher_tenant_id=(None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id),
         status=status,
         skill_id=skill_id,
         skill_ids=skill_ids,
@@ -1183,7 +1184,9 @@ def list_skill_repository_listings_impl(
 
 def list_skill_repository_tag_stats_impl(tenant_id: str) -> List[Dict[str, Any]]:
     """Return shared repository tag values with counts for one tenant."""
-    return list_skill_repository_tag_stats(tenant_id)
+    return list_skill_repository_tag_stats(
+        None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id
+    )
 
 
 def get_skill_repository_listing_detail_impl(
@@ -1193,7 +1196,7 @@ def get_skill_repository_listing_detail_impl(
     """Load a skill repository listing and return a frozen detail payload for the UI."""
     record = get_skill_repository_by_id_and_publisher(
         skill_repository_id,
-        tenant_id,
+        None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id,
     )
     if not record:
         raise ValueError(_REPOSITORY_LISTING_NOT_FOUND)
