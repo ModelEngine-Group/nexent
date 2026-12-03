@@ -108,7 +108,7 @@ To connect a model to Nexent, see [Model Configuration](./model-configuration.md
 - **Knowledge bases** provide reference material the agent can retrieve. Upload documents, wait until they are ready, then link the knowledge base to the agent. See [Knowledge Configuration](./knowledge-configuration.md).
 - **Skills** describe the steps and requirements for carrying out a type of task.
 - **Tools** perform specific actions. Under **Tools**, click **Add a tool** and choose a built-in tool from **Local Tools** or a connected tool from **MCP Service**. Fill in the required parameters and use the tool configuration dialog to test the tool. See [Built-in Tools](./local-tools/index.md) and [MCP Integration](../integration/integration-in/mcp.md).
-- **Collaborative agents** are subagents that handle specialized tasks delegated by the main agent. Choose a published internal agent or connect an [external A2A agent](./a2a-external.md).
+- **Collaborative agents** are subagents that handle specialized tasks delegated by the main agent. Choose a published internal agent or connect an [external A2A agent](./a2a-external.md). When you add a collaborative agent, Nexent locks its current published version: the main agent always calls the locked version, and republishing the main agent does not upgrade it automatically. After a collaborative agent publishes a new version, its card is marked as updatable. You can update agents one by one, switch to a specific version, keep the current version, use **Update All**, or undo the change. If a bound version becomes unavailable, the card shows a warning.
 
 ![Agent resources and the Add Tool dialog](./assets/agent-configuration/agent-edit-resource.png)
 
@@ -117,6 +117,8 @@ To reuse information across conversations, see [Memory Configuration](./memory-c
 ### Configure safety guardrails {#guardrails}
 
 Safety guardrails use regular expressions to check messages sent to the model, tool inputs, and tool outputs. Guardrails are off by default. Turn on the switch beside **Guardrail** and configure at least one valid rule. Rules run in list order, and the first matching rule determines the action.
+
+When the deployment uses the Jiuwen core, safety guardrails cannot be enabled. The switch shows a tooltip: “The current Jiuwen core does not yet support safety guardrails.”
 
 | Setting | Description |
 | --- | --- |
@@ -168,7 +170,7 @@ On the editing page, click the **Version Management** icon next to **Publish** t
 | Compare versions | Click **Compare Versions** and select two different versions. Use **Configuration Comparison** to review differences in models, prompts, tools, and collaborative agents. In **Response Comparison**, send one question from the shared input to see each version's answer. |
 | Roll back a version | Choose **Rollback** from the target version's menu. Review the differences and click **Confirm Rollback**. Nexent makes the selected version the current published version and restores its configuration to the draft. You can then edit, debug, and publish a new version. |
 | Edit version details | Choose **Edit** from the version menu to change the name or release notes. |
-| Delete a historical version | With edit permission, choose **Delete** from the historical version's menu and verify the version name before confirming. You can delete historical versions only. |
+| Delete a historical version | With edit permission, choose **Delete** from the historical version's menu and verify the version name before confirming. You can delete historical versions only. A version that is still bound as a collaborative agent by another agent's draft or published version cannot be deleted. |
 
 ![Version selectors and the Response Comparison tab](./assets/agent-configuration/agent-version-compare.png)
 
