@@ -1918,3 +1918,42 @@ WHERE bound.delete_flag = 'N'
       WHERE tenantless.user_id = bound.user_id
         AND tenantless.tenant_id = ''
   );
+
+-- Source migration: v2.9.0_020_retire_inactive_skill_listings.sql
+-- Source SHA-256: 76889ff76728e5d778a70bc196056dd2973fec9dd6be7d71e0db6fca86e37c7f
+
+-- Keep the newest reusable listing for a live Skill. Retire inactive orphans and superseded payloads.
+WITH inactive_listings AS (
+    SELECT listing.skill_repository_id,
+           skill.skill_id IS NOT NULL AS source_active,
+           row_number() OVER (
+               PARTITION BY listing.publisher_tenant_id, listing.skill_id
+               ORDER BY listing.update_time DESC NULLS LAST, listing.skill_repository_id DESC
+           ) AS reuse_rank
+    FROM nexent.ag_skill_repository_t AS listing
+    LEFT JOIN nexent.ag_skill_info_t AS skill
+        ON skill.skill_id = listing.skill_id AND skill.delete_flag = 'N'
+    WHERE listing.status = 'not_shared' AND listing.delete_flag = 'N'
+)
+UPDATE nexent.ag_skill_repository_t AS listing
+SET delete_flag = 'Y', skill_zip_base64 = '', skill_info_json = '{}'::jsonb, update_time = CURRENT_TIMESTAMP
+FROM inactive_listings AS inactive
+WHERE listing.skill_repository_id = inactive.skill_repository_id
+    AND (NOT inactive.source_active OR inactive.reuse_rank > 1);
+
+-- Source migration: v2.9.0_021_retire_orphan_pending_skill_listings.sql
+-- Source SHA-256: 8737a1f8ba9e7de4ee923f115bc212a3510cd42fa40d19311a9fe7ce75f1dc94
+
+UPDATE nexent.ag_skill_repository_t AS listing
+SET status = 'not_shared',
+    delete_flag = 'Y',
+    skill_zip_base64 = '',
+    skill_info_json = '{}'::jsonb,
+    update_time = CURRENT_TIMESTAMP
+WHERE listing.status = 'pending_review'
+    AND listing.delete_flag = 'N'
+    AND NOT EXISTS (
+        SELECT 1
+        FROM nexent.ag_skill_info_t AS skill
+        WHERE skill.skill_id = listing.skill_id AND skill.delete_flag = 'N'
+    );
