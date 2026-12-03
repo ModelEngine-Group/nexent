@@ -868,6 +868,7 @@
   "agent.guardrail.delete": "删除",
   "agent.guardrail.empty": "暂无规则。点击「添加规则」或「恢复默认」开始配置。",
   "agent.guardrail.disabledHint": "护栏已关闭。打开上方开关即可启用。",
+  "agent.guardrail.coreUnsupported": "当前 Jiuwen 内核暂不支持安全护栏",
   "agent.guardrail.rulesCount": "条规则",
   "agent.guardrail.invalidPattern": "正则表达式语法有误",
   "agent.guardrail.duplicateName": "名称重复",
