@@ -13,7 +13,6 @@ from redis.exceptions import ResponseError
 
 from backend.http import logging as service_logging
 from contracts.agentos import (
-    AgentMemoryStored,
     AgentOperation,
     ManagementOperation,
     RunSpecModel,
@@ -25,7 +24,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis.kv import RedisKeyValueConfig, RedisKeyValueStore
 from nexent.storage.errors import OutcomeUnknown, Unavailable
 from nexent.storage.models import TTL, OperationContext, Revision, StorageScope, TTLMode
-from runtime.agentos import prepared_agent_creator, prepared_memory
+from runtime.agentos import prepared_agent_creator
 from runtime.agentos.prepared_automation import _proposal_response
 
 _ERROR_TEXT = "upstream failure\n" + "原始错误正文\n" * 500 + "end of original error"
@@ -207,21 +206,6 @@ def test_creator_callback_logs_before_wrapping_http_error(interface_logs, callba
     assert isinstance(caught.value.__cause__, httpx.HTTPStatusError)
     contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
     assert f"operation={ManagementOperation.NL2AGENT_TOOL.value} status=503" in contents
-    assert _ERROR_TEXT in contents
-
-
-@pytest.mark.asyncio
-async def test_memory_callback_logs_failed_notification(interface_logs, callback_actor, monkeypatch):
-    def reject(request):
-        assert request.url.path == f"/api{ManagementOperation.MEMORY_STORED.value}"
-        return httpx.Response(503, content=_ERROR_TEXT.encode())
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(reject), trust_env=False)
-    monkeypatch.setattr(prepared_memory.httpx, "AsyncClient", lambda **kwargs: client)
-    notice = AgentMemoryStored(memory_id=4, agent_id=7, conversation_id=9)
-    await prepared_memory.notify_memory_stored(notice, callback_actor)
-    contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
-    assert f"operation={ManagementOperation.MEMORY_STORED.value} status=503" in contents
     assert _ERROR_TEXT in contents
 
 

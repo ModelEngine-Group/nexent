@@ -396,3 +396,28 @@ async def test_revoked_policy_stops_before_embedding_and_mutation(store):
     store.model.invoke.assert_not_awaited()
     store.write.assert_not_called()
     store.mirror.assert_not_called()
+
+
+
+@pytest.mark.parametrize("authorized", [True, False])
+def test_provider_delivery_rechecks_scope_and_policy_before_loading_content(mocker, authorized):
+    from contextlib import nullcontext
+
+    from infrastructure.rdb import memory_store
+
+    session = Mock()
+    scope = mocker.patch.object(memory_store, "_require_scope")
+    policy = mocker.patch.object(memory_store, "_require_automatic_memory",
+                                 side_effect=None if authorized else memory_store.MemoryStoreScopeError)
+    mocker.patch.object(memory_store, "get_db_session", return_value=nullcontext(session))
+    session.scalar.return_value = None
+
+    assert memory_store.read_owned_stored_memory("tenant", "user", 7, 42, 19, agent_version_no=3) is None
+
+    scope.assert_called_once_with(session, "tenant", "user", 7, 42)
+    policy.assert_called_once_with(session, "tenant", "user", 7, 3)
+    if authorized:
+        statement = session.scalar.call_args.args[0]
+        assert {"tenant", "user", "7", 19, "agent", "short_term", "active", "N"} <= set(statement.compile().params.values())
+    else:
+        session.scalar.assert_not_called()

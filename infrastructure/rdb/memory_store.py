@@ -175,3 +175,21 @@ def read_memory_embedding_model_id(tenant_id: str) -> int | None:
     except (TypeError, ValueError):
         return None
     return model_id if model_id > 0 else None
+
+
+def read_owned_stored_memory(tenant_id: str, user_id: str, agent_id: int, conversation_id: int,
+                             memory_id: int, *, agent_version_no: int | None = None) -> dict | None:
+    """Authorize an active Agent short-term record before provider delivery."""
+    with get_db_session() as session:
+        try:
+            _require_scope(session, tenant_id, user_id, agent_id, conversation_id)
+            _require_automatic_memory(session, tenant_id, user_id, agent_id, agent_version_no)
+        except MemoryStoreScopeError:
+            return None
+        row = session.scalar(select(MemoryRecord).where(
+            MemoryRecord.memory_id == memory_id, MemoryRecord.tenant_id == tenant_id,
+            MemoryRecord.user_id == user_id, MemoryRecord.agent_id == str(agent_id),
+            MemoryRecord.layer == "agent", MemoryRecord.memory_type == "short_term",
+            MemoryRecord.status == "active", MemoryRecord.delete_flag == "N",
+        ))
+        return {**as_dict(row), "conversation_id": str(conversation_id)} if row is not None else None
