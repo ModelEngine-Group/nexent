@@ -21,9 +21,9 @@ import {
 } from "@assistant-ui/react";
 import { Chat } from "./assistant-ui/chat";
 import type { ChatMode } from "./assistant-ui/composer";
+import { readSessionRecentAgentIds } from "./assistant-ui/recent-agent-ids";
 import { ThreadListSidebar } from "./assistant-ui/threadlist-sidebar";
 import toolbarStyles from "@/components/common/ConversationToolbar.module.css";
-import { useRecentAgentIds } from "./assistant-ui/use-recent-agent-ids";
 import {
   cacheHistoricalChatMode,
   createConversationThreadListAdapter,
@@ -59,21 +59,20 @@ import { message } from "antd";
 import type { Agent } from "@/types/agentConfig";
 import log from "@/lib/logger";
 import { ConversationTitleGuard } from "@/lib/conversationTitle";
-import { resolveAgentDeepLinkAction } from "@/lib/agentUsageGuide";
-import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
+import { publishedAgentForChatOptions } from "@/hooks/agent/useAgentDiscovery";
+import { fetchAgentDiscoveryPage } from "@/services/agentConfigService";
 import { useConfig } from "@/hooks/useConfig";
 import { ServerDictationAdapter } from "./adapter/server-dictation-adapter";
 import {
   createDeletedAgentPlaceholder,
   findCachedHistoryAgentMeta,
   isDeletedAgentSelection,
-  resolveHistoryAgentSelection,
   useDeletedHistoryAgentMeta,
   type HistoryAgentSelectionMeta,
 } from "./deletedAgentHistory";
 import { isDictationConfigured } from "@/lib/dictationConfig";
 import { conversationService } from "@/services/conversationService";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createConversationDetailLoader } from "@/lib/conversationDetails";
 import type { ConversationDetailLoader } from "@/types/conversation";
 import { getWorkbenchPinStorageKey } from "./assistant-ui/thread-pins";
@@ -224,7 +223,11 @@ const PersistentChatHome: FC = () => {
     initialThreadId: lastChatView?.conversationId,
   });
 
-  const { isLoading: isLoadingAgents, agents } = usePublishedAgentList();
+  const blankRestoreId = lastChatView && !lastChatView.conversationId
+    ? Number(lastChatView.agentId)
+    : null;
+  const startupAgentId = deepLinkedAgentId ?? blankRestoreId;
+  const startupAgent = useQuery(publishedAgentForChatOptions(identity, startupAgentId));
 
   const handleAgentSelected = useCallback(
     async (agent: Agent) => {
@@ -243,37 +246,16 @@ const PersistentChatHome: FC = () => {
   );
 
   useEffect(() => {
-    const action = resolveAgentDeepLinkAction({
-      agentId: deepLinkedAgentId,
-      agents,
-      consumed: consumedDeepLinkRef.current,
-      isLoading: isLoadingAgents,
-      getAgentId: (agent) => Number((agent as { agent_id?: number }).agent_id),
-    });
-    if (action.action === "wait") return;
-    if (deepLinkedAgentId != null) {
-      consumedDeepLinkRef.current = true;
-    }
-    if (action.action === "select") {
-      handleAgentSelected(action.agent);
-    }
-  }, [agents, deepLinkedAgentId, handleAgentSelected, isLoadingAgents]);
+    if (deepLinkedAgentId == null || consumedDeepLinkRef.current || startupAgent.isLoading) return;
+    consumedDeepLinkRef.current = true;
+    if (startupAgent.data) void handleAgentSelected(startupAgent.data);
+  }, [deepLinkedAgentId, handleAgentSelected, startupAgent.data, startupAgent.isLoading]);
 
-  // A refresh in a brand-new conversation has no server-side conversation to
-  // restore; bring back a blank conversation of the same agent instead so the
-  // composer state (selected agent) survives the reload.
   useEffect(() => {
-    if (didRestoreLastAgentRef.current || isLoadingAgents) return;
+    if (blankRestoreId == null || didRestoreLastAgentRef.current || startupAgent.isLoading) return;
     didRestoreLastAgentRef.current = true;
-    // A saved conversation owns the restore; its metadata selects the agent.
-    if (!lastChatView || lastChatView.conversationId) return;
-    const agent = agents.find(
-      (candidate) => Number(candidate.id) === Number(lastChatView.agentId)
-    );
-    if (agent) {
-      void handleAgentSelected(agent);
-    }
-  }, [agents, isLoadingAgents, handleAgentSelected, lastChatView]);
+    if (startupAgent.data) void handleAgentSelected(startupAgent.data);
+  }, [blankRestoreId, handleAgentSelected, startupAgent.data, startupAgent.isLoading]);
 
   const handleBack = useCallback(() => {
     setSelectedAgent(null);
@@ -294,8 +276,8 @@ const PersistentChatHome: FC = () => {
             selectedAgent={selectedAgent}
             restoreViewTarget={restoreViewTarget}
             setSelectedAgent={setSelectedAgent}
-            isLoadingAgents={isLoadingAgents}
-            agents={agents}
+            isLoadingStartupAgent={restoreViewTarget === undefined || startupAgent.isLoading}
+            identity={identity}
             onAgentSelected={handleAgentSelected}
             onBack={handleBack}
             isDictationConfigured={isDictationConfigured(modelConfig?.stt)}
@@ -317,8 +299,8 @@ const HomeContent: FC<{
   selectedAgent: Agent | null;
   restoreViewTarget: LastChatViewState | null | undefined;
   setSelectedAgent: Dispatch<SetStateAction<Agent | null>>;
-  isLoadingAgents: boolean;
-  agents: Agent[];
+  isLoadingStartupAgent: boolean;
+  identity: string;
   onAgentSelected: (agent: Agent) => Promise<void>;
   onBack: () => void;
   isDictationConfigured: boolean;
@@ -329,8 +311,8 @@ const HomeContent: FC<{
   selectedAgent,
   restoreViewTarget,
   setSelectedAgent,
-  isLoadingAgents,
-  agents,
+  isLoadingStartupAgent,
+  identity,
   onAgentSelected,
   onBack,
   isDictationConfigured,
@@ -492,10 +474,14 @@ const HomeContent: FC<{
         activeAgentId != null
       ? Number(activeAgentId)
       : null;
-  const restoredSidebarAgent =
-    restoredAgentId && Number.isSafeInteger(restoredAgentId)
-      ? (agents.find((agent) => Number(agent.id) === restoredAgentId) ?? null)
-      : null;
+  const historyAgentId = activeAgentId == null ? restoredAgentId : Number(activeAgentId);
+  const lookupAgentId = historyAgentId && Number.isSafeInteger(historyAgentId)
+    && historyAgentId > 0 && Number(selectedAgent?.id) !== historyAgentId
+    ? historyAgentId
+    : null;
+  const historyAgent = useQuery(publishedAgentForChatOptions(identity, lookupAgentId));
+  const restoredSidebarAgent = restoredAgentId === lookupAgentId ? historyAgent.data : null;
+  const isLoadingAgents = isLoadingStartupAgent || historyAgent.isLoading;
   const sidebarSelectedAgent = selectedAgent ?? restoredSidebarAgent;
   const [restoreFallbackReady, setRestoreFallbackReady] = useState(false);
   useEffect(() => {
@@ -758,6 +744,7 @@ const HomeContent: FC<{
   }, []);
 
   const shouldRestoreAgentRef = useRef(true);
+  const selectionRevisionRef = useRef(0);
   const previousActiveThreadIdRef = useRef(activeThreadId);
 
   useEffect(() => {
@@ -779,10 +766,7 @@ const HomeContent: FC<{
     const agentId = activeAgentId;
     if (agentId === undefined || agentId === null) return;
 
-    // Live-agent matching needs the selectable list; when the last published
-    // Agent was deleted the list is empty, but a confirmed-deleted Agent must
-    // still restore its history read-only via a placeholder.
-    const matchedAgent = agents.find((agent) => agent.id === String(agentId));
+    const matchedAgent = historyAgent.data?.id === String(agentId) ? historyAgent.data : null;
     if (matchedAgent) {
       setSelectedAgent((current) =>
         current?.id === matchedAgent.id ? current : matchedAgent
@@ -805,7 +789,7 @@ const HomeContent: FC<{
   }, [
     activeThreadId,
     activeAgentId,
-    agents,
+    historyAgent.data,
     deletedHistoryMeta,
     setSelectedAgent,
   ]);
@@ -956,6 +940,7 @@ const HomeContent: FC<{
   }, [serverConversationIdsRef, activeThreadId]);
 
   const handleThreadBack = useCallback(async () => {
+    selectionRevisionRef.current += 1;
     shouldRestoreAgentRef.current = false;
     try {
       await runtime.threads.switchToNewThread();
@@ -973,23 +958,17 @@ const HomeContent: FC<{
     onBack();
   }, [onBack]);
 
-  const recentAgentIds = useRecentAgentIds();
-  const { availableMainAgents } = usePublishedAgentList();
-
   const handleNewConversation = useCallback(async () => {
     shouldRestoreAgentRef.current = false;
     try {
       if (!selectedAgent) {
-        // On the landing there is no active conversation: enter a blank
-        // conversation of the agent the top-bar selector displays (the most
-        // recently used one).
-        const lastUsed = recentAgentIds
-          .map((id) =>
-            availableMainAgents.find((agent) => Number(agent.id) === id)
-          )
-          .find((agent) => agent !== undefined);
-        if (lastUsed) {
-          setSelectedAgent(lastUsed);
+        const { items } = await fetchAgentDiscoveryPage({
+          tab: "recent", page: 1, pageSize: 1, agentIds: readSessionRecentAgentIds(),
+        });
+        const first = items[0];
+        if (first) {
+          const agent = await queryClient.fetchQuery(publishedAgentForChatOptions(identity, first.agent_id));
+          if (agent) setSelectedAgent(agent);
         }
       }
       await runtime.threads.switchToNewThread();
@@ -997,35 +976,47 @@ const HomeContent: FC<{
     } catch (error) {
       log.error("[HomeContent] Failed to start a new conversation:", error);
     }
-  }, [
-    runtime,
-    selectedAgent,
-    recentAgentIds,
-    availableMainAgents,
-    setSelectedAgent,
-  ]);
+  }, [identity, queryClient, runtime, selectedAgent, setSelectedAgent]);
 
   const handleHistoryAgentSelected = useCallback(
     (agentId: number, meta?: HistoryAgentSelectionMeta) => {
+      selectionRevisionRef.current += 1;
       shouldRestoreAgentRef.current = true;
       // The history group carries the deletion flag; fall back to the cached
       // groups for callers (legacy list) that pass only the id.
       const effectiveMeta = meta?.agentDeleted
         ? meta
         : findCachedHistoryAgentMeta(queryClient, agentId);
-      const next = resolveHistoryAgentSelection(agents, agentId, effectiveMeta);
-      if (next) setSelectedAgent(next);
+      if (effectiveMeta?.agentDeleted) {
+        setSelectedAgent(createDeletedAgentPlaceholder(agentId, effectiveMeta.agentName));
+        return;
+      }
+      const cached = queryClient.getQueryData(publishedAgentForChatOptions(identity, agentId).queryKey);
+      if (cached) setSelectedAgent(cached);
     },
-    [agents, queryClient, setSelectedAgent]
+    [identity, queryClient, setSelectedAgent]
   );
 
   const handleAgentSelectedFromLanding = useCallback(
-    async (agent: Agent) => {
-      // Keep the explicit selection while the runtime opens its new thread.
-      shouldRestoreAgentRef.current = false;
-      await onAgentSelected(agent);
+    async (card: Agent) => {
+      const revision = ++selectionRevisionRef.current;
+      try {
+        const agent = await queryClient.fetchQuery(
+          publishedAgentForChatOptions(identity, Number(card.id))
+        );
+        if (revision !== selectionRevisionRef.current) return;
+        if (agent) {
+          shouldRestoreAgentRef.current = false;
+          await onAgentSelected(agent);
+          return;
+        }
+      } catch (error) {
+        if (revision !== selectionRevisionRef.current) return;
+        log.error("[HomeContent] Failed to load a published Agent:", error);
+      }
+      message.error(t("chatInterface.errorFetchingConversationDetailsError"));
     },
-    [onAgentSelected]
+    [identity, onAgentSelected, queryClient, t]
   );
 
   const handleAgentSwitched = useCallback(

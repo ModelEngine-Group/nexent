@@ -34,6 +34,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useAui, useAuiEvent, useAuiState } from "@assistant-ui/react";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { recentAgentDiscoveryQueryKey } from "@/hooks/agent/useAgentDiscovery";
 import { conversationService } from "@/services/conversationService";
 import type {
   AgentConversationGroup,
@@ -117,6 +118,7 @@ const invalidateAgentHistory = (queryClient: QueryClient) => {
   ]) {
     void queryClient.invalidateQueries({ queryKey: [key] });
   }
+  void queryClient.invalidateQueries({ queryKey: recentAgentDiscoveryQueryKey });
 };
 
 const toGroupKey = (agentId: number | null): string =>
@@ -332,7 +334,7 @@ export function AgentHistoryList({
       queryKey: ["agentConversationGroupConversations"],
     });
     void queryClient.invalidateQueries({
-      queryKey: ["conversationAgentHistory"],
+      queryKey: recentAgentDiscoveryQueryKey,
     });
   });
 

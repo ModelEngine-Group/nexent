@@ -3,7 +3,7 @@
 from contracts.constants.constants import SOURCE_TYPE_NORMAL, SOURCE_TYPE_ROLLBACK, STATUS_ARCHIVED, STATUS_DISABLED, STATUS_RELEASED
 import logging
 from typing import Dict, List, Optional, Tuple
-from sqlalchemy import and_, or_, select, insert, update, delete, func
+from sqlalchemy import and_, or_, select, insert, update, delete, func, tuple_
 from sqlalchemy.orm import aliased
 
 from infrastructure.rdb.agent_snapshot_records import query_current_version_no as query_current_version_no
@@ -195,18 +195,25 @@ def query_version_labels(versions: Dict[int, int], tenant_id: str) -> dict:
         return dict(rows)
 
 
-def query_version_lists(agent_ids: List[int], tenant_id: str) -> Dict[int, List[dict]]:
+def query_version_lists(
+    agent_ids: List[int], tenant_id: str, *, numbers_only: bool = False,
+) -> Dict[int, List[dict]]:
     """Read version metadata once for all visible published Agents."""
     if not agent_ids:
         return {}
     with get_db_session() as session:
-        rows = session.query(AgentVersion).filter(
+        query = (
+            session.query(AgentVersion.agent_id, AgentVersion.version_no)
+            if numbers_only else session.query(AgentVersion)
+        )
+        rows = query.filter(
             AgentVersion.agent_id.in_(agent_ids), AgentVersion.tenant_id == tenant_id,
             AgentVersion.delete_flag == "N",
         ).order_by(AgentVersion.version_no.desc()).all()
         result = {}
         for row in rows:
-            result.setdefault(row.agent_id, []).append(as_dict(row))
+            version = dict(row._mapping) if numbers_only else as_dict(row)
+            result.setdefault(row.agent_id, []).append(version)
         return result
 
 
@@ -214,7 +221,6 @@ def query_agent_snapshots(versions: Dict[int, int], tenant_id: str) -> dict:
     """Load selected Agent, tool and relation snapshots with the existing predicates."""
     if not versions:
         return {}
-    from sqlalchemy import tuple_
 
     with get_db_session() as session:
         agents = session.query(AgentInfo).filter(
@@ -238,6 +244,52 @@ def query_agent_snapshots(versions: Dict[int, int], tenant_id: str) -> dict:
         for row in relations:
             result[row.parent_agent_id][2].append(as_dict(row))
         return result
+
+
+def query_published_discovery_snapshots(
+    versions: dict[int, int], tenant_id: str, *, include_search_fields: bool,
+) -> dict[int, dict]:
+    """Read only the published fields that determine discovery eligibility."""
+    if not versions:
+        return {}
+    columns = [
+        AgentInfo.agent_id, AgentInfo.name, AgentInfo.display_name, AgentInfo.create_time,
+        AgentInfo.is_main_agent, AgentInfo.model_ids,
+    ]
+    if include_search_fields:
+        columns.extend([AgentInfo.author, AgentInfo.description])
+    with get_db_session() as session:
+        rows = (
+            session.query(*columns)
+            .filter(
+                tuple_(AgentInfo.agent_id, AgentInfo.version_no).in_(list(versions.items())),
+                AgentInfo.tenant_id == tenant_id,
+                AgentInfo.delete_flag == "N",
+            )
+            .all()
+        )
+        return {row.agent_id: dict(row._mapping) for row in rows}
+
+
+def query_published_discovery_cards(
+    page_keys: list[tuple[str, int, int]],
+) -> dict[tuple[str, int], dict]:
+    """Read card fields only for the selected tenant, Agent and version keys."""
+    if not page_keys:
+        return {}
+    with get_db_session() as session:
+        rows = (
+            session.query(
+                AgentInfo.tenant_id, AgentInfo.agent_id, AgentInfo.name, AgentInfo.display_name,
+                AgentInfo.description, AgentInfo.author, AgentInfo.is_new,
+            )
+            .filter(
+                tuple_(AgentInfo.tenant_id, AgentInfo.agent_id, AgentInfo.version_no).in_(page_keys),
+                AgentInfo.delete_flag == "N",
+            )
+            .all()
+        )
+        return {(row.tenant_id, row.agent_id): dict(row._mapping) for row in rows}
 
 
 def query_version_list(

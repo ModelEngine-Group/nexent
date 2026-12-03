@@ -6053,6 +6053,7 @@
   "tagManagement.warning.assignmentCapacity": "单个资源最多分配 100 个标签值",
   "tagManagement.warning.projectionPending": "文档标签投影状态：{{status}}，检索过滤暂未生效",
   "tagManagement.warning.bulkPartialFailure": "{{count}} 个目标未成功更新，请查看明细",
+  "tagManagement.error.assignmentsLoadFailed": "标签加载失败，暂时无法保存",
   "tagManagement.confirm.deleteDefinition": "确定删除该标签？",
   "tagManagement.confirm.deleteValue": "确定删除该标签值？",
   "tagManagement.libraryCapacity": "标签数量：{{count}}/100",

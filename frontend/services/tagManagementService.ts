@@ -61,6 +61,21 @@ function jsonBody(body: unknown): { body: string } {
   return { body: JSON.stringify(body) };
 }
 
+/**
+ * Encode a `{resource_id:path}` segment without escaping path separators.
+ *
+ * Document resource ids are `knowledge_base/<file>` paths, and the backend
+ * route captures them as a path parameter. Escaping `/` as `%2F` makes the
+ * Gateway reject the request as a suspected traversal attempt, so each
+ * segment is encoded individually and the separators are preserved.
+ */
+function encodeResourcePath(resourceId: string): string {
+  return resourceId
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
 export const tagManagementApi = {
   listLibraries: () => requestJson<TagLibrary[]>(TAG_ENDPOINT),
 
@@ -211,7 +226,7 @@ export const tagManagementApi = {
     const cacheKey = mergeAssignmentCacheKey(resourceType, resourceId, query);
     return getCachedAssignmentPromise(cacheKey, () =>
       requestJson<TagAssignment>(
-        `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeURIComponent(resourceId)}${query ? `?${query}` : ""}`
+        `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeResourcePath(resourceId)}${query ? `?${query}` : ""}`
       )
     );
   },
@@ -228,7 +243,7 @@ export const tagManagementApi = {
       search.set("knowledge_base_id", options.knowledgeBaseId);
     const query = search.toString();
     const url =
-      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeURIComponent(resourceId)}` +
+      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeResourcePath(resourceId)}` +
       (query ? `?${query}` : "");
     return requestJson<TagAssignment>(url, {
       method: "PUT",
@@ -258,7 +273,7 @@ export const tagManagementApi = {
       knowledge_base_id: options.knowledgeBaseId,
     });
     return requestJson<TagProjectionStatusInfo>(
-      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeURIComponent(resourceId)}/projection-status?${search.toString()}`
+      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeResourcePath(resourceId)}/projection-status?${search.toString()}`
     );
   },
 
@@ -297,7 +312,7 @@ export const tagManagementApi = {
       search.set("knowledge_base_id", options.knowledgeBaseId);
     const query = search.toString();
     return requestJson<TagLegacyFlatTagsProjection>(
-      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeURIComponent(resourceId)}/compatibility/flat-tags${query ? `?${query}` : ""}`
+      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeResourcePath(resourceId)}/compatibility/flat-tags${query ? `?${query}` : ""}`
     );
   },
 

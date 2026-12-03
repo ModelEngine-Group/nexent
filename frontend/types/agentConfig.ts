@@ -143,6 +143,21 @@ export interface PublishedAgent {
   tags?: string[];
 }
 
+export type AgentDiscoveryTab = "all" | "recent" | "favorites";
+
+export interface AgentDiscoveryRequest {
+  tab: AgentDiscoveryTab;
+  page: number;
+  pageSize: number;
+  search?: string;
+  agentIds?: readonly number[];
+}
+
+export interface AgentDiscoveryPage {
+  items: PublishedAgent[];
+  total: number;
+}
+
 export interface ModelParamsOverrideEntry {
   parameter_values?: Record<string, unknown>;
   context_window_tokens?: number;
