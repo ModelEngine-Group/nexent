@@ -46,6 +46,15 @@ class RunModelControlsError(ValueError):
         """Serialize only safe Agent context, preserving legacy code-only errors."""
         return {"code": self.code, **({"details": self.details} if self.details is not None else {})}
 
+    @property
+    def status_code(self) -> int:
+        return {
+            "analysis_model_not_available": 404,
+            "model_not_available": 404,
+            "model_unavailable": 409,
+            "model_type_invalid": 400,
+        }.get(self.code, 422)
+
 
 # ==================== New Framework: AppException with ErrorCode ====================
 

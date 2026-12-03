@@ -50,6 +50,19 @@ def test_database_order_is_used_without_resorting_or_leaking_private_fields(serv
     assert "query_id" not in result
 
 
+def test_pg_records_flag_deleted_root_agents_and_keep_names(service):
+    service.catalog.agent_names.return_value = {("t", "7"): "7", ("t", "8"): "Deleted Agent"}
+    service.catalog.agent_deleted.return_value = {("t", "8")}
+
+    result = records(service, ACTOR, {}, all_items=True)
+
+    by_conversation = {item["conversation_id"]: item for item in result["items"]}
+    assert by_conversation["2"]["root_agent_name"] == "Deleted Agent"
+    assert by_conversation["2"]["root_agent_deleted"] is True
+    assert by_conversation["1"]["root_agent_deleted"] is False
+    assert by_conversation["3"]["root_agent_deleted"] is False
+
+
 def test_next_pg_page_enriches_and_validates_only_its_rows(service):
     catalog = service.execution_catalog
     service.references = Mock()

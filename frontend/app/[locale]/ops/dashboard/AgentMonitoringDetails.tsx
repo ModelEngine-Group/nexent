@@ -116,9 +116,12 @@ export function AgentMonitoringDetails({
           row.display_name ||
           row.name ||
           t("ops.monitoring.agent.details.agentId", { id: row.agent_id });
+        const label = row.agent_deleted
+          ? `${name}${t("common.deletedAgentSuffix")}`
+          : name;
         return (
-          <span className={styles.displayName} title={name}>
-            {name}
+          <span className={styles.displayName} title={label}>
+            {label}
           </span>
         );
       },

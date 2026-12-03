@@ -1107,7 +1107,12 @@ export const searchAgentInfo = async (
     });
 
     if (!response.ok) {
-      throw new Error(`Request failed: ${response.status}`);
+      // Keep the HTTP status so callers can distinguish a deleted Agent (404).
+      const error = new Error(
+        `Request failed: ${response.status}`
+      ) as Error & { status?: number };
+      error.status = response.status;
+      throw error;
     }
 
     const data = await response.json();
@@ -1231,6 +1236,7 @@ export const searchAgentInfo = async (
       success: false,
       data: null,
       message: "agentConfig.agents.detailsFetchFailed",
+      status: (error as { status?: number })?.status,
     };
   }
 };

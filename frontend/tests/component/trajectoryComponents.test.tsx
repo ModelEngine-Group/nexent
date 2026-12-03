@@ -757,6 +757,35 @@ describe("summary, facets and drawer", () => {
     view.unmount();
     expect(signal.aborted).toBe(true);
   });
+  it("marks a deleted root agent in the drawer heading without losing its name", async () => {
+    api.snapshot.mockResolvedValue({
+      snapshot_id: "snap",
+      conversation_id: record.conversation_id,
+      trajectory_id: "execution",
+      root_node_id: "root",
+      nodes: [traceNode()],
+      context_nodes: [],
+      next_cursor: null,
+      coverage: { complete: true },
+      scope: {
+        kind: "execution",
+        complete: true,
+        aggregates: "execution_subtree",
+      },
+    });
+    render(
+      <TrajectoryDrawer
+        row={{ ...record, root_agent_name: "Removed Agent", root_agent_deleted: true }}
+        onClose={vi.fn()}
+      />,
+      { wrapper }
+    );
+
+    const heading = await screen.findByRole("heading", { level: 1 });
+    expect(heading).toHaveTextContent("Removed Agent");
+    expect(heading).toHaveTextContent("common.deletedAgentSuffix");
+  });
+
   it("never requests a snapshot for an expired placeholder row", async () => {
     api.conversation.mockResolvedValueOnce({
       snapshot_id: "conversation",

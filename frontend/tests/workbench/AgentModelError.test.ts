@@ -118,6 +118,40 @@ it("preserves unrelated error messages from the request interceptor", async () =
   });
 });
 
+it.each([
+  [
+    "zh",
+    "智能体的分析工具绑定的模型已删除或不可用，请在智能体配置的「工具管理」中重新选择模型。",
+  ],
+  [
+    "en",
+    "The model assigned to an analysis tool is no longer available. Select another model in the agent's tool settings.",
+  ],
+])(
+  "shows the analysis model repair message in %s",
+  async (language, message) => {
+    await i18next.changeLanguage(language);
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({ message: { code: "analysis_model_not_available" } }),
+        { status: 404 }
+      )
+    );
+
+    const error = await conversationService
+      .runAgent({
+        query: "hello",
+        history: [],
+        agent_id: 7,
+        conversation_id: 9,
+      })
+      .catch((error: unknown) => error);
+
+    expect(error).toMatchObject({ code: "analysis_model_not_available" });
+    expect(ordinarySendError(error, language)).toBe(message);
+  }
+);
+
 it("retains the successful streaming response", async () => {
   fetchMock.mockResolvedValue(
     new Response("data: hello\n\n", {
