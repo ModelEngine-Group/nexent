@@ -85,7 +85,7 @@ def test_issue_signs_token_and_persists_only_refresh_digest(monkeypatch, clock, 
     account = Mock(return_value={"token_version": VERSION})
     db = Mock()
     monkeypatch.setattr(local_session, "require_active_account", account)
-    monkeypatch.setattr(local_session, "get_db_session", lambda: nullcontext(db))
+    monkeypatch.setattr(local_session, "get_db_session", lambda db_session=None: nullcontext(db))
 
     result = authentication.build_token_response(USER_ID, version)
 
@@ -342,7 +342,7 @@ def test_session_repository_revokes_every_active_session_of_the_user(monkeypatch
     db = Mock()
     now = Mock(return_value=datetime.fromtimestamp(clock, UTC))
     monkeypatch.setattr(session_db, "datetime", Mock(now=now))
-    monkeypatch.setattr(session_db, "get_db_session", lambda: nullcontext(db))
+    monkeypatch.setattr(session_db, "get_db_session", lambda db_session=None: nullcontext(db))
 
     session_db.revoke_local_sessions_by_user(USER_ID)
 

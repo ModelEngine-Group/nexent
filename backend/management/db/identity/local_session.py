@@ -25,14 +25,16 @@ def revoke_local_session(session_id: str, user_id: str) -> None:
         """), {"sid": session_id, "uid": user_id, "now": datetime.now(UTC).replace(tzinfo=None)})
 
 
-def revoke_local_sessions_by_user(user_id: str) -> None:
+def revoke_local_sessions_by_user(user_id: str, *, db_session=None) -> None:
     """Revoke every active session row of a user before a fresh session is issued.
 
     Used by password change: the bumped token_version already invalidates all
     previously issued access tokens, and revoking the rows also stops their
-    refresh rotation so no stale session stays renewable.
+    refresh rotation so no stale session stays renewable. An optional
+    caller-owned db_session keeps the revocation inside the same transaction
+    as the password write and the replacement session.
     """
-    with get_db_session() as db:
+    with get_db_session(db_session) as db:
         db.execute(text("""
             UPDATE nexent.user_local_session_t SET revoked_at = :now, updated_by = :uid,
                 update_time = :now
