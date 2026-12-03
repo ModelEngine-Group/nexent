@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -26,11 +27,11 @@ def test_deployed_image_and_followup():
     ]
     if not all(values):
         pytest.skip("Set the authorized NEXENT_IMAGE_* fixture IDs and NEXENT_IMAGE_EXPECTED_FACT")
-    target = "/tmp/jiuwen_image_case.py"
-    subprocess.run(
-        ["docker", "cp", str(here / "deployed_image.py"), container + ":" + target], check=True, capture_output=True
-    )
+    target = f"/tmp/jiuwen_image_{uuid4().hex}.py"
     try:
+        subprocess.run(
+            ["docker", "cp", str(here / "deployed_image.py"), container + ":" + target], check=True, capture_output=True
+        )
         result = subprocess.run(
             [
                 "docker",
@@ -67,7 +68,8 @@ def test_deployed_image_and_followup():
                 container,
                 "/opt/backend/.venv/bin/python",
                 "-c",
-                "from pathlib import Path; Path('/tmp/jiuwen_image_case.py').unlink(missing_ok=True)",
+                "from pathlib import Path; import sys; Path(sys.argv[1]).unlink(missing_ok=True)",
+                target,
             ],
             check=True,
             capture_output=True,

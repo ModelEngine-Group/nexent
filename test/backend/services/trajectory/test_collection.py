@@ -155,6 +155,26 @@ def test_missing_agent_display_name_never_uses_id_or_another_tenant(service, nam
     assert all(row["root_agent_name"] is None for row in result["items"])
 
 
+def test_deleted_root_agent_keeps_display_name_and_is_flagged(service):
+    service.catalog.agent_names.return_value = {("t", "7"): "Removed Agent"}
+    service.catalog.agent_deleted.return_value = {("t", "7")}
+
+    result = records(service, Actor("admin", "t", "OPS"), {})
+
+    assert result["items"]
+    assert all(row["root_agent_name"] == "Removed Agent" for row in result["items"])
+    assert all(row["root_agent_deleted"] is True for row in result["items"])
+
+
+def test_live_root_agent_is_not_flagged_deleted(service):
+    service.catalog.agent_names.return_value = {("t", "7"): "Live Agent"}
+    service.catalog.agent_deleted.return_value = set()
+
+    result = records(service, Actor("admin", "t", "OPS"), {})
+
+    assert all(row["root_agent_deleted"] is False for row in result["items"])
+
+
 def test_old_archive_root_version_stays_unknown(service):
     result = records(service, Actor("admin", "t", "OPS"), {})
     assert all(row["root_agent_version_no"] is None for row in result["items"])

@@ -27,7 +27,7 @@ from management.db.conversation.projection_receipt import ConversationProjection
 from management.db.conversation.repository import (
     _assert_workbench_topology, _enforce_conversation_turn_limit, _lock_conversation_limit_scope,
     _resolve_clarification_response,
-    create_conversation, create_conversation_message,
+    create_conversation, create_conversation_message, resolve_conversation_retry_user,
 )
 
 
@@ -45,6 +45,7 @@ class PreparedTurn:
     staged_at: datetime
     memory_agent_id: int | None = None
     message_source: MessageSource = MessageSource.CHAT
+    source_user_message_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -198,6 +199,34 @@ def read_saved_user_turn_by_id(conversation_id, user_id, tenant_id, message_id, 
         return current
 
 
+def _retry_user_turn(session, conversation_id, user_id, message_id, message_index, query, files):
+    resolved_id, resolved_index = resolve_conversation_retry_user(
+        conversation_id, user_id, message_id, message_index, query, files, db_session=session,
+    )
+    source = session.get(ConversationMessage, resolved_id).message_source or MessageSource.CHAT
+    return SavedUserTurn(resolved_id, resolved_index, source)
+
+
+def read_retry_user_turn(conversation_id, user_id, tenant_id, message_id, message_index, query, files) -> SavedUserTurn:
+    """Resolve an explicit public retry target within the caller's tenant."""
+    with get_db_session() as session:
+        if _owned(session, conversation_id, user_id, tenant_id) is None:
+            raise AdmissionScopeError
+        return _retry_user_turn(session, conversation_id, user_id, message_id, message_index, query, files)
+
+
+def _require_retry_user(session, conversation_id, user_id, source, user_turn):
+    try:
+        current = _retry_user_turn(session, conversation_id, user_id, source.message_id, source.message_index,
+                                   user_turn["query"], user_turn["minio_files"])
+    except AppException as exc:
+        if exc.error_code != ErrorCode.COMMON_VALIDATION_ERROR:
+            raise
+        raise PreparedTurnConflict from exc
+    if current != source:
+        raise PreparedTurnConflict
+
+
 def read_saved_user_turn_head(conversation_id, user_id, tenant_id, query, files) -> SavedUserTurn:
     """Identify an already-saved source without inferring its index from history length."""
     with get_db_session() as session:
@@ -242,6 +271,7 @@ def _view(row, session, *, message_index=None):
         row.update_time.replace(tzinfo=timezone.utc) if row.update_time.tzinfo is None else row.update_time,
         (row.prepared_user_turn or {}).get("memory_agent_id"),
         MessageSource(source or "CHAT"),
+        (row.prepared_user_turn or {}).get("source_user_message_id"),
     )
 
 
@@ -436,7 +466,7 @@ def _require_workbench_version(conversation: ConversationRecord, expected: int, 
 def stage_turn(
     scope: str, reference: AgentRunReference, user_id: str, tenant_id: str, message_index: int, user_turn: dict,
     *, initial_title: str | None = None, saved_user: SavedUserTurn | None = None, omitted_user: bool = False,
-    background_run: bool = False,
+    background_run: bool = False, retry_user: bool = False,
     selected_model_id: int | None = None, model_parameter_preferences: dict | None = None,
 ) -> PreparedTurn:
     if background_run and (not omitted_user or initial_title is not None or saved_user is not None):
@@ -445,6 +475,8 @@ def stage_turn(
                          or message_index < 0 or message_index % 2):
         raise PreparedTurnConflict
     if saved_user is not None and (initial_title is not None or saved_user.message_index != message_index):
+        raise PreparedTurnConflict
+    if retry_user and saved_user is None:
         raise PreparedTurnConflict
     admission = ConversationRunAdmission
     workbench = user_turn.get("workbench_update")
@@ -473,7 +505,8 @@ def stage_turn(
                 if _next_index(session, reference.conversation_id) != message_index:
                     raise PreparedTurnConflict
             elif saved_user is not None:
-                _require_saved_head(session, reference.conversation_id, user_id, saved_user, user_turn)
+                validate_source = _require_retry_user if retry_user else _require_saved_head
+                validate_source(session, reference.conversation_id, user_id, saved_user, user_turn)
             if workbench is not None:
                 _require_workbench_version(conversation, workbench["expected_version"], workbench["config"])
             if knowledge is not None and conversation.knowledge_scope != knowledge["expected"]:
@@ -529,6 +562,8 @@ def stage_turn(
                 **row.prepared_user_turn, "source_user_message_id": saved_user.message_id,
                 "source_user_message_source": saved_user.message_source,
             }
+            if retry_user:
+                row.prepared_user_turn["retry_user"] = True
         row.prepared_message_index = message_index + 1
         row.update_time = datetime.now(timezone.utc).replace(tzinfo=None)
         return _view(row, session)
@@ -596,7 +631,8 @@ def confirm_turn(turn: PreparedTurn) -> PreparedTurn | None:
                 if _next_index(session, conversation_id) != row.prepared_message_index - 1:
                     raise PreparedTurnConflict
             else:
-                _require_saved_head(session, conversation_id, turn.user_id, SavedUserTurn(
+                validate_source = _require_retry_user if user_turn.get("retry_user") else _require_saved_head
+                validate_source(session, conversation_id, turn.user_id, SavedUserTurn(
                     source_message_id, row.prepared_message_index - 1, user_turn["source_user_message_source"],
                 ), user_turn)
             workbench = user_turn.get("workbench_update")
@@ -661,6 +697,8 @@ def confirm_turn(turn: PreparedTurn) -> PreparedTurn | None:
                 key: user_turn[key]
                 for key in ("memory_agent_id", "workbench_skill_root", "source_user_message_source", "background_run") if key in user_turn
             } or None
+            if source_message_id is not None:
+                row.prepared_user_turn = {**(row.prepared_user_turn or {}), "source_user_message_id": source_message_id}
             if omitted_user and user_turn.get("memory_agent_id") is not None:
                 row.prepared_user_turn = {**(row.prepared_user_turn or {}), "omitted_user_query": user_turn["query"]}
             if row.prepared_automation_context is not None:

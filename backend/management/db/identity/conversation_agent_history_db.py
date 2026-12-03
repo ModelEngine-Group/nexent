@@ -25,12 +25,12 @@ def _escape_like(value: str) -> str:
 
 
 def _agent_group_name(agent_id, tenant_id: str):
+    # Soft-deleted Agents keep their historical group label; availability stays separate.
     return (
         select(func.coalesce(AgentInfo.display_name, AgentInfo.name))
         .where(
             AgentInfo.agent_id == agent_id,
             AgentInfo.version_no == 0,
-            AgentInfo.delete_flag == "N",
             AgentInfo.tenant_id.in_([tenant_id, ASSET_OWNER_TENANT_ID]),
         )
         .order_by(case((AgentInfo.tenant_id == tenant_id, 0), else_=1))
@@ -73,12 +73,21 @@ def _group_query(user_id: str, tenant_id: str, search: str):
             AgentInfo.tenant_id.in_([tenant_id, ASSET_OWNER_TENANT_ID]),
         )
     ).label("agent_available")
+    agent_deleted = exists(
+        select(1).where(
+            AgentInfo.agent_id == groups.c.agent_id,
+            AgentInfo.version_no == 0,
+            AgentInfo.delete_flag == "Y",
+            AgentInfo.tenant_id.in_([tenant_id, ASSET_OWNER_TENANT_ID]),
+        )
+    ).label("agent_deleted")
     statement = select(
         groups.c.agent_id,
         group_id,
         groups.c.activity_time,
         agent_name,
         agent_available,
+        agent_deleted,
     )
 
     pinned_group = exists(
@@ -120,6 +129,7 @@ def _serialize_group(row) -> dict[str, Any]:
         "agent_id": agent_id,
         "agent_name": row.agent_name,
         "agent_available": bool(row.agent_available) if agent_id is not None else True,
+        "agent_deleted": bool(row.agent_deleted) if agent_id is not None else False,
         "last_activity_time": int(conversation_time_as_utc(row.activity_time).timestamp() * 1000),
         "matched_conversation": bool(row.matched_conversation),
     }

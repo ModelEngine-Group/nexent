@@ -75,6 +75,30 @@ async def test_debug_preserves_failing_child_context(public_client, mocker):
 
 
 @pytest.mark.asyncio
+async def test_deleted_analysis_model_returns_actionable_error(public_client, mocker):
+    from management.services.agent.preparation.analysis import prepare_analysis_tool
+    from management.services.model import adapter
+    from nexent.core.agents.contracts.config import ToolConfig
+
+    client, _ = public_client
+    lookup = mocker.patch.object(adapter, "get_model_by_model_id", return_value=None)
+
+    async def prepare_run(*args):
+        tool = ToolConfig(
+            name="analyze_image", class_name="AnalyzeImageTool", params={"selected_model_id": "37"},
+        )
+        prepare_analysis_tool(tool, "tenant")
+
+    mocker.patch.object(conversation_run, "forward_conversation_run", side_effect=prepare_run)
+
+    response = await client.post("/api/agent/run", json={"query": "hello", "agent_id": 7, "conversation_id": 9})
+
+    assert response.status_code == 404
+    assert response.json() == {"message": {"code": "analysis_model_not_available"}}
+    lookup.assert_called_once_with(37, "tenant")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure,status,detail", [
     (UnauthorizedError("private identity"), 401, "Unauthorized"),
     (ForbiddenError("Access denied"), 403, "Access denied"),

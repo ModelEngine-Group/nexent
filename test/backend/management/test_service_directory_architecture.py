@@ -244,6 +244,7 @@ MIGRATED_MODULES = {
     'repository/agent/official.py',
     'repository/agent/publishing.py',
     'repository/agent/sync.py',
+    'repository/knowledge_naming.py',
     'repository/mcp/service.py',
     'repository/precheck.py',
     'repository/review_notifications.py',

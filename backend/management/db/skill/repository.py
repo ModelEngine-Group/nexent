@@ -138,9 +138,9 @@ def create_or_update_skill_by_skill_info(
         return as_dict(skill_instance)
 
 
-def query_skill_instances_by_agent_id(agent_id: int, tenant_id: str, version_no: int = 0):
+def query_skill_instances_by_agent_id(agent_id: int, tenant_id: str, version_no: int = 0, *, db_session=None):
     """Query all SkillInstance for an agent (regardless of enabled status)."""
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         query = session.query(SkillInstance).filter(
             SkillInstance.tenant_id == tenant_id,
             SkillInstance.agent_id == agent_id,

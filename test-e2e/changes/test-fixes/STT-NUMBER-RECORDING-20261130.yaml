@@ -1,0 +1,24 @@
+schema_version: '1.0'
+change:
+  change_id: STT-NUMBER-RECORDING-20261130
+  change_type: test-fix
+  title: Match CTR-012 audio and stream termination to its transcription oracle
+  description: Use the catalogued number recording and finalize Volcano STT audio with an empty binary frame before asserting the final transcript.
+  affected_features:
+    existing: [F-038]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CTR-012]
+    retired: []
+  notes: >-
+    Model management owns F-038. The previous example pointed to a different
+    utterance, and the generic VAD silence did not finalize Volcano input.
+    The existing catalog supplies the matching recording even for test homes
+    with the legacy example mapping. CTR-012 checks the same required keywords
+    in a final frame, including the nested Volcano result format. Qwen continues
+    using VAD silence. The scenario closes its WebSocket and creates no product
+    resources. This correction changes only the D3 test and its assets mapping.

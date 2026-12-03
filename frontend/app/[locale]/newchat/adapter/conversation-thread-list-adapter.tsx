@@ -65,6 +65,7 @@ import {
   collapseSubAgentParts,
   attachSearchContentToTool,
   buildExecutionCodePart,
+  buildSearchThumbnailParts,
   buildToolCallPart,
   conversationSourcesRegistry,
   extractAidpImageKeys,
@@ -1096,7 +1097,11 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
             continue;
           }
 
-          if (isReasoningChunkType(part.type)) {
+          if (
+            isReasoningChunkType(part.type) ||
+            // Older Skill transcripts stored raw Jiuwen intermediate deltas.
+            (part.type === "model_output" && getCreatorMode(detail) === "skill_create")
+          ) {
             if (part.content) {
               const top = currentSubAgent(part.invocation_id);
               if (top) {
@@ -1323,6 +1328,11 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           ...restoredConversationSources.filter((source) => !source.isImage),
           ...restoredImages,
         ]);
+
+        const answerTexts = content.flatMap((part) =>
+          part.type === "text" && typeof part.text === "string" ? [part.text] : []
+        );
+        content.push(...buildSearchThumbnailParts(restoredImages, answerTexts));
 
         // Emit a `source` part for each persisted search result so the
         // `group-source` block renders the inline "检索结果" trigger button.

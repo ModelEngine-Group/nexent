@@ -71,9 +71,11 @@ vi.mock("antd", async (importOriginal) => {
   };
 });
 
-vi.mock("lucide-react", () => {
+vi.mock("lucide-react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("lucide-react")>();
   const Icon = () => <span aria-hidden="true" />;
   return {
+    ...actual,
     History: Icon,
     Maximize2: Icon,
     Minimize2: Icon,
@@ -169,7 +171,7 @@ describe("Agent 配置页版本切换守卫 shouldFetchVersionDetail", () => {
     expect(mocks.useAgentInfo).toHaveBeenCalledWith(101);
     expect(mocks.useAgentVersionDetail).toHaveBeenCalledWith(101, 7, false);
     expect(hasHiddenMainContent(container)).toBe(true);
-    expect(within(container).queryByText("V7")).toBeNull();
+    expect(within(container).queryByText("v7")).toBeNull();
   });
 
   it("切换完成后按新 Agent 当前版本号加载并在标题旁显示版本名称", () => {
@@ -191,7 +193,7 @@ describe("Agent 配置页版本切换守卫 shouldFetchVersionDetail", () => {
     expect(hasHiddenMainContent(container)).toBe(false);
     const header = within(getByTestId("agent-config-page-tabs"));
     const heading = header.getByRole("heading");
-    const versionText = header.getByText("Production");
+    const versionText = header.getByText("v9 · Production");
     const versionTag = versionText.parentElement;
     const versionIcon = versionText.previousElementSibling;
     expect(heading.parentElement?.nextElementSibling).toBe(versionTag);
@@ -211,7 +213,7 @@ describe("Agent 配置页版本切换守卫 shouldFetchVersionDetail", () => {
 
     const { getByTestId, rerender } = render(<AgentSetupOrchestrator />);
     const header = within(getByTestId("agent-config-page-tabs"));
-    expect(header.getByRole("heading").parentElement?.nextElementSibling?.textContent).toBe("V9");
+    expect(header.getByRole("heading").parentElement?.nextElementSibling?.textContent).toBe("v9");
 
     mocks.useAgentInfo.mockReturnValue({
       agentInfo: { id: "202", name: "AgentB", current_version_no: 0 },

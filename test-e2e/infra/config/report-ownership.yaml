@@ -155,6 +155,7 @@ feature_overrides:
   SDK-MODEL-TRANSPORT: model
   AUTH-MULTI-ROLE: user_permissions
   AGENT-EDITOR-WORKFLOWS: agent_config
+  AGENT-COLLABORATOR-VERSIONS: agent_config
   AGENT-LIST-VIEWS: agent_repository
   AGENT-PUBLICATION: agent_config
   AGENT-REPO-SORT-MAIN-TAG: agent_repository
