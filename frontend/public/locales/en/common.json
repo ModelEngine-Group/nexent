@@ -464,7 +464,6 @@
   "chat.composer.inputLabel": "Message input",
   "chat.composer.voiceInput": "Start voice input",
   "chat.composer.stopVoiceInput": "Stop voice input",
-  "chat.composer.voiceInputDisabled": "Please configure the speech recognition model",
   "chat.composer.stopGenerating": "Stop generating",
   "chat.composer.send": "Send",
   "chat.composer.addAttachment": "Add attachment",

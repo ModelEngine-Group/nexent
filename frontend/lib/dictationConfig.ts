@@ -8,3 +8,10 @@ export function isDictationConfigured(config?: STTModelConfig): boolean {
     ? Boolean(config.modelAppid && config.accessToken)
     : Boolean(config.apiConfig?.apiKey);
 }
+
+/**
+ * Whether the configured TTS model allows reply read-aloud playback.
+ */
+export function isReadAloudConfigured(config?: STTModelConfig): boolean {
+  return Boolean(config?.modelName?.trim());
+}
