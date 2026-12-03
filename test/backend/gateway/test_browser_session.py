@@ -94,6 +94,61 @@ async def test_login_creates_scoped_cookies_and_native_json_is_unchanged(prefix)
     assert "aux" in jar and "aux2" in jar
 
 
+@pytest.mark.parametrize("prefix", ["", "/nexent"])
+async def test_password_change_replaces_browser_cookies_in_the_current_scope(prefix):
+    current = token()
+    replacement = session(access_token="replacement-access", refresh_token="replacement-refresh")
+    body = {"old_password": "old-password", "new_password": "new-password"}
+    payload = {"message": "Password updated", "data": {"session": replacement}}
+
+    def upstream(req):
+        assert req.url.path == "/api/user/password"
+        assert req.method == "PUT" and json.loads(req.content) == body
+        principal = verify_identity(req.headers[IDENTITY_HEADER], "management", "PUT", req.url.path,
+                                    req.url.query, key=KEY)
+        assert principal["user_id"] == "first"
+        return httpx.Response(200, stream=httpx.ByteStream(json.dumps(payload).encode()),
+                              headers={"content-type": "application/json"})
+
+    async with edge(upstream, web_base_path=prefix) as client:
+        browser = await client.put(WEB + "password", json=body, headers={
+            "cookie": f"{SCOPE}={GEN}; {ACCESS}_{GEN}={current}",
+        })
+        native = await client.put(NATIVE + "password", json=body, headers={
+            "authorization": "Bearer " + current,
+        })
+    assert browser.status_code == 200 and browser.headers["cache-control"] == "no-store"
+    assert browser.json() == {"message": payload["message"], "data": {"session": {
+        "expires_at": replacement["expires_at"], "expires_in_seconds": replacement["expires_in_seconds"],
+    }}}
+    jar = cookies(browser)
+    assert set(jar) == {f"{name}_{GEN}" for name in (ACCESS, REFRESH, EXPIRY)}
+    for name, field in ((ACCESS, "access_token"), (REFRESH, "refresh_token")):
+        cookie = jar[f"{name}_{GEN}"]
+        assert cookie.value == replacement[field]
+        assert cookie["path"] == (prefix or "/") and cookie["httponly"] and cookie["secure"]
+    assert native.json() == payload and not native.headers.get_list("set-cookie")
+
+
+@pytest.mark.parametrize(("status", "payload", "expected"), [
+    (403, {"detail": "Invalid old password"}, 403),
+    (200, {"data": {"session": {"refresh_token": "unexpected-secret"}}}, 502),
+])
+async def test_password_change_failures_do_not_replace_browser_cookies(status, payload, expected):
+    def upstream(req):
+        return httpx.Response(status, stream=httpx.ByteStream(json.dumps(payload).encode()),
+                              headers={"content-type": "application/json"})
+
+    async with edge(upstream) as client:
+        response = await client.put(WEB + "password", json={}, headers={
+            "cookie": f"{SCOPE}={GEN}; {ACCESS}_{GEN}={token()}",
+        })
+    assert response.status_code == expected
+    assert response.headers["cache-control"] == "no-store"
+    assert "unexpected-secret" not in response.text
+    assert not response.headers.get_list("set-cookie")
+
+
 @pytest.mark.parametrize("cookie_value,explicit,expected", [
     (None, None, None), ("legacy", None, "legacy"), ("scoped", None, "scoped"),
     ("signed_out", None, None), ("missing_current", None, None), ("scoped", "header", "header"),

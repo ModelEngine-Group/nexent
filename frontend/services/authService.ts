@@ -420,9 +420,8 @@ export const authService = {
         }),
       });
       const data = await response.json();
-      // The backend revokes other sessions and reissues this one; server.js
-      // already replaced the HttpOnly cookies and the readable expires_at
-      // cookie. Mirror signIn by persisting the returned session locally.
+      // The Web proxy replaces the cookies for the reissued session. Mirror
+      // signIn by storing the returned expiry metadata locally.
       const session: Session | undefined = data?.data?.session?.expires_at
         ? { expires_at: data.data.session.expires_at }
         : undefined;

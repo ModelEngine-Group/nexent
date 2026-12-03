@@ -11,12 +11,12 @@ from gateway.routing import filtered_headers
 from gateway.security.browser_session import OAUTH_PENDING, REFRESH, valid_cookie_token
 
 AUTH_PATHS = frozenset("/api/user/" + name for name in (
-    "signin", "signup", "refresh_token", "logout", "revoke", "oauth/callback", "oauth/link",
+    "signin", "signup", "password", "refresh_token", "logout", "revoke", "oauth/callback", "oauth/link",
     "oauth/pending", "oauth/complete", "cas/config", "cas/login", "cas/callback",
     "cas/renew", "cas/renew_callback", "cas/logout_callback",
 ))
-_SESSION_PATHS = {"signin", "signup", "refresh_token", "oauth/complete", "oauth/callback", "cas/callback",
-                  "cas/renew_callback"}
+_SESSION_PATHS = {"signin", "signup", "password", "refresh_token", "oauth/complete", "oauth/callback",
+                  "cas/callback", "cas/renew_callback"}
 _SECRET_FIELDS = {"access_token", "refresh_token", "pending_token"}
 _CAS_SUCCESS = ('<!doctype html><html><body><script>window.parent && window.parent.postMessage('
                 '{ type: "cas-renew-success" }, window.location.origin);</script></body></html>')
@@ -97,7 +97,7 @@ def _session_response(operation, payload, data, browser, status):
         response = RedirectResponse(base + "/", 302)
     else:
         response = JSONResponse(public, status_code=status)
-    browser.save(response, session, renew=operation in {"refresh_token", "cas/renew_callback"},
+    browser.save(response, session, renew=operation in {"password", "refresh_token", "cas/renew_callback"},
                  cas=operation == "cas/callback")
     if operation == "oauth/complete":
         browser.cookie(response, OAUTH_PENDING, "", 0)
