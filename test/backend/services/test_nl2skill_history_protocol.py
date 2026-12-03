@@ -75,3 +75,22 @@ def test_creator_history_preserves_malformed_or_unrelated_payloads(mocker, paylo
     mocker.patch.object(service, "get_conversation_history", return_value=history)
     public = service.get_conversation_history_service(1, "owner")[0]["message"][0]
     assert public["message"][0]["content"] == payload and public["status"] == "failed"
+
+
+@pytest.mark.parametrize("size", [1, 3, 64, 4096])
+def test_intermediate_jiuwen_text_uses_accumulating_channel_without_changing_artifacts(size):
+    """AC-001/002: native deltas must not create one text part per token."""
+    parser = SkillStreamParser()
+    text = '1. **分析请求**：\n- 目标：创建会议纪要技能。\n'
+    wire = text + '<skill>\n# Demo\n</skill>\n<summary>\nReady.\n</summary>\n'
+    events = []
+    for offset in range(0, len(wire), size):
+        events.extend(parser.process(native("model_output", wire[offset:offset + size], block_id="block")))
+    events.extend(parser.flush())
+    intermediate = [event for event in events if event["type"] == "model_output_thinking"]
+    assert "".join(event["content"] for event in intermediate) == text
+    assert all(event["origin_type"] == "model_output" and event["block_id"] == "block" for event in intermediate)
+    assert all(event["attempt_id"] == "attempt" for event in events)
+    assert not any(event["type"] == "model_output" for event in events)
+    assert "".join(event["content"] for event in events if event["type"] == "skill_body") == "# Demo\n"
+    assert "".join(event["content"] for event in events if event["type"] == "summary") == "Ready.\n"

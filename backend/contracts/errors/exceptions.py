@@ -358,6 +358,15 @@ class NotFoundException(Exception):
     pass
 
 
+class AgentRelationConflict(ValueError):
+    """A collaboration binding changed or is still referenced."""
+
+    def __init__(self, code: str, references: list[dict] | None = None):
+        super().__init__(code)
+        self.code = code
+        self.references = references or []
+
+
 class AgentRelationValidationError(ValueError):
     """Raised when submitted Agent relationships violate the graph contract."""
 

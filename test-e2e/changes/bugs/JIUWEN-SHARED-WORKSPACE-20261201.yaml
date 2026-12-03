@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: JIUWEN-SHARED-WORKSPACE-20261201
+  change_type: bugfix
+  bug_id: JIUWEN-SHARED-WORKSPACE-20261201
+  title: Reuse the Jiuwen run workspace across parallel calls
+  description: Use one workspace and one staged Skill package per run, and share the parent workspace with native Docker children.
+  observed_behavior: Parallel Skill calls each stage a separate package in the same container. Parallel Docker children use separate workspaces.
+  expected_behavior: Skill calls prepare each package once and share the run directory. Parallel Docker children inherit the parent
+    directory and keep individual kernel leases. The parent owns shared workspace publication and cleanup.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: Existing Docker scenarios required separate workspaces and did not prove one-time package staging.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [JIUWEN-RESOURCES]
+    retired: []
+  affected_cases:
+    existing: [JIUWEN-RESOURCES-D5-003]
+    added: []
+    modified: [JIUWEN-RESOURCES-D3-002]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Bind single and parallel native Skill calls to the same run-level backend.
+    - Stage one package for concurrent calls and allow retries after staging errors.
+    - Preserve inherited workspace ownership and drain active users before cleanup.
+    reason: Unit tests isolate resource ownership and cache behavior. The existing D3 Case exercises real Docker and native scheduling.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_parallel_skills.py
+    - test/sdk/core/agents/test_jiuwen_parallel_sandbox.py
+    - test/sdk/core/agents/test_jiuwen_adapter_lifecycle.py
+    - test/sdk/core/agents/test_jiuwen_parallel_resources.py
+    - test/sdk/core/agents/test_sandbox.py
+  notes: >-
+    Runtime owns the existing D3 and D5 Cases. Their fixtures own Docker containers, control networks,
+    temporary directories, managed workers and local protocol endpoints. No shared preparation is required.

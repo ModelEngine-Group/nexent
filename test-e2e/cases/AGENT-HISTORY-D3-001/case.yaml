@@ -6,6 +6,7 @@ case:
   feature_id: F-171
   business_rule_ids:
   - F-171-RULE-01
+  - F-171-RULE-03
   title: Real Agent execution history summary and authorized result recall
   type: AGENT-IT
   priority: P0
@@ -13,11 +14,27 @@ case:
   automation: manual
   objective: Verify actual Agent/model/result-store collaboration with Phoenix evidence.
   preconditions:
-  - Run the tested source revision in Nexent-Test with real model and Phoenix configured.
-  - Use isolated test conversation and model resources; retain evidence below task worktree.
+  - Run the tested source revision in an isolated deployment with a real model, real result storage and Phoenix.
+  - Use a case-owned model endpoint for deterministic provider responses and a disposable Agent for guardrail probes.
+    Record the actual model source and trace mode for each run. Retain only sanitized evidence.
   test_data:
     legacy_asset_declaration: Deterministic long tool result with a middle sentinel and an error-after-output scenario;
       no secrets.
+    summary_fixtures: >-
+      Prepare two owned runs with distinct middle sentinels. Keep each source result within the executor's capture limit
+      and verify its middle sentinel exists in the stored original. In the eligible run the result must meet the
+      summarizer's minimum length and the full text must fit its configured input bound. In the preview run exceed
+      that bound while keeping the full original stored. Use other valid context to reach the maintenance threshold
+      in the eligible run if necessary.
+      Record the effective context policy and capacity, actual result sizes, and provider-reported input plus output use.
+    masking_fixture: >-
+      Configure a mask rule for a unique synthetic marker on the disposable Agent. Have Python build the marker
+      from fragments and print it alongside a distinct public marker. Keep the complete private marker out of the
+      submitted prompt and parsed source so a match can be attributed to tool output.
+    capacity_fixture: >-
+      Commit a history checkpoint in the owned conversation before sending the oversized request. Use an owned
+      OpenAI-compatible HTTP peer to return a deterministic capacity error. Capture physical request count, error
+      category, summary counts and the stored checkpoint identity before and after.
   steps:
   - order: 1
     action: Run short and multi-code-block tasks and inspect subsequent real model input.
@@ -26,27 +43,50 @@ case:
       OUTPUT versus its Python string representation in RETURN_VALUE; false values, distinct returns and partial
       errors remain.
   - order: 2
-    action: Run a long result across the configured context threshold; inspect summary call and repeated assembly.
-    expected: Only selected finished result is summarized once; SUMMARIED_RESULT and real message/unit reference
-      replace full output.
+    action: >-
+      With adaptive compaction enabled, run each fixture and verify that its completed execution result is present in the
+      actual request paired with an accepted completion whose provider-reported input plus output reaches the configured
+      threshold. Keep the same run active for another model request after maintenance, and inspect the rendered result
+      view and the Phoenix summary calls. If the required boundary, usage, or intact fixture is missing, record the affected
+      variant as blocked.
+    expected: >-
+      For the eligible result, one execution-result summary call produces SUMMARIED_RESULT and its real OUTPUT_REF.
+      Later assembly reuses the summary and reference without repeating the full result or summarizing it again.
+      For the result beyond the summarizer's input bound, use a bounded preview and the real OUTPUT_REF without a
+      single-result summary request. Track any separate whole-turn history_summary on its own; it cannot satisfy either variant.
   - order: 3
-    action: Ask Agent to recall a middle sentinel using the reference; attempt an unauthorized reference.
+    action: Capture the run-scoped OUTPUT_REF in the physical request and correlate it with the original result.
+      For each completed run, use the same result's persisted message/unit reference to recall the middle sentinel
+      in a subsequent turn and attempt the same persisted reference from an unrelated conversation.
     expected: Read real original text without rerunning original tool; deny unauthorized reference; loaded text
       reaches next model request.
   - order: 4
     action: Finish run and inspect stored unit JSON and browser history.
-    expected: Original content and summary preserved; page still shows original code and results.
+    expected: Original content and the accepted summary or preview remain bound to the correct message and unit.
+      Verify the stored original is byte-identical after recall; the page still shows original code and results.
   - order: 5
-    action: Inspect Phoenix prompts, tool spans, summary output, latency and final output for all scenarios.
-    expected: No masked raw data returns; record actual source/model/trace IDs and separate missing performance
-      evidence.
+    action: Run the masking fixture and inspect the next physical model request, persisted history and Phoenix
+      tool output spans. Inspect Phoenix prompts, summary output, latency and final output for all scenarios.
+    expected: The public marker and redacted output prove the rule actually ran. The complete masked marker
+      is absent from the next model request, returned history, and exported Phoenix tool output. Record actual
+      source, model, trace IDs and observed latency separately from any performance acceptance.
   - order: 6
     action: Complete a CodeAgent step whose interpreter computes a large business-tool argument, then send a second
-      user turn; repeat after accepted post-response summary or preview and with a rejected pre-execution candidate.
+      user turn; repeat after accepted post-response summary or preview. In a separate run, send an invalid model
+      code candidate with a distinct marker and inspect executor dispatch, stored units and the next user turn.
     expected: Authorized persisted history restores the actual dispatched interpreter source and original result
       or committed compact view exactly once. Expanded business arguments stay in raw storage; uncovered or unproven
-      records remain conservative evidence, rejected code is never promoted to execution, and an irreducible new
-      frame at or above the combined window still fails without an auxiliary request.
+      records remain conservative evidence, and rejected code is never promoted to execution.
+  - order: 7
+    action: Submit an input whose local estimate exceeds the effective window through the real Runtime and model
+      HTTP sender. Capture the real-provider usage path and the deterministic HTTP rejection path separately;
+      correlate each accepted completion or error with its physical request and resulting maintenance.
+    expected: >-
+      The local estimate alone neither blocks the send nor triggers compression. An accepted completion can trigger
+      maintenance only when its own provider-reported input plus output reaches the threshold; missing or unknown usage
+      cannot substitute for that evidence. The capacity peer receives exactly one oversized request. Preserve its
+      capacity error without an overflow-triggered rebuild, recovery request or new summary, and retain the existing
+      committed checkpoint.
   expected_results:
   - Real Agent completes with correct final answer and no repeated side effects.
   - Summary and recall match tested source and persisted execution record.
@@ -55,11 +95,13 @@ case:
   forbidden_side_effects:
   - Cross-conversation result access
   - Replacing or deleting original tool results
-  - Changing guardrail rules
+  - Changing existing guardrail rules or exporting the synthetic masked tool output unredacted
   source:
-    notes: Approved chat-action-history-offload design; current change AGENT-HISTORY-20261030.
+    notes: AGENT-HISTORY-20261030 defines original-result recall. RUNTIME-STABILITY-20261120 defines post-response
+      maintenance and advisory local estimates. CONTEXT-POST-RESPONSE-D3-001 covers whole-turn checkpoint mechanics.
   integration_boundary:
-  - Actual CoreAgent/provider and result unit storage; real model and Phoenix.
+  - Actual CoreAgent, HTTP model transport and result unit storage. Use the real model and Phoenix for the live
+    summary and recall flow, and an owned HTTP peer for deterministic rejection and masking stimuli.
   observations:
   - Final messages, tool execution count, summary count, recalled sentinel and actual latency.
   cleanup:
@@ -73,7 +115,8 @@ case:
     expected_results:
     - 1
   - id: AC-02
-    description: Only selected finished results are summarized once, replacing the full result with a stable reference.
+    description: Summarize a selected eligible execution result once; use a bounded, reference-backed preview when the
+      full result exceeds the single-result summarizer's input bound.
     steps:
     - 2
     expected_results:
@@ -89,7 +132,8 @@ case:
     forbidden_side_effects:
     - 1
   - id: AC-04
-    description: Persist original content and summary with the real message and unit index; preserve browser history.
+    description: Persist original content and its accepted summary or preview with the real message and unit index;
+      preserve browser history.
     steps:
     - 4
     expected_results:
@@ -108,9 +152,10 @@ case:
     - 3
   - id: AC-06
     description: Restore backend-bound completed actions and accepted views across user turns without reinjecting
-      computed argument copies, losing errors, or relaxing the hard guard.
+      computed argument copies or losing errors; use matched provider usage and preserve provider capacity errors.
     steps:
     - 6
+    - 7
     expected_results:
     - 1
     - 2

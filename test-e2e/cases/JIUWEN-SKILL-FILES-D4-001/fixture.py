@@ -17,6 +17,9 @@ from management.db.models import AgentInfo, ConversationMessage, ConversationRec
 from management.services.permission.identity.session import generate_session_jwt
 
 
+DOCX_MIN_STEPS = 10
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -64,9 +67,13 @@ def main():
                     "enable_context_manager", "max_steps", "provide_run_summary", "verification_config",
                     "enable_protocol_repair_retry", "requested_output_tokens", "context_policy", "model_params_override"]
             fields = {key: getattr(published, key) for key in keys}
+            source_max_steps = fields['max_steps']
+            # Budget tool calls and the final answer, including a path correction.
+            fields['max_steps'] = max(source_max_steps, DOCX_MIN_STEPS)
             state = {"source": source, "user": user, "tenant": published.tenant_id,
                      "source_hash": digest(source_rows(source)), "source_history": conversations,
                      "source_version": published.version_no, "fields": fields,
+                     "source_max_steps": source_max_steps,
                      "access_token": generate_session_jwt(user, expires_in=3600),
                      "expires_at": int(time.time()) + 3600, "objects": []}
         path.write_text(json.dumps(state, default=str))
@@ -103,12 +110,14 @@ def main():
             assert "agent_core" not in clone, "Portable Agent must inherit the deployment Core"
             for key in ["model_ids", "prompt"]:
                 assert clone[key] == entry[key], "Clone mismatch: " + key
+            assert clone['max_steps'] == state['fields']['max_steps'], 'Owned DOCX step budget was not saved'
             # Skill bindings have no priority order; retain exact membership and duplicate checks.
             assert sorted(clone["skill_names"]) == sorted(entry["skill_names"]), "Clone mismatch: skill_names"
             left = [{k: v for k, v in t.items() if k != "agent_id"} for t in entry["tools"]]
             right = [{k: v for k, v in t.items() if k != "agent_id"} for t in clone["tools"]]
             assert sorted(left, key=str) == sorted(right, key=str), "Clone tool mismatch"
-            print(json.dumps({"setup": True, "docx_skill": True, "equivalent_configuration": True}))
+            print(json.dumps({"setup": True, "docx_skill": True, "equivalent_configuration": True,
+                              "source_max_steps": state['source_max_steps'], "owned_max_steps": clone['max_steps']}))
         elif mode == "select-model":
             model = int(sys.argv[3])
             assert model in state["fields"]["model_ids"]

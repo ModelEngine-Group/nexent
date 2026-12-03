@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Shared, byte-bounded query state with atomic LRU eviction and fixed entry lifetimes."""
+"""Shared trajectory references with bounded storage and fixed entry lifetimes."""
 
 import json
 
@@ -101,7 +101,7 @@ class RedisByteCache:
         return json.loads(raw) if raw is not None else None
 
 
-def shared_caches(url):
+def shared_reference_cache(url):
     """Use deployment configuration supplied by the caller; never fall back locally."""
     if not url:
         raise QueryError("trajectory_cache_unavailable", 503, retry_after=2)
@@ -116,8 +116,4 @@ def shared_caches(url):
         )
     except ValueError as error:
         raise QueryError("trajectory_configuration_invalid", 503) from error
-    return (
-        client,
-        RedisByteCache(client, namespace="references"),
-        RedisByteCache(client, namespace="queries"),
-    )
+    return client, RedisByteCache(client, namespace="references")

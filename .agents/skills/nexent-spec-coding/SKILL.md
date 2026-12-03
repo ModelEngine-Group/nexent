@@ -98,6 +98,8 @@ Record sanitized commands, results, evidence paths, and unresolved blockers in `
 
 ### 6. Close out
 
+Apply [Verify before reporting PASS](references/verification-guide.md#verify-before-reporting-pass) to the delivery summary and PR verification, including simple fixes.
+
 Run the unified formal-asset validator, deterministic Excel check, affected tests, and relevant product checks. Confirm SPEC, Feature, Case, change record, scripts, case-local bindings, implementation, and evidence agree. Report changed files, Case results, remaining risks, and unverified items. Formal completion requires every current required acceptance criterion to pass.
 
 Reconcile the current target branch before delivery/merge and repeat strict asset checks on that combined tree, including responsibility routing and preparation. Record the tested revision and preparation-test-cleanup evidence. A pass on an earlier branch revision or traditional UT alone is not a Daily startup preflight.

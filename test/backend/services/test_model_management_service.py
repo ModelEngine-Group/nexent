@@ -532,11 +532,12 @@ def import_svc(module="management", *, isolate_storage=True):
     sys.modules.pop("runtime.model.registry", None)
     # Keep the new pure SDK default resolver real inside the isolated SDK shell.
     sampling_spec = importlib.util.spec_from_file_location(
-        "nexent.core.models.sampling",
-        os.path.abspath(os.path.join(current_dir, "../../../sdk/nexent/core/models/sampling.py")),
+        "nexent.core.sampling",
+        os.path.abspath(os.path.join(current_dir, "../../../sdk/nexent/core/sampling.py")),
     )
     sampling_module = importlib.util.module_from_spec(sampling_spec)
     sampling_spec.loader.exec_module(sampling_module)
+    sys.modules["nexent.core.sampling"] = sampling_module
     sys.modules["nexent.core.models.sampling"] = sampling_module
     if module == "commands":
         sys.modules["contracts.constants.environment"].RUNTIME_SERVICE_URL = "http://runtime"

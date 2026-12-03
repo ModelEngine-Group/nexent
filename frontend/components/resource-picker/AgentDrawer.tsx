@@ -52,6 +52,19 @@ export interface AgentDrawerProps {
   onConfirm: (selected: SelectedItem[]) => Promise<void> | void;
   onRefresh?: () => void;
   title?: string;
+  toSelectedItem?: (item: AgentCardItem) => SelectedItem;
+  renderSelectionNotice?: (
+    selection: SelectedItem[],
+    saving: boolean
+  ) => ReactNode;
+  renderCardDetails?: (
+    item: AgentCardItem,
+    selected: boolean
+  ) => {
+    versionDetails?: ReactNode;
+    actions?: ReactNode;
+    compact?: boolean;
+  };
 }
 
 /** Categories and stable resource IDs are owned by the caller. */
@@ -63,6 +76,9 @@ export function AgentDrawer({
   onConfirm,
   onRefresh,
   title,
+  toSelectedItem = (item) => ({ id: item.id, label: item.name }),
+  renderSelectionNotice,
+  renderCardDetails,
 }: AgentDrawerProps) {
   const { t } = useTranslation("common");
   const authorization = useContext(AuthorizationContext);
@@ -136,7 +152,7 @@ export function AgentDrawer({
     setDraft((current) =>
       selectedIds.has(item.id)
         ? current.filter((entry) => entry.id !== item.id)
-        : [...current, { id: item.id, label: item.name }]
+        : [...current, toSelectedItem(item)]
     );
   const confirm = async () => {
     if (confirming.current) return;
@@ -194,7 +210,12 @@ export function AgentDrawer({
         resourceTags.filtering ||
         !!(resourceTags.predicates.length && resourceTags.error)
       }
-      controlsContent={error ? <Alert type="error" title={error} /> : undefined}
+      controlsContent={
+        <>
+          {error && <Alert type="error" title={error} />}
+          {renderSelectionNotice?.(draft, saving)}
+        </>
+      }
       onRemoveSelected={(id) =>
         setDraft((current) => current.filter((item) => item.id !== id))
       }
@@ -214,7 +235,7 @@ export function AgentDrawer({
                 ...current,
                 ...paged
                   .filter((item) => !selectedIds.has(item.id))
-                  .map((item) => ({ id: item.id, label: item.name })),
+                  .map(toSelectedItem),
               ]
             : current.filter(
                 (item) => !paged.some((visible) => visible.id === item.id)
@@ -252,6 +273,7 @@ export function AgentDrawer({
               selected={selectedIds.has(item.id)}
               onToggle={() => toggle(item)}
               icon={category?.icon ?? <Bot size={20} />}
+              {...renderCardDetails?.(item, selectedIds.has(item.id))}
             />
           ))}
         </AgentSelectionGrid>

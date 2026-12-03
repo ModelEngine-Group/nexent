@@ -10,6 +10,7 @@ from jiuwen_output_runtime import context_database,persist_output
 from jiuwen_resource_runtime import resource_provider,run_resources
 from jiuwen_collaboration_runtime import run_collaboration
 from jiuwen_bridge_runtime import run_worker,stop_infrastructure
+from jiuwen_bridge_fixture import jiuwen_a2a_runtime
 
 
 @pytest.mark.parametrize("protocol", ["native", "text"])
@@ -121,7 +122,11 @@ def cleanup():
     stop_infrastructure()
 
 
-pytestmark=[pytest.mark.case_id("JIUWEN-OUTPUT-D3-001"),pytest.mark.stage("D3")]
+pytestmark = [
+    pytest.mark.case_id("JIUWEN-OUTPUT-D3-001"),
+    pytest.mark.stage("D3"),
+    pytest.mark.usefixtures("jiuwen_a2a_runtime"),
+]
 
 @pytest.mark.parametrize("protocol",["native","text"])
 @pytest.mark.parametrize("resource",["chain","jiuwen","smolagents","a2a","echo"])

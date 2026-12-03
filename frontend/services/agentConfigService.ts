@@ -670,7 +670,8 @@ export interface UpdateAgentInfoPayload {
     config_values?: Record<string, unknown>;
   }>;
   related_agent_ids?: number[];
-  related_agents?: { agent_id: number; version_no: number }[];
+  related_agents?: { agent_id: number; version_no: number | null }[];
+  expected_related_agents?: { agent_id: number; version_no: number | null }[];
   related_external_agent_ids?: number[];
   ingroup_permission?: string;
   greeting_message?: string;
@@ -2016,9 +2017,8 @@ export const fetchSkillFileContent = async (
   content: string;
   encoding?: string;
 }> => {
-  const encodedPath = encodeURIComponent(filePath);
   const response = await fetch(
-    `${API_ENDPOINTS.skills.fileContent(skillName, encodedPath)}`,
+    API_ENDPOINTS.skills.fileContent(skillName, filePath),
     {
       headers: getAuthHeaders(),
     }

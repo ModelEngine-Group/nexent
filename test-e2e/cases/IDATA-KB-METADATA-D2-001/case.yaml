@@ -1,0 +1,40 @@
+schema_version: '1.0'
+stage: D2
+module: V5-BASELINE
+case:
+  case_id: IDATA-KB-METADATA-D2-001
+  feature_id: F-111
+  business_rule_ids: [F-111-RULE-01]
+  title: iData knowledge base list metadata
+  type: CONTRACT
+  priority: P2
+  status: active
+  automation: automated
+  objective: Verify the Management knowledge base list contract against an HTTP iData mock.
+  preconditions:
+  - The Python backend dependencies and an ephemeral loopback port are available.
+  test_data:
+    provider: Repository iData mock seed with one populated and one empty knowledge base in the same space.
+  steps:
+  - order: 1
+    action: Request the iData datasets route for the seeded space using the HTTP mock.
+    expected: The response lists both knowledge bases with their original IDs and names.
+  - order: 2
+    action: Read the normalized metadata for both knowledge bases.
+    expected: The document counts match fileCount, including zero, and both creation dates are the original millisecond integers.
+  expected_results:
+  - The response contains both expected list entries, document counts and millisecond creation timestamps.
+  forbidden_side_effects: []
+  acceptance:
+  - id: AC-01
+    description: Preserve identity, document count and creation timestamp across the iData list HTTP boundary.
+    steps: [1, 2]
+    expected_results: [1]
+  contract:
+    protocol: HTTP JSON
+    method: GET
+    endpoint: /idata/datasets
+    request_expectations:
+    - The Management route uses the configured iData server and knowledge space.
+    response_expectations:
+    - The route returns indices, count and indices_info with document counts and creation timestamps under stats.base_info.

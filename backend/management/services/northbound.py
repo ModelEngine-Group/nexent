@@ -45,6 +45,7 @@ from management.services.conversation.service import (
     update_conversation_title as update_conversation_title_service,
 )
 from management.services.model.management import list_models_for_tenant
+from management.utils.model_credentials import sanitize_model_credentials
 from contracts.runtime_metadata import (
     runtime_metadata_hash,
     validate_runtime_metadata,
@@ -577,7 +578,7 @@ async def list_conversations(ctx: NorthboundContext) -> Dict[str, Any]:
 async def list_configured_models(ctx: NorthboundContext) -> Dict[str, Any]:
     """List the models configured for the authenticated tenant."""
     models = await list_models_for_tenant(ctx.tenant_id)
-    return {"message": "success", "data": models, "requestId": ctx.request_id}
+    return {"message": "success", "data": sanitize_model_credentials(models), "requestId": ctx.request_id}
 
 
 async def get_conversation_history_internal(ctx: NorthboundContext, conversation_id: int) -> Dict[str, Any]:

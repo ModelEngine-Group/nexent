@@ -4,7 +4,13 @@
 
 import asyncio
 import json
+import tomllib
 from contextlib import asynccontextmanager
+from importlib import import_module, metadata
+from pathlib import Path
+
+import pytest
+from packaging.requirements import Requirement
 
 from nexent.core.model_service.profiles.composition import compose_provider_model_policy
 from nexent.core.model_service.profiles.contracts import VersionedReference
@@ -12,6 +18,33 @@ from nexent.core.model_service.profiles.outlet_resolution import construct_resol
 from nexent.core.model_service.profiles.resolved_profile import ConnectionRules, ContextConfiguration, OutletConnection
 from nexent.core.model_service.profiles.resolver import load_profile_catalog
 from nexent.core.model_service.registry import model_service_references
+from shared.asset_registry import AssetDependencyError
+
+
+@pytest.fixture(scope="module")
+def jiuwen_a2a_runtime():
+    """Report a stale Python environment before running native/A2A assertions."""
+    backend = Path(__file__).resolve().parents[3] / "backend" / "pyproject.toml"
+    project = tomllib.loads(backend.read_text(encoding="utf-8"))["project"]
+    requirements = map(Requirement, project["dependencies"])
+    required = next(requirement for requirement in requirements if requirement.name == "openjiuwen")
+    try:
+        version = metadata.version(required.name)
+    except metadata.PackageNotFoundError:
+        version = None
+    if version is None or version not in required.specifier:
+        raise AssetDependencyError(
+            "python", "jiuwen-a2a",
+            detail=f"Install the checkout's {required} with all-a2a support in the test runtime "
+            f"(installed Jiuwen: {version or 'missing'})",
+        )
+    try:
+        import_module("openjiuwen.extensions.a2a.a2a_client")
+    except ImportError as exc:
+        raise AssetDependencyError(
+            "python", "jiuwen-a2a",
+            detail=f"Install the complete {required} dependency set in the test runtime: {exc}",
+        ) from exc
 
 
 def profile_for(url, protocol):

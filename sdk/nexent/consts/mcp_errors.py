@@ -45,6 +45,7 @@ class MCPConnectionFailure(Exception):
 class MCPToolResultError(Exception):
     """Protocol-level tool failure reported by ``CallToolResult.isError``.
 
+    Also wraps internal JSON-RPC errors at an actual tool-call boundary.
     Tool adapters render an error result as plain content, so the failure is
     carried out-of-band from the protocol result into the monitoring fact
     without changing what the Agent receives.
@@ -252,6 +253,10 @@ def describe_exception_leaf(leaf: BaseException, limit: int = 300) -> str:
 
 
 _MCP_FAILURE_MESSAGES: dict[str, dict[str, str]] = {
+    "tool_error": {
+        "zh": "MCP 工具执行失败，请检查该工具的服务日志。",
+        "en": "MCP tool execution failed. Check its service logs.",
+    },
     "connection_dropped": {
         "zh": "MCP 服务连接中断。请检查服务运行状态与网络稳定性后重试。",
         "en": "MCP service connection was interrupted. Please check the service "

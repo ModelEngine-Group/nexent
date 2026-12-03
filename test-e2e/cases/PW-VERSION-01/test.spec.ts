@@ -8,7 +8,7 @@ import {
 } from "../../infra/automation/d4/runner/runtime-config";
 import { loginCurrent } from "../../infra/automation/d4/runner/sessions";
 import { PublicationPage } from "../../infra/automation/d4/pages/publication.page";
-import { AgentPage } from "../../infra/automation/d4/pages/agent.page";
+import { AgentPage, publishedVersionPattern } from "../../infra/automation/d4/pages/agent.page";
 
 journey("PW-VERSION-01", async (context) => {
   const { page, expect, contract } = context;
@@ -179,10 +179,10 @@ journey("PW-VERSION-01", async (context) => {
           .innerText();
         expect(totalText).toMatch(/共\s*2\s*个版本/);
         await expect(
-          page.getByText(versionOne, { exact: true }).first(),
+          page.getByRole("dialog", { name: "版本管理" }).getByText(publishedVersionPattern(versionOne)),
         ).toBeVisible();
         await expect(
-          page.getByText(versionTwo, { exact: true }).first(),
+          page.getByRole("dialog", { name: "版本管理" }).getByText(publishedVersionPattern(versionTwo)),
         ).toBeVisible();
         return `current_version refetch returned ${versionTwo}; refresh preserved isolated Draft fields and both published history records; ${totalText}`;
       },

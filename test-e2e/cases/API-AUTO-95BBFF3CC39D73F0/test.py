@@ -21,6 +21,8 @@ RUNTIME_LANES = {
     "sandbox",
     "background-service",
     "evaluation",
+    "evaluation-judge",
+    "memory-write",
 }
 
 CONFIG_LANES = {
@@ -28,6 +30,8 @@ CONFIG_LANES = {
     "background-service",
     "evaluation",
     "model-tool-io",
+    "memory-read",
+    "memory-write",
 }
 
 
@@ -80,6 +84,8 @@ async def _probe(app, manager: ThreadManager, audience: str):
 @pytest.mark.case_id("API-AUTO-95BBFF3CC39D73F0")
 @pytest.mark.asyncio
 async def test_thread_capacity_returns_process_local_snapshot_and_stays_out_of_openapi(monkeypatch):
+    # This probe checks a route and a process-local manager, without a file archive.
+    monkeypatch.setattr("runtime.trajectory.configure_runtime_trajectory", lambda: None)
     from management.api import application as config
     from runtime.api import application as runtime
 

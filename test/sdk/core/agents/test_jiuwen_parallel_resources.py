@@ -68,11 +68,11 @@ def test_whole_workspace_sync_is_exclusive(workspace, kubernetes):
 
 
 def test_archive_snapshot_excludes_file_reads_and_writes_but_not_other_scripts(tmp_path):
-    snapshot = workspace_access(tmp_path, write=True, snapshot=True)
+    snapshot = workspace_access(tmp_path, write=True, shared_execution=True)
     target = tmp_path / "outputs/example.txt"
     assert not snapshot.conflicts(snapshot)
     assert snapshot.conflicts(workspace_access(target))
-    assert workspace_access(tmp_path, snapshot=True).conflicts(workspace_access(target, write=True))
+    assert workspace_access(tmp_path, shared_execution=True).conflicts(workspace_access(target, write=True))
 
 
 def test_mcp_read_only_hint_and_normalized_remote_identity():

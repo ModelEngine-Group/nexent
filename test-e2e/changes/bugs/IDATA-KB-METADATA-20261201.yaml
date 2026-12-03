@@ -1,0 +1,40 @@
+schema_version: '1.0'
+change:
+  change_id: IDATA-KB-METADATA-20261201
+  change_type: bugfix
+  bug_id: IDATA-KB-METADATA-20261201
+  title: Show iData knowledge base document counts and creation dates
+  description: Forward the upstream knowledge base metadata and show creation dates on empty iData knowledge bases.
+  observed_behavior: The backend drops createTime and the selector hides the creation date when both document and chunk counts are zero.
+  expected_behavior: The selector shows fileCount and the local date from createTime even for an empty iData knowledge base with a valid timestamp.
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_case
+    description: CTR-047 checks the iData space listing but does not assert the knowledge base listing metadata consumed by the selector.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-111]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: []
+    added: [IDATA-KB-METADATA-D2-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Preserve the numeric document count, including zero, and the unscaled creation timestamp.
+    - Preserve metadata fallbacks and existing provider error handling.
+    - Show the formatted date for an empty iData knowledge base with a timestamp.
+    reason: Backend unit assertions isolate mapping, and the frontend component check verifies the selector's rendering and selection behavior.
+    test_selectors:
+    - test/backend/services/test_idata_service.py
+    - test/backend/app/test_idata_app.py
+    - frontend/tests/component/idataKnowledgeSelector.test.tsx
+  notes: >-
+    Design is in the sibling document repository at
+    docs/Developing/management-idata-knowledge-metadata/design.md.
+    The Case inherits the F-111 knowledge responsibility domain. The HTTP mock
+    uses repository seed data, an ephemeral loopback port and test-owned state.

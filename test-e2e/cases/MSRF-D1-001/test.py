@@ -12,18 +12,15 @@ pytestmark = [pytest.mark.case_id("MSRF-D1-001"), pytest.mark.stage("D1")]
 
 
 ROOT = Path(__file__).resolve().parents[3]
-MODEL = ROOT / "backend/management/services/model"
+MANAGEMENT = ROOT / "backend/management/services/model"
+RUNTIME = ROOT / "backend/runtime/model"
 MODULES = {
-    "management",
-    "provider",
-    "health",
-    "probe",
-    "adapter",
-    "resolver",
-    "capacity",
-    "reasoning",
-    "names",
-    "invocation",
+    **{f"management.services.model.{name}": MANAGEMENT / f"{name}.py" for name in (
+        "management", "adapter", "resolver", "capacity", "reasoning", "names", "invocation", "commands",
+    )},
+    **{f"runtime.model.{name}": RUNTIME / f"{name}.py" for name in (
+        "registry", "provider", "health", "probe",
+    )},
 }
 OLD_SUFFIXES = {
     "model_management_service",
@@ -53,24 +50,20 @@ def _tree(path):
     return ast.parse(path.read_text(encoding="utf-8-sig"))
 
 
-def _load_pure(monkeypatch, path, name):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, name, module)
-    spec.loader.exec_module(module)
-    return module
-
-
 def test_msrf_d1_001():
     """MSRF-D1-001: enforce ownership, size and acyclic dependencies."""
-    assert MODULES <= {p.stem for p in MODEL.glob("*.py")}
+    for path in MODULES.values():
+        assert path.is_file(), path
+    for name in ("provider", "health", "probe"):
+        assert not (MANAGEMENT / f"{name}.py").exists()
     assert not list((ROOT / "backend/services").glob("model_*_service.py"))
     assert not list((ROOT / "backend/services/providers").glob("*.py"))
     for name in ("model_name_utils", "llm_utils", "reasoning"):
         assert not (ROOT / "backend/utils" / (name + ".py")).exists()
 
-    for path in MODEL.rglob("*.py"):
-        assert len(path.read_text(encoding="utf-8-sig").splitlines()) <= 1500, path
+    for folder in (MANAGEMENT, RUNTIME):
+        for path in folder.rglob("*.py"):
+            assert len(path.read_text(encoding="utf-8-sig").splitlines()) <= 1500, path
     assert len((ROOT / "backend/contracts/model.py").read_text(encoding="utf-8").splitlines()) <= 1500
 
     for folder in ("backend", "sdk", "test", "test-e2e"):
@@ -100,14 +93,19 @@ def test_msrf_d1_001():
                     ), path
 
     graph = {name: set() for name in MODULES}
-    for name in MODULES:
-        for node in ast.walk(_tree(MODEL / (name + ".py"))):
-            if isinstance(node, ast.ImportFrom) and node.module:
-                prefix = "management.services.model."
-                if node.module.startswith(prefix):
-                    target = node.module[len(prefix) :].split(".")[0]
-                    if target in graph:
-                        graph[name].add(target)
+    for name, path in MODULES.items():
+        for node in ast.walk(_tree(path)):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if node.level:
+                    module = importlib.util.resolve_name("." * node.level + module, name.rpartition(".")[0])
+                imports = {module, *(f"{module}.{alias.name}" for alias in node.names)}
+            elif isinstance(node, ast.Import):
+                imports = {alias.name for alias in node.names}
+            else:
+                continue
+            graph[name].update(imported.removeprefix("backend.") for imported in imports
+                               if imported.removeprefix("backend.") in graph)
         assert name not in graph[name]
 
     def visit(name, active, visited):
@@ -121,10 +119,14 @@ def test_msrf_d1_001():
     for name in graph:
         visit(name, set(), set())
 
-    for node in ast.walk(_tree(MODEL / "names.py")):
-        if isinstance(node, ast.ImportFrom):
-            assert node.module.split(".")[0] in sys.stdlib_module_names
-        elif isinstance(node, ast.Import):
-            assert all(
-                a.name.split(".")[0] in sys.stdlib_module_names for a in node.names
-            )
+    name_modules = {
+        "contracts.model_names": ROOT / "backend/contracts/model_names.py",
+        "nexent.core.model_service.compatibility.model_names":
+            ROOT / "sdk/nexent/core/model_service/compatibility/model_names.py",
+    }
+    for path in (MANAGEMENT / "names.py", *name_modules.values()):
+        for node in ast.walk(_tree(path)):
+            if isinstance(node, ast.ImportFrom):
+                assert node.module in name_modules or node.module.split(".")[0] in sys.stdlib_module_names, path
+            elif isinstance(node, ast.Import):
+                assert all(a.name.split(".")[0] in sys.stdlib_module_names for a in node.names), path
