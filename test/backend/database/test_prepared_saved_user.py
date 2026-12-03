@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from contracts.agentos import AgentRunReference
 from infrastructure.rdb import conversation_admission_state
 from infrastructure.rdb.agent_execution import AgentExecution
+from infrastructure.rdb import conversation_admission_state as shared_admission
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from management.db.conversation import prepared_turn as store
@@ -39,6 +40,8 @@ def database(mocker):
 
     mocker.patch.object(store, "get_db_session", sessions)
     mocker.patch.object(store, "tenant_membership_matches", side_effect=lambda session, user, tenant: (user, tenant) == ("actor", "tenant"))
+    mocker.patch.object(shared_admission, "get_db_session", sessions)
+    mocker.patch.object(shared_admission, "tenant_membership_matches", store.tenant_membership_matches)
     quota = mocker.patch.object(store, "_enforce_conversation_turn_limit")
     mocker.patch.object(store, "_lock_conversation_limit_scope")
     clarification = mocker.patch.object(store, "_resolve_clarification_response", side_effect=AssertionError("saved twice"))

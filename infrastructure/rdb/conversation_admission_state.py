@@ -6,9 +6,10 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 
 from contracts.agentos import AgentRunReference
+from contracts.automation import AutomationProposalStatus
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.conversation import MessageSource
 from contracts.errors.codes import ErrorCode
@@ -17,6 +18,7 @@ from contracts.errors.exceptions import (
 )
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
+from infrastructure.rdb.automation_proposal import AgentAutomationProposal
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_message_write import (
     assert_workbench_topology, insert_conversation_message, lock_conversation_limit_scope,
@@ -458,3 +460,92 @@ def pending_turns(after_run_id: str, limit: int) -> list[PreparedTurn]:
     with get_db_session() as session:
         rows = session.scalars(pending_prepared_turn(admission.run_id > after_run_id).order_by(admission.run_id).limit(limit))
         return [prepared_turn_view(row, session) for row in rows]
+
+
+
+def _owned_automation_conversation(session, conversation_id, user_id, tenant_id) -> bool:
+    return tenant_membership_matches(session, user_id, tenant_id) and (
+        owned_conversation(session, conversation_id, user_id) is not None
+    )
+
+
+def automation_turn(reference: AgentRunReference, user_id: str, tenant_id: str) -> PreparedTurn | None:
+    admission = ConversationRunAdmission
+    with get_db_session() as session:
+        if not _owned_automation_conversation(session, reference.conversation_id, user_id, tenant_id):
+            return None
+        row = session.scalar(pending_prepared_turn(
+            admission.run_id == reference.run_id, admission.conversation_id == reference.conversation_id,
+            admission.created_by == user_id, admission.tenant_id == tenant_id,
+            admission.prepared_automation_context.is_not(None),
+        ))
+        return prepared_turn_view(row, session) if row is not None else None
+
+
+def automation_source(turn: PreparedTurn) -> dict | None:
+    with get_db_session() as session:
+        if not _owned_automation_conversation(session, turn.reference.conversation_id, turn.user_id, turn.tenant_id):
+            return None
+        row = session.scalar(pending_prepared_turn(*prepared_turn_scope(turn.reference, turn.user_id, turn.tenant_id)))
+        if row is None or row.status != "admitted" or not row.prepared_automation_context:
+            return None
+        context = row.prepared_automation_context
+        message = session.scalar(select(ConversationMessage).where(
+            ConversationMessage.message_id == context["source_message_id"],
+            ConversationMessage.conversation_id == turn.reference.conversation_id,
+            ConversationMessage.created_by == turn.user_id, ConversationMessage.message_role == "user",
+            ConversationMessage.message_index == row.prepared_message_index - 1,
+            ConversationMessage.status == "completed", ConversationMessage.delete_flag == "N",
+        ))
+        return {**context, "user_message": message.message_content} if message is not None else None
+
+
+def previous_automation_invitation(
+    conversation_id: int, tenant_id: str, user_id: str, before_index: int,
+) -> int | None:
+    """Resolve a proposal from its server-linked card on the immediately preceding turn."""
+    message, unit, proposal = ConversationMessage, ConversationMessageUnit, AgentAutomationProposal
+    previous = select(message.message_id).where(
+        message.conversation_id == conversation_id, message.created_by == user_id,
+        message.message_index == before_index - 1, message.delete_flag == "N",
+    ).order_by(message.message_id.desc()).limit(1).scalar_subquery()
+    with get_db_session() as session:
+        cards = session.execute(
+            select(unit.unit_id, unit.unit_content, message.message_id)
+            .join(message, message.message_id == unit.message_id)
+            .where(
+                message.message_id == previous, message.message_role == "assistant",
+                message.status == "completed", unit.conversation_id == conversation_id,
+                unit.created_by == user_id, unit.delete_flag == "N", unit.unit_status == "completed",
+                unit.unit_type == "automation_proposal",
+            )
+            .limit(2)
+        ).all()
+        if len(cards) != 1:
+            return None
+        unit_id, content, message_id = cards[0]
+        try:
+            card = json.loads(content)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(card, dict) or card.get("executable") is not True or card.get("confirmed_task_id"):
+            return None
+        proposal_id = card.get("proposal_id")
+        if type(proposal_id) is not int or not 0 < proposal_id < 2 ** 63:
+            return None
+        source = select(message.message_id).where(
+            message.conversation_id == conversation_id, message.created_by == user_id,
+            message.message_index == before_index - 2, message.message_role == "user",
+            message.status == "completed", message.delete_flag == "N",
+        ).order_by(message.message_id.desc()).limit(1).scalar_subquery()
+        link = session.scalar(select(proposal.proposed_task).where(
+            proposal.proposal_id == proposal_id, proposal.conversation_id == conversation_id,
+            proposal.tenant_id == tenant_id, proposal.user_id == user_id, proposal.delete_flag == "N",
+            proposal.status == AutomationProposalStatus.PENDING.value, proposal.expires_at > func.now(),
+            or_(proposal.source_message_id.is_(None), proposal.source_message_id == source),
+        ))
+        if not isinstance(link, dict):
+            return None
+        if (link.get("_conversation_message_id"), link.get("_conversation_unit_id")) != (message_id, unit_id):
+            return None
+        return proposal_id

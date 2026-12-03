@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateIndex
 
-from infrastructure.rdb import automation_execution
+from infrastructure.rdb import automation_execution, automation_proposal_store
 from management.db.automation import repository as agent_automation_db
 from management.db.models import AgentAutomationProposal, AgentAutomationRun, AgentAutomationTask
 
@@ -92,6 +92,8 @@ def _install_recording_session(monkeypatch, result):
     monkeypatch.setattr(agent_automation_db, "as_dict", lambda value: value)
     monkeypatch.setattr(automation_execution, "get_db_session", fake_get_db_session)
     monkeypatch.setattr(automation_execution, "as_dict", lambda value: value)
+    monkeypatch.setattr(automation_proposal_store, "get_db_session", fake_get_db_session)
+    monkeypatch.setattr(automation_proposal_store, "as_dict", lambda value: value)
     return session
 
 

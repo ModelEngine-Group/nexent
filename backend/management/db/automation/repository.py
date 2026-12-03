@@ -18,6 +18,12 @@ from infrastructure.rdb.automation_execution import (
     update_run as update_run,
     update_task as update_task,
 )
+from infrastructure.rdb.automation_proposal_store import (
+    create_proposal as create_proposal,
+    get_proposal as get_proposal,
+    list_confirmation_proposals as list_confirmation_proposals,
+    get_proposal_by_source_message as get_proposal_by_source_message,
+)
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.workbench_mounts import (
@@ -223,45 +229,6 @@ def soft_delete_task_by_conversation(conversation_id: int, user_id: str) -> int:
         return result.rowcount or 0
 
 
-def create_proposal(proposal_data: Dict[str, Any], user_id: str) -> Dict[str, Any]:
-    data = add_creation_tracking({**proposal_data, "delete_flag": "N"}, user_id)
-    with get_db_session() as session:
-        stmt = insert(AgentAutomationProposal).values(**data).returning(AgentAutomationProposal)
-        proposal = session.execute(stmt).scalar_one()
-        return as_dict(proposal)
-
-
-def get_proposal(proposal_id: int, tenant_id: str, user_id: str) -> Optional[Dict[str, Any]]:
-    with get_db_session() as session:
-        proposal = session.execute(
-            select(AgentAutomationProposal).where(
-                AgentAutomationProposal.proposal_id == proposal_id,
-                AgentAutomationProposal.tenant_id == tenant_id,
-                AgentAutomationProposal.user_id == user_id,
-                AgentAutomationProposal.delete_flag == "N",
-            )
-        ).scalar_one_or_none()
-        return as_dict(proposal) if proposal else None
-
-
-def list_confirmation_proposals(conversation_id: int, tenant_id: str, user_id: str) -> list[dict]:
-    proposal = AgentAutomationProposal
-    live_receipt = _owned_tasks(tenant_id, user_id).with_only_columns(AgentAutomationTask.task_id).where(
-        AgentAutomationTask.task_id == proposal.confirmed_task_id,
-        AgentAutomationTask.conversation_id == proposal.conversation_id,
-    ).exists()
-    statement = select(proposal.proposal_id, proposal.status, proposal.expires_at, proposal.confirmed_task_id).where(
-        proposal.conversation_id == conversation_id,
-        proposal.tenant_id == tenant_id,
-        proposal.user_id == user_id,
-        proposal.delete_flag == "N",
-        proposal.status.in_([AutomationProposalStatus.PENDING, AutomationProposalStatus.EXPIRED])
-        | ((proposal.status == AutomationProposalStatus.ACCEPTED) & live_receipt),
-    ).order_by(proposal.proposal_id.desc())
-    with get_db_session() as session:
-        return [dict(row) for row in session.execute(statement).mappings()]
-
-
 def create_task_from_proposal(task_data: dict, expected_proposal: dict, user_id: str) -> dict:
     """Serialize confirmation and commit its task and receipt together."""
     tenant_id = task_data["tenant_id"]
@@ -294,23 +261,6 @@ def create_task_from_proposal(task_data: dict, expected_proposal: dict, user_id:
         row.update_time = _utcnow()
         row.updated_by = user_id
         return task
-
-
-def get_proposal_by_source_message(
-    source_message_id: int,
-    tenant_id: str,
-    user_id: str,
-) -> Optional[Dict[str, Any]]:
-    with get_db_session() as session:
-        proposal = session.execute(
-            select(AgentAutomationProposal).where(
-                AgentAutomationProposal.source_message_id == source_message_id,
-                AgentAutomationProposal.tenant_id == tenant_id,
-                AgentAutomationProposal.user_id == user_id,
-                AgentAutomationProposal.delete_flag == "N",
-            )
-        ).scalar_one_or_none()
-        return as_dict(proposal) if proposal else None
 
 
 def update_proposal_status(proposal_id: int, tenant_id: str, user_id: str, status: str) -> bool:
