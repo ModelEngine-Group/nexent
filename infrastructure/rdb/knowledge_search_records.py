@@ -57,7 +57,7 @@ def read_knowledge_search_records(tenant_id: str, index_names: list[str]) -> lis
     query = select(
         record.knowledge_id, record.index_name, record.knowledge_name, record.tenant_id,
         record.created_by, record.group_ids, record.ingroup_permission, record.knowledge_sources,
-        record.embedding_model_id,
+        record.embedding_model_id, record.knowledge_describe,
     ).where(
         record.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)),
         record.index_name.in_(index_names),

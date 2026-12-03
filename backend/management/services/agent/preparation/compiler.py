@@ -40,7 +40,9 @@ from management.services.agent.preparation.tools import (
     create_tool_config_list,
 )
 from infrastructure.agent_prompt_catalog import (
+    filter_agent_prompt_tools,
     load_agent_prompt_bundle,
+    resolve_prompt_runtime_flags,
     should_enable_automation_tool_policy,
     should_enable_memory_tool_policy,
 )
@@ -61,7 +63,6 @@ from infrastructure.agent_run_budget import (
 from management.services.model.run_controls import select_configured_model_id
 from nexent.core.agents.contracts.config import (
     AgentConfig,
-    AgentVerificationConfig,
     ToolConfig,
 )
 from nexent.core.agents.context import resolve_policy
@@ -372,25 +373,8 @@ async def create_agent_config(
     available_tools = tool_list + builtin_tools
 
     _inject_plan_tools(available_tools, enable_planning)
-    prompt_tools = {tool.name: tool for tool in available_tools}
     prompt_tool_policy_snapshot = agent_info.get("prompt_tool_policy_snapshot")
-    if prompt_tool_policy_snapshot is not None:
-        from nexent.core.tools.prompt_registry import (
-            PromptToolPolicySnapshot,
-            filter_effective_prompt_tools,
-        )
-
-        policy = PromptToolPolicySnapshot.from_mapping(prompt_tool_policy_snapshot)
-        prompt_tools = dict(
-            filter_effective_prompt_tools(
-                prompt_tools,
-                enabled=set(policy.enabled),
-                allowed=set(policy.allowed),
-                system_default_hidden=set(policy.system_default_hidden),
-                policy_version=policy.policy_version,
-                tool_schema_version=policy.tool_schema_version,
-            ).tools
-        )
+    prompt_tools = filter_agent_prompt_tools(available_tools, prompt_tool_policy_snapshot)
     enable_memory_tool_policy = should_enable_memory_tool_policy(prompt_tools)
     enable_automation_tool_policy = should_enable_automation_tool_policy(prompt_tools)
 
@@ -537,15 +521,8 @@ def _select_agent_model_id(
         lambda model_id: is_model_available(get_model_by_model_id(model_id, tenant_id=tenant_id)))
 
 
-def _resolve_prompt_runtime_flags(
-    agent_info: Dict[str, Any],
-) -> tuple[AgentVerificationConfig, bool]:
-    """Resolve prompt gates from Backend-owned configuration facts."""
-    verification_config = AgentVerificationConfig.model_validate(
-        agent_info.get("verification_config") or {}
-    )
-    is_local_python_executor = NEXENT_SANDBOX_DEFAULT_LEVEL.strip().lower() == "local"
-    return verification_config, is_local_python_executor
+def _resolve_prompt_runtime_flags(agent_info):
+    return resolve_prompt_runtime_flags(agent_info, sandbox_level=NEXENT_SANDBOX_DEFAULT_LEVEL)
 
 
 def _load_authorized_memory_context(user_id, tenant_id, agent_id):
