@@ -28,7 +28,7 @@ def knowledge_tool():
 ])
 @pytest.mark.parametrize("aliased", [False, True])
 def test_prepared_knowledge_search_preserves_scope_and_model_revision(mocker, knowledge_tool, change, status, aliased):
-    from management.services.agent.preparation import knowledge_search
+    from infrastructure import agent_preparation_knowledge as knowledge_search
     from runtime.agentos import prepared_knowledge
 
     if aliased:
@@ -117,7 +117,7 @@ def test_prepared_knowledge_search_preserves_scope_and_model_revision(mocker, kn
 @pytest.mark.parametrize("named_available", [True, False])
 def test_prepared_knowledge_reranking_keeps_named_then_tenant_default(mocker, knowledge_tool, named_available):
     from contracts.agentos import ToolBinding
-    from management.services.agent.preparation import knowledge_search
+    from infrastructure import agent_preparation_knowledge as knowledge_search
     from runtime.agentos import prepared_knowledge
 
     knowledge_tool.params.update(rerank=True, rerank_model_name="repo/named")
@@ -134,7 +134,7 @@ def test_prepared_knowledge_reranking_keeps_named_then_tenant_default(mocker, kn
     mocker.patch.object(knowledge_search, "resolve_knowledge_base_permissions", return_value={"kb-authorized": "EDIT"})
     mocker.patch.object(knowledge_search, "get_model_by_model_id", return_value=embedding)
     mocker.patch.object(knowledge_search, "find_named_rerank_record", return_value=named)
-    mocker.patch.object(knowledge_search.tenant_config_manager, "get_model_config", return_value=default)
+    mocker.patch.object(knowledge_search, "get_bound_model", return_value=default)
     assert knowledge_search.prepare_knowledge_search(knowledge_tool, "user-a", "tenant-a", None)
     binding = ToolBinding(tool_id=knowledge_tool.name, version="1", parameters=knowledge_tool.metadata["prepared_knowledge_search"])
     assert "private-named-reranker" not in binding.model_dump_json()
@@ -167,7 +167,8 @@ async def test_portable_tool_compiler_resolves_knowledge_without_building_legacy
     from contracts.agent import AgentRequest, WorkbenchSessionConfig
     from contracts.tool import ToolParamsRequest
     from management.services.agent import workbench
-    from management.services.agent.preparation import knowledge_search, tools
+    from infrastructure import agent_preparation_knowledge as knowledge_search
+    from management.services.agent.preparation import tools
     from management.services.knowledge_base import mount, scope
 
     definition = {

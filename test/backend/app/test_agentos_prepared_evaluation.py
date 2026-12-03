@@ -437,9 +437,9 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
     stub_resolved_model_catalog(mocker, model_row)
     mocker.patch("infrastructure.agent_snapshot.read_bound_mcp_tools", return_value=[tool_row])
     mocker.patch("infrastructure.agent_snapshot.read_mcp_execution_servers", return_value=[server])
-    mocker.patch("management.services.agent.tool_identity.resolve_tool_user_context", return_value={
-        "tenant_name": "Tenant A", "user_groups": ["Support"], "tenant_id": "ignored", "user_id": "ignored",
-    })
+    mocker.patch("infrastructure.tool_caller_identity._read_tenant_name", return_value="Tenant A")
+    mocker.patch("infrastructure.tool_caller_identity._read_user_email", return_value="user@example.invalid")
+    mocker.patch("infrastructure.tool_caller_identity._read_group_names", return_value=["Support"])
     snapshot = export_snapshot(config, [model], "hello", None, tenant_id="tenant-a",
                                user_id="user-a", conversation_id=-42, language="en")
     if change == "unknown_override":

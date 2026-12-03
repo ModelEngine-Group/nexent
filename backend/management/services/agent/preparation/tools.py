@@ -6,7 +6,6 @@ import copy
 import logging
 from typing import Any, Dict, List, Optional
 
-from contracts.agentos import EvaluationAnalysisTool
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.constants.environment import (
     AIDP_API_KEY,
@@ -19,13 +18,15 @@ from contracts.tool import ToolParamsRequest
 from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools
 from infrastructure.agent_tool_config import PLAN_TOOL_NAMES, build_plan_tool_configs
 from infrastructure.ind_aidp_images import create_ind_aidp_image_url_builder
-from infrastructure.local_tool_execution import (
-    LOCAL_PARAMETER_OVERRIDES_METADATA, LOCAL_RERANK_TOOL_CLASSES, LOCAL_SDK_CLASS_NAMES,
-    LOCAL_SEARCH_TUNING_FIELDS, LOCAL_SEARCH_TUNING_METADATA,
+from infrastructure.agent_portable_tools import (
+    _get_agent_tool_overrides as _get_agent_tool_overrides,
+    _merge_tool_params as _merge_tool_params,
+    _normalize_tool_params_request as _normalize_tool_params_request,
+    compile_portable_tool_records,
 )
-from infrastructure.mcp_execution import MCP_ARGUMENT_OVERRIDES
+from infrastructure.local_tool_execution import LOCAL_RERANK_TOOL_CLASSES
 from infrastructure.object_storage.client import minio_client
-from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID, restrict_aidp_access, shared_aidp_parameters
+from infrastructure.shared_aidp_tool import restrict_aidp_access, shared_aidp_parameters
 from management.db.agent.repository import search_agent_info_by_agent_id
 from management.db.knowledge_base.repository import (
     get_knowledge_name_map_by_index_names,
@@ -44,66 +45,6 @@ from nexent.core.concurrency import run_blocking
 
 logger = logging.getLogger("create_agent_info")
 logger.setLevel(logging.INFO)
-
-
-def _normalize_tool_params_request(
-    tool_params: Optional[ToolParamsRequest | Dict[str, Any]],
-) -> ToolParamsRequest:
-    """Normalize request-scoped tool parameter overrides into a ToolParamsRequest."""
-    if tool_params is None:
-        return ToolParamsRequest()
-    if isinstance(tool_params, ToolParamsRequest):
-        return tool_params
-    if not isinstance(tool_params, dict):
-        raise ValidationError("tool_params must be an object.")
-    try:
-        return ToolParamsRequest.model_validate(tool_params)
-    except Exception as exc:
-        raise ValidationError(f"Invalid tool_params payload: {exc}") from exc
-
-
-def _get_agent_tool_overrides(
-    tool_params: Optional[ToolParamsRequest],
-    agent_name: Optional[str],
-) -> Dict[str, Dict[str, Any]]:
-    """Resolve tool overrides for a specific agent by its name."""
-    if tool_params is None:
-        return {}
-    if not agent_name:
-        return {}
-    agent_override = tool_params.agents.get(agent_name)
-    if agent_override is None:
-        return {}
-    return dict(agent_override.tools)
-
-
-def _merge_tool_params(
-    tool_record: Dict[str, Any],
-    override_params: Optional[Dict[str, Any]],
-    extra_params: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Merge request overrides on top of tool instance defaults from DB.
-
-    Args:
-        tool_record: Tool configuration from database
-        override_params: Request-scoped overrides from tool_params
-        extra_params: Additional internal params not in DB schema (e.g., document_paths)
-
-    Returns:
-        Merged params dict with DB defaults, overrides, and extra params
-    """
-    merged_params: Dict[str, Any] = {}
-    for param in tool_record.get("params", []):
-        merged_params[param["name"]] = param.get("default")
-
-    if override_params:
-        merged_params.update(override_params)
-
-    # Extra params (e.g., internal access control params) always take precedence
-    if extra_params:
-        merged_params.update(extra_params)
-
-    return merged_params
 
 
 def _get_skill_script_tools(
@@ -167,7 +108,8 @@ async def create_tool_config_list(
     authorized_knowledge_tools: dict | None = None,
 ):
     tool_config_list = []
-    langchain_tools = [] if portable_evaluation else await discover_langchain_tools()
+    if not portable_evaluation:
+        langchain_tools = await discover_langchain_tools()
     normalized_tool_params = _normalize_tool_params_request(tool_params)
 
     tools_list = _resolve_runtime_tool_records(
@@ -176,6 +118,19 @@ async def create_tool_config_list(
         version_no=version_no,
         runtime_skill_snapshot=runtime_skill_snapshot,
     )
+
+    # Agent name is optional for tool_params matching (matching uses tool identifiers only),
+    # but we include it in error messages so callers can identify which agent/tool caused a failure.
+    agent_info = search_agent_info_by_agent_id(
+        agent_id=agent_id, tenant_id=tenant_id, version_no=version_no
+    )
+    agent_name = agent_info.get("name") if agent_info else None
+    if portable_evaluation:
+        return compile_portable_tool_records(
+            tools_list, agent_id=agent_id, version_no=version_no, tenant_id=tenant_id, user_id=user_id,
+            agent_name=agent_name, language=language, tool_params=normalized_tool_params,
+            runtime_knowledge_tools=runtime_knowledge_tools, authorized_knowledge_tools=authorized_knowledge_tools,
+        )
 
     # Look up agent name for use in error messages.
     if runtime_knowledge_tools is not None:
@@ -194,12 +149,6 @@ async def create_tool_config_list(
             )
         )
 
-    # Agent name is optional for tool_params matching (matching uses tool identifiers only),
-    # but we include it in error messages so callers can identify which agent/tool caused a failure.
-    agent_info = search_agent_info_by_agent_id(
-        agent_id=agent_id, tenant_id=tenant_id, version_no=version_no
-    )
-    agent_name = agent_info.get("name") if agent_info else None
     agent_tool_overrides = _get_agent_tool_overrides(normalized_tool_params, agent_name)
 
     tool_keys_seen = set()
@@ -238,9 +187,6 @@ async def create_tool_config_list(
             if tool.get("class_name") == "IndependentAidpSearchTool"
             else override_params
         )
-        if portable_evaluation and tool.get("source") == "langchain" and tool.get("class_name") != "AidpSearchTool":
-            # The SDK invokes the plugin directly and does not use ToolConfig.params.
-            effective_override_params = None
         param_dict = _merge_tool_params(tool, effective_override_params)
         if tool.get("class_name") == "DeepSeekSearchTool":
             param_dict.pop("localization", None)
@@ -250,8 +196,7 @@ async def create_tool_config_list(
         is_shared_aidp = tool.get("class_name") == "AidpSearchTool"
         if is_shared_aidp:
             param_dict = shared_aidp_parameters(param_dict)
-            if not portable_evaluation:
-                param_dict.update(server_url=AIDP_SERVER_URL, api_key=AIDP_API_KEY, tenant_id=AIDP_TENANT_ID)
+            param_dict.update(server_url=AIDP_SERVER_URL, api_key=AIDP_API_KEY, tenant_id=AIDP_TENANT_ID)
 
         if tool.get("class_name") == "IndependentAidpSearchTool":
             if not param_dict.get("server_url") or not param_dict.get("api_key"):
@@ -260,7 +205,7 @@ async def create_tool_config_list(
                 )
 
         aidp_snapshot = None
-        if is_shared_aidp and not portable_evaluation:
+        if is_shared_aidp:
             try:
                 from ext_components.aidp.services.aidp_access_service import (
                     resolve_current_aidp_access,
@@ -294,27 +239,13 @@ async def create_tool_config_list(
             source=tool.get("source"),
             usage=tool.get("usage"),
         )
-        if portable_evaluation and tool_config.source == "mcp" and effective_override_params:
-            tool_config.metadata = {MCP_ARGUMENT_OVERRIDES: effective_override_params}
-        if portable_evaluation and tool_config.source == "local" and effective_override_params:
-            key = (
-                LOCAL_SEARCH_TUNING_METADATA
-                if effective_override_params.keys() <= LOCAL_SEARCH_TUNING_FIELDS.get(
-                    LOCAL_SDK_CLASS_NAMES.get(tool_config.class_name, tool_config.name), set(),
-                )
-                else LOCAL_PARAMETER_OVERRIDES_METADATA
-            )
-            tool_config.metadata = {key: effective_override_params}
-
-        if is_shared_aidp and portable_evaluation and (runtime_knowledge_tools is not None or scoped_knowledge_tool):
-            tool_config.metadata = {SCOPED_SHARED_AIDP_CATALOG_ID: tool.get("tool_id")}
-        elif is_shared_aidp and not portable_evaluation:
+        if is_shared_aidp:
             tool_config.metadata = restrict_aidp_access(param_dict["kds_list"], aidp_snapshot)
             langchain_tool = next((item for item in langchain_tools if item.name == tool_config.class_name), None)
             if langchain_tool is not None:
                 tool_config.metadata["langchain_tool"] = langchain_tool
 
-        if tool.get("class_name") == "IndependentAidpSearchTool" and not portable_evaluation:
+        if tool.get("class_name") == "IndependentAidpSearchTool":
             existing = (
                 tool_config.metadata if isinstance(tool_config.metadata, dict) else {}
             )
@@ -349,21 +280,8 @@ async def create_tool_config_list(
             if kb_overrides and "document_paths" in kb_overrides:
                 document_paths = kb_overrides.get("document_paths")
 
-        if portable_evaluation and EvaluationAnalysisTool.for_class_name(tool_config.class_name) is not None:
-            from management.services.agent.preparation.analysis import prepare_analysis_tool
-
-            if prepare_analysis_tool(tool_config, tenant_id):
-                tool_config_list.append(tool_config)
-                continue
-
         # special logic for search tools that may use reranking models
         if tool_config.class_name == "KnowledgeBaseSearchTool":
-            if portable_evaluation:
-                from management.services.agent.preparation.knowledge_search import prepare_knowledge_search
-
-                if prepare_knowledge_search(tool_config, user_id, tenant_id, document_paths):
-                    tool_config_list.append(tool_config)
-                    continue
             rerank = tool_config.params.get("rerank", False)
             rerank_model_name = tool_config.params.get("rerank_model_name", "")
             rerank_model = None
@@ -438,7 +356,7 @@ async def create_tool_config_list(
                     f"Please configure an embedding model for this knowledge base."
                 )
             tool_config.metadata["embedding_model"] = embedding_model
-        elif tool_config.class_name in LOCAL_RERANK_TOOL_CLASSES and not portable_evaluation:
+        elif tool_config.class_name in LOCAL_RERANK_TOOL_CLASSES:
             rerank = tool_config.params.get("rerank", False)
             rerank_model_name = tool_config.params.get("rerank_model_name", "")
             rerank_model = None
@@ -481,7 +399,7 @@ async def create_tool_config_list(
                 "storage_client": minio_client,
                 "validate_url_access": lambda urls: validate_urls_access(urls, user_id),
             }
-        elif tool_config.class_name in ["DownloadFromS3Tool", "UploadToS3Tool"] and not portable_evaluation:
+        elif tool_config.class_name in ["DownloadFromS3Tool", "UploadToS3Tool"]:
             tool_config.metadata = {
                 "minio_client": minio_client,
                 "user_id": user_id,

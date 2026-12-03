@@ -28,7 +28,7 @@ async def test_media_analysis_compiler_uses_model_reference_and_runtime_storage(
     from contracts.constants import environment
     from infrastructure.object_storage import client as storage
     from management.services.agent.preparation import tools
-    from management.services.model import adapter
+    from infrastructure import agent_preparation_analysis as analysis
     from runtime.agentos import prepared_analysis
 
     canonical_name = name
@@ -40,7 +40,7 @@ async def test_media_analysis_compiler_uses_model_reference_and_runtime_storage(
     mocker.patch.object(tools, "discover_langchain_tools", return_value=[])
     mocker.patch.object(tools, "_resolve_runtime_tool_records", return_value=[raw])
     mocker.patch.object(tools, "search_agent_info_by_agent_id", return_value={"name": "agent"})
-    lookup = mocker.patch.object(adapter, "get_model_by_model_id", return_value=model)
+    lookup = mocker.patch.object(analysis, "get_model_by_model_id", return_value=model)
     legacy_text = mocker.patch.object(tools, "get_llm_adapter")
     legacy_media = mocker.patch.object(tools, "get_vlm_adapter")
     tool, = await tools.create_tool_config_list(7, "tenant-a", "user-a", portable_evaluation=True)
@@ -80,16 +80,14 @@ async def test_media_analysis_compiler_uses_model_reference_and_runtime_storage(
 ])
 @pytest.mark.parametrize("aliased", [False, True])
 def test_media_analysis_refuses_invalid_model_before_adapter_creation(mocker, change, status, aliased):
-    from management.services.agent.preparation import analysis
-    from management.services.model import adapter
+    from infrastructure import agent_preparation_analysis as analysis
     from runtime.agentos import prepared_analysis
 
     record = model_record(model_id=9, model_type="vlm")
-    defaults = mocker.patch.object(adapter.tenant_config_manager, "get_model_config", return_value=record)
+    defaults = mocker.patch.object(analysis, "get_bound_model", return_value=record)
     tool = ToolConfig(name="tenant_image" if aliased else "analyze_image", class_name="AnalyzeImageTool", source="local", params={})
     assert analysis.prepare_analysis_tool(tool, "tenant-a")
-    defaults.assert_called_once()
-    assert defaults.call_args.kwargs["tenant_id"] == "tenant-a"
+    defaults.assert_called_once_with("tenant-a", "vlm")
     reference = agent_snapshot._export_analysis_binding(tool)
     result = {
         "gone": None, "other_tenant": record | {"tenant_id": "tenant-b"},
@@ -104,11 +102,10 @@ def test_media_analysis_refuses_invalid_model_before_adapter_creation(mocker, ch
 
 
 def test_media_analysis_keeps_missing_default_model(mocker):
-    from management.services.agent.preparation import analysis
-    from management.services.model import adapter
+    from infrastructure import agent_preparation_analysis as analysis
     from runtime.agentos import prepared_analysis
 
-    mocker.patch.object(adapter.tenant_config_manager, "get_model_config", return_value={})
+    mocker.patch.object(analysis, "get_bound_model", return_value={})
     tool = ToolConfig(name="analyze_video", class_name="AnalyzeVideoTool", source="local", params={})
     assert analysis.prepare_analysis_tool(tool, "tenant-a")
     reference = agent_snapshot._export_analysis_binding(tool)

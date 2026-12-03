@@ -1,10 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Shared read models for authorized knowledge search."""
 
+from contextlib import nullcontext
+
 from sqlalchemy import TIMESTAMP, BigInteger, Boolean, Column, Integer, Sequence, String, select
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from infrastructure.rdb.account_record import TenantGroupUser, UserTenant
+from infrastructure.rdb.account_record import UserTenant
 from infrastructure.rdb.base import TableBase
 
 
@@ -65,14 +67,14 @@ def read_knowledge_search_records(tenant_id: str, index_names: list[str]) -> lis
         return [dict(row) for row in session.execute(query).mappings()]
 
 
-def read_knowledge_search_actor(user_id: str) -> tuple[dict | None, list[int]]:
+def read_knowledge_search_actor(user_id: str, tenant_id: str) -> tuple[dict | None, list[int]]:
+    """Read the account role array, preferring membership in the signed tenant."""
+    from infrastructure.rdb.account_access import query_group_ids_by_user_in_tenant
     from infrastructure.rdb.client import get_db_session
 
     with get_db_session() as session:
-        membership = session.execute(select(UserTenant.tenant_id, UserTenant.user_role).where(
+        membership = session.execute(select(UserTenant.tenant_id, UserTenant.roles.label("user_roles")).where(
             UserTenant.user_id == user_id, UserTenant.delete_flag == "N",
-        )).mappings().first()
-        groups = session.scalars(select(TenantGroupUser.group_id).where(
-            TenantGroupUser.user_id == user_id, TenantGroupUser.delete_flag == "N",
-        )).all()
-        return dict(membership) if membership is not None else None, list(groups)
+        ).order_by((UserTenant.tenant_id == tenant_id).desc(), UserTenant.user_tenant_id)).mappings().first()
+        groups = query_group_ids_by_user_in_tenant(user_id, tenant_id, session_factory=lambda: nullcontext(session))
+        return dict(membership) if membership is not None else None, groups
