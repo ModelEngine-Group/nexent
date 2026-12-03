@@ -2,7 +2,7 @@
 
 import { QueryClient } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createDeletedAgentPlaceholder,
@@ -117,6 +117,74 @@ describe("findCachedHistoryAgentMeta", () => {
       agentName: "Gone",
       agentDeleted: true,
     });
+  });
+});
+
+describe("findCachedHistoryAgentMeta freshness aggregation", () => {
+  function seedGroup(
+    queryClient: QueryClient,
+    search: string,
+    group: AgentConversationGroup,
+    updatedAt: number
+  ) {
+    const now = vi.spyOn(Date, "now").mockReturnValue(updatedAt);
+    queryClient.setQueryData(["agentConversationGroups", search], {
+      pages: [
+        {
+          items: [group],
+          pinned_items: [],
+          included_items: [],
+          next_cursor: null,
+        },
+      ],
+      pageParams: [null],
+    });
+    now.mockRestore();
+  }
+
+  it("prefers the newest query when a stale search cache says live", () => {
+    const queryClient = new QueryClient();
+    seedGroup(
+      queryClient,
+      "old",
+      { ...deletedGroup(8, "Gone"), agent_deleted: false, agent_available: true },
+      1000
+    );
+    seedGroup(queryClient, "new", deletedGroup(8, "Gone"), 2000);
+
+    expect(findCachedHistoryAgentMeta(queryClient, 8)).toEqual({
+      agentName: "Gone",
+      agentDeleted: true,
+    });
+  });
+
+  it("takes the newest value even when it flips back to live", () => {
+    const queryClient = new QueryClient();
+    seedGroup(queryClient, "old", deletedGroup(8, "Gone"), 1000);
+    seedGroup(
+      queryClient,
+      "new",
+      { ...deletedGroup(8, "Gone"), agent_deleted: false, agent_available: true },
+      2000
+    );
+
+    expect(findCachedHistoryAgentMeta(queryClient, 8)).toEqual({
+      agentName: "Gone",
+      agentDeleted: false,
+    });
+  });
+
+  it("breaks equal timestamps conservatively toward deleted", () => {
+    const queryClient = new QueryClient();
+    seedGroup(
+      queryClient,
+      "live",
+      { ...deletedGroup(8, "Gone"), agent_deleted: false, agent_available: true },
+      1000
+    );
+    seedGroup(queryClient, "deleted", deletedGroup(8, "Gone"), 1000);
+
+    expect(findCachedHistoryAgentMeta(queryClient, 8)?.agentDeleted).toBe(true);
   });
 });
 

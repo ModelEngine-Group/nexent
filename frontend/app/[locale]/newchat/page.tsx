@@ -775,16 +775,14 @@ const HomeContent: FC<{
   // can update the selected Agent before the runtime leaves the old thread.
   const deletedHistoryMeta = useDeletedHistoryAgentMeta(queryClient, activeAgentId);
   useEffect(() => {
-    if (
-      !shouldRestoreAgentRef.current ||
-      !activeThreadId ||
-      agents.length === 0
-    )
-      return;
+    if (!shouldRestoreAgentRef.current || !activeThreadId) return;
 
     const agentId = activeAgentId;
     if (agentId === undefined || agentId === null) return;
 
+    // Live-agent matching needs the selectable list; when the last published
+    // Agent was deleted the list is empty, but a confirmed-deleted Agent must
+    // still restore its history read-only via a placeholder.
     const matchedAgent = agents.find((agent) => agent.id === String(agentId));
     if (matchedAgent) {
       setSelectedAgent((current) =>

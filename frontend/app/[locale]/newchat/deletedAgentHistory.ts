@@ -96,27 +96,39 @@ function groupsFromCacheData(data: unknown): AgentConversationGroup[] {
 
 /**
  * Look up a history group's Agent label/deletion flag from the cached group
- * queries (regular pages and the active-group include). Returns undefined when
- * the group is not cached yet.
+ * queries (regular pages and the active-group include). Aggregates every cached
+ * entry for the Agent and keeps the most recently updated one, so a stale search
+ * cache cannot mask a newer query; on equal timestamps a deleted flag wins to
+ * stay conservatively read-only. Returns undefined when the group is not cached.
  */
 export function findCachedHistoryAgentMeta(
   queryClient: QueryClient,
   agentId: number
 ): HistoryAgentSelectionMeta | undefined {
+  let best: { meta: HistoryAgentSelectionMeta; updatedAt: number } | undefined;
   for (const key of GROUP_QUERY_KEYS) {
     const entries = queryClient.getQueriesData<unknown>({ queryKey: [key] });
-    for (const [, data] of entries) {
+    for (const [queryKey, data] of entries) {
+      const updatedAt = queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0;
       for (const group of groupsFromCacheData(data)) {
-        if (group.agent_id === agentId) {
-          return {
-            agentName: group.agent_name,
-            agentDeleted: group.agent_deleted,
-          };
+        if (group.agent_id !== agentId) continue;
+        const meta: HistoryAgentSelectionMeta = {
+          agentName: group.agent_name,
+          agentDeleted: group.agent_deleted,
+        };
+        if (
+          !best ||
+          updatedAt > best.updatedAt ||
+          (updatedAt === best.updatedAt &&
+            meta.agentDeleted &&
+            !best.meta.agentDeleted)
+        ) {
+          best = { meta, updatedAt };
         }
       }
     }
   }
-  return undefined;
+  return best?.meta;
 }
 
 /**
