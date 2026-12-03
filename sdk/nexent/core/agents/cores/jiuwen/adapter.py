@@ -36,6 +36,7 @@ from nexent.core.agents.cores.jiuwen.parallel import (
 from nexent.core.agents.cores.jiuwen.tool_tracing import record_tool_result, tool_execution_trace
 from nexent.core.agents.resources.monitoring import _is_retriever_tool, _wrap_tool_with_monitoring
 from nexent.core.agents.resources.provider import AgentResources
+from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
 from nexent.core.concurrency import ManagedTaskSpec, RunCancellationScope
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.tools.prompt_registry import PromptToolPolicySnapshot, filter_effective_prompt_tools
@@ -106,7 +107,8 @@ class JiuwenAdapter(AgentCoreAdapter):
         self.events.artifact_output = self.artifact_output
         self._active_resource = ContextVar("jiuwen_resource", default=None)
         self._skill_result_name = None
-        self._pending_skill_results = {}
+        self._tool_result_rail_enabled = False
+        self._pending_tool_results = {}
         self._child_context = ContextVar("jiuwen_child_context", default=(None, None))
         self._run_completed = False
         self.tool_configs = []
@@ -265,37 +267,54 @@ class JiuwenAdapter(AgentCoreAdapter):
                     yield
                 except BaseException as error:
                     diagnostic = self._resource_failure(error, source, name)
-                    result = (public_error(diagnostic, self.run_info.observer.lang).safe_message
-                              if diagnostic else "Cancelled")
-                    if diagnostic is None or not self._defer_skill_result(self._active_resource.get(), result, diagnostic):
-                        self.events.tool_result(
-                            call_id, provider_id, result, is_error=diagnostic is not None,
-                            error=diagnostic, parent_call_id=parent_call_id,
-                        )
-                        if self.context_bridge is not None:
-                            self.context_bridge.completed_tool(
-                                name, "Resource failed", call_id, provider_call_id=provider_id,
-                                parent_call_id=parent_call_id)
+                    public_output = error.public_message if isinstance(error, SandboxCallbackPublicError) else None
+                    if diagnostic is None:
+                        result = "Cancelled"
+                    elif public_output:
+                        result = public_output
+                    else:
+                        result = public_error(diagnostic, self.run_info.observer.lang).safe_message
+                    if diagnostic is None or not self._defer_tool_result(
+                        self._active_resource.get(), result, diagnostic,
+                    ):
+                        self._publish_tool_result(self._active_resource.get(), result, diagnostic)
                     raise
         finally:
             self._active_resource.reset(token)
 
-    def _defer_skill_result(self, resource, result, diagnostic):
-        call_id, provider_id, name, _, parent_call_id = resource
-        if name != self._skill_result_name or not provider_id or parent_call_id is not None:
+    def _defer_tool_result(self, resource, result, diagnostic):
+        _, provider_id, name, _, parent_call_id = resource
+        if not self._tool_result_rail_enabled or not provider_id or parent_call_id is not None:
             return False
-        self._pending_skill_results[provider_id] = call_id, name, result, diagnostic
+        if diagnostic is None and name != self._skill_result_name:
+            return False
+        self._pending_tool_results[provider_id, name] = resource, result, diagnostic
         return True
 
-    def _publish_skill_result(self, provider_id, rendered_result):
-        pending = self._pending_skill_results.pop(provider_id, None)
+    def _complete_native_tool_result(self, provider_id, name, message):
+        pending = self._pending_tool_results.pop((provider_id, name), None)
         if pending is None:
             return
-        call_id, name, fallback, diagnostic = pending
-        content = fallback if rendered_result is None else rendered_result
-        self.events.tool_result(call_id, provider_id, content, is_error=diagnostic is not None, error=diagnostic)
+        resource, result, diagnostic = pending
+        if message is not None:
+            if diagnostic is None:
+                content = message.content
+                result = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False, default=str)
+            else:
+                # Use the same caller-visible failure that the conversation records.
+                message.content = result
+        self._publish_tool_result(resource, result, diagnostic)
+
+    def _publish_tool_result(self, resource, result, diagnostic):
+        call_id, provider_id, name, _, parent_call_id = resource
+        self.events.tool_result(
+            call_id, provider_id, result, is_error=diagnostic is not None,
+            error=diagnostic, parent_call_id=parent_call_id,
+        )
         if self.context_bridge is not None:
-            self.context_bridge.completed_tool(name, content, call_id, provider_call_id=provider_id)
+            self.context_bridge.completed_tool(
+                name, result, call_id, provider_call_id=provider_id, parent_call_id=parent_call_id,
+            )
 
     def _resource_source(self, name):
         if any((tool.name or tool.class_name) == name and tool.source == "mcp" for tool in self.tool_configs):
@@ -374,6 +393,8 @@ class JiuwenAdapter(AgentCoreAdapter):
         is_error = isinstance(failure_value, dict) and (
             failure_value.get("success") is False or failure_value.get("isError") is True
             or failure_value.get("status") in ("error", "failed")
+            or (failure_value.get("success") is not True and failure_value.get("status") != "success"
+                and isinstance(failure_value.get("error"), str) and bool(failure_value["error"]))
         )
         if active is not None:
             rendered = result if isinstance(result, str) else json.dumps(value, ensure_ascii=False, default=str)
@@ -382,13 +403,9 @@ class JiuwenAdapter(AgentCoreAdapter):
                 self._resource_failure(RuntimeError("Resource returned failure"), active[3], active[2])
                 if is_error else None
             )
-            if self._defer_skill_result(active, rendered, diagnostic):
-                # The Skill rail publishes the only result for this call.
+            if self._defer_tool_result(active, rendered, diagnostic):
                 return
-            self.events.tool_result(*active[:2], rendered, is_error, error=diagnostic, parent_call_id=active[4])
-            if self.context_bridge is not None:
-                self.context_bridge.completed_tool(
-                    active[2], rendered, active[0], provider_call_id=active[1], parent_call_id=active[4])
+            self._publish_tool_result(active, rendered, diagnostic)
         # Keep legacy side channels for artifacts and existing consumers.
         log_text = str(result)
         if workflow_output:
@@ -513,15 +530,16 @@ class JiuwenAdapter(AgentCoreAdapter):
                 self._tool_card(name=reader.name, description=reader.description, input_params=_tool_schema(reader.inputs)),
                 self._business_handler(reader.name, reader.forward),
             ))
+        from nexent.core.agents.cores.jiuwen.tool_results import ToolResultRail
+
         rails = self._skill_rails()
+        rails.append(ToolResultRail(self._complete_native_tool_result))
+        self._tool_result_rail_enabled = True
         for tool in self.tool_configs:
             if tool.source == "builtin" and tool.class_name == "RunSkillScriptTool":
                 name = tool.name or "run_skill_script"
                 if name in self.business_tools:
-                    from nexent.core.agents.cores.jiuwen.skills import SkillResultRail
-
                     self._skill_result_name = name
-                    rails.append(SkillResultRail(name, self._publish_skill_result))
                     break
         model = self._create_model()
         from nexent.core.agents.cores.jiuwen.context import JiuwenContextBridge
@@ -877,6 +895,7 @@ class JiuwenAdapter(AgentCoreAdapter):
 
     def _bind_text_executor(self):
         from openjiuwen.core.foundation.tool import LocalFunction
+        from smolagents.agents import AgentError
 
         from nexent.core.agents.cores.jiuwen.protocol import EXECUTION_TOOL, NATIVE_EXECUTION_TOOL
         from nexent.core.agents.sandbox.config import SandboxConfig
@@ -890,7 +909,15 @@ class JiuwenAdapter(AgentCoreAdapter):
             # The sandbox lane waits on the run loop, never on another sandbox execution.
             # Native and text calls share the exact ability, including MCP deadlines/identity.
             executor.send_tools(self.resource_bridge.bindings())
-            output = _execute_with_tool_context(executor, code)
+            try:
+                output = _execute_with_tool_context(executor, code)
+            except AgentError as error:
+                logs = getattr(error, "execution_logs", None)
+                if not isinstance(logs, str):
+                    raise
+                # The kernel supplies partial stdout/stderr and the execution error.
+                detail = f"{logs}\n\n{error}" if logs else str(error)
+                raise SandboxCallbackPublicError(detail) from error
             return json.dumps({"output": str(output.output), "logs": output.logs,
                                "is_final_answer": output.is_final_answer}, ensure_ascii=False)
 
@@ -1204,6 +1231,8 @@ class JiuwenAdapter(AgentCoreAdapter):
                 try:
                     await Runner.release(self.session_id)
                 finally:
+                    for provider_id, name in tuple(self._pending_tool_results):
+                        self._complete_native_tool_result(provider_id, name, None)
                     if self.native_agent is not None:
                         remove_run_abilities(self.native_agent)
 

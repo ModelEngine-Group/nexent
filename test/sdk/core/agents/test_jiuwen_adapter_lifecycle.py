@@ -72,6 +72,10 @@ async def test_stream_exit_always_closes_stream_session_and_owned_tools(adapter,
             if ending == "stop_event":
                 adapter.run_info.stop_event.set()
                 await asyncio.sleep(.2)
+            if ending == "release_error":
+                adapter._tool_result_rail_enabled = True
+                with adapter._observe_tool("owned-tool", {}, provider_call_id="provider-failure"):
+                    adapter._resource_result('{"error": "Tool output before session release"}')
             yield {"type": "answer", "content": "Completed"}
         finally:
             closed.append(True)
@@ -99,6 +103,12 @@ async def test_stream_exit_always_closes_stream_session_and_owned_tools(adapter,
     queued = [json.loads(event) for event in adapter.run_info.observer.message_query]
     assert queued[0]["type"] == ProcessType.AGENT_NEW_RUN.value
     assert queued[1]["type"] == ProcessType.OTHER.value
+    if ending == "release_error":
+        result, = [event for event in queued if event["type"] == ProcessType.TOOL_RESULT.value]
+        assert result["provider_call_id"] == "provider-failure"
+        assert result["is_error"] is True
+        assert json.loads(result["result"]) == {"error": "Tool output before session release"}
+        assert not adapter._pending_tool_results
 
 
 @pytest.mark.parametrize("state,expected", [("completed", "completed"), ("failed", "failed"),
