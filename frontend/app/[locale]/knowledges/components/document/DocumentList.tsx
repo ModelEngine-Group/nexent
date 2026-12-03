@@ -82,6 +82,7 @@ import { useGroupDetails, useGroupList } from "@/hooks/group/useGroupList";
 import DocumentStatus from "./DocumentStatus";
 import DocumentChunk from "./DocumentChunk";
 import UploadArea from "../upload/UploadArea";
+import UploadFormatsPopover from "../upload/UploadFormatsPopover";
 import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
 import TagChips from "@/components/tag/TagChips";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
@@ -936,6 +937,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                     isUploading={isUploading}
                     disabled={uploadStorageBlocked || !knowledgeBaseId}
                     modelMismatch={modelMismatch}
+                    triggerSuffix={<UploadFormatsPopover />}
                     renderTrigger={({ disabled, loading }) => (
                       <Tooltip
                         title={
@@ -948,6 +950,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                         <span className="inline-flex">
                           <Button
                             type="primary"
+                            className="!rounded-r-none"
                             icon={<Upload size={16} aria-hidden />}
                             disabled={disabled}
                             loading={loading}
@@ -1109,25 +1112,8 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
 
             <div
               className={documentListClassName}
-              onDragOver={(e) => {
-                if (!isCreatingMode && knowledgeBaseName) {
-                  return;
-                }
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-              onDragEnter={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-              onDragLeave={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => event.preventDefault()}
             >
               {showChunk ? (
                 <div className="flex h-[65vh] min-h-96 flex-col">
@@ -1670,6 +1656,31 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                 </div>
               )}
             </div>
+
+            {!isCreatingMode &&
+              !showChunk &&
+              !isDataMate &&
+              !isReadOnlyMode &&
+              knowledgeBaseId && (
+                <div className="mt-3">
+                  <UploadArea
+                    ref={uploadAreaRef}
+                    indexName={knowledgeBaseId}
+                    onFileSelect={onFileSelect}
+                    onUpload={onUpload}
+                    isUploading={isUploading}
+                    disabled={uploadStorageBlocked}
+                    disabledMessage={
+                      uploadStorageBlocked
+                        ? uploadStorageBlockedMessage ||
+                          t("quota.uploadBlocked")
+                        : undefined
+                    }
+                    componentHeight={uploadHeight}
+                    modelMismatch={modelMismatch}
+                  />
+                </div>
+              )}
 
             {!isCreatingMode && isDataMate && (
               <p className="pt-3 text-sm text-[var(--color-text-secondary)]">

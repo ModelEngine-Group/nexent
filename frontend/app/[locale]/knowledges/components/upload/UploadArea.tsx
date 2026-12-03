@@ -14,6 +14,7 @@ import type { UploadFile, UploadProps, RcFile } from "antd/es/upload/interface";
 import { App, Upload } from "antd";
 
 import { NAME_CHECK_STATUS } from "@/const/agentConfig";
+import { KNOWLEDGE_BASE_UPLOAD_EXTENSIONS } from "@/const/knowledgeBase";
 import log from "@/lib/logger";
 import {
   checkKnowledgeBaseName,
@@ -46,6 +47,7 @@ interface UploadAreaProps {
     disabled: boolean;
     loading: boolean;
   }) => React.ReactNode;
+  triggerSuffix?: React.ReactNode;
 }
 
 export interface UploadAreaRef {
@@ -69,6 +71,7 @@ const UploadArea = forwardRef<UploadAreaRef, UploadAreaProps>(
       modelMismatch = false,
       onNameStatusChange,
       renderTrigger,
+      triggerSuffix,
     },
     ref
   ) => {
@@ -279,8 +282,7 @@ const UploadArea = forwardRef<UploadAreaRef, UploadAreaProps>(
       fileList,
       onChange: handleChange,
       customRequest: handleCustomRequest,
-      accept:
-        ".pdf,.doc,.docx,.pptx,.xlsx,.md,.txt,.csv,.json,.epub,.xml,.html",
+      accept: KNOWLEDGE_BASE_UPLOAD_EXTENSIONS.join(","),
       showUploadList: true,
       disabled: disabled,
       progress: {
@@ -308,13 +310,16 @@ const UploadArea = forwardRef<UploadAreaRef, UploadAreaProps>(
       const triggerDisabled =
         disabled || loading || !isKnowledgeBaseReady || modelMismatch;
       return (
-        <Upload
-          {...uploadProps}
-          disabled={triggerDisabled}
-          showUploadList={false}
-        >
-          {renderTrigger({ disabled: triggerDisabled, loading })}
-        </Upload>
+        <span className="inline-flex items-center">
+          <Upload
+            {...uploadProps}
+            disabled={triggerDisabled}
+            showUploadList={false}
+          >
+            {renderTrigger({ disabled: triggerDisabled, loading })}
+          </Upload>
+          {triggerSuffix}
+        </span>
       );
     }
 

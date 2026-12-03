@@ -436,7 +436,7 @@ describe("knowledge base detail", () => {
     expect(screen.getByDisplayValue("Existing summary")).toBeVisible();
   });
 
-  it("uploads from the header without rendering a drop zone below the table", async () => {
+  it("uploads from the header and keeps the formats arrow separate", async () => {
     const onUpload = vi
       .fn<(files: File[]) => Promise<void>>()
       .mockResolvedValue(undefined);
@@ -448,13 +448,54 @@ describe("knowledge base detail", () => {
     const input =
       container.querySelector<HTMLInputElement>('input[type="file"]')!;
     const click = vi.spyOn(input, "click");
+    const formats = screen.getByRole("button", {
+      name: "knowledgeBase.upload.formats.title",
+    });
+    fireEvent.click(formats);
+    expect(formats).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText(".ppt .pptx")).toBeInTheDocument();
+    expect(screen.getByText(".xlsx")).toBeInTheDocument();
+    expect(
+      screen.getByText("knowledgeBase.upload.formats.scannedPdf")
+    ).toBeInTheDocument();
+    expect(input.accept.split(",")).toContain(".ppt");
+    expect(input.accept.split(",")).not.toContain(".xls");
+    expect(click).not.toHaveBeenCalled();
+    fireEvent.keyDown(formats, { key: "Escape" });
+    expect(formats).toHaveAttribute("aria-expanded", "false");
+
     fireEvent.click(button);
     expect(click).toHaveBeenCalledOnce();
-    expect(screen.queryByText("knowledgeBase.upload.dragHint")).toBeNull();
 
-    const note = new File(["notes"], "notes.txt", { type: "text/plain" });
-    fireEvent.change(input, { target: { files: [note] } });
-    await waitFor(() => expect(onUpload).toHaveBeenCalledWith([note]));
+    const slides = new File(["slides"], "slides.PPT");
+    fireEvent.change(input, { target: { files: [slides] } });
+    await waitFor(() => expect(onUpload).toHaveBeenCalledWith([slides]));
+  });
+
+  it("uploads through the restored drop zone below the document table", async () => {
+    const onUpload = vi
+      .fn<(files: File[]) => Promise<void>>()
+      .mockResolvedValue(undefined);
+    renderDetail("EDIT", onUpload);
+    const hint = await screen.findByText("knowledgeBase.upload.dragHint");
+    expect(screen.getByRole("table").compareDocumentPosition(hint)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    const zone = hint.closest(".ant-upload-drag")!;
+    const input = zone.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const click = vi.spyOn(input, "click");
+    fireEvent.click(hint);
+    expect(click).toHaveBeenCalledOnce();
+
+    const document = new File(["notes"], "notes.txt", { type: "text/plain" });
+    const unsupported = new File(["old spreadsheet"], "legacy.xls", {
+      type: "application/vnd.ms-excel",
+    });
+    const dataTransfer = { types: ["Files"], files: [document, unsupported] };
+    fireEvent.drop(hint, { dataTransfer });
+    await waitFor(() =>
+      expect(onUpload).toHaveBeenCalledExactlyOnceWith([document])
+    );
   });
 
   it("keeps the summary readable without exposing upload, delete or edit for read-only access", async () => {
