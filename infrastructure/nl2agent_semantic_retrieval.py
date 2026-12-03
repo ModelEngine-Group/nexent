@@ -15,11 +15,12 @@ from contracts.constants.environment import NL2AGENT_EMBEDDING_MIN_SIMILARITY
 from contracts.nl2agent_resources import (
     MAX_CANDIDATES_PER_RECALL_ROUTE, RESOURCE_PREPARATION_TIMEOUT, RESOURCE_SEARCH_TIMEOUT,
 )
-from management.services.conversation.nl2agent_resource_index import (
+from infrastructure.nl2agent_resource_index import (
     FILTER_BATCH_SIZE, AsyncResourceSearch, ResourceIndex, digest, map_search_jobs, projection,
 )
-from management.services.configuration.tenant.settings import tenant_config_manager
-from management.services.model.resolver import create_embedding_model
+from infrastructure.knowledge_search import embedding_adapter_spec
+from infrastructure.model_adapter import build_adapter_fresh
+from infrastructure.rdb.model_bindings import get_bound_model
 
 BATCH_SIZE = 8
 PREPARATION_TIMEOUT = RESOURCE_PREPARATION_TIMEOUT
@@ -74,8 +75,13 @@ def validate_vectors(values, count: int, dimension: int | None = None) -> list[l
     return result
 
 
+def create_embedding_model(config: dict):
+    model, modality, slot = embedding_adapter_spec(config)
+    return build_adapter_fresh(model, modality, slot, None)
+
+
 def _resolve(tenant_id):
-    config = tenant_config_manager.get_model_config(key="EMBEDDING_ID", tenant_id=tenant_id)
+    config = get_bound_model(tenant_id, "embedding")
     if not isinstance(config, dict) or not config.get("model_id"):
         return None
     if config.get("model_type") not in ("embedding", "multi_embedding"):

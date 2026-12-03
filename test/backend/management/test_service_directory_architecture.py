@@ -13,7 +13,6 @@ MANAGEMENT_SERVICES = BACKEND_ROOT / "management" / "services"
 
 MIGRATED_MODULES = {
     'agent/nl2agent_receipts.py',
-    'conversation/nl2agent_resource_index.py',
     'agent/a2a/adapter.py',
     'agent/a2a/catalog.py',
     'agent/a2a/http_client.py',

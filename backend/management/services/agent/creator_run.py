@@ -38,7 +38,7 @@ async def _creator_frames(response, payload, actor):
             async for frame in frames:
                 yield frame
         return
-    from services.nl2agent_retrieval_progress import clear_progress, read_progress
+    from infrastructure.redis.nl2agent_retrieval_progress import clear_progress, read_progress
     from services.nl2agent_state_service import ResourceScope
 
     scope = ResourceScope(actor.tenant_id, actor.user_id, payload.agent_id,

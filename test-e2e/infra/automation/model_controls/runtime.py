@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
+from functools import partial
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -20,7 +21,7 @@ from fastapi.testclient import TestClient
 
 from management.api.agent import creator as agent_creator_api, nl2agent_callback as callback_api
 from management.services.agent import nl2agent_callback
-from runtime.agentos import prepared_agent_creator
+from runtime.agentos import nl2agent_draft_tools, prepared_agent_creator
 from contracts.constants import environment
 from management.api.skill import creation as skill_app_creation
 from management.clients.agentos import AgentOSClient
@@ -155,6 +156,7 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
             if agent_app_execution is not None:
                 monkeypatch.setattr(agent_app_execution, "runtime_thread_manager", manager)
             monkeypatch.setattr(ephemeral, "runtime_thread_manager", manager)
+            monkeypatch.setattr(nl2agent_draft_tools, "runtime_thread_manager", manager)
             for name, module in list(sys.modules.items()):
                 if name.startswith(("services.", "management.", "tool_collection.")) and getattr(module, "runtime_thread_manager", None) is runtime_thread_manager:
                     monkeypatch.setattr(module, "runtime_thread_manager", manager)
@@ -220,9 +222,14 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
             app.include_router(callback_api.router, prefix="/api")
             grants = {}
             monkeypatch.setattr(nl2agent_callback, "get_db_session", storage["sessions"])
-            monkeypatch.setattr(nl2agent_callback, "get_redis_client", lambda: SimpleNamespace(
+            grant_client = SimpleNamespace(
                 set=lambda key, value, **_: grants.setdefault(key, value),
                 get=grants.get, delete=lambda key: grants.pop(key, None),
+            )
+            monkeypatch.setattr(nl2agent_callback, "get_redis_client", lambda: grant_client)
+            monkeypatch.setattr(nl2agent_draft_tools, "load_nl2agent_tool_grant", partial(
+                nl2agent_draft_tools.load_nl2agent_tool_grant,
+                redis_client=lambda: grant_client, sessions=storage["sessions"],
             ))
             app.include_router(skill_app_creation.skill_creator_router, prefix="/api")
             runtime = FastAPI(root_path="/api")

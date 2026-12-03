@@ -13,8 +13,6 @@ FLAT_SERVICE_MODULES = {
     "nl2agent_knowledge_recommendations",
     "nl2agent_prompt_service",
     "nl2agent_resource_flow",
-    "nl2agent_retrieval_progress",
-    "nl2agent_semantic_retrieval",
     "nl2agent_state_service",
 }
 

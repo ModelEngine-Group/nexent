@@ -83,7 +83,7 @@ async def test_cached_batch_is_reauthorized_before_disclosure(mocker):
 
 
 async def test_cached_batch_rejects_changed_alias_or_capability_text(mocker):
-    from services import nl2agent_semantic_retrieval as semantic
+    from infrastructure import nl2agent_semantic_retrieval as semantic
     scope = ResourceScope("tenant", "a", 1, "c", "r")
     resource = {"candidate_ref": "tool:1", "resource_type": "tool", "source": "LOCAL_TOOL",
                 "name": "search", "description": "Search", "installed": True, "descriptions": ["Old capability"]}

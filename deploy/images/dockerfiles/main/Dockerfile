@@ -132,8 +132,6 @@ COPY backend/services/__init__.py \
     backend/services/nl2agent_knowledge_recommendations.py \
     backend/services/nl2agent_prompt_service.py \
     backend/services/nl2agent_resource_flow.py \
-    backend/services/nl2agent_retrieval_progress.py \
-    backend/services/nl2agent_semantic_retrieval.py \
     backend/services/nl2agent_state_service.py /opt/backend/services/
 COPY backend/tool_collection/mcp /opt/backend/tool_collection/mcp
 COPY backend/mcp /opt/backend/mcp

@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from services import nl2agent_semantic_retrieval as retrieval
+from infrastructure import nl2agent_semantic_retrieval as retrieval
 from test.backend.services.test_nl2agent_semantic_retrieval import environment, resource
 
 

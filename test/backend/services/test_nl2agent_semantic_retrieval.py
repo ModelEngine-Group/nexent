@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from services import nl2agent_semantic_retrieval as retrieval
+from infrastructure import nl2agent_semantic_retrieval as retrieval
 from services.nl2agent_state_service import ResourceScope
 
 
@@ -82,7 +82,7 @@ def environment(mocker):
         return client
     mocker.patch.object(retrieval, "AsyncResourceSearch", side_effect=async_index_factory)
     config = {"model_id": 7, "model_name": "embedding", "model_type": "embedding", "api_key": "private"}
-    mocker.patch.object(retrieval.tenant_config_manager, "get_model_config", return_value=config)
+    mocker.patch.object(retrieval, "get_bound_model", return_value=config)
     adapter = MagicMock()
     adapter.get_embeddings.side_effect = lambda inputs, **kw: [[1.0, 0.0] for _ in inputs]
     mocker.patch.object(retrieval, "create_embedding_model", return_value=adapter)
@@ -108,7 +108,7 @@ async def test_cache_reuses_resources_but_query_is_fresh(environment):
 
 
 async def test_no_model_does_not_build_adapter(environment, mocker):
-    mocker.patch.object(retrieval.tenant_config_manager, "get_model_config", return_value={})
+    mocker.patch.object(retrieval, "get_bound_model", return_value={})
     builder = mocker.patch.object(retrieval, "create_embedding_model")
     assert await retrieval.resolve_model("tenant") is None
     builder.assert_not_called()
@@ -123,10 +123,10 @@ async def test_provider_error_is_not_silently_empty(environment):
 
 
 def test_progress_is_scoped_bounded_and_safe(mocker):
-    from services.nl2agent_retrieval_progress import ProgressPublisher, read_progress
+    from infrastructure.redis.nl2agent_retrieval_progress import ProgressPublisher, read_progress
     client = MagicMock()
     client.incr.return_value = 1
-    mocker.patch("services.nl2agent_retrieval_progress.get_redis_client", return_value=client)
+    mocker.patch("infrastructure.redis.nl2agent_retrieval_progress.get_redis_client", return_value=client)
     scope = ResourceScope("tenant", "user", 1, "2", "run")
     publisher = ProgressPublisher(scope)
     publisher.publish("preparing_embeddings", 1, 4)

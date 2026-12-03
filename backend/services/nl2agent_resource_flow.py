@@ -26,8 +26,8 @@ from contracts.nl2agent_resources import (
     VerificationCheck,
 )
 from management.services.agent import nl2agent as legacy
-from services import nl2agent_semantic_retrieval as semantic
-from services.nl2agent_retrieval_progress import ProgressPublisher
+from infrastructure import nl2agent_semantic_retrieval as semantic
+from infrastructure.redis.nl2agent_retrieval_progress import ProgressPublisher
 from services.nl2agent_state_service import (
     ResourceScope,
     ResourceState,
