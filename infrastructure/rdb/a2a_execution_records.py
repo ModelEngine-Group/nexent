@@ -173,3 +173,78 @@ def read_external_agent_bindings(
     with get_db_session() as session:
         rows = session.execute(statement).mappings()
         return {row["external_agent_id"]: dict(row) for row in rows}
+
+
+class A2AServerAgent(TableBase):
+    """
+    Local agents registered as A2A Server endpoints.
+    Exposes Agent Cards for external A2A callers.
+    """
+    __tablename__ = "ag_a2a_server_agent_t"
+    __table_args__ = {"schema": SCHEMA}
+
+    id = Column(BigInteger, primary_key=True,
+                autoincrement=True, doc=_PRIMARY_KEY_DOC)
+
+    # Link to local agent
+    agent_id = Column(Integer, nullable=False, doc="Local agent ID")
+
+    # Ownership
+    user_id = Column(String(100), nullable=False, doc="Owner user ID")
+    tenant_id = Column(String(100), nullable=False, doc=_TENANT_ID_DOC)
+
+    # Generated endpoint ID
+    endpoint_id = Column(String(64), unique=True,
+                         nullable=False, doc="Generated endpoint ID")
+
+    # Basic info (extracted from local agent, can be overridden)
+    name = Column(String(255), nullable=False,
+                  doc="Agent name exposed in Agent Card")
+    description = Column(Text, doc="Agent description exposed in Agent Card")
+    version = Column(String(50), doc="Agent version exposed in Agent Card")
+
+    # Primary endpoint URL (http-json-rpc by default)
+    agent_url = Column(
+        String(512), doc="Primary A2A endpoint URL (http-json-rpc by default)")
+
+    # Capabilities
+    streaming = Column(Boolean, default=False,
+                       doc="Whether this agent supports SSE streaming")
+
+    # All supported interfaces (A2A 1.0 compliant)
+    # Format: [{protocolBinding, url, protocolVersion}, ...]
+    supported_interfaces = Column(
+        JSON, doc="All supported interfaces: [{protocolBinding, url, protocolVersion}, ...]")
+
+    # Agent Card customization (partial overrides only)
+    card_overrides = Column(
+        JSON, doc="User customizations for Agent Card (partial override)")
+
+    # A2A Server status
+    is_enabled = Column(Boolean, default=False,
+                        doc="Whether A2A Server is enabled for this agent")
+
+    # Raw Agent Card (generated from settings, for debugging)
+    raw_card = Column(JSON, doc="Generated Agent Card JSON (for debugging)")
+
+    # Publishing timestamps
+    published_at = Column(TIMESTAMP(timezone=False),
+                          doc="Timestamp when A2A Server was last enabled")
+    unpublished_at = Column(TIMESTAMP(timezone=False),
+                            doc="Timestamp when A2A Server was disabled")
+
+
+def read_published_a2a_endpoint(endpoint_id: str, tenant_id: str) -> dict | None:
+    """Resolve a published endpoint visible to the signed API-key tenant."""
+    from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+    from infrastructure.rdb.client import get_db_session
+
+    endpoint = A2AServerAgent
+    statement = select(endpoint.agent_id, endpoint.version, endpoint.is_enabled).where(
+        endpoint.endpoint_id == endpoint_id,
+        endpoint.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)),
+        endpoint.delete_flag != "Y",
+    )
+    with get_db_session() as session:
+        row = session.execute(statement).mappings().first()
+        return dict(row) if row is not None else None

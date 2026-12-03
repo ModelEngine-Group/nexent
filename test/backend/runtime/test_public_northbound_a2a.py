@@ -6,19 +6,23 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from starlette.responses import JSONResponse, StreamingResponse
-
-from contracts.agentos import PreparedEphemeralRun
+from contracts.agentos import PreparedEphemeralRun, PreparedEvaluationRun
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
+from contracts.errors.exceptions import RuntimeServiceUnavailableError
 from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
 from gateway.identity.middleware import GatewayIdentityMiddleware
-from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import a2a_ingress
+from runtime.agentos import a2a_ingress, a2a_preparation
 from runtime.api import northbound_a2a
+from starlette.responses import JSONResponse, StreamingResponse
+
+from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.rdb.a2a_task_records import (
+    A2ATaskTerminalError,
+    A2ATaskUnavailableError,
+)
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
@@ -71,7 +75,7 @@ def runtime(monkeypatch):
         return await operation(*args, **kwargs)
 
     monkeypatch.setattr(a2a_ingress, "run_blocking", storage)
-    monkeypatch.setattr(northbound_a2a, "_management_client", lambda: manager)
+    monkeypatch.setattr(northbound_a2a, "prepare_northbound_a2a", manager.prepare_northbound_a2a)
     monkeypatch.setattr(a2a_ingress, "open_ephemeral_run", open_run)
     return manager, snapshot, open_run, lifecycle
 
@@ -109,7 +113,7 @@ def test_a2a_execution_uses_runtime_and_projects_the_result(client, runtime, pre
         assert data["task"]["status"]["state"] == "TASK_STATE_COMPLETED"
         assert "answer" in response.text
     manager.prepare_northbound_a2a.assert_awaited_once_with(
-        NorthboundA2APrepare(endpoint_id="agent", message=MESSAGE, token_id=9), "actor", "tenant",
+        NorthboundA2APrepare(endpoint_id="agent", message=MESSAGE, token_id=9), ACTOR,
     )
     assert open_run.await_args.args[1:] == (snapshot, ACTOR)
     assert lifecycle == ["open", "close"]
@@ -132,36 +136,34 @@ def test_jsonrpc_get_task_uses_signed_lookup_without_opening_worker(client, runt
     open_run.assert_not_awaited()
 
 
-def test_get_task_does_not_require_management_and_masks_foreign_task(client, runtime, monkeypatch):
+def test_get_task_masks_foreign_task(client, runtime):
     manager, _, open_run, _ = runtime
     manager.get_task_store.return_value = None
 
-    def unexpected_client():
-        pytest.fail("GetTask attempted to construct a Management client")
-
-    monkeypatch.setattr(northbound_a2a, "_management_client", unexpected_client)
     path = "/nb/a2a/agent/v1"
     response = client.post(path, headers=headers(path), json={
         "jsonrpc": "2.0", "id": 14, "method": "GetTask", "params": {"id": "foreign"},
     })
 
     assert response.json()["error"] == {"code": -32001, "message": "Task not found"}
+    manager.prepare_northbound_a2a.assert_not_awaited()
     open_run.assert_not_awaited()
 
 
 @pytest.mark.parametrize(("suffix", "method", "error", "status", "expected"), [
-    ("message:send", None, RuntimeUpstreamError(404, b'{"detail":{"code":"A2A_ENDPOINT_NOT_FOUND","message":"missing endpoint"}}', {}),
-     404, "missing endpoint"),
-    ("message:send", None, RuntimeUpstreamError(500, b"unstructured", {}), 500, "Failed to send message"),
+    ("message:send", None, HTTPException(404, detail={
+        "code": "A2A_ENDPOINT_NOT_FOUND", "message": "missing endpoint",
+    }), 404, "missing endpoint"),
+    ("message:send", None, HTTPException(500, detail="unstructured"), 500, "Failed to send message"),
     ("message:send", None, RuntimeServiceUnavailableError("offline"), 500, "Failed to send message"),
     ("message:stream", None, RuntimeServiceUnavailableError("offline"), 200, "TASK_STATE_FAILED"),
-    ("v1", "SendStreamingMessage", RuntimeUpstreamError(503, b'{"detail":{"message":"disabled"}}', {}), 200, "disabled"),
+    ("v1", "SendStreamingMessage", HTTPException(503, detail={"message": "disabled"}), 200, "disabled"),
     ("v1", "SendStreamingMessage", RuntimeServiceUnavailableError("offline"), 200, "Internal error"),
-    ("v1", "SendMessage", RuntimeUpstreamError(409, b'{"detail":{"code":"A2A_UNSUPPORTED_OPERATION"}}', {}),
+    ("v1", "SendMessage", HTTPException(409, detail={"code": "A2A_UNSUPPORTED_OPERATION"}),
      200, "Unsupported operation"),
     ("v1", "SendMessage", RuntimeServiceUnavailableError("offline"), 200, "Internal error"),
 ])
-def test_a2a_management_rejection_preserves_transport_errors(client, runtime, suffix, method, error, status, expected):
+def test_a2a_preparation_rejection_preserves_transport_errors(client, runtime, suffix, method, error, status, expected):
     manager, _, open_run, _ = runtime
     manager.prepare_northbound_a2a.side_effect = error
     path = f"/nb/a2a/agent/{suffix}"
@@ -238,3 +240,74 @@ def test_simple_a2a_request_returns_agent_message_without_task(client, runtime):
     manager.project_store.assert_awaited_once_with(
         None, "agent", "tenant", "actor", "answer", failed=False,
     )
+
+
+@pytest.mark.asyncio
+async def test_local_a2a_preparation_reads_publication_and_forwards_history(monkeypatch, mocker):
+    async def offload(_name, function, *args, lane, owner):
+        assert (lane, owner) == ("control-io", "runtime")
+        return function(*args)
+
+    monkeypatch.setattr(a2a_preparation, "run_blocking", offload)
+    read = mocker.patch.object(a2a_preparation, "read_published_a2a_endpoint", return_value={
+        "agent_id": 7, "version": "3", "is_enabled": True,
+    })
+    store = mocker.patch.object(a2a_preparation, "record_inbound_message", return_value=("task", "ctx", True))
+    compiled = PreparedEvaluationRun.model_validate({
+        "mode": "nexent",
+        "resource": {"agent_id": 7, "version_no": 3, "name": "agent", "description": "", "prompt_templates": {}},
+        "models": {"llm": {"model_id": 11, "alias": "llm", "revision": "rev"}},
+        "input": {"query": "hello"},
+    })
+    compile_run = mocker.patch.object(a2a_preparation, "compile_persisted_snapshot", return_value=compiled)
+    message = {
+        "message": {**MESSAGE["message"], "taskId": "task", "metadata": {"customer": "example"}},
+        "history": [{"role": "ROLE_AGENT", "parts": [{"text": "previous answer"}]}],
+    }
+
+    prepared = await a2a_preparation.prepare_northbound_a2a(
+        NorthboundA2APrepare(endpoint_id="agent", message=message), ACTOR,
+    )
+
+    read.assert_called_once_with("agent", ACTOR.tenant_id)
+    store.assert_called_once_with("agent", ACTOR.tenant_id, ACTOR.user_id, message)
+    agent_id, version, query, actor = compile_run.call_args.args
+    assert (agent_id, version, actor) == (7, 3, ACTOR)
+    assert query.startswith("hello")
+    assert [(item.role, item.content) for item in compile_run.call_args.kwargs["history"]] == [
+        ("assistant", "previous answer"),
+    ]
+    assert prepared.snapshot.runtime_metadata == {"customer": "example"}
+    assert (prepared.task_id, prepared.context_id, prepared.is_complex) == ("task", "ctx", True)
+
+
+@pytest.mark.parametrize(("endpoint", "task_error", "status", "code"), [
+    (None, None, 404, "A2A_ENDPOINT_NOT_FOUND"),
+    ({"version": "3", "is_enabled": False}, None, 503, "A2A_ENDPOINT_DISABLED"),
+    ({"version": "0", "is_enabled": True}, None, 404, "A2A_ENDPOINT_NOT_FOUND"),
+    ({"version": "3", "is_enabled": True}, A2ATaskUnavailableError, 404, "A2A_TASK_NOT_FOUND"),
+    ({"version": "3", "is_enabled": True}, A2ATaskTerminalError, 409, "A2A_UNSUPPORTED_OPERATION"),
+])
+def test_local_preparation_rejects_unavailable_endpoint_or_task(mocker, endpoint, task_error, status, code):
+    mocker.patch.object(a2a_preparation, "read_published_a2a_endpoint", return_value=endpoint)
+    store = mocker.patch.object(a2a_preparation, "record_inbound_message", side_effect=task_error)
+    compile_run = mocker.patch.object(a2a_preparation, "compile_persisted_snapshot")
+    with pytest.raises(HTTPException) as error:
+        a2a_preparation._prepare_northbound_a2a(NorthboundA2APrepare(endpoint_id="agent", message=MESSAGE), ACTOR)
+    assert (error.value.status_code, error.value.detail["code"]) == (status, code)
+    assert store.call_count == int(task_error is not None)
+    compile_run.assert_not_called()
+
+
+def test_local_compiler_failure_keeps_task_for_terminal_projection(mocker):
+    mocker.patch.object(a2a_preparation, "read_published_a2a_endpoint", return_value={
+        "agent_id": 7, "version": "3", "is_enabled": True,
+    })
+    mocker.patch.object(a2a_preparation, "record_inbound_message", return_value=("task", "ctx", True))
+    mocker.patch.object(a2a_preparation, "compile_persisted_snapshot", side_effect=ValueError("internal diagnostic"))
+    prepared = a2a_preparation._prepare_northbound_a2a(
+        NorthboundA2APrepare(endpoint_id="agent", message=MESSAGE), ACTOR,
+    )
+    assert prepared.snapshot is None
+    assert prepared.error == "Agent resources could not be prepared for AgentOS"
+    assert (prepared.task_id, prepared.context_id, prepared.is_complex) == ("task", "ctx", True)

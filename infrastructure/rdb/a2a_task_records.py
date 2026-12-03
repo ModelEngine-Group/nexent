@@ -8,6 +8,8 @@ from sqlalchemy import JSON, TIMESTAMP, Column, Integer, String, func
 
 from infrastructure.rdb.base import SCHEMA, SimpleTableBase
 
+A2A_TERMINAL_STATES = frozenset(("TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED"))
+
 
 class A2ATask(SimpleTableBase):
     """
@@ -90,6 +92,58 @@ def _task_scope(task_id, endpoint_id, tenant_id, user_id):
     )
 
 
+class A2ATaskUnavailableError(Exception):
+    """The continued task does not exist in the caller's scope."""
+
+
+class A2ATaskTerminalError(Exception):
+    """The continued task already has its terminal result."""
+
+
+def record_inbound_message(
+    endpoint_id: str, tenant_id: str, user_id: str, parsed: dict,
+) -> tuple[str | None, str | None, bool]:
+    """Save a task and its input message together, locking a continued task before appending."""
+    from infrastructure.rdb.client import get_db_session
+
+    message = parsed.get("message") or {}
+    supplied_task = message.get("taskId")
+    context_id = message.get("contextId")
+    is_complex = bool(context_id or parsed.get("history") or supplied_task)
+    parts = message.get("parts") or []
+    if not parts and message.get("text"):
+        parts = [{"text": message["text"]}]
+    now = datetime.now(timezone.utc)
+    with get_db_session() as session:
+        if supplied_task:
+            task = session.query(A2ATask).filter(
+                *_task_scope(supplied_task, endpoint_id, tenant_id, user_id),
+            ).with_for_update().first()
+            if task is None:
+                raise A2ATaskUnavailableError()
+            if task.task_state in A2A_TERMINAL_STATES:
+                raise A2ATaskTerminalError()
+            task_id = task.id
+            index = session.query(A2AMessage).filter(A2AMessage.task_id == task_id).count()
+        elif is_complex:
+            task_id = f"task_{uuid4().hex}"
+            session.add(A2ATask(
+                id=task_id, context_id=context_id, endpoint_id=endpoint_id, caller_user_id=user_id,
+                caller_tenant_id=tenant_id, raw_request=parsed.get("raw_request", {}),
+                task_state="TASK_STATE_SUBMITTED", state_timestamp=now, create_time=now, update_time=now,
+            ))
+            index = 0
+        else:
+            task_id = None
+            last = session.query(func.max(A2AMessage.message_index)).filter(A2AMessage.task_id.is_(None)).scalar()
+            index = 0 if last is None else last + 1
+        session.add(A2AMessage(
+            message_id=f"msg_{uuid4().hex}", task_id=task_id, message_index=index,
+            role="ROLE_USER", parts=parts, meta_data={"endpoint_id": endpoint_id}, create_time=now,
+        ))
+    return task_id, context_id, is_complex
+
+
 def load_task_view(task_id: str, endpoint_id: str, tenant_id: str, user_id: str) -> dict | None:
     """Read one exact task under the caller's endpoint, tenant and identity."""
     from infrastructure.rdb.client import get_db_session
@@ -115,7 +169,7 @@ def finish_task_in_session(session, task_id, endpoint_id, tenant_id, user_id, te
     ).with_for_update().first()
     if task is None:
         return False
-    if task.task_state in ("TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED"):
+    if task.task_state in A2A_TERMINAL_STATES:
         return True
 
     now = datetime.now(timezone.utc)

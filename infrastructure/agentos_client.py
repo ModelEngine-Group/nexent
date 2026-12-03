@@ -51,7 +51,7 @@ from contracts.agentos import (
     WorkbenchDebugSkillLookup,
 )
 from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundPreparedChat
-from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared, NorthboundA2AResult, NorthboundA2ATask
+from contracts.northbound_a2a import NorthboundA2AResult, NorthboundA2ATask
 from contracts.creator_ingress import CreatorIngressRequest, CreatorPromptAction, CreatorPromptActionResult
 from contracts.automation_ingress import (
     AutomationCancellationResult,
@@ -197,12 +197,6 @@ class AgentOSClient:
     ) -> AgentActiveRun:
         result = await self._post_json(ManagementOperation.RECONCILE_NORTHBOUND_STOP, payload, user_id, tenant_id)
         return self._validate_result(AgentActiveRun, result)
-
-    async def prepare_northbound_a2a(
-        self, payload: NorthboundA2APrepare, user_id: str, tenant_id: str,
-    ) -> NorthboundA2APrepared:
-        result = await self._post_json(ManagementOperation.PREPARE_NORTHBOUND_A2A, payload, user_id, tenant_id, _MODEL_TIMEOUT)
-        return self._validate_result(NorthboundA2APrepared, result)
 
     async def get_northbound_a2a_task(self, payload: NorthboundA2ATask, user_id: str, tenant_id: str) -> dict:
         return await self._post_json(ManagementOperation.GET_NORTHBOUND_A2A_TASK, payload, user_id, tenant_id)

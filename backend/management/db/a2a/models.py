@@ -6,7 +6,6 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     Column,
-    Integer,
     String,
     Text,
 )
@@ -17,8 +16,9 @@ from sqlalchemy.sql import func
 
 from infrastructure.rdb.a2a_execution_records import A2AExternalAgent as A2AExternalAgent
 from infrastructure.rdb.a2a_execution_records import A2AExternalAgentRelation as A2AExternalAgentRelation
+from infrastructure.rdb.a2a_execution_records import A2AServerAgent as A2AServerAgent
 from infrastructure.rdb.a2a_task_records import A2AMessage as A2AMessage, A2ATask as A2ATask
-from management.db.base import SCHEMA, SimpleTableBase, TableBase, _PRIMARY_KEY_DOC, _TENANT_ID_DOC
+from management.db.base import SCHEMA, SimpleTableBase, TableBase, _PRIMARY_KEY_DOC
 
 
 class A2ANacosConfig(TableBase):
@@ -60,65 +60,6 @@ class A2ANacosConfig(TableBase):
                        doc="Whether this Nacos config is active")
     last_scan_at = Column(TIMESTAMP(timezone=False),
                           doc="Last time a scan was performed using this config")
-
-
-class A2AServerAgent(TableBase):
-    """
-    Local agents registered as A2A Server endpoints.
-    Exposes Agent Cards for external A2A callers.
-    """
-    __tablename__ = "ag_a2a_server_agent_t"
-    __table_args__ = {"schema": SCHEMA}
-
-    id = Column(BigInteger, primary_key=True,
-                autoincrement=True, doc=_PRIMARY_KEY_DOC)
-
-    # Link to local agent
-    agent_id = Column(Integer, nullable=False, doc="Local agent ID")
-
-    # Ownership
-    user_id = Column(String(100), nullable=False, doc="Owner user ID")
-    tenant_id = Column(String(100), nullable=False, doc=_TENANT_ID_DOC)
-
-    # Generated endpoint ID
-    endpoint_id = Column(String(64), unique=True,
-                         nullable=False, doc="Generated endpoint ID")
-
-    # Basic info (extracted from local agent, can be overridden)
-    name = Column(String(255), nullable=False,
-                  doc="Agent name exposed in Agent Card")
-    description = Column(Text, doc="Agent description exposed in Agent Card")
-    version = Column(String(50), doc="Agent version exposed in Agent Card")
-
-    # Primary endpoint URL (http-json-rpc by default)
-    agent_url = Column(
-        String(512), doc="Primary A2A endpoint URL (http-json-rpc by default)")
-
-    # Capabilities
-    streaming = Column(Boolean, default=False,
-                       doc="Whether this agent supports SSE streaming")
-
-    # All supported interfaces (A2A 1.0 compliant)
-    # Format: [{protocolBinding, url, protocolVersion}, ...]
-    supported_interfaces = Column(
-        JSON, doc="All supported interfaces: [{protocolBinding, url, protocolVersion}, ...]")
-
-    # Agent Card customization (partial overrides only)
-    card_overrides = Column(
-        JSON, doc="User customizations for Agent Card (partial override)")
-
-    # A2A Server status
-    is_enabled = Column(Boolean, default=False,
-                        doc="Whether A2A Server is enabled for this agent")
-
-    # Raw Agent Card (generated from settings, for debugging)
-    raw_card = Column(JSON, doc="Generated Agent Card JSON (for debugging)")
-
-    # Publishing timestamps
-    published_at = Column(TIMESTAMP(timezone=False),
-                          doc="Timestamp when A2A Server was last enabled")
-    unpublished_at = Column(TIMESTAMP(timezone=False),
-                            doc="Timestamp when A2A Server was disabled")
 
 
 class A2AArtifact(SimpleTableBase):

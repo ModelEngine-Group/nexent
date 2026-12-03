@@ -30,6 +30,7 @@ from management.services.evaluation import runs
 from nexent.core.concurrency import LanePolicy, ThreadManager, run_blocking
 from runtime.agentos import evaluation_trial_preparation as preparation
 from runtime.agentos import evaluation_trial_scoring as scoring
+from runtime.agentos import persisted_agent_preparation as persisted
 from runtime.api import evaluation_trial
 from sqlalchemy import create_engine
 from sqlalchemy import text as sql_text
@@ -270,23 +271,23 @@ async def test_snapshot_export_failure_retains_trial_error_contract(mocker):
         await preparation.prepare_trial_snapshot(trial, ACTOR)
     assert error.value.error_code == ErrorCode.SYSTEM_INTERNAL_ERROR
     offload.assert_awaited_once_with(
-        "evaluation-trial-snapshot", preparation._compile_trial_snapshot, trial, ACTOR,
+        "evaluation-trial-snapshot", preparation.compile_persisted_snapshot, 7, 1, "question", ACTOR,
         lane="control-io", owner="runtime",
     )
 
 
 def test_persisted_trial_rejects_child_cycles_before_loading_tools(mocker):
-    mocker.patch.object(preparation, "read_tenant_context_policy", return_value=None)
-    mocker.patch.object(preparation, "get_config_snapshot", return_value={})
-    agent = mocker.patch.object(preparation, "search_agent_info_by_agent_id", return_value={})
-    relations = mocker.patch.object(preparation, "read_child_agent_relations", side_effect=[
+    mocker.patch.object(persisted, "read_tenant_context_policy", return_value=None)
+    mocker.patch.object(persisted, "get_config_snapshot", return_value={})
+    agent = mocker.patch.object(persisted, "search_agent_info_by_agent_id", return_value={})
+    relations = mocker.patch.object(persisted, "read_child_agent_relations", side_effect=[
         [{"selected_agent_id": 8, "selected_agent_version_no": 4}],
         [{"selected_agent_id": 7, "selected_agent_version_no": 2}],
     ])
-    tools = mocker.patch.object(preparation, "prepare_bound_portable_tools")
+    tools = mocker.patch.object(persisted, "prepare_bound_portable_tools")
 
     with pytest.raises(ValidationError, match="child Agent cycle"):
-        preparation._TrialAgentPreparation(ACTOR).compile_agent(7, 2)
+        persisted._PersistedAgentPreparation(ACTOR).compile_agent(7, 2)
 
     assert agent.call_args_list == [call(7, ACTOR.tenant_id, 2), call(8, ACTOR.tenant_id, 4)]
     assert relations.call_args_list == [call(7, ACTOR.tenant_id, 2), call(8, ACTOR.tenant_id, 4)]
@@ -294,17 +295,17 @@ def test_persisted_trial_rejects_child_cycles_before_loading_tools(mocker):
 
 
 def test_trial_knowledge_prompt_uses_only_authorized_indexes(mocker):
-    read = mocker.patch.object(preparation, "read_knowledge_search_records", return_value=[
+    read = mocker.patch.object(persisted, "read_knowledge_search_records", return_value=[
         {"tenant_id": ACTOR.tenant_id, "index_name": "visible", "knowledge_describe": "tenant facts"},
         {"tenant_id": "platform", "index_name": "visible", "knowledge_describe": "platform facts"},
     ])
     tool = SimpleNamespace(class_name="KnowledgeBaseSearchTool", metadata={
         "allowed_index_names": ["visible"], "index_name_to_display_map": {"visible": "Visible KB"},
     })
-    assert preparation._knowledge_summaries([tool], ACTOR.tenant_id) == ([
+    assert persisted._knowledge_summaries([tool], ACTOR.tenant_id) == ([
         {"index_name": "visible", "display_name": "Visible KB", "summary": "tenant facts"},
     ], False)
     read.assert_called_once_with(ACTOR.tenant_id, ["visible"])
     tool.metadata["allowed_index_names"] = []
-    assert preparation._knowledge_summaries([tool], ACTOR.tenant_id) == ([], True)
+    assert persisted._knowledge_summaries([tool], ACTOR.tenant_id) == ([], True)
     read.assert_called_once()
