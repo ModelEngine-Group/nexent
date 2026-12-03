@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from contracts.agentos import AgentRunReference
+from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb.agent_execution import AgentExecution
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
@@ -230,10 +231,29 @@ def test_explicit_retry_rejects_wrong_scope_and_index(answered_source):
     assert answered_source.creates == []
 
 
-def test_explicit_retry_rechecks_the_source_before_confirming(answered_source):
+def test_explicit_retry_cannot_stage_without_a_saved_source(database):
+    with pytest.raises(store.PreparedTurnConflict):
+        stage_retry(None)
+    assert database.creates == []
+
+
+@pytest.mark.parametrize(("field", "value"), [("delete_flag", "Y"), ("message_source", "AUTOMATION")])
+def test_explicit_retry_rechecks_the_source_before_confirming(answered_source, field, value):
     turn = stage_retry(explicit_retry())
     with answered_source.sessions() as session:
-        session.get(ConversationMessage, 23).delete_flag = "Y"
+        setattr(session.get(ConversationMessage, 23), field, value)
     with pytest.raises(store.PreparedTurnConflict):
         store.confirm_turn(turn)
+    assert answered_source.creates == []
+
+
+def test_explicit_retry_does_not_convert_unexpected_resolver_errors_to_conflicts(answered_source, mocker):
+    turn = stage_retry(explicit_retry())
+    error = AppException(ErrorCode.COMMON_EXTERNAL_SERVICE_ERROR, "Retry lookup unavailable")
+    mocker.patch.object(store, "resolve_conversation_retry_user", side_effect=error)
+
+    with pytest.raises(AppException) as exc:
+        store.confirm_turn(turn)
+
+    assert exc.value is error
     assert answered_source.creates == []
