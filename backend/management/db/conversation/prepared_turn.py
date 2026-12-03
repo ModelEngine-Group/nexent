@@ -18,11 +18,19 @@ from contracts.errors.exceptions import AppException, RuntimeMetadataVersionConf
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
 from infrastructure.rdb.conversation_admission_state import (
+    LegacyResumeReceipt as LegacyResumeReceipt,
+    LegacyTerminalMessage as LegacyTerminalMessage,
+    NO_ASSISTANT_MESSAGE as NO_ASSISTANT_MESSAGE,
+    PreparedTurn as PreparedTurn,
     close_prepared_turn,
+    cursorless_resume_in_session,
+    legacy_resume_index_in_session,
     next_message_index_in_session as _next_index,
     owned_conversation,
     pending_prepared_turn as _pending,
+    pending_for_conversation as _pending_for_conversation,
     prepared_turn_scope,
+    prepared_turn_view as _view,
 )
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
@@ -30,7 +38,6 @@ from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.rdb.workbench_mounts import read_automation_workbench_mounts
 from management.db.automation.models import AgentAutomationProposal
 from management.db.conversation.models import ConversationMessageUnit
-from management.db.conversation.projection_receipt import ConversationProjectionReceipt
 from management.db.conversation.repository import (
     _assert_workbench_topology, _enforce_conversation_turn_limit, _lock_conversation_limit_scope,
     _resolve_clarification_response,
@@ -43,39 +50,10 @@ class PreparedTurnConflict(ValueError):
 
 
 @dataclass(frozen=True)
-class PreparedTurn:
-    reference: AgentRunReference
-    user_id: str
-    tenant_id: str
-    message_index: int
-    assistant_message_id: int | None
-    staged_at: datetime
-    memory_agent_id: int | None = None
-    message_source: MessageSource = MessageSource.CHAT
-
-
-@dataclass(frozen=True)
 class SavedUserTurn:
     message_id: int
     message_index: int
     message_source: str
-
-
-@dataclass(frozen=True)
-class LegacyResumeReceipt:
-    run_id: str
-    assistant_message_id: int
-    status: str
-
-
-@dataclass(frozen=True)
-class LegacyTerminalMessage:
-    assistant_message_id: int
-    status: str
-
-
-NO_ASSISTANT_MESSAGE = "no_assistant_message"
-_TERMINAL_RESUME_STATUSES = ("completed", "failed", "stopped")
 
 
 def _owned(session, conversation_id, user_id, tenant_id, *, lock=False):
@@ -226,32 +204,6 @@ def _require_saved_head(session, conversation_id, user_id, source, user_turn):
         raise PreparedTurnConflict
 
 
-def _view(row, session, *, message_index=None):
-    source = (row.prepared_user_turn or {}).get("source_user_message_source")
-    if source is None and row.prepared_assistant_id is not None:
-        message = ConversationMessage
-        source = session.scalar(select(message.message_source).where(
-            message.message_id == row.prepared_assistant_id, message.conversation_id == row.conversation_id,
-            message.created_by == row.created_by, message.message_role == "assistant", message.delete_flag == "N",
-        ))
-    return PreparedTurn(
-        AgentRunReference(conversation_id=row.conversation_id, run_id=row.run_id),
-        row.created_by, row.tenant_id,
-        row.prepared_message_index if message_index is None else message_index, row.prepared_assistant_id,
-        row.update_time.replace(tzinfo=timezone.utc) if row.update_time.tzinfo is None else row.update_time,
-        (row.prepared_user_turn or {}).get("memory_agent_id"),
-        MessageSource(source or "CHAT"),
-    )
-
-
-def _pending_for_conversation(session, conversation_id, user_id, tenant_id):
-    admission = ConversationRunAdmission
-    return session.scalar(_pending(
-        admission.conversation_id == conversation_id,
-        admission.created_by == user_id, admission.tenant_id == tenant_id,
-    ).limit(1))
-
-
 def pending_turn(conversation_id: int, user_id: str, tenant_id: str) -> PreparedTurn | None:
     with get_db_session() as session:
         if _owned(session, conversation_id, user_id, tenant_id) is None:
@@ -260,83 +212,23 @@ def pending_turn(conversation_id: int, user_id: str, tenant_id: str) -> Prepared
         return _view(row, session) if row is not None else None
 
 
-def _latest_message_id(conversation_id):
-    message = ConversationMessage
-    return select(message.message_id).where(
-        message.conversation_id == conversation_id, message.delete_flag == "N",
-    ).order_by(message.message_index.desc(), message.message_id.desc()).limit(1).correlate(None).scalar_subquery()
-
-
 def read_cursorless_resume(
     conversation_id: int, user_id: str, tenant_id: str,
 ) -> PreparedTurn | LegacyResumeReceipt | LegacyTerminalMessage | str | None:
-    """Resolve a pending turn, terminal projection, or absence of an assistant."""
-    admission, message = ConversationRunAdmission, ConversationMessage
     with get_db_session() as session:
         conversation = _owned(session, conversation_id, user_id, tenant_id, lock=True)
         if conversation is None:
             raise AdmissionScopeError
         if not ENABLE_AGENT_WORKBENCH and conversation.workbench_config:
             raise WorkbenchError("WORKBENCH_DISABLED", status_code=404)
-        row = _pending_for_conversation(session, conversation_id, user_id, tenant_id)
-        if row is not None:
-            return _view(row, session)
-
-        # Inspect the latest message before filtering so an earlier assistant cannot mask a newer turn.
-        terminal = session.scalar(select(message.status).join(
-            admission, admission.prepared_assistant_id == message.message_id,
-        ).where(
-            message.message_id == _latest_message_id(conversation_id), message.created_by == user_id,
-            message.message_role == "assistant", message.streaming_owner == "management",
-            message.status.in_(_TERMINAL_RESUME_STATUSES),
-            admission.conversation_id == conversation_id, admission.created_by == user_id,
-            admission.tenant_id == tenant_id, admission.delete_flag == "N",
-            admission.status == "admitted", admission.prepared_message_index.is_(None),
-        ).limit(1))
-        if terminal is not None:
-            return terminal
-
-        receipt = ConversationProjectionReceipt
-        legacy_message = (
-            message.message_id == _latest_message_id(conversation_id), message.created_by == user_id,
-            message.message_role == "assistant", message.streaming_owner.is_distinct_from("management"),
-            message.status.in_(_TERMINAL_RESUME_STATUSES),
-        )
-        legacy = session.execute(select(receipt.run_id, message.message_id, message.status).join(
-            message, message.message_id == receipt.message_id,
-        ).where(
-            *legacy_message, receipt.created_by == user_id,
-            receipt.tenant_id == tenant_id, receipt.delete_flag == "N",
-        ).limit(2)).all()
-        if len(legacy) == 1:
-            return LegacyResumeReceipt(*legacy[0])
-        if not legacy:
-            terminal_message = session.execute(select(message.message_id, message.status).where(*legacy_message)).one_or_none()
-            if terminal_message is not None:
-                return LegacyTerminalMessage(*terminal_message)
-        assistant = session.scalar(select(message.message_id).where(
-            message.conversation_id == conversation_id, message.delete_flag == "N", message.message_role == "assistant",
-        ).limit(1))
-        return NO_ASSISTANT_MESSAGE if assistant is None else None
+        return cursorless_resume_in_session(session, conversation_id, user_id, tenant_id)
 
 
 def read_legacy_resume_index(conversation_id: int, message_id: int, user_id: str, tenant_id: str) -> int | None:
-    """Locate the last unit of the latest assistant message bound to the old run."""
-    message, unit = ConversationMessage, ConversationMessageUnit
     with get_db_session() as session:
         if _owned(session, conversation_id, user_id, tenant_id) is None:
             raise AdmissionScopeError
-        current = session.scalar(select(message.message_id).where(
-            message.message_id == message_id, message.message_id == _latest_message_id(conversation_id),
-            message.created_by == user_id, message.message_role == "assistant",
-            message.streaming_owner.is_distinct_from("management"),
-        ))
-        if current is None:
-            return None
-        last = session.scalar(select(func.max(unit.unit_index)).where(
-            unit.message_id == message_id, unit.conversation_id == conversation_id, unit.delete_flag == "N",
-        ))
-        return -1 if last is None else last
+        return legacy_resume_index_in_session(session, conversation_id, message_id, user_id)
 
 
 def read_workbench_image_mounts(

@@ -133,19 +133,20 @@ async def test_rejection_releases_staged_turn_without_subscribing(services, monk
 
 @pytest.mark.parametrize(("kind", "status"), [("empty", None), ("settled", "completed"), ("pending", "streaming")])
 @pytest.mark.asyncio
-async def test_cursorless_terminal_and_pending_states_do_not_open_a_stream(services, kind, status):
+async def test_cursorless_terminal_and_pending_states_do_not_open_a_stream(services, monkeypatch, kind, status):
     import json
 
-    manager, admission, resume = services
-    manager.resolve_cursorless_conversation = AsyncMock(return_value=CursorlessConversationResume(
+    _, admission, resume = services
+    resolve = AsyncMock(return_value=CursorlessConversationResume(
         kind=kind, status=status if kind == "settled" else None,
     ))
+    monkeypatch.setattr(conversation_ingress, "resolve_cursorless_plan", resolve)
     payload = AgentLegacyResume(conversation_id=42)
 
     response = await conversation_ingress.resume_cursorless_conversation(payload, ACTOR)
 
     assert json.loads(response.body)["status"] == status
-    manager.resolve_cursorless_conversation.assert_awaited_once_with(payload, ACTOR.user_id, ACTOR.tenant_id)
+    resolve.assert_awaited_once_with(payload.conversation_id, ACTOR)
     admission.assert_not_awaited()
     resume.assert_not_awaited()
 
@@ -243,7 +244,7 @@ async def test_jiuwen_cursor_rebuilds_native_state_before_public_replay(services
 @pytest.mark.asyncio
 async def test_prepared_cursorless_resume_preserves_control_headers_when_projection_is_unavailable(services, mocker):
     manager, _, _ = services
-    manager.resolve_cursorless_conversation = AsyncMock(return_value=CursorlessConversationResume(
+    mocker.patch.object(conversation_ingress, "resolve_cursorless_plan", return_value=CursorlessConversationResume(
         kind="prepared", cursor=AgentResume(**REFERENCE.model_dump()),
     ))
     manager.project_conversation_ingress.side_effect = RuntimeServiceUnavailableError("offline")
@@ -267,9 +268,9 @@ async def test_prepared_cursorless_resume_preserves_control_headers_when_project
 ])
 async def test_cursorless_legacy_replay_validates_journal_before_streaming(services, mocker, replay_count,
                                                                         run_id, status, use_journal):
-    manager, _, read = services
+    _, _, read = services
     cursor = AgentResume(**REFERENCE.model_dump())
-    manager.resolve_cursorless_conversation = AsyncMock(return_value=CursorlessConversationResume(
+    mocker.patch.object(conversation_ingress, "resolve_cursorless_plan", return_value=CursorlessConversationResume(
         kind="legacy", cursor=cursor, last_unit=2,
     ))
     cleanup = AsyncMock()
@@ -296,15 +297,15 @@ async def test_cursorless_legacy_replay_validates_journal_before_streaming(servi
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["fallback", "foreign"])
 async def test_cursorless_plan_does_not_subscribe_to_an_unrelated_conversation(services, mocker, kind):
-    manager, _, read = services
+    _, _, read = services
     cursor = AgentResume(conversation_id=53, run_id=REFERENCE.run_id) if kind == "foreign" else None
     plan = CursorlessConversationResume(kind="prepared" if cursor else "fallback", cursor=cursor)
-    manager.resolve_cursorless_conversation = AsyncMock(return_value=plan)
+    mocker.patch.object(conversation_ingress, "resolve_cursorless_plan", return_value=plan)
     legacy = mocker.patch.object(conversation_ingress, "resume_legacy_run", return_value=sentinel.legacy)
     payload = AgentLegacyResume(conversation_id=42)
 
     if cursor:
-        with pytest.raises(RuntimeServiceUnavailableError, match="Management resolved a different"):
+        with pytest.raises(RuntimeServiceUnavailableError, match="Resolved a different"):
             await conversation_ingress.resume_cursorless_conversation(payload, ACTOR)
         legacy.assert_not_awaited()
     else:

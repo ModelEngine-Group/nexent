@@ -41,6 +41,7 @@ from infrastructure.rdb.conversation_admission_state import reject_unconfirmed_t
 from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, release_workbench_debug_grant
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
+from runtime.agentos.conversation_resume import resolve_cursorless_plan
 from runtime.agentos.ephemeral import open_ephemeral_run
 from runtime.agentos.legacy_resume import resume_legacy_run
 from runtime.agentos.prepared_run import start_prepared_run
@@ -150,8 +151,7 @@ async def resume_conversation(cursor: AgentResume, actor: ServicePrincipal) -> R
 
 
 async def resume_cursorless_conversation(payload: AgentLegacyResume, actor: ServicePrincipal) -> Response:
-    manager = _management_client()
-    plan = await manager.resolve_cursorless_conversation(payload, actor.user_id, actor.tenant_id)
+    plan = await resolve_cursorless_plan(payload.conversation_id, actor)
     if plan.kind == "empty":
         return JSONResponse({"status": None, "message": "Stream already None: no_assistant_message"})
     if plan.kind == "settled":
@@ -163,8 +163,9 @@ async def resume_cursorless_conversation(payload: AgentLegacyResume, actor: Serv
 
     cursor = plan.cursor
     if cursor is None or cursor.conversation_id != payload.conversation_id:
-        raise RuntimeServiceUnavailableError("Management resolved a different conversation run")
+        raise RuntimeServiceUnavailableError("Resolved a different conversation run")
     if plan.kind == "prepared":
+        manager = _management_client()
         upstream = await resume_run(cursor, actor)
         reference = AgentRunReference(conversation_id=cursor.conversation_id, run_id=cursor.run_id)
         response = present_public_resume(
