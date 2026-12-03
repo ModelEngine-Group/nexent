@@ -40,6 +40,7 @@ from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavai
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.conversation_confirmation import confirm_conversation
+from runtime.agentos.conversation_preparation import prepare_conversation
 from runtime.agentos.conversation_projection import project_conversation
 from runtime.agentos.conversation_resume import resolve_cursorless_plan
 from runtime.agentos.ephemeral import open_ephemeral_run
@@ -72,8 +73,7 @@ async def _reject_turn(reference, actor):
 
 
 async def open_conversation(payload: CompatibilityConversationRun, actor: ServicePrincipal) -> Response:
-    manager = _management_client()
-    staged = await manager.prepare_conversation_ingress(payload, actor.user_id, actor.tenant_id)
+    staged = await prepare_conversation(payload, actor)
     if isinstance(staged, Response):
         return staged
 

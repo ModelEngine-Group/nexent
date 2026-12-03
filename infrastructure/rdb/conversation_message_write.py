@@ -16,13 +16,30 @@ from infrastructure.rdb.conversation_record import ConversationMessage, Conversa
 from infrastructure.system_configuration.runtime import get_config_snapshot
 
 
-
 def lock_conversation_limit_scope(session, scope: str) -> None:
     """Serialize quota checks for one user or conversation within a transaction."""
     session.execute(
         text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
         {"lock_key": scope},
     )
+
+
+def enforce_user_conversation_limit(session, user_id: str | None, *, config=None) -> None:
+    """Reject creation if the user already owns the configured number of conversations."""
+    if not user_id:
+        return
+    lock_conversation_limit_scope(session, f"conversation-user-limit:{user_id}")
+    count = int(session.scalar(select(func.count(ConversationRecord.conversation_id)).where(
+        ConversationRecord.created_by == user_id, ConversationRecord.delete_flag == "N",
+    )) or 0)
+    limit = (config or get_config_snapshot)().get("MAX_CONVERSATIONS_PER_USER")
+    if count >= limit:
+        raise AppException(
+            ErrorCode.TENANT_RESOURCE_EXCEEDED,
+            f"Conversation history limit reached: maximum {limit} conversations per user",
+            details={"resource": "conversations", "scope": "user", "limit": limit, "current_count": count},
+        )
+
 
 def enforce_conversation_turn_limit(
     session,

@@ -33,7 +33,7 @@ class PromptMemorySettings:
 
 
 def read_prompt_memory_settings(
-    tenant_id: str, user_id: str, agent_id: int, version: int, conversation_id: int,
+    tenant_id: str, user_id: str, agent_id: int, version: int, conversation_id: int | None,
 ) -> PromptMemorySettings | None:
     with get_db_session() as session:
         try:

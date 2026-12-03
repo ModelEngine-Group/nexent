@@ -1,53 +1,79 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Management-owned public conversation admission and projection markers."""
 
-from datetime import datetime, timezone
-
-from sqlalchemy import select
 
 from contracts.agent import WorkbenchSessionConfig
 from contracts.agentos import AgentRunReference, WorkbenchSkillLookup
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, WorkbenchError
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
-from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
-from infrastructure.rdb.conversation_admission_state import (
-    LegacyResumeReceipt as LegacyResumeReceipt,
-    LegacyTerminalMessage as LegacyTerminalMessage,
-    NO_ASSISTANT_MESSAGE as NO_ASSISTANT_MESSAGE,
-    PreparedTurn as PreparedTurn,
-    PreparedTurnConflict as PreparedTurnConflict,
-    SavedUserTurn as SavedUserTurn,
-    confirm_turn_in_session,
-    require_metadata_version as _require_metadata_version,
-    require_saved_head as _require_saved_head,
-    require_workbench_version as _require_workbench_version,
-    saved_user_message as _saved_user_message,
-    close_prepared_turn,
-    cursorless_resume_in_session,
-    legacy_resume_index_in_session,
-    next_message_index_in_session as _next_index,
-    owned_conversation,
-    pending_prepared_turn as _pending,
-    pending_for_conversation as _pending_for_conversation,
-    prepared_turn_scope,
-    automation_source as automation_source,
-    automation_turn as automation_turn,
-    previous_automation_invitation as previous_automation_invitation,
-    prepared_turn_view as _view,
+from contracts.errors.exceptions import WorkbenchError
+from management.db.conversation.repository import (
+    _lock_conversation_limit_scope,
+    create_conversation,
+)
+from sqlalchemy import select
+
+from infrastructure.rdb.agent_admission import (
+    AdmissionScopeError,
+    ConversationRunAdmission,
 )
 from infrastructure.rdb.client import get_db_session
-from infrastructure.rdb.conversation_message_write import (
-    enforce_conversation_turn_limit as _enforce_conversation_turn_limit,
-    resolve_clarification_response as _resolve_clarification_response,
+from infrastructure.rdb.conversation_admission_state import (
+    NO_ASSISTANT_MESSAGE as NO_ASSISTANT_MESSAGE,
 )
-from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
+from infrastructure.rdb.conversation_admission_state import (
+    LegacyResumeReceipt as LegacyResumeReceipt,
+)
+from infrastructure.rdb.conversation_admission_state import (
+    LegacyTerminalMessage as LegacyTerminalMessage,
+)
+from infrastructure.rdb.conversation_admission_state import (
+    PreparedTurn as PreparedTurn,
+)
+from infrastructure.rdb.conversation_admission_state import (
+    PreparedTurnConflict as PreparedTurnConflict,
+)
+from infrastructure.rdb.conversation_admission_state import (
+    SavedUserTurn as SavedUserTurn,
+)
+from infrastructure.rdb.conversation_admission_state import (
+    automation_source as automation_source,
+)
+from infrastructure.rdb.conversation_admission_state import (
+    automation_turn as automation_turn,
+)
+from infrastructure.rdb.conversation_admission_state import (
+    close_prepared_turn,
+    confirm_turn_in_session,
+    cursorless_resume_in_session,
+    legacy_resume_index_in_session,
+    owned_conversation,
+    prepared_turn_scope,
+)
+from infrastructure.rdb.conversation_admission_state import (
+    next_message_index_in_session as _next_index,
+)
+from infrastructure.rdb.conversation_admission_state import (
+    pending_for_conversation as _pending_for_conversation,
+)
+from infrastructure.rdb.conversation_admission_state import (
+    pending_prepared_turn as _pending,
+)
+from infrastructure.rdb.conversation_admission_state import (
+    prepared_turn_view as _view,
+)
+from infrastructure.rdb.conversation_admission_state import (
+    previous_automation_invitation as previous_automation_invitation,
+)
+from infrastructure.rdb.conversation_admission_state import (
+    saved_user_message as _saved_user_message,
+)
+from infrastructure.rdb.conversation_record import (
+    ConversationMessage,
+    ConversationRecord,
+)
+from infrastructure.rdb.conversation_staging import stage_turn as _stage_turn
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.rdb.workbench_mounts import read_automation_workbench_mounts
-from management.db.conversation.repository import (
-    _lock_conversation_limit_scope, create_conversation,
-)
 
 
 def _owned(session, conversation_id, user_id, tenant_id, *, lock=False):
@@ -169,105 +195,8 @@ def read_workbench_image_mounts(
         return {mount.skill_id: mount.config_values for mount in mounts} if mounts is not None else None
 
 
-def stage_turn(
-    scope: str, reference: AgentRunReference, user_id: str, tenant_id: str, message_index: int, user_turn: dict,
-    *, initial_title: str | None = None, saved_user: SavedUserTurn | None = None, omitted_user: bool = False,
-    background_run: bool = False,
-    selected_model_id: int | None = None, model_parameter_preferences: dict | None = None,
-) -> PreparedTurn:
-    if background_run and (not omitted_user or initial_title is not None or saved_user is not None):
-        raise PreparedTurnConflict
-    if omitted_user and ((initial_title is None and not background_run) or saved_user is not None or type(message_index) is not int
-                         or message_index < 0 or message_index % 2):
-        raise PreparedTurnConflict
-    if saved_user is not None and (initial_title is not None or saved_user.message_index != message_index):
-        raise PreparedTurnConflict
-    admission = ConversationRunAdmission
-    workbench = user_turn.get("workbench_update")
-    knowledge = user_turn.get("knowledge_update")
-    clarification = user_turn.get("clarification_response")
-    if (metadata := user_turn.get("metadata_update")) is not None:
-        user_turn = {
-            **user_turn,
-            "metadata_update": {**metadata, "value": strip_reserved_runtime_metadata_fields(metadata["value"])},
-        }
-    with get_db_session() as session:
-        if initial_title is None:
-            if _owned(session, reference.conversation_id, user_id, tenant_id) is None:
-                raise AdmissionScopeError
-            # Keep the legacy order of quota lock followed by conversation row.
-            if saved_user is None and not background_run:
-                _enforce_conversation_turn_limit(session, reference.conversation_id, "user", user_id)
-            else:
-                _lock_conversation_limit_scope(session, f"conversation-turn-limit:{reference.conversation_id}")
-            conversation = _owned(session, reference.conversation_id, user_id, tenant_id, lock=True)
-            if conversation is None:
-                raise AdmissionScopeError
-            if session.scalar(_pending(admission.conversation_id == reference.conversation_id).limit(1)) is not None:
-                raise PreparedTurnConflict
-            if saved_user is None and not background_run:
-                if _next_index(session, reference.conversation_id) != message_index:
-                    raise PreparedTurnConflict
-            elif saved_user is not None:
-                _require_saved_head(session, reference.conversation_id, user_id, saved_user, user_turn)
-            if workbench is not None:
-                _require_workbench_version(conversation, workbench["expected_version"], workbench["config"])
-            if knowledge is not None and conversation.knowledge_scope != knowledge["expected"]:
-                raise PreparedTurnConflict
-            if (metadata_update := user_turn.get("metadata_update")) is not None:
-                _require_metadata_version(conversation, metadata_update["expected_version"])
-            if clarification is not None and saved_user is None:
-                resolved = _resolve_clarification_response(
-                    session, reference.conversation_id, user_id, "user", clarification,
-                )
-                source_id = resolved.pop("source_message_id")
-                user_turn = {
-                    **user_turn, "clarification_response": resolved, "clarification_source_id": source_id,
-                }
-        elif clarification is not None:
-            raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Clarification requires an existing conversation")
-        elif not tenant_membership_matches(session, user_id, tenant_id):
-            raise AdmissionScopeError
-        row = session.scalar(select(admission).where(
-            admission.scope_sha256 == scope, admission.run_id == reference.run_id,
-            admission.created_by == user_id, admission.tenant_id == tenant_id,
-            admission.delete_flag == "N", admission.status == "pending",
-        ).with_for_update())
-        if row is None or row.conversation_id is not None:
-            raise AdmissionScopeError
-        if initial_title is not None:
-            if message_index != 0 and not omitted_user:
-                raise PreparedTurnConflict
-            create_conversation(
-                initial_title, user_id, agent_id=user_turn["agent_id"], chat_mode=user_turn["chat_mode"],
-                workbench_config=workbench["config"] if workbench is not None else None,
-                knowledge_scope=(workbench["config"].get("knowledge_scope") if workbench is not None
-                                 else knowledge["value"] if knowledge is not None else None),
-                reserved_conversation_id=reference.conversation_id, db_session=session,
-                **({"selected_model_id": selected_model_id} if selected_model_id is not None else {}),
-                **({"model_parameter_preferences": model_parameter_preferences} if model_parameter_preferences else {}),
-            )
-        row.status = "dispatching"
-        row.conversation_id = reference.conversation_id
-        row.prepared_automation_context = user_turn.get("automation")
-        row.prepared_user_turn = {
-            **{key: value for key, value in user_turn.items() if key != "automation"},
-            "new_conversation": initial_title is not None,
-        }
-        if omitted_user:
-            row.prepared_user_turn = {**row.prepared_user_turn, "omitted_user": True}
-        if background_run:
-            row.prepared_user_turn = {
-                **row.prepared_user_turn, "background_run": True, "source_user_message_source": "AUTOMATION",
-            }
-        if saved_user is not None:
-            row.prepared_user_turn = {
-                **row.prepared_user_turn, "source_user_message_id": saved_user.message_id,
-                "source_user_message_source": saved_user.message_source,
-            }
-        row.prepared_message_index = message_index + 1
-        row.update_time = datetime.now(timezone.utc).replace(tzinfo=None)
-        return _view(row, session)
+def stage_turn(*args, **kwargs) -> PreparedTurn:
+    return _stage_turn(*args, create_conversation=create_conversation, **kwargs)
 
 
 def read_background_turn(scope, reference, user_id, tenant_id) -> PreparedTurn | None:

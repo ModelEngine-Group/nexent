@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Compile persisted Agent resources from Runtime-accessible catalogs."""
 
+from dataclasses import dataclass
 from functools import cache, partial
 from uuid import uuid4
 
@@ -20,7 +21,10 @@ from contracts.errors.exceptions import (
     ValidationError,
     WorkbenchError,
 )
-from contracts.knowledge import ConversationKnowledgeScopeRequest
+from contracts.knowledge import (
+    ConversationKnowledgeScopeRequest,
+    ResolvedKnowledgeScope,
+)
 from contracts.model import ModelConnectStatusEnum
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.cores.smolagents.agent import (
@@ -83,8 +87,13 @@ from infrastructure.agent_run_budget import (
 )
 from infrastructure.agent_snapshot import compile_snapshot
 from infrastructure.agent_snapshot_input import build_evaluation_input
-from infrastructure.agent_tool_config import build_parallel_executor_tool_config
+from infrastructure.agent_tool_config import (
+    build_automation_proposal_tool,
+    build_parallel_executor_tool_config,
+    build_plan_tool_configs,
+)
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.knowledge_search import MANAGED_KNOWLEDGE_TOOL_CLASSES
 from infrastructure.rdb.a2a_execution_records import read_external_agent_bindings
 from infrastructure.rdb.agent_snapshot_records import (
     read_child_agent_relations,
@@ -98,6 +107,7 @@ from infrastructure.rdb.model_records import get_model_by_model_id
 from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from infrastructure.workbench_plan import (
+    ResolvedAgentPlan,
     resolve_runtime_workbench_plan,
     runtime_skill_snapshot,
 )
@@ -105,6 +115,14 @@ from infrastructure.workbench_plan import (
 _LANGUAGE = LANGUAGE["ZH"]
 _MEMORY_TOOL_NAMES = {"store_memory", "search_memory"}
 _MEMORY_TOOL_CLASSES = {"StoreMemoryTool", "SearchMemoryTool"}
+
+
+@dataclass(frozen=True)
+class InteractiveAgentOptions:
+    enable_planning: bool = False
+    enable_automation_proposal: bool = False
+    requested_output_tokens: int | None = None
+    context_policy: dict | None = None
 
 
 def compile_persisted_snapshot(
@@ -128,12 +146,17 @@ def compile_workbench_snapshot(
     config: WorkbenchSessionConfig, scope: PreparedConversationScope, run_input: RunInput,
     actor: ServicePrincipal, *, model_id: int | None = None, tool_params: ToolParamsRequest | None = None,
     model_parameter_preferences: dict | None = None, language: str = _LANGUAGE,
+    plan: ResolvedAgentPlan | None = None,
+    knowledge: tuple[ResolvedKnowledgeScope, list[dict]] | None = None,
+    deny_unavailable_knowledge: bool = True,
+    interactive: InteractiveAgentOptions | None = None,
 ) -> PreparedAgentRun:
     """Compile the pinned Workbench resources for a previously admitted conversation."""
     if scope.workbench_config_version is None:
         raise WorkbenchError("WORKBENCH_CONFIG_UNAVAILABLE")
     tenant, user = actor.tenant_id, actor.user_id
-    canonical, plan = resolve_runtime_workbench_plan(config, actor)
+    if plan is None:
+        config, plan = resolve_runtime_workbench_plan(config, actor)
     identity = plan.root.identity
     agent_id, version = identity.agent_id, identity.version_no
     info = plan.root.published_snapshot
@@ -144,27 +167,35 @@ def compile_workbench_snapshot(
         ((None, skill) for skill in skills), lambda _: definitions, use_snapshot_definitions=True,
     )
     knowledge_tools = knowledge_context = None
-    if canonical.knowledge_scope is not None:
-        knowledge, knowledge_tools = resolve_runtime_workbench_knowledge(
-            canonical.knowledge_scope, agent_id, version, tenant_id=tenant, user_id=user,
+    if config.knowledge_scope is not None:
+        resolved, knowledge_tools = knowledge if knowledge is not None else resolve_runtime_workbench_knowledge(
+            config.knowledge_scope, agent_id, version, tenant_id=tenant, user_id=user,
             request_tool_params=tool_params,
         )
-        if any(warning["code"] == "KNOWLEDGE_SCOPE_ITEM_UNAVAILABLE" for warning in knowledge.warnings):
+        if deny_unavailable_knowledge and any(warning["code"] == "KNOWLEDGE_SCOPE_ITEM_UNAVAILABLE" for warning in resolved.warnings):
             raise WorkbenchError("WORKBENCH_KNOWLEDGE_UNAVAILABLE")
-        knowledge_context = build_runtime_knowledge_resources(knowledge)
-        tool_params = knowledge.tool_params
+        knowledge_context = build_runtime_knowledge_resources(resolved)
+        tool_params = resolved.tool_params
     tools = compile_portable_tool_records(
         records, agent_id=agent_id, version_no=version, tenant_id=tenant, user_id=user,
         agent_name=info["name"], language=language, tool_params=tool_params, runtime_knowledge_tools=knowledge_tools,
     )
     preferences = _snapshot_model_preferences(model_parameter_preferences)
-    preparation = _PersistedAgentPreparation(actor, language)
+    child_params = tool_params
+    if knowledge_tools is not None and tool_params is not None and info["name"] in tool_params.agents:
+        child_params = tool_params.model_copy(deep=True)
+        managed = MANAGED_KNOWLEDGE_TOOL_CLASSES | {
+            item.get("name") for item in knowledge_tools if item.get("class_name") in MANAGED_KNOWLEDGE_TOOL_CLASSES
+        }
+        root_override = child_params.agents[info["name"]]
+        root_override.tools = {name: value for name, value in root_override.tools.items() if name not in managed}
+    preparation = _PersistedAgentPreparation(actor, language, tool_params=child_params)
     if model_id is not None:
         validate_selected_record(preparation.read_model(model_id))
     root, models, overrides, versions = preparation.compile_tree(
         agent_id, version, root_info=info, root_identity=identity, child_mounts=plan.child_mounts,
         root_tools=tools, root_skills=skills, knowledge_scope=knowledge_context,
-        model_id=model_id, requested_output_tokens=plan.overlay.requested_output_tokens,
+        model_id=model_id, requested_output_tokens=plan.overlay.requested_output_tokens, interactive=interactive,
         model_parameter_preferences=preferences,
     )
     return compile_snapshot(
@@ -179,21 +210,17 @@ def compile_native_conversation_snapshot(
     agent_id: int, version: int, scope: PreparedConversationScope, run_input: RunInput,
     actor: ServicePrincipal, *, model_id: int | None = None, tool_params: ToolParamsRequest | None = None,
     selection: ConversationKnowledgeScopeRequest | None = None, model_parameter_preferences: dict | None = None,
-    language: str = _LANGUAGE,
+    language: str = _LANGUAGE, interactive: InteractiveAgentOptions | None = None,
+    knowledge: tuple[ResolvedKnowledgeScope, dict] | None = None,
 ) -> PreparedAgentRun:
     tenant, user = actor.tenant_id, actor.user_id
     authorized_tools = knowledge_context = None
-    if selection is not None:
-        tree = snapshot_runtime_knowledge_tree(agent_id, tenant, version)
-        knowledge = resolve_tree_knowledge_scope(
-            selection, tenant_id=tenant, user_id=user, request_tool_params=tool_params, agent_tree=tree,
+    if knowledge is not None or selection is not None:
+        resolved, authorized_tools = knowledge if knowledge is not None else resolve_native_conversation_knowledge(
+            selection, agent_id, version, actor, tool_params=tool_params,
         )
-        authorized_tools = {
-            (node["agent_id"], node["version_no"]): knowledge.managed_tool_overrides.get(node["agent_name"], {})
-            for node in tree
-        }
-        tool_params = knowledge.tool_params
-        knowledge_context = build_runtime_knowledge_resources(knowledge)
+        tool_params = resolved.tool_params
+        knowledge_context = build_runtime_knowledge_resources(resolved)
         scope = scope.model_copy(update={"native_knowledge": True})
     preferences = _snapshot_model_preferences(model_parameter_preferences)
     preparation = _PersistedAgentPreparation(actor, language, tool_params=tool_params, authorized_tools=authorized_tools)
@@ -205,7 +232,7 @@ def compile_native_conversation_snapshot(
             raise ForbiddenError("The selected model is not configured for this Agent")
     root, models, overrides, versions = preparation.compile_tree(
         agent_id, version, root_info=root_info, knowledge_scope=knowledge_context,
-        model_id=model_id, model_parameter_preferences=preferences,
+        model_id=model_id, model_parameter_preferences=preferences, interactive=interactive,
     )
     return compile_snapshot(
         root, models, run_input.query, None, tenant_id=tenant, user_id=user, language=language,
@@ -219,6 +246,18 @@ def _snapshot_model_preferences(preferences):
         key: without_outlet_token_limits(value) if isinstance(value, dict) else value
         for key, value in (preferences or {}).items()
     }
+
+
+def resolve_native_conversation_knowledge(selection, agent_id, version, actor, *, tool_params=None):
+    tree = snapshot_runtime_knowledge_tree(agent_id, actor.tenant_id, version)
+    knowledge = resolve_tree_knowledge_scope(
+        selection, tenant_id=actor.tenant_id, user_id=actor.user_id, request_tool_params=tool_params, agent_tree=tree,
+    )
+    authorized = {
+        (node["agent_id"], node["version_no"]): knowledge.managed_tool_overrides.get(node["agent_name"], {})
+        for node in tree
+    }
+    return knowledge, authorized
 
 
 class _PersistedAgentPreparation:
@@ -273,7 +312,7 @@ class _PersistedAgentPreparation:
     def compile_agent(
         self, agent_id: int, version: int, ancestors: frozenset[tuple[int, int]] = frozenset(), *,
         root_info=None, root_identity=None, child_mounts=(), root_tools=None, root_skills=None,
-        knowledge_scope=None, model_id=None, requested_output_tokens=None,
+        knowledge_scope=None, model_id=None, requested_output_tokens=None, interactive=None,
     ) -> AgentConfig:
         key = (agent_id, version)
         if key in ancestors:
@@ -318,6 +357,13 @@ class _PersistedAgentPreparation:
             tool for tool in tools if tool.name not in _MEMORY_TOOL_NAMES and tool.class_name not in _MEMORY_TOOL_CLASSES
         ]
         tools.append(build_parallel_executor_tool_config(self.parallel_timeout))
+        enable_planning = bool(interactive and interactive.enable_planning)
+        if enable_planning:
+            tools.extend(build_plan_tool_configs())
+        if interactive is not None:
+            if interactive.enable_automation_proposal:
+                tools.append(build_automation_proposal_tool())
+            requested_output_tokens = requested_output_tokens or interactive.requested_output_tokens
         summaries, no_indexes = _knowledge_summaries(tools, tenant)
         skills = root_skills if root_skills is not None else [
             {**skill, "config_values": skill["config"]} for skill in read_bound_skills(agent_id, version, tenant)
@@ -333,7 +379,7 @@ class _PersistedAgentPreparation:
         prompt_tools = filter_agent_prompt_tools(tools, tool_policy)
         context = build_context_inputs(
             prompt=localized_system_prompt(info, self.language), language=self.language, is_manager=is_manager,
-            verification_enabled=verification.enabled, tools=prompt_tools,
+            verification_enabled=verification.enabled, tools=prompt_tools, enable_planning=enable_planning,
             enable_automation_tool_policy=should_enable_automation_tool_policy(prompt_tools),
             skills=[{"name": skill["name"], "description": skill["description"]} for skill in skills],
             worker_agents={child.name: child for child in children},
@@ -352,7 +398,8 @@ class _PersistedAgentPreparation:
             request_requested_output_tokens=requested_output_tokens,
         )
         policy = build_agent_context_policy(
-            info.get("enable_context_manager", False), self.tenant_policy, info.get("context_policy"), None,
+            info.get("enable_context_manager", False), self.tenant_policy, info.get("context_policy"),
+            interactive.context_policy if interactive else None,
         )
         name = info["name"] if info["name"] is not None else "undefined"
         if root_identity is not None:
@@ -372,7 +419,7 @@ class _PersistedAgentPreparation:
             external_a2a_agents=external, context_items=context, prompt_tool_policy_snapshot=tool_policy,
             context_manager_config=build_context_manager_config(input_budget, resolved_capacity, budget, policy),
             automatic_memory_enabled=False, capacity_snapshot=capacity, context_budget_snapshot=budget,
-            verification_config=verification,
+            verification_config=verification, enable_planning=enable_planning,
         )
 
     def _resolve_model(self, info, agent_id, version, *, model_id=None):

@@ -56,6 +56,7 @@ def services(monkeypatch):
     admission = AsyncMock(return_value=REFERENCE)
     resume = AsyncMock(return_value=StreamingResponse(frames(), headers={"X-AgentOS-Run-ID": REFERENCE.run_id}))
     monkeypatch.setattr(conversation_ingress, "AgentOSClient", lambda *args: manager)
+    monkeypatch.setattr(conversation_ingress, "prepare_conversation", manager.prepare_conversation_ingress)
     monkeypatch.setattr(conversation_ingress, "project_conversation", manager.project)
     monkeypatch.setattr(conversation_ingress, "confirm_conversation", manager.confirm)
     monkeypatch.setattr(conversation_ingress, "start_prepared_run", admission)
@@ -69,7 +70,7 @@ async def test_runtime_admits_locally_and_streams_with_existing_public_format(se
 
     response = await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
 
-    manager.prepare_conversation_ingress.assert_awaited_once_with(PAYLOAD, ACTOR.user_id, ACTOR.tenant_id)
+    manager.prepare_conversation_ingress.assert_awaited_once_with(PAYLOAD, ACTOR)
     admission.assert_awaited_once_with(SNAPSHOT, ACTOR)
     manager.confirm.assert_awaited_once_with(REFERENCE, ACTOR)
     resume.assert_awaited_once_with(AgentResume(**REFERENCE.model_dump()), ACTOR)

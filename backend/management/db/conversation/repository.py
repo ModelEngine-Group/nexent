@@ -39,6 +39,7 @@ from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.conversation_history import read_historical_context_in_session
 from infrastructure.rdb.conversation_memory_completion import get_units_by_message as get_units_by_message
 from infrastructure.rdb.conversation_message_write import (
+    enforce_user_conversation_limit,
     lock_conversation_limit_scope as _lock_conversation_limit_scope,
     touch_conversation_activity as _touch_conversation_activity,
     assert_workbench_topology as _assert_workbench_topology,
@@ -113,28 +114,7 @@ def _get_effective_tenant_id(user_tenant: Dict[str, Any]) -> str:
 
 
 def _enforce_user_conversation_limit(session, user_id: Optional[str]) -> None:
-    """Reject creation when a user already owns the configured number of conversations."""
-    if not user_id:
-        return
-
-    _lock_conversation_limit_scope(session, f"conversation-user-limit:{user_id}")
-    statement = select(func.count(ConversationRecord.conversation_id)).where(
-        ConversationRecord.created_by == user_id,
-        ConversationRecord.delete_flag == "N",
-    )
-    conversation_count = int(session.scalar(statement) or 0)
-    limit = get_config_snapshot().get("MAX_CONVERSATIONS_PER_USER")
-    if conversation_count >= limit:
-        raise AppException(
-            ErrorCode.TENANT_RESOURCE_EXCEEDED,
-            f"Conversation history limit reached: maximum {limit} conversations per user",
-            details={
-                "resource": "conversations",
-                "scope": "user",
-                "limit": limit,
-                "current_count": conversation_count,
-            },
-        )
+    enforce_user_conversation_limit(session, user_id, config=get_config_snapshot)
 
 
 def create_conversation(

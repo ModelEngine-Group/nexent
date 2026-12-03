@@ -1,0 +1,371 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Stage a public conversation using Runtime-owned snapshots and admission."""
+
+from dataclasses import dataclass
+from uuid import uuid4
+
+from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.agentos import (
+    MAX_REQUEST_BYTES,
+    AgentRunReference,
+    CompatibilityStop,
+    PreparedAgentRun,
+    PreparedConversationIngress,
+    PreparedConversationScope,
+)
+from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
+from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
+from contracts.conversation import format_annotations_for_llm
+from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
+from contracts.errors.exceptions import (
+    AppException,
+    ForbiddenError,
+    RunModelControlsError,
+    RuntimeMetadataValidationError,
+    RuntimeMetadataVersionConflict,
+    SnapshotCompilationError,
+    ValidationError,
+    WorkbenchConfigVersionConflict,
+    WorkbenchError,
+)
+from contracts.knowledge import (
+    ConversationKnowledgeScopeRequest,
+    ResolvedKnowledgeScope,
+)
+from contracts.runtime_metadata import (
+    strip_reserved_runtime_metadata_fields,
+    validate_runtime_metadata,
+)
+from fastapi import HTTPException
+from nexent.core.concurrency import run_blocking
+from runtime.agentos.automation_models import classify_reply
+from runtime.agentos.memory_preparation import prepare_snapshot_memory
+from runtime.agentos.persisted_agent_preparation import (
+    InteractiveAgentOptions,
+    compile_native_conversation_snapshot,
+    compile_workbench_snapshot,
+    resolve_native_conversation_knowledge,
+)
+from runtime.agentos.resume import find_active
+from starlette.responses import Response
+
+from backend.http.server.conversation_submission import submit_conversation
+from infrastructure.agent_context_inputs import (
+    prepend_current_time,
+    strip_current_time_prefix,
+)
+from infrastructure.agent_knowledge_scope import (
+    resolve_root_version,
+    resolve_runtime_workbench_knowledge,
+)
+from infrastructure.agent_output.agentos_events import knowledge_scope_event_content
+from infrastructure.agent_snapshot_input import (
+    build_evaluation_input,
+    export_conversation_history,
+)
+from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
+from infrastructure.automation_chat_confirmation import route_chat_confirmation
+from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog
+from infrastructure.rdb import conversation_staging as store
+from infrastructure.rdb.agent_admission import (
+    AdmissionScopeError,
+    conversation_claim_scope,
+    set_conversation_admission,
+)
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+from infrastructure.rdb.conversation_admission_state import (
+    PreparedTurnConflict,
+    previous_automation_invitation,
+    read_pending_turn,
+)
+from infrastructure.rdb.conversation_history import read_historical_context
+from infrastructure.workbench_plan import resolve_runtime_workbench_plan
+
+
+async def _io(name, fn, *args, **kwargs):
+    return await run_blocking(name, fn, *args, lane="control-io", owner="runtime", **kwargs)
+
+
+def _not_owned():
+    return HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"})
+
+
+def _active_conflict():
+    return HTTPException(
+        status_code=409, detail={"code": "AGENTOS_RUN_ALREADY_ACTIVE"}, headers={"X-Stream-Status": "conflict"},
+    )
+
+
+def _preparation_error(exc):
+    if isinstance(exc, (AdmissionScopeError, ForbiddenError)):
+        return _not_owned()
+    if isinstance(exc, PreparedTurnConflict):
+        return _active_conflict()
+    if isinstance(exc, RuntimeMetadataVersionConflict):
+        return AppException(ErrorCode.CHAT_METADATA_VERSION_CONFLICT, details={"current_version": exc.current_version})
+    if isinstance(exc, WorkbenchConfigVersionConflict):
+        return HTTPException(
+            status_code=409, detail={"code": "WORKBENCH_CONFIG_VERSION_CONFLICT", "current_version": exc.current_version},
+        )
+    if isinstance(exc, WorkbenchError):
+        return HTTPException(status_code=exc.status_code, detail={"code": exc.code})
+    if isinstance(exc, RunModelControlsError):
+        status = {"model_not_available": 404, "model_unavailable": 409, "model_type_invalid": 400}.get(exc.code, 422)
+        return HTTPException(status_code=status, detail=exc.to_detail())
+    if isinstance(exc, SnapshotCompilationError):
+        return HTTPException(status_code=422, detail="Agent resources could not be prepared for AgentOS")
+    if isinstance(exc, ValidationError):
+        return HTTPException(status_code=422, detail=str(exc))
+    return None
+
+
+def _metadata(request, conversation, *, policy):
+    version = conversation.get("runtime_metadata_version") or 0
+    if request.metadata is None:
+        return strip_reserved_runtime_metadata_fields(conversation.get("runtime_metadata")), version
+    if conversation and request.expected_metadata_version not in (None, version):
+        raise RuntimeMetadataVersionConflict(version)
+    try:
+        validate_runtime_metadata(request.metadata)
+    except RuntimeMetadataValidationError as exc:
+        code = (ErrorCode.CHAT_METADATA_TOO_LARGE if exc.code == RuntimeMetadataValidationCode.METADATA_TOO_LARGE
+                else ErrorCode.CHAT_METADATA_INVALID)
+        raise AppException(code, details={"reason": exc.code.value}) from exc
+    if not policy.get("allow_chat_metadata", False):
+        raise AppException(ErrorCode.CHAT_METADATA_NOT_ALLOWED)
+    return strip_reserved_runtime_metadata_fields(request.metadata), version + 1
+
+
+@dataclass(frozen=True)
+class ConversationSnapshot:
+    snapshot: PreparedAgentRun
+    knowledge: ResolvedKnowledgeScope | None
+    workbench: WorkbenchSessionConfig | None
+    previous_workbench_version: int
+
+
+def _compile_turn(payload, request, reference, actor, *, conversation, boundary, confirmation):
+    user, tenant = actor.user_id, actor.tenant_id
+    model_id = request.model_id if request.model_id is not None else conversation.get("selected_model_id")
+    preferences = request.model_parameter_preferences or conversation.get("model_parameter_preferences")
+    history = None
+    if conversation:
+        saved = read_historical_context(reference.conversation_id, None, user, tenant, before_message_index=boundary)
+        if saved is None:
+            raise ForbiddenError("Conversation history boundary is not accessible")
+        history = export_conversation_history(saved, user, tenant)
+    workbench = plan = knowledge = None
+    old_workbench_version = conversation.get("workbench_config_version") or 0
+    if request.entrypoint == "workbench":
+        current = conversation.get("workbench_config")
+        if conversation and request.expected_workbench_config_version != old_workbench_version:
+            raise WorkbenchConfigVersionConflict(old_workbench_version, current)
+        supplied = request.workbench or WorkbenchSessionConfig.model_validate(current)
+        workbench, plan = resolve_runtime_workbench_plan(supplied, actor)
+        root = plan.root.identity
+        policy = plan.root.published_snapshot
+        if workbench.knowledge_scope is not None:
+            knowledge = resolve_runtime_workbench_knowledge(
+                workbench.knowledge_scope, root.agent_id, root.version_no,
+                tenant_id=tenant, user_id=user, request_tool_params=request.tool_params,
+            )
+    else:
+        version = resolve_root_version(request.agent_id, tenant, request.version_no, is_debug=False)
+        policy = search_agent_info_by_agent_id(
+            request.agent_id, tenant, request.version_no or 0,
+        ) if request.metadata is not None else {}
+        selection = request.knowledge_scope
+        if selection is None and isinstance(conversation.get("knowledge_scope"), dict):
+            selection = ConversationKnowledgeScopeRequest.model_validate(conversation["knowledge_scope"])
+        if selection is not None:
+            knowledge = resolve_native_conversation_knowledge(
+                selection, request.agent_id, version, actor, tool_params=request.tool_params,
+            )
+            if conversation and request.knowledge_scope is not None:
+                denied = sorted({item["source"] for item in knowledge[0].warnings
+                                 if item["code"] == "KNOWLEDGE_SCOPE_ITEM_UNAVAILABLE"})
+                if denied:
+                    raise ValidationError(f"Some selected knowledge bases are unavailable or inaccessible: {', '.join(denied)}.")
+    metadata, metadata_version = _metadata(request, conversation, policy=policy)
+    scope = PreparedConversationScope(
+        **reference.model_dump(), automation_proposal_only=True if confirmation or request.entrypoint == "automation" else None,
+        historical_context=history, runtime_metadata=metadata, runtime_metadata_version=metadata_version,
+        workbench_config_version=(old_workbench_version + int(workbench.model_dump(mode="json") != conversation.get("workbench_config"))
+                                  if workbench is not None else None),
+    )
+    query = prepend_current_time(
+        format_annotations_for_llm(request.query, request.annotations), payload.timezone, language=payload.language,
+    )
+    resolved_input = build_evaluation_input(query, request.minio_files, request.history, user, tenant)
+    if query != request.query:
+        resolved_input = resolved_input.model_copy(update={"user_query": request.query})
+    options = {
+        "model_id": model_id, "tool_params": request.tool_params, "model_parameter_preferences": preferences,
+        "language": payload.language, "knowledge": knowledge,
+        "interactive": InteractiveAgentOptions(
+            enable_planning=bool(request.enable_plan), enable_automation_proposal=request.enable_automation_tool and bool(query),
+            requested_output_tokens=request.requested_output_tokens, context_policy=request.context_policy,
+        ),
+    }
+    if workbench is None:
+        snapshot = compile_native_conversation_snapshot(request.agent_id, version, scope, resolved_input, actor, **options)
+    else:
+        snapshot = compile_workbench_snapshot(
+            workbench, scope, resolved_input, actor, plan=plan, deny_unavailable_knowledge=False, **options,
+        )
+    catalog = prepare_runtime_monitoring_catalog(tenant)
+    if catalog is not None:
+        snapshot = snapshot.model_copy(update={"monitoring_mcp_servers": catalog})
+    return ConversationSnapshot(snapshot, knowledge[0] if knowledge else None, workbench, old_workbench_version)
+
+
+async def _stage_claimed(payload, request, actor):
+    user, tenant = actor.user_id, actor.tenant_id
+    scope = conversation_claim_scope(user, tenant, payload.idempotency_key)
+    try:
+        created = request.conversation_id is None
+        if created and request.clarification_response is not None:
+            raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Clarification requires an existing conversation")
+        if created:
+            conversation_id = await _io("prepared-turn-sequence", store.allocate_conversation_id)
+            conversation, boundary = {}, 0
+        else:
+            conversation_id = request.conversation_id
+            conversation = await _io("prepared-turn-conversation", store.read_conversation_preparation_state, conversation_id, user, tenant)
+            if conversation is None:
+                raise _not_owned()
+            if isinstance(conversation.get("workbench_config"), dict) != (request.entrypoint == "workbench"):
+                raise HTTPException(status_code=403, detail="Conversation belongs to a different chat entrypoint")
+            boundary = await _io("prepared-turn-boundary", store.next_message_index, conversation_id, user, tenant)
+        reference = AgentRunReference(conversation_id=conversation_id, run_id=payload.claimed_run_id)
+        confirmation = None
+        if not created and request.enable_automation_tool and not (
+            request.minio_files or request.annotations or request.clarification_response is not None
+        ):
+            async def previous(conversation_id, tenant_id, user_id, index):
+                if index > 0:
+                    return await _io("automation-previous-invitation", previous_automation_invitation,
+                                     conversation_id, tenant_id, user_id, index)
+                return None
+
+            confirmation = await route_chat_confirmation(
+                request.query, conversation_id, tenant, user, boundary,
+                request.model_id or conversation.get("selected_model_id"), previous_invitation=previous, classify_reply=classify_reply,
+            )
+        prepared = await _io(
+            "prepared-turn-snapshot", _compile_turn, payload, request, reference, actor,
+            conversation=conversation, boundary=boundary, confirmation=confirmation,
+        )
+        snapshot = prepared.snapshot
+        if not snapshot.automation_proposal_only:
+            snapshot = await prepare_snapshot_memory(snapshot, actor, new_conversation=created)
+        if not created and (await find_active(CompatibilityStop(conversation_id=conversation_id), actor)).run_id is not None:
+            raise _active_conflict()
+        user_turn, opening_events = _turn_record(request, prepared, snapshot, conversation, confirmation)
+        initial_title = (DEFAULT_EN_TITLE if payload.language == "en" else DEFAULT_ZH_TITLE) if created else None
+        await _io(
+            "prepared-turn-stage", store.stage_turn, scope, reference, user, tenant, boundary, user_turn,
+            initial_title=initial_title, selected_model_id=request.model_id,
+            model_parameter_preferences=request.model_parameter_preferences,
+        )
+        return PreparedConversationIngress(
+            snapshot=snapshot, created=created, opening_events=opening_events, workbench_version=snapshot.workbench_config_version,
+        )
+    except Exception as exc:
+        await _io(
+            "prepared-turn-reject-claim", set_conversation_admission, scope, payload.claimed_run_id, user, tenant,
+            conversation_id=None, journal_available=False,
+        )
+        error = _preparation_error(exc)
+        if error is not None:
+            raise error from exc
+        raise
+
+
+def _turn_record(request, prepared, snapshot, conversation, confirmation):
+    automation = None
+    if request.enable_automation_tool and any(tool.tool_id == AUTOMATION_PROPOSAL_TOOL for tool in snapshot.resource.tools):
+        params = prepared.knowledge.tool_params if prepared.knowledge is not None else request.tool_params
+        automation = {
+            "agent_id": snapshot.resource.agent_id, "agent_version_no": snapshot.resource.version_no,
+            "model_id": snapshot.models.llm.model_id if prepared.workbench else request.model_id,
+            "tool_params": params.model_dump(mode="json") if params else None, "has_attachments": bool(request.minio_files),
+        }
+        if confirmation is not None:
+            automation.update(confirm_from_chat=True, confirmation_action=confirmation.action,
+                              confirmation_proposal_id=confirmation.proposal_id)
+    if (request.entrypoint == "automation" or confirmation) and automation is None:
+        raise HTTPException(status_code=422, detail={"code": "AUTOMATION_PROPOSAL_UNAVAILABLE"})
+    data = {
+        "query": strip_current_time_prefix(request.query), "minio_files": request.minio_files,
+        "chat_mode": "planning" if request.enable_plan else "execution",
+        "agent_id": snapshot.resource.agent_id, "automation": automation,
+    }
+    if request.annotations is not None:
+        data["annotations"] = [item.model_dump(mode="json") for item in request.annotations]
+    if snapshot.memory_enabled:
+        data["memory_agent_id"] = snapshot.resource.agent_id
+    if request.clarification_response is not None:
+        data["clarification_response"] = request.clarification_response.model_dump(mode="json")
+    if request.metadata is not None:
+        data["metadata_update"] = {"expected_version": snapshot.runtime_metadata_version - 1, "value": snapshot.runtime_metadata}
+    events = []
+    if prepared.workbench is not None:
+        config = prepared.workbench.model_dump(mode="json")
+        data["workbench_update"] = {
+            "config": config, "expected_version": prepared.previous_workbench_version, "version": snapshot.workbench_config_version,
+        }
+        if snapshot.resource.workbench_skill_refs:
+            data["workbench_skill_root"] = {
+                "agent_id": snapshot.resource.agent_id, "version_no": snapshot.resource.version_no,
+            }
+        events.append({"type": "workbench_config_resolved", "content": {
+            "config_version": snapshot.workbench_config_version, "schema_version": config["schema_version"],
+            "mode": config["mode"], "agent_mounts": config["agent_mounts"],
+        }})
+    else:
+        previous = conversation.get("knowledge_scope")
+        data["knowledge_update"] = {
+            "expected": previous,
+            "value": prepared.knowledge.desired_scope if request.knowledge_scope is not None and prepared.knowledge else previous,
+        }
+    if prepared.knowledge is not None:
+        events.append({"type": "knowledge_scope_resolved", "content": knowledge_scope_event_content(prepared.knowledge)})
+    return data, events
+
+
+async def prepare_conversation(payload, actor) -> PreparedConversationIngress | Response:
+    request = AgentRequest.model_validate(payload.request)
+    if len(payload.model_dump_json().encode()) > MAX_REQUEST_BYTES:
+        raise HTTPException(status_code=413, detail={"code": "AGENTOS_REQUEST_TOO_LARGE"})
+    if (payload.resume or request.is_debug or payload.claimed_run_id is not None
+            or payload.invocation is not None or payload.user_message != "new"):
+        raise HTTPException(status_code=422, detail={"code": "AGENTOS_INVALID_REQUEST"})
+    if (request.entrypoint != "workbench" and not request.agent_id) or (
+        request.conversation_id is not None and request.conversation_id <= 0
+    ):
+        if request.conversation_id and request.conversation_id > 0:
+            try:
+                if await _io("prepared-turn-pending", read_pending_turn, request.conversation_id, actor.user_id, actor.tenant_id):
+                    raise _active_conflict()
+            except AdmissionScopeError:
+                pass
+        raise HTTPException(status_code=422, detail="Agent resources could not be prepared for AgentOS")
+    if request.entrypoint == "workbench" and not ENABLE_AGENT_WORKBENCH:
+        raise HTTPException(status_code=404, detail={"code": "WORKBENCH_DISABLED"})
+
+    result = None
+
+    async def dispatch(claim, _user, _tenant):
+        nonlocal result
+        result = await _stage_claimed(claim, request, actor)
+        return Response(status_code=200)
+
+    claimed = payload if payload.idempotency_key is not None else payload.model_copy(
+        update={"idempotency_key": f"prepared-{uuid4().hex}"},
+    )
+    response = await submit_conversation(
+        claimed, actor.user_id, actor.tenant_id, dispatch, owner="runtime",
+        include_claim_headers=request.entrypoint != "workbench" or payload.idempotency_key is not None,
+    )
+    return result if result is not None else response

@@ -144,10 +144,11 @@ def _record_selected_hits(request, local, context):
 
 async def prepare_prompt_memory(
     actor: ServicePrincipal, agent_id: int, version: int, conversation_id: int, query: str, *, deadline: float,
+    new_conversation: bool = False,
 ) -> PromptMemory | None:
     settings = await optional_memory_io(
         "prompt-memory-settings", read_prompt_memory_settings,
-        actor.tenant_id, actor.user_id, agent_id, version, conversation_id, deadline=deadline,
+        actor.tenant_id, actor.user_id, agent_id, version, None if new_conversation else conversation_id, deadline=deadline,
     )
     if settings is None:
         return None
@@ -181,7 +182,9 @@ async def prepare_prompt_memory(
     return PromptMemory(settings.long_term_items, PreparedMemorySearch(query=query, result=result[:131072]))
 
 
-async def prepare_snapshot_memory(snapshot: PreparedAgentRun, actor: ServicePrincipal) -> PreparedAgentRun:
+async def prepare_snapshot_memory(
+    snapshot: PreparedAgentRun, actor: ServicePrincipal, *, new_conversation: bool = False,
+) -> PreparedAgentRun:
     """Add authorized Memory context to each exact Agent version in the snapshot."""
     deadline = memory_deadline()
 
@@ -189,7 +192,7 @@ async def prepare_snapshot_memory(snapshot: PreparedAgentRun, actor: ServicePrin
         memory, *children = await asyncio.gather(
             prepare_prompt_memory(
                 actor, resource.agent_id, resource.version_no, snapshot.conversation_id, snapshot.input.query,
-                deadline=deadline,
+                deadline=deadline, new_conversation=new_conversation,
             ),
             *(prepare_resource(child) for child in resource.subagents),
         )
