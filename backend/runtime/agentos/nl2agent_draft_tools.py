@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from contracts.agentos import NL2AgentToolCall
 from contracts.errors.exceptions import AgentDraftEditError
+from contracts.nl2agent_configuration import PATCH_MODELS
 from nexent.core.concurrency import ManagedTaskSpec, run_blocking
 from pydantic import ValidationError
 from runtime.agentos.nl2agent_prompt import (
@@ -17,6 +18,10 @@ from runtime.agentos.nl2agent_prompt import (
 from runtime.thread_management import runtime_thread_manager
 
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.nl2agent_configuration_fields import (
+    DIRECT_SECTIONS,
+    ConfigurationError,
+)
 from infrastructure.nl2agent_draft_fields import (
     NL2AGENT_PROMPT_FIELDS,
     SaveAgentDraftFieldsError,
@@ -34,6 +39,10 @@ from infrastructure.nl2agent_tool_scope import (
     NL2AgentToolScope,
     load_nl2agent_tool_grant,
 )
+from infrastructure.rdb.nl2agent_configuration import (
+    read_draft_configuration,
+    save_draft_configuration,
+)
 from infrastructure.rdb.nl2agent_drafts import (
     save_creator_draft_fields,
     validate_creator_draft_completion,
@@ -49,10 +58,15 @@ _ARGUMENTS = {
     "validate_agent_generation_complete": (set(), set()),
     "save_agent_draft_fields": ({"fields"}, set()),
     "read_generation_context": (set(), {"goal"}),
+    "read_agent_configuration": ({"section"}, set()),
+    "save_agent_configuration": ({"section", "changes"}, set()),
 }
 
 
 def handles_draft_tool(call: NL2AgentToolCall) -> bool:
+    if call.tool in {"read_agent_configuration", "save_agent_configuration"}:
+        section = call.arguments.get("section")
+        return isinstance(section, str) and section in DIRECT_SECTIONS
     return call.tool in _ARGUMENTS
 
 
@@ -171,6 +185,47 @@ def _tool_result(content, meta):
     return {"agentos_tool_result": True, "content": [{"type": "text", "text": content}], "meta": meta}
 
 
+async def _configuration_tool(scope, call):
+    section = call.arguments["section"]
+    reading = call.tool == "read_agent_configuration"
+    args = (scope.agent_id, scope.tenant_id, scope.user_id, section)
+    try:
+        if reading:
+            values = await _draft_io("nl2agent-config-read", read_draft_configuration, *args)
+            return {"status": "success", "agent_id": scope.agent_id, "section": section, "configuration": values}
+
+        changes = call.arguments["changes"]
+        if section == "advanced" and isinstance(changes, dict) and scope.policy_clarification and (
+            "enable_protocol_repair_retry" in changes
+        ):
+            raise ConfigurationError("policy_clarification_required")
+        patch = PATCH_MODELS[section].model_validate(changes).model_dump(mode="json", exclude_unset=True)
+        fields = await _draft_io("nl2agent-config-update", save_draft_configuration, *args, patch)
+    except AgentDraftEditError as exc:
+        code = exc.code
+    except ConfigurationError as exc:
+        code = str(exc)
+    except ValueError:
+        code = "invalid_configuration"
+    except Exception:
+        logger.exception("Runtime could not process NL2Agent configuration")
+        code = "configuration_operation_failed"
+    else:
+        content = json.dumps({
+            "status": "success", "agent_id": scope.agent_id, "section": section, "updated_fields": fields,
+        })
+        return _tool_result(content, {
+            NL2AGENT_RECEIPT_KEY: {
+                "event_id": uuid4().hex, "run_id": scope.run_id, "conversation_id": scope.conversation_id,
+                "payload": {"event": "agent_draft_fields_saved", "agent_id": scope.agent_id, "updated_fields": fields},
+            },
+        })
+    error = {"status": "error", "code": code, "retryable": code in {"configuration_changed", "configuration_operation_failed"}}
+    if reading:
+        return error
+    return _tool_result(json.dumps(error), None)
+
+
 async def execute_draft_tool(call: NL2AgentToolCall, actor: ServicePrincipal) -> dict | str | None:
     if not handles_draft_tool(call):
         raise ValueError("Unsupported local NL2Agent draft operation")
@@ -180,6 +235,8 @@ async def execute_draft_tool(call: NL2AgentToolCall, actor: ServicePrincipal) ->
     scope = await _draft_io("nl2agent-tool-grant", load_nl2agent_tool_grant, call, actor)
     if scope is None:
         return None
+    if call.tool in {"read_agent_configuration", "save_agent_configuration"}:
+        return await _configuration_tool(scope, call)
     if call.tool == "read_generation_context":
         return await _generation_context(scope, call.arguments.get("goal", "prompt"))
     if call.tool == "save_agent_draft_fields":

@@ -93,3 +93,24 @@ async def test_read_and_propose_use_the_same_authorized_creator_scope(mocker, dr
     assert (scope.tenant_id, scope.user_id, scope.conversation_id) == ("tenant", "owner", "42")
     propose.assert_awaited_once_with(scope, " New prompt ")
     assert (receipt["run_id"], receipt["payload"]["card_id"]) == (RUN_ID, "card")
+
+
+@pytest.mark.asyncio
+async def test_local_configuration_preserves_grant_policy_and_saved_receipt(mocker, draft_io):
+    save = mocker.patch.object(tools, "save_draft_configuration", return_value=["max_steps"])
+    call = NL2AgentToolCall(
+        run_id=RUN_ID, agent_id=7, tool="save_agent_configuration",
+        arguments={"section": "advanced", "changes": {"max_steps": 20}},
+    )
+    assert tools.handles_draft_tool(call)
+    result = await tools.execute_draft_tool(call, ACTOR)
+    assert result["meta"][NL2AGENT_RECEIPT_KEY]["payload"]["updated_fields"] == ["max_steps"]
+    save.assert_called_once_with(7, "tenant", "owner", "advanced", {"max_steps": 20})
+    save.reset_mock()
+
+    draft_io.return_value = NL2AgentToolScope(7, "owner", "tenant", True, RUN_ID, "42")
+    call.arguments["changes"] = {"enable_protocol_repair_retry": True}
+    result = await tools.execute_draft_tool(call, ACTOR)
+    assert json.loads(result["content"][0]["text"])["code"] == "policy_clarification_required"
+    assert result["meta"] is None
+    save.assert_not_called()
