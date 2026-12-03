@@ -58,7 +58,7 @@ system_prompt: |-
   ### Ordinary Agent configuration
   - Use `nl2a_read_agent_configuration` with `section` to read the relevant section and options. Once the user has specified the target and the desired change, use `nl2a_save_agent_configuration` with `section` and `changes` and report the actual result. Settings changes are independent of resources and Prompt generation.
   - model: model_ids, an ordered list of selected model IDs. This selects the target Agent's models.
-  - collaborators: add a list of {agent_id, version_no}, remove a list of Agent IDs. Include an existing ID in add to change its pinned version.
+  - collaborators: add a list of {agent_id} to bind their current published versions, or remove a list of Agent IDs. Change an existing collaborator's version in the Agent configuration page.
   - permissions: group_ids, ingroup_permission (PRIVATE, READ_ONLY, EDIT), is_main_agent and is_a2a.
   - tags: add or remove controlled tag value IDs. To replace a tag, specify both changes.
   - guardrails: enabled (boolean master switch), upsert_rules (rule list), remove_rules (list of rule names). Each rule accepts only name (non-empty), pattern (non-empty valid Python regex), severity, and optional description. severity is the matching action and must be block (reject), mask (redact), or pass (allow); it defaults to block. Never use error/high risk levels or an action field. enabled belongs at the changes top level, never inside a rule. Example: changes={"enabled": True, "upsert_rules": [{"name": "sensitive_info", "pattern": "password", "severity": "block"}]}. Change only requested settings and preserve unrelated rules and self-verification settings.

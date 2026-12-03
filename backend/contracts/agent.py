@@ -434,6 +434,7 @@ class AgentInfoRequest(BaseModel):
     skill_instances: Optional[List[AgentSkillInstanceRequest]] = None
     related_agent_ids: Optional[List[int]] = None
     related_agents: Optional[List[RelatedAgentInfo]] = None  # Related agents with pinned versions
+    expected_related_agents: Optional[List[RelatedAgentInfo]] = None
     related_external_agent_ids: Optional[List[int]] = None
     group_ids: Optional[List[int]] = None
     ingroup_permission: Optional[str] = None
