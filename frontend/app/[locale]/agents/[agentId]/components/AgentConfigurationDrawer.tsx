@@ -146,7 +146,6 @@ export function AgentConfigurationDrawer({
               <Button
                 type="text"
                 size="small"
-                className="enabled:!text-[var(--palette-orange-70)] enabled:hover:!bg-[var(--color-alert-subtler)]"
                 disabled={saving || remaining.length === 0}
                 onClick={() =>
                   setPending((current) => ({
