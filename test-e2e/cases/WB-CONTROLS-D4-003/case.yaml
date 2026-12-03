@@ -28,16 +28,16 @@ case:
   - order: 1
     action: Open Workbench and enable thinking for a model supporting all effort enum values; select each concrete level and
       explicitly send a message.
-    expected: Localized options match capability values; each request retains its selected raw Workbench thinking_effort.
-      Explicit sampling edits reach generation_config alongside unchanged reasoning values. Selected option text and checkmark
+    expected: Localized options match capability values; each run uses the selected raw reasoning_effort from its model preferences.
+      Explicit sampling edits reach the same conversation-scoped preferences alongside unchanged reasoning values. Selected option text and checkmark
       do not overlap; the model panel and effort popup remain anchored when switching among different-length levels. Effort
       trigger fits its current label and chevron without fixed-width blank space. Shared reasoning and advanced-setting text
       rows remain compact, with at most 16px between the effort label bottom and advanced label top.
   - order: 2
     action: Open Agent chat with the same model and disabled saved thinking; enable thinking and select each concrete effort
       before an explicit send.
-    expected: Options match Workbench despite disabled saved configuration; each selected concrete value reaches reasoning_effort
-      and generation_config.thinking_effort unchanged. Selected option text and checkmark do not overlap; the model panel
+    expected: Options match Workbench despite disabled saved configuration; each selected concrete reasoning_effort reaches the
+      run unchanged through the selected model's conversation-scoped preferences. Selected option text and checkmark do not overlap; the model panel
       and effort popup remain anchored when switching among different-length levels. Effort trigger fits its current label
       and chevron without fixed-width blank space.
   - order: 3

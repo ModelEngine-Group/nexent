@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT/'sdk'), str(ROOT/'backend'), str(ROOT/'test-e2e/infra/automation')]
 from jiuwen_collaboration_runtime import run_collaboration
 from jiuwen_bridge_runtime import stop_infrastructure
+from jiuwen_bridge_fixture import jiuwen_a2a_runtime
 from jiuwen_parallel_runtime import run_parallel_roots
 from jiuwen_resource_runtime import resource_provider, run_native_a2a_image_inspection, run_native_parallel_resources
 
@@ -20,7 +21,11 @@ def cleanup():
     yield
     stop_infrastructure()
 
-pytestmark = [pytest.mark.case_id("JIUWEN-RESOURCES-D3-002"), pytest.mark.stage("D3")]
+pytestmark = [
+    pytest.mark.case_id("JIUWEN-RESOURCES-D3-002"),
+    pytest.mark.stage("D3"),
+    pytest.mark.usefixtures("jiuwen_a2a_runtime"),
+]
 
 
 @pytest.mark.parametrize("parent,child,protocol", [

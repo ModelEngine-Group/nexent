@@ -65,4 +65,4 @@ else:
     helper = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(helper)
     sys.argv = [sys.argv[0], mode, filename, *sys.argv[4:]]
-    helper.main()
+    helper.main(require_image=False)

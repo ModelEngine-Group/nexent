@@ -473,10 +473,9 @@ const HomeContent: FC<{
   // conversation), then fall back to the thread's `remoteId` (used when the
   // user opens an existing conversation from the sidebar), then finally the
   // local assistant-ui thread id as a temporary placeholder.
-  const activeConversationId =
-    serverConversationIdForActiveThread ??
-    activeThread?.remoteId ??
-    activeThreadId;
+  const activeRemoteId =
+    serverConversationIdForActiveThread ?? activeThread?.remoteId;
+  const activeConversationId = activeRemoteId ?? activeThreadId;
   const restoredAgentId = restoreViewTarget?.agentId
     ? Number(restoreViewTarget.agentId)
     : restoreViewTarget?.conversationId &&
@@ -833,6 +832,10 @@ const HomeContent: FC<{
   // conversation_id returned in the response header, which we then reuse as
   // `threadId` for future runs in the same thread.
   useEffect(() => {
+    // The remote thread list also gives unsent drafts a synthetic remote ID.
+    const numericRemoteId = Number(activeRemoteId);
+    const hasServerConversation =
+      Number.isInteger(numericRemoteId) && numericRemoteId > 0;
     applyComposerRunConfig(runtime, activeThreadId, {
       ...(selectedAgent?.id ? { agentId: selectedAgent.id } : {}),
       ...(selectedAgent?.current_version_no
@@ -852,8 +855,8 @@ const HomeContent: FC<{
 
       automationEntry:
         automationEntry &&
-        (!activeConversationId ||
-          automationConversations.current.has(String(activeConversationId))),
+        (!hasServerConversation ||
+          automationConversations.current.has(String(numericRemoteId))),
       enablePlan: chatMode === "planning",
       ...(activeThreadId
         ? {
@@ -874,6 +877,7 @@ const HomeContent: FC<{
     selectedAgent,
     activeConversationId,
     activeThreadId,
+    activeRemoteId,
     automationEntry,
     chatMode,
     knowledgeScope,

@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: CODEAGENT-OUTPUT-TRACE-MASKING-20261201
+  change_type: bugfix
+  bug_id: CODEAGENT-OUTPUT-TRACE-MASKING-20261201
+  title: Apply CodeAgent output masking before export
+  description: Screen Python executor output before sending it to the tool span, run events and action history.
+  observed_behavior: Phoenix full-content spans include an unmasked execution result even when model input and action history are masked.
+  expected_behavior: A matched output rule masks both printed and returned values before publication. Guarded interpreter errors retain a safe failure status.
+  escaped_stage: D3
+  coverage_gap:
+    type: no_gap
+    description: Manual AGENT-HISTORY-D3-001 AC-05 detected the raw output in a deployed Phoenix tool span.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-171]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [AGENT-HISTORY-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Mask printed and returned values before tool tracing, observer publication and action history.
+    - Preserve timing while a guarded execution phase avoids capturing unscreened output.
+    - Guarded exception traces keep the failure type without recording raw exception text.
+    reason: The existing guardrail check covers model observations. Exercise the same CodeAgent step at its trace and observer boundaries.
+    test_selectors:
+    - test/sdk/core/agents/test_guardrail_checkpoints.py
+    - test/sdk/core/agents/observability/test_code_execution_phase.py
+  notes: Reuse the chat-action-history-rendering design and the existing manual Case AC-05.

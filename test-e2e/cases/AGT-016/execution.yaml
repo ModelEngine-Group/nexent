@@ -7,7 +7,9 @@ implementations:
 - framework: pytest
   file: test-e2e/infra/automation/d3/scenarios/scenario_agent_runtime_scenarios.py
   selector: AGT-016
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: The owned conversation asserts the resume acknowledgement and verifies final stored messages.
+acceptance_bindings:
+  AC-01: [test_agt_016]
 preparation:
   families:
   - basic_agent
