@@ -10,7 +10,7 @@ from management.services.tag.resources import _encode_document_resource_id
 
 
 @pytest.mark.asyncio
-async def test_agent_delete_cleans_up_only_a_proven_tenant_owned_agent(monkeypatch):
+async def test_agent_delete_cleans_up_only_a_proven_tenant_owned_agent(monkeypatch, mocker):
     calls = []
     monkeypatch.setattr(agent_service, "is_system_agent", lambda *_args: False)
     monkeypatch.setattr(
@@ -18,9 +18,7 @@ async def test_agent_delete_cleans_up_only_a_proven_tenant_owned_agent(monkeypat
         "search_agent_info_by_agent_id",
         lambda agent_id, tenant_id: {"agent_id": agent_id, "tenant_id": tenant_id},
     )
-    monkeypatch.setattr(
-        agent_service, "delete_agent_by_id", lambda *args: calls.append("agent")
-    )
+    delete_agent = mocker.patch.object(agent_service, "delete_agent_by_id", autospec=True)
     monkeypatch.setattr(
         agent_service, "delete_agent_relationship", lambda *args: calls.append("relationship")
     )
@@ -38,18 +36,19 @@ async def test_agent_delete_cleans_up_only_a_proven_tenant_owned_agent(monkeypat
 
     await agent_service.delete_agent_impl(7, "tenant-a", "user-a")
 
+    delete_agent.assert_called_once_with(7, "tenant-a", "user-a", protect_published_references=True)
     assert calls[-1] == ("tenant-a", "agent", "7", "user-a")
 
 
 @pytest.mark.asyncio
-async def test_agent_delete_does_not_clean_assignments_for_another_tenant(monkeypatch):
+async def test_agent_delete_does_not_clean_assignments_for_another_tenant(monkeypatch, mocker):
     monkeypatch.setattr(agent_service, "is_system_agent", lambda *_args: False)
     monkeypatch.setattr(
         agent_service,
         "search_agent_info_by_agent_id",
         lambda agent_id, tenant_id: {"agent_id": agent_id, "tenant_id": "other-tenant"},
     )
-    monkeypatch.setattr(agent_service, "delete_agent_by_id", lambda *args: None)
+    mocker.patch.object(agent_service, "delete_agent_by_id", autospec=True)
     monkeypatch.setattr(agent_service, "delete_agent_relationship", lambda *args: None)
     monkeypatch.setattr(agent_service, "delete_tools_by_agent_id", lambda *args: None)
     monkeypatch.setattr(agent_service.skill_db, "delete_skills_by_agent_id", lambda *args: None)
