@@ -361,7 +361,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     compile_builtin_tools = mocker.patch.object(compiler, "_get_skill_script_tools", wraps=compiler._get_skill_script_tools)
     mocker.patch.object(compiler, "get_model_by_model_id", return_value=record)
     mocker.patch.object(compiler, "_resolve_context_budget", return_value=None)
-    mocker.patch.object(compiler.tenant_config_manager, "get_context_policy", return_value=None)
+    mocker.patch.object(compiler, "read_tenant_context_policy", return_value=None)
     mocker.patch.object(compiler, "build_memory_context", return_value=SimpleNamespace(
         user_config=SimpleNamespace(memory_switch=False),
     ))

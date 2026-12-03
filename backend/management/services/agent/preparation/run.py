@@ -21,7 +21,7 @@ from management.db.model.repository import get_model_by_model_id
 from management.services.agent.preparation.compiler import create_agent_config
 from management.services.agent.preparation.inputs import join_minio_file_description_to_query
 from management.services.model.run_bindings import create_model_config_list
-from management.services.model.run_budget import _OPERATOR_OVERRIDE_FIELDS
+from infrastructure.agent_run_budget import _OPERATOR_OVERRIDE_FIELDS
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from nexent.monitor.phase_capture import capture_preparation
 

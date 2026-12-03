@@ -13053,7 +13053,7 @@ def test_inject_user_timezone_time_with_valid_timezone():
 
     request = MagicMock()
     request.headers = {"x-user-timezone": "Asia/Shanghai"}
-    with patch("management.services.agent.context.ZoneInfo", return_value=timezone.utc):
+    with patch("infrastructure.agent_context_inputs.ZoneInfo", return_value=timezone.utc):
         result = prepend_current_time(
             "What time is it?", request.headers.get("x-user-timezone")
         )

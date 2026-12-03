@@ -23,7 +23,11 @@ from management.db.agent.repository import (
     search_agent_info_by_agent_id,
 )
 from management.db.model.repository import get_model_by_model_id
-from management.services.agent.context import build_context_inputs
+from infrastructure.agent_context_inputs import build_context_inputs
+from infrastructure.agent_context_policy import (
+    build_agent_context_policy as build_agent_context_policy,
+    read_tenant_context_policy,
+)
 from management.services.agent.core_policy import apply_agent_core_policy
 from management.services.agent.preparation.resources import (
     _build_effective_knowledge_base_summary,
@@ -35,7 +39,7 @@ from management.services.agent.preparation.tools import (
     _normalize_tool_params_request,
     create_tool_config_list,
 )
-from management.services.agent.prompt import (
+from infrastructure.agent_prompt_catalog import (
     load_agent_prompt_bundle,
     should_enable_automation_tool_policy,
     should_enable_memory_tool_policy,
@@ -49,9 +53,10 @@ from management.services.memory.providers.service import (
     get_memory_external_provider_service,
 )
 from management.services.model.resolver import is_model_available
-from management.services.model.run_budget import (
+from infrastructure.agent_run_budget import (
     _resolve_context_budget,
     _resolve_input_budget,
+    build_context_manager_config,
 )
 from management.services.model.run_controls import select_configured_model_id
 from nexent.core.agents.contracts.config import (
@@ -59,11 +64,7 @@ from nexent.core.agents.contracts.config import (
     AgentVerificationConfig,
     ToolConfig,
 )
-from nexent.core.agents.context import (
-    ContextManagerConfig,
-    PolicyLayers,
-    resolve_policy,
-)
+from nexent.core.agents.context import resolve_policy
 from nexent.core.agents.cores.smolagents.agent import get_local_python_authorized_imports
 from nexent.core.agents.prompt import AgentPromptComposer
 from nexent.core.concurrency import ManagedTaskSpec, get_default_thread_manager
@@ -429,28 +430,6 @@ async def create_agent_config(
         agent_requested_output_tokens=requested_output_tokens,
         request_requested_output_tokens=None,
     )
-    if context_budget_snapshot is not None:
-        effective_input_limit_tokens = (
-            context_budget_snapshot.effective_input_limit_tokens
-        )
-        compaction_trigger_threshold_tokens = (
-            context_budget_snapshot.compaction_trigger_threshold_tokens
-        )
-        compaction_target_tokens = context_budget_snapshot.compaction_target_tokens
-        context_token_threshold = compaction_trigger_threshold_tokens
-    else:
-        effective_input_limit_tokens = 0
-        compaction_trigger_threshold_tokens = 0
-        compaction_target_tokens = 0
-        context_token_threshold = input_budget
-
-    context_window_tokens = (
-        resolved_capacity_snapshot.context_window_tokens
-        if resolved_capacity_snapshot is not None
-        and resolved_capacity_snapshot.context_window_tokens is not None
-        else input_budget
-    )
-
     verification_config, is_local_python_executor = _resolve_prompt_runtime_flags(
         agent_info
     )
@@ -486,7 +465,7 @@ async def create_agent_config(
         f"items={[f'{item.id}(type={item.type.value},priority={item.priority})' for item in context_items]}"
     )
     policy_layers = build_agent_context_policy(
-        enable_context_manager, tenant_config_manager.get_context_policy(tenant_id),
+        enable_context_manager, read_tenant_context_policy(tenant_id),
         agent_info.get("context_policy"), request_context_policy,
     )
     effective_context_policy = resolve_policy(policy_layers)
@@ -506,13 +485,8 @@ async def create_agent_config(
         effective_processing_mode,
         policy_layers_payload,
     )
-    cm_config = ContextManagerConfig(
-        token_threshold=context_token_threshold,
-        context_window_tokens=context_window_tokens,
-        effective_input_limit_tokens=effective_input_limit_tokens,
-        compaction_trigger_threshold_tokens=compaction_trigger_threshold_tokens,
-        compaction_target_tokens=compaction_target_tokens,
-        policy_layers=policy_layers,
+    cm_config = build_context_manager_config(
+        input_budget, resolved_capacity_snapshot, context_budget_snapshot, policy_layers,
     )
 
     agent_config = AgentConfig(
@@ -774,12 +748,3 @@ def _build_long_term_memory_items(search_context: Any) -> list[dict[str, Any]]:
                 )
             break
     return result
-
-
-def build_agent_context_policy(enable_context_manager, tenant_policy=None, agent_policy=None, request_policy=None):
-    """Apply the saved CM switch at Agent precedence, retaining explicit request overrides."""
-    mode = "adaptive_compact" if enable_context_manager else "passthrough"
-    return PolicyLayers.model_validate({
-        "platform": {"processing_mode": mode}, "tenant": tenant_policy,
-        "agent": {**(agent_policy or {}), "processing_mode": mode}, "request": request_policy,
-    })
