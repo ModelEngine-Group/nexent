@@ -4,11 +4,11 @@
 import os
 from pathlib import Path
 import re
-import shutil
-import subprocess
 
 import pytest
 import yaml
+
+from .test_workbench_publication import run_shell
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -24,7 +24,6 @@ def function(name):
     ("nexent/other", False, 1, False),
 ])
 def test_retirement_checks_ownership_and_never_deletes_images_or_volumes(identity, missing, expected, mutates):
-    executable = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else shutil.which("bash")
     script = """docker() {
       if [ "$1" = inspect ]; then
         [ "$FIXTURE_MISSING" = true ] && return 1
@@ -35,7 +34,8 @@ def test_retirement_checks_ownership_and_never_deletes_images_or_volumes(identit
     }
     """ + function("retire_legacy_northbound_container") + "\nretire_legacy_northbound_container"
     env = {**os.environ, "FIXTURE_IDENTITY": identity, "FIXTURE_MISSING": "true" if missing else "false"}
-    result = subprocess.run([executable, "-c", script], capture_output=True, text=True, encoding="utf-8", env=env, timeout=10)
+    env.pop("NEXENT_DEPLOY_LOG_FILE", None)
+    result = run_shell(script, env=env)
     assert result.returncode == expected
     commands = [line for line in result.stderr.splitlines() if line.startswith("docker:")]
     assert commands == (["docker:update --restart=no nexent-northbound", "docker:stop --time 30 nexent-northbound",
@@ -51,7 +51,6 @@ def test_old_container_is_retired_before_gateway_startup():
 
 
 def test_invalid_composition_does_not_stop_the_legacy_service():
-    executable = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else shutil.which("bash")
     script = """docker() { printf 'unexpected docker mutation\n' >&2; return 1; }
     mock_compose() { printf 'compose:%s\n' "$*" >&2; return 9; }
     DEPLOYMENT_SELECTED_DOCKER_SERVICES=nexent-gateway
@@ -61,7 +60,7 @@ def test_invalid_composition_does_not_stop_the_legacy_service():
     COMPOSE_FILE_SUFFIX=.yml
     """ + function("retire_legacy_northbound_container") + "\n" + function("deploy_core_services") + "\ndeploy_core_services"
     script = function("prepare_core_service_deployment") + "\n" + script
-    result = subprocess.run([executable, "-c", script], capture_output=True, text=True, encoding="utf-8", timeout=10)
+    result = run_shell(script)
     assert result.returncode == 1 and "config --quiet" in result.stderr
     assert "unexpected docker mutation" not in result.stderr
     assert "existing business services remain running" in result.stderr

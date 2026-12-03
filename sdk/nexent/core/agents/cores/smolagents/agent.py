@@ -295,6 +295,7 @@ class NexentAgent(AgentResources):
                 message_format="codeagent",
             )
             from nexent.core.agents.prompt.policies import with_common_behavior
+            from nexent.core.agents.cores.nl2agent_prompt import nl2agent_protocol
 
             context_items = apply_model_visible_tool_schemas_to_context_items(
                 list(context_items_override)
@@ -302,6 +303,10 @@ class NexentAgent(AgentResources):
                 else list(getattr(agent_config, "context_items", None) or []),
                 tool_list,
             )
+            language = getattr(self.observer, "lang", "en")
+            creator_protocol = nl2agent_protocol(context_items, language, "smolagents")
+            if creator_protocol is not None:
+                context_items.append(creator_protocol)
             resolved_external = {agent.agent_id: agent for agent in external_a2a_agents}
             for index, item in enumerate(context_items):
                 item_type = getattr(item, "type", None)
@@ -331,7 +336,7 @@ class NexentAgent(AgentResources):
                     content={
                         "text": clarification_policy(
                             tool_name,
-                            language=getattr(self.observer, "lang", "en"),
+                            language=language,
                         )
                     },
                     source=("runtime:clarification_protocol",),
@@ -352,7 +357,7 @@ class NexentAgent(AgentResources):
                 )
             context_runtime = ManagedContextRuntime(
                 context_manager,
-                items=(with_common_behavior(context_items, self.observer.lang,
+                items=(with_common_behavior(context_items, language,
                        is_subagent=not root_clarification_allowed(
                            self.core_run_info, managed_context=_managed_context))
                        if any(item.type == ContextItemType.SYSTEM for item in context_items) else context_items),
@@ -365,7 +370,9 @@ class NexentAgent(AgentResources):
             if self.sandbox_config is not None:
                 from nexent.core.agents.sandbox.config import SandboxLevel
 
-                deferred = self.tool_fastpath_enabled and self.sandbox_config.level == SandboxLevel.DOCKER
+                deferred = self.tool_fastpath_enabled and self.sandbox_config.level in {
+                    SandboxLevel.DOCKER, SandboxLevel.KUBERNETES,
+                }
                 self._sandbox_scope = self.sandbox_config.scope.value
 
                 def release_executor(executor):
@@ -433,12 +440,20 @@ class NexentAgent(AgentResources):
                                     and not isinstance(configured_timeout, bool)
                                     else 300
                                 )
-                                script_runner = SandboxSkillScriptRunner(
+                                runner_type = SandboxSkillScriptRunner
+                                runner_options = {}
+                                if getattr(python_executor, "_nexent_backend", None) == "kubernetes":
+                                    from nexent.core.agents.sandbox_kubernetes_runner import KubernetesSkillScriptRunner
+
+                                    runner_type = KubernetesSkillScriptRunner
+                                    runner_options['workspace_access'] = self.sandbox_config.workspace_access
+                                script_runner = runner_type(
                                     python_executor,
                                     timeout_seconds=skill_timeout,
                                     workspace_path=self.workspace_path,
                                     network_enabled=not self.sandbox_config.network_disabled,
                                     workspace_mapping=getattr(self, "workspace_mapping", None),
+                                    **runner_options,
                                 )
                                 for tool in tool_list:
                                     bind_backend = getattr(tool, "bind_execution_backend", None)
@@ -1074,6 +1089,7 @@ class NexentAgent(AgentResources):
             cancellation_scope=scope, user_context=self.user_context,
             tool_fastpath_enabled=self.tool_fastpath_enabled,
             tool_fastpath_allowed_tools=self.tool_fastpath_allowed_tools,
+            runtime_lifecycle=self.runtime_lifecycle,
         )
         runtime._sandbox_skill_cleanup_owner = self._sandbox_skill_cleanup_owner
         try:

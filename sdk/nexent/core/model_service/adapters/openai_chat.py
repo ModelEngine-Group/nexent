@@ -17,6 +17,7 @@ from nexent.core.model_service.profiles.parameter_rules import compile_parameter
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError, validate_sampling_parameters
 from nexent.core.model_service.profiles.request_parameters import _set, _tokens, apply_extra_api_parameters
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
+from nexent.core.models.message_utils import merge_system_messages
 from nexent.core.models.sampling import without_unset_sampling
 
 
@@ -29,11 +30,15 @@ class ModelAdapterError(ValueError):
         super().__init__(category)
 
 
+class _DuplicateJSONMember(ValueError):
+    pass
+
+
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("Duplicate JSON member")
+            raise _DuplicateJSONMember("Duplicate JSON member")
         result[key] = value
     return result
 
@@ -99,13 +104,22 @@ def _tool_call(raw, index):
     arguments = function.get("arguments")
     if not isinstance(arguments, str):
         raise ModelAdapterError("MODEL_TOOL_CALL_INVALID")
-    parsed, error = None, None
+    json_arguments = arguments
+    trimmed_arguments = arguments.rstrip(" \t\r\n")
+    if trimmed_arguments.endswith("</tool_call>"):
+        json_arguments = trimmed_arguments.removesuffix("</tool_call>")
+    parsed, diagnostic = None, None
     try:
-        parsed = parse_json(arguments)
-        if not isinstance(parsed, dict):
-            raise ValueError("Tool arguments must be an object")
+        parsed = parse_json(json_arguments)
+    except _DuplicateJSONMember:
+        diagnostic = "arguments_duplicate_key"
     except (ValueError, RecursionError):
-        parsed, error = None, "INVALID_TOOL_ARGUMENTS"
+        diagnostic = "arguments_invalid_json"
+    else:
+        if not isinstance(parsed, dict):
+            parsed, diagnostic = None, "arguments_not_object"
+        else:
+            arguments = json_arguments
     try:
         return ToolCall(
             provider_call_id=raw.get("id"),
@@ -113,7 +127,8 @@ def _tool_call(raw, index):
             name=function.get("name"),
             raw_arguments=arguments,
             parsed_arguments=parsed,
-            argument_error=error,
+            argument_error="INVALID_TOOL_ARGUMENTS" if diagnostic else None,
+            argument_diagnostic=diagnostic,
         )
     except ValidationError:
         raise ModelAdapterError("MODEL_TOOL_CALL_INVALID") from None
@@ -139,6 +154,7 @@ class OpenAIChatAdapter:
         if request.tools and profile.capabilities.tools.status != "supported":
             raise ModelAdapterError("NATIVE_TOOL_PROTOCOL_UNAVAILABLE")
         mappings = profile.instruction_mapping.mappings.model_dump()
+        system_messages = []
         messages = []
         for message in request.messages:
             role = mappings.get(message.semantic_role, message.semantic_role)
@@ -187,8 +203,14 @@ class OpenAIChatAdapter:
                 ):
                     raise ModelAdapterError("MODEL_REASONING_FORMAT_UNSUPPORTED")
                 wire["reasoning_content"] = "".join(part["text"] for part in message.reasoning_parts)
-            messages.append(wire)
-        body = {"model": profile.identity.request_model_id, "messages": messages, "stream": request.stream}
+            (system_messages if role == "system" else messages).append(wire)
+        if len(system_messages) > 1:
+            system_messages = merge_system_messages(system_messages)
+        body = {
+            "model": profile.identity.request_model_id,
+            "messages": system_messages + messages,
+            "stream": request.stream,
+        }
         if request.tools:
             body["tools"] = [
                 {

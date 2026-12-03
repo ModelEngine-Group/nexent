@@ -34,6 +34,30 @@ feature:
     description: Only the root run may expose ask_user or publish human_interaction. Local children of either Core
       return missing information to their parent, including recursive and mixed-Core calls; concurrent roots retain
       independent clarification permissions.
+  - rule_id: JIUWEN-RESOURCES-RULE-007
+    description: Jiuwen native chat dispatches approved reads and eligible leaf children through its native scheduler.
+      Children with a resolved Docker workspace retain authorized Python execution with individual Kernel leases and
+      inherit the parent workspace. The parent owns automatic output collection and workspace cleanup.
+      Read-only children expose only approved reads. Unsafe calls remain barriers. A parallel child
+      deadline cancels its invocation without stopping its peers, and the parent still owns batch cancellation.
+  - rule_id: JIUWEN-RESOURCES-RULE-008
+    description: Jiuwen dispatches configured local and remote collaborators through run-owned AgentCards. A2A uses
+      Jiuwen's client with the authorized endpoint, authentication and TLS configuration. A failed, stopped or
+      incomplete response does not become a successful child answer. Live and restored child cards share the existing
+      Nexent output events, with isolated invocation identifiers and no native envelopes exposed publicly.
+  - rule_id: JIUWEN-RESOURCES-RULE-009
+    description: Authorized native Jiuwen Docker scripts share the run workspace and its staged Skill packages.
+      Each package is prepared once per run. Declared artifacts use the existing tool result contract, and
+      the run collects shared files at completion. Independent calls use distinct output paths.
+      Live and restored Skill result cards show the same text Jiuwen passes to the model.
+  - rule_id: JIUWEN-RESOURCES-RULE-010
+    description: Jiuwen native chat overlaps authorized Skill reads, independent workspace/storage operations,
+      independent MCP requests and A2A calls. Conflicting paths, objects and same-server MCP writes execute in
+      model-emitted order. Direct parent Python is an exclusive step.
+  - rule_id: JIUWEN-RESOURCES-RULE-011
+    description: Authorized A2A calls in one native Jiuwen batch use the Nexent per-batch default and available
+      shared workers, including repeated calls to one endpoint. Dependent steps use the results of earlier batches.
+      Each call owns its result, deadline and cancellation, including when its peer fails.
   required_test_stages:
   - D3
   - D5
@@ -43,4 +67,10 @@ feature:
     - JIUWEN-M3-20261015
     - JIUWEN-SAVED-SKILLS-20261021
     - JIUWEN-STORAGE-UNIFY-20261116
+    - JIUWEN-NATIVE-PARALLEL-20261123
+    - JIUWEN-NATIVE-COLLABORATION-20261123
+    - JIUWEN-PARALLEL-SKILL-SCRIPTS-20261130
+    - JIUWEN-SHARED-WORKSPACE-20261201
+    - JIUWEN-PARALLEL-RESOURCES-20261130
+    - JIUWEN-A2A-SAME-ENDPOINT-PARALLEL-20261130
     spec_path: ../nexent-doc/docs/Developing/runtime-agent-core-factory/design.md

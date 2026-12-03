@@ -8,10 +8,13 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from smolagents.tools import Tool
 
+from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
+
+
 logger = logging.getLogger(__name__)
 
 
-class SkillScriptExecutionError(RuntimeError):
+class SkillScriptExecutionError(SandboxCallbackPublicError):
     """Raised when a sandboxed skill script exits unsuccessfully."""
 
 
@@ -256,6 +259,8 @@ class RunSkillScriptTool(Tool):
         script_path: str,
         params: Optional[str] = None,
         source: str = "skill",
+        *,
+        raise_execution_errors: bool = False,
     ) -> str:
         """Execute a skill script with given parameters.
         ``script_path`` is always resolved relative to the skill's root
@@ -304,9 +309,11 @@ class RunSkillScriptTool(Tool):
                     except (TypeError, ValueError, json.JSONDecodeError):
                         result_data = None
                     if isinstance(result_data, dict) and result_data.get("error"):
+                        output = result_data.get("output")
+                        stdout = f"\n\nstdout:\n{output}" if isinstance(output, str) and output else ""
                         raise SkillScriptExecutionError(
                             "Sandbox script failed. Repair the script and rerun "
-                            f"run_skill_script before continuing: {result_data['error']}"
+                            f"run_skill_script before continuing: {result_data['error']}{stdout}"
                         )
             else:
                 if normalized_source == "workspace":
@@ -341,22 +348,32 @@ class RunSkillScriptTool(Tool):
             self._publish_artifacts(skill_name, script_path, artifacts)
             return str(result)
         except SkillNotFoundError as e:
+            if raise_execution_errors:
+                raise
             message = getattr(e, "message", str(e))
             logger.error(f"Skill not found: {skill_name} - {message}")
             return f"[SkillNotFoundError] {message}"
         except SkillScriptNotFoundError as e:
+            if raise_execution_errors:
+                raise
             message = getattr(e, "message", str(e))
             logger.error(f"Script not found in skill '{skill_name}': {script_path} - {message}")
             return f"[SkillScriptNotFoundError] {message}"
         except FileNotFoundError as e:
+            if raise_execution_errors:
+                raise
             logger.error(f"Script file not found: {e}")
             return f"[FileNotFoundError] Script file not found: {e}"
         except TimeoutError as e:
+            if raise_execution_errors:
+                raise
             logger.error(f"Script execution timed out: {e}")
             return f"[TimeoutError] Script execution timed out: {e}"
         except SkillScriptExecutionError:
             raise
         except Exception as e:
+            if raise_execution_errors:
+                raise
             logger.error(f"Failed to execute skill script: {e}")
             return f"[UnexpectedError] Failed to execute skill script: {type(e).__name__}: {str(e)}"
     def forward(

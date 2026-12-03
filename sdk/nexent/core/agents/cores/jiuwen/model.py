@@ -3,6 +3,7 @@
 """Jiuwen's model interface over Nexent's single model transport service."""
 
 import json
+import logging
 import time
 import uuid
 from contextlib import aclosing
@@ -16,9 +17,14 @@ from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, Usag
 from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessageChunk
 from openjiuwen.core.foundation.llm.schema.tool_call import ToolCall as NativeToolCall
 
-from nexent.core.agents.cores.jiuwen.clarification import ClarificationRequested
+from nexent.core.agents.cores.jiuwen.clarification import (
+    WORKBENCH_CONFIRMATION_REQUIRED,
+    ClarificationRequested,
+    InvalidClarification,
+)
 from nexent.core.agents.cores.jiuwen.messages import resource_view
 from nexent.core.agents.cores.jiuwen.protocol import EXECUTION_TOOL, JiuwenProtocolError, parse_execution_blocks
+from nexent.core.agents.cores.nl2agent_prompt import GENERATION_ACTIONS
 from nexent.core.agents.output.answer import AnswerBoundaryError, normalize_public_answer
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.model_service.contracts import ModelError
@@ -27,6 +33,10 @@ from nexent.core.model_service.resource_conversion import ResourceConverterRegis
 from nexent.core.model_service.service import ModelServiceError
 
 
+logger = logging.getLogger(__name__)
+
+_VERIFICATION_PENDING = "NL2AGENT_VERIFICATION_PENDING"
+_GENERATION_PENDING = "NL2AGENT_GENERATION_PENDING"
 _ARGUMENT_ERRORS = frozenset({
     "INVALID_TOOL_ARGUMENTS", "JIUWEN_NESTED_EXECUTION_BLOCK",
     "JIUWEN_INVALID_EXECUTION_BLOCK", "JIUWEN_EMPTY_EXECUTION_BLOCK", "JIUWEN_INVALID_CLARIFICATION",
@@ -44,7 +54,8 @@ class JiuwenServiceModel(Model):
 
     def __init__(self, service, profile, scope, *, prefix=(), run_id=None, deadline=None,
                  on_step=None, on_event=None, validate_input=None, prepare_messages=None,
-                 on_error=None, on_recovery=None, delegation=None, artifact_output=False, clarification=None):
+                 on_error=None, on_recovery=None, delegation=None, artifact_output=False, clarification=None,
+                 verification_pending=None, full_generation_pending=None):
         # Model's public invoke/stream seam is used without its provider-client constructor.
         self.service = service
         self.profile = ResolvedModelProfile.model_validate(profile.model_dump())
@@ -67,12 +78,17 @@ class JiuwenServiceModel(Model):
         self.on_recovery = on_recovery
         self.argument_corrections = 0
         self.response_corrections = 0
+        self.verification_pending = verification_pending
+        self._verification_correction_used = False
+        self.full_generation_pending = full_generation_pending
+        self._generation_corrections = set()
         self.logical_requests = 0
         self.delegation = delegation
         self.delegation_corrections = 0
         self._delegation_failure = None
         self.clarification = clarification
         self._clarification_form = None
+        self._workbench_confirmation_required = False
 
     def _check_cancelled(self):
         if self.scope.cancelled:
@@ -118,12 +134,21 @@ class JiuwenServiceModel(Model):
         return self.converter.convert(self._resource_view(messages, tools), self.profile,
             request_id="context-preview", run_id=self.run_id).request
 
-    def _fail(self, request, category):
+    def _fail(self, request, category, *, reason=None):
         error = ModelError(
             category=category, scope="protocol", retryable=False, safe_message=category,
             request_id=request.request_id,
+            diagnostic_code=reason,
         )
-        raise ModelServiceError(error)
+        raise ModelServiceError(error) from None
+
+    def _reject_arguments(self, request, call, reason, *, rule=None, schema_path=(), missing_fields=()):
+        logger.warning(
+            "event=jiuwen_model_action_rejected category=INVALID_TOOL_ARGUMENTS reason=%s "
+            "run_id=%s request_id=%s tool=%r call_index=%s rule=%s schema_path=%r missing_fields=%r",
+            reason, self.run_id, request.request_id, call.name, call.index, rule, schema_path, missing_fields,
+        )
+        self._fail(request, "INVALID_TOOL_ARGUMENTS", reason=reason)
 
     def _completion(self, message, request, definitions):
         self._check_cancelled()
@@ -149,11 +174,22 @@ class JiuwenServiceModel(Model):
             if call.name not in schemas or call.name == EXECUTION_TOOL:
                 self._fail(request, "JIUWEN_UNAUTHORIZED_TOOL")
             if call.argument_error or not isinstance(call.parsed_arguments, dict):
-                self._fail(request, "INVALID_TOOL_ARGUMENTS")
+                self._reject_arguments(request, call, call.argument_diagnostic or "arguments_unparsed")
             try:
                 validate(call.parsed_arguments, schemas[call.name])
-            except ValidationError:
-                self._fail(request, "INVALID_TOOL_ARGUMENTS")
+            except ValidationError as error:
+                reason = {
+                    "required": "arguments_required", "type": "arguments_wrong_type",
+                    "additionalProperties": "arguments_extra_fields",
+                    "enum": "arguments_unsupported_value", "const": "arguments_unsupported_value",
+                }.get(error.validator, "arguments_schema_mismatch")
+                missing = ()
+                if error.validator == "required" and isinstance(error.instance, dict):
+                    missing = tuple(key for key in error.validator_value if key not in error.instance)[:5]
+                self._reject_arguments(
+                    request, call, reason, rule=error.validator,
+                    schema_path=tuple(error.absolute_schema_path)[:12], missing_fields=missing,
+                )
             calls.append(NativeToolCall(id=call.provider_call_id, type="function", name=call.name,
                                         arguments=call.raw_arguments, index=call.index))
         if self.text_protocol:
@@ -166,6 +202,10 @@ class JiuwenServiceModel(Model):
                                             arguments=json.dumps({"code": block.code}), index=0))
         if not calls and not content.strip():
             self._fail(request, "MODEL_EMPTY_RESPONSE")
+        if not calls and self.verification_pending is not None and self.verification_pending():
+            self._fail(request, _VERIFICATION_PENDING)
+        if not calls and self.full_generation_pending is not None and self.full_generation_pending():
+            self._fail(request, _GENERATION_PENDING)
         if not calls and not self.artifact_output:
             try:
                 normalize_public_answer(content)
@@ -174,8 +214,22 @@ class JiuwenServiceModel(Model):
         if self.clarification is not None:
             try:
                 self._clarification_form = self.clarification.form_for(calls, text_protocol=self.text_protocol)
-            except JiuwenProtocolError as error:
-                self._fail(request, str(error))
+            except InvalidClarification as error:
+                logger.warning(
+                    "event=jiuwen_model_action_rejected category=JIUWEN_INVALID_CLARIFICATION reason=%s "
+                    "run_id=%s request_id=%s protocol=%s issues=%r",
+                    error.reason, self.run_id, request.request_id,
+                    "text" if self.text_protocol else "native", error.issues,
+                )
+                self._fail(request, str(error), reason=error.reason)
+            if not self.text_protocol:
+                if not calls and self.clarification.has_workbench_form_text(content):
+                    self._workbench_confirmation_required = True
+                if self._workbench_confirmation_required and (
+                    self._clarification_form is None
+                    or self._clarification_form.questions[0].id != "workbench_creation_mode"
+                ):
+                    self._fail(request, WORKBENCH_CONFIRMATION_REQUIRED)
         if self.delegation is not None and self._clarification_form is None:
             try:
                 self.delegation.validate_calls(calls)
@@ -271,6 +325,7 @@ class JiuwenServiceModel(Model):
         if self.on_error is not None:
             self.on_error(error)
         category = error.category
+        generation_action = None
         if category in _ARGUMENT_ERRORS:
             if step_corrections or self.argument_corrections >= 3:
                 return None
@@ -279,6 +334,7 @@ class JiuwenServiceModel(Model):
         elif category in {
             "MODEL_EMPTY_RESPONSE", "MODEL_RESPONSE_INCOMPLETE", "MODEL_STREAM_INCOMPLETE",
             "JIUWEN_INCOMPLETE_EXECUTION_BLOCK", "JIUWEN_TOOL_FINISH_MISMATCH", "JIUWEN_FINAL_OUTPUT_INVALID",
+            WORKBENCH_CONFIRMATION_REQUIRED,
         } or (
             category == "MODEL_PROTOCOL_ERROR"
             and error.diagnostic_code in {"MODEL_TOOL_CALL_INVALID", "MODEL_RESPONSE_INCOMPLETE"}
@@ -287,6 +343,17 @@ class JiuwenServiceModel(Model):
                 return None
             self.response_corrections += 1
             kind = "response"
+        elif category == _VERIFICATION_PENDING:
+            if self._verification_correction_used:
+                return None
+            self._verification_correction_used = True
+            kind = "verification"
+        elif category == _GENERATION_PENDING:
+            generation_action = self.full_generation_pending()
+            if generation_action not in GENERATION_ACTIONS or generation_action in self._generation_corrections:
+                return None
+            self._generation_corrections.add(generation_action)
+            kind = "generation"
         elif category == "JIUWEN_DELEGATION_REQUIRED":
             if self.delegation is None or not self.delegation.allow_correction():
                 self._delegation_failure = error
@@ -297,9 +364,24 @@ class JiuwenServiceModel(Model):
             return None
         # Invalid calls never enter native history. Reuse only the authoritative, pre-step messages.
         current = [{"role": "user", "content": messages}] if isinstance(messages, str) else deepcopy(messages)
+        if category == _VERIFICATION_PENDING:
+            guidance = (
+                "Call nl2a_verify_requirements with the latest pending verification_batch_id and assessments "
+                "for every candidate in that batch. If the batch is missing from the observations, call "
+                "nl2a_discover_requirements without arguments to recover it. Do not finalize or ask for confirmation yet."
+            )
+        elif category == _GENERATION_PENDING:
+            guidance = (
+                "The user requested full Agent creation. Continue with the next authorized tool action. "
+                + GENERATION_ACTIONS[generation_action]
+                + " A partial draft update is not a final response."
+            )
+        elif category == WORKBENCH_CONFIRMATION_REQUIRED:
+            guidance = self.clarification.workbench_repair_instruction()
+        else:
+            guidance = "Regenerate this model step with a complete answer or a complete authorized call matching its schema."
         current.insert(0, {"role": "system", "content": (
-            "The previous model response was rejected before any action was dispatched: " + category + ". "
-            "Regenerate this model step with a complete answer or a complete authorized call matching its schema. "
+            f"The previous model response was rejected before any action was dispatched: {category}. {guidance} "
             "Use the existing tool observations; do not repeat completed actions."
             + (" " + self.delegation.instruction if kind == "delegation" else "")
         )})
@@ -311,6 +393,7 @@ class JiuwenServiceModel(Model):
         return current
 
     async def invoke(self, messages, *, tools=None, **kwargs):
+        self._workbench_confirmation_required = False
         owner = getattr(self.prepare_messages, "__self__", None)
         begin_context_request = getattr(owner, "begin_request", None)
         if begin_context_request is not None:
@@ -327,6 +410,7 @@ class JiuwenServiceModel(Model):
                 messages = corrected
 
     async def stream(self, messages, *, tools=None, **kwargs):
+        self._workbench_confirmation_required = False
         owner = getattr(self.prepare_messages, "__self__", None)
         begin_context_request = getattr(owner, "begin_request", None)
         if begin_context_request is not None:

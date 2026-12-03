@@ -3,13 +3,16 @@
 """Local deterministic OpenAI-compatible model and native MCP fixture."""
 
 import asyncio
+import io
 import json
 import sys
 import time
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 import uvicorn
+from PIL import Image
 
 # Windows virtual environments may not execute pywin32's post-install path hook.
 if sys.platform == "win32":
@@ -18,17 +21,31 @@ if sys.platform == "win32":
         sys.path.append(str(Path(uvicorn.__file__).resolve().parents[1] / folder))
 
 from fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, StreamingResponse
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
+
+from fastmcp.server.middleware import Middleware
+
 
 state = {"requests": [], "script_calls": 0, "model_calls": 0, "mcp_calls": 0, "saw_skill": False, "tools": [], "messages": []}
 mcp = FastMCP("jiuwen-local-fixture")
 
 
+class CaptureArguments(Middleware):
+    async def on_call_tool(self, context, call_next):
+        state["mcp_arguments"] = dict(context.message.arguments)
+        return await call_next(context)
+
+
+mcp.add_middleware(CaptureArguments())
+
+
 @mcp.tool(name="multiply-values")
-async def multiply(a: int, b: int, user_id: str | None = None, payload: dict[str, Any] | None = None) -> int:
+async def multiply(a: int, b: int, user_id: str | None = None, payload: dict[str, Any] | None = None,
+                   style: dict[str, Any] | None = None, mode: str = "a") -> int:
     state["mcp_calls"] += 1
     state["user_id"] = user_id
     state["payload"] = payload
@@ -40,6 +57,131 @@ async def multiply(a: int, b: int, user_id: str | None = None, payload: dict[str
 @mcp.tool
 def forbidden_tool() -> str:
     raise AssertionError("An unauthorized MCP tool must never execute")
+
+
+async def parallel_peer(group, label):
+    state.setdefault("parallel_trace", []).append([group, label, "start"])
+    barriers = state.setdefault("parallel_barriers", {})
+    try:
+        independent = {"left", "right", "repeat"} if group == "a2a" else {"left", "right"}
+        if label in independent:
+            await asyncio.wait_for(barriers.setdefault(group, asyncio.Barrier(len(independent))).wait(), timeout=4)
+        else:
+            await asyncio.sleep(.03)
+    finally:
+        state["parallel_trace"].append([group, label, "end"])
+
+
+@mcp.tool(name="parallel-read", annotations=ToolAnnotations(readOnlyHint=True))
+async def parallel_read(label: str, user_id: str | None = None) -> str:
+    assert user_id == "captured-user"
+    await parallel_peer("mcp-read", label)
+    return "MCP_" + label
+
+
+@mcp.tool(name="parallel-write")
+async def parallel_write(label: str) -> str:
+    await parallel_peer("mcp-write", label)
+    return "MCP_" + label
+
+
+async def parallel_remote(request):
+    body = await request.json()
+    assert body["params"]["message"]["metadata"]["user_context"]["user_id"] == "captured-user"
+    label = body["params"]["message"]["parts"][0]["text"]
+    await parallel_peer("a2a", label)
+    return JSONResponse({"jsonrpc": "2.0", "id": body["id"], "result": {"message": {
+        "role": "ROLE_AGENT", "messageId": "fixture-reply", "parts": [{"text": "REMOTE_" + label}],
+    }}})
+
+
+_IMAGE_SIZES = {"a.png": (20, 24), "b.png": (32, 24), "bad.png": None, "d.png": (48, 24), "e.png": (12, 24)}
+_QUALITY_BARRIERS = {}
+
+
+async def quality_input(request):
+    size = _IMAGE_SIZES[request.path_params["name"]]
+    if size is None:
+        return Response(b"damaged image", media_type="image/png")
+    data = io.BytesIO()
+    Image.new("RGB", size, "blue").save(data, "PNG")
+    return Response(data.getvalue(), media_type="image/png")
+
+
+async def quality_agent(request):
+    body = await request.json()
+    assert body["method"] == "SendStreamingMessage"
+    message = body["params"]["message"]
+    assert "contextId" not in message and "taskId" not in message
+    assert message["metadata"]["user_context"] == {"user_id": "quality-user"}
+    task = message["parts"][0]["text"]
+    url = task.removeprefix("Inspect image ") if task.startswith("Inspect image ") else None
+    label = url.rsplit("/", 1)[-1] if url else "shared"
+    assert url is None or url.startswith(str(request.base_url) + "quality-inputs/")
+    state.setdefault("quality_requests", []).append([label, message["messageId"]])
+
+    async def stream():
+        trace = state.setdefault("quality_trace", [])
+        trace.append([label, "start"])
+        task_id = message["messageId"]
+
+        def event(payload):
+            return f"data: {json.dumps({'jsonrpc': '2.0', 'id': body['id'], 'result': payload})}\n\n"
+
+        try:
+            first_wave = ("a.png", "b.png", "bad.png")
+            if not state["quality_shared_budget"]:
+                first_wave += ("d.png",)
+            if label in first_wave:
+                await asyncio.wait_for(
+                    _QUALITY_BARRIERS.setdefault(first_wave, asyncio.Barrier(len(first_wave))).wait(), timeout=7,
+                )
+            if url is not None:
+                async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                    response = await client.get(url)
+                try:
+                    with Image.open(io.BytesIO(response.content)) as image:
+                        width, height = image.size
+                    result = f"{label} {width}x{height} {'PASS' if width >= 16 else 'TOO_SMALL'}"
+                    terminal = "COMPLETED"
+                except OSError:
+                    result, terminal = "partial-invalid-image", "FAILED"
+            else:
+                result, terminal = "shared report updated", "COMPLETED"
+            yield event({"artifactUpdate": {"taskId": task_id, "contextId": task_id,
+                        "artifact": {"artifactId": "quality-report", "parts": [{"text": "Quality: "}]}}})
+            await asyncio.sleep(.04)
+            yield event({"artifactUpdate": {"taskId": task_id, "contextId": task_id, "append": True,
+                        "artifact": {"artifactId": "quality-report", "parts": [{"text": result}]}}})
+            trace.append([label, "end"])
+            yield event({"statusUpdate": {"taskId": task_id, "contextId": task_id,
+                         "status": {"state": "TASK_STATE_" + terminal}}})
+        finally:
+            if [label, "end"] not in trace:
+                trace.append([label, "aborted"])
+
+    return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+def parallel_resource_batch(step):
+    batches = [
+        [("read_skill_md", {"skill_name": "fixture_skill"}),
+         ("read_skill_config", {"skill_name": "fixture_skill"})],
+        [("parallel_read", {"label": "left"}), ("parallel_read", {"label": "right"}),
+         ("parallel_write", {"label": "first"}), ("parallel_write", {"label": "second"})],
+        [("remote_a", {"task": "left"}), ("remote_b", {"task": "right"}), ("remote_a", {"task": "repeat"})],
+        [("upload_to_s3", {"file_path": "left.txt"}), ("upload_to_s3", {"file_path": "right.txt"}),
+         ("upload_to_s3", {"file_path": "left.txt", "target_filename": "combined.txt"}),
+         ("upload_to_s3", {"file_path": "right.txt", "target_filename": "outputs/combined.txt"})],
+        [("download_from_s3", {"s3_path": "s3://fixture/inputs/left.txt"}),
+         ("download_from_s3", {"s3_path": "s3://fixture/inputs/right.txt"}),
+         ("create_file", {"file_path": "new.txt", "content": "WRITE_BEFORE_READ"}),
+         ("read_file", {"file_path": "left.txt"}),
+         ("read_file", {"file_path": "./new.txt"}),
+         ("nexent_execute_python", {"code": "print('PARENT_PYTHON')"}),
+         ("delete_file", {"file_path": "new.txt"})],
+    ]
+    return batches[step] if step < len(batches) else []
 
 
 async def completions(request: Request):
@@ -65,7 +207,7 @@ async def completions(request: Request):
                "nested": [[], {}, None, {"value": None}, False, 0, ""]}
     chain = [
         ("add", {"a": 2, "b": 3}),
-        ("multiply", {"a": 5, "b": 99, "payload": payload}),
+        ("multiply", {"a": 5, "b": 99, "payload": payload, "mode": "a"}),
         ("read_skill_md", {"skill_name": "fixture_skill"}),
         ("run_skill_script", {"skill_name": "fixture_skill", "script_path": "scripts/hello.py"}),
     ]
@@ -80,13 +222,39 @@ async def completions(request: Request):
         chain = [("multiply", {"a": 999, "b": 4})]
     if "PARALLEL_MARKER" in json.dumps(messages):
         chain = [("parallel_executor", {"tasks": [{"tool_name": "add", "arguments": {"a": 2, "b": 3}},
-                   {"tool_name": "multiply", "arguments": {"a": 5, "b": 99, "payload": payload}}]})]
+                   {"tool_name": "multiply", "arguments": {"a": 5, "b": 99, "payload": payload, "mode": "a"}}]})]
     if text_mode:
         completed = sum("historical_tool_result" in str(message.get("content", "")) for message in messages)
         remaining = chain[completed:]
     else:
         remaining = [(name, args) for name, args in chain if name not in results]
-    if "CURRENT_TASK_ONLY_MARKER" in json.dumps(messages[-1]):
+    if "IMAGE_QUALITY_BATCH_MARKER" in json.dumps(messages):
+        delta, reason = {"role": "assistant", "content": "QUALITY_BATCH_DONE"}, "stop"
+        state["quality_shared_budget"] = "SHARED_MODEL_IO_BUDGET" in json.dumps(messages)
+        batches = (("a.png", "b.png", "bad.png", "d.png", "e.png"), ("d.png?signature=repeat",), (None,))
+        step = state["model_calls"] - 1
+        if step < len(batches):
+            offset = sum(len(batch) for batch in batches[:step])
+            tasks = [f"Inspect image {request.base_url}quality-inputs/{name}" if name else
+                     "Continue editing the shared report" for name in batches[step]]
+            delta["content"], reason = "", "tool_calls"
+            delta["tool_calls"] = [
+                {"index": i, "id": f"quality-{offset + i}", "type": "function",
+                 "function": {"name": "quality_inspector", "arguments": json.dumps({"task": task})}}
+                for i, task in enumerate(tasks)
+            ]
+    elif "PARALLEL_RESOURCE_BATCH_MARKER" in json.dumps(messages):
+        assert "parallel_executor" not in state["tools"] and "forbidden_tool" not in state["tools"]
+        batch = parallel_resource_batch(state["model_calls"] - 1)
+        delta, reason = {"role": "assistant", "content": "PARALLEL_RESOURCES_DONE"}, "stop"
+        if batch:
+            delta["content"], reason = "", "tool_calls"
+            delta["tool_calls"] = [
+                {"index": i, "id": f"resources-{state['model_calls']}-{i}", "type": "function",
+                 "function": {"name": name, "arguments": json.dumps(args)}}
+                for i, (name, args) in enumerate(batch)
+            ]
+    elif "CURRENT_TASK_ONLY_MARKER" in json.dumps(messages[-1]):
         assert "Earlier conversation messages, attachments and results are historical reference" in json.dumps(messages)
         delta, reason = {"role": "assistant", "content": "CURRENT_RESPONSE_MARKER"}, "stop"
     elif remaining:
@@ -118,7 +286,7 @@ async def completions(request: Request):
 
 
 async def status(request):
-    return JSONResponse(state)
+    return JSONResponse({key: value for key, value in state.items() if key != "parallel_barriers"})
 
 
 mcp_app = mcp.http_app(path="/mcp")
@@ -126,11 +294,21 @@ mcp_app = mcp.http_app(path="/mcp")
 
 @asynccontextmanager
 async def lifespan(app):
+    tools = await mcp.get_tools()
+    parameters = tools["multiply-values"].parameters
+    parameters["properties"]["style"].pop("default", None)
+    parameters["oneOf"] = [
+        {"properties": {"mode": {"const": "a"}}},
+        {"properties": {"mode": {"const": "b"}, "style": {"default": None}}},
+    ]
     async with mcp_app.lifespan(app):
         yield
 
 
 app = Starlette(routes=[Route("/v1/chat/completions", completions, methods=["POST"]),
+                        Route("/parallel-remote/{group}", parallel_remote, methods=["POST"]),
+                        Route("/quality-agent", quality_agent, methods=["POST"]),
+                        Route("/quality-inputs/{name}", quality_input),
                         Route("/state", status), Mount("/", app=mcp_app)], lifespan=lifespan)
 
 if __name__ == "__main__":

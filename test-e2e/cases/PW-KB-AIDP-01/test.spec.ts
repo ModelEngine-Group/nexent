@@ -29,6 +29,9 @@ const ORACLE = {
   // The model may translate around the sentence; this seed-only phrase is
   // preserved in both the debug recall and the released conversation.
   expectedText: "low-latency retrieval",
+  // A bilingual model may translate the quoted sentence in the released
+  // conversation while the debug turn still preserves the source phrase.
+  expectedTextAlternatives: ["low-latency retrieval", "低延迟检索"],
   expectedSource: "AIDP产品介绍.pdf",
 };
 
@@ -41,6 +44,8 @@ interface JourneyOracle {
 }
 
 const oracle: JourneyOracle = { ...ORACLE };
+const matchesOracleText = (answer: string): boolean =>
+  oracle.expectedTextAlternatives.some((phrase) => answer.includes(phrase));
 
 journey("PW-KB-AIDP-01", async (context) => {
   const { page, expect } = context;
@@ -113,7 +118,24 @@ journey("PW-KB-AIDP-01", async (context) => {
           nodes.map((node) => node.getAttribute("aria-label") || ""),
         );
         expect(labels.join("\n")).toContain(oracle.expectedSource);
-        return `citation named the oracle source ${oracle.expectedSource}`;
+        // Clicking a citation must open the sources panel anchored on the same
+        // document, so a reader can jump from the answer to the evidence.
+        let oracleChip = -1;
+        for (let index = 0; index < (await chips.count()); index += 1) {
+          const label = (await chips.nth(index).getAttribute("aria-label")) || "";
+          if (label.includes(oracle.expectedSource)) {
+            oracleChip = index;
+            break;
+          }
+        }
+        expect(oracleChip).toBeGreaterThanOrEqual(0);
+        await chips.nth(oracleChip).click();
+        const sourcesPanel = page.locator('[data-slot="sources-panel"]').last();
+        await expect(sourcesPanel).toBeVisible({ timeout: 30_000 });
+        await expect(sourcesPanel).toContainText(oracle.expectedSource, {
+          timeout: 30_000,
+        });
+        return `citation named and opened the oracle source ${oracle.expectedSource}`;
       },
       async () => {
         await page.reload({ waitUntil: "domcontentloaded" });
@@ -135,7 +157,7 @@ journey("PW-KB-AIDP-01", async (context) => {
         await chat.waitForCompletion();
         const messages = await chat.assistantMessages().allInnerTexts();
         conversationAnswer = messages.join("\n");
-        expect(conversationAnswer).toContain(oracle.expectedText);
+        expect(matchesOracleText(conversationAnswer)).toBe(true);
         return "released the edited agent and a brand-new conversation recalled the same oracle through the agent-scoped AIDP knowledge";
       },
     ],
@@ -150,7 +172,7 @@ journey("PW-KB-AIDP-01", async (context) => {
         return "Agent Debug produced a real AIDP retrieval answer with the oracle text";
       },
       async () => {
-        expect(conversationAnswer).toContain(oracle.expectedText);
+        expect(matchesOracleText(conversationAnswer)).toBe(true);
         return "the knowledge scope survived into a new conversation";
       },
       async () => {

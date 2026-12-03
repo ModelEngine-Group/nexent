@@ -1,7 +1,9 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """D3 evaluation-set, evaluator, run, result, annotation and report scenarios."""
 
 from __future__ import annotations
-from shared.factories.evaluation import _create_set, _delete_set
+from shared.factories.evaluation import _create_set, _delete_set, ensure_published_code_evaluator
 from shared.resource_ids import absent_numeric_id
 
 import asyncio
@@ -208,6 +210,11 @@ async def _evaluation_run(identity, mode: str) -> None:
             )
         assert_status(seeded, 200)
         judge = absent_numeric_id(__name__) if mode == "dependency" else await model_id("llm", identity)
+        # Since #4337 a run executes only with at least one published
+        # evaluator; the core producer creates or reuses the retained one.
+        evaluator_ids = None
+        if mode != "dependency":
+            evaluator_ids = [await ensure_published_code_evaluator(identity, owner="AGT-059")]
         # From this point POST may commit a PENDING run even when background
         # dispatch fails and the API returns 500. Leave set/run cleanup to the
         # registry, which can discover a partial run by this exact owned set.
@@ -215,7 +222,8 @@ async def _evaluation_run(identity, mode: str) -> None:
         async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
             created = await api.post(
                 "/agent-evaluations",
-                json={"agent_id": int(get_test_asset("agents", "basic_id")), "judge_model_id": judge, "evaluation_set_id": set_id, "agent_version_no": 0},
+                json={"agent_id": int(get_test_asset("agents", "basic_id")), "judge_model_id": judge, "evaluation_set_id": set_id, "agent_version_no": 0,
+                      **({"evaluator_ids": evaluator_ids} if evaluator_ids else {})},
             )
         if created.status_code == 200:
             created_data = _data(created) or {}
@@ -233,22 +241,25 @@ async def _evaluation_run(identity, mode: str) -> None:
             return
         assert_status(created, 200)
 
-        # Assertion 6: the run executes inside the runtime process. The only
-        # legal way into the runtime dispatch endpoint is the internal JWT, so
-        # user-token and anonymous probes must fail closed at that boundary
-        # while the background dispatch already performed PENDING->RUNNING.
+        # Assertion 6: evaluation dispatch has no externally reachable HTTP
+        # endpoint. Orchestration runs inside the Management process through
+        # management.services.evaluation.dispatch, the former runtime internal
+        # endpoint no longer exists, and the Gateway exposure never opens any
+        # "internal" path segment. User-token and anonymous probes must
+        # therefore fail closed with 404 while the background dispatch
+        # performs PENDING->RUNNING.
         async with client("runtime", token=identity.access_token) as api:
             user_token_dispatch = await api.post(
                 "/agent-evaluations/internal/run",
                 json={"agent_evaluation_id": run_id},
             )
-        assert_status(user_token_dispatch, 401)
+        assert_status(user_token_dispatch, 404)
         async with client("runtime") as api:
             anonymous_dispatch = await api.post(
                 "/agent-evaluations/internal/run",
                 json={"agent_evaluation_id": run_id},
             )
-        assert_status(anonymous_dispatch, 401)
+        assert_status(anonymous_dispatch, 404)
 
         detail = None
         observed: list[str] = []

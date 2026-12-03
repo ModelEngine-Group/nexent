@@ -230,6 +230,41 @@ describe("trajectory timeline", () => {
     kind: "tool",
     output: body("retention_days"),
   });
+  it("marks failed nodes with only a red icon, including without timing", () => {
+    const failed = { ...model, status: "failed" };
+    const error = { ...tool, status: "error", duration_ms: null };
+    const interrupted = {
+      ...tool,
+      id: "interrupted",
+      name: "Interrupted tool",
+      status: "interrupted",
+    };
+    render(
+      <TrajectoryTimeline
+        nodes={[root, failed, error, interrupted]}
+        root={root}
+        selected={failed.id}
+        complete
+        cache={new BodyCache()}
+        onSelect={vi.fn()}
+      />
+    );
+    const failedNode = screen.getByRole("treeitem", {
+      name: /DeepSeek trajectory\.error/,
+    });
+    expect(failedNode.querySelector(".lucide-circle-x")).toBeVisible();
+    const failedRow = failedNode.closest(".trajectory-timeline-row");
+    expect(failedRow).toHaveClass("is-selected");
+    expect(failedRow).not.toHaveClass("is-error");
+    expect(failedRow?.querySelector(".trajectory-time-bar")).toHaveStyle({
+      background: "#b29acf",
+    });
+    const errorNode = screen.getByRole("treeitem", {
+      name: /SearchTool trajectory\.error/,
+    });
+    expect(errorNode.querySelector(".lucide-circle-x")).toBeVisible();
+    expect(screen.getAllByText("trajectory.error")).toHaveLength(2);
+  });
   it("collapses descendants with one toggle, then search retains the ancestor path", async () => {
     const user = userEvent.setup();
     render(
@@ -836,7 +871,7 @@ describe("administrator page and cleanup confirmation", () => {
     );
     await waitFor(() => expect(api.records).toHaveBeenCalledTimes(2));
     expect(api.records.mock.calls[1][0].id_query).toBe("9223372036854775806");
-    expect(api.records.mock.calls[1][0].query_id).toBeUndefined();
+    expect(api.records.mock.calls[1][0]).not.toHaveProperty("query_id");
   });
   it("clears lower selectors and pending keyword when a user changes", async () => {
     api.facets.mockImplementation(async (facet) => ({

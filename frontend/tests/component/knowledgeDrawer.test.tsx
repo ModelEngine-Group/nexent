@@ -118,7 +118,7 @@ it("renders knowledge as an icon-free list by default with descriptive metadata"
 });
 
 it.each(["list", "card"] as const)(
-  "hides AIDP count metadata in %s view and retains local counts",
+  "hides AIDP counts and embedding models in %s view and retains local metadata",
   (viewMode) => {
     const props = {
       open: true,
@@ -126,18 +126,25 @@ it.each(["list", "card"] as const)(
       viewMode,
       knowledgeBases,
     };
-    const view = render(<KnowledgeDrawer {...props} isAidpSearch />);
+    const view = render(
+      <KnowledgeDrawer
+        {...props}
+        isAidpSearch
+        knowledgeBases={knowledgeBases.map((kb) => ({ ...kb, source: "aidp" }))}
+      />
+    );
     const row = () =>
       screen
         .getByRole("option", { name: "Handbook" })
         .closest("[data-resource-view]");
     expect(row()).toHaveTextContent("Policies");
-    expect(row()).toHaveTextContent("bge-m3");
+    expect(row()).not.toHaveTextContent("bge-m3");
     expect(row()).not.toHaveTextContent("128 documents");
     expect(row()).not.toHaveTextContent("3420 chunks");
     expect(knowledgeBases[0].documentCount).toBe(128);
     expect(knowledgeBases[0].chunkCount).toBe(3420);
     view.rerender(<KnowledgeDrawer {...props} isAidpSearch={false} />);
+    expect(row()).toHaveTextContent("bge-m3");
     expect(row()).toHaveTextContent("128 documents");
     expect(row()).toHaveTextContent("3420 chunks");
   }

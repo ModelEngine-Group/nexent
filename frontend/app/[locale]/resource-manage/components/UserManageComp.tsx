@@ -1,5 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
+
+import { ResourceDenylistPanel } from "@/components/resource-picker/ResourceDenylistPanel";
 import { effectiveRoles, hasRole, roleLabelKey } from "@/lib/roles";
 
 import { UserIdentity } from "@/components/auth/UserIdentity";
@@ -17,7 +19,6 @@ import {
   Modal,
   Form,
   Input,
-  message,
   Switch,
   Spin,
   Pagination,
@@ -51,6 +52,7 @@ import {
   getTenantUsers,
   getTenant,
 } from "@/services/tenantService";
+import { ApiError } from "@/services/api";
 import {
   createInvitation,
   deleteInvitation,
@@ -85,7 +87,7 @@ const DEFAULT_PAGE_SIZE = 20;
 
 // Removed mockTenants - now using real data from API
 
-function TenantList({
+export function TenantList({
   selected,
   onSelect,
   tenants,
@@ -128,6 +130,13 @@ function TenantList({
   const [deletingTenant, setDeletingTenant] = useState<Tenant | null>(null);
   const [tenantUsers, setTenantUsers] = useState<any[]>([]);
   const [deleteLoading, setDeleteLoading] = useState(false);
+  // Tracks the delete confirmation request itself so the OK button shows
+  // feedback and cannot be double-submitted while the request is in flight.
+  const [deleteConfirming, setDeleteConfirming] = useState(false);
+  // Inline failure feedback; the modal stays open so the user can retry.
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const { message } = App.useApp();
 
   // State for auto-install official skills feature
   const [installOfficialSkills, setInstallOfficialSkills] = useState(false);
@@ -233,11 +242,43 @@ function TenantList({
   const handleDeleteConfirm = async () => {
     if (!deletingTenant) return;
 
+    setDeleteError(null);
+    setDeleteConfirming(true);
+
+    // Stage 1: only the delete request. A non-404 failure keeps the modal
+    // open with inline feedback; an idempotent 404 means the tenant is
+    // already gone and is treated as deleted instead of trapping the user.
+    let alreadyDeleted = false;
     try {
       await deleteTenant(deletingTenant.tenant_id);
-      message.success(t("tenantResources.tenants.deleted"));
+    } catch (error) {
+      if (error instanceof ApiError && Number(error.code) === 404) {
+        alreadyDeleted = true;
+      } else {
+        setDeleteError(
+          getTenantResourceLimitMessage(error, t) ||
+            t("tenantResources.tenantDeleteFailed")
+        );
+        return;
+      }
+    } finally {
+      setDeleteConfirming(false);
+    }
 
-      // Refresh the tenant list
+    // The tenant is deleted (or was already gone): close immediately so a
+    // later refresh failure cannot be mistaken for a failed delete.
+    if (alreadyDeleted) {
+      message.info(t("tenantResources.tenants.alreadyDeleted"));
+    } else {
+      message.success(t("tenantResources.tenants.deleted"));
+    }
+    setDeleteModalVisible(false);
+    setDeletingTenant(null);
+    setTenantUsers([]);
+
+    // Stage 2: post-delete bookkeeping. A refresh failure only warns; the
+    // delete itself has succeeded.
+    try {
       await onTenantsRefetch();
 
       // Clear selection if the deleted tenant was selected
@@ -253,14 +294,8 @@ function TenantList({
         }
       }
     } catch (error) {
-      message.error(
-        getTenantResourceLimitMessage(error, t) ||
-          t("tenantResources.tenantDeleteFailed")
-      );
-    } finally {
-      setDeleteModalVisible(false);
-      setDeletingTenant(null);
-      setTenantUsers([]);
+      console.error("Failed to refresh tenant list after delete:", error);
+      message.warning(t("tenantResources.tenants.refreshFailed"));
     }
   };
 
@@ -269,6 +304,7 @@ function TenantList({
     setDeleteModalVisible(false);
     setDeletingTenant(null);
     setTenantUsers([]);
+    setDeleteError(null);
   };
 
   // Handle admin password input change
@@ -333,8 +369,15 @@ function TenantList({
         await updateTenant(editingTenant.tenant_id, {
           tenant_name: values.name,
         });
-        // Refresh the tenant list to reflect the updated tenant name
-        await onTenantsRefetch();
+        // Refresh the tenant list to reflect the updated tenant name. The
+        // mutation already succeeded, so a refresh failure must not be
+        // reported as a failed update.
+        try {
+          await onTenantsRefetch();
+        } catch (refreshError) {
+          console.error("Failed to refresh tenant list after update:", refreshError);
+          message.warning(t("tenantResources.tenants.refreshFailed"));
+        }
         message.success(t("tenantResources.tenants.updated"));
       } else {
         // Build skill_names list from selected skill names for backend ZIP-based installation
@@ -349,8 +392,14 @@ function TenantList({
           skill_names: skillNamesToInstall,
           locale,
         });
-        // Refresh the tenant list to include the new tenant
-        await onTenantsRefetch();
+        // Refresh the tenant list to include the new tenant. The creation
+        // already succeeded, so a refresh failure only warns.
+        try {
+          await onTenantsRefetch();
+        } catch (refreshError) {
+          console.error("Failed to refresh tenant list after create:", refreshError);
+          message.warning(t("tenantResources.tenants.refreshFailed"));
+        }
         onSelect(newTenant.tenant_id);
         message.success(t("tenantResources.tenants.created"));
 
@@ -540,6 +589,7 @@ function TenantList({
                       type="text"
                       size="small"
                       icon={<Trash2 className="h-3 w-3" />}
+                      aria-label={t("tenantResources.tenants.deleteTenant")}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDeleteClick(tenant);
@@ -985,8 +1035,8 @@ function TenantList({
         onCancel={handleDeleteCancel}
         okText={t("common.confirm")}
         cancelText={t("common.cancel")}
-        okButtonProps={{ danger: true }}
-        confirmLoading={deleteLoading}
+        okButtonProps={{ danger: true, disabled: deleteLoading }}
+        confirmLoading={deleteConfirming}
         width={500}
       >
         <Alert
@@ -1061,6 +1111,11 @@ function TenantList({
             {t("tenantResources.tenants.noUsers")}
           </div>
         )}
+
+        {/* Inline failure feedback; the modal stays open for retry */}
+        {deleteError ? (
+          <Alert type="error" showIcon className="mt-4" title={deleteError} />
+        ) : null}
       </Modal>
     </div>
   );
@@ -1263,7 +1318,10 @@ export default function UserManageComp() {
                       onPageChange={handlePageChange}
                       onTenantsRefetch={async () => {
                         setCurrentPage(1);
-                        return refetchTenants();
+                        // Reject on refresh failure (TanStack keeps errors in
+                        // the result by default) so the delete/update flows
+                        // can surface the dedicated refresh-failure feedback.
+                        return refetchTenants({ throwOnError: true });
                       }}
                       loading={tenantsLoading}
                       t={t}
@@ -1381,6 +1439,22 @@ export default function UserManageComp() {
                             />
                           ),
                         },
+                        ...(tenantId === user?.tenantId &&
+                        hasRole(user, "ADMIN", "SU")
+                          ? [
+                              {
+                                key: "resource-configuration",
+                                label: t("resourceDenylist.configurationTab"),
+                                children: (
+                                  <ResourceDenylistPanel
+                                    key={tenantId}
+                                    scope="tenant"
+                                    tenantId={tenantId}
+                                  />
+                                ),
+                              },
+                            ]
+                          : []),
                         ...(tenantId === user?.tenantId
                           ? [
                               {

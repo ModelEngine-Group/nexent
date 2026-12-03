@@ -28,7 +28,12 @@ const finish = (_core: string, text = "") =>
     ? { type: "final_answer", content: text }
     : { type: "done", content: "" };
 
-async function render(events: unknown[]) {
+const confirmedQuery = "创建智能体";
+
+async function render(
+  events: unknown[],
+  options: { query?: string; threadId?: string; receipt?: number } = {}
+) {
   runAgent.mockResolvedValueOnce(
     new ReadableStream<Uint8Array>({
       start(controller) {
@@ -45,7 +50,7 @@ async function render(events: unknown[]) {
       {
         id: "question",
         role: "user",
-        content: [{ type: "text", text: "创建智能体" }],
+        content: [{ type: "text", text: options.query ?? confirmedQuery }],
       },
     ],
     abortSignal: new AbortController().signal,
@@ -56,6 +61,9 @@ async function render(events: unknown[]) {
         agentId: 42,
         modelId: "11",
         persistCreationHistory: true,
+        threadId: options.threadId,
+        resolveAgentCreationConfirmation: (query: string) =>
+          query === confirmedQuery ? options.receipt : undefined,
       },
     },
     unstable_threadId: "creator-results",
@@ -69,6 +77,21 @@ async function render(events: unknown[]) {
     (part: any) => part.type === "data" && part.name === "nl2agent-created"
   );
 }
+
+it("sends the creation confirmation only for the matching first turn", async () => {
+  await render([finish("jiuwen")], { receipt: 31 });
+  expect(runAgent.mock.lastCall?.[0].creation_confirmation_message_id).toBe(31);
+
+  await render([finish("jiuwen")], { receipt: 31, query: "只修改描述" });
+  expect(
+    runAgent.mock.lastCall?.[0].creation_confirmation_message_id
+  ).toBeUndefined();
+
+  await render([finish("jiuwen")], { receipt: 31, threadId: "42" });
+  expect(
+    runAgent.mock.lastCall?.[0].creation_confirmation_message_id
+  ).toBeUndefined();
+});
 
 it.each(["smolagents", "jiuwen"])(
   "%s does not infer a result from waiting or answers",

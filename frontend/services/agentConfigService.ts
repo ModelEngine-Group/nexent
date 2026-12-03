@@ -8,6 +8,7 @@ import {
 } from "./api";
 
 import { NAME_CHECK_STATUS } from "@/const/agentConfig";
+import { normalizeAidpCapParams } from "@/lib/aidpRetrievalConfig";
 import { fetchWithAuth, getAuthHeaders } from "@/lib/auth";
 import { convertParamType } from "@/lib/utils";
 import log from "@/lib/logger";
@@ -142,6 +143,7 @@ export const fetchTools = async () => {
       source: tool.source,
       is_available: tool.is_available,
       is_user_selectable: tool.is_user_selectable !== false,
+      blocked_by_denylist: tool.blocked_by_denylist === true,
       create_time: tool.create_time,
       usage: tool.usage, // New: handle usage field
       category: tool.category,
@@ -440,6 +442,7 @@ export const fetchPublishedAgentList = async () => {
       is_new: agent.is_new || false,
       permission: agent.permission,
       current_version_no: agent.current_version_no,
+      knowledge_sources: agent.knowledge_sources,
       version_name: agent.version_name,
       greeting_message: agent.greeting_message,
       example_questions: agent.example_questions || [],
@@ -490,13 +493,16 @@ export const updateToolConfig = async (
   error?: ApiError;
 }> => {
   try {
+    // Legacy AIDP instances stored hybrid_top_k/graph_top_k as 0; resolve
+    // them to the positive default before the strict backend range check.
+    const normalizedParams = normalizeAidpCapParams(params);
     const response = await fetchWithErrorHandling(API_ENDPOINTS.tool.update, {
       method: "POST",
       headers: getAuthHeaders(),
       body: JSON.stringify({
         tool_id: toolId,
         agent_id: agentId,
-        params: params,
+        params: normalizedParams,
         enabled: enable,
       }),
     });
@@ -1444,6 +1450,7 @@ export const fetchSkills = async (
     const skills = data.skills || data || [];
 
     const formattedSkills = skills.map((skill: any) => ({
+      blocked_by_denylist: Boolean(skill.blocked_by_denylist),
       skill_id: Number(skill.skill_id),
       name: skill.name,
       description: skill.description || "",
@@ -2009,9 +2016,8 @@ export const fetchSkillFileContent = async (
   content: string;
   encoding?: string;
 }> => {
-  const encodedPath = encodeURIComponent(filePath);
   const response = await fetch(
-    `${API_ENDPOINTS.skills.fileContent(skillName, encodedPath)}`,
+    API_ENDPOINTS.skills.fileContent(skillName, filePath),
     {
       headers: getAuthHeaders(),
     }

@@ -33,7 +33,8 @@ import { Reasoning, GroupReasoningTrigger } from "../ui/reasoning";
 import { ExecutionCodeBlock } from "../ui/execution-code-block";
 import { SubAgentContainer } from "../ui/subagent";
 import { TooltipIconButton } from "../ui/tooltip-icon-button";
-import { Composer, type ChatMode } from "./composer";
+import { ReadAloudButton, ReadAloudProvider } from "./read-aloud";
+import { Composer, type ChatMode, type ComposerInputTools } from "./composer";
 import { AgentWelcome } from "@/components/agent/agent-welcome";
 import { TextSuggestion } from "@/components/agent/agent-suggestion";
 import type { AgentSuggestionItem } from "@/types/agentSuggestion";
@@ -235,6 +236,7 @@ export interface ThreadProps {
   welcomeSuggestions?: readonly WelcomeSuggestion[];
   welcomeContent?: ReactNode;
   conversationId?: number;
+  modelPreferenceConversationId?: number;
   newChatDesign?: boolean;
   onBack?: () => void;
   selectedModelId?: string;
@@ -245,7 +247,7 @@ export interface ThreadProps {
   modelSelectionScope?: ModelSelectionScope;
   showConversationTitle?: boolean;
   showAgentCreationResult?: boolean;
-  composerTools?: ReactNode;
+  inputTools?: ComposerInputTools;
   knowledgeScope?: ConversationKnowledgeScope | null;
   knowledgePreview?: KnowledgeScopeEffectivePreview | null;
   knowledgeCapabilities?: KnowledgeCapabilities | null;
@@ -270,7 +272,6 @@ export interface ThreadProps {
   interactionContent?: ReactNode;
   workbenchPresentation?: import("@/features/workbench/types").WorkbenchComposerPresentation;
   workbenchResources?: import("@/features/workbench/types").WorkbenchResourceControls;
-  onRemoveWorkbenchSkill?: (skillId: number) => void;
   onOpenWorkbenchSkillPicker?: () => void;
 }
 
@@ -297,6 +298,7 @@ export const Thread: FC<ThreadProps> = ({
   welcomeSuggestions,
   welcomeContent,
   conversationId,
+  modelPreferenceConversationId = conversationId,
   newChatDesign = false,
   onBack,
   selectedModelId,
@@ -307,7 +309,7 @@ export const Thread: FC<ThreadProps> = ({
   modelSelectionScope = "agent",
   showConversationTitle = true,
   showAgentCreationResult = true,
-  composerTools,
+  inputTools,
   knowledgeScope = null,
   knowledgePreview = null,
   knowledgeCapabilities = null,
@@ -329,7 +331,6 @@ export const Thread: FC<ThreadProps> = ({
   interactionContent,
   workbenchPresentation,
   workbenchResources,
-  onRemoveWorkbenchSkill,
   onOpenWorkbenchSkillPicker,
 }) => {
   const { t } = useTranslation();
@@ -351,7 +352,7 @@ export const Thread: FC<ThreadProps> = ({
     `${user?.tenantId ?? ""}:${user?.id ?? ""}:${agent.id}:${modelThreadKey}`,
     selectedModelId,
     onModelChange ? (selectedModelId ?? "") : undefined,
-    conversationId
+    modelPreferenceConversationId
   );
   const effectiveSelectedModelId = onModelChange
     ? (selectedModelId ?? "")
@@ -584,7 +585,7 @@ export const Thread: FC<ThreadProps> = ({
               showModelSelector={showModelSelector}
               showConversationTitle={showConversationTitle}
               showAgentCreationResult={showAgentCreationResult}
-              composerTools={composerTools}
+              inputTools={inputTools}
               knowledgeScope={knowledgeScope}
               knowledgePreview={knowledgePreview}
               knowledgeCapabilities={knowledgeCapabilities}
@@ -608,12 +609,12 @@ export const Thread: FC<ThreadProps> = ({
               interactionContent={interactionContent}
               workbenchPresentation={workbenchPresentation}
               workbenchResources={workbenchResources}
-              onRemoveWorkbenchSkill={onRemoveWorkbenchSkill}
               onOpenWorkbenchSkillPicker={onOpenWorkbenchSkillPicker}
               hasMessages={hasMessages}
               displayName={displayName}
               conversationTitle={conversationTitle}
               conversationId={conversationId}
+              modelPreferenceConversationId={modelPreferenceConversationId}
               newChatDesign={newChatDesign}
               isRunning={isRunning}
               isShareMode={isShareMode}
@@ -710,7 +711,7 @@ interface ThreadViewProps {
   showModelSelector: boolean;
   showConversationTitle: boolean;
   showAgentCreationResult: boolean;
-  composerTools?: ReactNode;
+  inputTools?: ComposerInputTools;
   knowledgeScope: ConversationKnowledgeScope | null;
   knowledgePreview: KnowledgeScopeEffectivePreview | null;
   knowledgeCapabilities: KnowledgeCapabilities | null;
@@ -722,6 +723,7 @@ interface ThreadViewProps {
   displayName: string;
   conversationTitle: string;
   conversationId?: number;
+  modelPreferenceConversationId?: number;
   newChatDesign?: boolean;
   isRunning: boolean;
   isShareMode: boolean;
@@ -757,7 +759,6 @@ interface ThreadViewProps {
   interactionContent?: ReactNode;
   workbenchPresentation?: import("@/features/workbench/types").WorkbenchComposerPresentation;
   workbenchResources?: import("@/features/workbench/types").WorkbenchResourceControls;
-  onRemoveWorkbenchSkill?: (skillId: number) => void;
   onOpenWorkbenchSkillPicker?: () => void;
 }
 
@@ -775,7 +776,7 @@ const ThreadView: FC<ThreadViewProps> = ({
   showModelSelector,
   showConversationTitle,
   showAgentCreationResult,
-  composerTools,
+  inputTools,
   knowledgeScope,
   knowledgePreview,
   knowledgeCapabilities,
@@ -784,6 +785,7 @@ const ThreadView: FC<ThreadViewProps> = ({
   displayName,
   conversationTitle,
   conversationId,
+  modelPreferenceConversationId,
   newChatDesign = false,
   isRunning,
   isShareMode,
@@ -819,7 +821,6 @@ const ThreadView: FC<ThreadViewProps> = ({
   interactionContent,
   workbenchPresentation,
   workbenchResources,
-  onRemoveWorkbenchSkill,
   onOpenWorkbenchSkillPicker,
 }) => {
   const { t } = useTranslation();
@@ -1108,7 +1109,18 @@ const ThreadView: FC<ThreadViewProps> = ({
                 emptyFooterContent
               ))}
             <Composer
-              conversationId={conversationId}
+              conversationId={modelPreferenceConversationId}
+              inputTools={inputTools}
+              knowledgeAgent={
+                onKnowledgeScopeChange &&
+                !workbenchPresentation?.allowsSessionKnowledge
+                  ? {
+                      id: Number(agent.id),
+                      versionNo: agent.current_version_no,
+                      sources: agent.knowledge_sources,
+                    }
+                  : undefined
+              }
               hidePlan={debugLayout}
               models={models}
               selectedModelId={selectedModelId}
@@ -1130,11 +1142,8 @@ const ThreadView: FC<ThreadViewProps> = ({
               annotations={annotationsEnabled ? messageAnnotations : undefined}
               workbenchPresentation={workbenchPresentation}
               workbenchResources={workbenchResources}
-              onRemoveWorkbenchSkill={onRemoveWorkbenchSkill}
               onOpenWorkbenchSkillPicker={onOpenWorkbenchSkillPicker}
-            >
-              {composerTools}
-            </Composer>
+            ></Composer>
             {footerContent}
           </ThreadPrimitive.ViewportFooter>
         )}
@@ -1296,6 +1305,7 @@ export const ThreadMessages: FC<{
   onSkillFileSelect,
 }) => {
   const { t } = useTranslation();
+  const readAloudThreadId = useAuiState((s) => s.threads.mainThreadId);
   const messages = useAuiState((s) => s.thread.messages);
   const shareMessageGroups = useMemo(() => {
     const groups: {
@@ -1385,7 +1395,13 @@ export const ThreadMessages: FC<{
 
   return (
     <ThreadMessageRenderProvider {...renderState}>
-      <ThreadPrimitive.Messages components={messageComponents} />
+      {readOnly ? (
+        <ThreadPrimitive.Messages components={messageComponents} />
+      ) : (
+        <ReadAloudProvider key={readAloudThreadId}>
+          <ThreadPrimitive.Messages components={messageComponents} />
+        </ReadAloudProvider>
+      )}
     </ThreadMessageRenderProvider>
   );
 };
@@ -1564,6 +1580,7 @@ const AssistantMessage: FC<{
   onSkillFileSelect,
   showAgentCreationResult = true,
 }) => {
+  const { t } = useTranslation();
   // Reserves space for the action bar; `-mb` compensates so the action bar's
   // hover-revealed position does not shift the message spacing. For pt-[n]
   // use `-mb-[n + 6]` and `min-h-[n + 6]` to preserve the compensation.
@@ -1823,6 +1840,7 @@ const AssistantMessage: FC<{
                 const textPart = part as typeof part & {
                   isError?: boolean;
                   isWarning?: boolean;
+                  errorReference?: string;
                   text?: string;
                   isSearchImage?: boolean;
                   imageSource?: SourcePartLike;
@@ -1830,11 +1848,21 @@ const AssistantMessage: FC<{
                 if (textPart.isSearchImage && textPart.imageSource) {
                   return <GlobalSearchImage source={textPart.imageSource} />;
                 }
+                const reference = textPart.errorReference && (
+                  <div className="mt-1 break-all text-xs opacity-80">
+                    {t("chat.runError.reference", {
+                      id: textPart.errorReference,
+                    })}
+                  </div>
+                );
                 if (textPart.isError) {
                   return (
                     <div className="mt-2 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
                       <XCircleIcon className="mt-0.5 size-4 shrink-0 text-red-500 dark:text-red-400" />
-                      <span className="break-all">{textPart.text}</span>
+                      <div className="min-w-0 break-words">
+                        <span>{textPart.text}</span>
+                        {reference}
+                      </div>
                     </div>
                   );
                 }
@@ -1843,9 +1871,12 @@ const AssistantMessage: FC<{
                   return (
                     <div className="mt-2 flex items-start gap-2 rounded-md border border-gray-200 bg-gray-50 p-3 text-sm text-gray-600 dark:border-gray-700 dark:bg-gray-800/50 dark:text-gray-300">
                       <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-gray-400 dark:text-gray-500" />
-                      <span className="line-clamp-3 min-w-0 break-all">
-                        {warningText}
-                      </span>
+                      <div className="min-w-0">
+                        <span className="line-clamp-3 break-words">
+                          {warningText}
+                        </span>
+                        {reference}
+                      </div>
                     </div>
                   );
                 }
@@ -2068,6 +2099,7 @@ const AssistantActionBar: FC = () => {
             </AuiIf>
           </TooltipIconButton>
         </ActionBarPrimitive.Copy>
+        <ReadAloudButton />
         <TooltipIconButton
           tooltip={t("chat.thread.refresh")}
           onClick={reloadMessage}

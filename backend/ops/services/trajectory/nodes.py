@@ -7,7 +7,7 @@ import json
 from datetime import UTC, datetime
 
 from infrastructure.trace.trajectory_io import TrajectoryCorrupt
-from infrastructure.trace.trajectory_reader import Text
+from infrastructure.trace.trajectory_reader import TEXT_REFERENCE_BYTES, Text
 from nexent.monitor.agent_version import valid_agent_version
 
 from .code_nodes import simplify_code_nodes
@@ -18,6 +18,11 @@ BODY_FIELDS = {
     "output": "output.value",
     "reasoning": "nexent.reasoning.value",
     "raw": "nexent.raw.value",
+}
+PROVIDER_RESPONSE = "nexent.provider.response.value"
+DEFERRED_TEXT_ATTRIBUTES = frozenset(BODY_FIELDS.values()) | {
+    PROVIDER_RESPONSE,
+    "nexent.run.snapshot",
 }
 FAILURE_REASON_LIMIT = 1024
 
@@ -143,16 +148,42 @@ def _failure_reason(kind, attrs, span_status):
     return None
 
 
-def build_nodes(requests, *, conversation_id, complete=True, check=lambda **_: None):
+def _defer_attribute_previews(items):
+    retained = 0
+    for item in items:
+        if item["key"] in DEFERRED_TEXT_ATTRIBUTES:
+            value = item["value"].get("stringValue")
+            if isinstance(value, Text) and value:
+                item["value"]["stringValue"] = value.without_preview()
+                retained += TEXT_REFERENCE_BYTES
+    return retained
+
+
+def build_nodes(
+    requests,
+    *,
+    conversation_id,
+    complete=True,
+    check=lambda **_: None,
+    defer_previews=False,
+):
     spans, fragments, aliases = {}, {}, {}
     capture_gap = False
     for request in requests:
         for resource in request.get("resourceSpans", []):
             for scope in resource.get("scopeSpans", []):
                 for span in scope.get("spans", []):
+                    retained = 0
+                    if defer_previews:
+                        # These requests are owned by the archive parser. Preserve the full
+                        # digest and coordinates so duplicate checks and body reads stay exact.
+                        retained = _defer_attribute_previews(span.get("attributes", []))
+                        for event in span.get("events", []):
+                            retained += _defer_attribute_previews(event.get("attributes", []))
                     check(
                         nodes=1,
-                        retained=len(json.dumps(span, ensure_ascii=False).encode()) * 4,
+                        retained=retained
+                        + len(json.dumps(span, ensure_ascii=False).encode()) * 4,
                     )
                     attrs = attributes(span.get("attributes", []))
                     dropped = any(
@@ -254,8 +285,8 @@ def build_nodes(requests, *, conversation_id, complete=True, check=lambda **_: N
         if kind == "model" and attrs.get("nexent.provider.response.format"):
             # Preview and content references must share the provider's original JSON source.
             bodies.pop("output", None)
-            if "nexent.provider.response.value" in attrs:
-                bodies["output"] = attrs["nexent.provider.response.value"]
+            if PROVIDER_RESPONSE in attrs:
+                bodies["output"] = attrs[PROVIDER_RESPONSE]
         usage = {
             name: finite_number(attrs.get(field), integer=True)
             for name, field in (

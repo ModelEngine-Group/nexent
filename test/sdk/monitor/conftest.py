@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """
 Test configuration for SDK monitoring module.
 
@@ -24,6 +25,7 @@ def pytest_configure(config):
     """
     # Create mock modules for OpenTelemetry
     mock_opentelemetry = MagicMock()
+    mock_opentelemetry.attributes = MagicMock()
     mock_opentelemetry.context = MagicMock()
     mock_opentelemetry.trace = MagicMock()
     mock_opentelemetry.metrics = MagicMock()
@@ -41,9 +43,12 @@ def pytest_configure(config):
     mock_opentelemetry.sdk.metrics = MagicMock()
     mock_opentelemetry.sdk.metrics.export = MagicMock()
     mock_opentelemetry.sdk.trace = MagicMock()
-    # A concrete base is required for the SDK's delegating span processor.
+    # The SDK's delegating span processor and sampler require concrete bases.
     mock_opentelemetry.sdk.trace.SpanProcessor = type("SpanProcessor", (), {})
     mock_opentelemetry.sdk.trace.export = MagicMock()
+    mock_opentelemetry.sdk.trace.sampling = MagicMock()
+    mock_opentelemetry.sdk.trace.sampling.Sampler = type("Sampler", (), {})
+    mock_opentelemetry.sdk.util = MagicMock()
     mock_opentelemetry.sdk.resources = MagicMock()
     mock_opentelemetry.instrumentation = MagicMock()
     mock_opentelemetry.instrumentation.requests = MagicMock()
@@ -52,6 +57,7 @@ def pytest_configure(config):
     # Insert mocks into sys.modules BEFORE any imports
     modules_to_mock = {
         'opentelemetry': mock_opentelemetry,
+        'opentelemetry.attributes': mock_opentelemetry.attributes,
         'opentelemetry.context': mock_opentelemetry.context,
         'opentelemetry.trace': mock_opentelemetry.trace,
         'opentelemetry.metrics': mock_opentelemetry.metrics,
@@ -78,7 +84,9 @@ def pytest_configure(config):
         'opentelemetry.sdk.metrics.export': mock_opentelemetry.sdk.metrics.export,
         'opentelemetry.sdk.trace': mock_opentelemetry.sdk.trace,
         'opentelemetry.sdk.trace.export': mock_opentelemetry.sdk.trace.export,
+        'opentelemetry.sdk.trace.sampling': mock_opentelemetry.sdk.trace.sampling,
         'opentelemetry.sdk.resources': mock_opentelemetry.sdk.resources,
+        'opentelemetry.sdk.util': mock_opentelemetry.sdk.util,
         'opentelemetry.instrumentation': mock_opentelemetry.instrumentation,
         'opentelemetry.instrumentation.requests': mock_opentelemetry.instrumentation.requests,
         'opentelemetry.instrumentation.fastapi': mock_opentelemetry.instrumentation.fastapi,

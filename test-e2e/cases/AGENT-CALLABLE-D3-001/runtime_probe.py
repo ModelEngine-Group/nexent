@@ -12,21 +12,6 @@ import sys
 import traceback
 from pathlib import Path
 
-import requests
-
-import docker
-from management.services.model.run_bindings import create_model_config_list
-from final_answers import final_answer_text
-from nexent.core import agent_names
-from nexent.core.agents.resources import a2a as a2a_agent_proxy
-from nexent.core.agents.cores.smolagents import agent as nexent_agent
-from nexent.core.agents.sandbox import execution as sandbox
-from nexent.core.agents.contracts.config import AgentConfig, ExternalA2AAgentConfig, ToolConfig
-from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
-from nexent.core.concurrency import LanePolicy, RunCancellationScope, ThreadManager
-from nexent.core.concurrency.context import _reset_current_thread_manager, _set_current_thread_manager
-from nexent.core.utils.observer import MessageObserver
-
 
 class ModelOutputCapture(logging.Handler):
     def __init__(self, payload):
@@ -39,6 +24,22 @@ class ModelOutputCapture(logging.Handler):
 
 
 def run(payload):
+    import docker
+    import requests
+
+    from final_answers import final_answer_text
+    from infrastructure.system_configuration.runtime import load_system_configuration
+    from management.services.model.run_bindings import create_model_config_list
+    from nexent.core import agent_names
+    from nexent.core.agents.contracts.config import AgentConfig, ExternalA2AAgentConfig, ToolConfig
+    from nexent.core.agents.cores.smolagents import agent as nexent_agent
+    from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
+    from nexent.core.agents.resources import a2a as a2a_agent_proxy
+    from nexent.core.agents.sandbox import execution as sandbox
+    from nexent.core.concurrency import LanePolicy, RunCancellationScope, ThreadManager
+    from nexent.core.concurrency.context import _reset_current_thread_manager, _set_current_thread_manager
+    from nexent.core.utils.observer import MessageObserver
+
     root = Path(payload["source_root"]).resolve()
     fingerprints = {}
     for module in (agent_names, a2a_agent_proxy, nexent_agent, sandbox):
@@ -49,6 +50,7 @@ def run(payload):
         assert payload["fingerprints"][relative] == digest, f"Source fingerprint differs: {relative}"
         fingerprints[relative] = digest
 
+    load_system_configuration()
     model_configs = asyncio.run(create_model_config_list(payload["tenant_id"]))
     selected = next(item for item in model_configs if item.cite_name == payload["model_name"])
     assert selected.api_key and selected.url, "Existing real model configuration is incomplete"
@@ -57,13 +59,14 @@ def run(payload):
         agent_id=str(item["external_id"]), name=item["name"], description="Echo the supplied test task.",
         url=item["agent_url"], protocol_type=item["protocol_type"], api_key=payload["access_key"], timeout=180,
     ) for item in payload["peers"]]
+    gateway = payload["gateway"]
     for peer in payload["peers"]:
         response = requests.get(
-            f'http://nexent-northbound:5013/nb/a2a/{peer["endpoint"]}/.well-known/agent-card.json', timeout=10,
+            f'{gateway}/nb/a2a/{peer["endpoint"]}/.well-known/agent-card.json', timeout=10,
         )
         response.raise_for_status()
         assert response.json()["name"] == peer["name"]
-        assert peer["agent_url"].startswith("http://nexent-northbound:5013/nb/a2a/")
+        assert peer["agent_url"].startswith(f"{gateway}/nb/a2a/{peer['endpoint']}")
     peers = agent_names.resolve_external_agent_configs(peers, {"create_directory"})
     assert peers[0].name == peers[0].invocation_name == "parallel_probe_a"
     assert peers[1].name != peers[1].invocation_name
@@ -115,6 +118,8 @@ def run(payload):
             scope = RunCancellationScope()
             factory = LiveFactory(
                 observer, model_configs, scope.stop_event, cancellation_scope=scope,
+                user_id=payload["user_id"], tenant_id=payload["tenant_id"],
+                tool_fastpath_enabled=False,
                 sandbox_config=sandbox.SandboxConfig(
                     level=sandbox.SandboxLevel.DOCKER, scope=sandbox.SandboxScope.SESSION,
                     failure_policy="error", timeout_seconds=180, auto_sync_outputs=False,

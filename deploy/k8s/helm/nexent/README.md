@@ -32,8 +32,8 @@ bash deploy.sh k8s
 | `bash uninstall.sh k8s --release-scope nexent` | Uninstall the application release only |
 | `bash uninstall.sh k8s --release-scope infrastructure` | Uninstall infrastructure only when Nexent is absent |
 | `bash uninstall.sh k8s clean` | Clean Helm state only (fixes stuck releases) |
-| `bash uninstall.sh k8s delete` | Uninstall the Helm release and delete the namespace |
-| `bash uninstall.sh k8s delete-all` | Uninstall the Helm release, delete the namespace, and delete local PV data |
+| `bash uninstall.sh k8s delete` | Uninstall the Helm release and request namespace deletion |
+| `bash uninstall.sh k8s delete-all` | Uninstall the Helm release, request namespace deletion, and delete local PV data |
 
 ### Usage Examples
 
@@ -104,11 +104,68 @@ Application Secret values are rendered after credentials are finalized and writt
 
 Ordinary backend configuration is injected through these file Secrets instead of being copied field by field into generated common values. The common ConfigMap and Chart values remain the fallback for omitted keys and direct Helm use. The runtime renderer retains timezone and Web's Northbound URL/upload limit, plus Redis URL and part-processor count because they also supply the runtime-state Redis fallback and derived worker concurrency. Deployment overrides, finalized credentials and infrastructure configuration keep their dedicated rendering paths.
 
-When `--persistence-mode local` is used, Nexent renders static PVs with `hostPath` and `DirectoryOrCreate`; node affinity is not required. Shared workspace data uses `/var/lib/nexent`, shared skills use `/var/lib/nexent-data/skills`, Web project configuration uses `/var/lib/nexent-data/project-config`, and service data uses `/var/lib/nexent-data/nexent-*` by default.
+New deployments default to `dynamic`. The charts create PVCs and let Kubernetes select the default StorageClass when no class is specified. An explicit `--persistence-mode` takes precedence over the saved mode in `deploy/k8s/deploy.options`; without either, the built-in default applies. When using Helm directly to upgrade an existing release with local storage, carry its storage overrides forward.
+
+When `--persistence-mode local` is used, Nexent renders static PVs with `hostPath` and `DirectoryOrCreate`; the chart does not pin these workloads to a node. Use this mode only on a single-node cluster so backend Pods see the same workspace. On multiple nodes, use `dynamic` or `existing` with actual shared RWX storage. In local mode, shared workspace data uses `/var/lib/nexent`, shared skills use `/var/lib/nexent-data/skills`, Web project configuration uses `/var/lib/nexent-data/project-config`, and service data uses `/var/lib/nexent-data/nexent-*` by default.
+
+Config, Runtime, and MCP share the `nexent-ssh-keys` PVC at `/opt/ssh-keys`, mounted read-only. Their init containers and the bootstrap Job use the same mount. In local mode the host directory defaults to `/var/lib/nexent-data/nexent-ssh-keys`. In `existing` mode, provision a shared filesystem PVC and set `global.sharedStorage.sshKeys.existingClaim` or use `--existing-claim-prefix` with the deployment script.
 
 Config, Runtime, and Northbound use `/health/live` startup probes, while Web probes `/`, before their liveness and readiness probes become active. Each service waits 30 seconds before its first startup check; the following probe budget is five minutes (`periodSeconds: 5`, `failureThreshold: 60`) so cold starts and Python imports do not trigger a premature liveness restart. Operators can override each delay independently, for example with `--set nexent-runtime.probes.startup.initialDelaySeconds=60`.
 
-Config, Runtime, Northbound, and Data Process are intentionally single-replica workloads and use the Kubernetes `Recreate` deployment strategy. Their startup paths mark in-process work left by the previous container as failed, so an old and a new Pod must never overlap. Helm rendering fails if any of these services is scaled above one replica or configured with another strategy. Upgrading one of these services therefore causes a short interruption while Kubernetes stops the old Pod and starts its replacement. Web keeps its existing scaling controls, but project-configuration write consistency is supported only for the default single replica.
+Config and Data Process remain single-replica workloads. Runtime also defaults to one replica and retains the Kubernetes `Recreate` strategy. Web keeps its existing scaling controls, but project-configuration write consistency is supported only for the default single replica.
+
+### Kubernetes SYSTEM Sandbox
+
+Set `global.sandboxProvider: kubernetes` in this chart's `values.yaml` and deploy with the project script. Kubernetes SYSTEM creates one sandbox Pod per Runtime Pod on first use. Existing Agent sandbox policies at the `docker` level select the Kubernetes provider when this setting is enabled.
+
+Set `global.sandboxNetworkPolicyVerified: true` after verifying that the cluster's CNI enforces the sandbox NetworkPolicy. Use shared RWX workspace storage, or set `global.sandboxSingleNodeDevelopment: true` for a single-node development cluster. The sandbox image configured for Nexent must be available to Kubernetes when the first Agent run needs it.
+
+### Deploying During an Idle Window
+
+Use `bash deploy.sh k8s` (or `--release-scope nexent`) during an idle window with no in-flight work. The script acquires a PostgreSQL session lock, stops and waits for the old business Pods, runs system bootstrap, and starts the configured replica counts. System bootstrap applies pending SQL migrations and initializes the system Agents. The deployment finishes after the enabled workloads are ready.
+
+Before bootstrap, the script waits for each existing business Deployment to report zero replicas for its current generation and for its Pods to disappear.
+
+Reserve the database, Redis keyspace, and workspace for one Nexent application release. The script needs permission to exec into the PostgreSQL Deployment and manage the release's bootstrap Job. Runtime file logs are under `/mnt/nexent-data/logs/<pod-name>` inside its container.
+
+Before pausing the release, the script checks for unfinished bootstrap Jobs, legacy Runtime maintenance Jobs, and their Pods from earlier attempts. If bootstrap or the pre-activation lock check fails, resolve the reported issue and rerun the application deployment during an idle window. An unfinished Job from the earlier attempt must finish or be stopped before the retry.
+
+If an unexpected shutdown leaves abandoned work that requires repair, pause the business Deployments and wait for their Pods and any previous bootstrap or maintenance writers to exit. Provision a one-off Pod using the Management image and the release's database and Redis configuration. Mount the same workspace PVC at `/mnt/nexent`, carry over any custom `AGENT_WORKSPACE_ROOT`, and use a service account that can list Deployments and Pods in the release namespace. In the Pod, run `python -m management.maintenance --namespace <namespace> --release <release>`. Complete repair separately before running the deployment script. Routine idle-window scaling uses the deployment script alone.
+
+### Direct Application Upgrade
+
+Use `--direct-upgrade` during an idle window on an initialized application release. The script checks that the existing `nexent-config` Deployment belongs to the release and has a positive replica count. It acquires the deployment lock, checks for earlier deployment Jobs that may still be running, and verifies bound RWX volumes for multiple Runtime replicas. It then runs one application Helm upgrade and waits for the enabled Deployments to become ready.
+
+```bash
+bash deploy.sh k8s --defaults --release-scope nexent --direct-upgrade --runtime-replicas 4
+```
+
+Omit `--runtime-replicas` to use the existing replica selection rules for `values.yaml` and saved configuration. With the default release scope `all`, the script upgrades the infrastructure release before the application upgrade. The flag applies only to the current command.
+
+Direct upgrade skips the release-wide shutdown, bootstrap Job, official skill synchronization, and system Agent initialization. Config continues to run its normal startup migrations when its Pod is replaced. Use the default deployment for first installation, a paused release, and updates that require bootstrap or have incompatible database changes.
+
+If the Pod templates stay the same, a replica count change only adds or removes Runtime Pods. Changes to an image, configuration, or Secret can replace Pods according to each Deployment's strategy. Services using `Recreate` can be temporarily unavailable.
+
+### Fixed Runtime Replicas
+
+To change the fixed Runtime count on an application release already using shared storage, edit `nexent-runtime.replicaCount` in this chart's `values.yaml` and run the deployment script in an idle window. The default flow pauses the application. The `--direct-upgrade` flow applies the new count directly.
+
+```bash
+bash deploy.sh k8s --release-scope nexent --defaults
+```
+
+You can also set the count explicitly for a deployment.
+
+```bash
+bash deploy.sh k8s --release-scope nexent --defaults --runtime-replicas 3 \
+  --persistence-mode dynamic --storage-class my-rwx-storage
+```
+
+An explicit `--runtime-replicas` takes precedence. Without it, a changed count in `values.yaml` takes precedence over the saved `runtimeReplicas` in `deploy/k8s/deploy.options`. Subsequent deployments reuse the saved count while the chart value is unchanged. For older saved options, the script treats `1` as the previous chart value. Use the release's current persistence settings. To return to a single replica, set the count to `1` and redeploy during an idle window.
+
+More than one Runtime replica requires an RWX-capable StorageClass in `dynamic` mode or precreated PVCs in `existing` mode. The deployment identity needs read access to the Runtime PVCs and their bound PVs. Before starting bootstrap writes, the script requires the workspace, skills, memory-plugin, logs, and trajectory volumes to be `Bound` with `ReadWriteMany` access and `Filesystem` volume mode. PVs with `spec.local` remain unsupported. A `hostPath` PV that meets these checks can be used for single-node deployments. For multi-node deployments, verify cross-node reads and writes on the backing storage. With existing storage, the workspace, skills, and logs claim names honor `--existing-claim-prefix`. The memory-plugin and trajectory claims use `nexent-memory-plugins` and `nexent-trajectory`.
+
+Budget threads, database and Redis connections, object storage, and downstream model traffic for the total number of Runtime processes.
 
 ## Deploy Options
 
@@ -126,8 +183,10 @@ Config, Runtime, Northbound, and Data Process are intentionally single-replica w
 | `--is-mainland` | Legacy network location option | `Y` maps to `--image-source mainland`; `N` maps to `general` |
 | `--version` | Application version | Version tag (auto-detected from `backend/contracts/constants/environment.py` if not set) |
 | `--deployment-version` | Legacy deployment version | Both versions use `infrastructure,application`; `full` enables local authentication |
-| `--persistence-mode` | Persistent volume mode | `local`, `dynamic`, or `existing`; default `local` |
-| `--storage-class` | StorageClass for PV/PVC binding | StorageClass name; aliases `--storageclass`, `--storage-class-name`, `--sc` |
+| `--persistence-mode` | Persistent volume mode | `dynamic` (default), `local`, or `existing` |
+| `--runtime-replicas` | Fixed Runtime replica count | Positive integer |
+| `--direct-upgrade` | Upgrade an existing application release without scaling the application to zero or running bootstrap | Off |
+| `--storage-class` | StorageClass for PV/PVC binding | Dynamic PVCs use the cluster's default StorageClass if omitted; aliases `--storageclass`, `--storage-class-name`, `--sc` |
 | `--local-path` | Base host path for local PVs except workspace | Path; default `/var/lib/nexent-data` |
 | `--local-node-name` | Deprecated compatibility option | Ignored; local mode uses hostPath and does not require nodeAffinity |
 | `--existing-claim-prefix` | Prefix for existing PVC names | Renders as `<prefix>-<component>` |
@@ -137,10 +196,11 @@ Config, Runtime, Northbound, and Data Process are intentionally single-replica w
 | Option | Description | Values |
 |--------|-------------|--------|
 | `--release-scope` | Helm release scope; infrastructure-only removal is dependency protected | `all` (default), `infrastructure`, or `nexent` |
-| `--delete-data` | Compatibility option for Helm-managed PV/PVC cleanup behavior | `true` or `false` |
+| `--delete-data` | Compatibility option for cleanup after Helm uninstall fails | `true` or `false` |
 | `--delete-volumes` | Alias for `--delete-data` | `true` or `false` |
 | `--remove-volumes` | Alias for `--delete-data true` | Flag |
 | `--keep-volumes` | Alias for `--delete-data false` | Flag |
+| `--delete-pvc` | Delete the selected releases' dynamic PVCs after Helm uninstall | `true` or `false` (default) |
 | `--delete-local-data` | Delete local PV data under `/var/lib/nexent` and `/var/lib/nexent-data` after Helm uninstall | `true` or `false` |
 | `--remove-local-data` | Alias for `--delete-local-data true` | Flag |
 | `--keep-local-data` | Alias for `--delete-local-data false` | Flag |
@@ -263,13 +323,16 @@ After successful deployment:
 
 ### Preserved Data
 
-By default, `bash uninstall.sh k8s` removes the Helm release and preserves local PV data. It prompts before deleting the namespace or local PV contents. In non-interactive environments, both are preserved unless explicitly requested.
+By default, `bash uninstall.sh k8s` removes the Helm release and retains dynamic PVCs, their namespace, and local PV data. At the dynamic PVC prompt, the exact answer `y` selects deletion. Press Enter to keep the PVCs. Use `--delete-pvc false` to keep them without a prompt. Retaining a dynamic PVC also retains its namespace, including when `delete` or `delete-all` requests namespace deletion.
+
+Helm uses the keep policy in the installed release manifest. To retain dynamic PVCs from a release installed with an older chart, first upgrade that release with the current chart so Helm records the policy.
 
 The following local PersistentVolumes can preserve data:
 
 - `nexent-workspace-pv` - Shared user workspace mounted at `/mnt/nexent`
 - `nexent-skills-pv` - Shared skills data mounted at `/mnt/nexent-data/skills`
 - `nexent-project-config-pv` - Web names, localized customization, and logos mounted at `/mnt/nexent-data/project-config`
+- `nexent-ssh-keys-pv` - Shared SSH key files mounted read-only at `/opt/ssh-keys`
 - `nexent-elasticsearch-pv` - Search index data
 - `nexent-postgresql-pv` - Relational database data
 - `nexent-redis-pv` - Cache data
@@ -279,7 +342,9 @@ The following local PersistentVolumes can preserve data:
 
 ### Deleted Data
 
-Use `--delete-local-data true` or `--remove-local-data` to delete known Nexent local PV data under `/var/lib/nexent`, `/var/lib/nexent-data/skills`, `/var/lib/nexent-data/project-config`, and `/var/lib/nexent-data/nexent-*`. `delete-all` deletes the namespace and local PV data by default; add `--keep-local-data` to preserve local volume contents.
+To remove dynamic PVCs and keep the namespace, run `bash uninstall.sh k8s --delete-pvc true --keep-namespace`. The script uninstalls the selected Helm releases and cleans up leftover workloads before requesting deletion of their dynamic PVCs. It displays a separate progress message for PVC deletion. Kubernetes can defer removal until Pods stop using the PVCs and applies the bound PV's reclaim policy to the underlying data.
+
+Use `--delete-local-data true` or `--remove-local-data` to delete known Nexent local PV data under `/var/lib/nexent`, `/var/lib/nexent-data/skills`, `/var/lib/nexent-data/project-config`, and `/var/lib/nexent-data/nexent-*`. `delete-all` requests namespace deletion and removes local PV data by default. Use `--keep-local-data` to preserve local volume contents.
 
 ## Services
 
@@ -393,6 +458,9 @@ helm upgrade --install nexent nexent \
 | `global.sharedStorage.projectConfig.size` | Web project configuration PVC size | `1Gi` |
 | `global.sharedStorage.projectConfig.localPath` | Host path for Web project configuration | `/var/lib/nexent-data/project-config` |
 | `global.sharedStorage.projectConfig.existingClaim` | Existing project configuration PVC | `nexent-project-config` |
+| `global.sharedStorage.sshKeys.size` | Shared SSH key PVC size | `1Gi` |
+| `global.sharedStorage.sshKeys.localPath` | Host path for the SSH key directory in local mode | `/var/lib/nexent-data/nexent-ssh-keys` |
+| `global.sharedStorage.sshKeys.existingClaim` | Existing SSH key PVC in existing-storage mode | `nexent-ssh-keys` |
 | `nexent-web.config.fileUploadSizeLimit` | File upload limit synchronized into persisted locale configuration at Web startup | `10` |
 | `deploymentVersion` | Deployment version | `speed` |
 

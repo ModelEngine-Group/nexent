@@ -16,12 +16,12 @@ Normal publishing means publishing Agent to the platform, allowing external busi
 1. Navigate to **Agent Development** page, create or edit Agent
 2. Complete Agent configuration and save
 3. Click the "Publish" button
-4. Confirm default publishing (don't check A2A option)
-5. Confirm publishing; after generating API Key, you can start calling
+4. Confirm publishing (the Northbound RESTful API is open by default)
+5. After publishing succeeds, the platform generates a new Agent version; before calling, generate an API key on the **Personal Info** page first (see below)
 
 ### Getting API Key
 
-After successful publishing, you need to generate an API Key for callers:
+The API key is independent of publishing and is generated on the **Personal Info** page:
 
 1. Log in to Nexent platform
 2. Navigate to **Personal Info** page
@@ -31,7 +31,7 @@ After successful publishing, you need to generate an API Key for callers:
 ### Call Example
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
+curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -44,13 +44,13 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/nb/v1/chat/run` | POST | Start conversation (streaming response) |
-| `/nb/v1/chat/stop/{conversation_id}` | GET | Stop conversation |
-| `/nb/v1/chat/attachments/upload` | POST | Upload conversation attachments |
-| `/nb/v1/conversations` | GET | List conversations |
-| `/nb/v1/conversations/{conversation_id}` | GET | Get conversation history |
-| `/nb/v1/generate_title` | POST | Generate conversation title |
-| `/nb/v1/conversations/{conversation_id}/title` | PUT | Update conversation title |
+| `/api/nb/v1/chat/run` | POST | Start conversation (streaming response) |
+| `/api/nb/v1/chat/stop/{conversation_id}` | GET | Stop conversation |
+| `/api/nb/v1/chat/attachments/upload` | POST | Upload conversation attachments |
+| `/api/nb/v1/conversations` | GET | List conversations |
+| `/api/nb/v1/conversations/{conversation_id}` | GET | Get conversation history |
+| `/api/nb/v1/generate_title` | POST | Generate conversation title |
+| `/api/nb/v1/conversations/{conversation_id}/title` | PUT | Update conversation title |
 
 > For complete API definitions, request/response examples, and error codes, see [Northbound API](./northbound-api).
 
@@ -58,8 +58,8 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
 
 | Deployment | Path Prefix |
 |------------|-------------|
-| Docker deployment | Replace with `http://localhost:5013/nb/v1` |
-| Kubernetes deployment | Replace with `http://localhost:30013/nb/v1` |
+| Docker deployment | Replace with `http://localhost:5013/api/nb/v1` |
+| Kubernetes deployment | Replace with `http://localhost:30013/api/nb/v1` |
 | Production | Replace with actual server domain name or public IP |
 
 ## Method 2: A2A Publishing
@@ -70,9 +70,9 @@ Expose a published Agent as an A2A service for external systems to discover and 
 
 1. Navigate to **Agent Development** page, create or edit Agent
 2. Complete Agent configuration and save
-3. Click the "Publish" button
-4. Check **Publish as A2A Agent** in publish options
-5. Confirm publish
+3. Click the "Publish" button and complete the normal publish first
+4. Enable "Publish as A2A Agent" in the A2A tab of the publish dialog
+5. Once enabled, the system generates the A2A call information
 
 ### Getting Call Information
 
@@ -92,10 +92,10 @@ After successful publishing, the system displays A2A Agent call information:
 
 ```bash
 # Get Agent Card
-GET /nb/a2a/{endpoint_id}/.well-known/agent-card.json
+GET /api/nb/a2a/{endpoint_id}/.well-known/agent-card.json
 
 # Send synchronous message
-POST /nb/a2a/{endpoint_id}/message:send
+POST /api/nb/a2a/{endpoint_id}/message:send
 Content-Type: application/json
 
 {
@@ -106,7 +106,7 @@ Content-Type: application/json
 }
 
 # Send streaming message (SSE)
-POST /nb/a2a/{endpoint_id}/message:stream
+POST /api/nb/a2a/{endpoint_id}/message:stream
 Content-Type: application/json
 
 {
@@ -120,7 +120,7 @@ Content-Type: application/json
 #### JSON-RPC 2.0
 
 ```bash
-POST /nb/a2a/{endpoint_id}/v1
+POST /api/nb/a2a/{endpoint_id}/v1
 Content-Type: application/json
 
 {
@@ -138,8 +138,8 @@ Content-Type: application/json
 
 ### Local Development Notes
 
-- **Docker deployment**: Replace path prefix `/nb/a2a` with `http://localhost:5013/nb/a2a`
-- **Kubernetes deployment**: Replace path prefix `/nb/a2a` with `http://localhost:30013/nb/a2a`
+- **Docker deployment**: Replace path prefix `/api/nb/a2a` with `http://localhost:5013/api/nb/a2a`
+- **Kubernetes deployment**: Replace path prefix `/api/nb/a2a` with `http://localhost:30013/api/nb/a2a`
 - **Production**: Replace with actual server domain name or public IP address
 
 ## Authentication and Security
@@ -184,7 +184,7 @@ The `access_key` is obtained through "Generate API Key" in **Personal Info** on 
 
 ### Q: Can normal publishing and A2A publishing be enabled simultaneously?
 
-Yes. When publishing, you can both enable default Northbound RESTful API and check **Publish as A2A Agent**, supporting both calling methods.
+Yes. The Northbound RESTful API is open by default after publishing; enable "Publish as A2A Agent" in the A2A tab of the publish dialog to support both calling methods.
 
 ### Q: A2A call returns 401 error
 
@@ -200,6 +200,6 @@ See [Northbound API](./northbound-api) for complete API parameters, request/resp
 
 ## Related Resources
 
-- [Publish as A2A Agent](../../user-guide/agent-development/a2a-publish) — Full guide for publishing and calling A2A agents
+- [Publish as A2A Agent](../../user-guide/agent-configuration#debug-and-publish) — Full guide for publishing and calling A2A agents
 - [Northbound API](./northbound-api) — Northbound RESTful API detailed reference
-- [Agent Configuration](../../user-guide/agent-development/agent-configuration) — Agent configuration details
+- [Agent Configuration](../../user-guide/agent-configuration) — Agent configuration details

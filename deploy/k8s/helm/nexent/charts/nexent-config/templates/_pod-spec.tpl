@@ -1,5 +1,7 @@
 {{/* Shared environment and volumes for the API Deployment and deployment Job. */}}
 {{- define "nexent-config.podSpec" -}}
+{{- $skipCurrentMigrations := .skipCurrentMigrations -}}
+{{- with .context -}}
 {{- $global := default dict .Values.global -}}
 {{- $sqlFileNames := default dict $global.sqlFileNames -}}
 {{- $sharedStorage := default dict $global.sharedStorage -}}
@@ -7,6 +9,9 @@
 {{- $skillsStorage := default dict $sharedStorage.skills -}}
 {{- $memoryPluginsStorage := default dict $sharedStorage.memoryPlugins -}}
 {{- $logsStorage := default dict $sharedStorage.logs -}}
+{{- $sshKeysStorage := default dict $sharedStorage.sshKeys -}}
+{{- $sshKeysClaim := ternary (default "nexent-ssh-keys" $sshKeysStorage.existingClaim) "nexent-ssh-keys" (eq $sharedStorage.mode "existing") -}}
+{{- $mountSshKeys := dig "deploymentComponents" "application" true $global -}}
 serviceAccountName: {{ .Values.serviceAccount.name }}
 containers:
   - name: nexent-config
@@ -35,6 +40,10 @@ containers:
 {{ include "nexent.backendPlatformEnv" . | indent 6 }}
       - name: NEXENT_SQL_STARTUP_MODE
         value: "migrate"
+      - name: NEXENT_SQL_SKIP_IF_CURRENT
+        value: {{ $skipCurrentMigrations | quote }}
+      - name: NEXENT_RECOVERY_MODE
+        value: "fixed_replicas"
       - name: DEPLOYMENT_VERSION
         value: {{ .Values.global.deploymentVersion | quote }}
       - name: skip_proxy
@@ -65,6 +74,11 @@ containers:
       - name: nexent-sql-files
         mountPath: /opt/nexent/sql
         readOnly: true
+{{- if $mountSshKeys }}
+      - name: nexent-ssh-keys
+        mountPath: /opt/ssh-keys
+        readOnly: true
+{{- end }}
       - name: nexent-workspace
         mountPath: /mnt/nexent
       - name: nexent-skills
@@ -95,6 +109,12 @@ volumes:
         - key: {{ printf "migrations-%s" $name | quote }}
           path: {{ printf "migrations/%s" $name | quote }}
 {{ end }}
+{{- if $mountSshKeys }}
+  - name: nexent-ssh-keys
+    persistentVolumeClaim:
+      claimName: {{ $sshKeysClaim | quote }}
+      readOnly: true
+{{- end }}
   - name: nexent-workspace
     persistentVolumeClaim:
       claimName: {{ default "nexent-workspace" $workspaceStorage.existingClaim }}
@@ -110,4 +130,5 @@ volumes:
   - name: nexent-trajectory
     persistentVolumeClaim:
       claimName: {{ default "nexent-trajectory" (default dict .Values.global.sharedStorage.trajectory).existingClaim }}
+{{- end -}}
 {{- end -}}

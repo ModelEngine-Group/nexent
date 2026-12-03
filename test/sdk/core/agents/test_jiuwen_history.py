@@ -2,11 +2,10 @@
 
 """Regression coverage for history replay at the native model boundary."""
 
-import sys
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from threading import Event
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -127,7 +126,9 @@ def test_history_preserves_native_tool_calls_and_structured_content(dictionary_i
 
 
 def test_native_prompt_and_retry_configuration(monkeypatch, saved_profile):
-    from nexent.core.agents.cores.jiuwen import adapter as jiuwen
+    from openjiuwen.harness.rails import model_anomaly_detection_rail
+
+    from nexent.core.agents.cores.jiuwen import adapter as jiuwen, collaboration
 
     adapter = adapter_with_history([AgentHistory(role="user", content="Analyze an old image")], saved_profile)
     adapter.run_info.thread_manager = SimpleNamespace()
@@ -138,14 +139,9 @@ def test_native_prompt_and_retry_configuration(monkeypatch, saved_profile):
         _prepare_file_workspace=lambda query: query,
     ))
     factory = Mock()
-    factory_module = ModuleType("openjiuwen.harness.factory")
-    factory_module.create_deep_agent = factory
-    monkeypatch.setitem(sys.modules, "openjiuwen.harness.factory", factory_module)
-    retry_rail = SimpleNamespace()
-    retry_factory = Mock(return_value=retry_rail)
-    retry_module = ModuleType("openjiuwen.harness.rails.model_anomaly_detection_rail")
-    retry_module.ModelAnomalyDetectionRail = retry_factory
-    monkeypatch.setitem(sys.modules, retry_module.__name__, retry_module)
+    retry_factory = Mock()
+    monkeypatch.setattr(collaboration, "create_collaboration_host", factory)
+    monkeypatch.setattr(model_anomaly_detection_rail, "ModelAnomalyDetectionRail", retry_factory)
     adapter.prepare()
     bind_executor.assert_called_once_with()
     options = factory.call_args.kwargs
@@ -156,5 +152,6 @@ def test_native_prompt_and_retry_configuration(monkeypatch, saved_profile):
     assert options["enable_tool_resilience_rail"] is False
     assert options["enable_skill_discovery"] is False
     assert options["rails"] == []
-    assert options["parallel_tool_calls"] is False
+    assert options["parallel_tool_calls"] is True
+    assert "Run direct Python in its own step" in options["system_prompt"]
     retry_factory.assert_not_called()

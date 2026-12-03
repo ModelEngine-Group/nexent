@@ -76,6 +76,7 @@ COPY --from=builder /opt/backend/.venv /opt/backend/.venv
 COPY --from=builder /opt/tiktoken-cache /opt/tiktoken-cache
 COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
 COPY infrastructure /opt/infrastructure
+COPY backend/http/rotating_file_handler.py /opt/backend/http/
 ENV PYTHONPATH=/opt:/opt/backend
 COPY --from=litellm-models /models_dev_catalog.json /opt/backend/configs/models_dev_catalog.json
 COPY VERSION /opt/nexent/VERSION
@@ -84,11 +85,12 @@ COPY deploy/common/run-sql-migrations.sh deploy/common/start-backend.sh /opt/nex
 RUN chmod +x /opt/nexent/scripts/*.sh
 RUN --mount=type=cache,id=nexent-main-apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=nexent-main-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends postgresql-client
+    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        bind9-dnsutils btop file iproute2 jq less lsof nano netcat-openbsd \
+        postgresql-client procps psmisc redis-tools strace tcpdump vim wget
 
 # Create SSH key directory for Terminal tool
 RUN mkdir -p /opt/ssh-keys
-VOLUME ["/opt/ssh-keys"]
 
 WORKDIR /opt
 
@@ -99,7 +101,7 @@ RUN --mount=type=cache,id=nexent-main-apt-cache-${TARGETARCH},target=/var/cache/
     --mount=type=cache,id=nexent-main-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        fontconfig fonts-noto-cjk && \
+        fontconfig fonts-noto-cjk unzip && \
     fc-cache -f
 RUN --mount=type=bind,from=builder,source=/usr/local/bin/uv,target=/tmp/uv \
     --mount=type=bind,from=builder,source=/opt/backend/management-requirements.txt,target=/tmp/management-requirements.txt \
@@ -111,8 +113,7 @@ FROM management-base AS management
 
 ENV NEXENT_SQL_STARTUP_MODE=migrate
 COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_postgres
-COPY deploy/sql/migrations/v2.9.0_001_local_user_accounts.sql /opt/deploy/sql/migrations/v2.9.0_001_local_user_accounts.sql
-COPY deploy/sql/migrations/v2.9.0_010_account_and_ops_roles.sql /opt/deploy/sql/migrations/v2.9.0_010_account_and_ops_roles.sql
+COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/v2.9.0_merged_migrations.sql
 COPY deploy/common/run-sql-migrations.sh /opt/nexent/scripts/
 RUN chmod +x /opt/nexent/scripts/run-sql-migrations.sh
 
@@ -145,6 +146,10 @@ COPY backend/gateway/identity /opt/backend/gateway/identity
 # Runtime target excludes Management business code.
 FROM backend-common AS runtime
 
+RUN --mount=type=cache,id=nexent-main-apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=nexent-main-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
+    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sysstat
+
 ENV NEXENT_SQL_STARTUP_MODE=off
 
 COPY backend/__init__.py /opt/backend/
@@ -152,7 +157,7 @@ COPY backend/runtime /opt/backend/runtime
 COPY backend/tool_collection/langchain /opt/backend/tool_collection/langchain
 COPY backend/contracts /opt/backend/contracts
 COPY backend/configs /opt/backend/configs
-COPY backend/assets/baidu_stopwords.txt /opt/backend/assets/
+COPY backend/assets/baidu_stopwords.txt backend/assets/test_voice.pcm /opt/backend/assets/
 COPY backend/permissions/__init__.py backend/permissions/dac.py backend/permissions/models.py /opt/backend/permissions/
 COPY backend/ext_components/__init__.py /opt/backend/ext_components/
 COPY backend/ext_components/aidp/__init__.py /opt/backend/ext_components/aidp/

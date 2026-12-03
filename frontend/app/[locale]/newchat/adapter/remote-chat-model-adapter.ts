@@ -4,7 +4,12 @@
 
 import i18next from "i18next";
 import { recordNl2AgentState } from "./nl2agent-state-history";
-import { messageExecutionStatus } from "@/lib/messageExecutionState";
+import { describeConversationRunError } from "@/lib/conversationRunError";
+import { formatStepLimitWarning } from "@/lib/stepLimitWarning";
+import {
+  hasRootExecutionError,
+  messageExecutionStatus,
+} from "@/lib/messageExecutionState";
 import { buildHistoricalMessageTiming } from "@/lib/messageTiming";
 import {
   persistModelDrafts,
@@ -44,6 +49,7 @@ import { stripAnsiControlSequences } from "@/lib/ansi";
 import { createReasoningAccumulator } from "@/lib/reasoningAccumulator";
 import { createFinalAnswerProjection } from "@/lib/finalAnswerProjection";
 import { parseAutomationProposal } from "@/features/agentAutomation/parseProposal";
+import { publishAutomationConfirmation } from "@/features/agentAutomation/confirmationEvent";
 import { unwrapFinalAnswer } from "@/lib/finalAnswerEnvelope";
 import type { SkillParam, ToolParam } from "@/types/agentConfig";
 import type {
@@ -83,6 +89,9 @@ function getRetrievalHighlightTerms(scoreDetails: unknown): string[] {
 interface SseChunk {
   type: string;
   content: string;
+  error_code?: string;
+  request_id?: string | null;
+  replayUnavailable?: boolean;
   unit_index?: number;
   // Unique ID shared by a tool call and its side-channel output.
   tool_call_id?: string;
@@ -413,11 +422,17 @@ export interface Nl2aMessage {
   content: Nl2aPayload;
 }
 
+export type PersistedReplay =
+  | { state: "active" }
+  | { state: "terminal"; result: ChatModelRunResult };
+
 interface NexentRunConfig {
   modelPreferenceScope?: string;
   threadId?: string;
   onServerConversationId?: (serverId: string, initialQuestion?: string) => void;
   onGenerationStopped?: (conversationId: number) => void;
+  loadPersistedReplay?: () => Promise<PersistedReplay | undefined>;
+  resumePreviouslyActive?: boolean;
   onRunId?: (runId: string) => void;
   onRunStarted?: () => void;
   onNl2AgentCardResult?: (card: Nl2aMessage | null) => void;
@@ -427,6 +442,7 @@ interface NexentRunConfig {
   // composer keeps the library-managed send (in-flight attachment uploads).
   messageAnnotations?: unknown;
   resume?: boolean;
+  resumeMessageId?: number;
   agentId?: number | string;
   agentVersionNo?: number;
   enablePlan?: boolean;
@@ -445,6 +461,7 @@ interface NexentRunConfig {
   retry_message_index?: number;
   retry_user_message_id?: number;
   creationWorkbenchConfig?: import("@/features/workbench").WorkbenchSessionConfig;
+  resolveAgentCreationConfirmation?: (query: string) => number | undefined;
   autoCreateAgentDraft?: boolean;
   agentAuthor?: string;
   onNl2AgentDraftCreated?: (draft: {
@@ -775,13 +792,19 @@ function parseSseChunk(line: string): SseChunk | HumanInteractionEvent | null {
       ) {
         parsed.type = "final_answer";
       }
-      if (typeof parsed.content === "string") {
+      if (parsed.type === "max_steps_reached") {
+        parsed.content = formatStepLimitWarning(parsed.content);
+      } else if (typeof parsed.content === "string") {
         parsed.content = stripAnsiControlSequences(parsed.content);
       }
       return parsed as unknown as SseChunk | HumanInteractionEvent;
     }
     if (typeof parsed.status === "string") {
-      return { type: "status", content: parsed.status };
+      return {
+        type: "status",
+        content: parsed.status,
+        replayUnavailable: parsed.replay_unavailable === true,
+      };
     }
     return null;
   } catch {
@@ -1678,6 +1701,26 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const onServerConversationId = custom?.onServerConversationId;
     const onRunId = custom?.onRunId;
     const isResume = !isAgentDebug && custom?.resume === true;
+    const loadPersistedReplay = async () => {
+      if (!isResume || abortSignal.aborted) return;
+      try {
+        const result = await custom?.loadPersistedReplay?.();
+        return abortSignal.aborted ? undefined : result;
+      } catch (error) {
+        log.warn("[ChatModelAdapter] Persisted replay unavailable", error);
+      }
+    };
+    const awaitingReplay = (
+      result: ChatModelRunResult = {}
+    ): ChatModelRunResult => ({
+      ...result,
+      // A finished local subscription must not be promoted to a completed turn.
+      status: { type: "incomplete", reason: "other" },
+      metadata: {
+        ...result.metadata,
+        custom: { ...result.metadata?.custom, awaitingReplay: true },
+      },
+    });
     // Freeze the controls before draft creation or other asynchronous work.
     const creationConfig = custom?.creationWorkbenchConfig
       ? structuredClone(custom.creationWorkbenchConfig)
@@ -1959,6 +2002,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           version_no: custom?.agentVersionNo,
           is_debug: isAgentDebug,
           is_resume: isResume,
+          resume_message_id: isResume ? custom?.resumeMessageId : undefined,
           enable_plan: custom?.enablePlan === true,
           knowledge_scope: requestBody.knowledge_scope as
             | import("@/types/knowledgeScope").ConversationKnowledgeScope
@@ -1969,6 +2013,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               ? "nl2skill"
               : undefined,
           persist_history: isNl2Agent || isNl2Skill,
+          creation_confirmation_message_id:
+            isNl2Agent && !isResume && !serverThreadId && !structuredNl2AgentInput
+              ? custom?.resolveAgentCreationConfirmation?.(query)
+              : undefined,
           request_id: isNl2Agent || isNl2Skill ? safeUUID() : undefined,
           retry_message_index: custom?.retry_message_index,
           retry_user_message_id: custom?.retry_user_message_id,
@@ -2052,7 +2100,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         error instanceof ApiError &&
         ["model_not_available", "model_unavailable"].includes(
           String(error.code)
-        )
+        ) &&
+        (error.details?.agent_id === undefined ||
+          error.details.agent_id === requestBody.agent_id)
       ) {
         rejectModelSelection(Number(requestBody.model_id));
       }
@@ -2080,11 +2130,28 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
     if ("type" in agentResponse) {
       custom?.onNl2AgentCardResult?.(null);
-      cleanupAbortHandler();
-      log.log(
-        "[ChatModelAdapter] JSON response (resume finished):",
-        agentResponse.data
-      );
+      try {
+        const payload = agentResponse.data;
+        if (
+          isResume &&
+          payload &&
+          typeof payload === "object" &&
+          "replay_unavailable" in payload &&
+          payload.replay_unavailable === true
+        ) {
+          const saved = await loadPersistedReplay();
+          if (abortSignal.aborted) return;
+          if (saved?.state === "terminal") yield saved.result;
+          else if (saved?.state === "active" || custom?.resumePreviouslyActive)
+            yield awaitingReplay();
+        }
+        log.log(
+          "[ChatModelAdapter] JSON response (resume finished):",
+          agentResponse.data
+        );
+      } finally {
+        cleanupAbortHandler();
+      }
       return;
     }
 
@@ -2107,6 +2174,14 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const contentParts: any[] = [];
     const streamTokenCounts = new Map<string, StepTokenCount>();
     let terminalOutcome: string | undefined;
+    let replayUnavailable = false;
+    let replayFallbackOutcome: string | undefined;
+    const updateResumeStatus = (chunk: SseChunk) => {
+      replayUnavailable ||= chunk.replayUnavailable === true;
+      if (!["completed", "failed", "stopped"].includes(chunk.content)) return;
+      if (chunk.replayUnavailable) replayFallbackOutcome = chunk.content;
+      else terminalOutcome = chunk.content;
+    };
     const parentReasoning = createReasoningAccumulator(contentParts);
     const nl2SkillFilePartIndices = new Map<string, number>();
     let nl2SkillSummaryPartIndex: number | null = null;
@@ -2640,32 +2715,45 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
     // Generate a stable message ID for this stream so MarkdownText can look up sources
     const messageId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    let streamFinished = false;
-    const buildStreamResult = (content: any[]): ChatModelRunResult => ({
-      status: userAborted
-        ? { type: "incomplete", reason: "cancelled" }
-        : content.some((part) => part.isError)
-          ? { type: "incomplete", reason: "error" }
-          : streamFinished
-            ? { type: "complete", reason: "stop" }
-            : { type: "running" },
-      content: collapseSubAgentParts(
-        content.map((part) =>
-          part.type === "data" &&
-          part.name === "clarification" &&
-          (userAborted || content.some((item) => item.isError))
-            ? { ...part, data: { ...part.data, completed: false } }
-            : part
-        )
-      ),
-      metadata: {
-        custom: {
-          ...(nl2a ? { nl2a } : {}),
-          ...(workflowStates.length ? { nl2agentStates: workflowStates } : {}),
-          stepTokenCounts: [...streamTokenCounts.values()],
+    const resolveStreamStatus = (
+      streamFinished: boolean
+    ): ChatModelRunResult["status"] => {
+      if (terminalOutcome) return messageExecutionStatus(terminalOutcome);
+      if (userAborted) return messageExecutionStatus("stopped");
+      if (!streamFinished) return messageExecutionStatus("streaming");
+      if (replayFallbackOutcome)
+        return messageExecutionStatus(replayFallbackOutcome);
+      // Legacy streams without a terminal event infer their outcome at EOF.
+      return messageExecutionStatus(
+        hasRootExecutionError(contentParts) ? "failed" : "completed"
+      );
+    };
+
+    const buildStreamResult = (
+      content: typeof contentParts,
+      streamFinished = false
+    ): ChatModelRunResult => {
+      const status = resolveStreamStatus(streamFinished);
+      return {
+        status,
+        content: collapseSubAgentParts(
+          content.map((part) =>
+            part.type === "data" &&
+            part.name === "clarification" &&
+            status?.type === "incomplete"
+              ? { ...part, data: { ...part.data, completed: false } }
+              : part
+          )
+        ),
+        metadata: {
+          custom: {
+            ...(nl2a ? { nl2a } : {}),
+            ...(workflowStates.length ? { nl2agentStates: workflowStates } : {}),
+            stepTokenCounts: [...streamTokenCounts.values()],
+          },
         },
-      },
-    });
+      };
+    };
 
     const streamStartTime = Date.now();
     let firstTokenTime: number | undefined;
@@ -2688,8 +2776,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           const chunk = parseSseChunk(line);
           if (!chunk) continue;
           if (chunk.type === "status") {
-            if (["completed", "failed", "stopped"].includes(chunk.content))
-              terminalOutcome = chunk.content;
+            updateResumeStatus(chunk);
             continue;
           }
           if (chunk.type === "final_answer") {
@@ -2856,6 +2943,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             if (isNl2Agent) {
               yield buildStreamResult(contentParts);
             }
+            continue;
+          }
+
+          if (chunk.type === "automation_confirmation") {
+            publishAutomationConfirmation(chunk.content);
             continue;
           }
 
@@ -3129,12 +3221,21 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             // sub-agent reasoning part running so the merged view stays
             // contiguous.
             const textMeta = resolveSubAgent(chunk.invocation_id);
-
+            const error =
+              chunk.type === "error"
+                ? describeConversationRunError(chunk)
+                : undefined;
             const textPart: any = {
               type: "text",
-              text: chunk.content,
-              ...(chunk.type === "warning" && { isWarning: true }),
-              ...(chunk.type === "error" && { isError: true }),
+              text: error?.text ?? chunk.content,
+              ...(error?.reference && { errorReference: error.reference }),
+              ...((chunk.type === "warning" || chunk.type === "max_steps_reached") && {
+                isWarning: true,
+              }),
+              ...(chunk.type === "error" && {
+                isError: true,
+                invocation_id: chunk.invocation_id,
+              }),
             };
             if (textMeta) {
               textPart.metadata = subAgentMetadataFor(textMeta);
@@ -3229,11 +3330,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       // Process any remaining buffered line
       if (buffer.trim()) {
         const chunk = parseSseChunk(buffer);
-        if (
-          chunk?.type === "status" &&
-          ["completed", "failed", "stopped"].includes(chunk.content)
-        )
-          terminalOutcome = chunk.content;
+        if (chunk?.type === "status") updateResumeStatus(chunk);
         if (chunk?.type === "token_count") {
           storedTiming = buildTimingFromTokenCount(chunk, streamTokenCounts);
         }
@@ -3324,6 +3421,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             if (isNl2Agent) {
               yield buildStreamResult(contentParts);
             }
+          } else if (chunk.type === "automation_confirmation") {
+            publishAutomationConfirmation(chunk.content);
           } else if (chunk.type === "automation_proposal") {
             const proposal = parseAutomationProposal(chunk.content);
             if (proposal) {
@@ -3383,6 +3482,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               if (!chunk.invocation_id && chunk.answer_phase !== "delta")
                 completeVerificationPanel();
               yield buildStreamResult(contentParts);
+            } else if (chunk.type === "max_steps_reached") {
+              flushOpenReasoning(chunk.invocation_id);
+              if (!chunk.invocation_id) completeVerificationPanel();
             } else if (chunk.type === "warning") {
               flushOpenReasoning();
             }
@@ -3467,11 +3569,21 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               }
               yield buildStreamResult(contentParts);
             } else if (partType === "text") {
+              const error =
+                chunk.type === "error"
+                  ? describeConversationRunError(chunk)
+                  : undefined;
               const textPart: any = {
                 type: "text",
-                text: chunk.content,
-                ...(chunk.type === "warning" && { isWarning: true }),
-                ...(chunk.type === "error" && { isError: true }),
+                text: error?.text ?? chunk.content,
+                ...(error?.reference && { errorReference: error.reference }),
+                ...((chunk.type === "warning" || chunk.type === "max_steps_reached") && {
+                  isWarning: true,
+                }),
+                ...(chunk.type === "error" && {
+                  isError: true,
+                  invocation_id: chunk.invocation_id,
+                }),
               };
               const textMeta = resolveSubAgent(chunk.invocation_id);
               if (textMeta)
@@ -3708,19 +3820,24 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         });
       }
 
-      streamFinished = true;
-      const finalResult = buildStreamResult(
-        collapseSubAgentParts(contentParts)
-      );
+      if (isResume && (replayUnavailable || !terminalOutcome)) {
+        const saved = await loadPersistedReplay();
+        if (abortSignal.aborted) return;
+        if (saved?.state === "terminal") {
+          yield saved.result;
+          return;
+        }
+        if (saved?.state === "active" || custom?.resumePreviouslyActive) {
+          yield awaitingReplay(buildStreamResult(contentParts));
+          return;
+        }
+      }
+      const finalResult = buildStreamResult(contentParts, true);
       const timingResult =
         storedTiming ??
         buildTimingResult(streamStartTime, firstTokenTime, toolCallCount);
       yield {
         ...finalResult,
-        status: messageExecutionStatus(
-          terminalOutcome ??
-            (contentParts.some((part) => part.isError) ? "failed" : "completed")
-        ),
         messageId,
         metadata: {
           ...finalResult.metadata,

@@ -15,13 +15,14 @@ case:
   preconditions: [Bash, Helm 3 and Python test dependencies are installed.]
   test_data:
     modes: [development, production]
+    helm_monitoring: Local file capture and trajectory reads disabled.
   unit_boundary: Real shared selection and values feed Docker startup or Helm rendering. The real Kubernetes readiness selector calls a controlled wait boundary. No daemon or cluster is used.
   inputs: [Application selection, infrastructure-only selection, successful and failed Compose command]
   assertions:
   - Application selection starts ops through the correct development or production Compose file.
   - Infrastructure-only selection issues no core startup and disables the ops Helm dependency.
   - Compose failure is propagated to the caller.
-  - The root chart renders the dedicated Ops image, consistent ports and probes, allowlisted configuration and credential references, only a logs PVC, and image and configuration rollout checksums.
+  - With trajectory disabled, the root chart renders the dedicated Ops image and launcher, consistent ports and probes, allowlisted configuration and credential references, only a logs PVC, and image and configuration rollout checksums.
   - Kubernetes readiness includes ops and propagates an ops readiness failure.
   steps:
   - order: 1
@@ -31,13 +32,13 @@ case:
     action: Select infrastructure only, then inject a Compose failure for application deployment.
     expected: Infrastructure triggers no core command and application command failure returns nonzero.
   - order: 3
-    action: Render the parent Helm chart with real generated values for application and infrastructure-only selections, then exercise the real Kubernetes readiness selector with controlled success and failure results.
+    action: Render the parent Helm chart with real generated values and trajectory disabled for application and infrastructure-only selections, then exercise the real Kubernetes readiness selector with controlled success and failure results.
     expected: Only application renders ops with minimal dependencies and the configured service; readiness waits for ops and returns failure if ops is not ready.
   expected_results:
   - Both application modes select and start ops with the existing backend services.
   - Infrastructure-only emits no core command and disables ops in Helm selection.
   - A failed Compose invocation makes core deployment fail.
-  - Helm renders consistent ops image, ports, probes and config checksums with only configuration credentials and a persistent logs mount; Kubernetes readiness failure propagates.
+  - Helm renders the current Ops launcher, consistent image, ports, probes and config checksums with only configuration credentials and a persistent logs mount when trajectory is disabled. Kubernetes readiness failure propagates.
   forbidden_side_effects: [Calling real Docker or contacting a Kubernetes cluster.]
   acceptance:
   - id: AC-01

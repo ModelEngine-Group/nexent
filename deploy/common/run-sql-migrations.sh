@@ -200,16 +200,82 @@ ON CONFLICT (migration_id) DO UPDATE SET
 SQL
 }
 
+prepare_account_migration_bundle() {
+  local source_file="$1"
+  local legacy_email_sql="${source_file%/*}/../tools/supabase_to_postgres/preserve_legacy_emails.sql"
+  local before_account after_account
+  if [ ! -f "$legacy_email_sql" ]; then
+    legacy_email_sql='/opt/deploy/sql/tools/supabase_to_postgres/preserve_legacy_emails.sql'
+  fi
+  before_account="$(cat <<SQL
+BEGIN;
+SET LOCAL nexent.account_import='on';
+\i '$(escape_sql_literal "$legacy_email_sql")'
+SELECT pg_temp.prepare_legacy_account_emails();
+SQL
+)"
+  after_account="$(cat <<'SQL'
+SELECT pg_temp.restore_legacy_account_emails();
+DO $account_email_warnings$
+DECLARE account record;
+BEGIN
+  FOR account IN
+    SELECT user_id,user_email FROM nexent.user_account_t
+    WHERE delete_flag='N' AND lower(trim(user_email)) IN (
+      SELECT lower(trim(user_email)) FROM nexent.user_account_t
+      WHERE delete_flag='N' AND user_email IS NOT NULL
+      GROUP BY lower(trim(user_email)) HAVING count(*)>1
+    ) ORDER BY user_id
+  LOOP
+    RAISE WARNING 'Duplicate active account email %', row_to_json(account);
+  END LOOP;
+END
+$account_email_warnings$;
+COMMIT;
+SQL
+)"
+  # Wrap only the account section. Keep the role grants in normal startup mode
+  # and use the immutable bundle's path and checksum for the migration ledger.
+  MIGRATION_ACCOUNT_BUNDLE="$(mktemp /tmp/nexent-account-bundle.XXXXXX.sql)"
+  NEXENT_BEFORE_ACCOUNT="$before_account" NEXENT_AFTER_ACCOUNT="$after_account" awk '
+    /^-- Source migration: / && in_account {
+      print ENVIRON["NEXENT_AFTER_ACCOUNT"]
+      in_account = 0
+    }
+    $0 == "-- Source migration: v2.9.0_001_local_user_accounts.sql" {
+      print ENVIRON["NEXENT_BEFORE_ACCOUNT"]
+      in_account = 1
+      found = 1
+    }
+    { print }
+    END {
+      if (in_account) print ENVIRON["NEXENT_AFTER_ACCOUNT"]
+      if (!found) exit 1
+    }
+  ' "$source_file" > "$MIGRATION_ACCOUNT_BUNDLE"
+}
+
 append_one_migration_sql() {
   local migration_id="$1"
   local checksum="$2"
   local source_file="$3"
-  local migration_id_escaped checksum_escaped source_file_escaped app_version_escaped
+  local migration_id_escaped checksum_escaped source_file_escaped app_version_escaped execution_file
 
   migration_id_escaped="$(escape_sql_literal "$migration_id")"
   checksum_escaped="$(escape_sql_literal "$checksum")"
   source_file_escaped="$(escape_sql_literal "$source_file")"
   app_version_escaped="$(escape_sql_literal "$APP_VERSION_VALUE")"
+  execution_file="$source_file_escaped"
+  if [ "$migration_id" = 'v2.9.0_merged_migrations.sql' ]; then
+    prepare_account_migration_bundle "$source_file"
+    execution_file="$(escape_sql_literal "$MIGRATION_ACCOUNT_BUNDLE")"
+  fi
+
+  if [ "${NEXENT_SQL_MIGRATION_TIMING:-false}" = "true" ]; then
+    cat >> "$MIGRATION_PLAN_FILE" <<SQL
+SELECT clock_timestamp() AS migration_file_started \gset
+SQL
+  fi
 
   cat >> "$MIGRATION_PLAN_FILE" <<SQL
 \echo [sql-migrations] check $migration_id
@@ -241,7 +307,7 @@ END AS migration_skip_eligible \gset
   \else
     \echo [sql-migrations] apply $migration_id
   \endif
-  \i '$source_file_escaped'
+  \i '$execution_file'
   INSERT INTO "$MIGRATION_SCHEMA"."$MIGRATION_TABLE_NAME" (migration_id, checksum, status, app_version, source_file)
   VALUES ('$migration_id_escaped', '$checksum_escaped', 'applied', '$app_version_escaped', '$source_file_escaped')
   ON CONFLICT (migration_id) DO UPDATE SET
@@ -256,6 +322,12 @@ END AS migration_skip_eligible \gset
   SELECT 'true' AS migration_force_rerun \gset
 \endif
 SQL
+  if [ "${NEXENT_SQL_MIGRATION_TIMING:-false}" = "true" ]; then
+    cat >> "$MIGRATION_PLAN_FILE" <<SQL
+SELECT round(1000 * extract(epoch FROM clock_timestamp() - :'migration_file_started'::timestamptz)) AS migration_elapsed_ms \gset
+\echo [sql-migrations] timing $migration_id :migration_elapsed_ms
+SQL
+  fi
 }
 
 append_all_migrations_sql() {
@@ -283,6 +355,36 @@ expected_values_sql() {
     fi
     printf ", ('%s', '%s')" "$(escape_sql_literal "$migration_id")" "$(escape_sql_literal "$checksum")"
   done < "$MIGRATION_MANIFEST_FILE"
+}
+
+append_current_migrations_check() {
+  local table_name values
+  table_name="$(escape_sql_literal "\"$MIGRATION_SCHEMA\".\"$MIGRATION_TABLE_NAME\"")"
+  values="$(expected_values_sql)"
+  cat >> "$MIGRATION_PLAN_FILE" <<SQL
+-- Older databases can have a migration table without a status column.
+SELECT EXISTS (
+  SELECT 1 FROM pg_attribute
+  WHERE attrelid = to_regclass('$table_name') AND attname = 'status' AND NOT attisdropped
+) AS migration_table_has_status \gset
+\if :migration_table_has_status
+  WITH expected(migration_id, checksum) AS (VALUES $values)
+  SELECT NOT EXISTS (
+    SELECT 1 FROM expected
+    WHERE NOT EXISTS (
+      SELECT 1 FROM "$MIGRATION_SCHEMA"."$MIGRATION_TABLE_NAME" AS recorded
+      WHERE recorded.migration_id = expected.migration_id
+        AND recorded.checksum = expected.checksum
+        AND recorded.status IN ('applied', 'baselined')
+    )
+  ) AS migrations_current \gset
+\else
+  \set migrations_current false
+\endif
+\if :migrations_current
+  \echo [sql-migrations] migration target is current. Skipping application SQL.
+\else
+SQL
 }
 
 ensure_migration_table() {
@@ -334,10 +436,15 @@ run_wait_mode() {
 }
 
 run_migrate_mode() {
+  local skip_if_current=false
   MIGRATION_PLAN_FILE="$(mktemp /tmp/nexent-sql-migrations.XXXXXX.sql)"
   {
     echo "SELECT pg_advisory_lock(hashtext('$(escape_sql_literal "$LOCK_KEY")'));"
   } > "$MIGRATION_PLAN_FILE"
+  if [ "${NEXENT_SQL_SKIP_IF_CURRENT:-false}" = "true" ] && [ -f "$INIT_SQL_FILE" ]; then
+    skip_if_current=true
+    append_current_migrations_check
+  fi
   append_migration_table_sql
   cat >> "$MIGRATION_PLAN_FILE" <<SQL
 SET search_path TO $SQL_SEARCH_PATH;
@@ -351,6 +458,9 @@ SELECT 'false' AS migration_force_rerun \gset
 SQL
   append_init_sql
   append_all_migrations_sql
+  if [ "$skip_if_current" = "true" ]; then
+    echo '\endif' >> "$MIGRATION_PLAN_FILE"
+  fi
   echo "SELECT pg_advisory_unlock(hashtext('$(escape_sql_literal "$LOCK_KEY")'));" >> "$MIGRATION_PLAN_FILE"
 
   psql_base -f "$MIGRATION_PLAN_FILE"
@@ -362,6 +472,9 @@ SQL
 }
 
 cleanup() {
+  if [ -n "${MIGRATION_ACCOUNT_BUNDLE:-}" ]; then
+    rm -f "$MIGRATION_ACCOUNT_BUNDLE"
+  fi
   if [ -n "${MIGRATION_PLAN_FILE:-}" ]; then
     rm -f "$MIGRATION_PLAN_FILE"
   fi

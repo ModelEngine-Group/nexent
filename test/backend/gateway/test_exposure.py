@@ -225,6 +225,81 @@ def test_trajectory_archives_are_routed_to_ops_only_for_sessions(method, path):
     assert default_registry().match("PATCH", path) is None
 
 
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/api/ops/v1/monitoring/models"),
+    ("GET", "/api/ops/v1/monitoring/models/summary"),
+    ("GET", "/api/ops/v1/monitoring/models/trends"),
+    ("GET", "/api/ops/v1/monitoring/models/rankings"),
+    ("POST", "/api/ops/v1/monitoring/models/refresh"),
+    ("GET", "/api/ops/v1/monitoring/models/refreshes/r-1"),
+    ("GET", "/api/ops/v1/monitoring/mcp-tools"),
+    ("GET", "/api/ops/v1/monitoring/mcp-tools/summary"),
+    ("GET", "/api/ops/v1/monitoring/mcp-tools/rankings"),
+    ("GET", "/api/ops/v1/monitoring/mcp-tools/trends"),
+    ("POST", "/api/ops/v1/monitoring/mcp-tools/refresh"),
+    ("GET", "/api/ops/v1/monitoring/mcp-tools/refreshes/r-1"),
+    ("GET", "/api/ops/v1/monitoring/mcp-tools/catalog"),
+    ("GET", "/api/ops/v1/monitoring/mcp-tools/overview"),
+])
+def test_ops_monitoring_routes_reach_ops_only_for_sessions(method, path):
+    match = default_registry().match(method, path)
+    assert match is not None
+    assert match.target == "ops"
+    assert match.credential_kinds == ("session",)
+    assert default_registry().match("PATCH", path) is None
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/nb/v1/monitoring/models"),
+    ("GET", "/nb/v1/monitoring/models/summary"),
+    ("GET", "/nb/v1/monitoring/models/trends"),
+    ("GET", "/nb/v1/monitoring/models/rankings"),
+    ("POST", "/nb/v1/monitoring/models/refresh"),
+    ("GET", "/nb/v1/monitoring/models/refreshes/r-1"),
+    ("GET", "/nb/v1/monitoring/skills"),
+    ("POST", "/nb/v1/monitoring/skills/refresh"),
+    ("GET", "/nb/v1/monitoring/agents"),
+    ("GET", "/nb/v1/monitoring/agents/rankings"),
+    ("GET", "/nb/v1/monitoring/mcp-tools"),
+    ("GET", "/nb/v1/monitoring/mcp-tools/catalog"),
+    ("GET", "/nb/v1/monitoring/mcp-tools/overview"),
+    ("POST", "/nb/v1/monitoring/mcp-tools/refresh"),
+])
+def test_nb_ops_monitoring_mirror_reaches_ops_for_api_keys(method, path):
+    """The /nb mirror of the monitoring surface is API-key only and ops-owned."""
+    match = default_registry().match(method, path)
+    assert match is not None
+    assert match.target == "ops"
+    assert match.credential_kinds == ("api_key",)
+    # The internal session lane stays the only PATCH-free surface; the mirror
+    # never widens into other credential kinds.
+    assert default_registry().match("PATCH", path) is None
+
+
+def test_nb_ops_monitoring_rows_can_be_emergency_excluded_by_capability(monkeypatch):
+    """The hand-written rows carry capability ids for the kill switch."""
+    import gateway.exposure.registry as registry_module
+
+    snapshot = Path(registry_module.__file__).with_name("registry.json")
+    document = json.loads(snapshot.read_text(encoding="utf-8"))
+    rows = [row for row in document["routes"] if row["path"].startswith("/nb/v1/monitoring/")]
+    assert rows and all(row.get("capability_id", "").startswith("monitoring.") for row in rows)
+
+    import gateway.configuration as configuration
+
+    settings = configuration.load_settings(
+        {**dict(GATEWAY_AUTH_ENABLED="true"), "GATEWAY_NB_EXCLUDED_CAPABILITIES": "monitoring.models.refresh"}
+    )
+    monkeypatch.setattr(configuration, "load_settings", lambda: settings)
+    registry_module.default_registry.cache_clear()
+    try:
+        excluded = registry_module.default_registry()
+        assert excluded.match("POST", "/nb/v1/monitoring/models/refresh") is None
+        assert excluded.match("GET", "/nb/v1/monitoring/models") is not None
+    finally:
+        registry_module.default_registry.cache_clear()
+
+
 def test_http_and_websocket_do_not_share_an_implicit_get_grant():
     assert select_upstream("GET", "/api/voice/stt/ws") is None
     assert select_upstream("GET", "/api/voice/stt/ws", transport="websocket") == "runtime"
@@ -311,3 +386,16 @@ async def test_tenant_memory_switch_rejects_anonymous_before_upstream(method):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             response = await client.request(method, "/api/memory/config/tenant-switch")
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize("prefix", ["", "/api"])
+def test_presigned_file_proxy_only_allows_anonymous_get(prefix):
+    from gateway.identity.policy import is_public_request
+
+    path = prefix + "/nb/v1/file/fetch"
+    route = default_registry().match("GET", path)
+    assert route.target == "management"
+    assert "anonymous" in route.credential_kinds
+    assert is_public_request("GET", path)
+    assert not is_public_request("POST", path)
+    assert not is_public_request("GET", prefix + "/nb/v1/file/download")

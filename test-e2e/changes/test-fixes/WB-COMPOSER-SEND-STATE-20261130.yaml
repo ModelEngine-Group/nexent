@@ -1,0 +1,21 @@
+schema_version: '1.0'
+change:
+  change_id: WB-COMPOSER-SEND-STATE-20261130
+  change_type: test-fix
+  title: Verify Workbench submission and resource selection
+  description: Check the composer state through a controlled response and exercise named resources in the shared drawers.
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: This change updates the formal browser test only.
+  affected_features:
+    existing: [WB-CONTROLS]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [WB-CONTROLS-D4-001]
+    added: []
+    retired: []
+  notes: The browser intercepts the run request and releases the controlled response even on assertion failure. Resource checks retain filtering, pagination, scrolling, closing without mounting and confirmation. The case creates no persistent resources.

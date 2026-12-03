@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 Unit tests for nexent.core.tools.run_skill_script_tool module.
 
@@ -48,6 +50,7 @@ _mock_sdk_nexent_core_tools = types.ModuleType("sdk.nexent.core.tools")
 _mock_sdk_nexent_core_tools.__path__ = [str(SDK_SOURCE_ROOT / "nexent" / "core" / "tools")]
 
 _mock_nexent = types.ModuleType("nexent")
+_mock_nexent.__path__ = [str(SDK_SOURCE_ROOT / "nexent")]
 _mock_nexent_skills = types.ModuleType("nexent.skills")
 _mock_nexent_skills_skill_manager = types.ModuleType("nexent.skills.skill_manager")
 
@@ -335,7 +338,7 @@ class TestExecute:
         )
 
     def test_execute_workspace_failure_stops_followup_actions(self, temp_skills_dir):
-        backend = MagicMock(return_value=json.dumps({"error": "SyntaxError: bad.js:12"}))
+        backend = MagicMock(return_value=json.dumps({"error": "SyntaxError: bad.js:12", "output": "Starting render\n"}))
         on_complete = MagicMock()
         tool = RunSkillScriptTool(
             local_skills_dir=temp_skills_dir,
@@ -346,9 +349,10 @@ class TestExecute:
         )
         tool.skill_manager = MagicMock()
 
-        with pytest.raises(SkillScriptExecutionError, match="Repair the script"):
+        with pytest.raises(SkillScriptExecutionError, match="Repair the script") as error:
             tool.execute("pptx", "outputs/create.js", source="workspace")
 
+        assert str(error.value).endswith("SyntaxError: bad.js:12\n\nstdout:\nStarting render\n")
         on_complete.assert_not_called()
 
     def test_execute_rejects_skill_not_enabled_for_agent(self, temp_skills_dir):

@@ -576,6 +576,77 @@ export const conversationService = {
       return new WebSocket(getWebSocketUrl(API_ENDPOINTS.tts.ws));
     },
 
+    /** Use the authenticated tenant's default TTS model and collect its audio frames. */
+    synthesize(text: string, signal: AbortSignal): Promise<Blob> {
+      return new Promise((resolve, reject) => {
+        signal.throwIfAborted();
+        const socket = this.createWebSocket();
+        socket.binaryType = "arraybuffer";
+        const chunks: ArrayBuffer[] = [];
+        let timer: ReturnType<typeof setTimeout>;
+
+        const cleanup = () => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", abort);
+          socket.onopen = null;
+          socket.onmessage = null;
+          socket.onerror = null;
+          socket.onclose = null;
+          socket.close();
+        };
+        const fail = (error: unknown) => {
+          cleanup();
+          reject(error);
+        };
+        const abort = () => fail(signal.reason);
+        const resetTimeout = () => {
+          clearTimeout(timer);
+          timer = setTimeout(
+            () => fail(new Error("TTS response timed out")),
+            60_000
+          );
+        };
+
+        signal.addEventListener("abort", abort, { once: true });
+        resetTimeout();
+        socket.onopen = () => {
+          try {
+            socket.send(JSON.stringify({ text }));
+          } catch (error) {
+            fail(error);
+          }
+        };
+        socket.onmessage = ({ data }) => {
+          if (data instanceof ArrayBuffer) {
+            if (data.byteLength) {
+              chunks.push(data);
+              resetTimeout();
+            }
+            return;
+          }
+          try {
+            const event = JSON.parse(data);
+            if (event.error) {
+              fail(new Error("TTS service returned an error"));
+            } else if (event.status === "completed") {
+              if (!chunks.length) {
+                fail(new Error("TTS service returned no audio"));
+                return;
+              }
+              cleanup();
+              resolve(new Blob(chunks, { type: "audio/mpeg" }));
+            }
+          } catch (error) {
+            fail(error);
+          }
+        };
+        socket.onerror = () =>
+          fail(new Error("TTS WebSocket connection failed"));
+        socket.onclose = () =>
+          fail(new Error("TTS WebSocket closed before completion"));
+      });
+    },
+
     // TTS playback status management
     createTTSService() {
       const audioRef = { current: null as HTMLAudioElement | null };
@@ -1243,6 +1314,7 @@ export const conversationService = {
       version_no?: number; // Optional version override
       is_debug?: boolean; // Add debug mode parameter
       is_resume?: boolean; // Add resume mode parameter for streaming recovery
+      resume_message_id?: number;
       enable_plan?: boolean;
       knowledge_scope?: ConversationKnowledgeScope;
       metadata?: Record<string, unknown> | null;
@@ -1252,6 +1324,7 @@ export const conversationService = {
       expected_workbench_config_version?: number;
       runtime_mode?: "nl2agent" | "nl2skill";
       persist_history?: boolean;
+      creation_confirmation_message_id?: number;
       request_id?: string;
       retry_message_index?: number;
       retry_user_message_id?: number;
@@ -1317,6 +1390,10 @@ export const conversationService = {
       }
 
       if (params.target) requestParams.target = params.target;
+      if (params.creation_confirmation_message_id !== undefined) {
+        requestParams.creation_confirmation_message_id =
+          params.creation_confirmation_message_id;
+      }
 
       // Only include agent_id if it has a value
       if (params.agent_id !== undefined && params.agent_id !== null) {
@@ -1363,6 +1440,9 @@ export const conversationService = {
       const queryParams = new URLSearchParams();
       if (params.is_resume) {
         queryParams.append("resume", "true");
+        if (params.resume_message_id !== undefined) {
+          requestParams.resume_message_id = params.resume_message_id;
+        }
       }
       if (queryParams.toString()) {
         url = `${url}?${queryParams.toString()}`;
@@ -1431,7 +1511,11 @@ export const conversationService = {
           const payload =
             detail && typeof detail === "object" && !Array.isArray(detail)
               ? detail
-              : errorData;
+              : errorData.message &&
+                  typeof errorData.message === "object" &&
+                  !Array.isArray(errorData.message)
+                ? errorData.message
+                : errorData;
           const payloadCode = payload?.code ?? errorData?.code;
           if (
             typeof payloadCode === "string" ||
@@ -1471,6 +1555,17 @@ export const conversationService = {
 
       return response.body.getReader();
     } catch (error: any) {
+      if (error instanceof ApiError && error.code === "model_not_available") {
+        // The shared request interceptor rejects HTTP errors before response parsing.
+        const agentName = error.details?.agent_name;
+        throw new ApiError(
+          error.code,
+          typeof agentName === "string" && agentName.trim()
+            ? translate("agent.error.noAvailableModel", { agentName })
+            : translate("agent.error.modelUnavailable"),
+          error.details
+        );
+      }
       // If the error is caused by canceling the request, return a specific response instead of throwing an error
       if (error instanceof Error && error.name === "AbortError") {
         log.log("Agent请求已被取消");

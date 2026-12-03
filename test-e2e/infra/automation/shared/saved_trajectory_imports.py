@@ -13,12 +13,16 @@ from trajectory_exchange import http_app
 @contextmanager
 def started_app(monkeypatch):
     from contracts.constants import environment as config
-    from ops.api.application import create_app
+    from ops.api import application
 
     with monkeypatch.context() as patch:
+        # Saved imports use the Ops lifespan without background monitoring or capture.
+        patch.setattr(config, "OPS_MONITORING_ENABLED", False)
+        patch.setattr(application, "OPS_MONITORING_ENABLED", False)
+        patch.setattr(config, "LOCAL_FILE_MONITORING_ENABLED", False)
         patch.setattr(config, "TRAJECTORY_READ_ENABLED", False)
         patch.setattr(config, "MONITORING_PROVIDER", "otlp")
-        app = create_app()
+        app = application.create_app()
         with TestClient(app) as client:
             yield SimpleNamespace(
                 client=client, app=app, manager=app.state.thread_manager

@@ -2,20 +2,36 @@
 
 import { expect } from "playwright/test";
 import { journey } from "../../infra/automation/d4/runner/journey";
-import { installTrajectoryFixture, modelInput, modelOutput } from "./fixture";
+import {
+  archivedConversationId,
+  bodyChunkBytes,
+  installTrajectoryFixture,
+  modelInput,
+  modelOutput,
+} from "./fixture";
 
 journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
-  const state = await installTrajectoryFixture(page);
+  const state = await installTrajectoryFixture(page, (request, status) =>
+    contract.expectMock5xx(request, status),
+  );
   const base = process.env.NEXENT_BASE_URL || "http://localhost:3000";
   contract.deferCleanup(async () => {
     state.cleanupPaused = false;
     state.releaseCleanup?.();
+    state.delayedList?.release();
+    state.delayedRead?.release();
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await page.context().clearCookies();
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${base}/zh/observability`);
   const table = page.locator(".trajectory-table-panel .ant-table");
+  const selectVisibleOption = async (name: string) => {
+    await page
+      .locator(".ant-select-dropdown:visible .ant-select-item-option")
+      .filter({ has: page.getByText(name, { exact: true }) })
+      .click();
+  };
   const open = async () => {
     await table.getByRole("button", { name: "Friday", exact: true }).click();
     await expect(page.getByRole("treeitem", { name: /Friday/ })).toBeVisible();
@@ -25,6 +41,8 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
       .locator(".ant-drawer-mask")
       .click({ position: { x: 10, y: 10 } });
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    // Move off the left edge so the hover sidebar does not cover row controls.
+    await page.getByRole("button", { name: "清理轨迹", exact: true }).hover();
   };
   const openCleanup = async (kind: "manual" | "schedule") => {
     await page.getByRole("button", { name: "清理轨迹", exact: true }).click();
@@ -66,7 +84,7 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
       ["会话", "并行轨迹评估"],
     ]) {
       await page.getByRole("combobox", { name: label, exact: true }).click();
-      await page.getByRole("option").filter({ hasText: option }).click();
+      await selectVisibleOption(option);
     }
     await expect(
       page.locator(".trajectory-summary").getByText("20", { exact: true }),
@@ -104,35 +122,25 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
       .toBeNull();
     await expect(timeHeader).toHaveAttribute("aria-sort", "descending");
     await page.getByRole("button", { name: "筛选开始时间" }).click();
+    state.archived = true;
     await page.locator(".ant-pagination-item-2").click();
-    await expect
-      .poll(() =>
-        state.records
-          .filter((url) => !url.searchParams.has("facet"))
-          .at(-1)
-          ?.searchParams.get("query_id"),
-      )
-      .toBe("query-snapshot");
+    const lastListParams = () =>
+      state.records.filter((url) => !url.searchParams.has("facet")).at(-1)
+        ?.searchParams;
+    await expect.poll(() => lastListParams()?.get("page")).toBe("2");
+    expect(lastListParams()?.has("query_id")).toBe(false);
+    await expect(table.getByText("Newly archived execution")).toBeVisible();
     await expect(statisticsTime).toHaveText(originalStatisticsTime);
+    state.archived = false;
     await page.getByRole("button", { name: "刷新", exact: true }).click();
-    await expect
-      .poll(() =>
-        state.records
-          .filter((url) => !url.searchParams.has("facet"))
-          .at(-1)
-          ?.searchParams.get("query_id"),
-      )
-      .toBeNull();
-    expect(
-      state.records
-        .filter((url) => !url.searchParams.has("facet"))
-        .at(-1)
-        ?.searchParams.get("page"),
-    ).toBe("1");
+    await expect.poll(() => lastListParams()?.get("page")).toBe("1");
+    expect(lastListParams()?.has("query_id")).toBe(false);
+    await expect(table.getByText("Newly archived execution")).toHaveCount(0);
   });
   await contract.step(steps[1], async () => {
     await expect(table.getByText("V3", { exact: true })).toBeVisible();
-    await open();
+    const row = table.getByRole("row").filter({ hasText: "并行轨迹评估" });
+    await row.press("Enter");
     await expect(
       page.getByRole("treeitem", { name: /Friday.*V3/ }),
     ).toBeVisible();
@@ -265,7 +273,7 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
   });
   await contract.step(steps[2], async () => {
     await page.getByRole("combobox", { name: "节点类型" }).click();
-    await page.getByRole("option", { name: "阶段", exact: true }).click();
+    await selectVisibleOption("阶段");
     await expect(page.getByRole("treeitem", { name: /Friday/ })).toBeVisible();
     await expect(page.getByRole("treeitem", { name: /DeepSeek/ })).toHaveCount(
       0,
@@ -303,7 +311,7 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
       phaseDetail.getByRole("heading", { name: "沙箱初始化" }),
     ).toBeVisible();
     await page.getByRole("combobox", { name: "节点类型" }).click();
-    await page.getByRole("option", { name: "全部类型", exact: true }).click();
+    await selectVisibleOption("全部类型");
     await page.getByRole("treeitem", { name: "代码执行", exact: true }).click();
     await expect(
       phaseDetail.getByRole("heading", { name: "代码执行", exact: true }),
@@ -340,7 +348,8 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
         state.reads.some(
           (url) =>
             url.pathname.includes("/contents/") &&
-            url.searchParams.get("limit") === "1048576",
+            url.searchParams.get("offset") === "0" &&
+            Number(url.searchParams.get("limit")) === bodyChunkBytes,
         ),
       )
       .toBe(true);
@@ -351,7 +360,10 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(body.locator("code")).toContainText("aaaa");
     const inputSection = page.locator(".trajectory-body").first();
     const outputSection = page.locator(".trajectory-body").nth(1);
-    await outputSection.getByText("JSON", { exact: true }).click();
+    await outputSection
+      .getByRole("radiogroup")
+      .getByText("JSON", { exact: true })
+      .click();
     const originalBody = await body.locator("code").textContent();
     await inputSection
       .getByRole("button", { name: "自动换行", exact: true })
@@ -382,39 +394,203 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     expect(
       state.reads
         .slice(readStart)
-        .some((url) => url.searchParams.get("offset") === "1048576"),
+        .some(
+          (url) => url.searchParams.get("offset") === String(bodyChunkBytes),
+        ),
     ).toBe(true);
-    await page.getByRole("button", { name: "加载更多", exact: true }).click();
+    await close();
+    await page.setViewportSize({ width: 1440, height: 700 });
+    state.segmentCount = 4;
+    const segmentReadStart = state.reads.length;
+    await open();
+    const retainedNodes = page.locator(".trajectory-segment-navigation small");
+    await expect(retainedNodes).toHaveText("已加载范围 · 500 个节点");
+    const loadMore = page.getByRole("button", { name: /加载更多$/ });
+    for (let segment = 1; segment <= state.segmentCount; segment++) {
+      const requested = () =>
+        state.reads
+          .slice(segmentReadStart)
+          .some(
+            (url) => url.searchParams.get("cursor") === `segment-${segment}`,
+          );
+      if (!requested()) {
+        await expect(loadMore).not.toHaveClass(/ant-btn-loading/);
+        await loadMore.click();
+      }
+      await expect.poll(requested).toBe(true);
+    }
     await expect(
-      page.getByRole("treeitem", { name: /Later tool/ }),
+      page.getByRole("treeitem", { name: /Later tool 4/ }),
     ).toBeVisible();
+    await expect(retainedNodes).toHaveText("已加载范围 · 5 个节点");
     await expect(page.getByRole("treeitem", { name: /DeepSeek/ })).toHaveCount(
       0,
     );
-    await page.getByRole("button", { name: "上一段", exact: true }).click();
+    await page
+      .getByRole("button", { name: "加载较早轮次", exact: true })
+      .click();
     await expect(
       page.getByRole("treeitem", { name: /DeepSeek/ }),
     ).toBeVisible();
+    const snapshots = state.reads
+      .slice(segmentReadStart)
+      .filter((url) => url.pathname.endsWith("/snapshot"));
+    expect(snapshots.length).toBeGreaterThanOrEqual(6);
+    expect(
+      new Set(snapshots.map((url) => url.searchParams.get("limit"))),
+    ).toEqual(new Set(["500"]));
+    state.segmentCount = 1;
     await close();
+    await page.setViewportSize({ width: 1440, height: 1000 });
   });
   await contract.step(steps[3], async () => {
+    const search = page.getByRole("textbox", { name: "会话 ID" });
+    const oldId = "9223372036854775805";
+    const newId = "9223372036854775804";
+    state.queriedTitles.set(oldId, "Delayed query result");
+    state.queriedTitles.set(newId, "Current query result");
+    const pending = Promise.withResolvers<void>();
+    state.delayedList = {
+      id: oldId,
+      wait: pending.promise,
+      release: pending.resolve,
+    };
+    await search.fill(oldId);
+    await search.press("Enter");
+    await expect
+      .poll(() =>
+        state.records.some((url) => url.searchParams.get("id_query") === oldId),
+      )
+      .toBe(true);
+    const staleRequest = page.waitForEvent(
+      "requestfailed",
+      (request) =>
+        new URL(request.url()).searchParams.get("id_query") === oldId,
+    );
+    await search.fill(newId);
+    await search.press("Enter");
+    await expect(table.getByText("Current query result")).toBeVisible();
+    expect((await staleRequest).failure()?.errorText).toBe("net::ERR_ABORTED");
+    pending.resolve();
+    state.delayedList = null;
+    await expect(table.getByText("Delayed query result")).toHaveCount(0);
+
+    await search.fill("");
+    await search.press("Enter");
+    await expect(table.getByText("并行轨迹评估")).toBeVisible();
+
+    const user = page.getByRole("combobox", { name: "用户", exact: true });
+    const delayedFacet = Promise.withResolvers<void>();
+    const matchesFacet = (url: URL) =>
+      url.searchParams.get("facet") === "users" &&
+      url.searchParams.get("search") === "Obsolete user option";
+    state.delayedRead = {
+      matches: matchesFacet,
+      wait: delayedFacet.promise,
+      release: delayedFacet.resolve,
+    };
+    const oldFacet = page.waitForRequest((request) =>
+      matchesFacet(new URL(request.url())),
+    );
+    await user.click();
+    await user.fill("Obsolete user option");
+    const oldFacetRequest = await oldFacet;
+    const abortedFacet = page.waitForEvent(
+      "requestfailed",
+      (request) => request === oldFacetRequest,
+    );
+    await user.fill("Current user option");
+    const dropdown = page.locator(".ant-select-dropdown:visible");
+    await expect(
+      dropdown.getByText("Current user option", { exact: true }),
+    ).toBeVisible();
+    expect((await abortedFacet).failure()?.errorText).toBe("net::ERR_ABORTED");
+    delayedFacet.resolve();
+    state.delayedRead = null;
+    await expect(
+      dropdown.getByText("Obsolete user option", { exact: true }),
+    ).toHaveCount(0);
+    expect(new URL(oldFacetRequest.url()).searchParams.get("limit")).toBe("20");
+    await user.press("Escape");
+    await user.click();
+    await user.fill("");
+    await expect(
+      dropdown.getByText("Alternate Owner", { exact: true }),
+    ).toBeVisible();
+    await user.press("Escape");
+
+    state.archived = true;
+    const newArchive = table.getByText("Newly archived execution");
+    await page.clock.install();
     const count = state.records.length;
     await page.evaluate(() => {
       window.dispatchEvent(new Event("focus"));
       window.dispatchEvent(new Event("online"));
     });
-    await expect.poll(() => state.records.length).toBe(count);
-    await page.getByRole("textbox", { name: "会话 ID" }).fill("draft");
+    await page.clock.fastForward(60_000);
+    await expect(newArchive).toHaveCount(0);
+    expect(state.records).toHaveLength(count);
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await expect(newArchive).toBeVisible();
+    state.archived = false;
+    state.queriedTitles.clear();
+
+    await search.fill("draft");
     await page.getByRole("combobox", { name: "用户", exact: true }).click();
-    await page.getByRole("option").filter({ hasText: "Owner" }).click();
+    await selectVisibleOption("Alternate Owner");
     await expect(page.getByRole("textbox", { name: "会话 ID" })).toHaveValue(
       "",
     );
+    const currentQuery = () =>
+      state.records.filter((url) => !url.searchParams.has("facet")).at(-1)
+        ?.searchParams;
+    await expect
+      .poll(() => currentQuery()?.get("target_user_id"))
+      .toBe("alternate-owner");
+    expect(currentQuery()?.has("agent_id")).toBe(false);
+    expect(currentQuery()?.has("conversation_id")).toBe(false);
     expect(
       state.writes.filter((path) => /chat|run|tool/.test(path)),
     ).toHaveLength(0);
   });
   await contract.step(steps[4], async () => {
+    for (const [availability, label] of [
+      ["unarchived", "未归档"],
+      ["not_captured", "未采集"],
+      ["expired", "已清理"],
+      ["corrupt", "轨迹文件损坏"],
+    ]) {
+      state.availability = availability;
+      await page.getByRole("button", { name: "刷新", exact: true }).click();
+      await expect(table.getByText(label, { exact: true })).toBeVisible();
+      const snapshots = state.reads.filter((url) =>
+        url.pathname.endsWith("/snapshot"),
+      ).length;
+      await table.getByRole("button", { name: "Friday", exact: true }).click();
+      const drawer = page.getByRole("dialog");
+      await expect(drawer.getByText(label, { exact: true })).toBeVisible();
+      await expect(drawer.locator(".trajectory-viewer-identity")).toContainText(
+        "— Tokens",
+      );
+      await expect(drawer.getByRole("treeitem")).toHaveCount(0);
+      expect(
+        state.reads.filter((url) => url.pathname.endsWith("/snapshot")),
+      ).toHaveLength(snapshots);
+      await close();
+      if (availability === "unarchived") {
+        state.availability = "available";
+        await expect(table.getByText(label, { exact: true })).toBeVisible();
+        await open();
+        const detail = state.reads.findLast((url) =>
+          /\/trajectory\/conversations\/[^/]+$/.test(url.pathname),
+        );
+        expect(detail?.searchParams.has("query_id")).toBe(false);
+        await close();
+      }
+    }
+
+    state.availability = "available";
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
     state.failure = "snapshot_reset";
     await table.getByRole("button", { name: "Friday", exact: true }).click();
     await expect(
@@ -424,20 +600,77 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
       page.getByText("private preview", { exact: true }),
     ).toHaveCount(0);
     await close();
+
+    state.failure = "storage_unavailable";
+    await table.getByRole("button", { name: "Friday", exact: true }).click();
+    const failedDrawer = page.getByRole("dialog");
+    await expect(failedDrawer.getByText("轨迹存储不可用")).toBeVisible();
+    await expect(failedDrawer.getByRole("treeitem")).toHaveCount(0);
+    const initialSnapshotCount = () =>
+      state.reads.filter(
+        (url) =>
+          url.pathname.endsWith("/snapshot") && !url.searchParams.has("cursor"),
+      ).length;
+    const failedReads = initialSnapshotCount();
     state.failure = "";
+    await failedDrawer
+      .getByRole("button", { name: "重试", exact: true })
+      .click();
+    await expect(
+      failedDrawer.getByRole("treeitem", { name: /Friday/ }),
+    ).toBeVisible();
+    expect(initialSnapshotCount()).toBe(failedReads + 1);
+    await close();
+
+    await page.goto(`${base}/en/observability`);
+    await expect(
+      page.getByRole("heading", { name: "Observability center" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Conversation trajectories" }),
+    ).toBeVisible();
+    await page.goto(`${base}/zh/observability`);
+    await expect(
+      page.getByRole("heading", { name: "可观测中心" }),
+    ).toBeVisible();
     for (const role of ["USER", "DEV"]) {
       state.role = role;
-      const before = state.records.length;
-      await page.reload();
+      const before = state.trajectoryRequests.length;
+      await page.goto(`${base}/zh/observability`);
+      await expect(page).not.toHaveURL(/\/observability\/?$/);
+      await expect(
+        page
+          .getByRole("navigation")
+          .getByRole("button", { name: "可观测中心" }),
+      ).toHaveCount(0);
       await expect(
         page.getByRole("heading", { name: "可观测中心" }),
       ).toHaveCount(0);
-      expect(state.records.length).toBe(before);
+      await expect(page.getByText("并行轨迹评估")).toHaveCount(0);
+      await expect(page.getByText("private preview")).toHaveCount(0);
+      expect(state.trajectoryRequests.length).toBe(before);
     }
     state.role = "OPS";
     await page.goto(`${base}/zh/observability`);
   });
   await contract.step(steps[5], async () => {
+    const cleanupMetric = (label: string) =>
+      page
+        .getByRole("dialog")
+        .getByText(label, { exact: true })
+        .locator("xpath=following-sibling::dd[1]");
+    await page.getByRole("combobox", { name: "用户", exact: true }).click();
+    await selectVisibleOption("Alternate Owner");
+    await page.getByRole("combobox", { name: "智能体", exact: true }).click();
+    await selectVisibleOption("Friday");
+    await expect
+      .poll(() => {
+        const query = state.records
+          .filter((url) => !url.searchParams.has("facet"))
+          .at(-1)?.searchParams;
+        return [query?.get("target_user_id"), query?.get("agent_id")];
+      })
+      .toEqual(["alternate-owner", "12"]);
     await openCleanup("manual");
     expect(state.cleanups).toHaveLength(0);
     await page.getByRole("spinbutton").fill("7");
@@ -451,6 +684,16 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
       { before_days: 7, tenant_id: "tenant" },
       { before_days: 7, cursor: "cleanup-next", tenant_id: "tenant" },
     ]);
+    for (const [label, count] of [
+      ["固定截止时间", "2026-11-03 09:00:00"],
+      ["累计扫描执行", "4"],
+      ["累计删除执行", "2"],
+      ["累计删除逻辑字节", "200"],
+      ["待处理项", "1"],
+      ["失败项", "1"],
+    ]) {
+      await expect(cleanupMetric(label)).toHaveText(count);
+    }
     await page
       .getByRole("dialog")
       .getByRole("button", { name: "关闭", exact: true })
@@ -480,10 +723,52 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     state.releaseCleanup?.();
     await expect.poll(() => state.cleanups.length).toBe(6);
     await expect(runningDialog).toHaveCount(0);
-    state.cleanupPaused = false;
+
+    state.failCleanupContinuation = true;
+    await openCleanup("manual");
+    const interrupted = page.getByRole("dialog");
+    await interrupted.getByRole("spinbutton").fill("7");
+    await interrupted
+      .getByRole("button", { name: "确认清理", exact: true })
+      .click();
+    await expect(interrupted.locator(".ant-alert-error")).toBeVisible();
+    await expect(cleanupMetric("累计删除执行")).toHaveText("1");
+    await expect(cleanupMetric("固定截止时间")).toHaveText(
+      "2026-11-03 09:00:00",
+    );
+    await expect(interrupted.getByRole("spinbutton")).toHaveValue("7");
+    const refreshBeforeRetry = state.records.length;
+    state.failCleanupContinuation = false;
+    await interrupted
+      .locator(".ant-modal-footer")
+      .getByRole("button", { name: "重试", exact: true })
+      .click();
+    await expect(interrupted).toHaveCount(0);
+    await expect
+      .poll(() => state.records.length)
+      .toBeGreaterThan(refreshBeforeRetry);
+    expect(state.cleanups.slice(6)).toEqual([
+      { before_days: 7, tenant_id: "tenant" },
+      { before_days: 7, cursor: "cleanup-next", tenant_id: "tenant" },
+      { before_days: 7, cursor: "cleanup-next", tenant_id: "tenant" },
+    ]);
+
+    state.cleanupEmpty = true;
+    const refreshBeforeEmpty = state.records.length;
+    await openCleanup("manual");
+    await page.getByRole("button", { name: "确认清理", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect
+      .poll(() => state.records.length)
+      .toBeGreaterThan(refreshBeforeEmpty);
+    expect(state.cleanups.slice(9)).toEqual([
+      { before_days: 30, tenant_id: "tenant" },
+    ]);
+    state.cleanupEmpty = false;
     state.cleanupPartial = true;
+    const cleanupsBeforeLeaving = state.cleanups.length;
     await page.goto("about:blank");
-    expect(state.cleanups).toHaveLength(6);
+    expect(state.cleanups).toHaveLength(cleanupsBeforeLeaving);
   });
   await contract.step(steps[6], async () => {
     state.multiRound = true;
@@ -491,22 +776,32 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(
       table.getByRole("columnheader", { name: "对话轮次" }),
     ).toBeVisible();
+    await expect(
+      table.getByRole("cell", { name: "2 轮", exact: true }),
+    ).toBeVisible();
     expect(
       state.records
         .filter((url) => !url.searchParams.has("facet"))
         .at(-1)
         ?.searchParams.get("view"),
     ).toBe("conversation");
+    const firstRead = state.reads.length;
     await open();
-    // The product may prefetch the next segment when the end sentinel enters the viewport.
-    for (
-      let index = 0;
-      index < 3 &&
-      (await page.getByRole("treeitem", { name: /重试成功/ }).count()) === 0;
-      index++
-    ) {
-      await page.getByRole("button", { name: "加载更多", exact: true }).click();
-    }
+    await expect(
+      page.locator(".trajectory-viewer-title .trajectory-round-label"),
+    ).toHaveText("2 轮");
+    const timeline = page.locator(".trajectory-timeline");
+    await expect
+      .poll(async () => {
+        // A loaded segment can move the sentinel below the current scroll area.
+        await timeline.evaluate((element) =>
+          element.scrollTo(0, element.scrollHeight),
+        );
+        return state.reads
+          .slice(firstRead)
+          .some((url) => url.searchParams.get("cursor") === "second-round");
+      })
+      .toBe(true);
     await expect(
       page.getByRole("treeitem", { name: /重试成功/ }),
     ).toBeVisible();
@@ -528,6 +823,71 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
       page.getByRole("treeitem", { name: /重试成功/ }),
     ).toBeVisible();
     await close();
+
+    state.archived = true;
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    const archive = table.getByRole("button", {
+      name: "Archive assistant",
+      exact: true,
+    });
+    await expect(archive).toBeVisible();
+    const original = table.getByRole("button", { name: "Friday", exact: true });
+    const matchesOriginal = (url: URL) =>
+      url.pathname.includes("/9223372036854775806/");
+    for (const endpoint of ["/snapshot", "/contents/"]) {
+      const pending = Promise.withResolvers<void>();
+      const matches = (url: URL) =>
+        matchesOriginal(url) &&
+        (endpoint === "/snapshot"
+          ? url.pathname.endsWith(endpoint)
+          : url.pathname.includes(endpoint));
+      state.delayedRead = {
+        matches,
+        wait: pending.promise,
+        release: pending.resolve,
+      };
+      const request = page.waitForRequest((item) =>
+        matches(new URL(item.url())),
+      );
+      await original.click();
+      const oldRequest = await request;
+      const cancelled = page.waitForEvent(
+        "requestfailed",
+        (item) => item === oldRequest,
+      );
+      await close();
+      expect((await cancelled).failure()?.errorText).toBe("net::ERR_ABORTED");
+
+      await archive.click();
+      const drawer = page.getByRole("dialog");
+      await expect(drawer.locator(".trajectory-viewer-identity")).toContainText(
+        archivedConversationId,
+      );
+      await expect(
+        drawer.getByRole("treeitem", { name: /Archive assistant/ }),
+      ).toBeVisible();
+      pending.resolve();
+      state.delayedRead = null;
+      await expect(
+        drawer.getByRole("treeitem", { name: /Friday/ }),
+      ).toHaveCount(0);
+      await close();
+    }
+    state.archived = false;
+
+    state.contentExpired = true;
+    await original.click();
+    const drawer = page.getByRole("dialog");
+    await expect(
+      drawer.getByText("正文已过期或清理", { exact: true }),
+    ).toBeVisible();
+    await expect(drawer.getByRole("treeitem")).toHaveCount(0);
+    await expect(drawer.locator(".trajectory-node-detail")).toHaveCount(0);
+    state.contentExpired = false;
+    const beforeReset = state.records.length;
+    await drawer.getByRole("button", { name: "重试", exact: true }).click();
+    await expect(drawer).toHaveCount(0);
+    await expect.poll(() => state.records.length).toBeGreaterThan(beforeReset);
   });
   await contract.step(steps[7], async () => {
     const deleted = state.cleanups.length;
@@ -620,10 +980,7 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
       manual.getByRole("button", { name: "确认清理", exact: true }),
     ).toBeDisabled();
     await manual.getByRole("combobox", { name: "租户", exact: true }).click();
-    await page
-      .getByRole("option")
-      .filter({ hasText: "Fixture Tenant" })
-      .click();
+    await selectVisibleOption("Fixture Tenant");
     await manual.getByRole("button", { name: "确认清理", exact: true }).click();
     await expect.poll(() => state.cleanups.length).toBeGreaterThan(deleted);
     await expect(

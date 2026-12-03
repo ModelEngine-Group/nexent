@@ -23,6 +23,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type { Agent } from "@/types/agentConfig";
 import { compositeAttachmentAdapter } from "../adapter/attachment-adapter";
 import { useConfig } from "@/hooks/useConfig";
+import { isDictationConfigured } from "@/lib/dictationConfig";
 import { ServerDictationAdapter } from "../adapter/server-dictation-adapter";
 import {
   remoteChatModelAdapter,
@@ -372,11 +373,18 @@ export const Nl2AgentChatPanel = forwardRef<
           <div className="min-h-0 flex-1 [&>div]:!bg-transparent">
             <Thread
               agent={nl2AgentDisplay}
+              modelPreferenceConversationId={
+                selectedId ? Number(selectedId) : undefined
+              }
               generatedTitle={assistantTitle}
               chatMode="execution"
               {...modelControls}
               modelSelectionScope="tenant"
               showModelSelector
+              inputTools={{
+                attachments: true,
+                dictationConfigured: isDictationConfigured(modelConfig?.stt),
+              }}
               showConversationTitle={false}
               showAgentCreationResult={false}
               readOnly={

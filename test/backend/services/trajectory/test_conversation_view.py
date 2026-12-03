@@ -95,7 +95,7 @@ def test_uncaptured_conversation_counts_without_invented_metrics(service):
     service.load.assert_not_called()
 
 
-def test_query_freezes_latest_execution_and_view_binding(service):
+def test_fresh_conversation_list_uses_latest_execution_after_publication(service):
     first = records(service, ACTOR, {}, view="conversation")
     meta = service.archive.manifest.return_value
     last = meta["runs"][-1]
@@ -109,37 +109,39 @@ def test_query_freezes_latest_execution_and_view_binding(service):
         }
     )
     meta["publication_no"] = 4
-    old = records(service, ACTOR, {}, view="conversation", query_id=first["query_id"])
-    assert (
-        old["items"][0]["status"] == "success" and old["items"][0]["round_count"] == 3
-    )
-    assert (
-        records(service, ACTOR, {}, view="conversation")["items"][0]["status"]
-        == "error"
-    )
-    with pytest.raises(QueryError, match="invalid_reference"):
-        records(service, ACTOR, {}, query_id=first["query_id"])
-    meta["cleanup_version"] += 1
-    with pytest.raises(QueryError, match="snapshot_reset"):
-        records(service, ACTOR, {}, view="conversation", query_id=first["query_id"])
+    fresh = records(service, ACTOR, {}, view="conversation")
+    assert first["items"][0]["status"] == "success" and first["items"][0]["round_count"] == 3
+    assert fresh["items"][0]["status"] == "error" and fresh["items"][0]["round_count"] == 4
+    assert "query_id" not in first and "query_id" not in fresh
 
 
-def test_detail_uses_query_members_and_marks_matching_rounds(service):
-    first = records(service, ACTOR, {"id_query": "child-1"}, view="conversation")
+def test_detail_uses_its_own_publication_boundary_and_cursor(service):
+    summary = records(service, ACTOR, {"id_query": "child-1"}, view="conversation")
+    assert summary["items"][0]["matching_execution_count"] == 1
     meta = service.archive.manifest.return_value
     last = meta["runs"][-1]
     meta["runs"].append(
         {**last, "trajectory_id": str(uuid4()), "turn_no": 4, "publication_no": 4}
     )
     meta["publication_no"] = 4
-    first_page = service.conversation(ACTOR, "1", query_id=first["query_id"], limit=1)
+    first_page = service.conversation(ACTOR, "1", limit=1)
     assert first_page["executions"][0]["round_no"] == 1
-    assert first_page["executions"][0]["matches_filters"] is False
+    assert first_page["executions"][0]["matches_filters"] is True
+    meta["runs"].append(
+        {**last, "trajectory_id": str(uuid4()), "turn_no": 5, "publication_no": 5}
+    )
+    meta["publication_no"] = 5
     second = service.conversation(
         ACTOR, "1", cursor=first_page["next_cursor"], limit=10
     )
-    assert [item["round_no"] for item in second["executions"]] == [2, 3]
-    assert [item["matches_filters"] for item in second["executions"]] == [True, False]
+    assert [item["round_no"] for item in second["executions"]] == [2, 3, 4]
+    assert all(item["matches_filters"] is True for item in second["executions"])
+    assert second["next_cursor"] is None
+    latest = service.conversation(ACTOR, "1")
+    assert [item["round_no"] for item in latest["executions"]] == [1, 2, 3, 4, 5]
+    meta["cleanup_version"] += 1
+    with pytest.raises(QueryError, match="snapshot_reset"):
+        service.conversation(ACTOR, "1", cursor=first_page["next_cursor"])
 
 
 def test_query_contract_restricts_four_states_to_conversation_view():

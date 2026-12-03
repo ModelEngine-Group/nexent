@@ -12,12 +12,14 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert } from "antd";
-import { Pencil, Settings } from "lucide-react";
+import { Pencil } from "lucide-react";
 
 import { ResourceDrawer } from "./ResourceDrawer";
 import { useSkillList } from "@/hooks/agent/useSkillList";
+import { useConfirmModal } from "@/hooks/useConfirmModal";
 import log from "@/lib/logger";
 import { ResourceCollection, ResourceItem } from "./ResourceItem";
+import { SkillConfigButton } from "./SkillConfigButton";
 import { fetchSkillInstances } from "@/services/agentConfigService";
 import type { Skill, SkillGroup, SkillParam } from "@/types/agentConfig";
 import SkillConfigModal from "@/components/skill-config/SkillConfigModal";
@@ -117,6 +119,8 @@ export function SkillDrawer({
   isReadOnly,
 }: SkillDrawerProps) {
   const { t } = useTranslation("common");
+  const { confirm } = useConfirmModal();
+  const removalEpoch = useRef(0);
   const catalog = useSkillList({ enabled: open && groups === undefined });
   const groupedSkills = groups ?? catalog.groupedSkills;
   const availableSkills = useMemo(
@@ -334,11 +338,25 @@ export function SkillDrawer({
   const removeSkill = useCallback(
     (id: string) => {
       if (isReadOnly) return;
-      setDraftSkills((current) =>
-        current.filter((skill) => Number(skill.skill_id) !== Number(id))
-      );
+      const epoch = removalEpoch.current;
+      const remove = () => {
+        if (removalEpoch.current !== epoch) return;
+        setDraftSkills((current) =>
+          current.filter((skill) => Number(skill.skill_id) !== Number(id))
+        );
+      };
+      const skill =
+        catalog.skills?.find((item) => Number(item.skill_id) === Number(id)) ??
+        draftSkills.find((item) => Number(item.skill_id) === Number(id));
+      if (skill?.blocked_by_denylist) {
+        confirm({
+          title: t("skillPool.remove"),
+          content: t("resourceDenylist.removeWarning"),
+          onOk: remove,
+        });
+      } else remove();
     },
-    [isReadOnly]
+    [catalog.skills, confirm, draftSkills, isReadOnly, t]
   );
 
   const selectAllVisibleSkills = useCallback(() => {
@@ -416,6 +434,7 @@ export function SkillDrawer({
   }, []);
 
   const onCloseDialog = useCallback(() => {
+    removalEpoch.current += 1;
     setSearch("");
     setActiveTab("");
     setPage(1);
@@ -538,22 +557,11 @@ export function SkillDrawer({
                           <Pencil className="size-4" />
                         </button>
                       )}
-                      <button
-                        type="button"
-                        disabled={
-                          isReadOnly || saving || !hasConfigurableParams
-                        }
+                      <SkillConfigButton
+                        disabled={isReadOnly || saving}
+                        hasParameters={hasConfigurableParams}
                         onClick={(event) => openSkillConfig(skill, event)}
-                        aria-label={t("skillPool.configure")}
-                        title={t(
-                          hasConfigurableParams
-                            ? "skillPool.configure"
-                            : "resourcePicker.skill.noParameters"
-                        )}
-                        className="flex size-7 shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        <Settings className="size-4" />
-                      </button>
+                      />
                     </div>
                   ),
                 }}

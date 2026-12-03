@@ -161,6 +161,11 @@ class DeferredAgentRun:
         if cancelled:
             agent_run_info.cancellation_scope.cancel()
 
+    @property
+    def is_bound(self) -> bool:
+        with self._lock:
+            return self._agent_run_info is not None
+
     def cancel(self) -> None:
         with self._lock:
             self._cancelled = True
@@ -207,6 +212,7 @@ def agent_run_thread(agent_run_info: AgentRunInfo):
         current,
         monitoring_run_id=run_id,
         monitoring_root_run_id=run_id,
+        monitoring_mcp_servers=getattr(agent_run_info, "monitoring_mcp_servers", None) or current.monitoring_mcp_servers,
         monitoring_parent_run_id=None,
         agent_name=current.agent_name or getattr(agent_run_info.agent_config, "name", None),
         agent_display_name=current.agent_display_name or getattr(agent_run_info.agent_config, "display_name", None),
@@ -238,7 +244,10 @@ def agent_run_thread(agent_run_info: AgentRunInfo):
             _agent_run_thread(agent_run_info, observation=observation)
         finally:
             try:
-                capture_run_result(manager, span, outcome=getattr(agent_run_info, "attempt_outcome", None))
+                capture_run_result(
+                    manager, span, outcome=getattr(agent_run_info, "attempt_outcome", None),
+                    result=getattr(agent_run_info, "run_result", None),
+                )
             finally:
                 result = timing.finish()
                 if observation is not None:
@@ -294,11 +303,12 @@ def _agent_run_thread(agent_run_info: AgentRunInfo, *, observation=None):
         # Agent construction, MCP setup, and executor initialization can fail
         # before NexentAgent.agent_run_with_observer() enters its own cleanup
         # block. This idempotent outer guard owns the complete worker lifetime.
-        cleanup_run_workspace(
-            getattr(agent_run_info, "workspace_path", None),
-            getattr(agent_run_info, "workspace_run_id", None),
-            logger,
-        )
+        if not getattr(agent_run_info, "_retain_workspace", False):
+            cleanup_run_workspace(
+                getattr(agent_run_info, "workspace_path", None),
+                getattr(agent_run_info, "workspace_run_id", None),
+                logger,
+            )
 
 
 async def agent_run(

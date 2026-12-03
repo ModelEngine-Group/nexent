@@ -98,7 +98,7 @@ services:
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins
       - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
-      - ${ROOT_DIR}/trajectory:${TRAJECTORY_ROOT_DIR:-/mnt/nexent-data/trajectory}
+      - ${ROOT_DIR}/trajectory:/mnt/nexent-data/trajectory
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro # Docker socket for MCP container management
     environment:
@@ -106,7 +106,9 @@ services:
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*minio-vars, *es-vars]
       NEXENT_SQL_STARTUP_MODE: migrate
+      NEXENT_SQL_SKIP_IF_CURRENT: "true"
       NEXENT_SQL_FILES_CHECKSUM: ${NEXENT_SQL_FILES_CHECKSUM:-}
+      TRAJECTORY_ROOT_DIR: /mnt/nexent-data/trajectory
       # Always use the container path. A developer's backend/.env may contain
       # a host-only Windows path, which is not valid inside this container.
       OFFICIAL_AGENTS_PATH: /mnt/nexent/official-agents
@@ -136,18 +138,20 @@ services:
       - "5014:5014" # Runtime service port
     volumes:
       - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
-      - nexent_agent_workspace:/mnt/nexent/workdir
+      - ${ROOT_DIR}/agent-workspace:/mnt/nexent/workdir
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins
       - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
-      - ${ROOT_DIR}/trajectory:${TRAJECTORY_ROOT_DIR:-/mnt/nexent-data/trajectory}
+      - ${ROOT_DIR}/trajectory:/mnt/nexent-data/trajectory
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro # Docker socket for sandbox container management
     environment:
       GATEWAY_AUTH_ENABLED: "true"
+      NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE: "${ROOT_DIR}/agent-workspace"
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*minio-vars, *es-vars]
       NEXENT_SQL_STARTUP_MODE: "off"
+      TRAJECTORY_ROOT_DIR: /mnt/nexent-data/trajectory
       skip_proxy: "true"
       UMASK: "0022"
     env_file:
@@ -214,8 +218,14 @@ services:
     restart: always
     ports:
       - "5013:5013"
+    volumes:
+      - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
     environment:
       TZ: "${TZ:-Asia/Shanghai}"
+      GATEWAY_LOG_DIR: "/mnt/nexent-data/logs/gateway"
+      LOG_ROTATION_INTERVAL: "${LOG_ROTATION_INTERVAL:-1}"
+      LOG_MAX_BYTES: "${LOG_MAX_BYTES:-52428800}"
+      LOG_BACKUP_COUNT: "${LOG_BACKUP_COUNT:-30}"
       POSTGRES_HOST: "${POSTGRES_HOST:-nexent-postgresql}"
       POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
       POSTGRES_DB: "${POSTGRES_DB:-nexent}"
@@ -260,10 +270,15 @@ services:
       - "${NEXENT_WEB_PORT:-3000}:3000"
     volumes:
       - ${ROOT_DIR}/project-config:/mnt/nexent-data/project-config
+      - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
     env_file:
       - ../../env/.env
     environment:
       - TZ=${TZ:-Asia/Shanghai}
+      - WEB_LOG_DIR=/mnt/nexent-data/logs/web
+      - LOG_ROTATION_INTERVAL=${LOG_ROTATION_INTERVAL:-1}
+      - LOG_MAX_BYTES=${LOG_MAX_BYTES:-52428800}
+      - LOG_BACKUP_COUNT=${LOG_BACKUP_COUNT:-30}
       - HTTP_BACKEND=http://nexent-gateway:5013
       - WS_BACKEND=ws://nexent-gateway:5013
       - RUNTIME_HTTP_BACKEND=http://nexent-gateway:5013
@@ -353,6 +368,11 @@ services:
     restart: always
     networks:
       - nexent
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   nexent-minio:
     image: ${MINIO_IMAGE}
@@ -439,8 +459,3 @@ networks:
   nexent:
     name: nexent_network
     driver: bridge
-
-volumes:
-  redis_data:
-  nexent_agent_workspace:
-    name: ${NEXENT_SANDBOX_WORKSPACE_VOLUME:-nexent-agent-workspace}

@@ -17,6 +17,36 @@ def test_backend_dockerfile_does_not_declare_exposed_ports():
         assert all(not parts or parts[0].upper() != "EXPOSE" for parts in instructions)
 
 
+@pytest.mark.parametrize("image", ["gateway", "main", "ops"])
+def test_backend_images_package_shared_file_rotation(image):
+    dockerfile = (ROOT / f"deploy/images/dockerfiles/{image}/Dockerfile").read_text(encoding="utf-8")
+    if image == "main":
+        dockerfile = dockerfile.split("FROM base AS backend-common\n", 1)[1].split("\nFROM ", 1)[0]
+    rotate_source = "backend/http/rotating_file_handler.py"
+    assert any(
+        rotate_source in line.split()[1:-1]
+        for line in dockerfile.replace("\\\n", " ").splitlines()
+        if line.startswith("COPY ")
+    )
+
+
+def test_backend_images_do_not_declare_ssh_key_volumes():
+    dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
+    instructions = [line.split(maxsplit=1) for line in dockerfile.replace("\\\n", " ").splitlines()]
+    volumes = [parts[1] for parts in instructions if parts and parts[0].upper() == "VOLUME"]
+
+    assert all("/opt/ssh-keys" not in volume for volume in volumes)
+    assert "RUN mkdir -p /opt/ssh-keys" in dockerfile.splitlines()
+
+
+@pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
+def test_compose_preserves_explicit_read_only_ssh_key_bind(filename):
+    services = yaml.safe_load((ROOT / "deploy/docker/compose" / filename).read_text(encoding="utf-8"))["services"]
+
+    for service in ("nexent-config", "nexent-runtime", "nexent-mcp"):
+        assert "${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro" in services[service]["volumes"]
+
+
 @pytest.mark.parametrize("service,peer", [("management", "runtime"), ("runtime", "management")])
 def test_independent_target_installs_deployment_plugins_without_peer_sources(service, peer):
     dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
@@ -43,6 +73,18 @@ def test_independent_images_do_not_package_other_service_implementations():
     sql_sources = [source for line in (runtime + common).splitlines() if line.startswith("COPY deploy/sql/")
                    for source in line.split()[1:-1]]
     assert not sql_sources
+
+
+def test_runtime_image_packages_stt_connectivity_sample():
+    dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
+    runtime = dockerfile.split(" AS runtime\n", 1)[1].split("\nFROM ", 1)[0]
+    sample = "backend/assets/test_voice.pcm"
+    assert (ROOT / sample).stat().st_size > 0
+    assert any(
+        parts[0] == "COPY" and sample in parts[1:-1] and parts[-1] == "/opt/backend/assets/"
+        for line in runtime.replace("\\\n", " ").splitlines()
+        if (parts := line.split())
+    )
 
 
 def test_management_packages_creator_imports_without_sharing_them_with_runtime():
@@ -236,6 +278,7 @@ def test_ops_dockerfile_includes_dependencies_without_other_launchers():
         files.update(path.relative_to(ROOT).as_posix() for path in paths)
     assert "backend/contracts/constants/environment.py" in files
     assert "infrastructure/rdb/client.py" in files
+    assert "infrastructure/rdb/agent_monitoring.py" in files
     assert "backend/http/config_service.py" not in files
     assert "backend/http/runtime_service.py" not in files
     assert not any(path.startswith("backend/data_process/") for path in files)
@@ -249,6 +292,7 @@ def test_ops_dockerfile_includes_dependencies_without_other_launchers():
     # dependency too or the service fails at import (ModuleNotFoundError).
     assert "backend/http/server/exception_handlers.py" in files
     assert "backend/http/server/request_context.py" in files
+    assert "backend/management/db/identity/local_session.py" in files
 
 
 def test_management_image_packages_mcp_sources_without_runtime():

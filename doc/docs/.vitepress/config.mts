@@ -88,6 +88,17 @@ export default defineConfig({
                   },
                 ],
               },
+              {
+                text: "Rollback Guide",
+                collapsed: false,
+                items: [
+                  { text: "Docker", link: "/en/quick-start/rollback-guide" },
+                  {
+                    text: "Kubernetes",
+                    link: "/en/quick-start/kubernetes-rollback-guide",
+                  },
+                ],
+              },
               { text: "FAQ", link: "/en/quick-start/faq" },
             ],
           },
@@ -113,34 +124,19 @@ export default defineConfig({
               },
               {
                 "text": "Model Configuration",
-                "link": "/en/user-guide/agent-development/model-configuration"
+                "link": "/en/user-guide/model-configuration"
               },
               {
                 "text": "Knowledge Base Configuration",
-                "link": "/en/user-guide/agent-development/knowledge-configuration"
+                "link": "/en/user-guide/knowledge-configuration"
               },
               {
                 "text": "Agent Configuration",
-                "link": "/en/user-guide/agent-development",
-                "collapsed": false,
-                "items": [
-                  {
-                    "text": "Create and Configure Agents",
-                    "link": "/en/user-guide/agent-development/agent-configuration"
-                  },
-                  {
-                    "text": "Add External A2A Agents",
-                    "link": "/en/user-guide/agent-development/a2a-external"
-                  },
-                  {
-                    "text": "Publish as an A2A Agent",
-                    "link": "/en/user-guide/agent-development/a2a-publish"
-                  }
-                ]
+                "link": "/en/user-guide/agent-configuration"
               },
               {
                 "text": "Memory Configuration",
-                "link": "/en/user-guide/agent-development/memory-configuration"
+                "link": "/en/user-guide/memory-configuration"
               },
               {
                 "text": "Agent Evaluation",
@@ -170,15 +166,15 @@ export default defineConfig({
                 "collapsed": false,
                 "items": [
                   {
-                    "text": "Agent Repository",
+                    "text": "Agent Space",
                     "link": "/en/user-guide/resource-repository/agent-repository"
                   },
                   {
-                    "text": "MCP Repository",
+                    "text": "MCP Space",
                     "link": "/en/user-guide/resource-repository/mcp-repository"
                   },
                   {
-                    "text": "Skill Repository",
+                    "text": "Skill Space",
                     "link": "/en/user-guide/resource-repository/skill-repository",
                     "collapsed": false,
                     "items": [
@@ -195,10 +191,6 @@ export default defineConfig({
                         "link": "/en/user-guide/resource-repository/custom-file-generation-skill"
                       }
                     ]
-                  },
-                  {
-                    "text": "Agent Market (Review Pending)",
-                    "link": "/en/user-guide/agent-market"
                   }
                 ]
               },
@@ -263,6 +255,26 @@ export default defineConfig({
                   {
                     "text": "ModelEngine Integration",
                     "link": "/en/user-guide/modelengine"
+                  },
+                  {
+                    "text": "Dify Integration",
+                    "link": "/en/user-guide/dify"
+                  },
+                  {
+                    "text": "RAGFlow Integration",
+                    "link": "/en/user-guide/ragflow"
+                  },
+                  {
+                    "text": "Haotian Integration",
+                    "link": "/en/user-guide/haotian"
+                  },
+                  {
+                    "text": "iData Integration",
+                    "link": "/en/user-guide/idata"
+                  },
+                  {
+                    "text": "AIDP Integration",
+                    "link": "/en/user-guide/aidp"
                   }
                 ]
               }
@@ -428,6 +440,7 @@ export default defineConfig({
                 ],
               },
               { text: "Performance Monitoring", link: "/en/sdk/monitoring" },
+              { text: "OpenTelemetry Design", link: "/en/sdk/opentelemetry-design" },
               { text: "Vector Database", link: "/en/sdk/vector-database" },
               { text: "Data Processing", link: "/en/sdk/data-process" },
             ],
@@ -511,6 +524,20 @@ export default defineConfig({
                   },
                 ],
               },
+              {
+                text: "回滚指南",
+                collapsed: false,
+                items: [
+                  {
+                    text: "Docker",
+                    link: "/zh/quick-start/rollback-guide",
+                  },
+                  {
+                    text: "Kubernetes",
+                    link: "/zh/quick-start/kubernetes-rollback-guide",
+                  },
+                ],
+              },
               { text: "常见问题", link: "/zh/quick-start/faq" },
             ],
           },
@@ -536,34 +563,19 @@ export default defineConfig({
               },
               {
                 "text": "模型配置",
-                "link": "/zh/user-guide/agent-development/model-configuration"
+                "link": "/zh/user-guide/model-configuration"
               },
               {
                 "text": "知识库配置",
-                "link": "/zh/user-guide/agent-development/knowledge-configuration"
+                "link": "/zh/user-guide/knowledge-configuration"
               },
               {
                 "text": "智能体配置",
-                "link": "/zh/user-guide/agent-development",
-                "collapsed": false,
-                "items": [
-                  {
-                    "text": "创建与配置智能体",
-                    "link": "/zh/user-guide/agent-development/agent-configuration"
-                  },
-                  {
-                    "text": "添加外部 A2A 智能体",
-                    "link": "/zh/user-guide/agent-development/a2a-external"
-                  },
-                  {
-                    "text": "发布为 A2A 智能体",
-                    "link": "/zh/user-guide/agent-development/a2a-publish"
-                  }
-                ]
+                "link": "/zh/user-guide/agent-configuration"
               },
               {
                 "text": "记忆配置",
-                "link": "/zh/user-guide/agent-development/memory-configuration"
+                "link": "/zh/user-guide/memory-configuration"
               },
               {
                 "text": "智能体评估",
@@ -593,7 +605,7 @@ export default defineConfig({
                 "collapsed": false,
                 "items": [
                   {
-                    "text": "智能体仓库",
+                    "text": "Agent 仓库",
                     "link": "/zh/user-guide/resource-repository/agent-repository"
                   },
                   {
@@ -618,10 +630,6 @@ export default defineConfig({
                         "link": "/zh/user-guide/resource-repository/custom-file-generation-skill"
                       }
                     ]
-                  },
-                  {
-                    "text": "智能体市场（待核对）",
-                    "link": "/zh/user-guide/agent-market"
                   }
                 ]
               },
@@ -686,6 +694,26 @@ export default defineConfig({
                   {
                     "text": "ModelEngine 对接",
                     "link": "/zh/user-guide/modelengine"
+                  },
+                  {
+                    "text": "Dify 知识库对接",
+                    "link": "/zh/user-guide/dify"
+                  },
+                  {
+                    "text": "RAGFlow 知识库对接",
+                    "link": "/zh/user-guide/ragflow"
+                  },
+                  {
+                    "text": "昊天 Haotian 知识库对接",
+                    "link": "/zh/user-guide/haotian"
+                  },
+                  {
+                    "text": "iData 知识库对接",
+                    "link": "/zh/user-guide/idata"
+                  },
+                  {
+                    "text": "AIDP 知识库对接",
+                    "link": "/zh/user-guide/aidp"
                   }
                 ]
               }

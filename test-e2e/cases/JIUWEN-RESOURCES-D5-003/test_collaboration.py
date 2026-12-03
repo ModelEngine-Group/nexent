@@ -1,7 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import asyncio
-import runpy
 import sys
 from pathlib import Path
 import pytest
@@ -29,7 +28,9 @@ def test_nested_stop_and_recovery(monkeypatch, child, fault, protocol):
     start = time.monotonic()
     with monkeypatch.context() as patch:
         info, state, output, cores = asyncio.run(run_collaboration(patch, child_core=child, protocol=protocol, fault=fault))
-    assert time.monotonic() - start < 10
+    # The cancellation budget starts when the fixture stops its active request.
+    measured_start = state["stop_requested_at"] if fault == "cancel" else start
+    assert time.monotonic() - measured_start < 10
     if fault != "capacity":
         assert state["closed"]
     assert state["effects"] == [] and state["parent_effects"] == []
@@ -40,7 +41,8 @@ def test_nested_stop_and_recovery(monkeypatch, child, fault, protocol):
         assert info.attempt_outcome == "stopped"
         assert len(state["parent"]) == 1
     else:
-        assert "Error:" in str(output)
+        failed, = [event for event in output if event.get("invocation_id") and event["type"] == "run_terminal"]
+        assert failed["status"] == "failed" and failed["error"]["category"] == "a2a_timeout"
     with monkeypatch.context() as patch:
         recovered, state, output, cores = asyncio.run(run_collaboration(patch, child_core=child, protocol=protocol))
     assert recovered.attempt_outcome == "completed" and "CHILD_DONE" in str(output)
@@ -61,25 +63,16 @@ def test_configured_outer_deadline_closes_stalled_a2a_and_recovers(monkeypatch, 
         patch.setenv("RUNTIME_AGENT_COLLABORATION_TIMEOUT_SECONDS", "5")
         patch.setenv("DEFAULT_TOOL_CALL_TIMEOUT", "5")
         patch.setenv(setting, "0.1")
-        settings = runpy.run_module("contracts.constants.environment")
-        timeouts = {
-            "collaboration_timeout_seconds": settings["RUNTIME_AGENT_COLLABORATION_TIMEOUT_SECONDS"],
-            "tool_call_timeout_seconds": settings["DEFAULT_TOOL_CALL_TIMEOUT"],
-        }
         started = time.monotonic()
         _, state, events, _ = asyncio.run(run_collaboration(
-            patch, child_core="a2a", fault="timeout", run_timeouts=timeouts,
+            patch, child_core="a2a", fault="timeout", use_deployment_timeouts=True,
         ))
     assert time.monotonic() - started < 5
     assert state["closed"] and len(state["remote"]) == 1
     assert not state["effects"] and not state["parent_effects"]
     assert "CHILD_DONE" not in str(events)
-    # Prove the configured outer boundary fired, rather than the 0.3-second A2A fallback.
-    if setting == "RUNTIME_AGENT_COLLABORATION_TIMEOUT_SECONDS":
-        assert "event=agent_collaboration_timeout" in caplog.text
-        assert "timeout_seconds=0.100" in caplog.text
-    else:
-        assert "Tool 'delegate' timed out after 0.1s" in caplog.text
+    # Prove the effective deadline used the smaller configured limit rather than the endpoint timeout.
+    assert "event=a2a_request_timeout" in caplog.text and "timeout_seconds=0.100" in caplog.text
     with monkeypatch.context() as patch:
         recovered, state, events, _ = asyncio.run(run_collaboration(patch, child_core="a2a"))
     assert recovered.attempt_outcome == "completed"

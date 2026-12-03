@@ -133,6 +133,13 @@ def create_local_knowledge_base(identity):
     from management.db.knowledge_base.repository import create_knowledge_record
     from management.services.knowledge_base.common import get_vector_db_core
 
+    # The in-process repository call enforces knowledge limits through
+    # get_config_snapshot(), which requires the process-local configuration
+    # runtime. This pytest process never starts it, so load the one-shot
+    # database snapshot (no Redis) before the first insert.
+    from infrastructure.system_configuration.runtime import load_system_configuration
+    load_system_configuration()
+
     run_id = uuid.uuid4().hex
     record = create_knowledge_record({
         'knowledge_name': 'tag-projection-' + run_id,

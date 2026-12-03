@@ -4,6 +4,7 @@
 
 from concurrent.futures import CancelledError
 from copy import deepcopy
+from dataclasses import replace
 
 from nexent.core.agents.contracts.config import copy_invocation_config
 from nexent.core.agents.contracts.output import RunResult
@@ -14,7 +15,7 @@ from nexent.monitor.agent_fact import child_run_scope, get_child_run_scope
 from nexent.monitor.run_timing import RunTiming
 
 
-def child_run_info(parent, config, scope):
+def child_run_info(parent, config, scope, *, parallel_mode=None):
     """Keep trusted request resources while selecting the child's frozen model binding."""
     config = copy_invocation_config(config)
     models = [model.model_copy(deep=True) for model in parent.model_config_list]
@@ -24,8 +25,9 @@ def child_run_info(parent, config, scope):
             raise ValueError("Child model binding alias mismatch")
         models = [model for model in models if model.cite_name != config.model_name]
         models.append(binding.model_copy(deep=True))
-    return parent.model_copy(update={
+    updates = {
         "run_role": "subagent",
+        "parallel_child_mode": parallel_mode,
         "run_timing": None,
         "agent_config": config, "model_config_list": models, "query": "",
         "stop_event": scope.stop_event, "cancellation_scope": scope,
@@ -35,7 +37,14 @@ def child_run_info(parent, config, scope):
         "capacity_snapshot": config.capacity_snapshot,
         "enable_planning": config.enable_planning,
         "thread_execution_id": None, "thread_future": None, "attempt_outcome": None, "run_result": None,
-    })
+    }
+    if parallel_mode == "sandbox":
+        updates["sandbox_config"] = replace(parent.sandbox_config, failure_policy="error")
+    child = parent.model_copy(update=updates)
+    child._parallel_workspace_parent = parent if parallel_mode == "sandbox" else None
+    child._jiuwen_session_container_group = None
+    child._retain_workspace = False
+    return child
 
 
 def invoke_child(info, task):
@@ -74,9 +83,10 @@ def _invoke_child(info, task, scope):
         scope.attempt_outcome = info.attempt_outcome
 
 
-def child_invocation_factory(parent):
+def child_invocation_factory(parent, *, parallel_mode=None):
     """Inject frozen child selection without a resource-to-factory dependency."""
     def create(config, scope):
-        info = child_run_info(parent, config, scope)
+        mode = parallel_mode() if parallel_mode is not None else None
+        info = child_run_info(parent, config, scope, parallel_mode=mode)
         return lambda task, **kwargs: invoke_child(info, task)
     return create

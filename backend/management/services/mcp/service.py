@@ -148,7 +148,7 @@ def update_mcp_service(
     mcp_id: int,
     new_name: str,
     description: str | None,
-    server_url: str,
+    server_url: str | None,
     authorization_token: str | None,
     custom_headers: dict | None,
     config_json: dict | None,
@@ -157,6 +157,7 @@ def update_mcp_service(
     group_ids: str | None = None,
     ingroup_permission: str | None = None,
     shared_fields: dict | None = None,
+    ssl_verify: bool | None = None,
 ) -> None:
     """Update an MCP service record by ID.
 
@@ -174,6 +175,8 @@ def update_mcp_service(
         market_id: Linked market record ID
         group_ids: Comma-separated group IDs that can access this MCP
         ingroup_permission: Permission level: EDIT, READ_ONLY, PRIVATE
+        ssl_verify: Whether to verify the remote MCP server TLS certificate;
+            None keeps the stored value
 
     Raises:
         McpNotFoundError: If MCP record is not found
@@ -181,6 +184,9 @@ def update_mcp_service(
     current_record = get_mcp_record_by_id_and_tenant(mcp_id=mcp_id, tenant_id=tenant_id)
     if not current_record:
         raise McpNotFoundError("MCP record not found")
+
+    if _is_container_record(current_record) and not (server_url or "").strip():
+        server_url = current_record.get("mcp_server") or server_url
 
     # Check name uniqueness (exclude the current record itself)
     if new_name != current_record.get("mcp_name"):
@@ -215,6 +221,7 @@ def update_mcp_service(
         group_ids=group_ids,
         ingroup_permission=ingroup_permission,
         shared_fields=shared_fields,
+        ssl_verify=ssl_verify,
     )
 
 
@@ -263,8 +270,12 @@ async def update_mcp_service_enabled(
         if isinstance(current_record.get("custom_headers"), dict)
         else None
     )
+    ssl_verify = current_record.get("ssl_verify", True)
 
-    if _is_container_record(current_record):
+    config_json = current_record.get("config_json")
+    # Uploaded images have no rebuild configuration. Toggle their availability
+    # and retain the running container ID for deletion.
+    if _is_container_record(current_record) and config_json:
         if enabled:
             port = current_record.get("container_port")
             if port is None:
@@ -318,7 +329,6 @@ async def update_mcp_service_enabled(
                 if not check_runtime_host_port_available(port):
                     raise McpPortConflictError(f"Port {port} is already in use")
 
-            config_json = current_record.get("config_json")
             if not isinstance(config_json, dict):
                 raise McpValidationError(
                     "Container configuration is missing, cannot rebuild container"
@@ -420,10 +430,11 @@ async def update_mcp_service_enabled(
             )
         else:
             current_container_id = current_record.get("container_id")
-            if current_container_id and current_record.get("config_json"):
+            if current_container_id:
                 try:
                     manager = MCPContainerManager()
-                    await manager.stop_mcp_container(current_container_id)
+                    if await manager.stop_mcp_container(current_container_id):
+                        current_container_id = None
                 except Exception as exc:
                     logger.warning(
                         f"Failed to stop container {current_container_id}: {exc}"
@@ -432,7 +443,7 @@ async def update_mcp_service_enabled(
                 mcp_id=mcp_id,
                 tenant_id=tenant_id,
                 user_id=user_id,
-                container_id=None,
+                container_id=current_container_id,
                 container_port=current_record.get("container_port"),
                 mcp_server=current_record.get("mcp_server"),
                 status=None,
@@ -440,7 +451,6 @@ async def update_mcp_service_enabled(
     elif enabled:
         server_url = current_record.get("mcp_server")
         # Skip MCP protocol check for API-type MCPs
-        config_json = current_record.get("config_json")
         api_type = isinstance(config_json, dict) and "openapi" in config_json
         if api_type:
             update_mcp_record_status_by_id(
@@ -454,6 +464,7 @@ async def update_mcp_service_enabled(
                 remote_mcp_server=server_url,
                 authorization_token=authorization_token,
                 custom_headers=custom_headers,
+                ssl_verify=ssl_verify,
             )
             update_mcp_record_status_by_id(
                 mcp_id=mcp_id,
@@ -705,6 +716,7 @@ async def get_remote_mcp_server_list(
             "group_ids": record.get("group_ids"),
             "ingroup_permission": record.get("ingroup_permission"),
             "shared_fields": record.get("shared_fields"),
+            "ssl_verify": record.get("ssl_verify", True),
         }
         if is_need_auth:
             record_dict["authorization_token"] = record.get("authorization_token")
@@ -782,7 +794,7 @@ async def get_mcp_record_by_id(
             the user cannot see in the list view are treated as not found
 
     Returns:
-        Dictionary containing mcp_name, mcp_server, authorization_token, and custom_headers, or None if not found
+        Dictionary containing mcp_name, mcp_server, authorization_token, custom_headers, and ssl_verify, or None if not found
     """
     mcp_record = get_mcp_record_by_id_and_tenant(mcp_id=mcp_id, tenant_id=tenant_id)
     if not mcp_record:
@@ -803,4 +815,5 @@ async def get_mcp_record_by_id(
         "mcp_server": mcp_record.get("mcp_server"),
         "authorization_token": mcp_record.get("authorization_token"),
         "custom_headers": mcp_record.get("custom_headers"),
+        "ssl_verify": mcp_record.get("ssl_verify", True),
     }

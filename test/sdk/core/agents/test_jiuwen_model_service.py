@@ -2,17 +2,20 @@
 
 """Isolated mapping, completion, stream and lifecycle contracts for Jiuwen's model bridge."""
 
+import json
 import uuid
 from contextlib import asynccontextmanager
 from copy import deepcopy
+from functools import cache
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from nexent.core.agents.cores.jiuwen.messages import resource_view
 from nexent.core.agents.cores.jiuwen.model import JiuwenServiceModel
-from nexent.core.agents.cores.jiuwen.protocol import JiuwenProtocolError
+from nexent.core.agents.cores.jiuwen.protocol import PROTOCOL_INSTRUCTION, JiuwenProtocolError
 from nexent.core.concurrency.cancellation import RunCancellationScope, RunTerminated
+from nexent.core.model_service.adapters.openai_chat import OpenAIChatAdapter
 from nexent.core.model_service.contracts import (
     AssistantMessage,
     ModelError,
@@ -36,8 +39,8 @@ from nexent.core.model_service.service import ModelServiceError
 from nexent.core.utils.observer import MessageObserver
 
 
-@pytest.fixture
-def saved_profile():
+@cache
+def _saved_profile_template():
     registry = dict(model_service_references())
     catalog = load_profile_catalog()
     policy = compose_provider_model_policy(
@@ -61,6 +64,11 @@ def saved_profile():
     data["outlet_id"] = 7
     data["connection"]["credential_ref"]["model_id"] = 7
     return type(profile).model_validate(data)
+
+
+@pytest.fixture
+def saved_profile():
+    return _saved_profile_template().model_copy(deep=True)
 
 
 MESSAGES = [{"role": "system", "content": "Instructions"}, {"role": "user", "content": "Latest request"}]
@@ -138,11 +146,13 @@ async def test_noncomplete_response_is_not_success(saved_profile, result, catego
     assert failure.value.error.category == category
 
 
-@pytest.mark.parametrize("name,args,error", [
-    ("unknown", {}, "JIUWEN_UNAUTHORIZED_TOOL"), ("add", {"a": "x", "b": 3}, "INVALID_TOOL_ARGUMENTS"),
-    ("add", {"a": 2}, "INVALID_TOOL_ARGUMENTS"),
+@pytest.mark.parametrize("name,args,error,reason,rule,detail", [
+    ("unknown", {}, "JIUWEN_UNAUTHORIZED_TOOL", None, None, None),
+    ("add", {"a": "PRIVATE_VALUE", "b": 3}, "INVALID_TOOL_ARGUMENTS", "arguments_wrong_type", "type",
+     "schema_path=('properties', 'a', 'type')"),
+    ("add", {"a": 2}, "INVALID_TOOL_ARGUMENTS", "arguments_required", "required", "missing_fields=('b',)"),
 ])
-async def test_complete_calls_validated_before_exposure(saved_profile, name, args, error):
+async def test_complete_calls_validated_before_exposure(saved_profile, caplog, name, args, error, reason, rule, detail):
     import json
     result = AssistantMessage(finish_reason="tool_calls", tool_calls=[ToolCall(
         provider_call_id="provider-1", index=0, name=name, raw_arguments=json.dumps(args), parsed_arguments=args,
@@ -151,6 +161,11 @@ async def test_complete_calls_validated_before_exposure(saved_profile, name, arg
     with pytest.raises(ModelServiceError) as failure:
         await JiuwenServiceModel(service, saved_profile, RunCancellationScope()).invoke(MESSAGES, tools=TOOLS)
     assert failure.value.error.category == error
+    assert failure.value.error.diagnostic_code == reason
+    if reason:
+        assert f"reason={reason}" in caplog.text and f"rule={rule}" in caplog.text
+        assert f"request_id={failure.value.error.request_id}" in caplog.text and detail in caplog.text
+    assert "PRIVATE_VALUE" not in caplog.text
 
 
 async def test_streams_visible_deltas_once_and_closes(saved_profile):
@@ -222,18 +237,27 @@ def test_mixed_text_media_input_keeps_parts_and_order():
     assert view.current_user_input.message.content_parts[1]["image_url"]["url"] != "changed"
 
 
-async def test_text_mode_builds_internal_call_without_provider_tools(saved_profile):
+@pytest.mark.parametrize("tools", [None, TOOLS], ids=["chat", "tool-chat"])
+async def test_text_mode_has_one_system_message_and_no_provider_tools(saved_profile, tools):
     data = saved_profile.model_dump()
     data["capabilities"]["tools"]["status"] = "unknown"
     profile = type(saved_profile).model_validate(data)
-    service = SimpleNamespace(ainvoke=AsyncMock(return_value=message("<code>add(a=2,b=3)</code>")))
+    content = "<code>add(a=2,b=3)</code>" if tools else "Answer"
+    service = SimpleNamespace(ainvoke=AsyncMock(return_value=message(content)))
     model = JiuwenServiceModel(service, profile, RunCancellationScope())
-    response = await model.invoke(MESSAGES, tools=TOOLS)
-    assert response.tool_calls[0].name == "nexent_execute_block"
+    response = await model.invoke(MESSAGES, tools=tools)
+    if tools:
+        assert response.tool_calls[0].name == "nexent_execute_block"
+    else:
+        assert response.content == "Answer"
+        assert not response.tool_calls
     request = service.ainvoke.await_args.args[0]
     assert request.tools == []
-    assert "available_tools" in str(request.model_dump())
-    assert "controlled text execution protocol" in str(request.model_dump())
+    assert ("available_tools" in str(request.model_dump())) == bool(tools)
+    body = json.loads(OpenAIChatAdapter().prepare_http_request(request, profile).body_bytes)
+    assert body["messages"][0] == {"role": "system", "content": PROTOCOL_INSTRUCTION + "\n\nInstructions"}
+    assert [item["role"] for item in body["messages"]] == ["system"] + ["user"] * (2 if tools else 1)
+    assert "tools" not in body
 
 
 async def test_tool_deltas_cannot_be_executed(saved_profile):
@@ -448,6 +472,10 @@ async def test_logical_recovery_preserves_request_and_separates_counters(saved_p
     else:
         assert (await model.invoke(MESSAGES, tools=TOOLS)).content == "Recovered"
     assert MESSAGES == original and len(requests) == 2
+    body = json.loads(OpenAIChatAdapter().prepare_http_request(requests[1], saved_profile).body_bytes)
+    assert [item["role"] for item in body["messages"]] == ["system", "user"]
+    assert body["messages"][0]["content"].startswith("The previous model response was rejected")
+    assert body["messages"][0]["content"].endswith("\n\nInstructions")
     assert requests[0].request_id != requests[1].request_id
     assert model.logical_requests == 2 and len(corrections) == len(errors) == 1
     assert model.argument_corrections == (kind == "arguments")
@@ -470,6 +498,58 @@ async def test_argument_step_and_turn_budget_are_independent(saved_profile):
     with pytest.raises(ModelServiceError):
         await model.invoke(MESSAGES, tools=TOOLS)
     assert service.ainvoke.await_count == 2 and model.argument_corrections == 1
+
+
+@pytest.mark.parametrize("continues", [True, False])
+async def test_nl2agent_plain_answer_waits_for_pending_verification(saved_profile, continues):
+    verify = AssistantMessage(finish_reason="tool_calls", tool_calls=[ToolCall(
+        provider_call_id="retry", index=0, name="add",
+        raw_arguments='{"a":1,"b":2}', parsed_arguments={"a": 1, "b": 2},
+    )])
+    responses = [message("Please confirm the resources"), verify if continues else message("Still done")]
+    service = SimpleNamespace(ainvoke=AsyncMock(side_effect=responses))
+    pending = Mock(return_value=True)
+    model = JiuwenServiceModel(service, saved_profile, RunCancellationScope(),
+                               verification_pending=pending)
+    if continues:
+        result = await model.invoke(MESSAGES, tools=TOOLS)
+        assert result.tool_calls[0].id == "retry"
+    else:
+        with pytest.raises(ModelServiceError, match="NL2AGENT_VERIFICATION_PENDING"):
+            await model.invoke(MESSAGES, tools=TOOLS)
+    assert service.ainvoke.await_count == 2
+    retry_request = service.ainvoke.await_args.args[0]
+    assert "nl2a_verify_requirements" in retry_request.model_dump_json()
+    assert model.response_corrections == 0
+
+
+async def test_full_creation_recovers_a_premature_answer_once_per_pending_action(saved_profile):
+    tool_call = AssistantMessage(finish_reason="tool_calls", tool_calls=[ToolCall(
+        provider_call_id="next", index=0, name="add",
+        raw_arguments='{"a":1,"b":2}', parsed_arguments={"a": 1, "b": 2},
+    )])
+    service = SimpleNamespace(ainvoke=AsyncMock(side_effect=[
+        message("The name was saved."), tool_call,
+        message("The description was saved."), tool_call,
+        message("Still missing resources."),
+        message("Creation is complete."),
+    ]))
+    pending = Mock(return_value="save_description")
+    model = JiuwenServiceModel(service, saved_profile, RunCancellationScope(),
+                               full_generation_pending=pending)
+
+    assert (await model.invoke(MESSAGES, tools=TOOLS)).tool_calls[0].id == "next"
+    assert "with only the description next" in service.ainvoke.await_args.args[0].model_dump_json()
+    pending.return_value = "discover_resources"
+    assert (await model.invoke(MESSAGES, tools=TOOLS)).tool_calls[0].id == "next"
+    retry_request = service.ainvoke.await_args.args[0].model_dump_json()
+    assert "Discover resources needed by the original request." in retry_request
+    assert "If none are needed, generate the Prompt." in retry_request
+    with pytest.raises(ModelServiceError, match="NL2AGENT_GENERATION_PENDING"):
+        await model.invoke(MESSAGES, tools=TOOLS)
+    pending.return_value = None
+    assert (await model.invoke(MESSAGES, tools=TOOLS)).content == "Creation is complete."
+    assert service.ainvoke.await_count == 6
 
 
 @pytest.mark.parametrize("stop", ["cancel", "deadline"])

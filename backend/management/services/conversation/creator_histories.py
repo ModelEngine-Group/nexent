@@ -25,7 +25,8 @@ def list_creator_histories(*, kind: str, target_id: int, user_id: str, tenant_id
     executor = system_agent_provider.get_creator_ref(tenant_id, f"nl2{kind}_main")
     target = {"type": kind, "id": target_id}
     retain_creator_histories(user_id, executor.agent_id, target)
-    offset, limit = 0, 3
+    # Retention caps the owned set at three conversations; the caller's pagination
+    # window must still slide within that set, so pass offset/limit through.
     page = get_conversation_list_page(
         user_id=user_id, today_start_ms=0, week_start_ms=0, offset=offset, limit=limit,
         creator_agent_id=executor.agent_id, creator_target=target,

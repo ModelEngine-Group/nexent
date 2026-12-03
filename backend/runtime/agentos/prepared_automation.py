@@ -6,6 +6,7 @@ import httpx
 from contracts.agentos import AgentRunReference, ManagementOperation
 from contracts.constants import environment
 from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL, build_automation_proposal_tool
+from infrastructure.agentos_client import log_agentos_response
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 
 _TIMEOUT = httpx.Timeout(190, connect=10)
@@ -41,6 +42,7 @@ def _proposal_request(reference: AgentRunReference, actor: ServicePrincipal):
 
 
 def _proposal_response(response: httpx.Response) -> dict:
+    log_agentos_response(ManagementOperation.AUTOMATION_PROPOSAL, response)
     response.raise_for_status()
     payload = response.json()
     if not isinstance(payload, dict) or not isinstance(payload.get("status"), str):

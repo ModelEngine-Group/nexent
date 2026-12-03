@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: DEPLOY-WORKSPACE-D5-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: DEPLOY-WORKSPACE-D5-001
+acceptance_bindings:
+  AC-01: [test_rendered_workspace_configuration]
+  AC-02: [test_docker_bind_shares_host_directory]
+  AC-03: [test_docker_bind_shares_host_directory]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Each bind test variant owns and cleans its temporary host directory and two uniquely labeled helper containers. The helpers use an existing local image, the rendered bind sources, and different user IDs.

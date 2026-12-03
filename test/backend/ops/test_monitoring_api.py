@@ -1,4 +1,4 @@
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+﻿# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Regression tests for reporting model monitoring coverage and refresh status."""
 
 from datetime import date, datetime, timedelta, timezone
@@ -27,6 +27,47 @@ def monitoring_client(monkeypatch):
     monkeypatch.setattr(monitoring, "JWT_SECRET", "isolated-monitoring-jwt-secret-for-tests")
     with TestClient(app) as client:
         yield client, store
+
+
+@pytest.mark.parametrize(
+    "route,read,build,name_field,id_field,dimension",
+    [
+        ("agents", "_read_agent_views", None, "display_name", "agent_id", None),
+        ("models", "_read", "model_rows", "display_name", "model_id", None),
+        ("skills", "_read_skill", "skill_rows", "skill_name", "skill_id", None),
+        ("mcp-tools", "_read_tools", "mcp_server_rows", "mcp_server_name", "mcp_server_id", "services"),
+        ("mcp-tools", "_read_tools", "mcp_tool_rows", "tool_name", "mcp_server_id", "tools"),
+    ],
+)
+def test_monitoring_list_orders_names_before_pagination(
+    monitoring_client, monkeypatch, route, read, build, name_field, id_field, dimension,
+):
+    client, _ = monitoring_client
+    rows = [
+        {"tenant_id": "tenant", id_field: identity, name_field: name}
+        for identity, name in [(1, "Zulu"), (3, "alpha"), (2, "Alpha"), (4, None)]
+    ]
+    # Tool rows have a distinct name even when a service ID identifies the assertion.
+    status = {"coverage_state": "covered"}
+    result = (rows, 4, [], status) if build is None else ([], [], [], status)
+    monkeypatch.setattr(monitoring, read, Mock(return_value=result))
+    if build:
+        monkeypatch.setattr(monitoring, build, Mock(return_value=rows.copy()))
+    params = {
+        "start_date": "2026-11-19", "end_date": "2026-11-19",
+        "sort_by": "name", "descending": "false", "page_size": 2,
+    }
+    if dimension:
+        params["dimension"] = dimension
+    for page, identities in [(1, [2, 3]), (2, [1, 4])]:
+        result = client.get("/ops/v1/monitoring/" + route, params={**params, "page": page})
+        assert result.status_code == 200
+        assert result.json()["data"]["total"] == 4
+        assert [row[id_field] for row in result.json()["data"]["items"]] == identities
+
+    found = client.get("/ops/v1/monitoring/" + route, params={**params, "search": "ALP"})
+    assert found.status_code == 200
+    assert [row[id_field] for row in found.json()["data"]["items"]] == [2, 3]
 
 
 def test_refresh_conflicts_when_any_requested_day_has_no_source(monitoring_client):
@@ -120,8 +161,9 @@ def test_skill_routes_filter_sort_and_report_trend_coverage(monitoring_client, m
         {"tenant_id": "tenant", "skill_id": "2", "skill_name": "Beta", "statistic_date": "2026-11-23",
          "usage_count": 5},
     ]
-    catalog = [{"tenant_id": "tenant", "skill_id": "1", "skill_name": "Alpha"},
-               {"tenant_id": "tenant", "skill_id": "2", "skill_name": "Beta"}]
+    catalog = [{"tenant_id": "tenant", "skill_id": "1", "skill_name": "Alpha", "source": "official"},
+               {"tenant_id": "tenant", "skill_id": "2", "skill_name": "Beta", "source": "custom"},
+               {"tenant_id": "tenant", "skill_id": "3", "skill_name": "Unused", "source": "official"}]
     monkeypatch.setattr(monitoring, "read_skills", lambda *_args, **_kwargs: (rows, catalog, [date(2026, 11, 23)], status))
 
     listing = client.get("/ops/v1/monitoring/skills", params={
@@ -131,11 +173,11 @@ def test_skill_routes_filter_sort_and_report_trend_coverage(monitoring_client, m
     assert listing.json()["data"] == {"items": [{**catalog[1], "metrics": {"usage_count": 5}}], "total": 1}
     assert client.get("/ops/v1/monitoring/skills/summary",
                       params={"start_date": "2026-11-23", "end_date": "2026-11-23"}).json()["data"] == {
-                          "current_skill_count": 2, "usage_count": 7, "skill_count": 2}
+                          "current_skill_count": 3, "usage_count": 7, "skill_count": 3}
     assert [item["skill_id"] for item in client.get(
         "/ops/v1/monitoring/skills/rankings",
         params={"start_date": "2026-11-23", "end_date": "2026-11-23"},
-    ).json()["data"]] == ["2", "1"]
+    ).json()["data"]] == ["2", "1", "3"]
     trend = client.get("/ops/v1/monitoring/skills/trends",
                        params={"start_date": "2026-11-22", "end_date": "2026-11-23"})
     assert trend.json()["data"] == [{"statistic_date": "2026-11-22", "usage_count": None},
@@ -234,10 +276,12 @@ def test_skill_refresh_reports_store_failure_and_signed_token_errors(monitoring_
 
 
 @pytest.mark.parametrize("requested, expected", [
-    (0, "timed_out"), (datetime.now(timezone.utc).timestamp(), "running"), (0, "uncovered"),
+    (0, "timed_out"), (None, "running"), (0, "uncovered"),
 ])
 def test_skill_refresh_reports_uncovered_or_pending_publication(monitoring_client, requested, expected):
     client, store = monitoring_client
+    if requested is None:
+        requested = datetime.now(timezone.utc).timestamp()
     day = date(2026, 11, 23)
     store.states.return_value = [] if expected == "uncovered" else [
         {"statistic_date": day, "published_source_revision": 1, "source_snapshot_at": None}

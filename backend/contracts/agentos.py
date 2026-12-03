@@ -4,7 +4,7 @@
 from enum import Enum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, PositiveInt, field_validator, model_serializer, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, PositiveInt, field_validator, model_serializer, model_validator
 
 from contracts.model import WorkbenchGenerationConfig
 from contracts.runtime_metadata import validate_runtime_metadata
@@ -16,6 +16,7 @@ REPLAY_COUNT_HEADER = "X-AgentOS-Replay-Count"
 PRINCIPAL_KEY = "nexent.agentos.principal"
 BODY_KEY = "nexent.agentos.body"
 RUN_ID_PATTERN = r"^[0-9a-f]{32}$"
+RECOVERY_STATUS_ACTOR = "automation-scheduler"
 IDEMPOTENCY_KEY_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
 
 
@@ -82,6 +83,7 @@ class AgentOperation(str, Enum):
     INSPECT = NAMESPACE + "v1/agent/inspect"
     STOP = NAMESPACE + "v1/agent/stop"
     ACTIVE = NAMESPACE + "v1/agent/active"
+    RECOVERY_STATUS = NAMESPACE + "v1/runtime/recovery-status"
 
 
 class RunSpecModel(BaseModel):
@@ -123,6 +125,10 @@ class AgentMessageRunLookup(RunSpecModel):
 
 class AgentStop(AgentRunLookup):
     prevent_start: bool = False
+
+
+class RuntimeRecoveryStatus(RunSpecModel):
+    restart_cutoff: AwareDatetime | None
 
 
 class AgentActiveRun(RunSpecModel):
@@ -415,9 +421,13 @@ class SkillDerivedLocalToolBinding(LocalToolBinding):
     tool_id: PositiveInt
 
 
+# AgentOS validates signed retrieval options independently of the execution SDK.
+_SCOPED_AIDP_CHANNELS = frozenset({"vector_search", "full_text_search", "graph_search"})
+
+
 class ScopedSharedAidpOptions(RunSpecModel):
     kds_list: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(max_length=10)
-    search_method: Literal["hybrid_search", "vector_search", "full_text_search", "graph_search"] | None = None
+    search_method: str | None = None
     reranking_enable: bool | None = None
     reranking_mode: Literal["performance", "high_accuracy", "jargon_coverage"] | None = None
     rewrite_enable: bool | None = None
@@ -425,6 +435,25 @@ class ScopedSharedAidpOptions(RunSpecModel):
     score_threshold: float | None = Field(default=None, ge=0, le=1)
     top_k: int | None = Field(default=None, ge=1, le=100)
     multi_modal: bool | None = None
+
+    vector_candidates: int | None = Field(default=None, ge=1, le=500)
+    full_text_candidates: int | None = Field(default=None, ge=1, le=500)
+    hybrid_top_k: int | None = Field(default=None, ge=0, le=100)
+    graph_top_k: int | None = Field(default=None, ge=0, le=100)
+    vector_score_threshold: float | None = Field(default=None, ge=0, le=1)
+    full_text_score_threshold: float | None = Field(default=None, ge=0, le=1)
+    graph_score_threshold: float | None = Field(default=None, ge=0, le=1)
+    graph_reranking_enable: bool | None = None
+    query_expansion_enable: bool | None = None
+
+    @field_validator("search_method")
+    @classmethod
+    def validate_search_method(cls, value: str | None) -> str | None:
+        if value not in (None, "hybrid_search") and any(
+            channel not in _SCOPED_AIDP_CHANNELS for channel in value.split("|")
+        ):
+            raise ValueError("Unknown AIDP search method")
+        return value
 
     @model_serializer(mode="wrap")
     def serialize_explicit_options(self, handler):
@@ -562,6 +591,9 @@ class AgentRunSpec(RunSpecModel):
     input: RunInput
     language: Literal["zh", "en"] = "zh"
     tool_caller: ToolCallerContext | None = None
+    # Tenant MCP server identity catalog for monitoring facts; Management
+    # attaches it, Runtime filters it to the URLs the run materializes.
+    monitoring_mcp_servers: list[dict[str, JsonValue]] | None = Field(default=None, repr=False)
 
 
 class HistoryCheckpointCandidate(RunSpecModel):
@@ -622,7 +654,14 @@ class PreparedHistoryTurn(RunSpecModel):
     user_message_id: PositiveInt
     assistant_message_id: int
     attachment_refs: list[RunAttachment] = Field(default_factory=list)
-    execution_records: list[PreparedHistoryExecutionRecord] = Field(default_factory=list, exclude_if=lambda records: not records)
+    execution_records: list[PreparedHistoryExecutionRecord] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def omit_empty_execution_records(self, serialize):
+        payload = serialize(self)
+        if not self.execution_records:
+            payload.pop("execution_records", None)
+        return payload
 
 
 class PreparedConversationHistory(RunSpecModel):
@@ -752,6 +791,14 @@ class PreparedAgentCreatorRun(PreparedCreatorRun):
     bound_resources: str = Field(min_length=1)
     conversation_id: PositiveInt | None = None
     resource_pending: bool = False
+    generation_stage: Literal["prepare", "verify_resources", "generate_prompt", "finalize"] | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_generation_stage(self, handler):
+        data = super().serialize_trajectory_scope(handler)
+        if self.generation_stage is None:
+            data.pop("generation_stage", None)
+        return data
 
 
 class PreparedEvaluationRun(AgentRunSpec):

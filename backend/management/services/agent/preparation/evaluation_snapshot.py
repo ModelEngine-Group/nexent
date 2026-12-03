@@ -53,7 +53,9 @@ from infrastructure.mcp_execution import (
     MCP_ARGUMENT_OVERRIDES, apply_mcp_argument_overrides, build_mcp_tool, mcp_binding_identity,
     mcp_execution_revision, select_mcp_server,
 )
-from infrastructure.rdb.local_tool_records import read_bound_local_tools, read_skill_derived_local_tools
+from infrastructure.rdb.local_tool_records import (
+    read_bound_local_tools, read_skill_derived_local_tools, read_workbench_default_aidp_tools,
+)
 from infrastructure.rdb.mcp_execution_records import (
     read_bound_mcp_tools, read_mcp_execution_servers, read_skill_derived_mcp_tools,
 )
@@ -378,7 +380,7 @@ async def prepare_conversation_snapshot(
     before_message_index: int | None = None, new_conversation: bool = False,
     metadata_from_northbound: bool = False, workbench: "PreparedWorkbench | None" = None,
     native_knowledge: PreparedNativeKnowledge | None = None, owned_conversation: dict | None = None,
-    preserve_shared_reasoning: bool = False,
+    preserve_shared_reasoning: bool = False, automation_confirmation: bool = False,
 ) -> PreparedAgentRun | None:
     """Compile a conversation bound to an owned row or an internal reserved sequence value."""
     from management.services.agent.preparation.run import create_agent_run_info
@@ -408,7 +410,7 @@ async def prepare_conversation_snapshot(
         )
     from infrastructure.memory_io import memory_deadline, optional_memory_io
 
-    automation_proposal_only = request.entrypoint == "automation"
+    automation_proposal_only = request.entrypoint == "automation" or automation_confirmation
     memory_query_deadline = memory_deadline()
     memory_enabled = not automation_proposal_only and bool(await optional_memory_io(
         "snapshot-memory-policy", get_memory_switch, user_id, deadline=memory_query_deadline,
@@ -515,6 +517,19 @@ async def prepare_conversation_snapshot(
         )
         if transport is not None:
             snapshot = snapshot.model_copy(update={"mcp_header_metadata": transport})
+    if snapshot is not None:
+        from contracts.constants.environment import LOCAL_MCP_SERVER, OPS_MONITORING_ENABLED
+        from management.services.mcp.addressing import get_tenant_local_mcp_server
+        from management.services.agent.monitoring_catalog import prepare_tenant_monitoring_catalog
+
+        if OPS_MONITORING_ENABLED:
+            local_server_url = get_tenant_local_mcp_server(tenant_id) if LOCAL_MCP_SERVER else None
+            catalog = await run_blocking(
+                "snapshot-monitoring-catalog", prepare_tenant_monitoring_catalog,
+                tenant_id, local_server_url, lane="control-io", owner="management",
+            )
+            if catalog is not None:
+                snapshot = snapshot.model_copy(update={"monitoring_mcp_servers": catalog})
     return snapshot
 
 
@@ -615,13 +630,14 @@ def _export_skill_bindings(agent, tenant_id, context_items, workbench_skills=())
     metadata = {"agent_id": agent.agent_id, "tenant_id": tenant_id, "version_no": agent.version_no}
     for tool in tools:
         builtin = EvaluationSkillTool(tool.name)
-        expected = {"local_skills_dir": environment.CONTAINER_SKILLS_PATH,
-                    "authorized_skill_names": sorted(configs)}
+        expected = {
+            "local_skills_dir": environment.CONTAINER_SKILLS_PATH,
+            "authorized_skill_names": sorted(configs),
+        }
         actual = dict(tool.params or {})
         if builtin is EvaluationSkillTool.SCRIPT:
             actual.pop("workspace_path", None)
-            expected["isolated_skills_root"] = False
-        elif builtin is EvaluationSkillTool.GUIDE:
+        if builtin in (EvaluationSkillTool.SCRIPT, EvaluationSkillTool.GUIDE):
             expected["isolated_skills_root"] = False
         else:
             expected["config_overrides"] = configs
@@ -670,8 +686,9 @@ def _export_memory_search(agent, allow_memory):
 def _export_resource(
     agent, aliases, tenant_id, language, read_servers, tool_servers, *, allow_public_tools=False, allow_memory=False,
     allow_debug_planning=False, workbench_skills=(), workbench_knowledge_tools=None, allow_sandbox_policy=False,
-    user_id=None,
+    user_id=None, allow_workbench_default_aidp=False,
 ):
+    allow_workbench_default_aidp = allow_workbench_default_aidp and agent.origin == "SYSTEM"
     if agent.sandbox_policy and not allow_sandbox_policy:
         raise ValueError("Unsupported prepared resource")
     memory_search = _export_memory_search(agent, allow_memory)
@@ -737,6 +754,9 @@ def _export_resource(
         and SCOPED_SHARED_AIDP_CATALOG_ID not in (tool.metadata or {})
     ]
     local_candidates = read_bound_local_tools(*local_scope, local_names) if local_names else []
+    if (allow_workbench_default_aidp and "aidp_search" in local_names
+            and not any(row["name"] == "aidp_search" for row in local_candidates)):
+        local_candidates.extend(read_workbench_default_aidp_tools(agent.agent_id, agent.version_no))
     unresolved_local = sorted(set(local_names) - {row["name"] for row in local_candidates})
     if unresolved_local and authorized:
         local_candidates.extend(
@@ -766,7 +786,10 @@ def _export_resource(
             tool_id = tool.name if tool.name == "knowledge_base_search" else KNOWLEDGE_TOOL_BINDING_PREFIX + tool.name
             binding = ToolBinding(tool_id=tool_id, version="1", parameters=descriptor.model_dump(mode="json"))
         elif tool.name == "aidp_search" and SCOPED_SHARED_AIDP_CATALOG_ID in (tool.metadata or {}):
-            binding = export_scoped_shared_aidp(tool, agent.agent_id, agent.version_no, tenant_id, language)
+            binding = export_scoped_shared_aidp(
+                tool, agent.agent_id, agent.version_no, tenant_id, language,
+                allow_workbench_default_aidp=allow_workbench_default_aidp,
+            )
         elif is_catalog_local_tool(tool):
             binding = export_local_tool(tool, local_candidates, agent.agent_id, agent.version_no, tenant_id, language, user_id=user_id)
         elif EvaluationAnalysisTool.for_class_name(tool.class_name) is not None:
@@ -912,6 +935,9 @@ def compile_snapshot(
             workbench_skills=workbench_skills,
             workbench_knowledge_tools=workbench_knowledge_tools,
             allow_sandbox_policy=True, user_id=user_id,
+            allow_workbench_default_aidp=(
+                prepared_conversation is not None and prepared_conversation.workbench_config_version is not None
+            ),
         )
         stage = "model"
         bindings = [

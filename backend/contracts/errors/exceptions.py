@@ -34,9 +34,17 @@ from contracts.errors.messages import ErrorMessage
 class RunModelControlsError(ValueError):
     """A safe preflight failure for request-scoped model controls."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, agent_id: int | None = None,
+                 agent_name: str | None = None, version_no: int | None = None):
         self.code = code
+        self.details = None if agent_id is None else {
+            "agent_id": agent_id, "agent_name": agent_name or str(agent_id), "version_no": version_no,
+        }
         super().__init__(code)
+
+    def to_detail(self) -> dict:
+        """Serialize only safe Agent context, preserving legacy code-only errors."""
+        return {"code": self.code, **({"details": self.details} if self.details is not None else {})}
 
 
 # ==================== New Framework: AppException with ErrorCode ====================
@@ -577,10 +585,17 @@ class RuntimeCapacityExceededError(RuntimeError):
     retry_after_seconds = 1
 
 
+class RuntimeCoordinationUnavailableError(RuntimeError):
+    """The authoritative execution state could not be read or written."""
+
+
+class RuntimeUserMessagePersistenceError(RuntimeError):
+    """An admitted Runtime turn could not persist the user message."""
+
+
 def __getattr__(name):
     if name in {"ModelOutletConflictError", "ModelOutletValidationError"}:
         from nexent.core.model_service.profiles import configuration_errors
-
         return getattr(configuration_errors, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

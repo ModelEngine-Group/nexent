@@ -24,7 +24,6 @@ from management.services.knowledge_base.recommendation import (
     MANAGED_KNOWLEDGE_NAMES, load_visible_knowledge, merge_selection, rank_knowledge, selection_values,
 )
 from nexent.core.agent_names import validate_agent_name
-from nexent.core.agents.context import ContextItemInput, ContextItemType
 from nexent.core.concurrency import run_blocking
 from management.services.agent.nl2agent_tools import (
     AgentDraftFields,
@@ -242,7 +241,13 @@ def search_installed_mcp_tools_by_query(
     query = _normalize_search_text(query_text)
     scored_tools: list[tuple[float, int, dict[str, Any]]] = []
 
-    for tool in query_all_tools(tenant_id=tenant_id):
+    from management.services.configuration.resource_denylist import load_tool_denylist
+
+    tools = query_all_tools(tenant_id=tenant_id)
+    denylist = load_tool_denylist(tenant_id) if tools else None
+    for tool in tools:
+        if denylist and denylist.blocks(tool.get("name"), tool.get("tool_id")):
+            continue
         if tool.get("source") != ToolSourceEnum.MCP.value:
             continue
         if tool.get("is_available") is not True:
@@ -465,6 +470,9 @@ async def _load_installed_resource_catalog(
         tenant_id=tenant_id,
         user_id=user_id,
     )
+    from management.services.configuration.resource_denylist import load_tool_denylist
+
+    skill_policy = load_tool_denylist(tenant_id) if skills else None
     internal_names = {
         *NL2A_MCP_LEGACY_TOOL_NAMES,
         *NL2A_MCP_TOOL_NAMES,
@@ -478,6 +486,7 @@ async def _load_installed_resource_catalog(
             source not in {ToolSourceEnum.LOCAL.value, ToolSourceEnum.MCP.value}
             or (source == ToolSourceEnum.MCP.value and tool.get("usage") not in visible_mcp_names)
             or tool.get("is_available") is not True
+            or tool.get("blocked_by_denylist")
             or name in internal_names
             or not _is_nl2agent_recommendable_tool(name)
         ):
@@ -514,6 +523,8 @@ async def _load_installed_resource_catalog(
     for skill in skills:
         skill_id = skill.get("skill_id")
         name = str(skill.get("name") or "")
+        if skill_policy and skill_policy.blocks_skill(name, skill_id):
+            continue
         if not isinstance(skill_id, int) or skill_id <= 0 or not name:
             continue
         catalog.append({
@@ -994,7 +1005,9 @@ async def _load_internal_uninstalled_resource_catalog(
             "installation_options": [option],
             "default_option_id": option.option_id,
         })
-    return catalog
+    from management.services.configuration.resource_denylist import filter_uninstalled_resources
+
+    return filter_uninstalled_resources(catalog, tenant_id)
 
 
 async def search_uninstalled_resources_impl(
@@ -1421,25 +1434,6 @@ async def read_generation_state(
         **({"bound_resources": facts} if facts is not None else {}),
         **({"binding_revision": bindings} if include_bindings and include_binding_revision else {}),
     }
-
-
-async def _build_verified_bound_resources_context(
-    *, agent_id: int, tenant_id: str, user_id: str, include_bindings: bool = True,
-) -> ContextItemInput:
-    state = await read_generation_state(
-        agent_id=agent_id, tenant_id=tenant_id, user_id=user_id, include_bindings=include_bindings,
-    )
-    return ContextItemInput(
-        id="system:nl2agent_bound_resources",
-        type=ContextItemType.SYSTEM,
-        content={
-            "text": "Verified database binding facts: "
-            + json.dumps(state, ensure_ascii=False, separators=(",", ":")),
-        },
-        source=("database:agent_bindings",),
-        priority=85,
-        metadata={"authority": "tenant"},
-    )
 
 
 async def validate_agent_generation_complete_impl(

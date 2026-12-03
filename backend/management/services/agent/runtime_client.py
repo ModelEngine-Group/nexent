@@ -216,7 +216,7 @@ async def forward_conversation_run(
             )
         except RunModelControlsError as exc:
             status = {"model_not_available": 404, "model_unavailable": 409, "model_type_invalid": 400}.get(exc.code, 422)
-            raise HTTPException(status_code=status, detail={"code": exc.code}) from exc
+            raise HTTPException(status_code=status, detail=exc.to_detail()) from exc
         except WorkbenchError as exc:
             raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
         if prepared is not None:
@@ -239,7 +239,7 @@ async def forward_conversation_run(
             if saved_user is not None:
                 presentation_options["saved_user"] = saved_user
             response = await prepared_turn.start_turn(
-                claimed, request, owner, tenant, client, include_journal_controls=not northbound,
+                claimed, request, owner, tenant, client, include_journal_controls=not northbound or request.stream_cursor,
                 metadata_from_northbound=northbound and request.metadata is not None,
                 **presentation_options,
             )

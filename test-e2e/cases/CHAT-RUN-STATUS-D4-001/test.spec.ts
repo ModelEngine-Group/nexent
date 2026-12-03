@@ -61,9 +61,13 @@ async function prepare(page: Page, agentChat: boolean) {
               ),
             );
             target.finishStatusRun = () => {
+              const warning = JSON.stringify({
+                type: "max_steps_reached",
+                content: JSON.stringify({ completedSteps: 1, maxSteps: 1, message: "" }),
+              });
               controller.enqueue(
                 encoder.encode(
-                  'data: {"type":"final_answer","content":"Controlled status answer"}\n\n',
+                  `data: ${warning}\n\ndata: {"type":"final_answer","content":"Controlled status answer"}\n\n`,
                 ),
               );
               controller.close();
@@ -156,6 +160,12 @@ journey("CHAT-RUN-STATUS-D4-001", async ({ page, contract }) => {
       expect((await requests(entry))[0].conversation_id).toBeUndefined();
       await finish(entry);
       await expect(row.locator('span[role="status"]')).toBeVisible();
+      const answer = entry.locator('[data-slot="aui_assistant-message-root"]').last();
+      const stepLimit = answer.getByText("已达到最大步数限制（1 步）。", { exact: true });
+      await expect(stepLimit).toBeVisible();
+      await expect(stepLimit.locator("../..").locator("svg")).toBeVisible();
+      await expect(answer.getByText("Controlled status answer", { exact: true })).toBeVisible();
+      await expect(answer.getByText(/completedSteps|maxSteps/)).toHaveCount(0);
       await entry.screenshot({
         path: `${contract.caseDir}/${index ? "agent" : "workbench"}-completed.png`,
       });

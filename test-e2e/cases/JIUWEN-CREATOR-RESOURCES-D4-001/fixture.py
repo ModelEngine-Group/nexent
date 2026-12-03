@@ -86,11 +86,11 @@ def main():
         for aid in drafts:
             session.query(AgentInfo).filter_by(agent_id=aid, version_no=0, created_by=state["actor"], tenant_id=state["tenant"]).one()
     headers = {"Authorization": "Bearer " + state["access_token"]}
-    with httpx.Client(headers=headers, trust_env=False, timeout=30) as client:
+    with httpx.Client(base_url="http://nexent-gateway:5013/api", headers=headers, trust_env=False, timeout=30) as client:
         for cid in owned:
-            assert client.delete(f"http://nexent-runtime:5014/conversation/{cid}").status_code == 200
+            client.delete(f"/conversation/{cid}").raise_for_status()
         for aid in drafts:
-            assert client.request("DELETE", "http://nexent-config:5010/agent", json={"agent_id": aid}).status_code == 200
+            client.request("DELETE", "/agent", json={"agent_id": aid}).raise_for_status()
     with get_db_session() as session:
         assert original(session, state) == state["original_hashes"], "Cleanup changed pre-existing data"
         assert not session.query(AgentInfo).filter(AgentInfo.agent_id.in_(drafts), AgentInfo.delete_flag == "N").count()

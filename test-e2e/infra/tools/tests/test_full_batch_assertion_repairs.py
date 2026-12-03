@@ -288,7 +288,9 @@ function load(file) {
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const resolve=(name)=>name==='playwright/test'?require(PACKAGE+'/test'):
   name.includes('runtime-config')?{appPath:x=>x}:
-  name==='./atomic-file'?load('test-e2e/infra/automation/d4/runner/atomic-file.ts'):require(name);
+  name==='./atomic-file'?load('test-e2e/infra/automation/d4/runner/atomic-file.ts'):
+  name==='../runner/generation-progress'?load('test-e2e/infra/automation/d4/runner/generation-progress.ts'):
+  require(name);
  new Function('require','module','exports',source)(resolve,mod,mod.exports);
  return mod.exports;
 }
@@ -300,11 +302,12 @@ function load(file) {
  assert.equal(kind.call({},Object.assign(new Error('dependency'),{name:'DependencyFailure'})),'BLOCKED_BY_DEPENDENCY');
  const browser=await chromium.launch({headless:true});
  let phase='setup';
+ let runEvent = {type:'model_output_thinking', content:'not an answer'};
  const deadline=setTimeout(()=>{console.error('debug fixture stalled: '+phase);void browser.close();},18000);
  const server=require('node:http').createServer((request,response)=>{
   response.writeHead(200,{'Content-Type':request.url.startsWith('/api/')?'text/event-stream':'text/html'});
   if(request.url==='/api/agent/run'){
-   response.write('data: {"type":"model_output_thinking","content":"not an answer"}\n\n');
+   response.write('data: ' + JSON.stringify(runEvent) + '\n\n');
    setTimeout(()=>response.end('data: [DONE]\n\n'),250);
   } else response.end(request.url.startsWith('/api/')?'data: [DONE]\n\n':'<html><body></body></html>');
  });
@@ -339,6 +342,13 @@ function load(file) {
   phase='empty answer';
   await assert.rejects(agents.sendDebug('empty','MISSING'),{name:'ProductFailure'});
   assert(Date.now()-emptyStart<10000,'Completed empty answer must not poll for five minutes');
+  phase='model TLS error';
+  runEvent = {type:'error', content:'The model service TLS connection failed.'};
+  await assert.rejects(agents.sendDebug('empty','MISSING'), error => {
+   assert.match(error.message, /Agent Debug: model service TLS connection or certificate verification failed/);
+   assert.equal(kind.call({currentKind:'steps'}, error), 'FAIL');
+   return true;
+  });
  } finally { phase='cleanup'; await browser.close(); await new Promise(resolve=>server.close(resolve)); clearTimeout(deadline); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
