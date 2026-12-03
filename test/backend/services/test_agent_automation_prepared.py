@@ -41,6 +41,7 @@ def automation(mocker):
         "conversation_id": REFERENCE.conversation_id, "workbench_config": None, "selected_model_id": 102,
     })
     mocker.patch.object(runner, "validate_selected_model")
+    mocker.patch.object(runner, "_bound_agent_deleted", return_value=False)
     mocker.patch.object(runner, "validate_bindings_available", return_value={"available": True})
     mocker.patch.object(runner.automation_conversation_adapter, "append_run_prompt", return_value={
         "user_message_id": 31, "history": [], "assistant_message_index": 9,

@@ -86,9 +86,9 @@ def _can_edit_skill(skill: Dict[str, Any], user_id: Optional[str]) -> bool:
 def _can_manage_skill_access(skill: Dict[str, Any], user_id: Optional[str]) -> bool:
     if not user_id:
         return False
-    return has_any_role(_get_user_role(user_id), CAN_EDIT_ALL_USER_ROLES) or str(
-        skill.get("created_by")
-    ) == str(user_id)
+    return str(skill.get("created_by")) == str(user_id) or has_any_role(
+        _get_user_role(user_id), CAN_EDIT_ALL_USER_ROLES
+    )
 
 
 def _has_skill_access_changes(

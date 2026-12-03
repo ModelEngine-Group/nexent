@@ -48,6 +48,7 @@ import { useAgentStore } from "@/stores/agentStore";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAgentInfo } from "@/hooks/agent/useAgentInfo";
 import { useAgentEditorDraft } from "@/hooks/agent/useAgentEditorDraft";
+import { draftLoadErrorMessage } from "./draftLoadErrorMessage";
 import { useAgentVersionDetail } from "@/hooks/agent/useAgentVersionDetail";
 import { searchAgentInfo } from "@/services/agentConfigService";
 import type { Agent } from "@/types/agentConfig";
@@ -638,7 +639,7 @@ function AgentSetupContent({
 }
 
 export default function AgentEditor() {
-  const { t } = useTranslation("common");
+  const { t, i18n } = useTranslation("common");
   const { message } = App.useApp();
   const router = useRouter();
   const { agentId, locale } = useParams<{ agentId: string; locale: string }>();
@@ -661,10 +662,10 @@ export default function AgentEditor() {
       return;
     }
     if (draftLoadError) {
-      message.error(t("agentConfig.agents.detailsLoadFailed"));
+      message.error(draftLoadErrorMessage(draftLoadError, t, i18n));
       router.replace(`/${locale}/agents`);
     }
-  }, [draftLoadError, isValidAgentId, locale, message, router, t]);
+  }, [draftLoadError, isValidAgentId, locale, message, router, t, i18n]);
 
   if (!isValidAgentId) return null;
 

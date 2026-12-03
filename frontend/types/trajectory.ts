@@ -59,6 +59,8 @@ export interface TrajectoryRecord {
   trajectory_id: string | null;
   root_agent_id: string | null;
   root_agent_name: string | null;
+  /** True when the root Agent was soft-deleted; the name is preserved. */
+  root_agent_deleted?: boolean;
   root_agent_version_no: number | null;
   root_agent_version_name: string | null;
   models: string[];

@@ -835,16 +835,27 @@ export const ModelConfigSection = forwardRef<
 
   const verifyModels = async () => {
     // v0 redesign: the button lives in the 默认配置 section, so it verifies
-    // only the models currently occupying default slots — not the whole
-    // library. Non-default models are checked per-row via the list action.
+    // only the models currently occupying default slots.
     await verifyModelsInternal(models);
   };
 
-  /* ------------------ Verify single ------------------ */
-  const verifyOneModel = async (displayName: string, modelType: ModelType) => {
+  /* ------------------ Verify saved models ------------------ */
+  const verifyOneModel = async (
+    displayName: string,
+    modelType: ModelType,
+    signal?: AbortSignal
+  ) => {
     if (!displayName) return;
+    const currentModels = modelsRef.current;
+    if (
+      !currentModels.some(
+        (model) => model.displayName === displayName && model.type === modelType
+      )
+    ) {
+      return;
+    }
     // All entry points share the per-model in-flight guard in checkModel.
-    await checkModel(displayName, modelType, models);
+    await checkModel(displayName, modelType, currentModels, signal);
   };
 
   /* ------------------ Apply change ------------------ */

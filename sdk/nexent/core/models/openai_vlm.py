@@ -8,6 +8,7 @@ from typing import List, Dict, Any, Union, BinaryIO
 
 from smolagents.models import ChatMessage
 
+from ..model_errors import model_error_diagnostics
 from ..models import OpenAIModel
 from ..concurrency import run_blocking
 from ..utils.observer import MessageObserver
@@ -87,7 +88,7 @@ class OpenAIVLModel(OpenAIModel):
                 )
             return True
         except Exception as e:
-            logger.error("VLM connectivity check failed: %s", e)
+            logger.error("VLM connectivity check failed: %s", model_error_diagnostics(e, client=self.client))
             return False
 
     def encode_image(self, image_input: Union[str, BinaryIO]) -> str:

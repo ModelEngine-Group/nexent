@@ -1555,6 +1555,16 @@ export const conversationService = {
 
       return response.body.getReader();
     } catch (error: any) {
+      if (
+        error instanceof ApiError &&
+        error.code === "analysis_model_not_available"
+      ) {
+        throw new ApiError(
+          error.code,
+          translate("agent.error.analysisModelUnavailable"),
+          error.details
+        );
+      }
       if (error instanceof ApiError && error.code === "model_not_available") {
         // The shared request interceptor rejects HTTP errors before response parsing.
         const agentName = error.details?.agent_name;
