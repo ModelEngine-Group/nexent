@@ -1074,3 +1074,126 @@ it("keeps the active conversation visible when its history page has no result ye
 
   expect(await screen.findByText("Current conversation")).toBeVisible();
 });
+
+it("marks a deleted agent group with the deleted suffix instead of the unavailable badge", async () => {
+  vi.spyOn(conversationService, "getAgentGroups").mockResolvedValue({
+    items: [
+      {
+        group_key: "agent:8",
+        agent_id: 8,
+        agent_name: "Deleted Agent",
+        agent_available: false,
+        agent_deleted: true,
+        last_activity_time: 0,
+        matched_conversation: false,
+      },
+    ],
+    pinned_items: [],
+    included_items: [],
+    next_cursor: null,
+  });
+  vi.spyOn(conversationService, "getAgentGroupConversations").mockResolvedValue({
+    items: [],
+    pinned_items: [],
+    next_cursor: null,
+  });
+
+  renderHistory();
+
+  const group = await screen.findByRole("button", { name: /Deleted Agent/ });
+  expect(group).toHaveTextContent("Deleted Agent");
+  expect(group).toHaveTextContent("common.deletedAgentSuffix");
+  expect(group).not.toHaveTextContent("chat.threadList.agentUnavailable");
+});
+
+it("keeps the unavailable badge for a live-but-unavailable agent without the deleted suffix", async () => {
+  vi.spyOn(conversationService, "getAgentGroups").mockResolvedValue({
+    items: [
+      {
+        group_key: "agent:9",
+        agent_id: 9,
+        agent_name: "Unavailable Agent",
+        agent_available: false,
+        agent_deleted: false,
+        last_activity_time: 0,
+        matched_conversation: false,
+      },
+    ],
+    pinned_items: [],
+    included_items: [],
+    next_cursor: null,
+  });
+  vi.spyOn(conversationService, "getAgentGroupConversations").mockResolvedValue({
+    items: [],
+    pinned_items: [],
+    next_cursor: null,
+  });
+
+  renderHistory();
+
+  const group = await screen.findByRole("button", { name: /Unavailable Agent/ });
+  expect(group).toHaveTextContent("chat.threadList.agentUnavailable");
+  expect(group).not.toHaveTextContent("common.deletedAgentSuffix");
+});
+
+it("forwards the deleted group meta when opening a history conversation", async () => {
+  const onHistoryAgentSelected = vi.fn();
+  vi.spyOn(conversationService, "getAgentGroups").mockResolvedValue({
+    items: [
+      {
+        group_key: "agent:8",
+        agent_id: 8,
+        agent_name: "Deleted Agent",
+        agent_available: false,
+        agent_deleted: true,
+        last_activity_time: 0,
+        matched_conversation: false,
+      },
+    ],
+    pinned_items: [],
+    included_items: [],
+    next_cursor: null,
+  });
+  vi.spyOn(conversationService, "getAgentGroupConversations").mockResolvedValue({
+    items: [
+      {
+        conversation_id: 285,
+        conversation_title: "History 285",
+        agent_id: 8,
+        create_time: 285,
+        update_time: 285,
+        last_activity_time: 285,
+      },
+    ],
+    pinned_items: [],
+    next_cursor: null,
+  });
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  queryClients.push(client);
+  render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <AgentHistoryViewport enabled>
+          <AgentHistoryList
+            searchQuery=""
+            onHistoryAgentSelected={onHistoryAgentSelected}
+          />
+        </AgentHistoryViewport>
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: /Deleted Agent/ }));
+  const row = await screen.findByText("History 285");
+  fireEvent.click(row.closest("button")!);
+
+  await waitFor(() =>
+    expect(onHistoryAgentSelected).toHaveBeenCalledWith(8, {
+      agentName: "Deleted Agent",
+      agentDeleted: true,
+    })
+  );
+});

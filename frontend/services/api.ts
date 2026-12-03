@@ -158,6 +158,9 @@ export const API_ENDPOINTS = {
     list: `${API_BASE_URL}/agent/list`,
     listPage: `${API_BASE_URL}/agent/list/page`,
     publishedList: `${API_BASE_URL}/agent/published_list`,
+    publishedDiscovery: `${API_BASE_URL}/agent/published_list/page`,
+    publishedDetail: (agentId: number) =>
+      `${API_BASE_URL}/agent/${agentId}/published`,
     delete: `${API_BASE_URL}/agent`,
     stop: (runId: string | number) =>
       `${API_BASE_URL}/agent/stop/${encodeURIComponent(String(runId))}`,
@@ -612,8 +615,10 @@ export const API_ENDPOINTS = {
     deleteFile: (skillName: string, filePath: string) =>
       `${API_BASE_URL}/skills/${skillName}/files/${filePath}`,
     files: (skillName: string) => `${API_BASE_URL}/skills/${skillName}/files`,
-    fileContent: (skillName: string, filePath: string) =>
-      `${API_BASE_URL}/skills/${skillName}/files/${filePath}`,
+    fileContent: (skillName: string, filePath: string) => {
+      const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+      return `${API_BASE_URL}/skills/${skillName}/files/${encodedPath}`;
+    },
     instanceList: `${API_BASE_URL}/skills/instance/list`,
     instanceUpdate: `${API_BASE_URL}/skills/instance/update`,
     scan: `${API_BASE_URL}/skills/scan_skill`,

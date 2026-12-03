@@ -429,6 +429,15 @@ class TestMonitoringManager:
             assert attributes["llm.operation.name"] == "test_op"
             assert attributes[OPENINFERENCE_SPAN_KIND] == OPENINFERENCE_SPAN_KIND_LLM
 
+            with patch("sdk.nexent.monitor.monitoring.Status") as status, pytest.raises(ValueError):
+                with manager.trace_llm_request("test_op", "gpt-4"):
+                    raise ValueError("Provider rejected API key=synthetic-provider-key")
+
+            span_options = manager._tracer.start_as_current_span.call_args.kwargs
+            assert span_options["record_exception"] is False
+            assert span_options["set_status_on_exception"] is False
+            assert status.call_args.args[1] == "Provider rejected API key=[redacted]"
+
     @patch('sdk.nexent.monitor.monitoring.trace')
     def test_trace_llm_request_summarizes_input_payload(self, mock_trace):
         """LLM input.value uses the same bounded payload policy as other spans."""
@@ -2020,6 +2029,30 @@ class TestEnqueueClientMonitoringRecord:
         _mod._monitoring_operation.set("title_generation")
         _mod._monitoring_display_name.set("MyModel")
         _mod._monitoring_capacity_snapshot.set(None)
+
+    def test_provider_failure_stores_redacted_message(self):
+        error = ValueError("Provider echoed synthetic-provider-key")
+        error.request = Mock(headers={"Authorization": "Bearer synthetic-provider-key"})
+        mock_buffer = MagicMock(is_enabled=True)
+
+        with patch("sdk.nexent.monitor.monitoring.get_monitoring_buffer", return_value=mock_buffer):
+            _enqueue_client_monitoring_record(
+                model_name="test-model",
+                model_type="llm",
+                request_duration_ms=500,
+                ttft_ms=None,
+                input_tokens=0,
+                output_tokens=0,
+                total_tokens=0,
+                generation_rate=0.0,
+                is_streaming=False,
+                error=error,
+            )
+
+        record = mock_buffer.add_record.call_args.args[0]
+        assert record["error_type"] == "ValueError"
+        assert record["error_message"] == "Provider echoed [redacted]"
+        assert "synthetic-provider-key" not in str(record)
 
     def test_full_record_fields(self):
         mock_buffer = MagicMock()

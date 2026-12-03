@@ -70,6 +70,7 @@ import { getVisibleThreadIds } from "./visible-thread-ids";
 import { getVisibleAgentThreads } from "./thread-list-visibility";
 import { hoistPinnedThreads, usePinnedThreads } from "./thread-pins";
 import { AgentHistoryList, AgentHistoryViewport } from "./agent-history-list";
+import type { HistoryAgentSelectionMeta } from "../deletedAgentHistory";
 import { ConversationRunIndicator } from "@/components/common/ConversationRunIndicator";
 import {
   ConversationRunIndicatorsContext,
@@ -594,7 +595,10 @@ interface ThreadListProps {
   serverConversationIds?: ReadonlyMap<string, string>;
   activeThreadId?: string;
   generatedTitles?: ReadonlyMap<string, string>;
-  onHistoryAgentSelected?: (agentId: number) => void;
+  onHistoryAgentSelected?: (
+    agentId: number,
+    meta?: HistoryAgentSelectionMeta
+  ) => void;
   onRenameSuccess?: RenameSuccessHandler;
   searchQuery?: string;
   newChatDesign?: boolean;
@@ -751,7 +755,10 @@ interface ThreadListItemsProps {
   visibleThreadIds: string[];
   activeThreadId?: string;
   generatedTitles?: ReadonlyMap<string, string>;
-  onHistoryAgentSelected?: (agentId: number) => void;
+  onHistoryAgentSelected?: (
+    agentId: number,
+    meta?: HistoryAgentSelectionMeta
+  ) => void;
   onRenameSuccess?: RenameSuccessHandler;
   searchQuery?: string;
   newChatDesign: boolean;
@@ -1377,7 +1384,10 @@ const ThreadListSkeleton: FC = () => {
 
 interface ThreadListItemProps {
   generatedTitles?: ReadonlyMap<string, string>;
-  onHistoryAgentSelected?: (agentId: number) => void;
+  onHistoryAgentSelected?: (
+    agentId: number,
+    meta?: HistoryAgentSelectionMeta
+  ) => void;
   onRenameSuccess?: RenameSuccessHandler;
   newChatDesign?: boolean;
 }
@@ -1444,7 +1454,10 @@ const ThreadListItem: FC<
 
 interface ThreadListItemContentProps {
   generatedTitles?: ReadonlyMap<string, string>;
-  onHistoryAgentSelected?: (agentId: number) => void;
+  onHistoryAgentSelected?: (
+    agentId: number,
+    meta?: HistoryAgentSelectionMeta
+  ) => void;
   onRenameSuccess?: RenameSuccessHandler;
   variant?: "agent" | "time";
   newChatDesign: boolean;

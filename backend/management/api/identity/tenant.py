@@ -19,10 +19,10 @@ from management.services.permission.identity.tenants import (
     create_tenant,
     get_tenant_info_for_user,
     get_tenants_paginated_for_user,
-    update_tenant_info,
+    update_tenant_info_for_user,
     delete_tenant,
 )
-from management.services.permission.identity.session import get_current_user_context, get_current_user_id
+from management.services.permission.identity.session import get_current_user_context
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tenants", tags=["tenants"])
@@ -43,8 +43,10 @@ async def create_tenant_endpoint(
         JSONResponse: Created tenant information
     """
     try:
-        # Get current user ID from token
-        user_id, operator_tenant_id = get_current_user_id(authorization)
+        # Get verified identity; only super administrators may create tenants
+        user_id, operator_tenant_id, role = get_current_user_context(authorization)
+        if not has_any_role(role, SU_ROLES):
+            raise ForbiddenError("Only super administrators can create tenants")
 
         # Create tenant
         tenant_info = create_tenant(
@@ -80,6 +82,8 @@ async def create_tenant_endpoint(
     except ValidationError as exc:
         logger.warning(f"Tenant creation validation error: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
     except Exception as exc:
         logger.error(f"Unexpected error during tenant creation: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to create tenant")
@@ -182,11 +186,18 @@ async def update_tenant_endpoint(
         JSONResponse: Updated tenant information
     """
     try:
-        # Get current user ID from token
-        user_id, operator_tenant_id = get_current_user_id(authorization)
+        # Get verified identity; role and tenant-scoped authorization is
+        # enforced by the service layer (SU: any tenant, ADMIN: own tenant).
+        user_id, operator_tenant_id, role = get_current_user_context(authorization)
 
         # Update tenant
-        updated_tenant = update_tenant_info(tenant_id=tenant_id, tenant_name=request.tenant_name, updated_by=user_id)
+        updated_tenant = update_tenant_info_for_user(
+            tenant_id=tenant_id,
+            tenant_name=request.tenant_name,
+            requester_tenant_id=operator_tenant_id,
+            requester_role=role,
+            updated_by=user_id,
+        )
 
         logger.info(f"Updated tenant {tenant_id} by user {user_id}")
 
@@ -207,6 +218,8 @@ async def update_tenant_endpoint(
     except ValidationError as exc:
         logger.warning(f"Tenant update validation error: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
     except UnauthorizedError as exc:
         logger.warning(f"Unauthorized tenant update attempt: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))

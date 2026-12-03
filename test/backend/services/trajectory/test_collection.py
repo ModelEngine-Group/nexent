@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Whole-result aggregation and membership snapshots with isolated collaborators."""
+"""Whole-result aggregation and fresh list pages with isolated collaborators."""
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -86,7 +86,7 @@ def service():
     return instance
 
 
-def test_aggregate_is_not_page_dependent_and_query_members_are_fixed(service):
+def test_aggregate_is_not_page_dependent_and_new_pages_use_current_records(service):
     actor = Actor("admin", "t", "OPS")
     first = records(
         service, actor, {}, page_size=1, sort_by="duration_ms", sort_order="asc"
@@ -96,21 +96,20 @@ def test_aggregate_is_not_page_dependent_and_query_members_are_fixed(service):
     assert first["summary"]["duration"]["mean_ms"] == 10
     assert first["summary"]["duration"]["p90_ms"] == 18
     assert first["summary"]["ttft"]["p50_ms"] == 2
-    meta = service.archive.manifest.return_value
-    meta["runs"].append(
-        {**meta["runs"][0], "trajectory_id": str(uuid4()), "publication_no": 4}
-    )
-    meta["publication_no"] = 4
-    second = records(
-        service, actor, {}, query_id=first["query_id"], page=2, page_size=1
-    )
+    assert "query_id" not in first
+    second = records(service, actor, {}, page=2, page_size=1)
     assert second["total"] == 3
     assert second["summary"]["duration"] == first["summary"]["duration"]
-    fresh = records(service, actor, {})
-    assert fresh["total"] == 4
-    meta["cleanup_version"] += 1
-    with pytest.raises(QueryError, match="snapshot_reset"):
-        records(service, actor, {}, query_id=first["query_id"])
+
+    meta = service.archive.manifest.return_value
+    meta["runs"].append(
+        {**meta["runs"][0], "trajectory_id": str(uuid4()), "turn_no": 4, "publication_no": 4}
+    )
+    meta["publication_no"] = 4
+    fresh = records(service, actor, {}, page=2, page_size=1)
+    assert fresh["total"] == 4 and len(fresh["items"]) == 1
+    assert fresh["summary"]["duration"]["sample_count"] == 4
+    assert service.catalog.candidates.call_count == 3
 
 
 def test_model_and_child_id_filtering_empty_values(service):
@@ -156,6 +155,26 @@ def test_missing_agent_display_name_never_uses_id_or_another_tenant(service, nam
     assert all(row["root_agent_name"] is None for row in result["items"])
 
 
+def test_deleted_root_agent_keeps_display_name_and_is_flagged(service):
+    service.catalog.agent_names.return_value = {("t", "7"): "Removed Agent"}
+    service.catalog.agent_deleted.return_value = {("t", "7")}
+
+    result = records(service, Actor("admin", "t", "OPS"), {})
+
+    assert result["items"]
+    assert all(row["root_agent_name"] == "Removed Agent" for row in result["items"])
+    assert all(row["root_agent_deleted"] is True for row in result["items"])
+
+
+def test_live_root_agent_is_not_flagged_deleted(service):
+    service.catalog.agent_names.return_value = {("t", "7"): "Live Agent"}
+    service.catalog.agent_deleted.return_value = set()
+
+    result = records(service, Actor("admin", "t", "OPS"), {})
+
+    assert all(row["root_agent_deleted"] is False for row in result["items"])
+
+
 def test_old_archive_root_version_stays_unknown(service):
     result = records(service, Actor("admin", "t", "OPS"), {})
     assert all(row["root_agent_version_no"] is None for row in result["items"])
@@ -180,12 +199,8 @@ def test_foreign_scope_and_revoked_actor_are_rejected(service):
     assert exc.value.status == 403
 
 
-def test_expired_query_and_budget_never_return_partial_totals(service):
+def test_collection_budget_never_returns_partial_totals(service):
     actor = Actor("admin", "t", "OPS")
-    data = records(service, actor, {})
-    service.queries.entries.clear()
-    with pytest.raises(QueryError, match="snapshot_reset"):
-        records(service, actor, {}, query_id=data["query_id"])
     service.seconds = -1
     with pytest.raises(QueryError) as exc:
         records(service, actor, {})
@@ -284,7 +299,7 @@ def test_conversation_and_placeholder_availability(service, state, expected, act
         service.load.assert_not_called()
 
 
-def test_unarchived_placeholder_survives_publication_until_query_refresh(service):
+def test_next_list_read_includes_previously_unarchived_execution(service):
     actor = Actor("admin", "t", "OPS")
     meta = service.archive.manifest.return_value
     meta["runs"][:] = meta["runs"][:1]
@@ -299,12 +314,9 @@ def test_unarchived_placeholder_survives_publication_until_query_refresh(service
     run["publication_no"] = 1
     run["capture_state"] = "ready"
     meta["publication_no"] = 1
-    old = records(service, actor, {}, query_id=first["query_id"])
-    assert old["items"][0]["availability"] == "unarchived"
-    assert old["items"][0]["trajectory_id"] is None
-    assert old["summary"]["duration"]["sample_count"] == 0
-    service.load.assert_not_called()
     refreshed = records(service, actor, {})
+    assert first["items"][0]["trajectory_id"] is None
+    assert first["summary"]["duration"]["sample_count"] == 0
     assert refreshed["items"][0]["availability"] == "available"
     assert refreshed["items"][0]["trajectory_id"] == run["trajectory_id"]
     assert refreshed["summary"]["duration"]["sample_count"] == 1

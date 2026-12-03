@@ -8,7 +8,7 @@ vi.mock("@assistant-ui/react", async (importOriginal) => ({
     selector({ message: { content: [] } }),
 }));
 vi.mock("../../app/[locale]/newchat/ui/sources-panel-context", () => ({
-  useSourcesPanel: () => ({ setSources: vi.fn(), setOpen: vi.fn() }),
+  useSourcesPanelActions: () => ({ open: vi.fn() }),
 }));
 import { ToolFallback } from "../../app/[locale]/newchat/ui/tool-fallback";
 it.each([true, false])(
@@ -28,8 +28,38 @@ it.each([true, false])(
       />
     );
     fireEvent.click(screen.getByRole("button", { name: "Used tool: mcp" }));
-    expect(screen.getAllByText("Exact result").length).toBeGreaterThan(0);
-    if (isError) expect(screen.getByText("Error:")).toBeVisible();
-    else expect(screen.queryByText("Error:")).toBeNull();
+    expect(screen.getAllByText("Exact result")).toHaveLength(1);
+    if (isError) {
+      expect(screen.getByText("Error:")).toBeVisible();
+      expect(screen.queryByText("Result:")).toBeNull();
+    } else {
+      expect(screen.queryByText("Error:")).toBeNull();
+      expect(screen.getByText("Result:")).toBeVisible();
+    }
   }
 );
+
+it("keeps partial output and a distinct error in their own sections", () => {
+  render(
+    <ToolFallback
+      {...({
+        toolName: "upload_to_s3",
+        toolCallId: "id",
+        args: {},
+        argsText: "{}",
+        result: "  before failure\n",
+        isError: true,
+        status: { type: "incomplete", reason: "error", error: "Upload failed" },
+      } as any)}
+    />
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Used tool: upload_to_s3" })
+  );
+  expect(screen.getByText("Result:").nextSibling?.textContent).toBe(
+    "  before failure\n"
+  );
+  expect(screen.getByText("Error:").nextSibling).toHaveTextContent(
+    "Upload failed"
+  );
+});

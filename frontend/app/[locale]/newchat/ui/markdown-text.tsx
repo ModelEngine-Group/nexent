@@ -2,7 +2,7 @@
 
 "use client";
 
-import { getSourceLabel } from "@/lib/source";
+import { getAidpImageMarkerKey, getSourceLabel } from "@/lib/source";
 
 import "@assistant-ui/react-markdown/styles/dot.css";
 
@@ -345,17 +345,15 @@ const VerifiedMarkdownImage: FC<React.ComponentProps<"img">> = ({
           typeof part.url === "string"
       )
     : [];
-  const markerMatch = imageSrc?.match(
-    /\/__aidp_image__\/([a-z]+\d+)(?:[?#].*)?$/i
-  );
-  if (markerMatch) {
+  const imageKey = getAidpImageMarkerKey(imageSrc);
+  if (imageKey) {
     const contentImage = trustedImages.find(
-      (image) => image.imageKey === markerMatch[1]
+      (image) => image.imageKey === imageKey
     );
     const image =
       contentImage ??
       (messageId
-        ? searchImagesRegistry.get(messageId)?.get(markerMatch[1])
+        ? searchImagesRegistry.get(messageId)?.get(imageKey)
         : undefined);
     if (!image) return null;
     return (

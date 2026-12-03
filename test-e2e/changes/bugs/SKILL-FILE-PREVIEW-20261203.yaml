@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: SKILL-FILE-PREVIEW-20261203
+  change_type: bugfix
+  bug_id: SKILL-FILE-PREVIEW-20261203
+  title: Show Skill files before loading script contents
+  description: Keep the read-only Skill file list responsive by deferring script reads until selection.
+  observed_behavior: The detail modal waits for every previewable file request before displaying the file list.
+  expected_behavior: The list appears when enumeration finishes. SKILL.md remains the default preview, and other files load on selection.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Existing file tree normalization and Skill file API Cases do not assert when the frontend requests file contents.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-074, V5-UT-FE-023]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - frontend/tests/component/skillDetailContent.test.tsx
+    - frontend/tests/component/skillFileContent.test.tsx
+    - frontend/tests/component/blockedSelectedSkills.test.tsx
+    behaviors:
+    - Display the file list while the guide is still loading and read other files only after selection.
+    - Reuse successful previews and in-flight reads, and keep late results attached to their own files.
+    - Preserve metadata fallback and unsupported-file feedback, and let users retry failed reads.
+    reason: The React component suite exercises the file list and preview interactions with controlled service responses.
+  no_case_change_reason: The existing HTTP and file tree contracts are unchanged. Component assertions directly observe the timing of calls and rendered states without requiring a separate deployment.
+  notes: >-
+    Design in nexent-doc/docs/Developing/skill-file-preview/design.md.
+    F-074 covers the file APIs and UT-FE-023 covers file tree normalization.
+    The read-only modal is shared by My Skill and Agent configuration. Repository listing snapshots
+    and the draft editor use different paths.

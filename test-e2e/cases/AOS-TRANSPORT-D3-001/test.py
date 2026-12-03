@@ -991,6 +991,8 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
 
     def get_file_url(key, bucket):
         signed_files.append((key, bucket))
+        if key.endswith(".png"):
+            return True, "https://storage.invalid/" + key + "?signature=" + "x" * 800
         return True, "https://storage.invalid/fresh-evaluation-link"
 
     monkeypatch.setattr(minio_client, "get_file_url", get_file_url)
@@ -1214,7 +1216,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         def provider_call(scope, limit):
             return scope, limit
 
-        sdk = SimpleNamespace(create_mcp_tool=lambda _: SimpleNamespace(forward=provider_call))
+        sdk = SimpleNamespace(observer=info.observer, create_mcp_tool=lambda _: SimpleNamespace(forward=provider_call))
         for name, expected in (
             ("catalog_lookup", ("private-tool-default", 8)), ("skill_lookup", ("private-skill-tool-value", 9)),
         ):
@@ -1283,9 +1285,11 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         assert host["allowed_tools"] == {"catalog_lookup": "catalog_lookup", "skill_lookup": "skill_lookup"}
         assert info.user_context["user_id"] == "user-a"
         assert "attachments/user-a/report.txt" in info.query
+        assert info.query.endswith(case.query)
+        assert all(f"attachments/user-a/{name}" in info.query for name in image_names)
         assert "fresh-evaluation-link" in info.history[0].content
         assert "earlier" in info.history[0].content
-        assert info.minio_files[0]["url"] == "s3://bucket/attachments/user-a/report.txt"
+        assert [file["name"] for file in info.minio_files] == [*image_names, "report.txt"]
         access = info.agent_config.tools[0].metadata["validate_url_access"]
         access(["s3://bucket/attachments/user-a/allowed.txt"])
         with pytest.raises(PermissionError):
@@ -1324,9 +1328,14 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
                build_local_tool(derived_aidp, "zh", None, None)],
     )
     monkeypatch.setattr(evaluation_snapshot, "get_model_records", lambda _filters, _tenant: [record])
-    case = EvaluationAgentRun(agent_id=7, version_no=2, query="question", conversation_id=-42)
+    image_names = [f"photo-{index}.png" for index in range(16)] + ["photo-9070.png"]
+    image_files = [
+        {"name": name, "url": f"s3://bucket/attachments/user-a/{name}", "presigned_url": "stale-link"}
+        for name in image_names
+    ]
+    case = EvaluationAgentRun(agent_id=7, version_no=2, query="question " + "q" * 11000, conversation_id=-42)
     request_input = evaluation_snapshot.build_evaluation_input(
-        case.query, None, [SimpleNamespace(role="user", content="earlier", minio_files=[{
+        case.query, image_files, [SimpleNamespace(role="user", content="earlier", minio_files=[{
             "name": "report.txt", "url": "s3://bucket/attachments/user-a/report.txt",
             "presigned_url": "previous-link-from-history",
         }])], "user-a", "tenant-a",
@@ -1372,7 +1381,8 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
             {"type": "thought", "content": "step"}, {"type": "final_answer", "content": "answer"},
         ]
         assert "only-in-runtime" not in result.model_dump_json()
-        assert signed_files == [("attachments/user-a/report.txt", "bucket")]
+        expected_signatures = [(f"attachments/user-a/{name}", "bucket") for name in [*image_names, "report.txt"]]
+        assert signed_files == expected_signatures
         invalid_parallel = prepared.model_copy(deep=True)
         parallel_binding = next(tool for tool in invalid_parallel.resource.tools if tool.tool_id == "parallel_executor")
         parallel_binding.parameters["default_timeout_seconds"] = 0
@@ -1381,12 +1391,12 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         assert invalid.value.status_code == 422
         assert "AGENTOS_RESOURCE_UNSUPPORTED" in invalid.value.content.decode()
         assert invocations == [("user-a", "tenant-a", -42)]
-        assert len(signed_files) == 2
+        assert signed_files == expected_signatures * 2
         with pytest.raises(RuntimeUpstreamError) as foreign_attachment:
             await agentos.run_prepared_evaluation(prepared, "user-b", "tenant-a")
         assert foreign_attachment.value.status_code == 403
         assert "AGENTOS_ATTACHMENT_FORBIDDEN" in foreign_attachment.value.content.decode()
-        assert len(signed_files) == 2
+        assert signed_files == expected_signatures * 2
         with pytest.raises(RuntimeUpstreamError) as refused:
             await agentos.run_prepared_evaluation(prepared, "user-a", "tenant-b")
         assert refused.value.status_code == 404
@@ -1653,7 +1663,9 @@ async def _assert_run_lifecycle_over_signed_http(monkeypatch):
 async def _assert_runtime_legacy_ingress_and_lifecycle(monkeypatch):
     from unittest.mock import patch
     from contracts.agentos import OPERATIONS_BY_PATH
-    with patch("nexent.core.nlp.stopwords.load_stopwords"):
+    # These assertions probe the real router. The case does not own a trajectory archive.
+    with patch("nexent.core.nlp.stopwords.load_stopwords"), \
+            patch("runtime.trajectory.configure_runtime_trajectory", return_value=None):
         from runtime.api.application import app
     retired = ["/internal/agentos/v1/compat/agent/" + leaf for leaf in
                ("run", "conversation-run", "stop", "debug-stop", "evaluation-case", "background", "inspect")]
@@ -2009,6 +2021,15 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
 
         monkeypatch.setattr(agentos, "start_prepared_run", start_then_drop_ack)
         monkeypatch.setattr(automation, "_agentos_client", lambda: agentos)
+        def source_conversation(conversation_id, *, user_id, tenant_id):
+            assert (conversation_id, user_id, tenant_id) == (42, actor.user_id, actor.tenant_id)
+            return {"selected_model_id": 53}
+
+        def validate_model(model_id, tenant_id):
+            assert (model_id, tenant_id) == (53, actor.tenant_id)
+
+        monkeypatch.setattr(automation, "get_conversation", source_conversation)
+        monkeypatch.setattr(automation, "validate_selected_model", validate_model)
         monkeypatch.setattr(automation, "prepare_conversation_snapshot", prepare_automation)
         monkeypatch.setattr(automation, "validate_bindings_available", AsyncMock(return_value={"available": True}))
         def append_prompt(conversation_id, prompt, user_id, tenant_id, *, run_id):
@@ -2504,6 +2525,8 @@ async def _assert_public_prepared_turn_over_signed_http(
         })
     llm = {"model_id": 11, "alias": "demo", "revision": "revision"}
     if use_workbench:
+        if requested_model_id is not None:
+            llm["model_id"] = requested_model_id
         llm["conversation_parameters"] = {"temperature": 0.4}
     snapshot = PreparedAgentRun.model_validate({
         **reference.model_dump(), "mode": "nexent", "input": {"query": "test"}, "language": "zh" if raw_new else "en",
@@ -2563,8 +2586,9 @@ async def _assert_public_prepared_turn_over_signed_http(
                     "index_names": ["kb-one"], "document_paths": ["report.txt"],
                 }
             assert turn["automation"] == {
-                # Automation retains an explicit request; otherwise the Agent selects its model.
-                "agent_id": 7, "agent_version_no": 2, "model_id": requested_model_id,
+                # Workbench stages the effective snapshot model. Native retains its explicit override.
+                "agent_id": 7, "agent_version_no": 2,
+                "model_id": llm["model_id"] if use_workbench else requested_model_id,
                 "tool_params": automation_params,
                 "has_attachments": False,
             }
@@ -2625,6 +2649,9 @@ async def _assert_public_prepared_turn_over_signed_http(
     monkeypatch.setattr(prepared_turn, "get_conversation", lambda *_args, **_kwargs: {
         "knowledge_scope": config.knowledge_scope.model_dump(mode="json") if native_scope else None,
     })
+    from management.services.automation import confirmation
+
+    monkeypatch.setattr(confirmation, "previous_automation_invitation", lambda *_: None)
     if use_workbench:
         from management.services.agent import workbench
 
@@ -3575,7 +3602,7 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
         assert scope == {"agent_id": 7, "user_id": actor.user_id, "tenant_id": actor.tenant_id}
         return SimpleNamespace(content={"text": "Verified editable draft"})
 
-    monkeypatch.setattr(creator_run, "_build_verified_bound_resources_context", verified)
+    monkeypatch.setattr(creator_run, "build_verified_bound_resources_context", verified)
     record = saved_llm_record(monkeypatch, {
         "model_id": 11, "tenant_id": actor.tenant_id, "model_type": "llm", "model_factory": "openai",
         "delete_flag": "N", "display_name": "creator", "model_name": "demo", "model_repo": None,

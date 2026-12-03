@@ -13,7 +13,7 @@ import { fetchWithAuth, getAuthHeaders } from "@/lib/auth";
 import { convertParamType } from "@/lib/utils";
 import log from "@/lib/logger";
 import { extractFilenameFromContentDisposition } from "@/lib/downloadFilename";
-import type { Agent } from "@/types/agentConfig";
+import type { Agent, AgentDiscoveryPage, AgentDiscoveryRequest, PublishedAgent } from "@/types/agentConfig";
 import yaml from "js-yaml";
 import type { SkillFileNode } from "@/types/skill";
 import type { TagResourcePredicate } from "@/types/tagManagement";
@@ -473,6 +473,56 @@ export const fetchPublishedAgentList = async () => {
   }
 };
 
+export async function fetchAgentDiscoveryPage(
+  { tab, page, pageSize, search, agentIds }: AgentDiscoveryRequest,
+  signal?: AbortSignal
+): Promise<AgentDiscoveryPage> {
+  const params = new URLSearchParams({
+    tab,
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  if (search?.trim()) params.set("search", search.trim());
+  for (const agentId of agentIds ?? []) params.append("agent_id", String(agentId));
+  const response = await fetchWithErrorHandling(
+    `${API_ENDPOINTS.agent.publishedDiscovery}?${params}`,
+    { headers: getAuthHeaders(), signal }
+  );
+  const result: { items: Omit<PublishedAgent, "id">[]; total: number } =
+    await response.json();
+  return {
+    total: result.total,
+    items: result.items.map((item) => ({ ...item, id: String(item.agent_id) })),
+  };
+}
+
+export async function fetchPublishedAgentForChat(
+  agentId: number,
+  signal?: AbortSignal
+): Promise<Agent | null> {
+  try {
+    const response = await fetchWithErrorHandling(API_ENDPOINTS.agent.publishedDetail(agentId), {
+      headers: getAuthHeaders(),
+      signal,
+    });
+    const { group_ids, ...agent }: Omit<PublishedAgent, "group_ids"> & {
+      group_ids?: number[];
+    } = await response.json();
+    return {
+      ...agent,
+      id: String(agent.agent_id),
+      model: agent.model_name ?? "",
+      max_step: 8,
+      provide_run_summary: false,
+      tools: [],
+      ...(Array.isArray(group_ids) ? { group_ids } : {}),
+    };
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 404) return null;
+    throw error;
+  }
+}
+
 /**
  * update tool config
  * @param toolId tool id
@@ -670,7 +720,8 @@ export interface UpdateAgentInfoPayload {
     config_values?: Record<string, unknown>;
   }>;
   related_agent_ids?: number[];
-  related_agents?: { agent_id: number; version_no: number }[];
+  related_agents?: { agent_id: number; version_no: number | null }[];
+  expected_related_agents?: { agent_id: number; version_no: number | null }[];
   related_external_agent_ids?: number[];
   ingroup_permission?: string;
   greeting_message?: string;
@@ -1106,7 +1157,12 @@ export const searchAgentInfo = async (
     });
 
     if (!response.ok) {
-      throw new Error(`Request failed: ${response.status}`);
+      // Keep the HTTP status so callers can distinguish a deleted Agent (404).
+      const error = new Error(
+        `Request failed: ${response.status}`
+      ) as Error & { status?: number };
+      error.status = response.status;
+      throw error;
     }
 
     const data = await response.json();
@@ -1230,6 +1286,7 @@ export const searchAgentInfo = async (
       success: false,
       data: null,
       message: "agentConfig.agents.detailsFetchFailed",
+      status: (error as { status?: number })?.status,
     };
   }
 };
@@ -2016,9 +2073,8 @@ export const fetchSkillFileContent = async (
   content: string;
   encoding?: string;
 }> => {
-  const encodedPath = encodeURIComponent(filePath);
   const response = await fetch(
-    `${API_ENDPOINTS.skills.fileContent(skillName, encodedPath)}`,
+    API_ENDPOINTS.skills.fileContent(skillName, filePath),
     {
       headers: getAuthHeaders(),
     }

@@ -62,7 +62,9 @@ case:
       identity/target and classify list/pin routes without configuration writes.
     expected: Standalone workbench_config stays null with version zero; configured
       Workbench rows retain their exact config and revision; public creator histories
-      are owner-scoped and appear only in the appropriate list.
+      are owner-scoped. Standalone NL2Agent is absent from Workbench history, counts,
+      pins and ordinary Agent-chat history. Configured creators and standalone
+      NL2Skill remain visible in Workbench history and pins.
   - order: 7
     action: Initialize public creator identities using SQL on fresh/existing deployments;
       replay concurrently, inject seed failure and execute history migration with
@@ -154,6 +156,8 @@ case:
   - id: AC-06
     description: Public creator histories restore independently of Workbench configuration
       and preserve persisted configuration/revision on creation and continuation.
+      Workbench lists, counts and pins omit standalone NL2Agent while retaining
+      configured creators and standalone NL2Skill.
     steps:
     - 6
     expected_results:

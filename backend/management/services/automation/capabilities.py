@@ -2,7 +2,7 @@
 import re
 from typing import Any, Dict, Iterable, List, Optional
 
-from management.services.automation.agent_identity import resolve_agent_display_names
+from management.services.automation.agent_identity import resolve_agent_identities
 from contracts.automation import CapabilityBinding, CapabilityResolution, CapabilityType
 
 
@@ -151,10 +151,11 @@ async def resolve_agent_capabilities(
     if not matched:
         matched = all_bindings[:10]
 
-    agent_display_name = resolve_agent_display_names(
+    agent_names, deleted_references = resolve_agent_identities(
         [(agent_id, version_no)],
         tenant_id,
-    ).get((agent_id, version_no))
+    )
+    agent_display_name = agent_names.get((agent_id, version_no))
 
     return CapabilityResolution(
         matched_capabilities=matched[:20],
@@ -169,6 +170,7 @@ async def resolve_agent_capabilities(
             "skills_count": len(skill_bindings),
             "managed_agents_count": len(worker_bindings),
             "external_a2a_agents_count": len(a2a_bindings),
+            "agent_deleted": (agent_id, version_no) in deleted_references,
         },
         executable=len(missing) == 0,
     )

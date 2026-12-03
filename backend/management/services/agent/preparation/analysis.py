@@ -2,8 +2,9 @@
 """Compile analysis tool model selections without constructing adapters."""
 
 from contracts.agentos import AnalysisToolBinding, EvaluationAnalysisTool, FileToolDescription, RevisionedModelBinding
+from contracts.errors.exceptions import RunModelControlsError
 from infrastructure.agent_model_config import model_record_revision
-from management.services.model.adapter import _fetch_slot_config
+from management.services.model.adapter import SelectedModelNotFoundError, _fetch_slot_config
 from nexent.core.agents.contracts.config import ToolConfig
 
 
@@ -15,7 +16,10 @@ def prepare_analysis_tool(tool: ToolConfig, tenant_id: str) -> bool:
     selected = params.get("selected_model_id")
     if selected is not None and type(selected) not in {int, str}:
         return False
-    record = _fetch_slot_config(tenant_id, selected, expected_type=kind.slot, slot_key=kind.slot)
+    try:
+        record = _fetch_slot_config(tenant_id, selected, expected_type=kind.slot, slot_key=kind.slot)
+    except SelectedModelNotFoundError as exc:
+        raise RunModelControlsError("analysis_model_not_available") from exc
     if record and (record.get("model_type") != kind.slot or not record.get("model_id")):
         return False
     model = RevisionedModelBinding(

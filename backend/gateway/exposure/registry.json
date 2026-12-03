@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-660-rows",
+  "revision": "generated-662-rows",
   "routes": [
     {
       "method": "GET",
@@ -707,6 +707,17 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/agent/published_list/page",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/agent.py",
+      "route_id": "route-20d4df7b08fa4dda",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/agent/regenerate_name",
       "transport": "http",
@@ -834,6 +845,17 @@
       "target": "management",
       "source": "backend/management/api/agent/agent.py",
       "route_id": "route-97b57d670ece76aa",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agent/{agent_id}/published",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/agent.py",
+      "route_id": "route-802a81989c95bf20",
       "credential_kinds": [
         "session"
       ]

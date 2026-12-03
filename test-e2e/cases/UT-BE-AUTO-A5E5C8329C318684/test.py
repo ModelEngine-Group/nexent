@@ -33,8 +33,10 @@ RUNTIME_LANES = {
     'sandbox',
     'background-service',
     'evaluation',
+    'evaluation-judge',
+    'memory-write',
 }
-CONFIG_LANES = {'control-io', 'background-service', 'evaluation', 'model-tool-io'}
+CONFIG_LANES = {'control-io', 'background-service', 'evaluation', 'model-tool-io', 'memory-read', 'memory-write'}
 MCP_LANES = {'control-io', 'background-service', 'model-tool-io'}
 
 
@@ -75,7 +77,11 @@ async def test_thread_lifecycle_configured_policies_and_isolation(caplog):
 
     _assert_policy(rt._policies['control-io'], 'control-io', 16, 32, 0, 2, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
     _assert_policy(rt._policies['sandbox'], 'sandbox', 200, 8, 0, 5, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
-    _assert_policy(rt._policies['evaluation'], 'evaluation', 6, 12, 0, 5, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
+    _assert_policy(rt._policies['evaluation'], 'evaluation', 6, 12, RUNTIME_AGENT_THREAD_QUEUE_TIMEOUT_SECONDS, 5,
+                   RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
+    _assert_policy(rt._policies['evaluation-judge'], 'evaluation-judge', 6, 12, 0, 5,
+                   RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
+    _assert_policy(rt._policies['memory-write'], 'memory-write', 8, 0, 0, 2, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
 
     agent_run = rt._policies['agent-run']
     assert agent_run.max_workers == RUNTIME_AGENT_THREAD_MAX_WORKERS
@@ -90,8 +96,7 @@ async def test_thread_lifecycle_configured_policies_and_isolation(caplog):
         RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
     )
 
-    for lane in ('control-io', 'model-tool-io', 'mcp-session', 'sandbox',
-                 'background-service', 'evaluation'):
+    for lane in RUNTIME_LANES:
         assert rt._policies[lane].shutdown_grace_seconds == RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
 
     cfg = config_thread_manager
@@ -102,6 +107,8 @@ async def test_thread_lifecycle_configured_policies_and_isolation(caplog):
     _assert_policy(cfg._policies['background-service'], 'background-service', 12, 8, 0, 5, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
     _assert_policy(cfg._policies['evaluation'], 'evaluation', 6, 12, 0, 5, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
     _assert_policy(cfg._policies['model-tool-io'], 'model-tool-io', 6, 16, 0, 5, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
+    _assert_policy(cfg._policies['memory-read'], 'memory-read', 16, 0, 0, 2, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
+    _assert_policy(cfg._policies['memory-write'], 'memory-write', 8, 0, 0, 2, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
     for lane in CONFIG_LANES:
         assert cfg._policies[lane].shutdown_grace_seconds == RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
 

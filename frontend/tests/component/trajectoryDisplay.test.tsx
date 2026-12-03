@@ -516,11 +516,15 @@ describe("trajectory page refresh", () => {
     );
     await waitFor(() =>
       expect(api.records.mock.calls.at(-1)?.[0]).toMatchObject({
+        tenant_id: "tenant",
+        id_query: "42",
+        sort_by: "duration_ms",
+        sort_order: "asc",
         page: 2,
-        query_id: "signed-query",
       })
     );
-    const next = recordsPage("refreshed-query");
+    expect(api.records.mock.calls.at(-1)?.[0]).not.toHaveProperty("query_id");
+    const next = recordsPage();
     next.items = [{ ...record, root_agent_name: "Refreshed Agent" }];
     next.summary.conversation_count = 31;
     api.records.mockResolvedValueOnce(next);
@@ -536,8 +540,8 @@ describe("trajectory page refresh", () => {
       sort_by: "duration_ms",
       sort_order: "asc",
       page: 1,
-      query_id: undefined,
     });
+    expect(api.records.mock.calls.at(-1)?.[0]).not.toHaveProperty("query_id");
     expect(
       screen.getByRole("textbox", { name: "trajectory.idSearch" })
     ).toHaveValue(" 42 ");
@@ -595,7 +599,6 @@ describe("trajectory page refresh", () => {
     expect(api.records).toHaveBeenCalledTimes(3);
     expect(api.records.mock.calls.at(-1)?.[0]).toMatchObject({
       tenant_id: "tenant",
-      query_id: undefined,
     });
   });
 });

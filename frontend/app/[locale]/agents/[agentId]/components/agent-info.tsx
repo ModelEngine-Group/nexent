@@ -520,6 +520,9 @@ export default function AgentInfo({ highFidelity = false }: AgentInfoProps) {
         resourceId={String(agentId ?? "")}
         definitions={tagDefinitions ?? []}
         canEdit={agentId !== null && !isReadOnly}
+        onSaved={() => {
+          void queryClient.invalidateQueries({ queryKey: ["agents"] });
+        }}
         onManageDefinitions={() => setTagManagementOpen(true)}
       />
       <TagDefinitionManagementModal

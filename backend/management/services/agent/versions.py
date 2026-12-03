@@ -13,10 +13,13 @@ from contracts.constants.constants import (
 )
 from contracts.errors.exceptions import ValidationError
 from contracts.roles import has_any_role, roles_from_record
+from infrastructure.rdb.client import get_db_session
 from management.db.a2a import repository as a2a_repository
 from management.db.agent.repository import (
     is_system_agent,
+    query_agent_info_by_ids,
     query_all_agent_info_by_tenant_id,
+    query_published_discovery_candidates,
 )
 from management.db.agent.version import (
     delete_agent_snapshot,
@@ -30,9 +33,15 @@ from management.db.agent.version import (
     insert_skill_snapshot,
     insert_tool_snapshot,
     insert_version,
+    lock_agent_versions,
     query_agent_draft,
+    pin_unversioned_draft_collaborators,
+    reject_collaborator_references,
+    require_collaborator_snapshots,
     query_agent_snapshot,
     query_agent_snapshots,
+    query_published_discovery_cards,
+    query_published_discovery_snapshots,
     query_version_lists,
     query_current_version_no,
     query_version_list,
@@ -42,6 +51,7 @@ from management.db.agent.version import (
     update_version,
     update_version_status,
 )
+from management.db.identity.conversation_agent_history_db import list_recent_conversation_agent_ids
 from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.db.model.repository import get_model_by_model_id, get_valid_model_ids
@@ -121,91 +131,88 @@ def publish_version_impl(
     """
     _ensure_system_agent_mutation_allowed(agent_id, tenant_id, allow_system)
 
-    # Get draft data
-    agent_draft, tools_draft, relations_draft = query_agent_draft(agent_id, tenant_id)
-    if not agent_draft:
-        raise ValueError("Agent draft not found")
+    with get_db_session() as session:
+        lock_agent_versions(session, agent_id, tenant_id, 0)
+        # Get draft data
+        agent_draft, tools_draft, relations_draft = query_agent_draft(agent_id, tenant_id, db_session=session)
+        if not agent_draft:
+            raise ValueError("Agent draft not found")
+        pin_unversioned_draft_collaborators(session, agent_id, tenant_id, user_id, relations_draft)
+        require_collaborator_snapshots(session, tenant_id, relations_draft)
 
+        publish_as_a2a = bool(agent_draft.get("is_a2a", False))
+        if publish_as_a2a:
+            validate_a2a_agent_name(agent_draft.get("name") or f"Agent-{agent_id}")
+        # Keep the existing unnamed publication fallback; validate every supplied name.
+        if agent_draft.get("name"):
+            validate_agent_name(agent_draft["name"])
 
-    publish_as_a2a = bool(agent_draft.get("is_a2a", False))
-    if publish_as_a2a:
-        validate_a2a_agent_name(agent_draft.get("name") or f"Agent-{agent_id}")
-    # Keep the existing unnamed publication fallback; validate every supplied name.
-    if agent_draft.get("name"):
-        validate_agent_name(agent_draft["name"])
+        # Calculate new version number
+        new_version_no = get_next_version_no(agent_id, tenant_id, db_session=session)
 
-    # Calculate new version number
-    new_version_no = get_next_version_no(agent_id, tenant_id)
+        # Prepare agent snapshot data
+        agent_snapshot = agent_draft.copy()
+        agent_snapshot.pop('version_no', None)
+        agent_snapshot.pop('current_version_no', None)
+        agent_snapshot['version_no'] = new_version_no
+        agent_snapshot['updated_by'] = user_id
+        _remove_audit_fields_for_insert(agent_snapshot)
 
-    # Prepare agent snapshot data
-    agent_snapshot = agent_draft.copy()
-    agent_snapshot.pop('version_no', None)
-    agent_snapshot.pop('current_version_no', None)
-    agent_snapshot['version_no'] = new_version_no
-    agent_snapshot['updated_by'] = user_id
-    _remove_audit_fields_for_insert(agent_snapshot)
+        # Insert agent snapshot
+        insert_agent_snapshot(agent_snapshot, db_session=session)
 
-    # Insert agent snapshot
-    insert_agent_snapshot(agent_snapshot)
+        # Insert tool snapshots
+        for tool in tools_draft:
+            tool_snapshot = tool.copy()
+            tool_snapshot.pop('version_no', None)
+            tool_snapshot['version_no'] = new_version_no
+            tool_snapshot['updated_by'] = user_id
+            _remove_audit_fields_for_insert(tool_snapshot)
+            insert_tool_snapshot(tool_snapshot, db_session=session)
 
-    # Insert tool snapshots
-    for tool in tools_draft:
-        tool_snapshot = tool.copy()
-        tool_snapshot.pop('version_no', None)
-        tool_snapshot['version_no'] = new_version_no
-        tool_snapshot['updated_by'] = user_id
-        _remove_audit_fields_for_insert(tool_snapshot)
-        insert_tool_snapshot(tool_snapshot)
+        # Insert relation snapshots with pinned child agent versions
+        for rel in relations_draft:
+            rel_snapshot = rel.copy()
+            rel_snapshot.pop('version_no', None)
+            rel_snapshot['version_no'] = new_version_no
+            rel_snapshot['updated_by'] = user_id
+            _remove_audit_fields_for_insert(rel_snapshot)
+            insert_relation_snapshot(rel_snapshot, db_session=session)
 
-    # Insert relation snapshots with pinned child agent versions
-    for rel in relations_draft:
-        child_id = rel['selected_agent_id']
-        child_version = query_current_version_no(child_id, tenant_id)
-        if child_version is None:
-            raise ValueError(
-                f"Sub-agent {child_id} has no published version; publish the sub-agent first."
-            )
-        rel_snapshot = rel.copy()
-        rel_snapshot.pop('version_no', None)
-        rel_snapshot['version_no'] = new_version_no
-        rel_snapshot['selected_agent_version_no'] = child_version
-        rel_snapshot['updated_by'] = user_id
-        _remove_audit_fields_for_insert(rel_snapshot)
-        insert_relation_snapshot(rel_snapshot)
+        # Get skill instances from draft (version_no=0)
+        skills_draft = skill_db_module.query_skill_instances_by_agent_id(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            version_no=0,
+            db_session=session,
+        )
 
-    # Get skill instances from draft (version_no=0)
-    skills_draft = skill_db_module.query_skill_instances_by_agent_id(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        version_no=0
-    )
+        # Insert skill instance snapshots
+        for skill in skills_draft:
+            skill_snapshot = skill.copy()
+            skill_snapshot.pop('version_no', None)
+            skill_snapshot['version_no'] = new_version_no
+            skill_snapshot['updated_by'] = user_id
+            _remove_audit_fields_for_insert(skill_snapshot)
+            insert_skill_snapshot(skill_snapshot, db_session=session)
 
-    # Insert skill instance snapshots
-    for skill in skills_draft:
-        skill_snapshot = skill.copy()
-        skill_snapshot.pop('version_no', None)
-        skill_snapshot['version_no'] = new_version_no
-        skill_snapshot['updated_by'] = user_id
-        _remove_audit_fields_for_insert(skill_snapshot)
-        insert_skill_snapshot(skill_snapshot)
+        # Create version metadata
+        version_data = {
+            'tenant_id': tenant_id,
+            'agent_id': agent_id,
+            'version_no': new_version_no,
+            'version_name': version_name,
+            'release_note': release_note,
+            'source_type': source_type,
+            'source_version_no': source_version_no,
+            'status': STATUS_RELEASED,
+            'created_by': user_id,
+            'updated_by': user_id,
+        }
+        version_id = insert_version(version_data, db_session=session)
 
-    # Create version metadata
-    version_data = {
-        'tenant_id': tenant_id,
-        'agent_id': agent_id,
-        'version_no': new_version_no,
-        'version_name': version_name,
-        'release_note': release_note,
-        'source_type': source_type,
-        'source_version_no': source_version_no,
-        'status': STATUS_RELEASED,
-        'created_by': user_id,
-        'updated_by': user_id,
-    }
-    version_id = insert_version(version_data)
-
-    # Update current_version_no in draft
-    update_agent_current_version(agent_id, tenant_id, new_version_no)
+        # Update current_version_no in draft
+        update_agent_current_version(agent_id, tenant_id, new_version_no, db_session=session)
 
     # Register as A2A Server agent if requested
     a2a_agent_info = None
@@ -580,63 +587,73 @@ def delete_version_impl(
     """
     _ensure_system_agent_mutation_allowed(agent_id, tenant_id)
 
-    # Check if version exists
-    version = search_version_by_version_no(agent_id, tenant_id, version_no)
-    if not version:
-        raise ValueError(f"Version {version_no} not found")
+    with get_db_session() as session:
+        lock_agent_versions(session, agent_id, tenant_id, 0)
+        lock_agent_versions(session, agent_id, tenant_id, version_no)
+        # Check if version exists
+        version = search_version_by_version_no(agent_id, tenant_id, version_no, db_session=session)
+        if not version:
+            raise ValueError(f"Version {version_no} not found")
 
-    # Prevent deleting the current published version
-    current_version_no = query_current_version_no(agent_id, tenant_id)
-    if current_version_no == version_no:
-        raise ValueError("Cannot delete the current published version")
+        # Prevent deleting the current published version
+        current_version_no = query_current_version_no(agent_id, tenant_id, db_session=session)
+        if current_version_no == version_no:
+            raise ValueError("Cannot delete the current published version")
 
-    # Prevent deleting draft version (version_no=0)
-    if version_no == 0:
-        raise ValueError("Cannot delete draft version")
+        # Prevent deleting draft version (version_no=0)
+        if version_no == 0:
+            raise ValueError("Cannot delete draft version")
 
-    # Soft delete version metadata
-    rows_affected = delete_version(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        version_no=version_no,
-        deleted_by=user_id,
-    )
+        reject_collaborator_references(session, agent_id, tenant_id, user_id, version_no)
 
-    if rows_affected == 0:
-        raise ValueError(f"Version {version_no} not found")
+        # Soft delete version metadata
+        rows_affected = delete_version(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            version_no=version_no,
+            deleted_by=user_id,
+            db_session=session,
+        )
 
-    # Soft delete all related snapshot data for this version
-    # 1. Delete agent snapshot
-    delete_agent_snapshot(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        version_no=version_no,
-        deleted_by=user_id,
-    )
+        if rows_affected == 0:
+            raise ValueError(f"Version {version_no} not found")
 
-    # 2. Delete tool snapshots
-    delete_tool_snapshot(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        version_no=version_no,
-        deleted_by=user_id,
-    )
+        # Soft delete all related snapshot data for this version
+        # 1. Delete agent snapshot
+        delete_agent_snapshot(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            version_no=version_no,
+            deleted_by=user_id,
+            db_session=session,
+        )
 
-    # 3. Delete relation snapshots
-    delete_relation_snapshot(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        version_no=version_no,
-        deleted_by=user_id,
-    )
+        # 2. Delete tool snapshots
+        delete_tool_snapshot(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            version_no=version_no,
+            deleted_by=user_id,
+            db_session=session,
+        )
 
-    # 4. Delete skill instance snapshots
-    delete_skill_snapshot(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        version_no=version_no,
-        deleted_by=user_id,
-    )
+        # 3. Delete relation snapshots
+        delete_relation_snapshot(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            version_no=version_no,
+            deleted_by=user_id,
+            db_session=session,
+        )
+
+        # 4. Delete skill instance snapshots
+        delete_skill_snapshot(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            version_no=version_no,
+            deleted_by=user_id,
+            db_session=session,
+        )
 
     logger.info(f"Successfully deleted version {version_no} and all related snapshots for agent_id={agent_id}, tenant_id={tenant_id}")
 
@@ -886,165 +903,199 @@ def _published_knowledge_sources(agent_id: int, tenant_id: str, version_no: int)
         return {"local": False, "aidp": False}
 
 
-def _list_published_agents_sync(
-    tenant_id: str,
-    user_id: str,
-) -> list[dict]:
-    """
-    List all published agents with their current published version information.
-    1. Query all agents with version_no=0 (draft versions)
-    2. For each agent with current_version_no > 0, get the published version snapshot
-    3. Return the list of published agents
+def _discovery_candidates(
+    snapshots: dict[int, dict],
+    visible_agents: list[dict],
+    matching_ids: set[int] | None,
+    search: str,
+) -> dict[int, dict]:
+    """Apply duplicate-name rules across the visible catalog before tab filters."""
+    entries: list[dict] = [
+        {"raw_agent": snapshots[agent["agent_id"]], "unavailable_reasons": []}
+        for agent in visible_agents if agent["agent_id"] in snapshots
+    ]
+    apply_duplicate_name_availability_rules(entries)
+    candidates = {}
+    for entry in entries:
+        agent = entry["raw_agent"]
+        agent_id = agent["agent_id"]
+        if entry["unavailable_reasons"] or agent.get("is_main_agent") is False:
+            continue
+        if matching_ids is not None and agent_id not in matching_ids:
+            continue
+        if search and not any(
+            search in (agent.get(field) or "").lower()
+            for field in ("name", "display_name", "description", "author")
+        ):
+            continue
+        candidates[agent_id] = agent
+    return candidates
 
-    Args:
-        tenant_id (str): Tenant ID
-        user_id (str): User ID (for permission calculation and filtering)
 
-    Returns:
-        list[dict]: List of published agent info
-    """
-    try:
+def _collect_published_agents(
+    tenant_id: str, user_id: str, *, discovery: bool = False, agent_id: int | None = None,
+    matching_ids: set[int] | None = None, search: str = "",
+) -> tuple[list[dict], dict, tuple[str, ...], bool]:
+    """Apply the same visibility and availability rules before projection."""
+    # Get user role for permission check
+    user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
+    user_role = roles_from_record(user_tenant_record)
+    can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
 
-        # Get user role for permission check
-        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-        user_role = roles_from_record(user_tenant_record)
-        can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
+    # Get user's group IDs for filtering
+    user_group_ids: set[int] = set()
+    if not can_edit_all:
+        try:
+            user_group_ids = set(query_group_ids_by_user(user_id) or [])
+        except Exception as e:
+            logger.warning(
+                f"Failed to query user group ids for filtering: user_id={user_id}, err={str(e)}"
+            )
+            user_group_ids = set()
 
-        # Get user's group IDs for filtering
-        user_group_ids: set[int] = set()
-        if not can_edit_all:
-            try:
-                user_group_ids = set(query_group_ids_by_user(user_id) or [])
-            except Exception as e:
-                logger.warning(
-                    f"Failed to query user group ids for filtering: user_id={user_id}, err={str(e)}"
-                )
-                user_group_ids = set()
-
-        # Get all draft agents (version_no=0)
+    if agent_id is not None:
+        agent_list = query_agent_info_by_ids(tenant_id, [agent_id])
+    elif discovery:
+        agent_list = query_published_discovery_candidates(tenant_id)
+    else:
         agent_list = query_all_agent_info_by_tenant_id(tenant_id=tenant_id)
 
-        enriched_agents: list[dict] = []
+    enriched_agents: list[dict] = []
 
-        visible_agents = []
-        for agent in agent_list:
-            if agent.get("agent_origin") == "SYSTEM" or agent.get("system_key"):
-                continue
-            # Filter out disabled agents
-            if not agent.get("enabled"):
-                continue
+    visible_agents = []
+    for agent in agent_list:
+        if agent.get("agent_origin") == "SYSTEM" or agent.get("system_key"):
+            continue
+        # Filter out disabled agents
+        if not agent.get("enabled"):
+            continue
 
-            # Apply visibility filter for DEV/USER based on group overlap
-            if not can_edit_all:
-                agent_group_ids = set(convert_string_to_list(agent.get("group_ids")))
-                is_creator = str(agent.get("created_by")) == str(user_id)
-                if not is_creator and len(user_group_ids.intersection(agent_group_ids)) == 0:
-                    continue
-
-            agent_id = agent.get("agent_id")
-            current_version_no = agent.get("current_version_no")
-
-            # Only include agents that have a published version (current_version_no > 0)
-            if not current_version_no or current_version_no <= 0:
+        # Apply visibility filter for DEV/USER based on group overlap
+        if not can_edit_all:
+            agent_group_ids = set(convert_string_to_list(agent.get("group_ids")))
+            is_creator = str(agent.get("created_by")) == str(user_id)
+            if not is_creator and len(user_group_ids.intersection(agent_group_ids)) == 0:
                 continue
 
-            visible_agents.append(agent)
+        agent_id = agent.get("agent_id")
+        current_version_no = agent.get("current_version_no")
 
-        version_lists = query_version_lists([a["agent_id"] for a in visible_agents], tenant_id)
-        selected_versions = {}
-        for agent in visible_agents:
-            versions = version_lists.get(agent["agent_id"], [])
-            if versions:
-                current = agent["current_version_no"]
-                selected_versions[agent["agent_id"]] = (
-                    current if any(v["version_no"] == current for v in versions) else versions[0]["version_no"]
-                )
-        snapshots = query_agent_snapshots(selected_versions, tenant_id)
-        read_context = load_agent_list_context([snapshot[0] for snapshot in snapshots.values()], tenant_id)
-        model_cache = read_context.model_cache()
-        for agent in visible_agents:
-            agent_id = agent["agent_id"]
-            current_version_no = agent["current_version_no"]
-            # Verify current_version_no exists, if not find the latest available version
-            available_versions = version_lists.get(agent_id, [])
+        # Only include agents that have a published version (current_version_no > 0)
+        if not current_version_no or current_version_no <= 0:
+            continue
 
-            if not available_versions:
-                logger.warning(f"No available versions found for agent_id={agent_id}")
-                continue
+        visible_agents.append(agent)
 
-            available_version_nos = {v["version_no"] for v in available_versions}
-
-            if current_version_no not in available_version_nos:
-                logger.warning(
-                    f"Current version {current_version_no} not found for agent_id={agent_id}, using latest available version"
-                )
-                current_version_no = available_versions[0]["version_no"]
-
-            # Get the published version snapshot
-            agent_snapshot, tools_snapshot, relations_snapshot = snapshots.get(agent_id, (None, [], []))
-
-            if not agent_snapshot:
-                logger.warning(
-                    f"Published version snapshot not found for agent_id={agent_id}, version_no={current_version_no}"
-                )
-                continue
-
-            # Build the agent info from snapshot
-            agent_info: Dict[str, Any] = {}
-
-            # Copy all fields from snapshot (excluding current_version_no as it's not meaningful for version)
-            for key, value in agent_snapshot.items():
-                if key != 'current_version_no':
-                    agent_info[key] = value
-
-            # Add version_name from version metadata
-            current_version_info = next((v for v in available_versions if v["version_no"] == current_version_no), None)
-            if current_version_info:
-                agent_info['version_name'] = current_version_info.get("version_name")
-
-            # Add tools
-            agent_info['tools'] = tools_snapshot
-
-            # Extract sub_agent_id_list from relations
-            agent_info['sub_agent_id_list'] = [r['selected_agent_id'] for r in relations_snapshot]
-            agent_info['sub_agent_relations'] = _build_sub_agent_relations(relations_snapshot)
-
-            # Add current version info
-            agent_info['current_version_no'] = current_version_no
-
-            # Filter out deleted models (delete_flag='Y' in model_record_t)
-            raw_model_ids = agent_info.get("model_ids") or []
-            valid_model_ids = read_context.valid_model_ids(raw_model_ids)
-            agent_info["model_ids"] = valid_model_ids
-
-            # Check agent availability using the shared function
-            _, unavailable_reasons = check_agent_availability(
-                agent_id=agent_id,
-                tenant_id=tenant_id,
-                agent_info=agent_info,
-                model_cache=model_cache,
-                read_context=read_context,
+    visible_ids = [agent["agent_id"] for agent in visible_agents]
+    version_lists = (
+        query_version_lists(visible_ids, tenant_id, numbers_only=True)
+        if discovery else query_version_lists(visible_ids, tenant_id)
+    )
+    selected_versions = {}
+    for agent in visible_agents:
+        versions = version_lists.get(agent["agent_id"], [])
+        if versions:
+            current = agent["current_version_no"]
+            selected_versions[agent["agent_id"]] = (
+                current if any(v["version_no"] == current for v in versions) else versions[0]["version_no"]
             )
-            for model_id in valid_model_ids:
-                if model_id not in model_cache:
-                    model_cache[model_id] = get_model_by_model_id(model_id, tenant_id)
-            available_model_ids = [
-                model_id
-                for model_id in valid_model_ids
-                if is_model_configured(model_cache.get(model_id))
-            ]
-            agent_info["model_ids"] = available_model_ids
+    if discovery:
+        snapshots = query_published_discovery_snapshots(
+            selected_versions, tenant_id, include_search_fields=bool(search),
+        )
+        snapshots = _discovery_candidates(snapshots, visible_agents, matching_ids, search)
+        full_snapshots = {}
+    else:
+        full_snapshots = query_agent_snapshots(selected_versions, tenant_id)
+        snapshots = {key: snapshot[0] for key, snapshot in full_snapshots.items()}
+    read_context = load_agent_list_context(list(snapshots.values()), tenant_id)
+    model_cache = read_context.model_cache()
+    for agent in visible_agents:
+        agent_id = agent["agent_id"]
+        if discovery and agent_id not in snapshots:
+            continue
+        current_version_no = agent["current_version_no"]
+        # Verify current_version_no exists, if not find the latest available version
+        available_versions = version_lists.get(agent_id, [])
 
-            # Preserve the raw data so we can adjust availability for duplicates
-            enriched_agents.append({
-                "raw_agent": agent_info,
-                "unavailable_reasons": unavailable_reasons,
-            })
+        if not available_versions:
+            logger.warning(f"No available versions found for agent_id={agent_id}")
+            continue
 
-        # Handle duplicate name/display_name: keep the earliest created agent available,
-        # mark later ones as unavailable due to duplication.
+        available_version_nos = {v["version_no"] for v in available_versions}
+
+        if current_version_no not in available_version_nos:
+            logger.warning(
+                f"Current version {current_version_no} not found for agent_id={agent_id}, using latest available version"
+            )
+            current_version_no = available_versions[0]["version_no"]
+
+        # Get the published version snapshot
+        agent_snapshot = snapshots.get(agent_id)
+
+        if not agent_snapshot:
+            logger.warning(
+                f"Published version snapshot not found for agent_id={agent_id}, version_no={current_version_no}"
+            )
+            continue
+
+        agent_info = {
+            **agent_snapshot,
+            "current_version_no": current_version_no,
+            "version_name": next(
+                (v.get("version_name") for v in available_versions if v["version_no"] == current_version_no),
+                None,
+            ),
+        }
+        if not discovery:
+            _, tools_snapshot, relations_snapshot = full_snapshots[agent_id]
+            agent_info["tools"] = tools_snapshot
+            agent_info["sub_agent_id_list"] = [relation["selected_agent_id"] for relation in relations_snapshot]
+            agent_info["sub_agent_relations"] = _build_sub_agent_relations(relations_snapshot)
+
+        # Filter out deleted models (delete_flag='Y' in model_record_t)
+        raw_model_ids = agent_info.get("model_ids") or []
+        valid_model_ids = read_context.valid_model_ids(raw_model_ids)
+        agent_info["model_ids"] = valid_model_ids
+
+        # Check agent availability using the shared function
+        _, unavailable_reasons = check_agent_availability(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            agent_info=agent_info,
+            model_cache=model_cache,
+            read_context=read_context,
+        )
+        for model_id in valid_model_ids:
+            if model_id not in model_cache:
+                model_cache[model_id] = get_model_by_model_id(model_id, tenant_id)
+        available_model_ids = [
+            model_id
+            for model_id in valid_model_ids
+            if is_model_configured(model_cache.get(model_id))
+        ]
+        agent_info["model_ids"] = available_model_ids
+
+        # Preserve the raw data so we can adjust availability for duplicates
+        enriched_agents.append({
+            "raw_agent": agent_info,
+            "unavailable_reasons": unavailable_reasons,
+        })
+
+    # Handle duplicate name/display_name: keep the earliest created agent available,
+    # mark later ones as unavailable due to duplication.
+    if not discovery:
         apply_duplicate_name_availability_rules(enriched_agents)
 
+    return enriched_agents, model_cache, user_role, can_edit_all
+
+
+def _list_published_agents_sync(tenant_id: str, user_id: str, agent_id: int | None = None) -> list[dict]:
+    """Project the full published configuration for existing consumers."""
+    try:
+        enriched_agents, model_cache, user_role, can_edit_all = _collect_published_agents(
+            tenant_id, user_id, agent_id=agent_id,
+        )
         # Build the final simple agent list
         simple_agent_list: list[dict] = []
         enrich_cas_usernames(
@@ -1126,3 +1177,93 @@ def _list_published_agents_sync(
     except Exception as e:
         logger.error(f"Failed to list published agents: {str(e)}")
         raise ValueError(f"Failed to list published agents: {str(e)}")
+
+
+async def get_published_agent_for_chat(tenant_ids: list[str], user_id: str, agent_id: int) -> dict | None:
+    """Resolve a single visible published Agent, preferring the caller's tenant."""
+    from management.utils.managed_read import run_management_read
+
+    for tenant_id in tenant_ids:
+        agents = await run_management_read(
+            "published-agent-for-chat", _list_published_agents_sync, tenant_id, user_id, agent_id,
+        )
+        if agents:
+            return agents[0]
+    return None
+
+
+def _list_published_discovery_page_sync(
+    tenant_ids: list[str],
+    user_id: str,
+    tab: str,
+    search: str,
+    page: int,
+    page_size: int,
+    agent_ids: list[int],
+) -> dict:
+    """Page eligible published Agents before enriching the selected cards."""
+    if tab == "favorites" and not agent_ids:
+        return {"items": [], "total": 0}
+
+    term = search.strip().lower()
+    ordered_ids = dict.fromkeys([*agent_ids, *list_recent_conversation_agent_ids(user_id)]) if tab == "recent" else {}
+    if tab == "recent" and not ordered_ids:
+        return {"items": [], "total": 0}
+    matching_ids = {
+        "all": None,
+        "favorites": set(agent_ids),
+        "recent": set(ordered_ids),
+    }[tab]
+    matching = []
+    for tenant_id in tenant_ids:
+        entries, _, _, _ = _collect_published_agents(
+            tenant_id, user_id, discovery=True, matching_ids=matching_ids, search=term,
+        )
+        matching.extend(
+            {**entry["raw_agent"], "tenant_id": tenant_id}
+            for entry in entries if not entry["unavailable_reasons"]
+        )
+
+    if tab == "recent":
+        ranked = {}
+        for agent in matching:
+            ranked.setdefault(agent["agent_id"], agent)
+        matching = [ranked[agent_id] for agent_id in ordered_ids if agent_id in ranked]
+
+    offset = (page - 1) * page_size
+    page_keys = [
+        (agent["tenant_id"], agent["agent_id"], agent["current_version_no"])
+        for agent in matching[offset:offset + page_size]
+    ]
+    page_cards = query_published_discovery_cards(page_keys)
+    cards = [
+        {
+            **agent,
+            "name": agent.get("name") or agent.get("display_name"),
+            "display_name": agent.get("display_name") or agent.get("name"),
+        }
+        for tenant_id, agent_id, _ in page_keys
+        if (agent := page_cards.get((tenant_id, agent_id))) is not None
+    ]
+    try:
+        cards = project_authorized_resource_tags(
+            cards, resource_type="agent", id_field="agent_id", default_tenant_id=tenant_ids[0],
+        ) if cards else []
+    except Exception as exc:  # noqa: BLE001 - tags are display-only list metadata
+        logger.warning("Failed to project discovery Agent tags: %s", exc)
+        cards = [{**card, "tags": []} for card in cards]
+    for card in cards:
+        card.pop("tenant_id", None)
+    return {"items": cards, "total": len(matching)}
+
+
+async def list_published_discovery_page(
+    tenant_ids: list[str], user_id: str, tab: str, search: str, page: int, page_size: int, agent_ids: list[int],
+) -> dict:
+    """Run discovery filtering and enrichment on the bounded management read lane."""
+    from management.utils.managed_read import run_management_read
+
+    return await run_management_read(
+        "published-discovery-page", _list_published_discovery_page_sync,
+        tenant_ids, user_id, tab, search, page, page_size, agent_ids,
+    )
