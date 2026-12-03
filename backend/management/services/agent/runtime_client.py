@@ -48,17 +48,17 @@ from contracts.errors.exceptions import (
 )
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
+from infrastructure.redis.workbench_debug_grant import (
+    WorkbenchDebugGrantUnavailable,
+    close_workbench_debug_grant,
+    open_workbench_debug_grant,
+)
 from management.clients.agentos import AgentOSClient
 from management.services.agent.agentos_events import (
     active_run_error_response,
     debug_preparation_events,
     present_ephemeral_stream,
     present_public_resume,
-)
-from management.services.agent.workbench_debug_grant import (
-    WorkbenchDebugGrantUnavailable,
-    close_workbench_debug_grant,
-    open_workbench_debug_grant,
 )
 from nexent.core.concurrency import run_blocking
 from nexent.monitor import get_agent_monitoring_context

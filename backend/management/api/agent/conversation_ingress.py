@@ -28,6 +28,10 @@ from contracts.errors.exceptions import (
 )
 from infrastructure.agent_output.agentos_events import debug_preparation_events
 from infrastructure.rdb.agent_admission import AdmissionScopeError
+from infrastructure.redis.workbench_debug_grant import (
+    WorkbenchDebugGrantUnavailable,
+    release_workbench_debug_grant,
+)
 from management.api.agentos_request import read_agentos_callback
 from management.services.agent import prepared_turn
 from management.services.agent.conversation_submission import submit_conversation
@@ -37,10 +41,6 @@ from management.services.agent.preparation.evaluation_snapshot import (
 from management.services.agent.runtime_client import (
     _agentos_client,
     grant_prepared_debug,
-)
-from management.services.agent.workbench_debug_grant import (
-    WorkbenchDebugGrantUnavailable,
-    release_workbench_debug_grant,
 )
 from nexent.core.concurrency import run_blocking
 

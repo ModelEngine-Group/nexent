@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from contracts.agentos import AgentRunReference, WorkbenchSkillLookup
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
+from infrastructure.rdb import conversation_admission_state as runtime_admission
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
 from management.db.automation.models import AgentAutomationProposal
@@ -53,6 +54,30 @@ def test_cursorless_resume_prefers_open_turn_then_managed_terminal(database):
     confirmed = store.confirm_turn(turn)
     store.close_turn(confirmed, failure_status="failed")
     assert store.read_cursorless_resume(42, "actor", "tenant") == "failed"
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_runtime_rejection_is_scoped_and_never_erases_a_confirmed_turn(database, mocker, confirmed):
+    mocker.patch.object(runtime_admission, "get_db_session", database.sessions)
+    mocker.patch.object(runtime_admission, "tenant_membership_matches", store.tenant_membership_matches)
+    turn = stage(saved())
+    if confirmed:
+        store.confirm_turn(turn)
+
+    with pytest.raises(AdmissionScopeError):
+        runtime_admission.reject_unconfirmed_turn(REFERENCE, "actor", "other")
+    assert store.read_prepared_turn(REFERENCE, "actor", "tenant") is not None
+
+    runtime_admission.reject_unconfirmed_turn(REFERENCE, "actor", "tenant")
+    runtime_admission.reject_unconfirmed_turn(REFERENCE, "actor", "tenant")
+
+    remaining = store.read_prepared_turn(REFERENCE, "actor", "tenant")
+    if confirmed:
+        assert remaining.assistant_message_id == 61
+    else:
+        assert remaining is None
+        with database.sessions() as session:
+            assert session.get(ConversationMessage, 23).delete_flag == "N"
 
 
 @pytest.mark.parametrize("receipts,expected", [
@@ -205,7 +230,7 @@ def test_admission_recovery_reads_the_same_staged_turn(database, consumer):
 
 @pytest.mark.parametrize("version,owner", [(2, "actor"), (3, "actor"), (3, "other")])
 def test_image_mounts_are_visible_only_at_admitted_conversation_revision(database, mocker, version, owner):
-    mocker.patch.object(store, "read_running_workbench_execution", return_value=None)
+    mocker.patch.object(store, "read_automation_workbench_mounts", return_value=None)
     config = {"mode": "generic_chat", "skill_mounts": [{"skill_id": 45, "config_values": {"size": "large"}}]}
     with database.sessions() as session:
         conversation = session.get(ConversationRecord, 42)

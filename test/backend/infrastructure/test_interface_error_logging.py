@@ -17,7 +17,6 @@ from contracts.agentos import (
     AgentOperation,
     ManagementOperation,
     RunSpecModel,
-    WorkbenchDebugSkillLookup,
 )
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeUpstreamError
@@ -26,7 +25,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis.kv import RedisKeyValueConfig, RedisKeyValueStore
 from nexent.storage.errors import OutcomeUnknown, Unavailable
 from nexent.storage.models import TTL, OperationContext, Revision, StorageScope, TTLMode
-from runtime.agentos import prepared_agent_creator, prepared_memory, prepared_workbench
+from runtime.agentos import prepared_agent_creator, prepared_memory
 from runtime.agentos.prepared_automation import _proposal_response
 
 _ERROR_TEXT = "upstream failure\n" + "原始错误正文\n" * 500 + "end of original error"
@@ -223,23 +222,6 @@ async def test_memory_callback_logs_failed_notification(interface_logs, callback
     await prepared_memory.notify_memory_stored(notice, callback_actor)
     contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
     assert f"operation={ManagementOperation.MEMORY_STORED.value} status=503" in contents
-    assert _ERROR_TEXT in contents
-
-
-def test_workbench_callback_logs_status_before_special_error_mapping(interface_logs, callback_actor, monkeypatch):
-    def reject(request):
-        assert request.url.path == f"/api{ManagementOperation.WORKBENCH_DEBUG_SKILL_MOUNTS.value}"
-        return httpx.Response(409, content=_ERROR_TEXT.encode())
-
-    client = httpx.Client(transport=httpx.MockTransport(reject), trust_env=False)
-    monkeypatch.setattr(prepared_workbench.httpx, "Client", lambda **kwargs: client)
-    lookup = WorkbenchDebugSkillLookup(run_id="a" * 32, agent_id=7, agent_version=2)
-    with pytest.raises(prepared_workbench.HTTPException) as caught:
-        prepared_workbench.fetch_workbench_skill_mounts(lookup, callback_actor)
-    assert caught.value.status_code == 409
-    assert caught.value.detail == {"code": "AGENTOS_SKILL_REVISION_MISMATCH"}
-    contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
-    assert f"operation={ManagementOperation.WORKBENCH_DEBUG_SKILL_MOUNTS.value} status=409" in contents
     assert _ERROR_TEXT in contents
 
 

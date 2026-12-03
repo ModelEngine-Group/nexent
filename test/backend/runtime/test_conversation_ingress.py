@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, sentinel
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.background import BackgroundTask
 from starlette.responses import JSONResponse, StreamingResponse
 
@@ -111,9 +112,10 @@ async def test_wrong_confirmed_reference_does_not_open_another_stream(services):
 
 
 @pytest.mark.asyncio
-async def test_rejection_releases_staged_turn_without_subscribing(services):
+async def test_rejection_releases_staged_turn_without_subscribing(services, monkeypatch):
     manager, admission, resume = services
-    manager.reject_conversation_ingress = AsyncMock()
+    cleanup = AsyncMock()
+    monkeypatch.setattr(conversation_ingress, "run_blocking", cleanup)
     admission.side_effect = HTTPException(409, detail={"code": "AGENTOS_RUN_ALREADY_ACTIVE"})
 
     with pytest.raises(HTTPException) as caught:
@@ -121,7 +123,10 @@ async def test_rejection_releases_staged_turn_without_subscribing(services):
 
     assert caught.value.headers["X-Stream-Status"] == "conflict"
     assert caught.value.headers["X-AgentOS-Run-ID"] == REFERENCE.run_id
-    manager.reject_conversation_ingress.assert_awaited_once_with(REFERENCE, ACTOR.user_id, ACTOR.tenant_id)
+    cleanup.assert_awaited_once_with(
+        "agentos-reject-prepared-turn", conversation_ingress.reject_unconfirmed_turn,
+        REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="control-io", owner="runtime",
+    )
     manager.confirm_conversation_ingress.assert_not_awaited()
     resume.assert_not_awaited()
 
@@ -161,7 +166,8 @@ async def test_debug_is_local_and_releases_mount_grants_after_admission(services
     manager.prepare_debug_conversation = AsyncMock(return_value=DebugConversationIngress(
         snapshot=snapshot, opening_events=[], grant=grant, preserve_image_grant=image_grant,
     ))
-    manager.release_debug_conversation = AsyncMock()
+    release_call = AsyncMock()
+    monkeypatch.setattr(conversation_ingress, "run_blocking", release_call)
 
     async def frames():
         yield b'data: {"type":"text","content":"answer"}\n\n'
@@ -178,15 +184,19 @@ async def test_debug_is_local_and_releases_mount_grants_after_admission(services
     run.assert_awaited_once_with(request, snapshot, ACTOR)
     admission.assert_not_awaited()
     if release:
-        manager.release_debug_conversation.assert_awaited_once_with(grant, ACTOR.user_id, ACTOR.tenant_id)
+        release_call.assert_awaited_once_with(
+            "release-workbench-debug-grant", conversation_ingress.release_workbench_debug_grant, grant, ACTOR,
+            lane="control-io", owner="runtime",
+        )
     else:
-        manager.release_debug_conversation.assert_not_awaited()
+        release_call.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_capacity_rejection_unclaims_turn_even_when_management_cleanup_is_deferred(services):
+async def test_capacity_rejection_preserves_response_when_local_cleanup_is_deferred(services, monkeypatch):
     manager, admission, replay = services
-    manager.reject_conversation_ingress = AsyncMock(side_effect=RuntimeServiceUnavailableError("offline"))
+    cleanup = AsyncMock(side_effect=SQLAlchemyError("database offline"))
+    monkeypatch.setattr(conversation_ingress, "run_blocking", cleanup)
     admission.side_effect = AgentRunConcurrencyExceededError()
 
     response = await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
@@ -194,7 +204,10 @@ async def test_capacity_rejection_unclaims_turn_even_when_management_cleanup_is_
     assert response.status_code == 429
     assert response.headers["retry-after"] == "1"
     assert response.headers["x-agentos-run-id"] == REFERENCE.run_id
-    manager.reject_conversation_ingress.assert_awaited_once_with(REFERENCE, ACTOR.user_id, ACTOR.tenant_id)
+    cleanup.assert_awaited_once_with(
+        "agentos-reject-prepared-turn", conversation_ingress.reject_unconfirmed_turn,
+        REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="control-io", owner="runtime",
+    )
     manager.confirm_conversation_ingress.assert_not_awaited()
     replay.assert_not_awaited()
 

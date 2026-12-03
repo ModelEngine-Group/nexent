@@ -7,49 +7,15 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import desc, func, insert, select, text, update
 
 from contracts.automation import AutomationProposalStatus
-from infrastructure.rdb.conversation_record import ConversationRecord
 from contracts.errors.exceptions import AutomationNotFoundError
-from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.orm import as_dict
+from infrastructure.rdb.workbench_mounts import (
+    WORKBENCH_EXECUTION_KEY as WORKBENCH_EXECUTION_KEY,
+    workbench_execution_config as workbench_execution_config,
+)
 from management.db.models import AgentAutomationProposal, AgentAutomationRun, AgentAutomationTask
 from management.utils.audit_fields import add_creation_tracking, add_update_tracking
-
-
-WORKBENCH_EXECUTION_KEY = "_workbench_execution"
-
-
-def workbench_execution_config(
-    runtime_snapshot: dict | None, conversation_config: dict | None, conversation_version: int | None,
-) -> dict | None:
-    """Prefer the confirmed configuration; older tasks use the owned conversation."""
-    saved = (runtime_snapshot or {}).get(WORKBENCH_EXECUTION_KEY)
-    if saved is not None:
-        return saved
-    if conversation_config is None:
-        return None
-    return {"config": conversation_config, "version": conversation_version}
-
-
-def read_running_workbench_execution(
-    session, run_id: str, conversation_id: int, agent_id: int, user_id: str, tenant_id: str,
-) -> dict | None:
-    """Find the configuration of a scoped automation with a prepared projection."""
-    run, task, conversation = AgentAutomationRun, AgentAutomationTask, ConversationRecord
-    row = session.execute(select(
-        task.runtime_snapshot, conversation.workbench_config, conversation.workbench_config_version,
-    ).select_from(run).join(task, task.task_id == run.task_id).join(
-        conversation, conversation.conversation_id == run.conversation_id,
-    ).where(
-        run.runtime_run_id == run_id, run.conversation_id == conversation_id,
-        run.tenant_id == tenant_id, run.user_id == user_id, run.delete_flag == "N",
-        run.status == "RUNNING", run.projection_message_index.is_not(None),
-        run.user_message_id.is_not(None),
-        task.conversation_id == conversation_id, task.agent_id == agent_id,
-        task.tenant_id == tenant_id, task.user_id == user_id, task.delete_flag == "N",
-        conversation.created_by == user_id, conversation.delete_flag == "N",
-        conversation.workbench_config.is_not(None),
-    )).one_or_none()
-    return workbench_execution_config(*row) if row is not None else None
 
 
 def _utcnow() -> datetime:

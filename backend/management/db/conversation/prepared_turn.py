@@ -6,10 +6,10 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select
 
 from contracts.agent import WorkbenchSessionConfig
-from contracts.agentos import AgentRunReference, WorkbenchSkillLookup, WorkbenchSkillMounts
+from contracts.agentos import AgentRunReference, WorkbenchSkillLookup
 from contracts.automation import AutomationProposalStatus
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.conversation import MessageSource
@@ -17,11 +17,18 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, RuntimeMetadataVersionConflict, WorkbenchConfigVersionConflict, WorkbenchError
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
+from infrastructure.rdb.conversation_admission_state import (
+    close_prepared_turn,
+    next_message_index_in_session as _next_index,
+    owned_conversation,
+    pending_prepared_turn as _pending,
+    prepared_turn_scope,
+)
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from infrastructure.rdb.conversation_state import tenant_membership_matches
+from infrastructure.rdb.workbench_mounts import read_automation_workbench_mounts
 from management.db.automation.models import AgentAutomationProposal
-from management.db.automation.repository import read_running_workbench_execution
 from management.db.conversation.models import ConversationMessageUnit
 from management.db.conversation.projection_receipt import ConversationProjectionReceipt
 from management.db.conversation.repository import (
@@ -74,19 +81,11 @@ _TERMINAL_RESUME_STATUSES = ("completed", "failed", "stopped")
 def _owned(session, conversation_id, user_id, tenant_id, *, lock=False):
     if not tenant_membership_matches(session, user_id, tenant_id):
         return None
-    statement = select(ConversationRecord).where(
-        ConversationRecord.conversation_id == conversation_id,
-        ConversationRecord.created_by == user_id,
-        ConversationRecord.delete_flag == "N",
-    )
-    return session.scalar(statement.with_for_update() if lock else statement)
+    return owned_conversation(session, conversation_id, user_id, lock=lock)
 
 
-def _next_index(session, conversation_id):
-    last = session.scalar(select(func.max(ConversationMessage.message_index)).where(
-        ConversationMessage.conversation_id == conversation_id, ConversationMessage.delete_flag == "N",
-    ))
-    return 0 if last is None else 2 * (last // 2 + 1)
+def _turn_scope(turn):
+    return prepared_turn_scope(turn.reference, turn.user_id, turn.tenant_id)
 
 
 def allocate_conversation_id() -> int:
@@ -245,13 +244,6 @@ def _view(row, session, *, message_index=None):
     )
 
 
-def _pending(*conditions):
-    admission = ConversationRunAdmission
-    return select(admission).where(
-        admission.prepared_message_index.is_not(None), admission.delete_flag == "N", *conditions,
-    )
-
-
 def _pending_for_conversation(session, conversation_id, user_id, tenant_id):
     admission = ConversationRunAdmission
     return session.scalar(_pending(
@@ -347,54 +339,6 @@ def read_legacy_resume_index(conversation_id: int, message_id: int, user_id: str
         return -1 if last is None else last
 
 
-def _read_automation_workbench_mounts(session, lookup, user_id, tenant_id):
-    execution = read_running_workbench_execution(
-        session, lookup.run_id, lookup.conversation_id, lookup.agent_id, user_id, tenant_id,
-    )
-    if execution is None or execution["version"] != lookup.workbench_version:
-        return None
-    return WorkbenchSessionConfig.model_validate(execution["config"]).skill_mounts
-
-
-def read_workbench_skill_mounts(
-    lookup: WorkbenchSkillLookup, user_id: str, tenant_id: str,
-) -> WorkbenchSkillMounts | None:
-    """Read only the overrides owned by a staged or confirmed Workbench turn."""
-    admission, conversation = ConversationRunAdmission, ConversationRecord
-    with get_db_session() as session:
-        if not tenant_membership_matches(session, user_id, tenant_id):
-            return None
-        row = session.execute(select(
-            admission.status, admission.prepared_user_turn, conversation.workbench_config,
-            conversation.workbench_config_version,
-        ).join(conversation, conversation.conversation_id == admission.conversation_id).where(
-            admission.run_id == lookup.run_id, admission.conversation_id == lookup.conversation_id,
-            admission.created_by == user_id, admission.tenant_id == tenant_id,
-            admission.delete_flag == "N", admission.prepared_message_index.is_not(None),
-            conversation.created_by == user_id, conversation.delete_flag == "N",
-        )).one_or_none()
-        if row is None:
-            mounts = _read_automation_workbench_mounts(session, lookup, user_id, tenant_id)
-            if mounts is None:
-                return None
-            return WorkbenchSkillMounts(mounts=[mount.model_dump(mode="json") for mount in mounts])
-        state = row.prepared_user_turn or {}
-        if state.get("workbench_skill_root") != {"agent_id": lookup.agent_id, "version_no": lookup.agent_version}:
-            return None
-        config = None
-        if row.status == "admitted" and row.workbench_config_version == lookup.workbench_version:
-            config = row.workbench_config
-        elif row.status == "dispatching":
-            staged = state.get("workbench_update") or {}
-            expected = lookup.workbench_version if state.get("new_conversation") else staged.get("expected_version")
-            if staged.get("version") == lookup.workbench_version and row.workbench_config_version == expected:
-                config = staged.get("config")
-        if config is None:
-            return None
-        mounts = WorkbenchSessionConfig.model_validate(config).skill_mounts
-        return WorkbenchSkillMounts(mounts=[mount.model_dump(mode="json") for mount in mounts])
-
-
 def read_workbench_image_mounts(
     lookup: WorkbenchSkillLookup, user_id: str, tenant_id: str,
 ) -> dict[int, dict] | None:
@@ -415,7 +359,7 @@ def read_workbench_image_mounts(
         ))
         mounts = (
             WorkbenchSessionConfig.model_validate(config).skill_mounts if config is not None
-            else _read_automation_workbench_mounts(session, lookup, user_id, tenant_id)
+            else read_automation_workbench_mounts(session, lookup, user_id, tenant_id)
         )
         return {mount.skill_id: mount.config_values for mount in mounts} if mounts is not None else None
 
@@ -558,14 +502,6 @@ def read_background_turn(scope, reference, user_id, tenant_id) -> PreparedTurn |
         return _view(row, session, message_index=index) if type(index) is int else None
 
 
-def _turn_scope(turn):
-    admission = ConversationRunAdmission
-    return (
-        admission.run_id == turn.reference.run_id, admission.conversation_id == turn.reference.conversation_id,
-        admission.created_by == turn.user_id, admission.tenant_id == turn.tenant_id, admission.delete_flag == "N",
-    )
-
-
 def read_prepared_turn(reference: AgentRunReference, user_id: str, tenant_id: str) -> PreparedTurn | None:
     with get_db_session() as session:
         if _owned(session, reference.conversation_id, user_id, tenant_id) is None:
@@ -688,35 +624,11 @@ def close_turn(
     turn: PreparedTurn, *, failure_status: str | None = None, only_unconfirmed: bool = False,
 ) -> None:
     with get_db_session() as session:
-        conversation_id = turn.reference.conversation_id
-        conversation = _owned(session, conversation_id, turn.user_id, turn.tenant_id, lock=True)
-        row = session.scalar(_pending(*_turn_scope(turn)).with_for_update())
-        if row is None or (only_unconfirmed and row.prepared_assistant_id is not None):
-            return
-        if row.prepared_assistant_id is None:
-            row.status = "rejected"
-            row.journal_available = False
-            if (conversation is not None and (row.prepared_user_turn or {}).get("new_conversation")
-                    and _next_index(session, conversation_id) == 0):
-                conversation.delete_flag = "Y"
-                conversation.updated_by = turn.user_id
-                row.conversation_id = None
-        elif failure_status is not None and conversation is not None:
-            message = ConversationMessage
-            session.execute(update(message).where(
-                message.message_id == row.prepared_assistant_id, message.conversation_id == conversation_id,
-                message.created_by == turn.user_id, message.message_role == "assistant",
-                message.streaming_owner == "management", message.status == "streaming", message.delete_flag == "N",
-            ).values(status=failure_status, updated_by=turn.user_id, update_time=func.now()))
-        memory_context = row.prepared_user_turn or {}
-        row.prepared_user_turn = {
-            key: memory_context[key] for key in (
-                "omitted_user_query", "memory_agent_id", "background_run", "source_user_message_source",
-            ) if key in memory_context
-        } if (row.prepared_assistant_id is not None and "omitted_user_query" in memory_context
-              and memory_context.get("memory_agent_id") is not None) else None
-        row.prepared_automation_context = None
-        row.prepared_message_index = None
+        conversation = _owned(session, turn.reference.conversation_id, turn.user_id, turn.tenant_id, lock=True)
+        close_prepared_turn(
+            session, conversation, turn.reference, turn.user_id, turn.tenant_id,
+            failure_status=failure_status, only_unconfirmed=only_unconfirmed,
+        )
 
 
 def pending_turns(after_run_id: str, limit: int) -> list[PreparedTurn]:

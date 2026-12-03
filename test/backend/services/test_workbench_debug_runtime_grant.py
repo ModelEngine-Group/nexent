@@ -12,7 +12,8 @@ from redis.exceptions import ConnectionError
 from contracts.agent import WorkbenchSessionConfig
 from contracts.agentos import ToolBinding, WorkbenchDebugSkillLookup, WorkbenchSkillMounts
 from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent import runtime_client, workbench_debug_grant
+from infrastructure.redis import workbench_debug_grant
+from management.services.agent import runtime_client
 
 RUN_ID = "a" * 32
 

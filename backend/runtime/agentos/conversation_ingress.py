@@ -7,6 +7,8 @@ from functools import partial
 
 from anyio import CancelScope
 from fastapi import HTTPException, Request
+from redis.exceptions import RedisError
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, Response
 
 from backend.http.client import create_httpx_client
@@ -34,6 +36,9 @@ from infrastructure.agent_output.artifacts import (
 )
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.rdb.agent_admission import AdmissionScopeError
+from infrastructure.rdb.conversation_admission_state import reject_unconfirmed_turn
+from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, release_workbench_debug_grant
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.ephemeral import open_ephemeral_run
@@ -54,10 +59,13 @@ def _management_client():
     return AgentOSClient(MANAGEMENT_AGENTOS_URL, create_httpx_client)
 
 
-async def _reject_turn(manager, reference, actor):
+async def _reject_turn(reference, actor):
     try:
-        await manager.reject_conversation_ingress(reference, actor.user_id, actor.tenant_id)
-    except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError) as exc:
+        await run_blocking(
+            "agentos-reject-prepared-turn", reject_unconfirmed_turn, reference, actor.user_id, actor.tenant_id,
+            lane="control-io", owner="runtime",
+        )
+    except (AdmissionScopeError, SQLAlchemyError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
         logger.warning("Deferred rejected conversation cleanup run_id=%s error=%s",
                        reference.run_id, type(exc).__name__)
 
@@ -89,7 +97,7 @@ async def open_staged_conversation(
     try:
         admitted = await start_prepared_run(snapshot, actor)
     except (AgentRunConcurrencyExceededError, ThreadCapacityExceeded, ThreadQueueTimedOut):
-        await _reject_turn(manager, reference, actor)
+        await _reject_turn(reference, actor)
         return JSONResponse({
             "code": "RUNTIME_CAPACITY_FULL", "message": "Agent runtime is at capacity.", "retryable": True,
         }, status_code=429, headers={"Retry-After": "1", "X-AgentOS-Run-ID": reference.run_id})
@@ -98,7 +106,7 @@ async def open_staged_conversation(
         if exc.status_code in {400, 401, 403, 404, 409, 413, 422, 429} or (
             exc.status_code == 503 and code in {"AGENTOS_EVENT_STORE_UNAVAILABLE", "AGENTOS_SANDBOX_OWNERSHIP_UNKNOWN"}
         ):
-            await _reject_turn(manager, reference, actor)
+            await _reject_turn(reference, actor)
         headers = {**(exc.headers or {}), "X-AgentOS-Run-ID": reference.run_id}
         if exc.status_code == 409:
             headers["X-Stream-Status"] = "conflict"
@@ -206,7 +214,11 @@ async def open_debug_conversation(
         if prepared.grant is not None and not keep_grant:
             with CancelScope(shield=True):
                 try:
-                    await manager.release_debug_conversation(prepared.grant, actor.user_id, actor.tenant_id)
-                except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError) as exc:
+                    await run_blocking(
+                        "release-workbench-debug-grant", release_workbench_debug_grant, prepared.grant, actor,
+                        lane="control-io", owner="runtime",
+                    )
+                except (RedisError, ValueError, WorkbenchDebugGrantUnavailable,
+                        ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
                     logger.warning("Workbench debug grant will expire run_id=%s error=%s",
                                    prepared.snapshot.run_id, type(exc).__name__)

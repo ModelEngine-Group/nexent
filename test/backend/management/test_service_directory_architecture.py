@@ -77,7 +77,6 @@ MIGRATED_MODULES = {
     'agent/transfer.py',
     'agent/versions.py',
     'agent/workbench.py',
-    'agent/workbench_debug_grant.py',
     'automation/agent_identity.py',
     'automation/agentos_callback.py',
     'automation/capabilities.py',
