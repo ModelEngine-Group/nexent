@@ -6,16 +6,21 @@ from functools import cache
 
 from contracts.agentos import AgentMemoryStored
 from contracts.constants.environment import MEMORY_PROVIDER_PLUGINS_DIR
+from nexent.core.concurrency import run_blocking
+from nexent.memory.models import MemoryIngestUnit
+
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.memory.ingestion import MemoryIngestionEventService
 from infrastructure.memory.plugins import PluginLoader
 from infrastructure.memory.provider import MemoryExternalProviderService
 from infrastructure.rdb.memory_external_ingest_event_log import insert_event_log
-from infrastructure.rdb.memory_provider_config import disable_provider_config, get_provider_config, list_provider_configs
+from infrastructure.rdb.memory_provider_config import (
+    disable_provider_config,
+    get_provider_config,
+    list_provider_configs,
+)
 from infrastructure.rdb.memory_provider_config_param import get_params
 from infrastructure.rdb.memory_store import read_owned_stored_memory
-from nexent.core.concurrency import run_blocking
-from nexent.memory.models import MemoryIngestUnit
 
 logger = logging.getLogger(__name__)
 
@@ -29,12 +34,16 @@ class _IngestSettings:
 
 
 @cache
-def ingestion_service():
+def external_memory_provider():
     loader = PluginLoader(MEMORY_PROVIDER_PLUGINS_DIR, include_builtin_plugins=True)
     loader.load_all()
     settings = _IngestSettings()
-    provider = MemoryExternalProviderService(loader, settings, disable_provider_config)
-    return MemoryIngestionEventService(settings, provider, get_params, insert_event_log)
+    return MemoryExternalProviderService(loader, settings, disable_provider_config)
+
+
+@cache
+def ingestion_service():
+    return MemoryIngestionEventService(_IngestSettings(), external_memory_provider(), get_params, insert_event_log)
 
 
 async def notify_memory_stored(notice: AgentMemoryStored, actor: ServicePrincipal) -> None:

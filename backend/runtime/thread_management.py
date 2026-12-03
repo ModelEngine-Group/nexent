@@ -3,8 +3,6 @@
 import asyncio
 import logging
 
-from nexent.core.concurrency import LanePolicy, ThreadManager
-
 from contracts.constants.environment import (
     RUNTIME_AGENT_THREAD_CANCEL_GRACE_SECONDS,
     RUNTIME_AGENT_THREAD_MAX_QUEUE_SIZE,
@@ -13,7 +11,7 @@ from contracts.constants.environment import (
     RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS,
     RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
 )
-
+from nexent.core.concurrency import LanePolicy, ThreadManager
 
 runtime_thread_manager = ThreadManager(
     service_name="runtime",
@@ -36,6 +34,10 @@ runtime_thread_manager = ThreadManager(
         ),
         "memory-write": LanePolicy(
             name="memory-write", max_workers=8, max_queue_size=0, queue_timeout_seconds=0,
+            cancel_grace_seconds=2, shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
+        "memory-read": LanePolicy(
+            name="memory-read", max_workers=16, max_queue_size=0, queue_timeout_seconds=0,
             cancel_grace_seconds=2, shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),
         "model-tool-io": LanePolicy(
