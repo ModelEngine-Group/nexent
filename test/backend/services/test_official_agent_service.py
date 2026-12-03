@@ -1013,24 +1013,32 @@ async def test_create_knowledge_bases_reuses_existing():
 
 
 @pytest.mark.parametrize(
-    ("language", "suffix", "name_changed"),
-    [("zh", "副本", False), ("en", "Copy", False), ("en", "Copy", True)],
+    ("language", "base_name", "occupied_name", "expected_name", "name_changed"),
+    [
+        pytest.param("zh", "KB", "KB 副本", "KB 副本 2", False, id="zh"),
+        pytest.param("en", "KB", "KB Copy", "KB Copy 2", False, id="en"),
+        pytest.param("en", "A" * 96, None, "A" * 95 + " Copy", False, id="en-long-name"),
+        pytest.param("en", "A" * 96, "A" * 95 + " Copy", "A" * 93 + " Copy 2", False, id="en-long-collision"),
+        pytest.param("zh", "知" * 100, "知" * 97 + " 副本", "知" * 95 + " 副本 2", False, id="zh-long-collision"),
+        pytest.param("en", "KB", None, None, True, id="name-conflict-changed"),
+    ],
 )
-async def test_create_knowledge_bases_can_create_unique_copy(language, suffix, name_changed):
+async def test_create_knowledge_bases_can_create_unique_copy(
+    language, base_name, occupied_name, expected_name, name_changed
+):
     bundle = _make_bundle(name="research", has_knowledge=True)
+    bundle.knowledge_bases[0].display_name = base_name
     bundle.knowledge_bases[0].documents = []
+    original = {"knowledge_id": 9, "index_name": "42-abc"}
+    records = {base_name: original}
+    if occupied_name is not None:
+        records[occupied_name] = {"knowledge_id": 10, "index_name": "occupied"}
     fake_kb_db = types.ModuleType("management.db.knowledge_base.repository")
     fake_kb_db.get_knowledge_record = MagicMock(
-        side_effect=lambda query: {
-            "KB": {"knowledge_id": 9, "index_name": "42-abc"},
-            f"KB {suffix}": {"knowledge_id": 10, "index_name": "occupied"},
-        }.get(query["knowledge_name"])
+        side_effect=lambda query: records.get(query["knowledge_name"])
     )
     if name_changed:
-        fake_kb_db.get_knowledge_record.side_effect = [
-            {},
-            {"knowledge_id": 9, "index_name": "42-abc"},
-        ]
+        fake_kb_db.get_knowledge_record.side_effect = [None, original]
     fake_kb_db.update_knowledge_record = MagicMock()
     fake_vdb = types.ModuleType("management.services.knowledge_base.service")
     fake_vdb.ElasticSearchService = MagicMock()
@@ -1065,7 +1073,7 @@ async def test_create_knowledge_bases_can_create_unique_copy(language, suffix, n
             embedding_model_id=5,
             authorization="auth",
             knowledge_base_resolutions=[
-                _KnowledgeBaseResolution(knowledge_name="KB", action="create_new")
+                _KnowledgeBaseResolution(knowledge_name=base_name, action="create_new")
             ],
             language=language,
         )
@@ -1079,7 +1087,7 @@ async def test_create_knowledge_bases_can_create_unique_copy(language, suffix, n
     assert mapping == {"kb-1": "43-def"}
     assert fake_vdb.ElasticSearchService.create_knowledge_base.call_args.kwargs[
         "knowledge_name"
-    ] == f"KB {suffix} 2"
+    ] == expected_name
 
 
 # ---------------------------------------------------------------------------
