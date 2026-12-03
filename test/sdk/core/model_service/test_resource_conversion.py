@@ -27,9 +27,12 @@ def test_native_conversion_preserves_every_resource_and_tool_association(openai_
     assert request.messages[3].tool_calls[0].provider_call_id == request.messages[4].tool_call_id == "call-1"
     assert request.tools == view.tool_definitions
     wire = OpenAIChatAdapter().prepare_http_request(request, openai_profile)
-    assert [message["role"] for message in wire.json_body["messages"]] == [
-        "system", "system", "user", "assistant", "tool", "user", "user",
+    messages = wire.json_body["messages"]
+    assert [message["role"] for message in messages] == [
+        "system", "user", "assistant", "tool", "user", "user",
     ]
+    assert messages[0]["content"] == "platform\n\nskill"
+    assert messages[2]["tool_calls"][0]["id"] == messages[3]["tool_call_id"] == "call-1"
     assert view.model_dump() == before
     view.history[0].message.content_parts[0]["text"] = "changed after conversion"
     assert request.messages[3].content_parts[0]["text"] == "progress"
@@ -76,7 +79,8 @@ def test_code_observations_remain_usable_in_native_history(openai_profile):
     values["tool_observations"][0]["message"]["tool_call_id"] = None
     converted = ResourceRequestConverter(native=True).convert(RuntimeResourceView.model_validate(values), openai_profile)
     wire = OpenAIChatAdapter().prepare_http_request(converted.request, openai_profile)
-    assert wire.json_body["messages"][4]["role"] == "user"
+    assert wire.json_body["messages"][3]["role"] == "user"
+    assert wire.json_body["messages"][3]["content"][-1] == {"type": "text", "text": "result"}
     assert converted.request.messages[4].content_parts[-1]["text"] == "result"
     assert values["tool_observations"][0]["message"]["semantic_role"] == "tool_result"
 

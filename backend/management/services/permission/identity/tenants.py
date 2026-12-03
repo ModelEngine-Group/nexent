@@ -23,7 +23,7 @@ from management.db.identity.invitation import query_invitations_by_tenant, remov
 from management.db.tool.repository import delete_tools_by_agent_id
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID
 from contracts.constants.environment import CONTAINER_SKILLS_PATH, IS_SPEED_MODE, ENABLE_AGENT_WORKBENCH
-from contracts.constants.constants import DEFAULT_GROUP_ID, TENANT_ID, TENANT_NAME
+from contracts.constants.constants import DEFAULT_GROUP_ID, SU_ROLES, TENANT_ADMIN_ROLES, TENANT_ID, TENANT_NAME
 from contracts.errors.exceptions import ForbiddenError, NotFoundException, TenantResourceLimitError, UserRegistrationException, ValidationError
 from management.services.skill.transfer import install_skills_from_zip_for_tenant
 from contracts.constants.environment import CONTAINER_SKILLS_PATH
@@ -385,6 +385,47 @@ def update_tenant_info(tenant_id: str, tenant_name: str, updated_by: Optional[st
     updated_tenant = get_tenant_info(tenant_id)
     logger.info(f"Updated tenant {tenant_id} name to '{tenant_name}'")
     return updated_tenant
+
+
+def update_tenant_info_for_user(
+    tenant_id: str,
+    tenant_name: str,
+    *,
+    requester_tenant_id: str,
+    requester_role: str,
+    updated_by: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Update tenant information after enforcing role and tenant-scoped access.
+
+    Super administrators may update any tenant; tenant administrators may
+    only update their own tenant. All other roles are rejected, including
+    malformed role values (has_any_role fails closed).
+
+    Args:
+        tenant_id (str): Target tenant ID
+        tenant_name (str): New tenant name
+        requester_tenant_id (str): Verified tenant ID of the requester
+        requester_role (str): Verified role(s) of the requester
+        updated_by (Optional[str]): Updated by user ID
+
+    Returns:
+        Dict[str, Any]: Updated tenant information
+
+    Raises:
+        ForbiddenError: When the requester is not authorized for the target tenant
+        NotFoundException: When the tenant identity row does not exist
+        ValidationError: When tenant name is invalid or update fails
+    """
+    is_super_admin = has_any_role(requester_role, SU_ROLES)
+    is_own_tenant_admin = (
+        has_any_role(requester_role, TENANT_ADMIN_ROLES)
+        and tenant_id == requester_tenant_id
+    )
+    if not (is_super_admin or is_own_tenant_admin):
+        raise ForbiddenError("Not authorized to update this tenant")
+
+    return update_tenant_info(tenant_id=tenant_id, tenant_name=tenant_name, updated_by=updated_by)
 
 
 async def _delete_skills_for_tenant(tenant_id: str, actor: str) -> None:

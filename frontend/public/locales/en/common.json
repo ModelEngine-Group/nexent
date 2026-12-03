@@ -6063,7 +6063,6 @@
   "tagManagement.form.singleSelectHint": "Select one tag value",
   "tagManagement.form.multiSelectHint": "Select one or more tag values",
   "tagManagement.column.name": "Name",
-  "tagManagement.column.key": "Key",
   "tagManagement.column.mode": "Mode",
   "tagManagement.column.status": "Status",
   "tagManagement.column.valueCapacity": "Value Capacity",

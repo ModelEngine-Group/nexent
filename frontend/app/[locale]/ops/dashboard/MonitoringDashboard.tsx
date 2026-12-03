@@ -372,9 +372,7 @@ function MonitoringScope({
     selectedMonitoringResource?.tenant_id ??
     selectedSkill?.tenant_id ??
     mcpTenant;
-  const availableMcpTools = directories.canReadTools
-    ? (directories.tools.data ?? [])
-    : [];
+  const availableMcpTools = directories.mcpTools ?? [];
   const drilledToolName =
     mcpDrilldown &&
     mcpService &&
@@ -532,8 +530,7 @@ function MonitoringScope({
     directories.tenants.isError ||
     (!onOverview &&
       ((tab !== "model" && directories.groups.isError) ||
-        resourceQuery.isError ||
-        directories.tools.isError));
+        resourceQuery.isError));
 
   const content = (
     <>
@@ -597,12 +594,12 @@ function MonitoringScope({
                   value={selectedMcpTool ?? ""}
                   choices={toolChoices}
                   disabledText={
-                    directories.canReadTools || drilledToolName
+                    directories.mcpTools || drilledToolName
                       ? undefined
                       : t("ops.monitoring.notConnected")
                   }
-                  loading={directories.tools.isFetching}
-                  failed={directories.tools.isError}
+                  loading={directories.mcpCatalog.isFetching}
+                  failed={directories.mcpCatalog.isError}
                   onChange={(value) => dispatch({ type: "tool", value })}
                 />
               )}

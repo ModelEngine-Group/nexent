@@ -197,8 +197,14 @@ def test_resource_conversion_and_saved_snapshot_reach_real_peer(peer, request, n
     assert frozen is not selected[42] and not credentials and not limiter._entries
     assert not module.records(journal, scenario=scenario)
     resources = RuntimeResourceView(
-        instructions=[ResourceItem(source="platform_instruction", order=1,
-            message=ModelMessage(semantic_role="platform_instruction", content_parts=[{"type": "text", "text": "instructions"}]))],
+        instructions=[
+            ResourceItem(source="agent_instruction", order=0, message=ModelMessage(
+                semantic_role="application_instruction", content_parts=[{"type": "text", "text": "agent instructions"}],
+            )),
+            ResourceItem(source="platform_instruction", order=1, message=ModelMessage(
+                semantic_role="platform_instruction", content_parts=[{"type": "text", "text": "platform rules"}],
+            )),
+        ],
         references=[ResourceItem(source="knowledge", order=2,
             message=ModelMessage(semantic_role="reference_data", content_parts=[{"type": "text", "text": "selected knowledge"}]))],
         current_user_input=ResourceItem(source="current_input", order=3,
@@ -213,7 +219,10 @@ def test_resource_conversion_and_saved_snapshot_reach_real_peer(peer, request, n
     actual = module.records(journal, scenario=scenario)
     assert len(actual) == len(credentials) == 1 and not limiter._entries
     body = actual[0]["body"]
-    assert body["messages"][0] == {"role": "system", "content": "instructions"}
+    assert [item for item in body["messages"] if item["role"] == "system"] == [
+        {"role": "system", "content": "platform rules\n\nagent instructions"},
+    ]
+    assert body["messages"][0]["role"] == "system"
     assert body["messages"][1] == {"role": "user", "content": "selected knowledge"}
     assert body["messages"][-1] == {"role": "user", "content": "hello"}
     assert bool(body.get("tools")) == (native and status == "supported")

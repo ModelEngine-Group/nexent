@@ -180,6 +180,7 @@ def test_capture_actual_worker_retry_keeps_failed_partial_and_cold_reads(runtime
         assert info.attempt_outcome == 'completed'
         assert len(requests) == 2
     saved = runtime.spans(include_fragments=True)
+    assert all(span['name'] != 'nexent.trajectory.fragment' and int(span['endTimeUnixNano']) > 0 for span in saved)
     models = [span for span in saved if attrs(span).get('openinference.span.kind') == 'LLM']
     assert len(models) == 2
     models.sort(key=lambda span: int(attrs(span)['nexent.attempt_no']))
@@ -203,10 +204,6 @@ def test_capture_actual_worker_retry_keeps_failed_partial_and_cold_reads(runtime
         assert 'unmapped_delta_fields' not in output.get('provider_metadata', {})
         assert all(event['name'] != 'token_generated' for event in span.get('events', []))
         assert float(values['llm.ttft_ms']) >= 0
-    for span in saved:
-        if span['name'] == 'nexent.trajectory.fragment':
-            for event in span.get('events', []):
-                assert not {'output.value', 'nexent.reasoning.value', 'nexent.raw.value'} & attrs(event).keys()
     assert all(json.loads(attrs(span)['nexent.raw.value'])['request'] == request
                for span, request in zip(models, requests))
     with runtime.client() as client:
