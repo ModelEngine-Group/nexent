@@ -10,10 +10,10 @@ from backend.http.server.agentos_lifecycle import run_until_disconnect
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.evaluation import AgentEvaluationTrialRunRequest
-from contracts.evaluation_trial import EvaluationTrialScore
 from gateway.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos.conversation_ingress import _management_client
+from runtime.agentos.evaluation_trial_scoring import score_evaluation_trial
 from runtime.agentos.prepared_evaluation import execute_prepared_evaluation
 
 router = APIRouter(prefix="/agent-evaluations")
@@ -24,8 +24,7 @@ async def _execute_trial(trial: AgentEvaluationTrialRunRequest, actor: ServicePr
     prepared = await manager.prepare_evaluation_trial(trial, actor.user_id, actor.tenant_id)
     run_id = uuid4().hex
     result = await execute_prepared_evaluation(prepared.snapshot, actor, run_id=run_id)
-    score = EvaluationTrialScore(trial=trial, result=result, evaluator_ids=prepared.evaluator_ids)
-    response = await manager.score_evaluation_trial(score, actor.user_id, actor.tenant_id)
+    response = await score_evaluation_trial(trial, result, prepared.evaluator_ids, actor)
     return JSONResponse({"message": "Success", "data": response}, headers={"X-AgentOS-Run-ID": run_id})
 
 
