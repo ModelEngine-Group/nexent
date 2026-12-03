@@ -34,7 +34,7 @@ async def test_delete_agent_pauses_bound_automation_tasks():
         delete_agent, pause_mock = _enter_delete_patches(stack, return_value=2)
         await delete_agent_impl(8, "tenant", "user")
 
-    delete_agent.assert_called_once_with(8, "tenant", "user")
+    delete_agent.assert_called_once_with(8, "tenant", "user", protect_published_references=True)
     pause_mock.assert_called_once_with(8, "tenant", "user")
 
 
@@ -44,7 +44,7 @@ async def test_delete_agent_without_bound_tasks_still_succeeds():
         delete_agent, pause_mock = _enter_delete_patches(stack, return_value=0)
         await delete_agent_impl(8, "tenant", "user")
 
-    delete_agent.assert_called_once_with(8, "tenant", "user")
+    delete_agent.assert_called_once_with(8, "tenant", "user", protect_published_references=True)
     pause_mock.assert_called_once_with(8, "tenant", "user")
 
 
@@ -56,7 +56,7 @@ async def test_pause_failure_does_not_block_agent_deletion():
         )
         await delete_agent_impl(8, "tenant", "user")
 
-    delete_agent.assert_called_once_with(8, "tenant", "user")
+    delete_agent.assert_called_once_with(8, "tenant", "user", protect_published_references=True)
 
 
 @pytest.mark.asyncio
