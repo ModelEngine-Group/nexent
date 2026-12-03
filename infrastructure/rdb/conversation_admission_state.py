@@ -14,7 +14,7 @@ from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.conversation import MessageSource
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
-    AppException, RuntimeMetadataVersionConflict, WorkbenchConfigVersionConflict, WorkbenchError,
+    AppException, AutomationNotFoundError, RuntimeMetadataVersionConflict, WorkbenchConfigVersionConflict, WorkbenchError,
 )
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
@@ -549,3 +549,49 @@ def previous_automation_invitation(
         if (link.get("_conversation_message_id"), link.get("_conversation_unit_id")) != (message_id, unit_id):
             return None
         return proposal_id
+
+
+def read_automation_conversation(conversation_id: int, tenant_id: str, user_id: str) -> dict | None:
+    """Read the saved Workbench state only for the actor's own conversation."""
+    with get_db_session() as session:
+        if not tenant_membership_matches(session, user_id, tenant_id):
+            return None
+        conversation = owned_conversation(session, conversation_id, user_id)
+        if conversation is None:
+            return None
+        return {
+            "workbench_config": conversation.workbench_config,
+            "workbench_config_version": conversation.workbench_config_version,
+        }
+
+
+def associate_automation_proposal_conversation(conversation_id: int, agent_id: int, tenant_id: str, user_id: str) -> int:
+    """Apply the same latest Agent association for a proposal from an admitted chat turn."""
+    with get_db_session() as session:
+        conversation = None
+        if tenant_membership_matches(session, user_id, tenant_id):
+            conversation = owned_conversation(session, conversation_id, user_id, lock=True)
+        if conversation is None:
+            raise AutomationNotFoundError("Conversation does not exist or is not accessible.")
+        conversation.agent_id = agent_id
+        conversation.updated_by = user_id
+        conversation.update_time = func.now()
+        return conversation.conversation_id
+
+
+def write_confirmed_automation_card(proposal: dict, payload: dict, user_id: str) -> None:
+    """Update only the owned card that the confirmed proposal references."""
+    task = proposal["proposed_task"]
+    unit_id = task.get("_conversation_unit_id")
+    message_id = task.get("_conversation_message_id")
+    if not unit_id or not message_id:
+        return
+    unit = ConversationMessageUnit
+    with get_db_session() as session:
+        if not _owned_automation_conversation(session, proposal["conversation_id"], user_id, proposal["tenant_id"]):
+            return
+        session.execute(update(unit).where(
+            unit.unit_id == unit_id, unit.message_id == message_id,
+            unit.conversation_id == proposal["conversation_id"], unit.created_by == user_id,
+            unit.delete_flag == "N", unit.unit_type == "automation_proposal", unit.unit_status == "completed",
+        ).values(unit_content=json.dumps(payload, ensure_ascii=False), updated_by=user_id, update_time=func.now()))

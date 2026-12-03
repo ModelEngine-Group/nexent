@@ -31,13 +31,18 @@ def _proposal_response_from_row(proposal: dict) -> dict:
     }
 
 
+async def _inline_io(_name, function, *args):
+    return function(*args)
+
+
 async def create_proposal(
     request: AutomationProposalCreateRequest, tenant_id: str, user_id: str, *, store,
     source_message_id: int | None, force_llm: bool, analyze, generate_content, resolve_capabilities,
-    prepare_conversation, validate_schedule, clock, persist_exchange=None,
+    prepare_conversation, validate_schedule, clock, persist_exchange=None, read=_inline_io,
 ) -> dict:
     if source_message_id is not None:
-        existing = store.get_proposal_by_source_message(
+        existing = await read(
+            "automation-proposal-source", store.get_proposal_by_source_message,
             source_message_id,
             tenant_id,
             user_id,
@@ -93,8 +98,8 @@ async def create_proposal(
             language=detect_instruction_language(parsed["instruction"]),
         ))
 
-    conversation_id = prepare_conversation(request, task_content.title, user_id)
-    if store.get_task_by_conversation(conversation_id, user_id):
+    conversation_id = await read("automation-proposal-conversation", prepare_conversation, request, task_content.title, user_id)
+    if await read("automation-proposal-task", store.get_task_by_conversation, conversation_id, user_id):
         raise AutomationConversationAlreadyBoundError("Conversation already has an active automation task.")
 
     resolution = await resolve_capabilities(
@@ -132,10 +137,11 @@ async def create_proposal(
         "expires_at": clock() + timedelta(hours=24),
     }
     try:
-        proposal = store.create_proposal(proposal_values, user_id)
+        proposal = await read("automation-proposal-insert", store.create_proposal, proposal_values, user_id)
     except IntegrityError:
         if source_message_id is not None:
-            existing = store.get_proposal_by_source_message(
+            existing = await read(
+                "automation-proposal-source", store.get_proposal_by_source_message,
                 source_message_id,
                 tenant_id,
                 user_id,

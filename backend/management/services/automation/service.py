@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.exc import IntegrityError
 
 from infrastructure.automation_execution import prepare_run_cancellation
-from infrastructure.automation_confirmation import build_task_record, confirm_proposal
+from infrastructure.automation_confirmation import build_task_record, confirm_proposal, confirmed_card_payload
 from infrastructure.automation_schedule import validate_schedule_policy
 from infrastructure.automation_proposal import create_proposal
 from management.db.automation import repository as agent_automation_db
@@ -312,23 +312,10 @@ class AgentAutomationFacade:
 
     @staticmethod
     def _update_confirmed_card(proposal: dict, task: dict, user_id: str) -> None:
-        proposed_task = proposal["proposed_task"]
-        public_task = {key: value for key, value in proposed_task.items() if not key.startswith("_")}
-        public_task["agent_name"] = (
-            task.get("agent_name")
-            or proposed_task.get("agent_name")
-            or f"Agent #{proposal['agent_id']}"
-        )
         try:
             automation_conversation_adapter.update_proposal(
-                proposed_task.get("_conversation_unit_id"),
-                {
-                    "proposal_id": proposal["proposal_id"],
-                    "executable": True,
-                    "task": public_task,
-                    "capability_resolution": proposal["capability_resolution"],
-                    "confirmed_task_id": task["task_id"],
-                },
+                proposal["proposed_task"].get("_conversation_unit_id"),
+                confirmed_card_payload(proposal, task),
                 user_id,
             )
         except Exception as exc:

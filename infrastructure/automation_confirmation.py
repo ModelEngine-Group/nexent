@@ -25,24 +25,29 @@ def parse_trigger(raw: dict | ScheduleTrigger) -> ScheduleTrigger:
     return raw if isinstance(raw, ScheduleTrigger) else ScheduleTrigger.model_validate(raw)
 
 
+async def _inline_io(_name, function, *args):
+    return function(*args)
+
+
 async def confirm_proposal(
     proposal_id: int, request: AutomationProposalConfirmRequest, tenant_id: str, user_id: str,
-    *, store, enrich_task, update_card, resolve_capabilities, create_task, clock,
+    *, store, enrich_task, update_card, resolve_capabilities, create_task, clock, read=_inline_io,
 ) -> dict:
-    proposal = store.get_proposal(proposal_id, tenant_id, user_id)
+    proposal = await read("automation-confirmation-proposal", store.get_proposal, proposal_id, tenant_id, user_id)
     if proposal and proposal["status"] == AutomationProposalStatus.ACCEPTED.value:
         confirmed_task_id = proposal.get("confirmed_task_id")
         if confirmed_task_id:
-            existing_task = store.get_task(confirmed_task_id, tenant_id, user_id)
+            existing_task = await read("automation-confirmation-task", store.get_task, confirmed_task_id, tenant_id, user_id)
             if existing_task is not None:
-                task = enrich_task(existing_task, tenant_id, user_id)
-                update_card(proposal, task, user_id)
+                task = await read("automation-confirmation-enrich", enrich_task, existing_task, tenant_id, user_id)
+                await read("automation-confirmation-card", update_card, proposal, task, user_id)
                 return task
     if not proposal or proposal["status"] != AutomationProposalStatus.PENDING.value:
         raise AutomationNotFoundError("Automation proposal does not exist or is not pending.")
     expires_at = proposal.get("expires_at")
     if expires_at and _as_utc(expires_at) <= clock():
-        store.update_proposal_status(
+        await read(
+            "automation-proposal-expire", store.update_proposal_status,
             proposal_id,
             tenant_id,
             user_id,
@@ -78,7 +83,7 @@ async def confirm_proposal(
         capability_bindings=resolution.matched_capabilities,
     )
     task = await create_task(create_request, tenant_id, user_id, confirming_proposal=proposal)
-    update_card(proposal, task, user_id)
+    await read("automation-confirmation-card", update_card, proposal, task, user_id)
     return task
 
 
@@ -137,3 +142,18 @@ def build_task_record(
         "misfire_policy": "SKIP" if trigger.mode.value == "RECURRING" else "RUN_ONCE",
     }
     return task_data
+
+
+def confirmed_card_payload(proposal: dict, task: dict) -> dict:
+    proposed_task = proposal["proposed_task"]
+    public_task = {key: value for key, value in proposed_task.items() if not key.startswith("_")}
+    public_task["agent_name"] = (
+        task.get("agent_name") or proposed_task.get("agent_name") or f"Agent #{proposal['agent_id']}"
+    )
+    return {
+        "proposal_id": proposal["proposal_id"],
+        "executable": True,
+        "task": public_task,
+        "capability_resolution": proposal["capability_resolution"],
+        "confirmed_task_id": task["task_id"],
+    }
