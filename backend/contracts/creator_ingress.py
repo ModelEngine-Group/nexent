@@ -3,7 +3,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, JsonValue, TypeAdapter
+from pydantic import Field, JsonValue, PositiveInt, TypeAdapter
 
 from contracts.agentos import RUN_ID_PATTERN, PreparedAgentCreatorRun, PreparedSkillCreatorRun, RunSpecModel
 
@@ -17,3 +17,18 @@ class CreatorIngressRequest(RunSpecModel):
     request: dict[str, JsonValue]
     language: str
     resume: bool = False
+
+
+class CreatorPromptAction(RunSpecModel):
+    run_id: Annotated[str, Field(pattern=RUN_ID_PATTERN)]
+    conversation_id: PositiveInt
+    agent_id: PositiveInt
+    action: JsonValue
+    data: JsonValue
+    resume_confirmation: bool = False
+
+
+class CreatorPromptActionResult(RunSpecModel):
+    card: dict[str, JsonValue]
+    saved: bool
+    resume: bool

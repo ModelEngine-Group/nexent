@@ -108,3 +108,8 @@ def write_creator_prompt(agent_id: int, tenant_id: str, user_id: str, value: str
         row.updated_by = user_id
         row.update_time = func.now()
         return 1
+
+
+def authorize_creator_draft(agent_id: int, tenant_id: str, user_id: str) -> None:
+    with get_db_session() as session:
+        _owned_editable_draft(session, agent_id, tenant_id, user_id)

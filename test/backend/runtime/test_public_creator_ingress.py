@@ -122,8 +122,9 @@ def test_public_creator_opens_model_only_in_runtime(monkeypatch, mocker, kind, r
     monkeypatch.setattr(driver, "open_ephemeral_run", run)
     handoff = []
 
-    async def project(creation, actor, language, *, resume, open_response):
+    async def project(creation, actor, language, *, resume, open_response, apply_prompt=None):
         assert (creation.query, actor, language) == ("hello", ACTOR, "en")
+        assert apply_prompt is (management_ingress.apply_creator_prompt_in_runtime if kind == "agent" else None)
         handoff.append(resume)
         if resume:
             iterator = events()

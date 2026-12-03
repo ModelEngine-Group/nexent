@@ -16,15 +16,21 @@ from infrastructure.nl2agent_binding_facts import verified_binding_facts
 from infrastructure.nl2agent_catalog import build_creator_catalog
 from infrastructure.nl2agent_draft_validation import AGENT_DRAFT_FIELD_ORDER
 from infrastructure.nl2agent_prompt_workflow import (
+    apply_prompt_action,
     binding_revision,
     propose_prompt,
     read_pending_prompt,
     read_prompt_continuation,
     refresh_prompt_basis,
     save_approved_prompt,
+    serialize_prompt_action,
 )
 from infrastructure.rdb.nl2agent_binding_records import read_creator_binding_records
-from infrastructure.rdb.nl2agent_drafts import write_creator_prompt
+from infrastructure.rdb.nl2agent_drafts import (
+    agent_draft_operation_lock,
+    authorize_creator_draft,
+    write_creator_prompt,
+)
 from infrastructure.redis.nl2agent_state import (
     read_resource_state,
     update_resource_state,
@@ -103,4 +109,22 @@ async def propose_creator_prompt(scope, text):
         scope, text, snapshot=_snapshot, read_state=read_resource_state, update_state=update_resource_state,
         save=partial(save_approved_prompt, write=write_creator_prompt, dispatch=run_blocking, owner="runtime"),
         read_continuation=partial(read_prompt_continuation, read_state=read_resource_state),
+    )
+
+
+async def apply_creator_prompt_action(scope, action, data, *, resume_confirmation=False):
+    await run_blocking(
+        "creator-prompt-authorization", authorize_creator_draft,
+        scope.agent_id, scope.tenant_id, scope.user_id, lane="control-io", owner="runtime",
+    )
+
+    async def apply():
+        return await apply_prompt_action(
+            scope, action, data, snapshot=_snapshot, read_state=read_resource_state, update_state=update_resource_state,
+            save=partial(save_approved_prompt, write=write_creator_prompt, dispatch=run_blocking, owner="runtime"),
+            resume_confirmation=resume_confirmation,
+        )
+
+    return await serialize_prompt_action(
+        scope, apply, lock_factory=agent_draft_operation_lock, dispatch=run_blocking, owner="runtime",
     )

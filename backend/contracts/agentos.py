@@ -85,6 +85,7 @@ class EvaluationAgentRun(BaseModel):
 class AgentOperation(str, Enum):
     RUN = NAMESPACE + "v1/agent/run"
     RUN_EPHEMERAL = NAMESPACE + "v1/agent/run-ephemeral"
+    APPLY_CREATOR_PROMPT = NAMESPACE + "v1/creator/apply-prompt"
     EVALUATION_CASE = NAMESPACE + "v1/agent/evaluation-case"
     RESUME = NAMESPACE + "v1/agent/resume"
     ACKNOWLEDGE_PROJECTION = NAMESPACE + "v1/agent/acknowledge-projection"

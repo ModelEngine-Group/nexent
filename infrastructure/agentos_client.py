@@ -54,7 +54,7 @@ from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPrepara
 from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared, NorthboundA2AResult, NorthboundA2ATask
 from contracts.evaluation import AgentEvaluationTrialRunRequest
 from contracts.evaluation_trial import EvaluationTrialScore, PreparedEvaluationTrial
-from contracts.creator_ingress import CreatorIngressRequest
+from contracts.creator_ingress import CreatorIngressRequest, CreatorPromptAction, CreatorPromptActionResult
 from contracts.automation_ingress import (
     AutomationCancellationResult,
     AutomationManualAdmission,
@@ -252,6 +252,15 @@ class AgentOSClient:
         self, payload: PreparedEphemeralRun | PreparedSkillCreatorRun | PreparedAgentCreatorRun, user_id: str, tenant_id: str,
     ) -> StreamingResponse:
         return await self._open_stream(AgentOperation.RUN_EPHEMERAL, payload, user_id, tenant_id)
+
+    async def apply_creator_prompt(
+        self, payload: CreatorPromptAction, user_id: str, tenant_id: str,
+    ) -> CreatorPromptActionResult:
+        result = await self._post_json(AgentOperation.APPLY_CREATOR_PROMPT, payload, user_id, tenant_id)
+        try:
+            return CreatorPromptActionResult.model_validate(result)
+        except ValidationError as exc:
+            raise RuntimeServiceUnavailableError("Invalid Creator prompt action response") from exc
 
     async def project_creator_run(self, payload: CreatorIngressRequest, user_id: str, tenant_id: str) -> StreamingResponse:
         return await self._open_stream(ManagementOperation.PREPARE_CREATOR_RUN, payload, user_id, tenant_id)

@@ -17,7 +17,7 @@ from management.api.agent.creator import open_nl2agent_response
 from management.api.agentos_request import read_agentos_callback
 from management.api.skill.creation import open_nl2skill_response
 from management.db.identity.user_tenant import get_user_tenant_in_tenant
-from management.services.agent.runtime_client import bind_creator_trajectory
+from management.services.agent.runtime_client import apply_creator_prompt_in_runtime, bind_creator_trajectory
 from nexent.core.concurrency import run_blocking
 from permissions.rbac import has_permission
 
@@ -67,8 +67,9 @@ async def project_creator_run(request: Request):
 
         return StreamingResponse(observer(), media_type="text/event-stream")
 
+    prompt_options = {"apply_prompt": apply_creator_prompt_in_runtime} if payload.kind == "agent" else {}
     projected = await open_projection(
-        creation, actor, payload.language, resume=payload.resume, open_response=read_runtime,
+        creation, actor, payload.language, resume=payload.resume, open_response=read_runtime, **prompt_options,
     )
     if projected.status_code != 200 or payload.resume:
         return projected

@@ -73,6 +73,44 @@ def _agentos_client() -> AgentOSClient:
     return AgentOSClient(RUNTIME_SERVICE_URL, create_httpx_client)
 
 
+async def apply_creator_prompt_in_runtime(scope, action, data, *, resume_confirmation=False):
+    """Use old in-process confirmation only for a Runtime without the new operation."""
+    import json
+
+    from contracts.creator_ingress import CreatorPromptAction
+    from contracts.errors.exceptions import (
+        AgentDraftEditError, RuntimeCoordinationUnavailableError,
+        RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
+    )
+    from infrastructure.redis.nl2agent_state import ResourceStateError
+
+    payload = CreatorPromptAction(
+        run_id=scope.run_id, agent_id=scope.agent_id, conversation_id=int(scope.conversation_id),
+        action=action, data=data, resume_confirmation=resume_confirmation,
+    )
+    try:
+        result = await _agentos_client().apply_creator_prompt(payload, scope.user_id, scope.tenant_id)
+    except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError) as exc:
+        raise RuntimeCoordinationUnavailableError("Creator prompt confirmation is unavailable") from exc
+    except RuntimeUpstreamError as exc:
+        try:
+            body = json.loads(exc.content)
+        except ValueError as decode_error:
+            raise RuntimeCoordinationUnavailableError("Creator prompt confirmation is unavailable") from decode_error
+        if exc.status_code == 404 and body == {"code": "AGENTOS_OPERATION_NOT_FOUND"}:
+            from services.nl2agent_prompt_service import apply_action
+
+            return await apply_action(scope, action, data, resume_confirmation=resume_confirmation)
+        detail = body.get("detail") if isinstance(body, dict) else None
+        code = detail.get("code") if isinstance(detail, dict) else None
+        if exc.status_code == 409 and isinstance(code, str):
+            raise ResourceStateError(code, retryable=detail.get("retryable") is True) from exc
+        if isinstance(code, str) and code in {"agent_not_found", "agent_read_only", "agent_deleted", "agent_not_draft"}:
+            raise AgentDraftEditError(code) from exc
+        raise RuntimeCoordinationUnavailableError("Creator prompt confirmation is unavailable") from exc
+    return result.model_dump(mode="json")
+
+
 async def grant_prepared_debug(prepared, user_id, tenant_id):
     payload = prepared.payload
     if prepared.workbench is None or not payload.resource.workbench_skill_refs:

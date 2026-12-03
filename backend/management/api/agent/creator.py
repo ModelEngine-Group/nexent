@@ -52,7 +52,7 @@ async def nl2agent_run_api(
     return await open_nl2agent_response(nl2agent_request, ServicePrincipal(user_id, tenant_id), language, resume=resume)
 
 
-async def open_nl2agent_response(nl2agent_request, actor: ServicePrincipal, language: str, *, resume, open_response=None):
+async def open_nl2agent_response(nl2agent_request, actor: ServicePrincipal, language: str, *, resume, open_response=None, apply_prompt=None):
     if nl2agent_request.workbench_config is not None and not ENABLE_AGENT_WORKBENCH:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail={"code": "WORKBENCH_DISABLED"})
 
@@ -78,7 +78,8 @@ async def open_nl2agent_response(nl2agent_request, actor: ServicePrincipal, lang
             )
             if subtype == "prompt_generation":
                 # Save once before SSE headers commit the HTTP status.
-                payload, frames = await _apply_card_action(payload, actor, effective)
+                prompt_options = {"apply_prompt": apply_prompt} if apply_prompt is not None else {}
+                payload, frames = await _apply_card_action(payload, actor, effective, **prompt_options)
                 return create_nl2agent_stream(payload, actor, initial_frames=frames, **stream_options)
             if subtype in (
                 "requirement_resources", "installed_resource_binding", "local_mcp_recommendation",

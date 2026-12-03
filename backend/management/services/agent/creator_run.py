@@ -107,7 +107,7 @@ async def prepare_nl2agent_snapshot(
     )
 
 
-async def _apply_card_action(payload, actor, request, *, validate_only=False):
+async def _apply_card_action(payload, actor, request, *, validate_only=False, apply_prompt=None):
     """Apply the authorized user action before dispatching the next creator run."""
     from contracts.nl2agent_resources import ResourceCardAction
     from management.services.agent.authorization import require_agent_draft_edit
@@ -127,7 +127,7 @@ async def _apply_card_action(payload, actor, request, *, validate_only=False):
         from services.nl2agent_prompt_service import apply_action
         if not scope.conversation_id:
             raise ResourceStateError("prompt_card_stale")
-        result = await apply_action(scope, action.get("action"), data, resume_confirmation=resume)
+        result = await (apply_prompt or apply_action)(scope, action.get("action"), data, resume_confirmation=resume)
         if result["saved"]:
             frames.append({"type": "nl2a_state", "content": json.dumps({
                 "event": "agent_draft_fields_saved", "agent_id": payload.agent_id, "updated_fields": ["prompt"],
