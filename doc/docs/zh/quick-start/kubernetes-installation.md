@@ -86,7 +86,7 @@ bash deploy.sh k8s --release-scope nexent
 
 **端口策略**
 
-默认的 `development` 策略通过 NodePort 暴露 Web、Gateway、Ops 及部分内部服务，方便调试。`production` 策略将配置管理、Runtime 和基础设施等内部服务改为 ClusterIP。Web、Gateway 和 Ops 仍有 NodePort，访问地址见下文的端口表。
+两种端口策略都通过 LoadBalancer 在 TCP 3000 上公开 Web。默认的 `development` 策略另通过 NodePort 暴露 Gateway、Ops 和部分内部服务，方便调试。`production` 策略保留 Gateway 和 Ops 的 NodePort，内部服务使用 ClusterIP。
 
 **镜像来源**
 
@@ -147,20 +147,20 @@ bash deploy.sh \
 
 ### 访问您的安装
 
-从部署机检查 release、应用和实际分配的 NodePort。默认安装完成后，两个 release 均应为 `deployed`，所选应用的 `READY` 列应达到期望副本数。
+在部署机上检查 Helm release、工作负载和服务地址。默认安装完成后，两个 release 均应为 `deployed`，所选应用的 `READY` 列应达到期望副本数。
 
 ```bash
 helm list -n nexent
 kubectl get deployments,svc -n nexent
 ```
 
-Web 默认通过 `http://节点地址:30000` 提供服务。本机临时验证时，可以运行以下命令，并在同一台机器上打开 `http://localhost:3000`。
+HTTP 部署的访问地址为 `http://负载均衡地址:3000`。运行 `kubectl -n nexent get svc nexent-web`，在 `EXTERNAL-IP` 一栏查看地址。如需在部署机临时验证 HTTP 服务，可运行以下命令并打开 `http://localhost:3000`。
 
 ```bash
 kubectl -n nexent port-forward svc/nexent-web 3000:3000
 ```
 
-**从其他机器登录时请使用 HTTPS**。Web 默认使用带 `Secure` 属性的登录 Cookie，浏览器通过普通 HTTP 访问远端节点时，可能无法保持登录状态。已有 HTTPS 入口时可直接使用其域名。也可以在部署时启用内置 Nginx，默认 HTTPS NodePort 为 `31000`。以下示例使用已有证书，将两个路径替换为部署机上的 PEM 证书和私钥文件，再访问 `https://证书中的域名:31000`。
+使用 HTTPS 时，通过 TCP 将流量转发到 Web Service 的 3000 端口，由 Web Pod 内的 Nginx 加载证书。选择 `--https-mode self-signed` 可生成证书。使用已有证书时，将以下路径替换为部署机上的 PEM 证书和私钥，再打开 `https://证书中的域名:3000`。
 
 ```bash
 bash deploy.sh k8s --defaults --https-mode custom \
@@ -200,14 +200,12 @@ Nexent 采用微服务架构，通过 Helm Chart 进行部署：
 |---------|-------------|
 | nexent-openssh-server | AI 智能体 SSH 终端 |
 | nexent-otel-collector | 启用 `monitoring` 时部署的 OpenTelemetry Collector |
-| nexent-nginx | 启用内置 HTTPS 时部署的反向代理 |
 
 ## 🔌 端口映射
 
-| 服务 | 内部端口 | NodePort | 描述 |
+| 服务 | 内部端口 | 外部端口 | 描述 |
 |---------|---------------|----------|-------------|
-| Web 界面 | 3000 | 30000 | 主应用程序访问 |
-| HTTPS 入口 | 3000 | 31000 | 启用内置 HTTPS 时，由 Nginx 接收 TLS 请求 |
+| Web 界面 | 3000 | 3000 | 四层负载均衡，使用所选的 HTTP 或 HTTPS 协议 |
 | Gateway | 5013 | 30013 | 北向 API |
 | Ops | 5016 | 30016 | 运维服务 |
 | SSH 服务器 | 22 | 30022 | 启用终端组件时使用 |
@@ -368,7 +366,7 @@ bash deploy.sh k8s --components infrastructure,application,data-process,monitori
 OAuth 登录使用 Nexent 本地账号。通过安装脚本部署时，在 `deploy/env/.env` 中填写服务商提供的凭据，并将回调地址设为用户浏览器可访问的 Web 地址。以下是 GitHub 登录示例。
 
 ```dotenv
-OAUTH_CALLBACK_BASE_URL=https://nexent.example.com
+OAUTH_CALLBACK_BASE_URL=https://nexent.example.com:3000
 GITHUB_OAUTH_CLIENT_ID=your_github_client_id
 GITHUB_OAUTH_CLIENT_SECRET=your_github_client_secret
 OAUTH_LOGIN_MODE=button
@@ -401,7 +399,7 @@ Provider 回调地址：
 | GDE | `{OAUTH_CALLBACK_BASE_URL}/api/user/oauth/callback?provider=gde` |
 | WeChat | `{OAUTH_CALLBACK_BASE_URL}/api/user/oauth/callback?provider=wechat` |
 
-本地 NodePort 默认回调示例为 `http://localhost:30000/api/user/oauth/callback?provider=github`。生产环境应改为公网 HTTPS 域名，并在 OAuth provider 控制台中登记相同地址。
+本地 HTTP 回调示例为 `http://localhost:3000/api/user/oauth/callback?provider=github`。生产环境应改为公网 HTTPS 域名，并在 OAuth provider 控制台中登记相同地址。
 
 ### CAS 登录配置
 
@@ -410,7 +408,7 @@ CAS 单点登录使用 Nexent 本地账号。通过安装脚本部署时，在 `
 ```dotenv
 CAS_ENABLED=true
 CAS_SERVER_URL=https://cas.example.com/cas
-CAS_CALLBACK_BASE_URL=https://nexent.example.com
+CAS_CALLBACK_BASE_URL=https://nexent.example.com:3000
 CAS_LOGIN_MODE=force
 CAS_LOGOUT_URL=/logout
 ```
@@ -454,18 +452,18 @@ CAS 心跳仅在 CAS 用户本地会话有效、页面可见且发生用户活�
 | CAS 无感续期回调 | `{CAS_CALLBACK_BASE_URL}/api/user/cas/renew_callback` |
 | CAS 单点登出回调 | `POST {CAS_CALLBACK_BASE_URL}/api/user/cas/logout_callback` |
 
-Apereo CAS 使用 JSON Service Registry 时，可以新增一个服务注册文件，例如 `Nexent-10001.json`。文件需要放到 CAS 部署配置的 service registry 目录中，`id` 必须全局唯一。本地 NodePort 示例：
+Apereo CAS 使用 JSON Service Registry 时，可以新增一个服务注册文件，例如 `Nexent-10001.json`。文件需要放到 CAS 部署配置的 service registry 目录中，`id` 必须全局唯一。本地 HTTP 示例：
 
 ```json
 {
   "@class": "org.apereo.cas.services.RegexRegisteredService",
-  "serviceId": "http://localhost:30000.*",
+  "serviceId": "http://localhost:3000(/.*)?",
   "name": "Nexent CAS Client",
   "id": 10001,
   "description": "Nexent CAS SSO client",
   "evaluationOrder": 1,
   "logoutType": "BACK_CHANNEL",
-  "logoutUrl": "http://localhost:30000/api/user/cas/logout_callback"
+  "logoutUrl": "http://localhost:3000/api/user/cas/logout_callback"
 }
 ```
 
@@ -484,7 +482,7 @@ nexent-common:
       enabled: true
       serverUrl: "https://<ModelEngine IP>:5443/SSOSvr"
       validatePath: "/p3/serviceValidate"
-      callbackBaseUrl: "http://<Nexent IP>:30000"
+      callbackBaseUrl: "http://<Nexent IP>:3000"
       loginMode: "force"
       userAttribute: "userName"
       emailAttribute: "email"
@@ -501,7 +499,7 @@ nexent-common:
       renewBeforeSeconds: 300
       renewTimeoutSeconds: 10
       syntheticEmailDomain: "cas.local"
-      logoutUrl: "/logout?service=http://<Nexent IP>:30000"
+      logoutUrl: "/logout?service=http://<Nexent IP>:3000"
       sslVerify: false
       caBundle: ""
 ```
@@ -513,13 +511,13 @@ nexent-common:
 vim Nexent-10000001.json
 {
   "@class": "org.apereo.cas.services.CasRegisteredService",
-  "serviceId": "http://<Nexent IP>:30000.*",
+  "serviceId": "http://<Nexent IP>:3000(/.*)?",
   "name": "Nexent CAS Client",
   "id": 1000001,
   "description": "Nexent CAS SSO client",
   "evaluationOrder": 1,
   "logoutType": "BACK_CHANNEL",
-  "logoutUrl": "http://<Nexent IP>:30000/api/user/cas/logout_callback"
+  "logoutUrl": "http://<Nexent IP>:3000/api/user/cas/logout_callback"
 }
 
 # 执行如下命令，将配置文件拷贝到容器中
@@ -537,6 +535,8 @@ kubectl describe pod <pod-name> -n nexent
 ```
 
 ### 查看日志
+
+用 `kubectl logs` 查看 Web 访问日志。Nginx 也会写入 `/mnt/nexent-data/logs/web/nexent_web.log` 并在容器内轮转。默认 Helm 部署将这份文件保存在容器本地，重建容器会清除文件和归档。
 
 安装命令会在终端显示当前阶段和本次日志文件的路径。Helm 操作、Pod 就绪等待以及可取得的初始化 Job 输出写入部署目录下的 `logs/deploy/deploy-YYYYMMDD-HHMMSS.log`。部署失败时，可根据终端给出的退出码和日志路径定位失败步骤。需要排查服务启动后的问题时，再查看对应 Pod 的日志。
 

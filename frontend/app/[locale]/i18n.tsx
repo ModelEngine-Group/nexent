@@ -4,6 +4,7 @@ import i18n, { ThirdPartyModule } from "i18next";
 import { initReactI18next } from "react-i18next";
 import { withBasePath } from "@/lib/basePath";
 import log from "@/lib/logger";
+import { brandingAsset, setBrandETag } from "@/lib/publicAsset";
 
 type LocalePath = "en" | "zh";
 type ReplacementEntry = { pattern: string; str: string };
@@ -69,14 +70,16 @@ const loadCachedRequest = async <T,>(
 
 const loadCustomMessages = () => {
   if (!customMessageRequest) {
-    customMessageRequest = Promise.all(
-      (["zh", "en"] as const).map(async (locale) => {
-        const custom = await fetchLocaleJson(
-          `/locales/${locale}/custom.json`
-        );
-        return [locale, custom] as const;
-      })
-    )
+    customMessageRequest = (async () => {
+      const zhResponse = await fetch(brandingAsset("/locales/zh/custom.json"), { cache: "no-store" });
+      if (!zhResponse.ok) throw new Error("Failed to read project branding: " + zhResponse.status);
+      const tag = zhResponse.headers.get("ETag");
+      const revision = tag && /^"[a-f0-9]{32}"$/.test(tag) ? tag.slice(1, -1) : "";
+      const enPath = brandingAsset("/locales/en/custom.json" + (revision ? "?rev=" + revision : ""));
+      const [zh, en] = await Promise.all([zhResponse.json(), fetchLocaleJson(enPath)]);
+      setBrandETag(tag);
+      return [["zh", zh], ["en", en]] as const;
+    })()
       .then((entries) => {
         entries.forEach(([locale, custom]) => {
           if (resourcesCustom[locale]) {

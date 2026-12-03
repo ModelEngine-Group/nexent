@@ -1,0 +1,180 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Check Web configuration rendering without starting a server or a container."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+WEB = Path(__file__).resolve().parents[3] / "deploy/images/dockerfiles/web"
+
+
+@pytest.fixture
+def render(tmp_path):
+    # Node runs the same ES module as the njs interpreter used in the image.
+    (tmp_path / "configure.mjs").write_bytes((WEB / "configure.js").read_bytes())
+    (tmp_path / "version").write_text("test\n")
+    (tmp_path / "site.conf.template").write_bytes((WEB / "site.conf.template").read_bytes())
+    (tmp_path / "index.html").write_text('<html><head><base data-nexent-base href="./" /></head></html>')
+    (tmp_path / "run").mkdir()
+    paths = {"config": str(tmp_path), "runtime": str(tmp_path / "run"), "site": str(tmp_path)}
+    runner = """
+        import configure from './configure.mjs';
+        const {env, paths} = JSON.parse(process.argv[1]);
+        configure.render(env, paths);
+    """
+
+    def execute(**env):
+        subprocess.run(["node", "--input-type=module", "-e", runner, json.dumps({"env": env, "paths": paths})],
+                       cwd=tmp_path, text=True, capture_output=True, check=True)
+        return (tmp_path / "run/site.conf").read_text()
+
+    return execute
+
+
+def test_gateway_and_attachment_proxy_ignore_legacy_environment(render):
+    conf = render(
+        HTTP_BACKEND="http://gateway.invalid:15013",
+        MINIO_ENDPOINT="http://storage.invalid:19000",
+        MINIO_EXTERNAL_ENDPOINT="http://signed.invalid:9010",
+        MINIO_DEFAULT_BUCKET="unexpected-bucket",
+    )
+    assert "upstream nexent_gateway { server nexent-gateway:5013; }" in conf
+    assert "proxy_pass http://nexent_gateway/_web$nexent_relative_request;" in conf
+    assert "proxy_set_header Host $http_host;" in conf
+    assert "upstream nexent_minio { server nexent-minio:9000; }" in conf
+    assert "location ^~ /nexent/attachments/" in conf
+    assert "proxy_pass http://nexent_minio$nexent_relative_request;" in conf
+    assert "proxy_set_header Host nexent-minio:9000;" in conf
+    assert "proxy_set_header Cookie \"\";" in conf
+    assert "proxy_set_header Authorization \"\";" in conf
+    assert ".invalid" not in conf
+    assert "unexpected-bucket" not in conf
+    assert not any(line.strip().startswith("resolver ") for line in conf.splitlines())
+
+
+@pytest.mark.parametrize("prefix", ["", "/team_1/web-v2~x"])
+def test_runtime_prefix_is_removed_before_location_matching(render, tmp_path, prefix):
+    conf = render(NEXT_PUBLIC_BASE_PATH=prefix or "/")
+    assert f"~^{prefix}(?<site_suffix>/.*)$ $site_suffix;" in conf
+    assert f"~^{prefix}(?<raw_suffix>/.*)$" in conf
+    assert f"return 307 {prefix}/$chosen_locale$nexent_relative_request;" in conf
+    assert "rewrite ^ $nexent_site_path last;" in conf
+    assert "location /api/ {" in conf
+    assert "location ~ ^/(?:api/)?nb/ {" in conf
+    assert f'<base data-nexent-base href="{prefix}/"' in (tmp_path / "run/index.html").read_text()
+    if prefix:
+        assert all(prefix not in line for line in conf.splitlines() if line.strip().startswith("location "))
+
+
+def test_dotted_runtime_prefix_is_rejected_before_rendering(render, tmp_path):
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        render(NEXT_PUBLIC_BASE_PATH="/team.v2")
+    assert "Invalid NEXT_PUBLIC_BASE_PATH" in failure.value.stderr
+    assert not (tmp_path / "run/site.conf").exists()
+
+
+def test_northbound_routes_use_fixed_gateway(render):
+    conf = render(NORTHBOUND_API_SERVER="https://unused.test:19000/api")
+    assert "upstream nexent_gateway { server nexent-gateway:5013; }" in conf
+    assert "proxy_pass http://nexent_gateway$nexent_relative_request;" in conf
+    assert "unused.test" not in conf
+
+
+def test_browser_api_uses_one_gateway_location_and_timeout(render):
+    conf = render(PROXY_TIMEOUT_MS="1234", SSE_PROXY_TIMEOUT_MS="2345", PROXY_WS_TIMEOUT_MS="0")
+    assert conf.count("proxy_pass http://nexent_gateway/_web$nexent_relative_request;") == 1
+    assert "location /api/ {" in conf
+    assert "location = /api/frontend-config {" in conf
+    assert "map $uri $voice_upgrade {\n    default '';\n    ~^/api/voice/ $http_upgrade;\n}" in conf
+    assert "proxy_read_timeout 1234ms;" in conf and "proxy_send_timeout 1234ms;" in conf
+    assert "location ~ ^/(?:api/)?nb/ {\n        proxy_read_timeout 2345ms;" in conf
+
+
+@pytest.mark.parametrize("mode", ["disabled", "self-signed", "custom"])
+def test_protocol_selection_only_changes_tls_on_port_3000(render, mode):
+    conf = render(NEXENT_HTTPS_MODE=mode)
+    listeners = [line.strip() for line in conf.splitlines() if line.strip().startswith("listen ")]
+    if mode == "disabled":
+        assert listeners == ["listen 3000;"]
+        assert "ssl_certificate " not in conf and "ssl_certificate_key " not in conf
+    else:
+        assert listeners == ["listen 3000 ssl;"]
+        assert "ssl_certificate /etc/nginx/ssl/server.pem;" in conf
+        assert "ssl_certificate_key /etc/nginx/ssl/server.key;" in conf
+        assert "ssl_protocols TLSv1.2 TLSv1.3;" in conf
+
+
+def test_public_json_escapes_values_and_contains_only_public_addresses(render, tmp_path):
+    share = 'https://外部.example/"quoted"\n\\share'
+    output = tmp_path / "run/frontend-config.json"
+    render(NEXT_PUBLIC_SHARE_BASE_URL=share, PRIVATE_TOKEN="test-only")
+    assert json.loads(output.read_text()) == {"shareBaseUrl": share}
+    render(SHARE_BASE_URL="explicit", NEXT_PUBLIC_SHARE_BASE_URL=share,
+           NORTHBOUND_EXTERNAL_URL="  https://outside.example/api///  ", PRIVATE_TOKEN="test-only")
+    assert json.loads(output.read_text()) == {
+        "shareBaseUrl": "explicit", "northboundBaseUrl": "https://outside.example/api",
+    }
+
+
+@pytest.mark.parametrize(("overrides", "interval", "size", "count"), [
+    ({}, "1", "52428800", "30"),
+    ({"LOG_ROTATION_INTERVAL": "3", "LOG_MAX_BYTES": "4096", "LOG_BACKUP_COUNT": "7"}, "3", "4096", "7"),
+    ({"LOG_ROTATION_INTERVAL": "", "LOG_MAX_BYTES": "0", "LOG_BACKUP_COUNT": "0"}, "1", "9223372036854775807", "-1"),
+])
+def test_file_logging_schedules_rotation_inside_web(render, tmp_path, overrides, interval, size, count):
+    log_dir = "/mnt/nexent-data/logs/web"
+    conf = render(**overrides)
+    runtime = tmp_path / "run"
+    directives = [line.strip() for line in (runtime / "logrotate.conf").read_text().splitlines()]
+    assert f"access_log {log_dir}/nexent_web.log web;" in conf
+    assert directives[0] == f'"{log_dir}/nexent_web.log" {{'
+    assert {f"size {size}", f"rotate {count}", "nocreate", "postrotate"} <= set(directives)
+    assert 'kill -USR1 "$(cat /run/nginx.pid)"' in directives
+    cron = (runtime / "cron/root").read_text()
+    assert cron.startswith("* * * * * ")
+    assert f"nexent-web-logrotate {interval} {log_dir}" in cron
+
+
+def test_file_log_location_cannot_be_overridden(render, tmp_path):
+    conf = render(WEB_LOG_DIR="/tmp/legacy-log-dir")
+    assert "access_log /dev/stdout web;" in conf
+    assert "access_log /mnt/nexent-data/logs/web/nexent_web.log web;" in conf
+    assert "/tmp/legacy-log-dir" not in conf
+    assert "/tmp/legacy-log-dir" not in (tmp_path / "run/logrotate.conf").read_text()
+    assert "/tmp/legacy-log-dir" not in (tmp_path / "run/cron/root").read_text()
+
+
+@pytest.mark.parametrize("overrides", [
+    {"LOG_MAX_BYTES": "4096\nrotate 0"},
+    {"LOG_MAX_BYTES": "9007199254740992"},
+    {"LOG_BACKUP_COUNT": "-2"},
+    {"LOG_BACKUP_COUNT": "2147483648"},
+])
+def test_invalid_rotation_settings_prevent_file_logging_startup(render, tmp_path, overrides):
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        render(**overrides)
+    assert "Invalid LOG_MAX_BYTES or LOG_BACKUP_COUNT" in failure.value.stderr
+    assert not (tmp_path / "run/logrotate.conf").exists()
+    assert not (tmp_path / "run/cron").exists()
+
+
+@pytest.mark.parametrize("interval", ["0", "-1", "1.5", "9007199254740992", "3\n* * * * * false"])
+def test_rotation_interval_requires_a_positive_integer(render, tmp_path, interval):
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        render(LOG_ROTATION_INTERVAL=interval)
+    assert "LOG_ROTATION_INTERVAL must be a positive integer" in failure.value.stderr
+    assert not (tmp_path / "run/cron").exists()
+
+
+@pytest.mark.parametrize("invalid", [
+    {"PROXY_TIMEOUT_MS": "0"},
+    {"NEXT_PUBLIC_BASE_PATH": "/team/"},
+    {"NEXT_PUBLIC_BASE_PATH": "team"},
+    {"NEXENT_HTTPS_MODE": "external"},
+])
+def test_invalid_configuration_fails_before_serving(render, invalid):
+    with pytest.raises(subprocess.CalledProcessError):
+        render(**invalid)

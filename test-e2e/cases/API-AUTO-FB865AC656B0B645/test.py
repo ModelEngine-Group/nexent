@@ -1,173 +1,190 @@
-"""D2 API integration test: SUPER_ADMIN project-config asset persistence.
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Project branding through the candidate Nginx image and signed Gateway HTTP calls."""
 
-Case: API-AUTO-FB865AC656B0B645
-Feature: F-179 前端与全局UI / 项目配置资产
-"""
-
-from __future__ import annotations
-
+from contextlib import contextmanager
 import base64
-import hashlib
 import json
 import os
-import uuid
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
 
 import httpx
+import jwt
 import pytest
-from shared.deployment_paths import project_config_dir, mutate_project_config
-from shared.factories.project_config import journal_project_config, restore_project_config_file
-from shared.config import load_yaml
+import uvicorn
 
-CASE_ID = "API-AUTO-FB865AC656B0B645"
-_base_url = (os.environ.get("NEXENT_FRONTEND_URL") or os.environ.get("NEXENT_BASE_URL")
-             or load_yaml('environment.yaml').get('base_url') or '').strip()
-_parsed_url = urlsplit(_base_url)
-FRONTEND_URL = urlunsplit((_parsed_url.scheme, _parsed_url.netloc, '', '', ''))
-ACCESS_TOKEN_COOKIE = "nexent_access_token"
+from shared.asset_registry import AssetDependencyError
+from shared.config import repo_root
 
-_ONE_PIXEL_PNG = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-)
+CASE = "API-AUTO-FB865AC656B0B645"
+BRANDING = "api/web_branding/assets/"
+pytestmark = [pytest.mark.case_id(CASE), pytest.mark.stage("D2")]
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
 
-def _project_config_dir() -> Path:
-    return project_config_dir()
+def docker(*args):
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=True, timeout=45).stdout.strip()
 
 
-def _snapshot_files(root: Path) -> list[str]:
-    if not root.is_dir():
-        return []
-    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
+@contextmanager
+def serve(app, bind="127.0.0.1"):
+    with socket.socket() as sock:
+        sock.bind((bind, 0))
+        server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 15
+            while not server.started:
+                if not thread.is_alive() or time.monotonic() > deadline:
+                    raise RuntimeError("Branding fixture HTTP server failed its startup check")
+                time.sleep(0.05)
+            yield sock.getsockname()[1]
+        finally:
+            server.should_exit = True
+            thread.join(10)
+            assert not thread.is_alive()
 
 
-@pytest.mark.case_id(CASE_ID)
-@pytest.mark.stage("D2")
-@pytest.mark.asyncio
-async def test_super_admin_project_config_asset_persistence(super_admin) -> None:
-    config_dir = _project_config_dir()
-    logo_bytes = _ONE_PIXEL_PNG
-    marker = f"asset-{uuid.uuid4().hex}"
-    config_zh = json.dumps({"pageSubtitle": f"自动化测试副标题 {marker}"}, ensure_ascii=False)
-    config_en = json.dumps({"pageSubtitle": f"automation subtitle {marker}"}, ensure_ascii=False)
+@pytest.fixture
+def web(monkeypatch, tmp_path):
+    from backend.http.server.app_factory import create_app
+    from contracts.constants import environment
+    from gateway.application import create_gateway_app
+    from gateway.configuration import GatewaySettings
+    from management.api.configuration import web_branding
+    from management.services.configuration.web_branding import BrandingStore
 
-    zh_path = config_dir / "locales" / "zh" / "custom.json"
-    en_path = config_dir / "locales" / "en" / "custom.json"
-
-    created = [
-        config_dir / "modelengine-logo.png",
-        config_dir / "modelengine-logo2.png",
-        zh_path,
-        en_path,
-    ]
-    original = {path: path.read_bytes() if path.is_file() else None for path in created}
-    for path in created:
-        journal_project_config(
-            path.relative_to(config_dir).as_posix(), case_id=CASE_ID,
-            marker=marker, expected_logo=logo_bytes,
-        )
-    backup = Path(os.environ['RESULT_DIR']) / 'runtime' / 'project-config-backup'
-    backup.mkdir(parents=True, exist_ok=True)
-    (backup / 'original.json').write_text(json.dumps({
-        str(path.relative_to(config_dir)): base64.b64encode(data).decode() if data is not None else None
-        for path, data in original.items()
-    }), encoding='utf-8')
-
+    image = os.environ.get("NEXENT_STATIC_WEB_IMAGE", "nexent/nexent-web:latest")
     try:
-        async with httpx.AsyncClient(base_url=FRONTEND_URL, timeout=30.0) as api:
-            upload = await api.post(
-                "/api/config/project-config",
-                data={"configZh": config_zh, "configEn": config_en},
-                files={
-                    "logo": ("logo.png", logo_bytes, "image/png"),
-                    "logo2": ("logo2.png", logo_bytes, "image/png"),
-                },
-                cookies={ACCESS_TOKEN_COOKIE: super_admin.access_token},
+        image_id = docker("image", "inspect", "--format", "{{.Id}}", image)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise AssetDependencyError("image", "NEXENT_STATIC_WEB_IMAGE", CASE,
+                                   detail="Build the candidate Web image on the local Docker daemon.") from exc
+    # A native Linux Docker daemon can reach its bridge address; desktop VMs provide host DNS.
+    bind_address, container_host = "127.0.0.1", "host.docker.internal"
+    if sys.platform.startswith("linux") and "Docker Desktop" not in docker("info", "--format", "{{.OperatingSystem}}"):
+        bind_address = container_host = docker("network", "inspect", "bridge", "--format",
+                                              "{{(index .IPAM.Config 0).Gateway}}")
+    prefix = os.environ.get("NEXENT_STATIC_WEB_BASE_PATH", "").rstrip("/")
+    secret = secrets.token_hex(32)
+    monkeypatch.setattr(environment, "GATEWAY_AUTH_ENABLED", True)
+    monkeypatch.setattr(environment, "GATEWAY_SIGNING_SECRET", secret)
+    monkeypatch.setattr(environment, "JWT_SECRET", secret)
+    store = BrandingStore(tmp_path, repo_root() / "frontend/public", 10)
+    app = create_app(enable_monitoring=False, gateway_identity_audience="management")
+    app.include_router(web_branding.router)
+    app.dependency_overrides[web_branding.configured_store] = lambda: store
+
+    async def identity_lookup(query):
+        # This Case controls only the identity repository; Gateway verifies actual session JWTs.
+        user = query["user_id"]
+        assert user in ("editor", "reader")
+        return {"user_id": user, "tenant_id": "test-tenant", "kind": "session",
+                "role": "SU" if user == "editor" else "USER"}
+
+    def credential(user):
+        now = int(time.time())
+        return jwt.encode({"sub": user, "iss": "nexent", "aud": "authenticated",
+                           "iat": now, "exp": now + 300, "ver": 1}, secret, algorithm="HS256")
+
+    with serve(app) as management_port:
+        settings = GatewaySettings(jwt_secret=secret, signing_secret=secret, auth_cookie_secure=False,
+                                   management_url=f"http://127.0.0.1:{management_port}", web_base_path=prefix)
+        edge = create_gateway_app(settings=settings, identity_lookup=identity_lookup)
+        with serve(edge, bind_address) as gateway_port:
+            # Forward the fixed Gateway port on container loopback to the case-owned HTTP server.
+            relay = tmp_path / "test-gateway.conf"
+            relay.write_text(
+                "server {\n"
+                "    listen 127.0.0.1:5013;\n"
+                "    access_log off;\n"
+                "    location / {\n"
+                "        proxy_set_header Host $http_host;\n"
+                f"        proxy_pass http://{container_host}:{gateway_port};\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
             )
-            assert upload.status_code == 200, upload.text
-            assert upload.json() == {"message": "success update"}
+            container = docker("create", "--publish", "127.0.0.1::3000", "--env", "NEXENT_HTTPS_MODE=disabled",
+                               "--env", f"NEXT_PUBLIC_BASE_PATH={prefix}",
+                               "--add-host", "nexent-gateway:127.0.0.1", "--add-host", "nexent-minio:127.0.0.1",
+                               "--volume", f"{relay}:/etc/nginx/conf.d/test-gateway.conf:ro", image_id)
+            try:
+                docker("start", container)
+                address = docker("port", container, "3000/tcp")
+                assert address.startswith("127.0.0.1:")
+                with httpx.Client(base_url=f"http://{address}{prefix}/", trust_env=False, timeout=15) as client:
+                    deadline = time.monotonic() + 20
+                    while True:
+                        try:
+                            if client.get(BRANDING + "locales/zh/custom.json").headers.get("etag", "").strip('"') == store._current():
+                                break
+                        except httpx.TransportError:
+                            pass
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError("Candidate Web image did not serve the isolated Management version")
+                        time.sleep(0.1)
+                    yield client, store, credential, container
+            finally:
+                docker("rm", "-f", container)
 
-            assert (config_dir / "modelengine-logo.png").is_file()
-            assert (config_dir / "modelengine-logo2.png").is_file()
-            assert zh_path.is_file()
-            assert en_path.is_file()
 
-            before_unauthorized = _snapshot_files(config_dir)
-            unauthorized = await api.post(
-                "/api/config/project-config",
-                data={"configZh": config_zh, "configEn": config_en},
-                files={"logo": ("logo.png", logo_bytes, "image/png")},
-            )
-            assert unauthorized.status_code == 403, unauthorized.text
-            assert unauthorized.json() == {"message": "Super admin access required"}
-            assert _snapshot_files(config_dir) == before_unauthorized
-
-            logo2 = await api.get("/modelengine-logo2.png")
-            assert logo2.status_code == 200
-            assert logo2.headers.get("content-type") == "image/png"
-            assert logo2.headers.get("cache-control") == "no-store"
-            assert logo2.content == logo_bytes
-
-            logo = await api.get("/modelengine-logo.png")
-            assert logo.status_code == 200
-            assert logo.headers.get("content-type") == "image/png"
-            assert logo.headers.get("cache-control") == "no-store"
-            assert logo.content == logo_bytes
-
-            zh = await api.get("/locales/zh/custom.json")
-            assert zh.status_code == 200
-            assert zh.headers.get("content-type") == "application/json; charset=utf-8"
-            assert zh.headers.get("cache-control") == "no-store"
-            zh_payload = zh.json()
-            assert zh_payload["pageSubtitle"] == f"自动化测试副标题 {marker}"
-            assert zh_payload["productName"] == "Nexent"
-
-            en = await api.get("/locales/en/custom.json")
-            assert en.status_code == 200
-            assert en.headers.get("content-type") == "application/json; charset=utf-8"
-            assert en.headers.get("cache-control") == "no-store"
-            en_payload = en.json()
-            assert en_payload["pageSubtitle"] == f"automation subtitle {marker}"
-            assert en_payload["productName"] == "Nexent"
-
-            head = await api.head("/modelengine-logo.png")
-            assert head.status_code == 200
-            assert head.headers.get("cache-control") == "no-store"
-            assert head.content == b""
-
-            mutate_project_config(zh_path, None)
-            fallback = await api.get("/locales/zh/custom.json")
-            assert fallback.status_code == 200
-            assert fallback.headers.get("cache-control") == "no-store"
-            fallback_payload = fallback.json()
-            assert fallback_payload["productName"] == "Nexent"
-            assert fallback_payload["pageSubtitle"] == "一个提示词，无限种可能"
-
-            mutate_project_config(zh_path, f"{{ not valid json {marker}".encode())
-            recover = await api.post(
-                "/api/config/project-config",
-                data={
-                    "configZh": json.dumps({"pageSubtitle": f"恢复副标题 {marker}"}, ensure_ascii=False),
-                    "configEn": config_en,
-                },
-                files={"logo": ("logo.png", logo_bytes, "image/png")},
-                cookies={ACCESS_TOKEN_COOKIE: super_admin.access_token},
-            )
-            assert recover.status_code == 200, recover.text
-            recovered_zh = await api.get("/locales/zh/custom.json")
-            assert recovered_zh.status_code == 200
-            # The declared malformed-file contract is safe empty fallback,
-            # not reconstruction of keys that no longer exist in the old data.
-            assert recovered_zh.json() == {}
-
-            for response in (upload, unauthorized, zh, en, fallback, recover):
-                assert super_admin.access_token not in response.text
-    finally:
-        for path in created:
-            restore_project_config_file({
-                "relative": path.relative_to(config_dir).as_posix(),
-                "original_b64": base64.b64encode(original[path]).decode("ascii") if original[path] is not None else None,
-                "marker": marker,
-                "logo_sha256": hashlib.sha256(logo_bytes).hexdigest(),
-            })
+def test_super_admin_project_config_asset_persistence(web):
+    client, store, credential, container = web
+    before = client.get(BRANDING + "locales/zh/custom.json")
+    token = credential("editor")
+    old = before.headers["etag"]
+    data = {"configZh": '{"pageSubtitle":"发布样本"}', "configEn": '{"pageSubtitle":"Published sample"}'}
+    files = {"logo": ("first.png", PNG, "image/png"), "logo2": ("second.png", PNG, "image/png")}
+    for cookies in ({}, {"nexent_access_token": credential("reader")}):
+        rejected = client.post("api/config/project-config", data=data, files=files, cookies=cookies)
+        assert rejected.status_code == 403
+        assert rejected.json() == {"message": "Super admin access required"}
+        assert client.get("locales/zh/custom.json").headers["etag"] == old
+    client.cookies.set("nexent_access_token", token)
+    saved = client.post("api/config/project-config", headers={"If-Match": old}, data=data, files=files)
+    assert saved.status_code == 200 and saved.json() == {"message": "success update"}
+    revision = saved.headers["etag"].strip('"')
+    assert old != saved.headers["etag"]
+    assert store.pointer.read_text() == revision
+    documents = []
+    for lang, subtitle in (("zh", "发布样本"), ("en", "Published sample")):
+        asset_path = f"locales/{lang}/custom.json"
+        asset = client.get(BRANDING + asset_path, params={"rev": revision})
+        assert asset.status_code == 200 and asset.headers["content-type"] == "application/json; charset=utf-8"
+        assert asset.headers["etag"] == saved.headers["etag"] and asset.headers["cache-control"] == "no-store"
+        assert asset.json()["productName"] == "Nexent" and asset.json()["pageSubtitle"] == subtitle
+        legacy = client.get(asset_path, params={"rev": revision})
+        assert legacy.status_code == 200 and legacy.content == asset.content and legacy.headers["etag"] == asset.headers["etag"]
+        documents.append(asset)
+    for name in ("modelengine-logo.png", "modelengine-logo2.png"):
+        logo = client.get(BRANDING + name)
+        assert logo.status_code == 200 and logo.content == PNG
+        assert logo.headers["content-type"] == "image/png" and logo.headers["cache-control"] == "no-store"
+        head = client.head(BRANDING + name)
+        assert head.status_code == 200 and head.content == b"" and head.headers["cache-control"] == "no-store"
+        assert client.head(name).headers["etag"] == head.headers["etag"]
+        assert client.post(BRANDING + name).status_code == 405
+    assert client.get(BRANDING + "missing.png").status_code == 404
+    conflict = client.post("api/config/project-config", data=data, headers={"If-Match": old})
+    assert conflict.status_code == 412
+    # Only this fixture's temporary revision is ever modified for fault injection.
+    owned_locale = store.versions / revision / "locales/zh/custom.json"
+    owned_locale.unlink()
+    fallback = client.get("locales/zh/custom.json")
+    assert fallback.status_code == 200 and fallback.headers["cache-control"] == "no-store"
+    assert fallback.json()["pageSubtitle"] == before.json()["pageSubtitle"]
+    owned_locale.write_text("{invalid json")
+    recovered = client.post("api/config/project-config", data=data)
+    assert recovered.status_code == 200
+    restored = client.get("locales/zh/custom.json")
+    assert restored.status_code == 200 and restored.json() == {}
+    assert token not in "".join(r.text for r in [saved, rejected, *documents, fallback, recovered, restored])
+    logs = subprocess.run(["docker", "logs", container], capture_output=True, check=True)
+    assert token.encode() not in logs.stdout + logs.stderr

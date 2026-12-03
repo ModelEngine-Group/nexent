@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useEffect, useState } from "react";
@@ -6,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Alert, Button, Card, Spin } from "antd";
 
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
+import { withBasePath } from "@/lib/basePath";
 import { oauthService } from "@/services/oauthService";
 
 export default function OAuthCompletePage() {
@@ -50,7 +53,7 @@ export default function OAuthCompletePage() {
             showIcon
             title={t("auth.oauthPendingExpired")}
           />
-          <Button className="mt-6 w-full" type="primary" href={`/${locale}`}>
+          <Button className="mt-6 w-full" type="primary" href={withBasePath(`/${locale}`)}>
             {t("auth.oauthBackHome")}
           </Button>
         </Card>

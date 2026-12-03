@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
+import { withBasePath } from "@/lib/basePath";
 import { hasRole } from "@/lib/roles";
 
 import React, { useState, useEffect } from "react";
@@ -163,7 +164,7 @@ export default function UserProfileComp() {
     try {
       await revoke();
       antdMessage.success(t("auth.revokeSuccess"));
-      window.location.href = "/";
+      window.location.href = withBasePath("/");
     } catch (error) {
       antdMessage.error(t("auth.revokeFailed"));
     }

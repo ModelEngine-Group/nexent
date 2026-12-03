@@ -169,6 +169,10 @@ echo "$OFFLINE_HELP" | grep -q -- '--include-sandbox-full BOOL' || fail "offline
 echo "$OFFLINE_HELP" | grep -q -- '--package-name NAME' || fail "offline package help should document --package-name"
 
 SANDBOX_DRY_RUN="$(DEPLOYMENT_LANG=en bash "$PROJECT_ROOT/deploy/offline/build_offline_package.sh" --version v2.2.0 --platform amd64 --components infrastructure,application --image-source general --target docker --dry-run)"
+echo "$SANDBOX_DRY_RUN" | grep -Fxq 'nexent/nexent-web:v2.2.0' || fail "the application package should include its Web image"
+if echo "$SANDBOX_DRY_RUN" | grep -Eq '(^|/)nginx:'; then
+  fail "the application package should use the Web image for TLS"
+fi
 echo "$SANDBOX_DRY_RUN" | grep -q 'Include Sandbox image: true' || fail "offline dry-run should show that the Sandbox image is enabled by default"
 echo "$SANDBOX_DRY_RUN" | grep -q 'nexent/nexent-sandbox:v2.2.0' || fail "offline packages should include the Sandbox image by default"
 ! echo "$SANDBOX_DRY_RUN" | grep -q 'nexent/nexent-sandbox-full:v2.2.0' || fail "offline packages should exclude the full Sandbox image by default"

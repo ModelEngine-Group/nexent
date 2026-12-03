@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: DEPLOY-WEB-STATIC-D5-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: DEPLOY-WEB-STATIC-D5-001
+timeout_seconds: 7200
+acceptance_bindings:
+  AC-01: [test_candidate_image_listener_and_certificate, test_offline_fresh_deployment]
+  AC-06: [test_offline_fresh_deployment]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The image test uses the already loaded candidate on an ephemeral loopback port with both root and subpath settings. The full deployment samples clone owned offline test machines, install the current package, sign in, repeat the deployment and switch protocols on port 3000. Invalid certificate fixtures are repaired before verifying cleanup. The machine-local profile selects the package, isolated testbed and credentials. A missing fixture blocks that sample.

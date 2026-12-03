@@ -3,6 +3,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { message } from "antd";
+import { setBrandETag } from "@/lib/publicAsset";
 import ProjectConfigTab from "@/components/system-config/ProjectConfigTab";
 import {
   useGlobalConfigStore,
@@ -33,7 +34,7 @@ vi.mock("@/services/api", () => ({
   API_ENDPOINTS: { config: { projectConfig: "/api/config/project-config" } },
   ApiError: class extends Error {
     constructor(
-      public status: number,
+      public code: number,
       message: string
     ) {
       super(message);
@@ -43,6 +44,7 @@ vi.mock("@/services/api", () => ({
 vi.mock("@/lib/logger", () => ({ default: { error: vi.fn() } }));
 
 beforeEach(() => {
+  setBrandETag(null);
   translations.locale = "zh";
   useGlobalConfigStore.getState().setConfig({
     productName: "System",
@@ -174,7 +176,7 @@ it("explicitly resets an existing homepage logo without uploading the system log
   fireEvent.click(screen.getByRole("button", { name: "使用应用 Logo" }));
   expect(screen.getByRole("img", { name: "导航栏 Logo" })).toHaveAttribute(
     "src",
-    "/modelengine-logo.png"
+    "/api/web_branding/assets/modelengine-logo.png"
   );
   fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
@@ -221,6 +223,22 @@ it("uploads a separate image and keeps errors recoverable", async () => {
   const body = vi.mocked(fetch).mock.calls[0][1]!.body as FormData;
   expect(body.get("homeLogo")).toBe(file);
   expect(screen.getByRole("button", { name: /保\s*存/ })).toBeEnabled();
+});
+
+it("sends the loaded brand revision and preserves the editor when a concurrent save conflicts", async () => {
+  const revision = '"' + "a".repeat(32) + '"';
+  setBrandETag(revision);
+  render(<ProjectConfigTab />);
+  const title = screen.getByRole("textbox", { name: "应用名称" });
+  fireEvent.change(title, { target: { value: "Updated draft" } });
+  vi.mocked(fetch).mockResolvedValueOnce({
+    ok: false, status: 412, json: async () => ({ message: "Revision changed" }),
+  } as Response);
+  fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
+  await waitFor(() => expect(message.error).toHaveBeenCalledWith(zh["project.config.versionConflict"]));
+  expect(vi.mocked(fetch).mock.calls[0][1]?.headers).toEqual({ "If-Match": revision });
+  expect(title).toHaveValue("Updated draft");
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it("rejects unsupported and oversized images without sending them", async () => {

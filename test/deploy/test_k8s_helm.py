@@ -851,26 +851,55 @@ def test_web_chart_declares_delayed_startup_probe() -> None:
     }
 
 
-def test_web_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]) -> None:
+@pytest.mark.parametrize("mode,scheme", [("disabled", "HTTP"), ("self-signed", "HTTPS"), ("custom", "HTTPS")])
+def test_web_exposes_one_port_and_matching_probes(chart_dirs, mode, scheme):
+    args = [*_application_dynamic_args(), "--set", f"global.webHttpsMode={mode}"]
+    if scheme == "HTTPS":
+        args.extend(["--set", "nexent-web.tls.cert=test-cert,nexent-web.tls.key=test-key"])
+    rendered = _template(chart_dirs["application"], "nexent", args)
+    assert rendered.returncode == 0, rendered.stderr
+    resources = {(x["kind"], x["metadata"]["name"]): x for x in _documents(rendered.stdout)}
+    assert ("Deployment", "nexent-nginx") not in resources
+    assert all(kind != "Ingress" for kind, _ in resources)
+    service = resources["Service", "nexent-web"]["spec"]
+    assert service["type"] == "LoadBalancer" and service["allocateLoadBalancerNodePorts"] is False
+    assert service["ports"] == [{"port": 3000, "targetPort": 3000, "name": "web"}]
+    deployment = resources["Deployment", "nexent-web"]["spec"]
+    assert deployment["strategy"] == {"type": "Recreate"}
+    web = deployment["template"]["spec"]["containers"][0]
+    assert [entry["containerPort"] for entry in web["ports"]] == [3000]
+    for probe in ("startupProbe", "livenessProbe", "readinessProbe"):
+        assert web[probe]["httpGet"] == {"path": "/healthz", "port": 3000, "scheme": scheme}
+    assert (("Secret", "nexent-web-tls") in resources) == (scheme == "HTTPS")
+    gateway = resources["Deployment", "nexent-gateway"]["spec"]["template"]["spec"]["containers"][0]
+    env = {item["name"]: item["value"] for item in gateway["env"] if "value" in item}
+    assert env["NEXENT_AUTH_COOKIE_SECURE"] == str(scheme == "HTTPS").lower()
+
+
+def test_management_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]) -> None:
     dynamic = _template(
         chart_dirs["application"],
         "nexent",
         _application_dynamic_args(),
     )
     assert dynamic.returncode == 0, dynamic.stderr
-    web = next(
+    management = next(
         document
         for document in _documents(dynamic.stdout)
         if document.get("kind") == "Deployment"
-        and document["metadata"]["name"] == "nexent-web"
+        and document["metadata"]["name"] == "nexent-config"
     )
-    container = web["spec"]["template"]["spec"]["containers"][0]
+    web = next(d for d in _documents(dynamic.stdout)
+               if d.get("kind") == "Deployment" and d["metadata"]["name"] == "nexent-web")
+    assert not web["spec"]["template"]["spec"]["containers"][0].get("volumeMounts")
+    assert all(volume["name"] != "nexent-project-config" for volume in web["spec"]["template"]["spec"].get("volumes", []))
+    container = management["spec"]["template"]["spec"]["containers"][0]
     assert all(("value" in item) != ("valueFrom" in item) for item in container["env"])
     env = {item["name"]: item["value"] for item in container["env"] if "value" in item}
     mounts = {item["name"]: item["mountPath"] for item in container["volumeMounts"]}
     volumes = {
         item["name"]: item["persistentVolumeClaim"]["claimName"]
-        for item in web["spec"]["template"]["spec"]["volumes"]
+        for item in management["spec"]["template"]["spec"]["volumes"] if "persistentVolumeClaim" in item
     }
     assert env["PROJECT_CONFIG_DIR"] == "/mnt/nexent-data/project-config"
     assert env["FILE_UPLOAD_SIZE_LIMIT"] == "10"
@@ -884,7 +913,7 @@ def test_web_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]
     )
     assert project_config_pvc["spec"]["resources"]["requests"]["storage"] == "1Gi"
 
-    local = _template(chart_dirs["application"], "nexent", [])
+    local = _template(chart_dirs["application"], "nexent", ["--set", "global.sharedStorage.mode=local,global.sandboxSingleNodeDevelopment=true"])
     assert local.returncode == 0, local.stderr
     project_config_pv = next(
         document
@@ -902,15 +931,15 @@ def test_web_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]
         _application_existing_args(),
     )
     assert existing.returncode == 0, existing.stderr
-    existing_web = next(
+    existing_management = next(
         document
         for document in _documents(existing.stdout)
         if document.get("kind") == "Deployment"
-        and document["metadata"]["name"] == "nexent-web"
+        and document["metadata"]["name"] == "nexent-config"
     )
     existing_volume = next(
         item
-        for item in existing_web["spec"]["template"]["spec"]["volumes"]
+        for item in existing_management["spec"]["template"]["spec"]["volumes"]
         if item["name"] == "nexent-project-config"
     )
     assert (

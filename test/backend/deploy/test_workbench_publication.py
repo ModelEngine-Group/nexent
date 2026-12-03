@@ -352,9 +352,10 @@ prepare_core_service_deployment nexent-config nexent-runtime nexent-mcp nexent-o
     assert result.stdout.index("PULL:ops:test") < result.stdout.index("run --rm")
 
 
-def test_web_only_deployment_does_not_stop_or_run_migration():
+def test_web_only_deployment_does_not_stop_or_run_workbench_migration():
     result = run_shell(shell_function("docker", "deploy_core_services") + r'''
 DEPLOYMENT_SELECTED_DOCKER_SERVICES=nexent-web
+verify_web_activation() { echo WEB_ACTIVE; }
 docker_compose_command=container_command
 ROOT_ENV_FILE=/deployment/.env
 COMPOSE_DIR=/deployment/compose

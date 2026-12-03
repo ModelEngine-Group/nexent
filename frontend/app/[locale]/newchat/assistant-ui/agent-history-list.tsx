@@ -29,6 +29,7 @@ import {
   PencilIcon,
   PinIcon,
   PinOffIcon,
+  Share2Icon,
   TrashIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -46,6 +47,7 @@ import { ConversationHistoryLabel } from "@/components/common/ConversationHistor
 import { ConversationRunIndicatorsContext } from "@/hooks/chat/useConversationRunIndicators";
 import agentChatStyles from "../agent-chat.module.css";
 import { usePinnedThreads } from "./thread-pins";
+import { useHistoryConversationShare } from "./use-history-conversation-share";
 import {
   resolveThreadAgentId,
   useThreadAgentOverrides,
@@ -1471,6 +1473,13 @@ function AgentHistoryRow({
   const indicators = useContext(ConversationRunIndicatorsContext);
   const selected = batch?.isSelected(conversationId) ?? false;
   const timestamp = item.last_activity_time ?? item.create_time;
+  const share = useHistoryConversationShare({
+    conversationId: item.conversation_id,
+    threadId: active ? undefined : conversationId,
+    isRunning: running || indicators.running.has(conversationId),
+    agentId: item.agent_id,
+    onHistoryAgentSelected,
+  });
 
   const rename = async (value: string) => {
     const normalized = value.trim();
@@ -1512,6 +1521,12 @@ function AgentHistoryRow({
   };
 
   const menuItems: MenuProps["items"] = [
+    {
+      key: "share",
+      icon: <Share2Icon className="size-4" />,
+      label: t("chatInterface.shareConversation"),
+      disabled: share.disabled,
+    },
     {
       key: "pin",
       icon: pinned ? (
@@ -1654,7 +1669,9 @@ function AgentHistoryRow({
               menu={{
                 items: menuItems,
                 onClick: ({ key }) => {
-                  if (key === "pin") {
+                  if (key === "share") {
+                    void share.open();
+                  } else if (key === "pin") {
                     pin?.togglePin({
                       id: conversationId,
                       remoteId: conversationId,

@@ -50,7 +50,7 @@ import { removeDeletedWorkbenchPins } from "@/lib/workbenchPins";
 import { cn } from "@/lib/utils";
 import log from "@/lib/logger";
 import { conversationService } from "@/services/conversationService";
-import { useConversationShareRequest } from "@/stores/conversationShare";
+import { useHistoryConversationShare } from "./use-history-conversation-share";
 import { getConversationDateBoundaries } from "@/lib/conversationViewport";
 import {
   fetchAgentConversationIds,
@@ -1521,36 +1521,16 @@ const ThreadListItemContent: FC<ThreadListItemContentProps> = ({
     batch?.resolveRemoteId(thread.id) || thread.remoteId
   );
 
-  const handleShare = async () => {
-    const conversationId = shareConversationId;
-    if (
-      !Number.isSafeInteger(conversationId) ||
-      conversationId <= 0 ||
-      isRunning
-    )
-      return;
-    const agentId = resolveThreadAgentId(
+  const share = useHistoryConversationShare({
+    conversationId: shareConversationId,
+    threadId: thread.id,
+    isRunning,
+    agentId: resolveThreadAgentId(
       thread.custom?.agentId,
       shareAgentOverrides[thread.id]
-    );
-    if (agentId !== null) onHistoryAgentSelected?.(agentId);
-    try {
-      await aui.threads.switchToThread(thread.id);
-      if (aui.threads.getState().mainThreadId === thread.id) {
-        useConversationShareRequest
-          .getState()
-          .setRequest({ threadId: thread.id, conversationId });
-      }
-    } catch (error) {
-      if (
-        useConversationShareRequest.getState().request?.threadId === thread.id
-      ) {
-        useConversationShareRequest.getState().setRequest(null);
-      }
-      log.error("[ThreadList] Failed to open conversation for sharing:", error);
-      message.error(t("chatInterface.shareCreateFailed"));
-    }
-  };
+    ),
+    onHistoryAgentSelected,
+  });
 
   const renderMainContent = () => {
     if (isEditing) {
@@ -1672,12 +1652,8 @@ const ThreadListItemContent: FC<ThreadListItemContentProps> = ({
           </ThreadListItemMorePrimitive.Trigger>
           <ThreadListItemMorePrimitive.Content className="z-50 rounded-md border bg-popover p-1 shadow-md">
             <ThreadListItemMorePrimitive.Item
-              onSelect={() => void handleShare()}
-              disabled={
-                isRunning ||
-                !Number.isSafeInteger(shareConversationId) ||
-                shareConversationId <= 0
-              }
+              onSelect={() => void share.open()}
+              disabled={share.disabled}
               className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent data-[disabled]:opacity-50"
             >
               <Share2Icon className="size-4" />

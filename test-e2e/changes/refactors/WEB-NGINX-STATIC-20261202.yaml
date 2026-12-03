@@ -1,0 +1,48 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-NGINX-STATIC-20261202
+  change_type: refactor
+  title: 使用单个 Nginx 前端运行时交付静态 Web
+  description: 生产 Web 镜像使用 Nginx 提供服务，启动和运行均无需 Python 或 Node.js。Web 固定 3000，每次只对外提供 HTTP 或 HTTPS。浏览器路径、会话、项目配置和 Gateway 原生调用继续兼容。
+  feature_contract_changed: true
+  affected_features:
+    existing: [V5-DEP-01, V5-DEP-02, AUTH-LOCAL, GW-AUTH, V5-PW-AUTH-01, V5-PW-SHARE-01, RUNTIME-REPLICAS, F-184, NEXENT-SERVICE-REPLICAS]
+    added: []
+    modified: [F-173]
+    retired: []
+  affected_cases:
+    existing: [AUTH-LOCAL-D2-001, GW-AUTH-D3-001, PW-AUTH-01, PW-SHARE-01, RUNTIME-STREAM-CONTROL-D3-001, NEXENT-WEB-CONFIG-D3-001]
+    added: [WEB-STATIC-ENTRY-D3-001, DEPLOY-WEB-STATIC-D5-001]
+    modified: [API-AUTO-FB865AC656B0B645, SYSTEM-BRANDING-D4-001, DEP-01, DEP-02, DEPLOY-APP-LOG-PERSISTENCE-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 现有 Node UT 包含直接读取 server.js 的用例。把 Cookie、同源刷新、旧字段、品牌合并、默认资源和缓存的实际输入及断言迁到新的职责模块，保留有效的浏览器组件和 Gateway 凭据测试。部署渲染、证书、镜像选择及离线包检查另在部署脚本测试中验证。
+    behaviors:
+    - 根路径和多级子路径使用同一镜像，由部署环境变量配置前缀。Nginx 统一处理站点相对路径，HTML 设置浏览器资源前缀。覆盖含点号的无效路径、语言跳转、缺失资源和公开配置。
+    - 普通 API、Agent 和 Skill 的 SSE、语音 WebSocket 共用 Gateway 和浏览器代理超时。北向接口使用同一个 Gateway，保留单独的读取超时。WebSocket 升级头只转发给语音路径。
+    - 浏览器登录、刷新、退出、OAuth 待绑定和 CAS 回调的状态与脱敏，Cookie 属性、会话代次及错误结果；原生 SDK 客户端凭据/JSON 和 Gateway 签名鉴权不变。
+    - 双语配置和品牌图片共用公开读取入口，旧图片和配置地址内部转发并保留版本查询。覆盖上传权限和限制、失败不发布、原子版本读取、no-store 与 HEAD。
+    - 两份 Compose 清单只发布 3000 对 3000；Helm 渲染的工作负载、Service 和探针使用 3000 及选定协议。无证书的 HTTP 可启动，无效证书的内置 HTTPS 启动失败。旧端口参数不得再生成次要 Web 入口。
+    - Web 将访问日志写入标准输出和固定文件 /mnt/nexent-data/logs/web/nexent_web.log，按 LOG_ROTATION_INTERVAL、LOG_MAX_BYTES 和 LOG_BACKUP_COUNT 生成容器内轮转规则与定时任务，校验默认值、覆盖值及无效输入。
+    test_selectors:
+    - frontend/tests/staticPages.test.mjs
+    - frontend/tests/workbench/AgentHistoryList.test.tsx
+    - test/backend/gateway/test_browser_session.py
+    - test/backend/app/test_web_branding.py
+    - test/backend/services/test_web_branding.py
+    - test/backend/gateway/test_central_authentication.py
+    - test/backend/gateway/test_configuration.py
+    - test/backend/deploy/test_web_config.py
+    - test/backend/deploy/test_web_logrotate_schedule.py
+    - test/backend/gateway/test_logging.py
+  notes: |
+    SPEC deploy-nginx-static-web。已实现静态入口、浏览器会话与版本化品牌接口。传统 UT 与正式部署验证分别记录于 task.md。
+    部署渲染回归位于 test/deploy/test_k8s_helm.py 的 test_web_exposes_one_port_and_matching_probes，验证选定协议、Service 和探针端口。
+    DEP-01、DEP-02 在本次仅修订历史用例说明，移除旧 Web 配置搬迁条目，保留通用部署、数据库与重启检查。两份既有脚本未在本次运行。本次特性的部署执行证据由 DEPLOY-WEB-STATIC-D5-001 提供。
+    AC-01 由 DEPLOY-WEB-STATIC-D5-001 核对运行镜像中的解释器、PID 1 和服务进程，检查固定 3000 的 HTTP 和 Nginx 内置 HTTPS，后者分别验证自签证书和自带证书。在同一地址用两种协议请求页面和 WebSocket，核对协议与探针、服务暴露方式、错误证书拒绝启动及协议切换顺序。DEPLOY-APP-LOG-PERSISTENCE-D5-001 核对两套 Compose 的日志挂载、控制台策略及环境变量，Web 和 Gateway 收到相同的轮转天数、大小阈值和归档份数。真实镜像的文件轮转由 deploy/tests/test_static_web.sh 验证。
+    AC-02 由 WEB-STATIC-ENTRY-D3-001 检查双前缀路由，PW-SHARE-01 补充真实分享页与附件的用户旅程；其脚本不覆盖全部旧 URL 或前缀。
+    AC-03 结合 WEB-STATIC-ENTRY-D3-001、AUTH-LOCAL-D2-001 的原生轮换与重放、PW-AUTH-01 的登录与多标签页，以及 GW-AUTH-D3-001 的签名身份。OAuth/CAS 外部身份提供方的完整旅程沿用当前跳过策略；单元/受控回调契约及实际环境联调结果分开报告。
+    AC-04 由 WEB-STATIC-ENTRY-D3-001 验证本次代理替换；RUNTIME-STREAM-CONTROL-D3-001 的两个现有脚本场景覆盖 Web/北向流控制与语音重连，原用例仍受独占双节点集群及 RWX 前置条件限制。
+    AC-05 复用 API-AUTO-FB865AC656B0B645 的上传授权、持久资产、HEAD 与 no-store 断言及 SYSTEM-BRANDING-D4-001 的浏览器显示回归；D2 现在使用候选 Nginx 镜像与隔离的 Gateway 和 Management，从公开接口读取并观察已发布版本，保留缺失、失败及恢复断言。新增 D3 补充运行配置和经 Gateway 读取的双前缀证据。现有 NEXENT-WEB-CONFIG-D3-001 单独约定跨 Web 副本原子发布、并发冲突响应、失败及重试；仍为 blocked、无固定脚本，留作后续多副本回归，不能作为本次已执行证据。
+    AC-06 由 DEPLOY-WEB-STATIC-D5-001 检查从当前离线包在空环境中部署、以相同参数重复部署和协议切换。部署场景使用独占虚拟机和测试账号。三种错误证书分别验证启动失败和修复后恢复。新增用例继承 F-173 的 deployment 责任域并在运行结束后清理自建资源。
