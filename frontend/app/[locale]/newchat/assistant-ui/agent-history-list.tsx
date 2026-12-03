@@ -1633,13 +1633,14 @@ function AgentHistoryRow({
               type="button"
               className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 pr-2 text-left text-[14px] text-[#595959] group-hover/item:text-[#191919]"
               onClick={() => {
+                // Select the Agent (or a deleted-Agent placeholder) synchronously
+                // so the chat area leaves the landing page immediately, instead of
+                // waiting for the async thread switch to finish loading history.
+                if (item.agent_id !== null && item.agent_id !== undefined) {
+                  onHistoryAgentSelected?.(item.agent_id);
+                }
                 void Promise.resolve()
                   .then(onSelect)
-                  .then(() => {
-                    if (item.agent_id !== null && item.agent_id !== undefined) {
-                      onHistoryAgentSelected?.(item.agent_id);
-                    }
-                  })
                   .catch((error) => {
                     log.error(
                       "[AgentHistoryList] Failed to open conversation:",
