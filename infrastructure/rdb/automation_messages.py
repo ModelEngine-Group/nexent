@@ -1,0 +1,116 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+"""Atomic creation of an automation message and its run reference."""
+
+from datetime import datetime, timezone
+
+from contracts.conversation import MessageSource
+from sqlalchemy import insert, select, update
+
+from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
+from infrastructure.rdb.automation_execution import lease_is_unexpired
+from infrastructure.rdb.automation_ownership import (
+    AgentAutomationRun,
+    AgentAutomationTask,
+)
+from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.conversation_admission_state import (
+    next_message_index_in_session,
+)
+from infrastructure.rdb.conversation_message_write import insert_conversation_message
+from infrastructure.rdb.conversation_record import (
+    ConversationMessage,
+    ConversationMessageUnit,
+    ConversationRecord,
+)
+
+
+def create_run_message(
+    run_id: int, message_data: dict, user_id: str, tenant_id: str,
+    *, lease_owner: str | None = None,
+) -> int:
+    """Serialize with deletion and cancellation; commit both records or neither."""
+    role = message_data["role"]
+    if role not in {"user", "assistant"}:
+        raise ValueError("Unsupported automation message role")
+    conversation_id = int(message_data["conversation_id"])
+    field = "user_message_id" if role == "user" else "assistant_message_id"
+    with get_db_session() as session:
+        if lease_owner is not None:
+            run_task_id = select(AgentAutomationRun.task_id).where(
+                AgentAutomationRun.run_id == run_id, AgentAutomationRun.tenant_id == tenant_id,
+                AgentAutomationRun.user_id == user_id, AgentAutomationRun.delete_flag == "N",
+            ).scalar_subquery()
+            task = session.execute(select(AgentAutomationTask).where(
+                AgentAutomationTask.task_id == run_task_id, AgentAutomationTask.tenant_id == tenant_id,
+                AgentAutomationTask.user_id == user_id, AgentAutomationTask.delete_flag == "N",
+            ).with_for_update()).scalar_one_or_none()
+            if task is None or task.lock_owner != lease_owner or task.lock_until is None:
+                raise ValueError("Automation task lease is no longer owned")
+        # All message writers lock the conversation before messages. The run
+        # lock prevents creation after cancellation and serializes retries.
+        conversation = session.execute(select(ConversationRecord.conversation_id).where(
+            ConversationRecord.conversation_id == conversation_id,
+            ConversationRecord.created_by == user_id,
+            ConversationRecord.delete_flag == "N",
+        ).with_for_update()).scalar_one_or_none()
+        if conversation is None:
+            raise ValueError("Automation conversation is unavailable")
+        run = session.execute(select(AgentAutomationRun).where(
+            AgentAutomationRun.run_id == run_id,
+            AgentAutomationRun.conversation_id == conversation_id,
+            AgentAutomationRun.tenant_id == tenant_id,
+            AgentAutomationRun.user_id == user_id,
+            AgentAutomationRun.delete_flag == "N",
+        ).with_for_update()).scalar_one_or_none()
+        if run is None or run.status != "RUNNING":
+            raise ValueError("Automation run is no longer active")
+        if lease_owner is not None and (
+            task.status != "ACTIVE" or task.next_fire_at != run.scheduled_fire_at
+            or not lease_is_unexpired(session, task.lock_until)
+        ):
+            raise ValueError("Automation task lease is no longer owned")
+        message_id = getattr(run, field)
+        if message_id is not None:
+            existing = session.execute(select(ConversationMessage).where(
+                ConversationMessage.message_id == message_id,
+                ConversationMessage.conversation_id == conversation_id,
+                ConversationMessage.created_by == user_id,
+                ConversationMessage.message_role == role,
+                ConversationMessage.message_source == MessageSource.AUTOMATION.value,
+                ConversationMessage.delete_flag == "N",
+            )).scalar_one_or_none()
+            if existing is None or (role == "user" and existing.message_content != message_data["content"]):
+                raise ValueError("Automation message reference conflicts with this execution")
+            return message_id
+        if role == "assistant":
+            prompt_index = session.execute(select(ConversationMessage.message_index).where(
+                ConversationMessage.message_id == run.user_message_id,
+                ConversationMessage.conversation_id == conversation_id,
+                ConversationMessage.created_by == user_id,
+                ConversationMessage.message_role == "user",
+                ConversationMessage.message_source == MessageSource.AUTOMATION.value,
+                ConversationMessage.delete_flag == "N",
+            )).scalar_one_or_none()
+            if prompt_index is None:
+                raise ValueError("Automation prompt is unavailable")
+            message_data = {**message_data, "message_idx": prompt_index + 1}
+        else:
+            message_data = {**message_data, "message_idx": next_message_index_in_session(session, conversation_id)}
+        message_id = insert_conversation_message(
+            session, message_data, user_id, status="completed" if role == "user" else "streaming",
+            message_source=MessageSource.AUTOMATION,
+        )
+        values = {field: message_id, "update_time": datetime.now(timezone.utc)}
+        if role == "user":
+            unit = add_creation_tracking({
+                "message_id": message_id, "conversation_id": conversation_id, "unit_index": 0,
+                "unit_type": "automation_prompt", "unit_content": message_data["content"],
+                "unit_status": "completed", "delete_flag": "N",
+            }, user_id)
+            session.execute(insert(ConversationMessageUnit).values(**unit))
+            values["generated_prompt"] = message_data["content"]
+        session.execute(update(AgentAutomationRun).where(
+            AgentAutomationRun.run_id == run_id,
+        ).values(**add_update_tracking(values, user_id)))
+        return message_id

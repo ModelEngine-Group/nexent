@@ -1,7 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Export authorized AgentOS snapshots from the Management compiler."""
 
-import json
 import logging
 from dataclasses import asdict, dataclass
 from functools import wraps
@@ -11,7 +10,7 @@ from uuid import uuid4
 from contracts.conversation import format_annotations_for_llm
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.agentos import (
-    AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun, PreparedHistoryCheckpoint,
+    AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun,
 )
 from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
@@ -21,7 +20,8 @@ from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowl
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields, validate_runtime_metadata
 from infrastructure.agent_attachments import validate_attachment_references
 from infrastructure.agent_snapshot import compile_snapshot as compile_snapshot
-from infrastructure.agent_snapshot_input import _export_attachments, build_evaluation_input as build_evaluation_input
+from infrastructure.agent_snapshot_input import build_evaluation_input as build_evaluation_input
+from infrastructure.agent_snapshot_input import export_conversation_history
 from infrastructure.agent_snapshot_models import export_model_binding as _export_model
 from management.db.conversation.repository import get_conversation, get_historical_context
 from management.services.agent.context import prepend_current_time
@@ -235,27 +235,7 @@ async def prepare_debug_snapshot(
 
 
 def _prepare_conversation_history(history, user_id, tenant_id) -> PreparedConversationHistory:
-    summary = history.get("history_summary")
-    checkpoint = None
-    if summary is not None:
-        checkpoint = PreparedHistoryCheckpoint.model_validate({
-            name: summary[name] for name in PreparedHistoryCheckpoint.model_fields if name in summary
-        })
-
-    turns = []
-    for turn in history["conversation_turns"]:
-        attachments = turn.get("attachments")
-        if isinstance(attachments, str):
-            try:
-                attachments = json.loads(attachments)
-            except ValueError:
-                attachments = None
-        refs = _export_attachments(attachments if isinstance(attachments, list) else None)
-        turns.append({key: value for key, value in turn.items() if key != "attachments"} | {"attachment_refs": refs})
-    snapshot = PreparedConversationHistory(history_summary=checkpoint, conversation_turns=turns)
-    urls = {ref.url for turn in snapshot.conversation_turns for ref in turn.attachment_refs}
-    validate_attachment_references(list(urls), user_id, tenant_id)
-    return snapshot
+    return export_conversation_history(history, user_id, tenant_id, validate_attachments=validate_attachment_references)
 
 
 @dataclass(frozen=True)
