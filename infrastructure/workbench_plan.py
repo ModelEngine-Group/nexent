@@ -84,9 +84,9 @@ def resolve_workbench_agent_mounts(config, *, tenant_id, is_debug, resolve_versi
     """Freeze exact child versions and enforce access before building a root plan."""
     if config.mode in {"skill_create", "agent_create"}:
         raise WorkbenchError("WORKBENCH_MODE_RESOURCE_CONFLICT")
-    canonical_payload = config.model_dump(mode="json")
+    resolved_mounts = []
     child_identities: list[RuntimeAgentIdentity] = []
-    for index, mount in enumerate(config.agent_mounts):
+    for mount in config.agent_mounts:
         resolved_version = resolve_version(
             mount.agent_id,
             tenant_id,
@@ -109,7 +109,8 @@ def resolve_workbench_agent_mounts(config, *, tenant_id, is_debug, resolve_versi
             raise WorkbenchError("AGENT_NOT_RUNNABLE")
         if selected_snapshot.get("system_key") is not None:
             raise WorkbenchError("AGENT_NOT_RUNNABLE", status_code=403)
-        canonical_payload["agent_mounts"][index]["version_no"] = resolved_version
+        # Version zero is a resolved draft reference and is never accepted from public input.
+        resolved_mounts.append(mount.model_copy(update={"version_no": resolved_version}))
         child_identities.append(
             RuntimeAgentIdentity(
                 runtime_ref=f"agent:{mount.agent_id}:v{resolved_version}",
@@ -125,7 +126,7 @@ def resolve_workbench_agent_mounts(config, *, tenant_id, is_debug, resolve_versi
             )
         )
 
-    canonical = WorkbenchSessionConfig.model_validate(canonical_payload)
+    canonical = config.model_copy(update={"agent_mounts": resolved_mounts})
     return canonical, tuple(child_identities)
 
 

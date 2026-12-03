@@ -364,6 +364,7 @@ def compile_snapshot(
     agent_model_overrides=None, prepared_conversation: PreparedConversationScope | None = None,
     root_generation=None, turn_generation=None, source_model_alias=None, workbench_skills=(),
     allow_debug_planning=False, workbench_knowledge_tools=None, catalog_model_versions=None,
+    workbench_debug=False,
     model_parameter_preferences=None, load_default_llm=_load_default_llm,
     resolve_tool_identity=resolve_tool_user_context,
 ) -> PreparedAgentRun | PreparedEvaluationRun:
@@ -379,7 +380,9 @@ def compile_snapshot(
             workbench_knowledge_tools=workbench_knowledge_tools,
             allow_sandbox_policy=True, user_id=user_id,
             allow_workbench_default_aidp=(
-                prepared_conversation is not None and prepared_conversation.workbench_config_version is not None
+                workbench_debug or (
+                    prepared_conversation is not None and prepared_conversation.workbench_config_version is not None
+                )
             ),
         )
         stage = "model"

@@ -143,20 +143,24 @@ def compile_persisted_snapshot(
 
 
 def compile_workbench_snapshot(
-    config: WorkbenchSessionConfig, scope: PreparedConversationScope, run_input: RunInput,
+    config: WorkbenchSessionConfig, scope: PreparedConversationScope | None, run_input: RunInput,
     actor: ServicePrincipal, *, model_id: int | None = None, tool_params: ToolParamsRequest | None = None,
     model_parameter_preferences: dict | None = None, language: str = _LANGUAGE,
     plan: ResolvedAgentPlan | None = None,
     knowledge: tuple[ResolvedKnowledgeScope, list[dict]] | None = None,
     deny_unavailable_knowledge: bool = True,
     interactive: InteractiveAgentOptions | None = None,
-) -> PreparedAgentRun:
-    """Compile the pinned Workbench resources for a previously admitted conversation."""
-    if scope.workbench_config_version is None:
+    debug: bool = False,
+) -> PreparedAgentRun | PreparedEvaluationRun:
+    """Compile pinned Workbench resources for a conversation or a debug run."""
+    if not debug and (scope is None or scope.workbench_config_version is None):
         raise WorkbenchError("WORKBENCH_CONFIG_UNAVAILABLE")
     tenant, user = actor.tenant_id, actor.user_id
     if plan is None:
-        config, plan = resolve_runtime_workbench_plan(config, actor)
+        if debug:
+            config, plan = resolve_runtime_workbench_plan(config, actor, is_debug=True)
+        else:
+            config, plan = resolve_runtime_workbench_plan(config, actor)
     identity = plan.root.identity
     agent_id, version = identity.agent_id, identity.version_no
     info = plan.root.published_snapshot
@@ -200,19 +204,22 @@ def compile_workbench_snapshot(
     )
     return compile_snapshot(
         root, models, run_input.query, None, tenant_id=tenant, user_id=user, language=language,
-        conversation_id=scope.conversation_id, run_input=run_input, prepared_conversation=scope,
+        conversation_id=scope.conversation_id if scope else None, run_input=run_input, prepared_conversation=scope,
         agent_model_overrides=overrides, catalog_model_versions=versions, workbench_skills=plan.root_skills,
         workbench_knowledge_tools=knowledge_tools, model_parameter_preferences=preferences,
+        allow_debug_planning=debug, workbench_debug=debug,
     )
 
 
 def compile_native_conversation_snapshot(
-    agent_id: int, version: int, scope: PreparedConversationScope, run_input: RunInput,
+    agent_id: int, version: int, scope: PreparedConversationScope | None, run_input: RunInput,
     actor: ServicePrincipal, *, model_id: int | None = None, tool_params: ToolParamsRequest | None = None,
     selection: ConversationKnowledgeScopeRequest | None = None, model_parameter_preferences: dict | None = None,
     language: str = _LANGUAGE, interactive: InteractiveAgentOptions | None = None,
     knowledge: tuple[ResolvedKnowledgeScope, dict] | None = None,
-) -> PreparedAgentRun:
+    debug: bool = False,
+    authorized_agent: dict | None = None,
+) -> PreparedAgentRun | PreparedEvaluationRun:
     tenant, user = actor.tenant_id, actor.user_id
     authorized_tools = knowledge_context = None
     if knowledge is not None or selection is not None:
@@ -221,14 +228,15 @@ def compile_native_conversation_snapshot(
         )
         tool_params = resolved.tool_params
         knowledge_context = build_runtime_knowledge_resources(resolved)
-        scope = scope.model_copy(update={"native_knowledge": True})
+        if scope is not None:
+            scope = scope.model_copy(update={"native_knowledge": True})
     preferences = _snapshot_model_preferences(model_parameter_preferences)
     preparation = _PersistedAgentPreparation(actor, language, tool_params=tool_params, authorized_tools=authorized_tools)
-    root_info = preparation.read_agent(agent_id, version)
+    root_info = authorized_agent if authorized_agent is not None else preparation.read_agent(agent_id, version)
     if model_id is not None:
         validate_selected_record(preparation.read_model(model_id))
         configured = root_info.get("model_ids") or []
-        if configured and model_id not in configured:
+        if not debug and configured and model_id not in configured:
             raise ForbiddenError("The selected model is not configured for this Agent")
     root, models, overrides, versions = preparation.compile_tree(
         agent_id, version, root_info=root_info, knowledge_scope=knowledge_context,
@@ -236,8 +244,9 @@ def compile_native_conversation_snapshot(
     )
     return compile_snapshot(
         root, models, run_input.query, None, tenant_id=tenant, user_id=user, language=language,
-        conversation_id=scope.conversation_id, run_input=run_input, prepared_conversation=scope,
+        conversation_id=scope.conversation_id if scope else None, run_input=run_input, prepared_conversation=scope,
         agent_model_overrides=overrides, catalog_model_versions=versions, model_parameter_preferences=preferences,
+        allow_debug_planning=debug,
     )
 
 

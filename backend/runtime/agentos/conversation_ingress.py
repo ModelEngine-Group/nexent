@@ -43,6 +43,7 @@ from runtime.agentos.conversation_confirmation import confirm_conversation
 from runtime.agentos.conversation_preparation import prepare_conversation
 from runtime.agentos.conversation_projection import project_conversation
 from runtime.agentos.conversation_resume import resolve_cursorless_plan
+from runtime.agentos.debug_preparation import prepare_debug_conversation
 from runtime.agentos.ephemeral import open_ephemeral_run
 from runtime.agentos.legacy_resume import resume_legacy_run
 from runtime.agentos.prepared_run import start_prepared_run
@@ -186,8 +187,7 @@ async def resume_cursorless_conversation(payload: AgentLegacyResume, actor: Serv
 async def open_debug_conversation(
     payload: CompatibilityConversationRun, actor: ServicePrincipal, request: Request, conversation_id: int | None,
 ) -> Response:
-    manager = _management_client()
-    prepared = await manager.prepare_debug_conversation(payload, actor.user_id, actor.tenant_id)
+    prepared = await prepare_debug_conversation(payload, actor)
     keep_grant = False
     try:
         response = await open_ephemeral_run(request, prepared.snapshot, actor)

@@ -170,6 +170,7 @@ async def test_debug_is_local_and_releases_mount_grants_after_admission(services
     manager.prepare_debug_conversation = AsyncMock(return_value=DebugConversationIngress(
         snapshot=snapshot, opening_events=[], grant=grant, preserve_image_grant=image_grant,
     ))
+    monkeypatch.setattr(conversation_ingress, "prepare_debug_conversation", manager.prepare_debug_conversation)
     release_call = AsyncMock()
     monkeypatch.setattr(conversation_ingress, "run_blocking", release_call)
 
@@ -185,6 +186,7 @@ async def test_debug_is_local_and_releases_mount_grants_after_admission(services
 
     assert public.status_code == status
     assert public.headers.get("conversation_id") == ("42" if status == 200 else None)
+    manager.prepare_debug_conversation.assert_awaited_once_with(PAYLOAD, ACTOR)
     run.assert_awaited_once_with(request, snapshot, ACTOR)
     admission.assert_not_awaited()
     if release:

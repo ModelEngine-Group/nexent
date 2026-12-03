@@ -232,7 +232,7 @@ def _materialize_agent(
     local_tools.update(materialize_local_tools(
         resource, actor, language, allow_scoped_aidp=allow_scoped_aidp or native_knowledge,
         require_scoped_aidp_instance=native_knowledge,
-        allow_workbench_default_aidp=workbench_version is not None,
+        allow_workbench_default_aidp=workbench_version is not None or workbench_debug_run_id is not None,
         workbench_tools=mounted_tools, workbench_lookup=workbench_lookup,
     ))
     local_tools.update(_materialize_parallel_executor(
@@ -384,7 +384,9 @@ def prepare_run_snapshot(
     root_generation = payload.models.llm.root_generation
     turn_generation = payload.models.llm.turn_generation
     debug = isinstance(payload, PreparedEphemeralRun) and payload.debug is True
-    workbench_debug = debug and root_generation is not None and payload.resource.origin == "SYSTEM"
+    workbench_debug = debug and payload.resource.origin == "SYSTEM" and (
+        payload.workbench_debug is True or root_generation is not None
+    )
     native_run = isinstance(payload, PreparedAgentRun) or debug
     native_knowledge = native_run and payload.native_knowledge is True
     if (

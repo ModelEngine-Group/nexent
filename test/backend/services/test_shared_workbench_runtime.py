@@ -4,11 +4,30 @@
 
 from copy import deepcopy
 
+import pytest
 from contracts.agent import AgentRequest, SystemAgentRef, WorkbenchSessionConfig
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.services.agent import workbench
 from management.services.agent.preparation import run as preparation
 from nexent.core.agents.contracts.config import AgentConfig
+from pydantic import ValidationError
+
+from infrastructure.workbench_plan import resolve_workbench_agent_mounts
+
+
+def test_debug_workbench_resolves_default_mount_to_draft_only_after_request_validation():
+    config = WorkbenchSessionConfig.model_validate({"mode": "single_agent_chat", "agent_mounts": [{"agent_id": 7}]})
+    canonical, children = resolve_workbench_agent_mounts(
+        config, tenant_id="tenant-a", is_debug=True, resolve_version=lambda *_: 0,
+        read_agent=lambda *_: {"name": "draft", "enabled": True},
+    )
+
+    assert config.agent_mounts[0].version_no is None
+    assert canonical.agent_mounts[0].version_no == 0
+    child, = children
+    assert child.runtime_ref == "agent:7:v0"
+    with pytest.raises(ValidationError):
+        WorkbenchSessionConfig.model_validate(canonical.model_dump(mode="json"))
 
 
 def test_shared_profile_resolves_published_shared_bindings(mocker):

@@ -883,13 +883,13 @@ async def test_debug_snapshot_uses_the_tenant_group_and_version_before_compilati
     mocker, version, member_group, permission, allowed, scoped, correlation_id,
 ):
     from contracts.errors.exceptions import ForbiddenError
-    from management.services.agent import authorization
+    from infrastructure import agent_debug_access
     from test.backend.app.test_agentos_prepared_evaluation import evaluation_payload
 
     draft = {"tenant_id": "tenant-a", "created_by": "someone-else", "group_ids": "9", "ingroup_permission": permission}
-    read = mocker.patch.object(authorization, "search_agent_info_by_agent_id", return_value=draft)
-    mocker.patch.object(authorization, "get_user_role_by_tenant", return_value="MEMBER")
-    groups = mocker.patch.object(authorization, "query_group_ids_by_user_in_tenant", return_value=[member_group])
+    read = mocker.patch.object(agent_debug_access, "search_agent_info_by_agent_id", return_value=draft)
+    mocker.patch.object(agent_debug_access, "get_user_role_by_tenant", return_value="MEMBER")
+    groups = mocker.patch.object(agent_debug_access, "query_group_ids_by_user_in_tenant", return_value=[member_group])
     memory = mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=True)
     conversation = mocker.patch.object(evaluation_snapshot, "get_conversation")
     mocker.patch("management.services.model.run_controls.preflight_turn_controls")
