@@ -13,7 +13,7 @@ from contracts.errors.exceptions import AppException
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.mcp_execution import build_mcp_tool
 from management.db.agent import repository
-from management.services.agent import mcp_passthrough
+from infrastructure import mcp_snapshot_headers
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model import run_controls
 from runtime.agentos import prepared_evaluation, prepared_mcp
@@ -48,20 +48,20 @@ def preparation(mocker):
     mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=False)
     mocker.patch.object(run_controls, "validate_agent_model_selection")
     mocker.patch.object(run_controls, "preflight_agent_turn_controls")
-    agent_policy = mocker.patch.object(repository, "search_agent_info_by_agent_id", return_value={
-        "allow_chat_metadata": True, "allow_mcp_header_passthrough": True,
-    })
+    policy = {"allow_chat_metadata": True, "allow_mcp_header_passthrough": True}
+    mocker.patch.object(repository, "search_agent_info_by_agent_id", return_value=policy)
+    agent_policy = mocker.patch.object(mcp_snapshot_headers, "search_agent_info_by_agent_id", return_value=policy)
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
     mocker.patch.object(run, "search_agent_info_by_agent_id", return_value={})
     mocker.patch.object(run, "create_model_config_list", return_value=[model])
     mocker.patch.object(run, "create_agent_config", side_effect=lambda **kw: agent.model_copy(deep=True))
     mocker.patch("infrastructure.agent_snapshot.read_bound_mcp_tools", return_value=[row])
     mocker.patch("infrastructure.agent_snapshot.read_mcp_execution_servers", return_value=[server, unbound])
-    mocker.patch.object(mcp_passthrough, "read_mcp_execution_servers", return_value=[server, unbound])
+    mocker.patch.object(mcp_snapshot_headers, "read_mcp_execution_servers", return_value=[server, unbound])
     mocker.patch.object(prepared_mcp, "read_bound_mcp_tools", return_value=[row])
     mocker.patch.object(prepared_mcp, "read_mcp_execution_servers", return_value=[server, unbound])
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=model_row)
-    mocker.patch("management.services.agent.tool_identity.resolve_tool_user_context", return_value={})
+    mocker.patch("infrastructure.tool_caller_identity.build_tool_user_context", return_value={})
     stub_resolved_model_catalog(mocker, model_row)
     return agent_policy
 

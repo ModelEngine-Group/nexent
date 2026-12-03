@@ -29,15 +29,14 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.rdb.conversation_admission_state import read_pending_turn
 from infrastructure.rdb.token_usage import log_token_usage
-from infrastructure.redis.run_state import runtime_state_service
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.conversation_ingress import (
-    _management_client,
     open_staged_conversation,
     resume_conversation,
 )
 from runtime.agentos.conversation_projection import reconcile_turn
+from runtime.agentos.northbound_preparation import prepare_northbound_chat, release_northbound_reservation
 from runtime.agentos.resume import find_active, stop_run
 
 logger = logging.getLogger(__name__)
@@ -45,17 +44,9 @@ _STOP_WAIT_SECONDS = 5.0
 _STOP_POLL_SECONDS = 0.25
 
 
-async def _release_reservation(key: str) -> None:
-    await asyncio.sleep(3)
-    try:
-        await runtime_state_service.release_idempotency_async(key)
-    except Exception as exc:
-        logger.warning("Northbound idempotency release failed: %s", type(exc).__name__)
-
-
 async def _record(audit: NorthboundChatAudit, actor: ServicePrincipal) -> None:
-    if audit.reservation_key and runtime_state_service.enabled:
-        asyncio.create_task(_release_reservation(audit.reservation_key), name="northbound-release-reservation")
+    if audit.reservation_key:
+        asyncio.create_task(release_northbound_reservation(audit.reservation_key), name="northbound-release-reservation")
     if audit.accepted and audit.token_id and audit.token_id > 0:
         try:
             await run_blocking(
@@ -92,9 +83,8 @@ async def run_northbound_chat(
             raise HTTPException(status_code=429, detail="Too Many Requests: rate limit exceeded") from exc
         return finish_chat_response(await resume_conversation(cursor, actor), request_id, cursor.conversation_id)
 
-    manager = _management_client()
     try:
-        prepared = await manager.prepare_northbound_chat(payload, actor.user_id, actor.tenant_id)
+        prepared = await prepare_northbound_chat(payload, actor)
     except (HTTPException, RuntimeUpstreamError) as exc:
         if not _active_conflict(exc):
             raise

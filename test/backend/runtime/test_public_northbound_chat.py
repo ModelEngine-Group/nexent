@@ -101,7 +101,7 @@ def test_runtime_assigns_request_id_when_northbound_client_omits_it(client, mock
 @pytest.mark.asyncio
 @pytest.mark.parametrize("limited", [False, True])
 async def test_replay_charges_tenant_locally_without_constructing_management_client(mocker, limited):
-    manager = mocker.patch.object(northbound_ingress, "_management_client")
+    prepare = mocker.patch.object(northbound_ingress, "prepare_northbound_chat")
     limit = mocker.patch.object(northbound_ingress, "check_and_consume_rate_limit",
                                 side_effect=LimitExceededError("limit") if limited else None)
     replay = mocker.patch.object(northbound_ingress, "resume_conversation", return_value=JSONResponse({"replayed": True}))
@@ -120,7 +120,7 @@ async def test_replay_charges_tenant_locally_without_constructing_management_cli
         assert response.headers["x-request-id"] == "request-123"
         replay.assert_awaited_once_with(AgentResume(conversation_id=42, run_id=RUN_ID, after_event_id=f"{RUN_ID}:2"), ACTOR)
     limit.assert_awaited_once_with("tenant")
-    manager.assert_not_called()
+    prepare.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -129,7 +129,7 @@ async def test_runtime_stops_pending_run_and_reconciles_exact_generation(mocker)
     lookup = mocker.patch.object(northbound_ingress, "_pending_turn", side_effect=[turn, turn, None])
     reconcile = mocker.patch.object(northbound_ingress, "reconcile_turn")
     record = mocker.patch.object(northbound_ingress, "_record")
-    create_client = mocker.patch.object(northbound_ingress, "_management_client")
+    prepare = mocker.patch.object(northbound_ingress, "prepare_northbound_chat")
     mocker.patch.object(northbound_ingress, "find_active", return_value=AgentActiveRun(run_id=None))
     stop = mocker.patch.object(northbound_ingress, "stop_run", return_value=SimpleNamespace(cancellation_requested=True))
 
@@ -143,7 +143,7 @@ async def test_runtime_stops_pending_run_and_reconciles_exact_generation(mocker)
     stop.assert_awaited_once_with(AgentStop(conversation_id=42, run_id=RUN_ID, prevent_start=True), ACTOR)
     reconcile.assert_awaited_once_with(turn)
     assert record.await_args.args[0].metadata == {"source": "suite"}
-    create_client.assert_not_called()
+    prepare.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -156,7 +156,7 @@ async def test_prepared_run_preserves_stream_mode_and_releases_reservation(monke
     audit_call = AsyncMock()
     monkeypatch.setattr(northbound_ingress, "_record", audit_call)
     run = AsyncMock(return_value=JSONResponse({"accepted": True}))
-    monkeypatch.setattr(northbound_ingress, "_management_client", lambda: manager)
+    monkeypatch.setattr(northbound_ingress, "prepare_northbound_chat", manager.prepare_northbound_chat)
     monkeypatch.setattr(northbound_ingress, "open_staged_conversation", run)
     request = NorthboundChatPreparation(chat=NorthboundChatRequest(
         agent_name="agent", query="hello", final_answer_mode=mode, stream_cursor=cursor, meta_data={"trace": "test"},
@@ -167,6 +167,7 @@ async def test_prepared_run_preserves_stream_mode_and_releases_reservation(monke
     assert response.headers["x-request-id"] == "request-123"
     assert response.headers["conversation_id"] == "42"
     run.assert_awaited_once_with(staged, ACTOR, include_journal_controls=cursor, complete_answer=mode == "complete")
+    manager.prepare_northbound_chat.assert_awaited_once_with(request, ACTOR)
     audit, actor = audit_call.await_args.args
     assert (audit.operation, audit.reservation_key, audit.metadata, audit.accepted, audit.token_id) == (
         "run_chat", "reserved", {"trace": "test"}, True, 17,
@@ -217,7 +218,7 @@ def test_invalid_replay_receives_bad_request_before_management(client):
 ])
 async def test_preparation_conflict_preserves_legacy_stream_and_request_headers(mocker, conversation_id, failure):
     manager = SimpleNamespace(prepare_northbound_chat=AsyncMock(side_effect=failure))
-    mocker.patch.object(northbound_ingress, "_management_client", return_value=manager)
+    mocker.patch.object(northbound_ingress, "prepare_northbound_chat", manager.prepare_northbound_chat)
     start = mocker.patch.object(northbound_ingress, "open_staged_conversation")
     request = NorthboundChatPreparation(chat=NorthboundChatRequest(
         agent_name="agent", query="hello", conversation_id=conversation_id,
@@ -237,7 +238,7 @@ async def test_claim_receipt_returns_without_running_or_releasing_reservation(mo
     receipt = JSONResponse({"status": "pending"}, status_code=202)
     manager = SimpleNamespace(prepare_northbound_chat=AsyncMock(return_value=receipt))
     record = mocker.patch.object(northbound_ingress, "_record")
-    mocker.patch.object(northbound_ingress, "_management_client", return_value=manager)
+    mocker.patch.object(northbound_ingress, "prepare_northbound_chat", manager.prepare_northbound_chat)
     start = mocker.patch.object(northbound_ingress, "open_staged_conversation")
     request = NorthboundChatPreparation(chat=NorthboundChatRequest(agent_name="agent", query="hello"))
 
@@ -257,7 +258,7 @@ async def test_created_chat_announces_only_once_and_audit_errors_do_not_break_pr
     manager = SimpleNamespace(
         prepare_northbound_chat=AsyncMock(return_value=SimpleNamespace(conversation=staged, reservation_key="held")),
     )
-    mocker.patch.object(northbound_ingress, "_management_client", return_value=manager)
+    mocker.patch.object(northbound_ingress, "prepare_northbound_chat", manager.prepare_northbound_chat)
     write = mocker.patch.object(northbound_ingress, "run_blocking", side_effect=RuntimeError("audit unavailable"))
     async def frames():
         yield b'data: {"type":"text","content":"answer"}\n\n'
@@ -319,16 +320,29 @@ async def test_stop_does_not_reconcile_replacement_generation(mocker):
     reconcile.assert_not_awaited()
 
 
+def test_northbound_client_idempotency_keys_are_scoped_to_the_caller():
+    from runtime.agentos.northbound_preparation import _reservation_key
+
+    payload = NorthboundChatPreparation(
+        chat=NorthboundChatRequest(agent_name="agent", query="hello"), idempotency_key="submitted",
+    )
+    original = _reservation_key(payload, ACTOR, 7)
+    assert _reservation_key(payload, ACTOR, 7) == original
+    assert _reservation_key(payload, ServicePrincipal(ACTOR.user_id, "other-tenant"), 7) != original
+    assert _reservation_key(payload, ServicePrincipal("another-user", ACTOR.tenant_id), 7) != original
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("accepted", [True, False])
 async def test_local_audit_releases_redis_reservation_and_counts_only_accepted_usage(mocker, accepted):
     import asyncio
+    from runtime.agentos import northbound_preparation
 
     release = AsyncMock()
     state = SimpleNamespace(enabled=True, release_idempotency_async=release)
-    mocker.patch.object(northbound_ingress, "runtime_state_service", state)
+    mocker.patch.object(northbound_preparation, "runtime_state_service", state)
     pause = AsyncMock()
-    mocker.patch.object(northbound_ingress, "asyncio", SimpleNamespace(create_task=asyncio.create_task, sleep=pause))
+    mocker.patch.object(northbound_preparation, "asyncio", SimpleNamespace(sleep=pause))
     writer = mocker.patch.object(northbound_ingress, "run_blocking")
     audit = NorthboundChatAudit(operation="run_chat", conversation_id=42, token_id=17,
                               metadata={"source": "suite"}, accepted=accepted, reservation_key="scope")

@@ -1871,7 +1871,7 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_parse_s3_url_error(self):
         """Test that parse_s3_url ValueError is converted to ValueError."""
-        with patch("management.services.northbound.parse_s3_url", side_effect=ValueError("Parse error")):
+        with patch("infrastructure.northbound_attachments.parse_s3_url", side_effect=ValueError("Parse error")):
             with pytest.raises(ValueError) as exc_info:
                 ns._normalize_northbound_attachments(
                     ["s3://bucket/file.txt"],
@@ -1882,7 +1882,7 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_permission_error_invalid_url(self):
         """Test that PermissionError with invalid URL is converted to ValueError."""
-        with patch("management.services.northbound.parse_s3_url", return_value=("bucket", "path/file.txt")), \
+        with patch("infrastructure.northbound_attachments.parse_s3_url", return_value=("bucket", "path/file.txt")), \
                 patch("management.services.northbound.validate_urls_access",
                       side_effect=PermissionError("Invalid S3 URL format: bad")):
             with pytest.raises(ValueError) as exc_info:
@@ -1938,7 +1938,7 @@ class TestNormalizeAttachmentsErrorHandling:
                     "success": True,
                     "url": "https://proxy.example/file"
                 }) as mock_get_url, \
-                patch("management.services.northbound.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
+                patch("infrastructure.northbound_attachments.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
             result = ns._normalize_northbound_attachments(
                 ["s3://nexent/attachments/user123/report.pdf"],
                 "user123",
@@ -1971,7 +1971,7 @@ class TestNormalizeAttachmentsErrorHandling:
                     "success": True,
                     "url": None
                 }), \
-                patch("management.services.northbound.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
+                patch("infrastructure.northbound_attachments.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
             result = ns._normalize_northbound_attachments(
                 ["s3://nexent/attachments/user123/report.pdf"],
                 "user123",

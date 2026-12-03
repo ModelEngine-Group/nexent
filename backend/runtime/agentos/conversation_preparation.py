@@ -65,6 +65,7 @@ from infrastructure.agent_snapshot_input import (
 )
 from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
 from infrastructure.automation_chat_confirmation import route_chat_confirmation
+from infrastructure.mcp_snapshot_headers import prepare_bound_mcp_header_metadata
 from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog
 from infrastructure.rdb import conversation_staging as store
 from infrastructure.rdb.agent_admission import (
@@ -78,7 +79,10 @@ from infrastructure.rdb.conversation_admission_state import (
     previous_automation_invitation,
     read_pending_turn,
 )
-from infrastructure.rdb.conversation_history import read_historical_context
+from infrastructure.rdb.conversation_history import (
+    read_historical_context,
+    read_northbound_input_history,
+)
 from infrastructure.workbench_plan import resolve_runtime_workbench_plan
 
 
@@ -119,7 +123,7 @@ def _preparation_error(exc):
     return None
 
 
-def _metadata(request, conversation, *, policy):
+def _metadata(request, conversation, *, policy, northbound=False):
     version = conversation.get("runtime_metadata_version") or 0
     if request.metadata is None:
         return strip_reserved_runtime_metadata_fields(conversation.get("runtime_metadata")), version
@@ -131,7 +135,7 @@ def _metadata(request, conversation, *, policy):
         code = (ErrorCode.CHAT_METADATA_TOO_LARGE if exc.code == RuntimeMetadataValidationCode.METADATA_TOO_LARGE
                 else ErrorCode.CHAT_METADATA_INVALID)
         raise AppException(code, details={"reason": exc.code.value}) from exc
-    if not policy.get("allow_chat_metadata", False):
+    if not northbound and not policy.get("allow_chat_metadata", False):
         raise AppException(ErrorCode.CHAT_METADATA_NOT_ALLOWED)
     return strip_reserved_runtime_metadata_fields(request.metadata), version + 1
 
@@ -144,16 +148,21 @@ class ConversationSnapshot:
     previous_workbench_version: int
 
 
-def _compile_turn(payload, request, reference, actor, *, conversation, boundary, confirmation):
+def _compile_turn(payload, request, reference, actor, *, conversation, boundary, confirmation, northbound=False):
     user, tenant = actor.user_id, actor.tenant_id
     model_id = request.model_id if request.model_id is not None else conversation.get("selected_model_id")
     preferences = request.model_parameter_preferences or conversation.get("model_parameter_preferences")
     history = None
+    input_history = request.history
     if conversation:
         saved = read_historical_context(reference.conversation_id, None, user, tenant, before_message_index=boundary)
         if saved is None:
             raise ForbiddenError("Conversation history boundary is not accessible")
         history = export_conversation_history(saved, user, tenant)
+        if northbound:
+            input_history = read_northbound_input_history(reference.conversation_id, boundary, user, tenant)
+            if input_history is None:
+                raise ForbiddenError("Conversation history boundary is not accessible")
     workbench = plan = knowledge = None
     old_workbench_version = conversation.get("workbench_config_version") or 0
     if request.entrypoint == "workbench":
@@ -173,7 +182,7 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
         version = resolve_root_version(request.agent_id, tenant, request.version_no, is_debug=False)
         policy = search_agent_info_by_agent_id(
             request.agent_id, tenant, request.version_no or 0,
-        ) if request.metadata is not None else {}
+        ) if request.metadata is not None and not northbound else {}
         selection = request.knowledge_scope
         if selection is None and isinstance(conversation.get("knowledge_scope"), dict):
             selection = ConversationKnowledgeScopeRequest.model_validate(conversation["knowledge_scope"])
@@ -186,7 +195,7 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
                                  if item["code"] == "KNOWLEDGE_SCOPE_ITEM_UNAVAILABLE"})
                 if denied:
                     raise ValidationError(f"Some selected knowledge bases are unavailable or inaccessible: {', '.join(denied)}.")
-    metadata, metadata_version = _metadata(request, conversation, policy=policy)
+    metadata, metadata_version = _metadata(request, conversation, policy=policy, northbound=northbound)
     scope = PreparedConversationScope(
         **reference.model_dump(), automation_proposal_only=True if confirmation or request.entrypoint == "automation" else None,
         historical_context=history, runtime_metadata=metadata, runtime_metadata_version=metadata_version,
@@ -196,7 +205,7 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
     query = prepend_current_time(
         format_annotations_for_llm(request.query, request.annotations), payload.timezone, language=payload.language,
     )
-    resolved_input = build_evaluation_input(query, request.minio_files, request.history, user, tenant)
+    resolved_input = build_evaluation_input(query, request.minio_files, input_history, user, tenant)
     if query != request.query:
         resolved_input = resolved_input.model_copy(update={"user_query": request.query})
     options = {
@@ -216,10 +225,14 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
     catalog = prepare_runtime_monitoring_catalog(tenant)
     if catalog is not None:
         snapshot = snapshot.model_copy(update={"monitoring_mcp_servers": catalog})
+    if northbound and request.metadata is not None:
+        headers = prepare_bound_mcp_header_metadata(request.metadata, snapshot.resource, tenant)
+        if headers is not None:
+            snapshot = snapshot.model_copy(update={"mcp_header_metadata": headers})
     return ConversationSnapshot(snapshot, knowledge[0] if knowledge else None, workbench, old_workbench_version)
 
 
-async def _stage_claimed(payload, request, actor):
+async def _stage_claimed(payload, request, actor, *, northbound=False):
     user, tenant = actor.user_id, actor.tenant_id
     scope = conversation_claim_scope(user, tenant, payload.idempotency_key)
     try:
@@ -254,7 +267,7 @@ async def _stage_claimed(payload, request, actor):
             )
         prepared = await _io(
             "prepared-turn-snapshot", _compile_turn, payload, request, reference, actor,
-            conversation=conversation, boundary=boundary, confirmation=confirmation,
+            conversation=conversation, boundary=boundary, confirmation=confirmation, northbound=northbound,
         )
         snapshot = prepared.snapshot
         if not snapshot.automation_proposal_only:
@@ -263,9 +276,11 @@ async def _stage_claimed(payload, request, actor):
             raise _active_conflict()
         user_turn, opening_events = _turn_record(request, prepared, snapshot, conversation, confirmation)
         initial_title = (DEFAULT_EN_TITLE if payload.language == "en" else DEFAULT_ZH_TITLE) if created else None
+        if northbound and created:
+            initial_title = "New Conversation"
         await _io(
             "prepared-turn-stage", store.stage_turn, scope, reference, user, tenant, boundary, user_turn,
-            initial_title=initial_title, selected_model_id=request.model_id,
+            initial_title=initial_title, selected_model_id=None if northbound else request.model_id,
             model_parameter_preferences=request.model_parameter_preferences,
         )
         return PreparedConversationIngress(
@@ -353,12 +368,15 @@ async def prepare_conversation(payload, actor) -> PreparedConversationIngress | 
         raise HTTPException(status_code=422, detail="Agent resources could not be prepared for AgentOS")
     if request.entrypoint == "workbench" and not ENABLE_AGENT_WORKBENCH:
         raise HTTPException(status_code=404, detail={"code": "WORKBENCH_DISABLED"})
+    return await stage_local_conversation(payload, request, actor)
 
+
+async def stage_local_conversation(payload, request, actor, *, northbound=False):
     result = None
 
     async def dispatch(claim, _user, _tenant):
         nonlocal result
-        result = await _stage_claimed(claim, request, actor)
+        result = await _stage_claimed(claim, request, actor, northbound=northbound)
         return Response(status_code=200)
 
     claimed = payload if payload.idempotency_key is not None else payload.model_copy(
@@ -366,6 +384,6 @@ async def prepare_conversation(payload, actor) -> PreparedConversationIngress | 
     )
     response = await submit_conversation(
         claimed, actor.user_id, actor.tenant_id, dispatch, owner="runtime",
-        include_claim_headers=request.entrypoint != "workbench" or payload.idempotency_key is not None,
+        include_claim_headers=not northbound and (request.entrypoint != "workbench" or payload.idempotency_key is not None),
     )
     return result if result is not None else response

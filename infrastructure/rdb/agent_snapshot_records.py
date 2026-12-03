@@ -3,13 +3,38 @@
 
 from typing import Optional
 
-from sqlalchemy import or_
-
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID, STATUS_RELEASED
 from contracts.errors.exceptions import AgentNotFoundError
-from infrastructure.rdb.agent_record import AgentInfo, AgentRelation
+from sqlalchemy import or_, select
+from sqlalchemy.orm import aliased
+
+from infrastructure.rdb.agent_record import AgentInfo, AgentRelation, AgentVersion
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
+
+
+def read_northbound_agent_version(name: str, tenant_id: str) -> tuple[int, int]:
+    """Resolve a tenant-owned name to an enabled published snapshot."""
+    draft, snapshot = aliased(AgentInfo), aliased(AgentInfo)
+    version = AgentVersion
+    with get_db_session() as session:
+        row = session.execute(
+            select(snapshot.agent_id, snapshot.version_no)
+            .select_from(draft)
+            .join(snapshot, (snapshot.agent_id == draft.agent_id) & (snapshot.tenant_id == draft.tenant_id))
+            .join(version, (version.agent_id == snapshot.agent_id) & (version.tenant_id == snapshot.tenant_id)
+                  & (version.version_no == snapshot.version_no))
+            .where(
+                draft.name == name, draft.tenant_id == tenant_id, draft.version_no == 0, draft.delete_flag == "N",
+                snapshot.version_no > 0, snapshot.delete_flag == "N", snapshot.enabled.is_not(False),
+                version.delete_flag == "N", version.status == STATUS_RELEASED,
+                or_(draft.current_version_no.is_(None), draft.current_version_no == snapshot.version_no),
+            )
+            .order_by(snapshot.version_no.desc()).limit(1),
+        ).first()
+    if row is None:
+        raise AgentNotFoundError("agent not found")
+    return row.agent_id, row.version_no
 
 
 def search_agent_info_by_agent_id(agent_id: int, tenant_id: str, version_no: int = 0):

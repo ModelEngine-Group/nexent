@@ -6,6 +6,7 @@ from typing import Any
 
 from contracts.constants.constants import HISTORY_SUMMARY_UNIT_TYPE
 from contracts.conversation import (
+    HistoryItem,
     MESSAGE_ANNOTATIONS_UNIT_TYPE,
     format_annotations_for_llm,
     parse_message_annotation_unit,
@@ -35,6 +36,37 @@ def read_historical_context(
         return read_historical_context_in_session(
             session, conversation_id, current_user_message_id, user_id, before_message_index=before_message_index,
         )
+
+
+def read_northbound_input_history(
+    conversation_id: int, before_message_index: int, user_id: str, tenant_id: str,
+) -> list[HistoryItem] | None:
+    """Read the previous visible messages and attachment descriptors in one owned scope."""
+    message, conversation = ConversationMessage, ConversationRecord
+    with get_db_session() as session:
+        if not tenant_membership_matches(session, user_id, tenant_id) or session.scalar(select(
+            conversation.conversation_id,
+        ).where(
+            conversation.conversation_id == conversation_id, conversation.created_by == user_id,
+            conversation.delete_flag == "N",
+        )) is None:
+            return None
+        rows = session.execute(select(message.message_role, message.message_content, message.minio_files).where(
+            message.conversation_id == conversation_id, message.delete_flag == "N",
+            message.message_index < before_message_index,
+        ).order_by(message.message_index, message.message_id)).all()
+    history = []
+    for row in rows:
+        files = row.minio_files
+        if isinstance(files, str):
+            try:
+                files = json.loads(files)
+            except ValueError:
+                files = None
+        history.append(HistoryItem(
+            role=row.message_role, content=row.message_content or "", minio_files=files if isinstance(files, list) else [],
+        ))
+    return history
 
 
 _STOPPED_CONTEXT_NOTE = "上一轮已由用户停止，以下内容为已保存的部分结果。"
