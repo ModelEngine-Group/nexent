@@ -75,16 +75,12 @@ def test_relocated_service_implementations_stay_below_1500_lines():
 
 
 def test_plugin_root_still_resolves_to_backend_resources():
-    path = BACKEND / "management/services/memory/providers/plugins.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    assignment = next(node for node in tree.body if isinstance(node, ast.Assign)
-                      and any(isinstance(target, ast.Name)
-                              and target.id == "BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR"
-                              for target in node.targets))
-    value = eval(compile(ast.Expression(assignment.value), str(path), "eval"),
-                 {"Path": Path, "__file__": str(path)})
-    assert value == BACKEND / "memory_provider_plugins"
-    assert value.is_dir()
+    from infrastructure.memory import plugins
+    from management.services.memory.providers import plugins as management_plugins
+
+    assert management_plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR == plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR
+    assert plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR == BACKEND / "memory_provider_plugins"
+    assert plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR.is_dir()
 
 
 def test_langchain_root_still_resolves_to_backend_tools():
