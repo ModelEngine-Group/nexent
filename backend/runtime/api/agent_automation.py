@@ -5,29 +5,38 @@ import asyncio
 import logging
 
 from anyio import CancelScope
-from fastapi import APIRouter, HTTPException
-from fastapi.encoders import jsonable_encoder
-from starlette.responses import Response
-
-from backend.http.server.automation import automation_http_error, public_automation_run
 from contracts.agentos import AgentRunReference, AgentStop
 from contracts.automation import AutomationResponse
-from contracts.automation_ingress import AutomationManualCompletion, AutomationManualPreparation
+from contracts.automation_ingress import (
+    AutomationManualCompletion,
+    AutomationManualPreparation,
+)
 from contracts.errors.exceptions import (
     AgentAutomationError,
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
+from fastapi import APIRouter, HTTPException
+from fastapi.encoders import jsonable_encoder
 from gateway.identity.context import trusted_identity
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.automation_execution import prepare_run_cancellation
-from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
+from nexent.core.concurrency import (
+    ThreadCapacityExceeded,
+    ThreadQueueTimedOut,
+    run_blocking,
+)
+from runtime.agentos.automation_admission import prepare_manual_admission
 from runtime.agentos.automation_completion import complete_manual_run
 from runtime.agentos.conversation_ingress import _management_client
 from runtime.agentos.prepared_run import start_prepared_run
 from runtime.agentos.resume import stop_run
 from runtime.executions import AgentRunConcurrencyExceededError
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.responses import Response
+
+from backend.http.server.automation import automation_http_error, public_automation_run
+from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.automation_execution import prepare_run_cancellation
 
 router = APIRouter(prefix="/agent/automations")
 logger = logging.getLogger(__name__)
@@ -94,21 +103,23 @@ async def _run_manual_task(prepared, actor):
         return await complete("timeout")
 
 
+async def _compile_manual_snapshot(payload: AutomationManualPreparation, actor: ServicePrincipal):
+    return await _management_client().prepare_automation_run(payload, actor.user_id, actor.tenant_id)
+
+
 @router.post("/{task_id}/run", response_model=AutomationResponse)
 async def run_automation_task(task_id: int, response: Response):
     actor = _session_actor()
-    manager = _management_client()
     try:
-        prepared = await manager.prepare_automation_run(
-            AutomationManualPreparation(task_id=task_id), actor.user_id, actor.tenant_id,
-        )
+        prepared = await prepare_manual_admission(task_id, actor, _compile_manual_snapshot)
         run = await _run_manual_task(prepared, actor)
         return _public_result(jsonable_encoder(public_automation_run(run)), response)
     except AgentAutomationError as exc:
         raise automation_http_error(exc) from exc
     except RuntimeUpstreamError as exc:
         return _upstream_error(exc)
-    except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError) as exc:
+    except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, SQLAlchemyError,
+            ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
         raise HTTPException(status_code=503, detail="Automation service is unavailable") from exc
 
 

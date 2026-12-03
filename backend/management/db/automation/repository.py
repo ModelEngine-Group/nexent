@@ -459,8 +459,8 @@ def list_active_runtime_run_ids(conversation_id: int, user_id: str, tenant_id: s
         )))
 
 
-def has_active_run_for_conversation(conversation_id: int, user_id: str, tenant_id: str) -> bool:
-    with get_db_session() as session:
+def has_active_run_for_conversation(conversation_id: int, user_id: str, tenant_id: str, db_session=None) -> bool:
+    with (get_db_session() if db_session is None else get_db_session(db_session)) as session:
         run = session.execute(
             select(AgentAutomationRun.run_id)
             .where(

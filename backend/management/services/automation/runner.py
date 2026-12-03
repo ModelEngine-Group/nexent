@@ -148,6 +148,9 @@ class AgentAutomationRunner:
                 if not self._owns_occurrence(session, current, scheduled, lease_owner):
                     return {}, task, False
                 task = current
+                busy = busy or agent_automation_db.has_active_run_for_conversation(
+                    task["conversation_id"], task["user_id"], task["tenant_id"], session,
+                )
                 if not busy:
                     occurrence_started = agent_automation_db.has_started_scheduled_occurrence(
                         session, task["task_id"], task["tenant_id"], task["user_id"], scheduled,
@@ -292,6 +295,11 @@ class AgentAutomationRunner:
     async def prepare_manual_run(self, task: dict) -> tuple[dict, PreparedAgentRun | None, float]:
         run, task, admitted = await self._begin_task(task, "MANUAL")
         if not admitted:
+            return run, None, 0.0
+        return await self.prepare_admitted_manual_run(task, run)
+
+    async def prepare_admitted_manual_run(self, task: dict, run: dict) -> tuple[dict, PreparedAgentRun | None, float]:
+        if run["status"] != AutomationRunStatus.RUNNING.value:
             return run, None, 0.0
         timeout = max(1.0, float(task.get("timeout_seconds") or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS))
         deadline = asyncio.get_running_loop().time() + timeout

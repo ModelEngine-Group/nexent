@@ -4,8 +4,11 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from uuid import uuid4
 
 from sqlalchemy import func, insert, select, update
+
+from contracts.errors.exceptions import AutomationNotFoundError
 
 from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
 from infrastructure.rdb.automation_ownership import AgentAutomationRun, AgentAutomationTask
@@ -225,3 +228,56 @@ def create_task(task_data: Dict[str, Any], user_id: str, db_session=None) -> Dic
         stmt = insert(AgentAutomationTask).values(**data).returning(AgentAutomationTask)
         task = session.execute(stmt).scalar_one()
         return as_dict(task)
+
+
+
+def has_active_run_for_conversation(conversation_id: int, user_id: str, tenant_id: str, *, db_session=None) -> bool:
+    run = AgentAutomationRun
+    statement = select(run.run_id).where(
+        run.conversation_id == conversation_id, run.user_id == user_id, run.tenant_id == tenant_id,
+        run.status.in_(["QUEUED", "RUNNING"]), run.delete_flag == "N",
+    ).limit(1)
+    with get_db_session(db_session) as session:
+        return session.scalar(statement) is not None
+
+
+def create_manual_run(
+    task: dict, *, conversation_busy: bool, inspection_failed: bool,
+) -> tuple[dict, dict]:
+    """Reserve a manual run under the same task lock used by the scheduler."""
+    user_id, tenant_id = task["user_id"], task["tenant_id"]
+    with task_run_transaction(task["task_id"], tenant_id, user_id) as (session, current, _):
+        if current is None or current["conversation_id"] != task["conversation_id"]:
+            raise AutomationNotFoundError("Automation task not found.")
+        busy = conversation_busy or has_active_run_for_conversation(
+            current["conversation_id"], user_id, tenant_id, db_session=session,
+        )
+        now = _utcnow()
+        next_fire = current.get("next_fire_at")
+        if isinstance(next_fire, str):
+            next_fire = datetime.fromisoformat(next_fire)
+        values = {
+            "task_id": current["task_id"], "tenant_id": tenant_id, "user_id": user_id,
+            "conversation_id": current["conversation_id"], "scheduled_fire_at": next_fire or now,
+            "actual_fire_at": now, "started_at": now, "trigger_type": "MANUAL",
+            "status": "RUNNING", "runtime_run_id": uuid4().hex, "delete_flag": "N",
+        }
+        if busy:
+            values.update(
+                status="SKIPPED", error_code="AUTOMATION_RUN_ALREADY_ACTIVE",
+                error_message="Conversation already has an active automation run.",
+            )
+        elif inspection_failed:
+            values.update(
+                status="FAILED", error_code="AUTOMATION_RUN_FAILED",
+                error_message="The conversation execution state is unavailable.",
+            )
+        if values["status"] != "RUNNING":
+            values.update(finished_at=now, duration_ms=0)
+            update_task(current["task_id"], tenant_id, user_id, {
+                "last_fire_at": now, "last_run_status": values["status"], "last_error": values["error_message"],
+            }, db_session=session)
+        run = session.scalar(insert(AgentAutomationRun).values(
+            **add_creation_tracking(values, user_id),
+        ).returning(AgentAutomationRun))
+        return current, as_dict(run)

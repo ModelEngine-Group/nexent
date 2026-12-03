@@ -12,7 +12,8 @@ from contracts.automation_ingress import (
     AutomationManualPreparation,
     AutomationRunCancellation,
 )
-from contracts.errors.exceptions import AgentAutomationError
+from contracts.errors.exceptions import AgentAutomationError, AutomationNotFoundError
+from infrastructure.rdb.automation_execution import get_run
 from management.api.agentos_request import read_agentos_callback
 from management.api.automation.agent_automation import _map_error, _public_run
 from management.services.automation.runner import agent_automation_runner
@@ -32,7 +33,18 @@ async def prepare_automation_run(request: Request) -> AutomationManualAdmission:
             "manual-automation-task", agent_automation_facade._get_owned_task,
             payload.task_id, actor.tenant_id, actor.user_id, lane="control-io", owner="management",
         )
-        run, snapshot, remaining = await agent_automation_runner.prepare_manual_run(task)
+        if payload.run_id is None:
+            run, snapshot, remaining = await agent_automation_runner.prepare_manual_run(task)
+        else:
+            admitted = await run_blocking(
+                "manual-automation-run-binding", get_run, payload.run_id, actor.tenant_id, actor.user_id,
+                lane="control-io", owner="management",
+            )
+            if admitted is None or (admitted["trigger_type"], admitted["task_id"], admitted["conversation_id"]) != (
+                "MANUAL", task["task_id"], task["conversation_id"],
+            ):
+                raise AutomationNotFoundError("Automation run not found.")
+            run, snapshot, remaining = await agent_automation_runner.prepare_admitted_manual_run(task, admitted)
     except AgentAutomationError as exc:
         raise _map_error(exc) from exc
     return AutomationManualAdmission(

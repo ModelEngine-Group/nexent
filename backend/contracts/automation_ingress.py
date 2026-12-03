@@ -3,7 +3,7 @@
 
 from typing import Literal
 
-from pydantic import JsonValue
+from pydantic import JsonValue, PositiveInt
 
 from contracts.agentos import AgentRunReference, AgentStop, PreparedAgentRun, RunSpecModel
 
@@ -19,6 +19,7 @@ class AutomationCancellationResult(RunSpecModel):
 
 class AutomationManualPreparation(RunSpecModel):
     task_id: int
+    run_id: PositiveInt | None = None
 
 
 class AutomationManualAdmission(RunSpecModel):
