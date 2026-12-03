@@ -69,3 +69,27 @@ def test_bound_save_dispatches_locally_without_http(mocker):
     assert prepared_agent_creator._invoke_tool(RUN_ID, ACTOR, "save_agent_draft_fields", 7, fields={"name": "draft"}) == "local"
     assert local.call_args.args[0].arguments == {"fields": {"name": "draft"}}
     network.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_read_and_propose_use_the_same_authorized_creator_scope(mocker, draft_io):
+    read_context = mocker.patch.object(tools, "read_generation_context", return_value={
+        "status": "success", "type": "nl2agent_verified_state",
+    })
+    propose = mocker.patch.object(tools, "propose_creator_prompt", return_value={
+        "subtype": "prompt_generation", "card_id": "card", "status": "pending",
+    })
+    context_call = NL2AgentToolCall(
+        run_id=RUN_ID, agent_id=7, tool="read_generation_context", arguments={"goal": "complete"},
+    )
+    save_call = NL2AgentToolCall(
+        run_id=RUN_ID, agent_id=7, tool="save_agent_draft_fields", arguments={"fields": {"prompt": " New prompt "}},
+    )
+    assert await tools.execute_draft_tool(context_call, ACTOR) == {
+        "status": "success", "type": "nl2agent_verified_state",
+    }
+    receipt = (await tools.execute_draft_tool(save_call, ACTOR))["meta"][NL2AGENT_RECEIPT_KEY]
+    scope = read_context.await_args.args[0]
+    assert (scope.tenant_id, scope.user_id, scope.conversation_id) == ("tenant", "owner", "42")
+    propose.assert_awaited_once_with(scope, " New prompt ")
+    assert (receipt["run_id"], receipt["payload"]["card_id"]) == (RUN_ID, "card")

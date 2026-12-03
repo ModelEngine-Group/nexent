@@ -4,11 +4,16 @@
 import asyncio
 import json
 import logging
+from uuid import uuid4
 
 from contracts.agentos import NL2AgentToolCall
 from contracts.errors.exceptions import AgentDraftEditError
 from nexent.core.concurrency import ManagedTaskSpec, run_blocking
 from pydantic import ValidationError
+from runtime.agentos.nl2agent_prompt import (
+    propose_creator_prompt,
+    read_generation_context,
+)
 from runtime.thread_management import runtime_thread_manager
 
 from infrastructure.agentos_identity import ServicePrincipal
@@ -24,6 +29,7 @@ from infrastructure.nl2agent_draft_validation import (
     Nl2AgentDraftSaveError,
 )
 from infrastructure.nl2agent_receipt import extract_nl2agent_receipt
+from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY
 from infrastructure.nl2agent_tool_scope import (
     NL2AgentToolScope,
     load_nl2agent_tool_grant,
@@ -39,11 +45,19 @@ logger = logging.getLogger(__name__)
 _TIMEOUT_SECONDS = 180
 
 
+_ARGUMENTS = {
+    "validate_agent_generation_complete": (set(), set()),
+    "save_agent_draft_fields": ({"fields"}, set()),
+    "read_generation_context": (set(), {"goal"}),
+}
+
+
 def handles_draft_tool(call: NL2AgentToolCall) -> bool:
-    if call.tool == "validate_agent_generation_complete":
-        return True
-    fields = call.arguments.get("fields")
-    return call.tool == "save_agent_draft_fields" and (not isinstance(fields, dict) or "prompt" not in fields)
+    return call.tool in _ARGUMENTS
+
+
+def _resource_scope(scope: NL2AgentToolScope) -> ResourceScope:
+    return ResourceScope(scope.tenant_id, scope.user_id, scope.agent_id, scope.conversation_id, scope.run_id)
 
 
 def _error(code, *, retryable=False, **details) -> str:
@@ -56,12 +70,10 @@ async def _draft_io(name, function, *args):
 
 async def _ensure_no_pending_prompt(scope: NL2AgentToolScope):
     if scope.conversation_id:
-        await require_no_pending(ResourceScope(
-            scope.tenant_id, scope.user_id, scope.agent_id, scope.conversation_id, scope.run_id,
-        ))
+        await require_no_pending(_resource_scope(scope))
 
 
-async def _save_fields(scope: NL2AgentToolScope, fields) -> str:
+async def _save_fields(scope: NL2AgentToolScope, fields) -> str | dict:
     attempted = list(fields) if isinstance(fields, dict) else []
 
     def failure(code, retryable=False, *, include_field_state=True):
@@ -80,6 +92,20 @@ async def _save_fields(scope: NL2AgentToolScope, fields) -> str:
         return failure("policy_clarification_required", include_field_state=False)
 
     try:
+        if "prompt" in validated.model_fields_set:
+            if validated.model_fields_set != {"prompt"}:
+                return _error("save_prompt_separately")
+            if not scope.run_id or not scope.conversation_id:
+                return _error("invalid_prompt_context")
+            proposed = await propose_creator_prompt(_resource_scope(scope), validated.prompt)
+            if proposed.get("subtype") == "prompt_generation":
+                return _tool_result(json.dumps({"status": "pending_confirmation", "agent_id": scope.agent_id}), {
+                    NL2AGENT_RECEIPT_KEY: {
+                        "event_id": uuid4().hex, "run_id": scope.run_id,
+                        "conversation_id": scope.conversation_id, "payload": proposed,
+                    },
+                })
+            return serialize_agent_draft_save_result(SaveAgentDraftFieldsSuccess.model_validate(proposed))
         if NL2AGENT_PROMPT_FIELDS & validated.model_fields_set:
             await _ensure_no_pending_prompt(scope)
         result = await _draft_io(
@@ -91,6 +117,8 @@ async def _save_fields(scope: NL2AgentToolScope, fields) -> str:
         return _error(exc.code, retryable=exc.retryable)
     except Nl2AgentDraftSaveError as exc:
         return failure(exc.code, exc.retryable)
+    except AgentDraftEditError as exc:
+        return failure(exc.code)
     except Exception:
         logger.exception("Runtime could not save NL2Agent draft fields")
         return failure("draft_save_failed", retryable=True)
@@ -120,24 +148,51 @@ async def _validate_completion(scope: NL2AgentToolScope) -> str:
     return f"{result}\n<nl2a_state>{state}</nl2a_state>"
 
 
+async def _generation_context(scope: NL2AgentToolScope, goal) -> dict:
+    def error(code, *, retryable=False):
+        return {"status": "error", "code": code, "retryable": retryable}
+
+    if goal not in ("prompt", "complete", "partial"):
+        return error("invalid_generation_goal")
+    if not scope.run_id or not scope.conversation_id:
+        return error("invalid_resource_context")
+    try:
+        return await read_generation_context(_resource_scope(scope), goal)
+    except ResourceStateError as exc:
+        return error(exc.code, retryable=exc.retryable)
+    except AgentDraftEditError as exc:
+        return error(exc.code)
+    except Exception:
+        logger.exception("Runtime could not read NL2Agent generation context")
+        return error("resource_workflow_failed", retryable=True)
+
+
+def _tool_result(content, meta):
+    return {"agentos_tool_result": True, "content": [{"type": "text", "text": content}], "meta": meta}
+
+
 async def execute_draft_tool(call: NL2AgentToolCall, actor: ServicePrincipal) -> dict | str | None:
     if not handles_draft_tool(call):
         raise ValueError("Unsupported local NL2Agent draft operation")
-    expected = {"fields"} if call.tool == "save_agent_draft_fields" else set()
-    if call.arguments.keys() != expected:
+    required, optional = _ARGUMENTS[call.tool]
+    if not required <= call.arguments.keys() <= required | optional:
         raise ValueError("Invalid NL2Agent tool arguments")
     scope = await _draft_io("nl2agent-tool-grant", load_nl2agent_tool_grant, call, actor)
     if scope is None:
         return None
+    if call.tool == "read_generation_context":
+        return await _generation_context(scope, call.arguments.get("goal", "prompt"))
     if call.tool == "save_agent_draft_fields":
         output = await _save_fields(scope, call.arguments["fields"])
     else:
         output = await _validate_completion(scope)
+    if isinstance(output, dict):
+        return output
     converted = extract_nl2agent_receipt(output, scope.run_id, scope.conversation_id)
     if converted is None:
         return output
     content, meta = converted
-    return {"agentos_tool_result": True, "content": [{"type": "text", "text": content}], "meta": meta}
+    return _tool_result(content, meta)
 
 
 def invoke_draft_tool(call: NL2AgentToolCall, actor: ServicePrincipal) -> dict | str:

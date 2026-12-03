@@ -22,6 +22,12 @@ from infrastructure.nl2agent_binding_facts import (
     _parse_tool_inputs,
     verified_binding_facts,
 )
+from infrastructure.nl2agent_catalog import (
+    _flatten_resource_text,
+    _normalize_labels,
+    build_creator_catalog,
+    is_recommendable_tool,
+)
 from infrastructure.nl2agent_draft_validation import (
     AGENT_DRAFT_FIELD_ORDER,
     Nl2AgentCompletionError as Nl2AgentCompletionError,
@@ -43,15 +49,12 @@ from management.services.agent.nl2agent_tools import (
     INSTALLED_RESOURCE_SOURCES,
     InstalledMcpToolRecommendation,
     KnowledgeBaseRecommendation,
-    NL2A_MCP_LEGACY_TOOL_NAMES,
-    NL2A_MCP_TOOL_NAMES,
     RecommendResourcesOutput,
     RecommendedResource,
     ResourceCandidate,
     ResourceInstallationOption,
     ResourceRequirement,
     ResourceSearchOutput,
-    SEARCH_UNINSTALLED_RESOURCES_NAME,
     UNINSTALLED_RESOURCE_SOURCES,
 )
 
@@ -61,17 +64,8 @@ MINIMUM_RECOMMENDATION_SCORE = 0.45
 MAX_RECOMMENDATIONS = 5
 MAX_BINDING_CANDIDATES = 12
 
-_LOCAL_KNOWLEDGE_TOOL_NAMES = frozenset({
-    "knowledge_base_search",
-})
-_AIDP_KNOWLEDGE_TOOL_NAME = "aidp_search"
-
-
 def _is_nl2agent_recommendable_tool(name: str) -> bool:
-    """Return whether a deployment permits NL2Agent to recommend a tool."""
-    if ENABLE_AIDP_KNOWLEDGE:
-        return name not in _LOCAL_KNOWLEDGE_TOOL_NAMES
-    return name != _AIDP_KNOWLEDGE_TOOL_NAME
+    return is_recommendable_tool(name, enable_aidp=ENABLE_AIDP_KNOWLEDGE)
 
 
 STRONG_RESOURCE_SCORE = 0.65
@@ -136,14 +130,6 @@ def _normalize_search_text(value: Any) -> str:
         return ""
     normalized = unicodedata.normalize("NFKC", str(value)).casefold().strip()
     return re.sub(r"\s+", " ", normalized)
-
-
-def _normalize_labels(value: Any) -> list[str]:
-    """Return a safe list of display labels."""
-
-    if not isinstance(value, list):
-        return []
-    return [str(label) for label in value if label is not None]
 
 
 def _build_tool_document(tool: dict[str, Any]) -> str:
@@ -299,26 +285,6 @@ def _resource_name_similarity(query: Any, name: Any) -> float:
     return score if complete and score >= .85 else min(.49, score)
 
 
-def _flatten_resource_text(value: Any, *, limit: int = 4000) -> list[str]:
-    values: list[str] = []
-
-    def visit(item: Any) -> None:
-        if sum(len(value) for value in values) >= limit:
-            return
-        if isinstance(item, dict):
-            for key, child in item.items():
-                values.append(str(key))
-                visit(child)
-        elif isinstance(item, (list, tuple, set)):
-            for child in item:
-                visit(child)
-        elif item is not None:
-            values.append(str(item))
-
-    visit(value)
-    return values
-
-
 async def _load_installed_resource_catalog(
     *,
     tenant_id: str,
@@ -347,83 +313,9 @@ async def _load_installed_resource_catalog(
     from management.services.configuration.resource_denylist import load_tool_denylist
 
     skill_policy = load_tool_denylist(tenant_id) if skills else None
-    internal_names = {
-        *NL2A_MCP_LEGACY_TOOL_NAMES,
-        *NL2A_MCP_TOOL_NAMES,
-        SEARCH_UNINSTALLED_RESOURCES_NAME,
-    }
-    catalog: list[dict[str, Any]] = []
-    for tool in tools:
-        source = str(tool.get("source") or "")
-        name = str(tool.get("name") or "")
-        if (
-            source not in {ToolSourceEnum.LOCAL.value, ToolSourceEnum.MCP.value}
-            or (source == ToolSourceEnum.MCP.value and tool.get("usage") not in visible_mcp_names)
-            or tool.get("is_available") is not True
-            or tool.get("blocked_by_denylist")
-            or name in internal_names
-            or not _is_nl2agent_recommendable_tool(name)
-        ):
-            continue
-        tool_id = tool.get("tool_id")
-        if not isinstance(tool_id, int) or tool_id <= 0:
-            continue
-        inputs = _parse_tool_inputs(tool.get("inputs"))
-        catalog.append({
-            "candidate_ref": f"tool:{tool_id}",
-            "resource_type": "tool",
-            "source": "LOCAL_TOOL" if source == ToolSourceEnum.LOCAL.value else "MCP_TOOL",
-            "name": name,
-            "description": _collapse_whitespace(str(tool.get("description") or "")),
-            "names": [name, str(tool.get("origin_name") or "")],
-            "labels": _normalize_labels(tool.get("labels")),
-            "descriptions": [
-                str(tool.get("description") or ""),
-                str(tool.get("description_zh") or ""),
-            ],
-            "interfaces": _flatten_resource_text({
-                "usage": tool.get("usage"),
-                "params": tool.get("params"),
-                "inputs": inputs,
-            }),
-            "config": _normalize_tool_config(tool.get("params")),
-            "form_kind": "TOOL_CONFIG",
-            "mcp_service_name": tool.get("usage") if source == ToolSourceEnum.MCP.value else None,
-            "inputs": inputs,
-            "installed": True,
-            "quality": 1.0,
-        })
-
-    for skill in skills:
-        skill_id = skill.get("skill_id")
-        name = str(skill.get("name") or "")
-        if skill_policy and skill_policy.blocks_skill(name, skill_id):
-            continue
-        if not isinstance(skill_id, int) or skill_id <= 0 or not name:
-            continue
-        catalog.append({
-            "candidate_ref": f"skill:{skill_id}",
-            "resource_type": "skill",
-            "source": "INSTALLED_SKILL",
-            "name": name,
-            "description": _collapse_whitespace(str(skill.get("description") or "")),
-            "names": [name],
-            "labels": _normalize_labels(skill.get("tags")),
-            "descriptions": [
-                str(skill.get("description") or ""),
-                str(skill.get("content") or "")[:4000],
-            ],
-            "interfaces": _flatten_resource_text({
-                "config_schemas": skill.get("config_schemas"),
-                "tool_ids": skill.get("tool_ids"),
-            }),
-            "config": _normalize_skill_config(skill),
-            "form_kind": "SKILL_CONFIG",
-            "inputs": {},
-            "installed": True,
-            "quality": 1.0,
-        })
-    return catalog
+    return build_creator_catalog(
+        tools, skills, visible_mcp_names, policy=skill_policy, enable_aidp=ENABLE_AIDP_KNOWLEDGE,
+    )
 
 
 def _score_resource_requirement(

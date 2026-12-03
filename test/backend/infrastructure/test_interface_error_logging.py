@@ -191,7 +191,7 @@ def test_creator_callback_logs_before_wrapping_http_error(interface_logs, callba
     client = httpx.Client(transport=httpx.MockTransport(reject), trust_env=False)
     monkeypatch.setattr(prepared_agent_creator.httpx, "Client", lambda **kwargs: client)
     with pytest.raises(RuntimeError, match="request was rejected by Management") as caught:
-        prepared_agent_creator._invoke_tool("a" * 32, callback_actor, "read_generation_context", 7)
+        prepared_agent_creator._invoke_tool("a" * 32, callback_actor, "show_resource_card", 7)
     assert isinstance(caught.value.__cause__, httpx.HTTPStatusError)
     contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
     assert f"operation={ManagementOperation.NL2AGENT_TOOL.value} status=503" in contents
