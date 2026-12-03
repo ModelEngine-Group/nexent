@@ -59,13 +59,14 @@ def _enrich_tasks_with_agent_names(
     if not tasks:
         return []
     try:
-        names = agent_identity_adapter.resolve_agent_display_names(
+        names, deleted_references = agent_identity_adapter.resolve_agent_identities(
             [_agent_reference(task) for task in tasks],
             tenant_id,
         )
     except Exception:
         logger.warning("Failed to resolve Agent display names", exc_info=True)
         names = {}
+        deleted_references = set()
     try:
         active_run_task_ids = agent_automation_db.get_active_run_task_ids(
             [int(task["task_id"]) for task in tasks],
@@ -96,6 +97,7 @@ def _enrich_tasks_with_agent_names(
         enriched.append({
             **public_task,
             "agent_name": agent_name,
+            "agent_deleted": (agent_id, version_no) in deleted_references,
             "is_running": int(task["task_id"]) in active_run_task_ids,
         })
     return enriched

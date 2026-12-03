@@ -3,7 +3,7 @@
 from contracts.agent import AgentInfoRequest, AgentIDRequest, AgentImportRequest, SkillConflictCheckRequest, AgentNameBatchCheckRequest, AgentNameBatchRegenerateRequest, VersionPublishRequest, VersionListResponse, VersionDetailResponse, VersionStatusRequest, CurrentVersionResponse, VersionCompareRequest, VersionUpdateRequest, WorkbenchCapabilityPreviewRequest
 from contracts.conversation import ConversationResponse
 from contracts.tag import TagAssignmentFilter
-from contracts.errors.exceptions import AgentNotFoundError, AgentRelationValidationError, ForbiddenError, SkillDuplicateError, AppException, TenantResourceLimitError, tenant_resource_limit_error_payload, ValidationError, WorkbenchError
+from contracts.errors.exceptions import AgentNotFoundError, AgentRelationConflict, AgentRelationValidationError, ForbiddenError, SkillDuplicateError, AppException, TenantResourceLimitError, tenant_resource_limit_error_payload, ValidationError, WorkbenchError
 import json
 from contracts.authentication import AuthenticatedIdentity
 import logging
@@ -21,7 +21,7 @@ from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.agent import AgentInfoRequest, AgentIDRequest, AgentImportRequest, SkillConflictCheckRequest, AgentNameBatchCheckRequest, AgentNameBatchRegenerateRequest, VersionPublishRequest, VersionListResponse, VersionDetailResponse, VersionStatusRequest, CurrentVersionResponse, VersionCompareRequest, VersionUpdateRequest, WorkbenchCapabilityPreviewRequest
 from contracts.conversation import ConversationResponse
 from contracts.tag import TagAssignmentFilter
-from contracts.errors.exceptions import AgentNotFoundError, AgentRelationValidationError, ForbiddenError, SkillDuplicateError, AppException, TenantResourceLimitError, tenant_resource_limit_error_payload, ValidationError, WorkbenchError
+from contracts.errors.exceptions import AgentNotFoundError, AgentRelationConflict, AgentRelationValidationError, ForbiddenError, SkillDuplicateError, AppException, TenantResourceLimitError, tenant_resource_limit_error_payload, ValidationError, WorkbenchError
 from management.utils.managed_read import managed_read, run_management_read
 from contracts.errors.exceptions import ManagementReadBusyError
 from management.services.permission.asset_owner import apply_agent_detail_prompt_visibility
@@ -269,6 +269,11 @@ async def update_agent_info_api(
     except ParameterValidationError as exc:
         raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
                             detail={"code": exc.category, "field": exc.path}) from None
+    except AgentRelationConflict as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.CONFLICT,
+            detail={"code": exc.code, "details": {"references": exc.references}},
+        ) from exc
     except AgentRelationValidationError as exc:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc)) from exc
     except AgentNotFoundError as exc:
@@ -284,7 +289,7 @@ async def update_agent_info_api(
             status_code=HTTPStatus.TOO_MANY_REQUESTS,
             content=tenant_resource_limit_error_payload(exc),
         )
-    except AppException:
+    except (AppException, HTTPException):
         raise
     except Exception as e:
         logger.error(f"Agent update error: {str(e)}")
@@ -429,6 +434,11 @@ async def delete_agent_api(
             details={"agent_id": request.agent_id},
         )
         return {}
+    except AgentRelationConflict as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.CONFLICT,
+            detail={"code": exc.code, "details": {"references": exc.references}},
+        ) from exc
     except ForbiddenError as exc:
         raise HTTPException(
             status_code=HTTPStatus.FORBIDDEN,
@@ -512,12 +522,14 @@ async def import_agent_api(
     try:
         prepare_import_retrieval_params(request.agent_info)
         if request.skills:
+            import_user_id, import_tenant_id, language = get_current_user_info(authorization, http_request)
             agent_id_mapping = await import_agent_with_skills_impl(
                 request.agent_info,
                 request.skills,
-                AuthenticatedIdentity(*get_current_user_id(authorization)),
+                AuthenticatedIdentity(import_user_id, import_tenant_id),
                 force_import=request.force_import,
                 skill_resolutions=request.skill_resolutions,
+                language=language,
             )
         else:
             agent_id_mapping = await import_agent_impl(
@@ -553,14 +565,17 @@ async def import_agent_api(
 @agent_config_router.post("/check_skills")
 async def check_skills_api(
     request: SkillConflictCheckRequest,
+    http_request: Request,
     authorization: Optional[str] = Header(None),
 ):
     """Check bundled skill names before agent import without creating data."""
     try:
+        user_id, tenant_id, language = get_current_user_info(authorization, http_request)
         return {
             "skill_conflicts": check_skill_conflicts_impl(
                 request.skill_names,
-                AuthenticatedIdentity(*get_current_user_id(authorization)),
+                AuthenticatedIdentity(user_id, tenant_id),
+                language=language,
             )
         }
     except Exception as exc:
@@ -993,6 +1008,11 @@ async def delete_version_api(
             details={"agent_id": agent_id, "version_no": version_no},
         )
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
+    except AgentRelationConflict as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.CONFLICT,
+            detail={"code": exc.code, "details": {"references": exc.references}},
+        ) from exc
     except ValueError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
     except Exception as e:

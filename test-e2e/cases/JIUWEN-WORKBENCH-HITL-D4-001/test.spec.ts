@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { journey, observeAgentRunBodies, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
 
 journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
-  const readRunBody = await observeAgentRunBodies(page);
   const config = readFixtureConfig("NEXENT_REAL_WORKBENCH_HITL_CONFIG");
+  const readRunBody = await observeAgentRunBodies(page);
   const container = config.container || "nexent-config";
   const base = process.env.NEXENT_BASE_URL!;
   const target =
@@ -97,19 +97,15 @@ journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
       response.request().postDataJSON().conversation_id ||
       Number(response.headers()["conversation_id"]);
     expect(cid).toBeGreaterThan(0);
-    const frames = (await readRunBody()).split(/\r?\n\r?\n/);
-    const wire = frames.flatMap((frame) => {
-      const lines = frame.split(/\r?\n/);
-      if (lines.some((line) => line.startsWith("event:"))) return [];
-      return lines.filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)));
-    });
+    const body = await readRunBody();
+    const wire = body
+      .split(/\r?\n/)
+      .filter((line: string) => line.startsWith("data:") && line.slice(5).trim() !== "[DONE]")
+      .map((line: string) => JSON.parse(line.slice(5)));
     expect(wire.filter((event: any) => event.type === "error")).toEqual([]);
-    const terminal = frames.flatMap((frame) => {
-      const lines = frame.split(/\r?\n/);
-      if (!lines.includes("event: agentos_terminal")) return [];
-      return lines.filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)));
-    });
-    expect(terminal).toEqual([{ status: "completed" }]);
+    const terminals = [...body.matchAll(/^event: agentos_terminal\r?\ndata: (.+)$/gm)]
+      .map((frame) => JSON.parse(frame[1]).status);
+    expect(terminals).toEqual(["completed"]);
     return wire;
   };
   const send = async (query: string) => {
@@ -205,8 +201,8 @@ journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
     pendingAudit = fixture("audit", cid);
     expect(pendingAudit.mode).toBe("generic_chat");
     expect(pendingAudit.message_count).toBe(2);
-    expect(pendingAudit.root_results).toEqual([
-      { status: "completed", agent_core: "jiuwen", end_reason: "awaiting_input" },
+    expect(pendingAudit.root_terminals).toEqual([
+      { status: "completed", end_reason: "awaiting_input", agent_core: "jiuwen" },
     ]);
   });
   await contract.step(steps[1], async () => {

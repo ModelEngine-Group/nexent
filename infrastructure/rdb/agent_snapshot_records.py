@@ -73,11 +73,13 @@ def search_agent_info_by_agent_id(agent_id: int, tenant_id: str, version_no: int
 def query_current_version_no(
     agent_id: int,
     tenant_id: str,
+    *,
+    db_session=None,
 ) -> Optional[int]:
     """
     Query current published version_no from agent draft (version_no=0)
     """
-    with get_db_session() as session:
+    with (get_db_session() if db_session is None else get_db_session(db_session)) as session:
         agent = (
             session.query(AgentInfo)
             .filter(

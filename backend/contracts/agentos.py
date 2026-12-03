@@ -724,6 +724,8 @@ class PreparedConversationIngress(RunSpecModel):
     created: bool
     opening_events: list[dict[str, JsonValue]]
     workbench_version: PositiveInt | None = None
+    source_user_message_id: PositiveInt | None = None
+    source_user_message_index: int | None = Field(default=None, ge=0)
 
 
 class CursorlessConversationResume(RunSpecModel):

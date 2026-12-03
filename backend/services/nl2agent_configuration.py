@@ -5,6 +5,7 @@
 from nexent.core.concurrency import run_blocking
 
 from contracts.agent import AgentInfoRequest
+from contracts.errors.exceptions import AgentRelationConflict
 from contracts.nl2agent_configuration import ConfigurationSection, PATCH_MODELS
 from contracts.tag import AuthenticatedCaller
 from infrastructure.nl2agent_configuration_fields import (
@@ -19,7 +20,7 @@ from management.db.agent.repository import (
     update_agent_draft_fields,
     update_related_agents,
 )
-from management.db.agent.version import query_version_list
+from management.db.agent.version import query_current_version_no
 from management.db.identity.group import query_group_ids_by_user_in_tenant, query_groups_by_tenant
 from management.db.model.repository import get_model_records
 from management.services.agent.authorization import require_agent_draft_edit
@@ -90,13 +91,14 @@ def _tag_options(tenant_id: str) -> list[dict]:
 def _read_section(caller: AuthenticatedCaller, agent_id: int, section: ConfigurationSection, draft: dict) -> dict:
     tenant = caller.authenticated_tenant_id
     if section == "collaborators":
+        options = []
+        for row in _visible_collaborators(caller, agent_id):
+            version_no = query_current_version_no(row["agent_id"], tenant)
+            if version_no and version_no > 0:
+                options.append({**row, "versions": [version_no]})
         return {
             "related_agents": [{"agent_id": key, "version_no": value} for key, value in _relations(tenant, agent_id).items()],
-            "options": [
-                {**row, "versions": [0, *(item["version_no"] for item in query_version_list(row["agent_id"], tenant)
-                                         if item["version_no"] != 0)]}
-                for row in _visible_collaborators(caller, agent_id)
-            ],
+            "options": options,
         }
     if section == "tags":
         return {"options": _tag_options(tenant)}
@@ -120,19 +122,36 @@ def _update_collaboration(caller: AuthenticatedCaller, agent_id: int, patch: dic
     current = _relations(tenant, agent_id)
     add = patch.get("add", [])
     remove = set(patch.get("remove", []))
-    additions = {row["agent_id"]: row.get("version_no") for row in add}
-    if (not additions and not remove) or len(additions) != len(add) or set(additions) & remove:
+    requested = {row["agent_id"]: row.get("version_no") for row in add}
+    if (not requested and not remove) or len(requested) != len(add) or set(requested) & remove:
         raise ConfigurationError("invalid_collaborators")
-    if additions:
+    additions = {}
+    if requested:
         visible = {row["agent_id"] for row in _visible_collaborators(caller, agent_id)}
-        if not set(additions) <= visible:
+        if not set(requested) <= visible:
             raise ConfigurationError("invalid_collaborators")
+        for child, requested_version in requested.items():
+            if child in current:
+                if requested_version is not None and (requested_version <= 0 or requested_version != current[child]):
+                    raise ConfigurationError("invalid_collaborators")
+                continue
+            version_no = query_current_version_no(child, tenant)
+            if not version_no or version_no <= 0 or requested_version not in (None, version_no):
+                raise ConfigurationError("invalid_collaborators")
+            additions[child] = version_no
     merged = {**{key: version for key, version in current.items() if key not in remove}, **additions}
     request = AgentInfoRequest(agent_id=agent_id, related_agents=[
         {"agent_id": key, "version_no": value} for key, value in merged.items()
     ])
-    related = _validate_agent_relationships(request, tenant)
-    if not update_related_agents(agent_id, tenant, caller.user_id, related_agents=related, expected_relations=current):
+    related = _validate_agent_relationships(request, tenant, expected=current)
+    try:
+        updated = update_related_agents(
+            agent_id, tenant, caller.user_id, related_agents=related,
+            expected_relations=current, require_current_targets=True,
+        )
+    except AgentRelationConflict as exc:
+        raise ConfigurationError("configuration_changed") from exc
+    if not updated:
         raise ConfigurationError("configuration_changed")
 
 

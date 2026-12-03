@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import pytest
-from contracts.errors.exceptions import McpNotFoundError
+from contracts.errors.exceptions import AgentRelationConflict, McpNotFoundError
 from management.db.tag.repository import TagManagementDB
 from management.services.agent import management as agent_service
 from management.services.skill.service import SkillService
@@ -10,7 +10,7 @@ from management.services.tag.resources import _encode_document_resource_id
 
 
 @pytest.mark.asyncio
-async def test_agent_delete_cleans_up_only_a_proven_tenant_owned_agent(monkeypatch):
+async def test_agent_delete_cleans_up_only_a_proven_tenant_owned_agent(monkeypatch, mocker):
     calls = []
     monkeypatch.setattr(agent_service, "is_system_agent", lambda *_args: False)
     monkeypatch.setattr(
@@ -18,9 +18,7 @@ async def test_agent_delete_cleans_up_only_a_proven_tenant_owned_agent(monkeypat
         "search_agent_info_by_agent_id",
         lambda agent_id, tenant_id: {"agent_id": agent_id, "tenant_id": tenant_id},
     )
-    monkeypatch.setattr(
-        agent_service, "delete_agent_by_id", lambda *args: calls.append("agent")
-    )
+    delete_agent = mocker.patch.object(agent_service, "delete_agent_by_id", autospec=True)
     monkeypatch.setattr(
         agent_service, "delete_agent_relationship", lambda *args: calls.append("relationship")
     )
@@ -38,18 +36,19 @@ async def test_agent_delete_cleans_up_only_a_proven_tenant_owned_agent(monkeypat
 
     await agent_service.delete_agent_impl(7, "tenant-a", "user-a")
 
+    delete_agent.assert_called_once_with(7, "tenant-a", "user-a", protect_published_references=True)
     assert calls[-1] == ("tenant-a", "agent", "7", "user-a")
 
 
 @pytest.mark.asyncio
-async def test_agent_delete_does_not_clean_assignments_for_another_tenant(monkeypatch):
+async def test_agent_delete_does_not_clean_assignments_for_another_tenant(monkeypatch, mocker):
     monkeypatch.setattr(agent_service, "is_system_agent", lambda *_args: False)
     monkeypatch.setattr(
         agent_service,
         "search_agent_info_by_agent_id",
         lambda agent_id, tenant_id: {"agent_id": agent_id, "tenant_id": "other-tenant"},
     )
-    monkeypatch.setattr(agent_service, "delete_agent_by_id", lambda *args: None)
+    mocker.patch.object(agent_service, "delete_agent_by_id", autospec=True)
     monkeypatch.setattr(agent_service, "delete_agent_relationship", lambda *args: None)
     monkeypatch.setattr(agent_service, "delete_tools_by_agent_id", lambda *args: None)
     monkeypatch.setattr(agent_service.skill_db, "delete_skills_by_agent_id", lambda *args: None)
@@ -65,6 +64,25 @@ async def test_agent_delete_does_not_clean_assignments_for_another_tenant(monkey
     assert cleanup_calls == []
 
 
+@pytest.mark.asyncio
+async def test_referenced_agent_delete_preserves_conflict_and_skips_cleanup(mocker):
+    mocker.patch.object(agent_service, "is_system_agent", return_value=False)
+    mocker.patch.object(agent_service, "search_agent_info_by_agent_id", return_value={"tenant_id": "tenant-a"})
+    conflict = AgentRelationConflict("agent_version_in_use", [{"agent_id": 8, "version_no": 1}])
+    mocker.patch.object(agent_service, "delete_agent_by_id", side_effect=conflict)
+    delete_relations = mocker.patch.object(agent_service, "delete_agent_relationship")
+    delete_tools = mocker.patch.object(agent_service, "delete_tools_by_agent_id")
+    delete_skills = mocker.patch.object(agent_service.skill_db, "delete_skills_by_agent_id")
+    cleanup = mocker.patch.object(TagManagementService, "cleanup_resource_assignments")
+
+    with pytest.raises(AgentRelationConflict) as failure:
+        await agent_service.delete_agent_impl(7, "tenant-a", "user-a")
+
+    assert failure.value is conflict
+    for operation in (delete_relations, delete_tools, delete_skills, cleanup):
+        operation.assert_not_called()
+
+
 def test_skill_delete_cleans_up_the_tenant_scoped_stable_skill_id(monkeypatch):
     service = object.__new__(SkillService)
     service.tenant_id = "tenant-a"
@@ -76,7 +94,7 @@ def test_skill_delete_cleans_up_the_tenant_scoped_stable_skill_id(monkeypatch):
     monkeypatch.setattr("management.services.skill.service.os.path.exists", lambda path: False)
     monkeypatch.setattr(
         "management.services.skill.service.skill_db.get_skill_by_name",
-        lambda skill_name, tenant_id: {"skill_id": 11, "tenant_id": tenant_id},
+        lambda skill_name, tenant_id: {"skill_id": 11, "tenant_id": tenant_id, "created_by": "user-a"},
     )
     monkeypatch.setattr(
         "management.services.skill.service.skill_db.delete_skill", lambda *args, **kwargs: True
@@ -95,15 +113,11 @@ def test_skill_delete_cleans_up_the_tenant_scoped_stable_skill_id(monkeypatch):
 def test_skill_delete_without_a_same_tenant_record_does_not_clean_up(monkeypatch):
     service = object.__new__(SkillService)
     service.tenant_id = "tenant-a"
-    monkeypatch.setattr(SkillService, "_local_skills_dir", lambda *args: "/tmp/skills")
-    monkeypatch.setattr(
-        "management.services.skill.service._resolve_local_skill_path",
-        lambda *_args: "/tmp/skills/summarize",
-    )
-    monkeypatch.setattr("management.services.skill.service.os.path.exists", lambda path: False)
+    side_effects = []
+    monkeypatch.setattr(SkillService, "_local_skills_dir", lambda *args: side_effects.append("filesystem"))
     monkeypatch.setattr("management.services.skill.service.skill_db.get_skill_by_name", lambda *args: None)
     monkeypatch.setattr(
-        "management.services.skill.service.skill_db.delete_skill", lambda *args, **kwargs: False
+        "management.services.skill.service.skill_db.delete_skill", lambda *args, **kwargs: side_effects.append("database")
     )
     cleanup_calls = []
     monkeypatch.setattr(
@@ -113,6 +127,7 @@ def test_skill_delete_without_a_same_tenant_record_does_not_clean_up(monkeypatch
     )
 
     assert service.delete_skill("summarize", tenant_id="tenant-a", user_id="user-a") is False
+    assert side_effects == []
     assert cleanup_calls == []
 
 

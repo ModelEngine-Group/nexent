@@ -145,7 +145,8 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     if(await errorButton.getAttribute("data-state")==="closed")await errorButton.click();
     const errorTool=errorButton.locator("..");
     await expect(errorTool.getByText("Error:",{exact:true})).toBeVisible();
-    await expect(errorTool.getByText("RECOVERABLE_ERROR",{exact:true}).first()).toBeVisible();
+    await expect(errorTool.getByText("RECOVERABLE_ERROR",{exact:true})).toHaveCount(1);
+    await expect(errorTool.getByText("Result:",{exact:true})).toHaveCount(0);
     const first=await runtime.getByText(/INTERMEDIATE_ONE/).first().boundingBox();
     const last=await runtime.getByText(/INTERMEDIATE_TWO/).first().boundingBox();
     expect(first!.y).toBeLessThan(last!.y);

@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import logging
 from collections import defaultdict
-from typing import Dict, Iterable, Optional, Tuple
+from typing import Dict, Iterable, Optional, Set, Tuple
 
 from sqlalchemy import or_, select
 
@@ -14,18 +14,22 @@ AgentReference = Tuple[int, int]
 logger = logging.getLogger("agent_automation.agent_identity_adapter")
 
 
-def resolve_agent_display_names(
+def resolve_agent_identities(
     references: Iterable[Tuple[int, Optional[int]]],
     tenant_id: str,
-) -> Dict[AgentReference, str]:
-    """Resolve user-facing Agent names in one query at the automation boundary."""
+) -> Tuple[Dict[AgentReference, str], Set[AgentReference]]:
+    """Resolve Agent display names and deletion flags in one query.
+
+    Soft-deleted Agents keep their last name so historical tasks and runs stay
+    readable; callers receive the deleted references separately to mark them.
+    """
     normalized_references = {
         (int(agent_id), int(version_no or 0))
         for agent_id, version_no in references
         if agent_id
     }
     if not normalized_references:
-        return {}
+        return {}, set()
 
     agent_ids = {agent_id for agent_id, _ in normalized_references}
     try:
@@ -37,18 +41,18 @@ def resolve_agent_display_names(
                     AgentInfo.name,
                     AgentInfo.display_name,
                     AgentInfo.tenant_id,
+                    AgentInfo.delete_flag,
                 ).where(
                     AgentInfo.agent_id.in_(agent_ids),
                     or_(
                         AgentInfo.tenant_id == tenant_id,
                         AgentInfo.tenant_id == ASSET_OWNER_TENANT_ID,
                     ),
-                    AgentInfo.delete_flag != "Y",
                 )
             ).all()
     except Exception:
         logger.warning("Failed to resolve Agent display names", exc_info=True)
-        return {}
+        return {}, set()
 
     candidates = defaultdict(dict)
     for row in rows:
@@ -58,6 +62,7 @@ def resolve_agent_display_names(
             candidates[key]["row"] = row
 
     resolved: Dict[AgentReference, str] = {}
+    deleted: Set[AgentReference] = set()
     for reference in normalized_references:
         agent_id, version_no = reference
         row = candidates.get((agent_id, version_no), {}).get("row")
@@ -71,8 +76,32 @@ def resolve_agent_display_names(
             ]
             row = max(available, key=lambda item: int(item.version_no or 0), default=None)
         if row is not None:
+            if row.delete_flag == "Y":
+                deleted.add(reference)
             display_name = (row.display_name or row.name or "").strip()
             if display_name:
                 resolved[reference] = display_name
 
-    return resolved
+    return resolved, deleted
+
+
+def resolve_agent_display_names(
+    references: Iterable[Tuple[int, Optional[int]]],
+    tenant_id: str,
+) -> Dict[AgentReference, str]:
+    """Resolve user-facing Agent names in one query at the automation boundary."""
+    names, _deleted = resolve_agent_identities(references, tenant_id)
+    return names
+
+
+def bound_agent_deleted(agent_id: int, tenant_id: str) -> bool:
+    """Return True when the bound Agent draft row has been soft-deleted."""
+    with get_db_session() as session:
+        flags = session.execute(
+            select(AgentInfo.delete_flag).where(
+                AgentInfo.agent_id == agent_id,
+                AgentInfo.version_no == 0,
+                AgentInfo.tenant_id.in_([tenant_id, ASSET_OWNER_TENANT_ID]),
+            )
+        ).scalars().all()
+    return "Y" in flags

@@ -28,6 +28,7 @@ case:
     expected: Native and text protocols execute authorized local/MCP/Skills once,
       inject hidden caller identity and return actual observations. Valid empty arrays,
       objects and explicit null, including nested positions, reach the actual MCP peer unchanged.
+      Omitted optional parameters remain absent at the wire boundary even when an inactive union branch declares a null default.
   - order: 2
     action: Execute the resource scenario through the actual factory and controlled
       protocol endpoints.
@@ -38,7 +39,8 @@ case:
     caller identity and return actual observations. Native Docker mode also creates
     a real workspace file through the reserved controlled Python tool. Registered
     normalized MCP class names resolve to the original hyphenated wire tool name. The
-    actual peer receives exact empty arrays, objects and explicit null at nested positions.
+    actual peer receives exact empty arrays, objects and explicit null at nested positions,
+    without synthesized nulls for omitted optional parameters.
   - Follow-up does not replay effects; owned tools, sessions and managed workers are
     reclaimed.
   forbidden_side_effects:

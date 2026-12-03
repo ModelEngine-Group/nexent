@@ -63,6 +63,14 @@ import { resolveAgentDeepLinkAction } from "@/lib/agentUsageGuide";
 import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
 import { useConfig } from "@/hooks/useConfig";
 import { ServerDictationAdapter } from "./adapter/server-dictation-adapter";
+import {
+  createDeletedAgentPlaceholder,
+  findCachedHistoryAgentMeta,
+  isDeletedAgentSelection,
+  resolveHistoryAgentSelection,
+  useDeletedHistoryAgentMeta,
+  type HistoryAgentSelectionMeta,
+} from "./deletedAgentHistory";
 import { isDictationConfigured } from "@/lib/dictationConfig";
 import { conversationService } from "@/services/conversationService";
 import { useQueryClient } from "@tanstack/react-query";
@@ -328,6 +336,7 @@ const HomeContent: FC<{
   isDictationConfigured,
 }) => {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const bindModelThread = useBindConversationModelThread();
   const [chatMode, setChatMode] = useState<ChatMode>("execution");
   const [knowledgeScope, setKnowledgeScope] =
@@ -473,10 +482,9 @@ const HomeContent: FC<{
   // conversation), then fall back to the thread's `remoteId` (used when the
   // user opens an existing conversation from the sidebar), then finally the
   // local assistant-ui thread id as a temporary placeholder.
-  const activeConversationId =
-    serverConversationIdForActiveThread ??
-    activeThread?.remoteId ??
-    activeThreadId;
+  const activeRemoteId =
+    serverConversationIdForActiveThread ?? activeThread?.remoteId;
+  const activeConversationId = activeRemoteId ?? activeThreadId;
   const restoredAgentId = restoreViewTarget?.agentId
     ? Number(restoreViewTarget.agentId)
     : restoreViewTarget?.conversationId &&
@@ -764,27 +772,41 @@ const HomeContent: FC<{
 
   // Restore from a thread change or newly available metadata. A card click
   // can update the selected Agent before the runtime leaves the old thread.
+  const deletedHistoryMeta = useDeletedHistoryAgentMeta(queryClient, activeAgentId);
   useEffect(() => {
-    if (
-      !shouldRestoreAgentRef.current ||
-      !activeThreadId ||
-      agents.length === 0
-    )
-      return;
+    if (!shouldRestoreAgentRef.current || !activeThreadId) return;
 
     const agentId = activeAgentId;
     if (agentId === undefined || agentId === null) return;
 
+    // Live-agent matching needs the selectable list; when the last published
+    // Agent was deleted the list is empty, but a confirmed-deleted Agent must
+    // still restore its history read-only via a placeholder.
     const matchedAgent = agents.find((agent) => agent.id === String(agentId));
     if (matchedAgent) {
       setSelectedAgent((current) =>
         current?.id === matchedAgent.id ? current : matchedAgent
+      );
+      return;
+    }
+    // A soft-deleted Agent is absent from the selectable list; restore its
+    // history read-only with a placeholder once the group cache confirms it.
+    if (deletedHistoryMeta?.agentDeleted) {
+      const placeholder = createDeletedAgentPlaceholder(
+        Number(agentId),
+        deletedHistoryMeta.agentName
+      );
+      setSelectedAgent((current) =>
+        current?.id === placeholder.id && isDeletedAgentSelection(current)
+          ? current
+          : placeholder
       );
     }
   }, [
     activeThreadId,
     activeAgentId,
     agents,
+    deletedHistoryMeta,
     setSelectedAgent,
   ]);
 
@@ -833,6 +855,10 @@ const HomeContent: FC<{
   // conversation_id returned in the response header, which we then reuse as
   // `threadId` for future runs in the same thread.
   useEffect(() => {
+    // The remote thread list also gives unsent drafts a synthetic remote ID.
+    const numericRemoteId = Number(activeRemoteId);
+    const hasServerConversation =
+      Number.isInteger(numericRemoteId) && numericRemoteId > 0;
     applyComposerRunConfig(runtime, activeThreadId, {
       ...(selectedAgent?.id ? { agentId: selectedAgent.id } : {}),
       ...(selectedAgent?.current_version_no
@@ -852,8 +878,8 @@ const HomeContent: FC<{
 
       automationEntry:
         automationEntry &&
-        (!activeConversationId ||
-          automationConversations.current.has(String(activeConversationId))),
+        (!hasServerConversation ||
+          automationConversations.current.has(String(numericRemoteId))),
       enablePlan: chatMode === "planning",
       ...(activeThreadId
         ? {
@@ -874,6 +900,7 @@ const HomeContent: FC<{
     selectedAgent,
     activeConversationId,
     activeThreadId,
+    activeRemoteId,
     automationEntry,
     chatMode,
     knowledgeScope,
@@ -979,14 +1006,17 @@ const HomeContent: FC<{
   ]);
 
   const handleHistoryAgentSelected = useCallback(
-    (agentId: number) => {
+    (agentId: number, meta?: HistoryAgentSelectionMeta) => {
       shouldRestoreAgentRef.current = true;
-      const agent = agents.find(
-        (candidate) => Number(candidate.id) === agentId
-      );
-      if (agent) setSelectedAgent(agent);
+      // The history group carries the deletion flag; fall back to the cached
+      // groups for callers (legacy list) that pass only the id.
+      const effectiveMeta = meta?.agentDeleted
+        ? meta
+        : findCachedHistoryAgentMeta(queryClient, agentId);
+      const next = resolveHistoryAgentSelection(agents, agentId, effectiveMeta);
+      if (next) setSelectedAgent(next);
     },
-    [agents, setSelectedAgent]
+    [agents, queryClient, setSelectedAgent]
   );
 
   const handleAgentSelectedFromLanding = useCallback(
@@ -1041,7 +1071,12 @@ const HomeContent: FC<{
       <div className="flex min-h-0 flex-1 min-w-0 flex-col">
         <ConversationLoadingBoundary loading={!ready}>
           <Chat
-            readOnly={!ready}
+            readOnly={!ready || isDeletedAgentSelection(selectedAgent)}
+            readOnlyReason={
+              isDeletedAgentSelection(selectedAgent)
+                ? t("chatInterface.deletedAgentReadOnly")
+                : undefined
+            }
             newChatDesign
             generatedTitle={
               activeThreadId ? generatedTitles.get(activeThreadId) : undefined

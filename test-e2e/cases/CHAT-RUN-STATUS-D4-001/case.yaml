@@ -4,7 +4,7 @@ module: CHAT-SIDEBAR
 case:
   case_id: CHAT-RUN-STATUS-D4-001
   feature_id: CHAT-SIDEBAR
-  business_rule_ids: [CHAT-SIDEBAR-RULE-012, CHAT-SIDEBAR-RULE-013]
+  business_rule_ids: [CHAT-SIDEBAR-RULE-012, CHAT-SIDEBAR-RULE-013, CHAT-SIDEBAR-RULE-014]
   title: Shared run and retry indicators clear after viewing on both conversation pages
   type: E2E
   priority: P1
@@ -20,6 +20,7 @@ case:
   - order: 1
     action: Open each page and send a new question through a controlled held stream, then complete it.
     expected: The owning history row shows a running spinner and then one unread completion dot on both pages.
+      A step-limit event appears as a localized warning with an icon, with the following answer still visible.
   - order: 2
     action: Hover the completed row and focus its action menu, then leave the row and interact with the conversation input.
     expected: The status is hidden while row actions are available, returns after hover without interaction, and clears after conversation interaction without a new execution.
@@ -31,6 +32,7 @@ case:
     expected: Both pages show the full overflow title in the same tooltip, align time and actions at the same trailing right edge and vertical center, display only one of them, and retain identical title width before, during and after hover or focus.
   expected_results:
   - Both page entries use the same status and acknowledgement behavior for new runs and retries.
+    They show a step-limit warning and the summary without displaying the event JSON.
   - Hover and focus never overlap the menu, and read-only interaction sends no run request.
   - Shared title truncation and overflow tooltips remain stable while time and actions alternate.
   forbidden_side_effects:
@@ -43,7 +45,7 @@ case:
   - Browser assertions, status/menu visibility and run-request counts.
   acceptance:
   - id: AC-01
-    description: Both entries show identical new-run and retry transitions.
+    description: Both entries show identical new-run and retry transitions and a visible step-limit warning with the resulting answer.
     steps: [1, 3]
     expected_results: [1]
     forbidden_side_effects: [1]

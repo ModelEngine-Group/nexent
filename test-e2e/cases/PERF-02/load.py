@@ -37,10 +37,24 @@ def docker_json(*args):
     return [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
 
 
-def container_state():
+def stack_services(project):
+    if project == "nexent":
+        return SERVICES
+    names = []
+    for service in SERVICES:
+        entries = docker_json("ps", "--filter", f"label=com.docker.compose.project={project}",
+                              "--filter", f"label=com.docker.compose.service={service}",
+                              "--format", "{{json .Names}}")
+        if len(entries) != 1:
+            raise AssetDependencyError("services", service, detail="Expected one running isolated Compose service")
+        names.append(entries[0])
+    return tuple(names)
+
+
+def container_state(services):
     return docker_json("inspect", "--format",
                        '{"state":{{json .State}},"restarts":{{json .RestartCount}},'
-                       '"project":{{json (index .Config.Labels "com.docker.compose.project")}}}', *SERVICES)
+                       '"project":{{json (index .Config.Labels "com.docker.compose.project")}}}', *services)
 
 
 def assert_stack_unchanged(before, after):
@@ -112,6 +126,8 @@ async def request_chat(api, agent, conversation_id):
     marker = "D5PERF_" + uuid4().hex[:12]
     started = time.monotonic()
     first = None
+    events = []
+    failed_check = "sse_parsing"
 
     def observe(event):
         nonlocal first
@@ -128,7 +144,9 @@ async def request_chat(api, agent, conversation_id):
                 if response.status_code != 200:
                     return {"outcome": f"HTTP_{response.status_code}"}
                 events = await read_sse(response, on_event=observe)
+        failed_check = "terminal_event"
         assert_terminal_event(events)
+        failed_check = "completed_agentos_terminal"
         run_endings = [frame["data"] for frame in events if frame["event"] == "agentos_terminal"]
         assert len(run_endings) == 1 and isinstance(run_endings[0], dict) and run_endings[0].get("status") == "completed"
         answer = final_answer_text(events)
@@ -142,6 +160,7 @@ async def request_chat(api, agent, conversation_id):
         )
         if terminal_count != 1:
             return {"outcome": "INVALID_TERMINAL_COUNT", "terminal_count": terminal_count}
+        failed_check = "first_root_output"
         assert first is not None
         return {"outcome": "PASS", "first": first, "elapsed": time.monotonic() - started}
     except (TimeoutError, httpx.TimeoutException):
@@ -149,7 +168,13 @@ async def request_chat(api, agent, conversation_id):
     except httpx.HTTPError:
         return {"outcome": "TRANSPORT_ERROR"}
     except AssertionError:
-        return {"outcome": "INVALID_STREAM"}
+        return {
+            "outcome": "INVALID_STREAM",
+            "failed_check": failed_check,
+            "terminal_count": len([frame for frame in events if frame["event"] == "agentos_terminal"]),
+            "has_agentos_error": any(frame["event"] == "agentos_error" for frame in events),
+            "has_first_root_output": first is not None,
+        }
 
 
 def activity(conversations):
@@ -162,9 +187,9 @@ def activity(conversations):
     return tuple(int(value) for value in result.split("\t"))
 
 
-async def run_tier(api, probe, gateway, mock_url, agent, conversations, seconds, evidence):
+async def run_tier(api, probe, gateway, mock_url, agent, conversations, seconds, evidence, services):
     target = len(conversations)
-    before = await asyncio.to_thread(container_state)
+    before = await asyncio.to_thread(container_state, services)
     deadline = time.monotonic() + seconds
     in_flight = 0
     health_failures = 0
@@ -181,6 +206,15 @@ async def run_tier(api, probe, gateway, mock_url, agent, conversations, seconds,
                 assert result["outcome"] not in {"ANSWER_MARKER_MISMATCH", "INVALID_TERMINAL_COUNT"}
             finally:
                 in_flight -= 1
+            # Disconnecting the client does not cancel its persisted AgentOS
+            # execution. Count the original failure, then wait for that session
+            # to drain before sending another request to the same conversation.
+            if result["outcome"] in {"TIMEOUT", "TRANSPORT_ERROR", "INVALID_STREAM", "HTTP_409"}:
+                while time.monotonic() < deadline:
+                    running, _ = await asyncio.to_thread(activity, [conversation])
+                    if not running:
+                        break
+                    await asyncio.sleep(0.25)
 
     async def observe():
         nonlocal health_failures
@@ -192,9 +226,9 @@ async def run_tier(api, probe, gateway, mock_url, agent, conversations, seconds,
             samples.append({"client_in_flight": sent, "runtime_active": running,
                             "waiting_estimate": max(0, sent - running), "db_connections": connections})
             if now - last_probe >= 5:
-                stats = await asyncio.to_thread(docker_json, "stats", "--no-stream", "--format", "{{json .}}", *SERVICES)
+                stats = await asyncio.to_thread(docker_json, "stats", "--no-stream", "--format", "{{json .}}", *services)
                 samples[-1]["containers"] = stats
-                assert_stack_unchanged(before, await asyncio.to_thread(container_state))
+                assert_stack_unchanged(before, await asyncio.to_thread(container_state, services))
                 try:
                     statuses = await asyncio.gather(*(probe.get(url) for url in (
                         gateway + "/health/ready", readiness_url("config"), readiness_url("runtime"))))
@@ -223,7 +257,7 @@ async def run_tier(api, probe, gateway, mock_url, agent, conversations, seconds,
     assert evidence["summary"]["client_peak"] == target, f"Load generator did not reach {target} in-flight sessions"
     assert evidence["summary"]["completed_conversations"] == target, f"Some of the {target} sessions never completed a response"
     assert evidence["summary"]["success_rate"] >= 0.99, f"Completion rate below 99% at {target} simultaneous sessions"
-    assert_stack_unchanged(before, await asyncio.to_thread(container_state))
+    assert_stack_unchanged(before, await asyncio.to_thread(container_state, services))
 
 
 async def verify_stream_recovery(api, agent, conversation_id, *, stop=False):
@@ -269,10 +303,17 @@ async def verify_stream_recovery(api, agent, conversation_id, *, stop=False):
 async def exercise(identity):
     gateway = service_url("northbound").removesuffix("/api").rstrip("/")
     url = urlsplit(gateway)
-    if url.hostname not in {"127.0.0.1", "localhost", "::1"} or url.port != 5013:
-        raise AssetDependencyError("services", "local-gateway", detail="Require loopback Daily Gateway on port 5013")
-    initial = await asyncio.to_thread(container_state)
-    if any(state["project"] != "nexent" or not state["state"]["Running"] for state in initial):
+    project = os.environ.get("NEXENT_PERF_COMPOSE_PROJECT", "nexent")
+    services = await asyncio.to_thread(stack_services, project)
+    hosts = {"127.0.0.1", "localhost", "::1"}
+    if project != "nexent":
+        networks, = await asyncio.to_thread(docker_json, "inspect", "--format",
+                                            "{{json .NetworkSettings.Networks}}", services[0])
+        hosts = {address["IPAddress"] for address in networks.values() if address.get("IPAddress")}
+    if url.hostname not in hosts or url.port != 5013:
+        raise AssetDependencyError("services", "local-gateway", detail="Require the selected Docker Gateway on port 5013")
+    initial = await asyncio.to_thread(container_state, services)
+    if any(state["project"] != project or not state["state"]["Running"] for state in initial):
         raise AssetDependencyError("services", "local-stack", detail="Require the running Daily Docker stack")
     run = uuid4().hex
     results = {"tiers": []}
@@ -292,12 +333,12 @@ async def exercise(identity):
             for target, seconds in TIERS:
                 evidence = {}
                 results["tiers"].append(evidence)
-                await run_tier(api, probe, gateway, mock_url, agent, conversations[:target], seconds, evidence)
+                await run_tier(api, probe, gateway, mock_url, agent, conversations[:target], seconds, evidence, services)
             await verify_stream_recovery(api, agent, conversations[0])
             await verify_stream_recovery(api, agent, conversations[1], stop=True)
             async with temporary_conversation(identity, f"Daily concurrency recovery {run}") as fresh:
                 assert (await request_chat(api, agent, fresh))["outcome"] == "PASS", "Post-load recovery failed"
-            assert_stack_unchanged(initial, await asyncio.to_thread(container_state))
+            assert_stack_unchanged(initial, await asyncio.to_thread(container_state, services))
     finally:
         path = Path(os.environ["RESULT_DIR"]) / "runtime" / "conversation-load.json"
         path.parent.mkdir(parents=True, exist_ok=True)

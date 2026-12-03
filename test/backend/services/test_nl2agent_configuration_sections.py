@@ -109,8 +109,10 @@ async def test_read_configuration_returns_section_options(mocker, blocking, call
     mocker.patch.object(service, "query_sub_agent_relations", return_value=[
         {"selected_agent_id": 3, "selected_agent_version_no": 2},
     ])
-    mocker.patch.object(service, "_visible_collaborators", return_value=[{"agent_id": 3, "name": "Peer"}])
-    versions = mocker.patch.object(service, "query_version_list", return_value=[{"version_no": 0}, {"version_no": 2}])
+    mocker.patch.object(service, "_visible_collaborators", return_value=[
+        {"agent_id": 3, "name": "Peer"}, {"agent_id": 4, "name": "Unpublished"},
+    ])
+    versions = mocker.patch.object(service, "query_current_version_no", side_effect=[3, None])
     groups = mocker.patch.object(service, "query_groups_by_tenant", return_value={"groups": [
         {"group_id": 7, "group_name": "Team"},
     ]})
@@ -123,8 +125,8 @@ async def test_read_configuration_returns_section_options(mocker, blocking, call
         assert result == {"model_ids": [2], "options": []}
     elif section == "collaborators":
         assert result == {"related_agents": [{"agent_id": 3, "version_no": 2}],
-                          "options": [{"agent_id": 3, "name": "Peer", "versions": [0, 2]}]}
-        versions.assert_called_once_with(3, "tenant")
+                          "options": [{"agent_id": 3, "name": "Peer", "versions": [3]}]}
+        assert [call.args for call in versions.call_args_list] == [(3, "tenant"), (4, "tenant")]
     elif section == "permissions":
         assert result == {"group_ids": [7], "ingroup_permission": "EDIT", "is_main_agent": True, "is_a2a": False,
                           "groups": [{"group_id": 7, "name": "Team"}],

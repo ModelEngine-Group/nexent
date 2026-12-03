@@ -31,7 +31,7 @@ case:
       expected: Original stream error/cancellation mechanism releases the running lock; no fabricated successful completion or fallback run; already legitimate saved draft fields are retained.
     - order: 3
       action: Start delayed B generation, cancel it, select C and retry with existing retry/conversation identifiers; deliver a delayed old B event after C starts.
-      expected: B stops, C receives the new immutable controls/capacity and only C events update the active turn; no extra logical user turn or late B draft write overwrites C. Native retry preserves existing immutable branch rows at one message index and respects worker-drain admission; creator retry reuses its saved user ID. Old SSE is consumed after C starts and delayed provider responses are released after C where admission allows it.
+      expected: B stops, C receives the new immutable controls/capacity and only C events update the active turn; no extra user row or late B draft write overwrites C. Native retry returns the original user identity, persists both assistant siblings at the adjacent index, and respects worker-drain admission. Creator retry also reuses its saved user ID. Old SSE is consumed after C starts and delayed provider responses are released after C where admission allows it.
     - order: 4
       action: Return empty normal-stop responses with strict protocol repair both enabled and disabled; optionally return a visible answer on the second request.
       expected: Exactly two identical physical requests; success recovers once, persistent empty ends with error without protocol repair or another Agent step.

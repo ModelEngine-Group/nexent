@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from typing import Any, Dict, List
 
-from management.services.automation.agent_identity import resolve_agent_display_names
+from management.services.automation.agent_identity import resolve_agent_identities
 from contracts.automation import CapabilityResolution
 from infrastructure.automation_capabilities import assess_capabilities, check_capability_bindings
 
@@ -38,14 +38,16 @@ async def resolve_agent_capabilities(
     except Exception:
         enabled_skills = []
 
-    agent_display_name = resolve_agent_display_names(
+    agent_names, deleted_references = resolve_agent_identities(
         [(agent_id, version_no)],
         tenant_id,
-    ).get((agent_id, version_no))
+    )
+    agent_display_name = agent_names.get((agent_id, version_no))
 
     return assess_capabilities(
         agent_config, enabled_skills, instruction, agent_id=agent_id,
         version_no=version_no, agent_display_name=agent_display_name,
+        agent_deleted=(agent_id, version_no) in deleted_references,
     )
 
 

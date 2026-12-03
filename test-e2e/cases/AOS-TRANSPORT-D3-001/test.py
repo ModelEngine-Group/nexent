@@ -3,6 +3,7 @@
 
 import asyncio
 import json
+import logging
 import socket
 import sys
 import threading
@@ -25,7 +26,10 @@ from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeUpstreamError
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from gateway.identity.context import trusted_identity
-from infrastructure import agentos_identity
+from infrastructure import (
+    agent_preparation_analysis, agent_preparation_knowledge, agent_snapshot, agent_snapshot_local_tool,
+    agent_snapshot_models, agentos_identity, workbench_plan,
+)
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from management.clients.agentos import AgentOSClient
 from runtime.agentos import prepared_evaluation
@@ -57,7 +61,6 @@ def saved_llm_record(monkeypatch, record, *, reasoning_capability=None):
     from nexent.core.model_service.compatibility.legacy_outlet import build_legacy_outlet_snapshot
     from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
     from nexent.core.model_service.registry import model_service_references
-    from management.services.agent.preparation import model_bindings
     from runtime.model import parameters as runtime_parameters
 
     if reasoning_capability is None:
@@ -68,10 +71,10 @@ def saved_llm_record(monkeypatch, record, *, reasoning_capability=None):
         profile = frozen_fixture_profile(record, reasoning_capability)
     saved = {**record, **encode_resolved_model_profile(profile, registered_references=model_service_references())}
     monkeypatch.setattr(
-        model_bindings, "get_model_by_model_id",
+        agent_snapshot_models, "get_model_by_model_id",
         lambda model_id, tenant: saved if (model_id, tenant) == (record["model_id"], record["tenant_id"]) else None,
     )
-    monkeypatch.setattr(model_bindings, "read_agent_model_overrides", lambda *_: {})
+    monkeypatch.setattr(agent_snapshot_models, "read_agent_model_overrides", lambda *_: {})
     monkeypatch.setattr(runtime_parameters, "read_agent_model_overrides", lambda *_: {})
     return saved
 
@@ -80,12 +83,13 @@ def saved_llm_record(monkeypatch, record, *, reasoning_capability=None):
 def serve(app):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
+        listener.listen()
         port = listener.getsockname()[1]
         server = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_level="error", timeout_graceful_shutdown=2, timeout_keep_alive=1))
         worker = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
         worker.start()
         try:
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + 10
             while not server.started:
                 if not worker.is_alive() or time.monotonic() >= deadline:
                     raise RuntimeError("AgentOS verification server did not start")
@@ -294,7 +298,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
     from contracts.agentos import PreparedConversationScope
     from contracts.model import WorkbenchGenerationConfig
     from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
-    from management.services.agent.preparation import evaluation_snapshot, local_tool
+    from management.services.agent.preparation import evaluation_snapshot
     from management.services.agent.preparation.run import apply_root_generation_overlay
     from nexent.core.agents.contracts.config import AgentConfig
     from runtime.agentos import prepared_evaluation, prepared_local_tool, prepared_run
@@ -361,7 +365,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         "api_key": "runtime-llm", "base_url": "https://fixture.invalid/v1", "update_time": "revision-1",
     })
     monkeypatch.setattr(prepared_evaluation, "get_model_by_model_id", lambda _model, _tenant: model)
-    monkeypatch.setattr(evaluation_snapshot, "get_model_records", lambda _filters, _tenant: [model])
+    monkeypatch.setattr(agent_snapshot_models, "get_model_records", lambda _filters, _tenant: [model])
     row = {
         "tool_id": 10, "tool_instance_id": 21, "name": "aidp_search", "class_name": "AidpSearchTool",
         "source": "local", "description": "Shared AIDP", "inputs": None, "usage": None, "output_type": "string",
@@ -369,9 +373,9 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
                                            {"name": "top_k", "default": 10},
                                            {"name": "search_method", "default": "hybrid_search"}],
     }
-    for module in (evaluation_snapshot, prepared_local_tool):
+    for module in (agent_snapshot, prepared_local_tool):
         monkeypatch.setattr(module, "read_bound_local_tools", lambda agent_id, *_: [row] if agent_id == 9 else [])
-    for module in (local_tool, prepared_local_tool):
+    for module in (agent_snapshot_local_tool, prepared_local_tool):
         monkeypatch.setattr(module, "read_shared_aidp_catalog_tool",
                             lambda tool_id, tenant: row if (tool_id, tenant) == (10, "tenant-a") else None)
     scoped_runs = []
@@ -560,6 +564,11 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     monkeypatch.setattr(workbench.system_agent_provider, "get_workbench_main_ref",
                         lambda _tenant: SystemAgentRef(ASSET_OWNER_TENANT_ID, "workbench_main", 81, 3))
     monkeypatch.setattr(workbench.skill_db, "search_skills_for_agent", lambda **_kwargs: [])
+    monkeypatch.setattr(workbench_plan, "read_published_workbench_main", lambda: {
+        "agent_id": 81, "version_no": 3, "name": "workbench_main",
+        "display_name": "Workbench", "agent_origin": "SYSTEM",
+    })
+    monkeypatch.setattr(workbench_plan, "resolve_workbench_skill_rows", lambda *_: {})
     monkeypatch.setattr(workbench, "search_agent_info_by_agent_id", lambda *_args, **_kwargs: root_info)
     monkeypatch.setattr(scope, "search_agent_info_by_agent_id", lambda *_args, **_kwargs: root_info)
     monkeypatch.setattr(scope, "query_sub_agent_relations", lambda *_args: [])
@@ -781,7 +790,7 @@ async def _assert_stored_local_tool_over_signed_http(monkeypatch, tmp_path, *, c
     monkeypatch.setattr(prepared_evaluation, "agent_run_manager", LocalExecutionRegistry())
     monkeypatch.setattr(prepared_evaluation, "get_model_by_model_id", lambda model_id, tenant_id: model_record)
     monkeypatch.setattr(prepared_evaluation, "agent_run", run)
-    monkeypatch.setattr(evaluation_snapshot, "get_model_records", lambda _filters, _tenant: [model_record])
+    monkeypatch.setattr(agent_snapshot_models, "get_model_records", lambda _filters, _tenant: [model_record])
     monkeypatch.setattr(ind_aidp_images, "IND_AIDP_IMAGE_SIGNING_KEY", "synthetic-aidp-image-signing")
 
     with serve(provider) as provider_url, serve(runtime) as runtime_url:
@@ -838,7 +847,7 @@ async def _assert_stored_local_tool_over_signed_http(monkeypatch, tmp_path, *, c
             assert (agent_id, version_no, names) == (8, 4, ["fixture_double"])
             return [plugin_row] if tenant_id == "tenant-a" else []
 
-        for module in (evaluation_snapshot, prepared_langchain):
+        for module in (agent_snapshot, prepared_langchain):
             monkeypatch.setattr(module, "read_bound_langchain_tools", read_plugin)
 
         def read_image_tool(**scope):
@@ -852,7 +861,7 @@ async def _assert_stored_local_tool_over_signed_http(monkeypatch, tmp_path, *, c
             assert (agent_id, version_no, names) == (8, 4, [catalog_name, "ind_aidp_search", "create_file", *([system_name] if system_class else [])])
             return enabled if tenant_id == "tenant-a" else []
 
-        for module in (evaluation_snapshot, prepared_local_tool):
+        for module in (agent_snapshot, prepared_local_tool):
             monkeypatch.setattr(module, "read_bound_local_tools", read_tools)
         model = create_model_config_from_record(model_record)
         agent = AgentConfig(
@@ -967,7 +976,6 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     from management.services.knowledge_base.providers import aidp as independent_aidp_proxy
     from management.services.agent import runtime_client
     from management.services.agent.preparation import analysis, evaluation_snapshot, knowledge_search, tools
-    from management.services.model import adapter as management_model_adapter
     from management.services.knowledge_base import permission as knowledge_permission
     from infrastructure.a2a_execution import build_external_agent_config
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
@@ -977,6 +985,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         prepared_local_tool, prepared_mcp, prepared_skills,
     )
     from runtime.executions import LocalExecutionRegistry
+    from fastapi import HTTPException
 
     key = "synthetic-prepared-evaluation-fixture-secret"
     monkeypatch.setattr(environment, "JWT_SECRET", key)
@@ -1046,7 +1055,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         assert "catalog_lookup" in names
         return [mcp_tool] if tenant_id == "tenant-a" else []
 
-    for module in (evaluation_snapshot, prepared_mcp):
+    for module in (agent_snapshot, prepared_mcp):
         monkeypatch.setattr(module, "read_bound_mcp_tools", read_mcp_tools)
         monkeypatch.setattr(module, "read_mcp_execution_servers", lambda tenant_id: [mcp_server])
 
@@ -1067,7 +1076,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         assert (agent_id, version_no, names) == (7, 2, ["skill_lookup"])
         return [derived_tool] if tenant_id == "tenant-a" else []
 
-    for module in (evaluation_snapshot, prepared_mcp):
+    for module in (agent_snapshot, prepared_mcp):
         monkeypatch.setattr(module, "read_skill_derived_mcp_tools", read_derived)
 
     monkeypatch.setattr(tools, "_resolve_runtime_tool_records", lambda **_: [
@@ -1101,7 +1110,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
 
     monkeypatch.setattr(environment, "CONTAINER_SKILLS_PATH", str(skill_root))
     monkeypatch.setattr(prepared_evaluation, "AGENT_WORKSPACE_ROOT", str(tmp_path / "runs"))
-    monkeypatch.setattr(evaluation_snapshot, "read_bound_skills", read_skills)
+    monkeypatch.setattr(agent_snapshot, "read_bound_skills", read_skills)
     monkeypatch.setattr(prepared_skills, "read_bound_skills", read_skills)
 
     derived_local = {
@@ -1126,8 +1135,8 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         return [row for row in (derived_local, derived_aidp) if row["name"] in names and tenant_id == "tenant-a"]
 
     monkeypatch.setattr(ind_aidp_images, "IND_AIDP_IMAGE_SIGNING_KEY", "synthetic-derived-image-signing")
-    monkeypatch.setattr(evaluation_snapshot, "read_bound_local_tools", lambda *_: [])
-    for module in (evaluation_snapshot, prepared_local_tool, independent_aidp_proxy):
+    monkeypatch.setattr(agent_snapshot, "read_bound_local_tools", lambda *_: [])
+    for module in (agent_snapshot, prepared_local_tool, independent_aidp_proxy):
         monkeypatch.setattr(module, "read_skill_derived_local_tools", read_local_skill_tool)
 
     knowledge_row = {
@@ -1152,12 +1161,16 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         ]
 
     membership = {"tenant_id": "tenant-a", "user_role": "DEV"}
-    for module in (knowledge_search, prepared_knowledge):
+    for module in (agent_preparation_knowledge, prepared_knowledge):
         monkeypatch.setattr(module, "read_knowledge_search_records", read_knowledge)
         monkeypatch.setattr(module, "get_model_by_model_id", lambda model_id, tenant_id: embedding_row
                             if (model_id, tenant_id) == (91, "tenant-a") else None)
     monkeypatch.setattr(knowledge_permission, "get_user_tenant_by_user_id", lambda user_id: membership)
     monkeypatch.setattr(knowledge_permission, "query_group_ids_by_user", lambda user_id: list(groups))
+    monkeypatch.setattr(agent_preparation_knowledge, "read_knowledge_search_actor",
+                        lambda user_id, tenant_id: (membership, list(groups)))
+    monkeypatch.setattr(agent_preparation_knowledge, "find_named_rerank_record", lambda *_: None)
+    monkeypatch.setattr(agent_preparation_knowledge, "get_bound_model", lambda *_: None)
     monkeypatch.setattr(prepared_knowledge, "read_knowledge_search_actor", lambda user_id: (membership, list(groups)))
     monkeypatch.setattr(prepared_knowledge, "build_adapter_fresh", lambda *args: object())
     monkeypatch.setattr(prepared_knowledge, "create_elasticsearch_core", lambda **kwargs: SimpleNamespace(accurate_search=accurate_search))
@@ -1178,7 +1191,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         media_assemblies.append((record["model_id"], modality, slot, tenant_id))
         return media_adapter
 
-    monkeypatch.setattr(management_model_adapter, "get_model_by_model_id", read_media_model)
+    monkeypatch.setattr(agent_preparation_analysis, "get_model_by_model_id", read_media_model)
     monkeypatch.setattr(prepared_analysis, "get_model_by_model_id", read_media_model)
     monkeypatch.setattr(prepared_analysis, "get_adapter_from_config", create_media_adapter)
     image_tool = ToolConfig(
@@ -1301,6 +1314,17 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
 
     monkeypatch.setattr(prepared_evaluation, "get_model_by_model_id", lookup)
     monkeypatch.setattr(prepared_evaluation, "agent_run", run)
+    materialize = prepared_evaluation.prepare_run_snapshot
+
+    def prepare_test_snapshot(payload, actor, **kwargs):
+        try:
+            return materialize(payload, actor, **kwargs)
+        except HTTPException as exc:
+            if exc.__cause__ is not None:
+                logging.getLogger(__name__).warning("Fixture snapshot rejected: %s", exc.__cause__)
+            raise
+
+    monkeypatch.setattr(prepared_evaluation, "prepare_run_snapshot", prepare_test_snapshot)
 
     runtime = FastAPI(root_path="/api")
     runtime.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
@@ -1328,7 +1352,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
                skill_lookup, kb_tool, image_tool, build_local_tool(derived_local, "zh", None, None),
                build_local_tool(derived_aidp, "zh", None, None)],
     )
-    monkeypatch.setattr(evaluation_snapshot, "get_model_records", lambda _filters, _tenant: [record])
+    monkeypatch.setattr(agent_snapshot_models, "get_model_records", lambda _filters, _tenant: [record])
     image_names = [f"photo-{index}.png" for index in range(16)] + ["photo-9070.png"]
     image_files = [
         {"name": name, "url": f"s3://bucket/attachments/user-a/{name}", "presigned_url": "stale-link"}
@@ -1698,7 +1722,9 @@ async def test_runtime_public_stop_receives_gateway_identity(monkeypatch):
 async def _assert_runtime_legacy_ingress_and_lifecycle(monkeypatch):
     from unittest.mock import patch
     from contracts.agentos import OPERATIONS_BY_PATH
-    with patch("nexent.core.nlp.stopwords.load_stopwords"):
+    # These assertions probe the real router. The case does not own a trajectory archive.
+    with patch("nexent.core.nlp.stopwords.load_stopwords"), \
+            patch("runtime.trajectory.configure_runtime_trajectory", return_value=None):
         from runtime.api.application import app
     retired = ["/internal/agentos/v1/compat/agent/" + leaf for leaf in
                ("run", "conversation-run", "stop", "debug-stop", "evaluation-case", "background", "inspect")]
@@ -1853,7 +1879,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
         }
 
     monkeypatch.setattr(evaluation_snapshot, "get_historical_context", read_history)
-    monkeypatch.setattr(evaluation_snapshot, "get_model_records", lambda *_args: [model_record])
+    monkeypatch.setattr(agent_snapshot_models, "get_model_records", lambda *_args: [model_record])
     monkeypatch.setattr(compile_run, "create_model_config_list", read_models)
     monkeypatch.setattr(compile_run, "query_current_version_no", lambda **kwargs: 3)
     monkeypatch.setattr(compile_run, "create_agent_config", compile_agent)
@@ -2066,6 +2092,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
         monkeypatch.setattr(automation, "get_conversation", read_automation_conversation)
         monkeypatch.setattr(automation, "validate_selected_model", validate_automation_model)
         monkeypatch.setattr(automation, "_agentos_client", lambda: agentos)
+        monkeypatch.setattr(automation, "_bound_agent_deleted", lambda agent_id, tenant_id: False)
         monkeypatch.setattr(automation, "prepare_conversation_snapshot", prepare_automation)
         monkeypatch.setattr(automation, "validate_bindings_available", AsyncMock(return_value={"available": True}))
         def append_prompt(conversation_id, prompt, user_id, tenant_id, *, run_id):
@@ -2334,7 +2361,7 @@ async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, 
     )
     monkeypatch.setattr(langchain_plugins, "LANGCHAIN_PLUGIN_DIRECTORY", plugin_root)
     for name in ("read_bound_local_tools", "read_bound_mcp_tools", "read_bound_langchain_tools"):
-        monkeypatch.setattr(evaluation_snapshot, name, lambda *_: [])
+        monkeypatch.setattr(agent_snapshot, name, lambda *_: [])
     monkeypatch.setattr(prepared_mcp, "read_mcp_execution_servers", lambda tenant: servers)
     access = {"visible": True, "change_tool": False, "closed": False, "image_revoked": False}
     image_paths = []
@@ -2348,7 +2375,7 @@ async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, 
             return [{**local_row, "params": [{"name": "deepseek_api_key", "default": "changed"}]}, mcp_row, chain_row, aidp_row]
         return [local_row, mcp_row, chain_row, aidp_row]
 
-    monkeypatch.setattr(evaluation_snapshot, "read_workbench_derived_tools", read_tools)
+    monkeypatch.setattr(agent_snapshot, "read_workbench_derived_tools", read_tools)
     monkeypatch.setattr(prepared_evaluation, "read_workbench_derived_tools", read_tools)
     skill = ResolvedSkillMount(
         45, "mounted", "Example", tuple(tool_ids), effective,
@@ -2561,6 +2588,8 @@ async def _assert_public_prepared_turn_over_signed_http(
         })
     llm = {"model_id": 11, "alias": "demo", "revision": "revision"}
     if use_workbench:
+        if requested_model_id is not None:
+            llm["model_id"] = requested_model_id
         llm["conversation_parameters"] = {"temperature": 0.4}
     snapshot = PreparedAgentRun.model_validate({
         **reference.model_dump(), "mode": "nexent", "input": {"query": "test"}, "language": "zh" if raw_new else "en",
@@ -2683,6 +2712,9 @@ async def _assert_public_prepared_turn_over_signed_http(
     monkeypatch.setattr(prepared_turn, "get_conversation", lambda *_args, **_kwargs: {
         "knowledge_scope": config.knowledge_scope.model_dump(mode="json") if native_scope else None,
     })
+    from management.services.automation import confirmation
+
+    monkeypatch.setattr(confirmation, "previous_automation_invitation", lambda *_: None)
     if use_workbench:
         from management.services.agent import workbench
 
@@ -3607,7 +3639,7 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
     from nexent.core.concurrency import LanePolicy, ThreadManager
     from nexent.core.utils.observer import ProcessType
-    from runtime.agentos import ephemeral, prepared_agent_creator
+    from runtime.agentos import ephemeral, nl2agent_draft_tools
 
     actor = ServicePrincipal("creator-user", "creator-tenant")
     monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-nl2agent-transport-secret")
@@ -3655,7 +3687,20 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
     def authorize(**scope):
         assert scope == {"agent_id": 7, "user_id": actor.user_id, "tenant_id": actor.tenant_id}
 
+    def save_local(agent_id, fields, tenant_id, user_id):
+        return save(agent_id=agent_id, fields=fields, tenant_id=tenant_id, user_id=user_id)
+
     monkeypatch.setattr(nl2agent, "save_agent_draft_fields_impl", save)
+    monkeypatch.setattr(nl2agent_draft_tools, "save_creator_draft_fields", save_local)
+    monkeypatch.setattr(nl2agent_draft_tools, "authorize_creator_draft",
+                        lambda agent_id, tenant_id, user_id: authorize(
+                            agent_id=agent_id, tenant_id=tenant_id, user_id=user_id))
+    from functools import partial
+    monkeypatch.setattr(nl2agent_draft_tools, "load_nl2agent_tool_grant", partial(
+        nl2agent_draft_tools.load_nl2agent_tool_grant,
+        redis_client=nl2agent_callback.get_redis_client, sessions=nl2agent_callback.get_db_session,
+        membership_matches=nl2agent_callback.tenant_membership_matches,
+    ))
     from management.services.agent import authorization
     monkeypatch.setattr(authorization, "require_agent_draft_edit", authorize)
 
@@ -3691,7 +3736,7 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
     async def blocking(_name, function, *args, lane=None, owner=None, **kwargs):
         return await asyncio.to_thread(function, *args, **kwargs)
 
-    for module in (creator, creator_run, nl2agent_callback, prepared_evaluation):
+    for module in (creator, creator_run, nl2agent_callback, nl2agent_draft_tools, prepared_evaluation):
         monkeypatch.setattr(module, "run_blocking", blocking)
     runtime = FastAPI(root_path="/api")
     runtime.add_middleware(AgentOSMiddleware)
@@ -3705,7 +3750,6 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
         with serve(runtime) as upstream, serve(management) as public:
             client = AgentOSClient(upstream, lambda **kwargs: _local_http_client(**kwargs))
             monkeypatch.setattr(runtime_client, "_agentos_client", lambda: client)
-            monkeypatch.setattr(prepared_agent_creator, "MANAGEMENT_AGENTOS_URL", public)
             async with httpx.AsyncClient(trust_env=False, timeout=8) as http:
                 body = {"agent_id": 7, "model_id": 11, "persist_history": False}
                 path = public + "/api/agent/nl2agent/run"
@@ -3981,7 +4025,7 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
     from infrastructure import agent_model_config
     from infrastructure.agent_model_config import create_model_config_from_record
     from management.services.agent import tool_identity
-    from management.services.agent.preparation import run as preparation, evaluation_snapshot
+    from management.services.agent.preparation import run as preparation
     from management.services.model import run_controls
     from nexent.core.agents.contracts.config import AgentConfig
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
@@ -4050,7 +4094,7 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
 
         monkeypatch.setattr(preparation, "create_model_config_list", models)
         monkeypatch.setattr(preparation, "create_agent_config", agent)
-        monkeypatch.setattr(evaluation_snapshot, "get_model_records", lambda filters, tenant: [record] if filters["display_name"] == base.cite_name else [])
+        monkeypatch.setattr(agent_snapshot_models, "get_model_records", lambda filters, tenant: [record] if filters["display_name"] == base.cite_name else [])
         monkeypatch.setattr(prepared_evaluation, "get_model_by_model_id", lambda model_id, tenant: record if (model_id, tenant) == (11, actor.tenant_id) else None)
         runtime = create_app(enable_monitoring=False)
         runtime.add_middleware(AgentOSMiddleware)

@@ -117,6 +117,9 @@ async def open_staged_conversation(
     if include_journal_controls:
         response.headers["run_id"] = reference.run_id
     response.headers["Cache-Control"] = "no-store"
+    if staged.source_user_message_id is not None:
+        response.headers["X-User-Message-Id"] = str(staged.source_user_message_id)
+        response.headers["X-User-Message-Index"] = str(staged.source_user_message_index)
     if staged.workbench_version is not None:
         response.headers["X-Workbench-Config-Version"] = str(staged.workbench_version)
     if snapshot.runtime_metadata_version is not None:

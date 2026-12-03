@@ -22,6 +22,7 @@ from contracts.errors.exceptions import (
 )
 from infrastructure.automation_execution import finish_legacy_run, finish_prepared_projection, finish_prepared_run_state
 from infrastructure.automation_schedule import advance_scheduled_task
+from infrastructure.rdb.automation_agent_identity import bound_agent_deleted as _bound_agent_deleted
 from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation, get_prepared_projection_receipt
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot
@@ -202,6 +203,10 @@ class AgentAutomationRunner:
             "automation-model", validate_selected_model, model_id, run["tenant_id"],
             lane="control-io", owner="management",
         )
+        if await run_blocking("automation-agent-deletion", _bound_agent_deleted, task["agent_id"],
+                              task["tenant_id"], lane="control-io", owner="management"):
+            return self._fail_run(run, task, "AUTOMATION_AGENT_DELETED",
+                                  "The agent bound to this task has been deleted.")
         if source is not None and model_id != source.model_id:
             return self._fail_run(run, task, "AUTOMATION_MODEL_UNAVAILABLE",
                                   "The selected model changed during automation preparation.")
@@ -293,6 +298,13 @@ class AgentAutomationRunner:
                 raise
             return self._fail_run(run, task, "WORKBENCH_CONFIG_INVALID",
                                   "The configuration saved for this Workbench task is invalid.")
+        if snapshot is None and await run_blocking(
+            "automation-agent-deletion", _bound_agent_deleted, task["agent_id"], task["tenant_id"],
+            lane="control-io", owner="management",
+        ):
+            # The Agent may have been deleted after this run started.
+            return self._fail_run(run, task, "AUTOMATION_AGENT_DELETED",
+                                  "The agent bound to this task has been deleted.")
         if snapshot is None and execution is not None:
             return self._fail_run(run, task, "WORKBENCH_CONFIG_UNAVAILABLE",
                                   "The Workbench configuration could not be prepared for this run.")

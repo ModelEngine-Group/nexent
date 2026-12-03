@@ -11,8 +11,35 @@ type AgentCore = "smolagents" | "jiuwen";
 const execute = promisify(execFile);
 
 export function deploymentCoreSwitch(page: Page, baseUrl: string) {
-  const config = readFixtureConfig("NEXENT_E2E_CORE_SWITCH_CONFIG");
   const base = new URL(baseUrl);
+  const deployedCore = async (): Promise<AgentCore> => {
+    const response = await page.request.get(new URL("/api/tenant_config/deployment_version", base).href);
+    if (!response.ok()) throw new Error("Cannot verify the test deployment Core through Gateway.");
+    const core = (await response.json()).agent_core;
+    if (core !== "jiuwen" && core !== "smolagents") throw new Error("Unexpected deployment Core.");
+    return core;
+  };
+
+  const phase = process.env.NEXENT_CORE_PHASE;
+  if (process.env.NEXENT_CORE_CAMPAIGN) {
+    if (!["local", "jiuwen", "restore-local"].includes(phase || "")) {
+      throw new FixtureUnavailableError("The runner did not supply a valid Core phase.");
+    }
+    const core: AgentCore = phase === "jiuwen" ? "jiuwen" : "smolagents";
+    return {
+      core,
+      fixtureContainer: "nexent-config",
+      fixtureDirectory: "/tmp",
+      select: async (requested: AgentCore) => {
+        if (requested !== core || await deployedCore() !== core) {
+          throw new Error("The managed deployment does not match the requested Core phase.");
+        }
+      },
+      restore: async () => {},
+    };
+  }
+
+  const config = readFixtureConfig("NEXENT_E2E_CORE_SWITCH_CONFIG");
   const argv = config.argv;
   if (
     !["127.0.0.1", "localhost"].includes(base.hostname) ||
@@ -26,14 +53,6 @@ export function deploymentCoreSwitch(page: Page, baseUrl: string) {
   ) {
     throw new FixtureUnavailableError("Configure a core switch driver for the isolated test deployment.");
   }
-
-  const deployedCore = async (): Promise<AgentCore> => {
-    const response = await page.request.get(new URL("/api/tenant_config/deployment_version", base).href);
-    if (!response.ok()) throw new Error("Cannot verify the test deployment Core through Gateway.");
-    const core = (await response.json()).agent_core;
-    if (core !== "jiuwen" && core !== "smolagents") throw new Error("Unexpected deployment Core.");
-    return core;
-  };
 
   let original: AgentCore | undefined;
   const select = async (core: AgentCore) => {
@@ -49,6 +68,7 @@ export function deploymentCoreSwitch(page: Page, baseUrl: string) {
   };
 
   return {
+    core: undefined,
     fixtureContainer: config.fixture_container as string,
     fixtureDirectory: config.fixture_directory as string,
     select,

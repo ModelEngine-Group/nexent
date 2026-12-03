@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.background import BackgroundTask
 from starlette.responses import JSONResponse, StreamingResponse
 
+from contracts.agent import AgentRequest
 from contracts.agentos import (
     REPLAY_COUNT_HEADER,
     AgentLegacyResume,
@@ -24,7 +25,8 @@ from contracts.agentos import (
 )
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError, RuntimeServiceUnavailableError
 from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import conversation_ingress
+from infrastructure.rdb.conversation_admission_state import SavedUserTurn
+from runtime.agentos import conversation_ingress, conversation_preparation
 
 ACTOR = ServicePrincipal("owner", "tenant")
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
@@ -55,7 +57,6 @@ def services(monkeypatch):
 
     admission = AsyncMock(return_value=REFERENCE)
     resume = AsyncMock(return_value=StreamingResponse(frames(), headers={"X-AgentOS-Run-ID": REFERENCE.run_id}))
-    monkeypatch.setattr(conversation_ingress, "AgentOSClient", lambda *args: manager)
     monkeypatch.setattr(conversation_ingress, "prepare_conversation", manager.prepare_conversation_ingress)
     monkeypatch.setattr(conversation_ingress, "project_conversation", manager.project)
     monkeypatch.setattr(conversation_ingress, "confirm_conversation", manager.confirm)
@@ -86,6 +87,39 @@ async def test_runtime_admits_locally_and_streams_with_existing_public_format(se
     assert "agentos_observer" not in content
     assert "event: agentos_terminal" in content
     manager.project.assert_awaited_once_with(REFERENCE, ACTOR)
+
+
+@pytest.mark.asyncio
+async def test_runtime_retry_stages_original_user_and_returns_its_message_headers(services, mocker):
+    request = AgentRequest(query="hello", agent_id=7, conversation_id=42, retry_user_message_id=23, retry_message_index=0)
+    payload = CompatibilityConversationRun(request=request.model_dump(mode="json"), claimed_run_id=REFERENCE.run_id)
+    saved_user = SavedUserTurn(23, 0, "CHAT")
+
+    async def inline(_task, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    preparation = conversation_preparation
+    mocker.patch.object(preparation, "_io", side_effect=inline)
+    mocker.patch.object(preparation.store, "read_conversation_preparation_state", return_value={})
+    read_retry = mocker.patch.object(preparation, "read_retry_user_turn", return_value=saved_user)
+    next_index = mocker.patch.object(preparation.store, "next_message_index")
+    compile_turn = mocker.patch.object(preparation, "_compile_turn", return_value=SimpleNamespace(snapshot=SNAPSHOT))
+    mocker.patch.object(preparation, "prepare_snapshot_memory", return_value=SNAPSHOT)
+    mocker.patch.object(preparation, "find_active", return_value=SimpleNamespace(run_id=None))
+    mocker.patch.object(preparation, "_turn_record", return_value=({"query": "hello"}, []))
+    stage = mocker.patch.object(preparation.store, "stage_turn")
+
+    staged = await preparation._stage_claimed(payload, request, ACTOR)
+    read_retry.assert_called_once_with(42, "owner", "tenant", 23, 0, "hello", None)
+    next_index.assert_not_called()
+    assert compile_turn.call_args.kwargs["saved_user"] is saved_user
+    assert compile_turn.call_args.kwargs["boundary"] == 0
+    assert stage.call_args.args[4] == 0
+    assert stage.call_args.kwargs["saved_user"] is saved_user and stage.call_args.kwargs["retry_user"] is True
+
+    response = await conversation_ingress.open_staged_conversation(staged, ACTOR)
+    assert response.headers["X-User-Message-Id"] == "23"
+    assert response.headers["X-User-Message-Index"] == "0"
 
 
 @pytest.mark.asyncio

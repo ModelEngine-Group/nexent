@@ -67,6 +67,7 @@ case:
   - Dreaming启停持久化且关闭有明确历史处理。
   - 召回质量由AGENT-IT。
   failure_evidence:
+  - 浏览器取消 SSE 时，按本轮原始输入和会话 ID 核对服务端已完成回答及页面完成状态。
   - '${NEXENT_TEST_HOME}/runs/{run_id}/playwright/PW-MEM-02/
 
     - screenshot.png / trace.zip / video.webm

@@ -1,13 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resolve and persist Creator collaboration relations against the tenant's draft graph."""
 
-from collections import defaultdict, deque
+from collections import deque
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from sqlalchemy import func, select, text
 
 from infrastructure.nl2agent_configuration_fields import ConfigurationError, group_ids
-from infrastructure.rdb.agent_record import AgentInfo, AgentRelation, AgentVersion
+from infrastructure.rdb.agent_record import AgentInfo, AgentRelation
 
 
 def lock_creator_relation_graph(session, tenant_id):
@@ -40,22 +40,14 @@ def _visible_candidates(session, tenant_id, user_id, agent_id, groups, elevated)
 
 def read_creator_collaborators(session, tenant_id, user_id, agent_id, groups, elevated):
     candidates = _visible_candidates(session, tenant_id, user_id, agent_id, groups, elevated)
-    versions = defaultdict(list)
-    if candidates:
-        for key, version in session.execute(select(AgentVersion.agent_id, AgentVersion.version_no).where(
-            AgentVersion.agent_id.in_([row.agent_id for row in candidates]), AgentVersion.tenant_id == tenant_id,
-            AgentVersion.version_no != 0, AgentVersion.delete_flag == "N",
-        ).order_by(AgentVersion.version_no.desc())):
-            versions[key].append(version)
-
     return {
         "related_agents": [
             {"agent_id": row.selected_agent_id, "version_no": row.selected_agent_version_no}
             for row in _relations(session, tenant_id, agent_id)
         ],
         "options": [
-            {"agent_id": row.agent_id, "name": row.display_name or row.name, "versions": [0, *versions[row.agent_id]]}
-            for row in candidates
+            {"agent_id": row.agent_id, "name": row.display_name or row.name, "versions": [row.current_version_no]}
+            for row in candidates if (row.current_version_no or 0) > 0
         ],
     }
 
@@ -105,30 +97,45 @@ def save_creator_collaborators(session, tenant_id, user_id, agent_id, groups, el
     removals = set(patch.get("remove", []))
     if (not additions and not removals) or len(additions) != len(patch.get("add", [])) or additions.keys() & removals:
         raise ConfigurationError("invalid_collaborators")
-    visible = {row.agent_id for row in _visible_candidates(session, tenant_id, user_id, agent_id, groups, elevated)}
-    if not additions.keys() <= visible:
+    visible = {row.agent_id: row.current_version_no
+               for row in _visible_candidates(session, tenant_id, user_id, agent_id, groups, elevated)}
+    if not additions.keys() <= visible.keys():
         raise ConfigurationError("invalid_collaborators")
 
     rows = _relations(session, tenant_id, agent_id)
     current = {row.selected_agent_id: row.selected_agent_version_no for row in rows}
-    desired = {key: pin for key, pin in current.items() if key not in removals}
-    for key, pin in additions.items():
-        desired[key] = current.get(key) if pin is None else pin
-    _validate_graph(session, tenant_id, agent_id, desired)
+    new_pins = {}
+    for key, pin in sorted(additions.items()):
+        if key in current:
+            if pin is not None and (pin <= 0 or pin != current[key]):
+                raise ConfigurationError("invalid_collaborators")
+            continue
+        version = visible[key]
+        if (version or 0) <= 0 or pin not in (None, version):
+            raise ConfigurationError("invalid_collaborators")
+        locked_version = session.scalar(select(AgentInfo.current_version_no).where(
+            AgentInfo.agent_id == key, AgentInfo.tenant_id == tenant_id,
+            AgentInfo.version_no == 0, AgentInfo.delete_flag == "N",
+        ).with_for_update(read=True))
+        if locked_version != version:
+            raise ConfigurationError("configuration_changed")
+        snapshot = session.scalar(select(AgentInfo.agent_id).where(
+            AgentInfo.agent_id == key, AgentInfo.tenant_id == tenant_id,
+            AgentInfo.version_no == version, AgentInfo.delete_flag == "N",
+        ).with_for_update(read=True))
+        if snapshot is None:
+            raise ConfigurationError("configuration_changed")
+        new_pins[key] = version
+    _validate_graph(session, tenant_id, agent_id, new_pins)
 
     for row in rows:
-        child_id = row.selected_agent_id
-        if child_id in removals:
+        if row.selected_agent_id in removals:
             row.delete_flag = "Y"
-        elif row.selected_agent_version_no != desired[child_id]:
-            row.selected_agent_version_no = desired[child_id]
-        else:
-            continue
-        row.updated_by = user_id
-        row.update_time = func.now()
-    for child_id in desired.keys() - current.keys():
+            row.updated_by = user_id
+            row.update_time = func.now()
+    for child_id, version in new_pins.items():
         session.add(AgentRelation(
             tenant_id=tenant_id, parent_agent_id=agent_id, selected_agent_id=child_id,
-            selected_agent_version_no=desired[child_id], version_no=0, created_by=user_id, updated_by=user_id,
+            selected_agent_version_no=version, version_no=0, created_by=user_id, updated_by=user_id,
         ))
     return ["related_agents"]

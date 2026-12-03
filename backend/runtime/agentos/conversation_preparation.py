@@ -15,7 +15,7 @@ from contracts.agentos import (
 )
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.conversation import format_annotations_for_llm
+from contracts.conversation import MessageSource, format_annotations_for_llm
 from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
     AppException,
@@ -78,6 +78,7 @@ from infrastructure.rdb.conversation_admission_state import (
     PreparedTurnConflict,
     previous_automation_invitation,
     read_pending_turn,
+    read_retry_user_turn,
 )
 from infrastructure.rdb.conversation_history import (
     read_historical_context,
@@ -114,8 +115,7 @@ def _preparation_error(exc):
     if isinstance(exc, WorkbenchError):
         return HTTPException(status_code=exc.status_code, detail={"code": exc.code})
     if isinstance(exc, RunModelControlsError):
-        status = {"model_not_available": 404, "model_unavailable": 409, "model_type_invalid": 400}.get(exc.code, 422)
-        return HTTPException(status_code=status, detail=exc.to_detail())
+        return HTTPException(status_code=exc.status_code, detail=exc.to_detail())
     if isinstance(exc, SnapshotCompilationError):
         return HTTPException(status_code=422, detail="Agent resources could not be prepared for AgentOS")
     if isinstance(exc, ValidationError):
@@ -148,14 +148,17 @@ class ConversationSnapshot:
     previous_workbench_version: int
 
 
-def _compile_turn(payload, request, reference, actor, *, conversation, boundary, confirmation, northbound=False):
+def _compile_turn(payload, request, reference, actor, *, conversation, boundary, confirmation, northbound=False, saved_user=None):
     user, tenant = actor.user_id, actor.tenant_id
     model_id = request.model_id if request.model_id is not None else conversation.get("selected_model_id")
     preferences = request.model_parameter_preferences or conversation.get("model_parameter_preferences")
     history = None
     input_history = request.history
     if conversation:
-        saved = read_historical_context(reference.conversation_id, None, user, tenant, before_message_index=boundary)
+        history_boundary = {"before_message_index": boundary} if saved_user is None else {}
+        saved = read_historical_context(
+            reference.conversation_id, saved_user.message_id if saved_user else None, user, tenant, **history_boundary,
+        )
         if saved is None:
             raise ForbiddenError("Conversation history boundary is not accessible")
         history = export_conversation_history(saved, user, tenant)
@@ -236,6 +239,7 @@ async def _stage_claimed(payload, request, actor, *, northbound=False):
     user, tenant = actor.user_id, actor.tenant_id
     scope = conversation_claim_scope(user, tenant, payload.idempotency_key)
     try:
+        saved_user = None
         created = request.conversation_id is None
         if created and request.clarification_response is not None:
             raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Clarification requires an existing conversation")
@@ -249,11 +253,21 @@ async def _stage_claimed(payload, request, actor, *, northbound=False):
                 raise _not_owned()
             if isinstance(conversation.get("workbench_config"), dict) != (request.entrypoint == "workbench"):
                 raise HTTPException(status_code=403, detail="Conversation belongs to a different chat entrypoint")
-            boundary = await _io("prepared-turn-boundary", store.next_message_index, conversation_id, user, tenant)
+            if request.retry_user_message_id is None:
+                boundary = await _io("prepared-turn-boundary", store.next_message_index, conversation_id, user, tenant)
+            else:
+                saved_user = await _io(
+                    "prepared-turn-retry-source", read_retry_user_turn, conversation_id, user, tenant,
+                    request.retry_user_message_id, request.retry_message_index,
+                    strip_current_time_prefix(request.query), request.minio_files,
+                )
+                boundary = saved_user.message_index
         reference = AgentRunReference(conversation_id=conversation_id, run_id=payload.claimed_run_id)
         confirmation = None
-        if not created and request.enable_automation_tool and not (
-            request.minio_files or request.annotations or request.clarification_response is not None
+        if (
+            not created and request.enable_automation_tool and not request.minio_files
+            and not request.annotations and request.clarification_response is None
+            and (saved_user is None or saved_user.message_source == MessageSource.CHAT)
         ):
             async def previous(conversation_id, tenant_id, user_id, index):
                 if index > 0:
@@ -268,6 +282,7 @@ async def _stage_claimed(payload, request, actor, *, northbound=False):
         prepared = await _io(
             "prepared-turn-snapshot", _compile_turn, payload, request, reference, actor,
             conversation=conversation, boundary=boundary, confirmation=confirmation, northbound=northbound,
+            **({"saved_user": saved_user} if saved_user is not None else {}),
         )
         snapshot = prepared.snapshot
         if not snapshot.automation_proposal_only:
@@ -282,9 +297,12 @@ async def _stage_claimed(payload, request, actor, *, northbound=False):
             "prepared-turn-stage", store.stage_turn, scope, reference, user, tenant, boundary, user_turn,
             initial_title=initial_title, selected_model_id=None if northbound else request.model_id,
             model_parameter_preferences=request.model_parameter_preferences,
+            **({"saved_user": saved_user, "retry_user": True} if saved_user is not None else {}),
         )
         return PreparedConversationIngress(
             snapshot=snapshot, created=created, opening_events=opening_events, workbench_version=snapshot.workbench_config_version,
+            source_user_message_id=saved_user.message_id if saved_user else None,
+            source_user_message_index=saved_user.message_index if saved_user else None,
         )
     except Exception as exc:
         await _io(

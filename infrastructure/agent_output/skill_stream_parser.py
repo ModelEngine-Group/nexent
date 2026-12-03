@@ -24,7 +24,9 @@ def _business_event(event: dict[str, Any]) -> dict[str, Any]:
     if (type(event.get("schema_version")) is int and event["schema_version"] == 1
             and event.get("runtime_mode") == "native_agent"
             and isinstance(event.get("turn_id"), str) and event["turn_id"]):
-        return {key: value for key, value in event.items() if key not in {"schema_version", "runtime_mode"}}
+        event = {key: value for key, value in event.items() if key not in {"schema_version", "runtime_mode"}}
+    if event.get("type") == "model_output":
+        return {**event, "type": "model_output_thinking"}
     return event
 
 

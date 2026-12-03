@@ -85,8 +85,8 @@ async def test_resolve_agent_capabilities_collects_all_configured_sources(monkey
     )
     monkeypatch.setattr(
         capability_resolver,
-        "resolve_agent_display_names",
-        lambda references, tenant_id: {(7, 3): "天气助手"},
+        "resolve_agent_identities",
+        lambda references, tenant_id: ({(7, 3): "天气助手"}, set()),
     )
 
     resolution = await capability_resolver.resolve_agent_capabilities(
@@ -118,6 +118,7 @@ async def test_resolve_agent_capabilities_collects_all_configured_sources(monkey
         "skills_count": 2,
         "managed_agents_count": 1,
         "external_a2a_agents_count": 1,
+        "agent_deleted": False,
     }
     assert captured["allow_memory_search"] is False
     assert captured["last_user_query"] == "联网搜索项目资料"
@@ -145,7 +146,7 @@ async def test_resolve_agent_capabilities_reports_missing_requirements_and_toler
         "management.services.skill.service.SkillService.get_enabled_skills_for_agent",
         raise_skill_error,
     )
-    monkeypatch.setattr(capability_resolver, "resolve_agent_display_names", lambda references, tenant_id: {})
+    monkeypatch.setattr(capability_resolver, "resolve_agent_identities", lambda references, tenant_id: ({}, set()))
 
     resolution = await capability_resolver.resolve_agent_capabilities(
         8,

@@ -950,8 +950,8 @@ def test_knowledge_recommendation_runtime(monkeypatch, owned_resource_es):
     from management.services.model.resolver import create_embedding_model
 
     catalog = [
-        {"id": "expense", "binding_value": "fixture-expense", "name": "差旅财务制度", "summary": "员工报销流程", "embedding_model_id": 7, "document_count": 2},
-        {"id": "wrong", "binding_value": "wrong-model", "name": "员工报销政策", "embedding_model_id": 99, "document_count": 2},
+        {"id": "expense", "binding_value": "fixture-expense", "name": "差旅财务制度", "summary": "员工报销流程", "embedding_model_id": 99, "document_count": 2},
+        {"id": "wrong", "binding_value": "wrong-modality", "name": "多模态员工报销政策", "embedding_model_id": 100, "document_count": 2, "is_multimodal": True},
         {"id": "empty", "binding_value": "empty", "name": "员工报销政策", "embedding_model_id": 7, "document_count": 0},
     ]
     tool = {"candidate_ref": "tool:17", "resource_type": "tool", "source": "LOCAL_TOOL", "name": "knowledge_base_search",
@@ -984,7 +984,10 @@ def test_knowledge_recommendation_runtime(monkeypatch, owned_resource_es):
             assert embedded() == 1
             assert call()["selected_values"] == ["fixture-expense"]
             assert embedded() == 1
-            assert "wrong-model" not in json.dumps(wire) and "fixture-expense" not in json.dumps(wire)
+            assert all(
+                "多模态员工报销政策" not in text and "fixture-expense" not in text
+                for item in wire for text in item["input"]
+            )
             catalog[0]["name"] = "员工报销政策"
             failure.append(True)
             fallback = call()

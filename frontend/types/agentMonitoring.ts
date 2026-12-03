@@ -73,6 +73,8 @@ export interface AgentMonitoringRow {
   display_name?: string | null;
   model_ids?: number[] | null;
   is_current: boolean;
+  /** True when the Agent was soft-deleted; historical metrics keep its name. */
+  agent_deleted?: boolean;
   metrics:
     | (AgentExecutionMetrics & {
         avg_duration_ms: number | null;

@@ -66,7 +66,7 @@ def _flatten_bindings(bindings: Iterable[CapabilityBinding]) -> Dict[str, Capabi
 
 def assess_capabilities(
     agent_config, enabled_skills: Iterable[dict], instruction: str,
-    *, agent_id: int, version_no: int, agent_display_name: str | None,
+    *, agent_id: int, version_no: int, agent_display_name: str | None, agent_deleted: bool = False,
 ) -> CapabilityResolution:
     tools = getattr(agent_config, "tools", []) or []
     tool_bindings = [_tool_binding(tool) for tool in tools]
@@ -145,6 +145,7 @@ def assess_capabilities(
             "skills_count": len(skill_bindings),
             "managed_agents_count": len(worker_bindings),
             "external_a2a_agents_count": len(a2a_bindings),
+            "agent_deleted": agent_deleted,
         },
         executable=len(missing) == 0,
     )

@@ -1,0 +1,45 @@
+schema_version: '1.0'
+change:
+  change_id: JIUWEN-MCP-OPTIONAL-ARGUMENTS-20261202
+  change_type: bugfix
+  bug_id: JIUWEN-MCP-OPTIONAL-ARGUMENTS-20261202
+  title: Preserve omitted optional MCP parameters at the Jiuwen wire boundary
+  description: Keep native validation and defaults without inventing nulls; classify server internal errors as tool failures.
+  observed_behavior: A real chart Agent omits style but Jiuwen sends style null and the chart server raises -32603.
+  expected_behavior: Absent optional values stay absent; explicit null, defaults and empty values retain their meaning.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: Existing value UT and resource D3 cover explicit values but not absent optional schema properties.
+  feature_contract_changed: false
+  affected_features:
+    existing: [JIUWEN-RESOURCES]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [JIUWEN-RESOURCES-D3-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Preserve absent optional fields, explicit null, empty/falsy values and schema defaults recursively.
+    - Keep schema validation before dispatch and isolate inputs for concurrent calls on one tool.
+    - Classify JSON-RPC -32603 only at actual Jiuwen tool dispatch; leave startup and other cores unchanged.
+    - Resolve local schema references and choose applicable union branches before retaining defaults.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_mcp_values.py
+    - test/sdk/core/agents/test_jiuwen_mcp_names.py
+    - test/sdk/core/agents/test_jiuwen_mcp_transport.py
+    - test/sdk/core/agents/test_jiuwen_parallel_resources.py
+    - test/sdk/core/consts/test_mcp_errors.py
+    reason: Strengthen unit assertions; existing D3 adds real Agent and MCP wire evidence, with no new D1.
+  notes: >-
+    Design ../nexent-doc/docs/Developing/jiuwen-mcp-arguments/design.md.
+    The historical runtime-agent-core-factory SPEC is unavailable in this checkout and the main document tree;
+    preserve JIUWEN-RESOURCES-RULE-001 and existing D3 AC-02. Extend the controlled peer with an omitted
+    optional style property with an inactive oneOf branch default; capture actual arguments in native/text paths. Preparation is self-contained
+    with empty shared asset families. Existing cleanup reclaims temporary files, listeners, workers and
+    optional Docker sandbox containers. D2 public routes, D4 UI interactions and D5 recovery are unchanged.

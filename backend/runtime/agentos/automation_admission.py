@@ -11,6 +11,7 @@ from contracts.automation_ingress import (
 )
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.errors.exceptions import (
+    AgentNotFoundError,
     AutomationCapabilityBindingInvalidError,
     AutomationCapabilityNotReadyError,
     AutomationNotFoundError,
@@ -45,6 +46,7 @@ from infrastructure.automation_execution import (
     finish_legacy_run,
 )
 from infrastructure.rdb import automation_execution as store
+from infrastructure.rdb.automation_agent_identity import bound_agent_deleted
 from infrastructure.rdb.automation_messages import (
     bind_manual_automation_projection,
     create_run_message,
@@ -83,6 +85,10 @@ async def prepare_manual_admission(task_id: int, actor: ServicePrincipal) -> Aut
     deadline = asyncio.timeout_at(expires_at)
     try:
         async with deadline:
+            if await _agent_was_deleted(task, actor):
+                return await _finish_preparation(
+                    run, task, "FAILED", "AUTOMATION_AGENT_DELETED", "The agent bound to this task has been deleted.",
+                )
             source = await _prepare_source(task, run, actor)
             prepared = await run_blocking(
                 "manual-automation-snapshot", compile_manual_automation_turn, task_id, run["run_id"], source, actor,
@@ -122,7 +128,11 @@ async def prepare_manual_admission(task_id: int, actor: ServicePrincipal) -> Aut
             run, task, "FAILED", "AUTOMATION_MODEL_UNAVAILABLE",
             "No usable model is selected in the source conversation. Select a model and try again.",
         )
-    except AutomationCapabilityNotReadyError:
+    except (AgentNotFoundError, AutomationCapabilityNotReadyError):
+        if await _agent_was_deleted(task, actor):
+            return await _finish_preparation(
+                run, task, "FAILED", "AUTOMATION_AGENT_DELETED", "The agent bound to this task has been deleted.",
+            )
         return await _finish_preparation(
             run, task, "FAILED", "AUTOMATION_CAPABILITY_UNAVAILABLE", "Required automation capability is unavailable.",
         )
@@ -145,6 +155,13 @@ async def prepare_manual_admission(task_id: int, actor: ServicePrincipal) -> Aut
                 run, task, "FAILED", "AUTOMATION_RUN_FAILED", "Automation resources could not be prepared.",
             )
         raise
+
+
+async def _agent_was_deleted(task, actor):
+    return await run_blocking(
+        "automation-agent-deletion", bound_agent_deleted, task["agent_id"], actor.tenant_id,
+        lane="control-io", owner="runtime",
+    )
 
 
 async def _prepare_source(task: dict, run: dict, actor: ServicePrincipal) -> AutomationPreparedSource:

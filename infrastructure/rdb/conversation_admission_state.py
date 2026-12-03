@@ -14,7 +14,8 @@ from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.conversation import MessageSource
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
-    AppException, AutomationNotFoundError, RuntimeMetadataVersionConflict, WorkbenchConfigVersionConflict, WorkbenchError,
+    AppException, AutomationNotFoundError, ConversationNotFoundError, RuntimeMetadataVersionConflict,
+    WorkbenchConfigVersionConflict, WorkbenchError,
 )
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
@@ -38,6 +39,7 @@ class PreparedTurn:
     staged_at: datetime
     memory_agent_id: int | None = None
     message_source: MessageSource = MessageSource.CHAT
+    source_user_message_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -150,6 +152,7 @@ def prepared_turn_view(row, session, *, message_index=None):
         row.update_time.replace(tzinfo=timezone.utc) if row.update_time.tzinfo is None else row.update_time,
         (row.prepared_user_turn or {}).get("memory_agent_id"),
         MessageSource(source or "CHAT"),
+        (row.prepared_user_turn or {}).get("source_user_message_id"),
     )
 
 
@@ -285,6 +288,73 @@ def saved_user_message(session, conversation_id, user_id, message_index, query, 
     return SavedUserTurn(row.message_id, row.message_index, row.message_source)
 
 
+def resolve_conversation_retry_user(session, conversation_id, user_id, message_id, message_index, content, minio_files):
+    """Authorize a retry boundary without appending another user turn."""
+    def file_keys(value):
+        if isinstance(value, str):
+            value = json.loads(value)
+        return [item.get("object_name") or item.get("url") or item.get("name")
+                if isinstance(item, dict) else item for item in (value or [])]
+
+    owned = session.scalar(select(ConversationRecord.conversation_id).where(
+        ConversationRecord.conversation_id == conversation_id,
+        ConversationRecord.created_by == user_id, ConversationRecord.delete_flag == "N",
+    ))
+    if owned is None:
+        raise ConversationNotFoundError("Conversation not found")
+    target = session.scalar(select(ConversationMessage).where(
+        ConversationMessage.conversation_id == conversation_id,
+        ConversationMessage.message_id == message_id,
+        ConversationMessage.created_by == user_id,
+        ConversationMessage.message_role == "user", ConversationMessage.delete_flag == "N",
+    ))
+    if (target is None or target.message_index is None or target.message_index < 0
+            or (message_index is not None and target.message_index != message_index)
+            or target.message_content != content or file_keys(target.minio_files) != file_keys(minio_files)):
+        raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Invalid retry target")
+    answer = session.scalar(select(ConversationMessage.message_id).where(
+        ConversationMessage.conversation_id == conversation_id,
+        ConversationMessage.message_index == target.message_index + 1,
+        ConversationMessage.message_role == "assistant", ConversationMessage.delete_flag == "N",
+    ).limit(1))
+    if answer is None:
+        raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Retry target has no answer")
+    return target.message_id, target.message_index
+
+
+def _retry_user_turn(session, conversation_id, user_id, message_id, message_index, query, files):
+    resolved_id, resolved_index = resolve_conversation_retry_user(
+        session, conversation_id, user_id, message_id, message_index, query, files,
+    )
+    source = session.get(ConversationMessage, resolved_id).message_source or MessageSource.CHAT
+    return SavedUserTurn(resolved_id, resolved_index, source)
+
+
+def read_retry_user_turn(conversation_id, user_id, tenant_id, message_id, message_index, query, files) -> SavedUserTurn:
+    """Resolve an explicit public retry target within the caller's tenant."""
+    with get_db_session() as session:
+        if not tenant_membership_matches(session, user_id, tenant_id):
+            raise AdmissionScopeError
+        lock_conversation_limit_scope(session, f"conversation-turn-limit:{conversation_id}")
+        if owned_conversation(session, conversation_id, user_id) is None:
+            raise AdmissionScopeError
+        return _retry_user_turn(session, conversation_id, user_id, message_id, message_index, query, files)
+
+
+def require_retry_user(session, conversation_id, user_id, source, user_turn):
+    try:
+        current = _retry_user_turn(
+            session, conversation_id, user_id, source.message_id, source.message_index,
+            user_turn["query"], user_turn["minio_files"],
+        )
+    except AppException as exc:
+        if exc.error_code != ErrorCode.COMMON_VALIDATION_ERROR:
+            raise
+        raise PreparedTurnConflict from exc
+    if current != source:
+        raise PreparedTurnConflict
+
+
 def require_saved_head(session, conversation_id, user_id, source, user_turn):
     current = saved_user_message(
         session, conversation_id, user_id, source.message_index, user_turn["query"], user_turn["minio_files"],
@@ -336,7 +406,8 @@ def confirm_turn_in_session(session, conversation, turn: PreparedTurn) -> Prepar
             if next_message_index_in_session(session, conversation_id) != row.prepared_message_index - 1:
                 raise PreparedTurnConflict
         else:
-            require_saved_head(session, conversation_id, turn.user_id, SavedUserTurn(
+            validate_source = require_retry_user if user_turn.get("retry_user") else require_saved_head
+            validate_source(session, conversation_id, turn.user_id, SavedUserTurn(
                 source_message_id, row.prepared_message_index - 1, user_turn["source_user_message_source"],
             ), user_turn)
         workbench = user_turn.get("workbench_update")
@@ -399,7 +470,8 @@ def confirm_turn_in_session(session, conversation, turn: PreparedTurn) -> Prepar
             conversation.agent_id = user_turn["agent_id"]
         row.prepared_user_turn = {
             key: user_turn[key]
-            for key in ("memory_agent_id", "workbench_skill_root", "source_user_message_source", "background_run") if key in user_turn
+            for key in ("memory_agent_id", "workbench_skill_root", "source_user_message_source",
+                        "source_user_message_id", "background_run") if key in user_turn
         } or None
         if omitted_user and user_turn.get("memory_agent_id") is not None:
             row.prepared_user_turn = {**(row.prepared_user_turn or {}), "omitted_user_query": user_turn["query"]}

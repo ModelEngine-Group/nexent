@@ -2,6 +2,7 @@
 """Compile analysis tool model selections without constructing adapters."""
 
 from contracts.agentos import AnalysisToolBinding, EvaluationAnalysisTool, FileToolDescription, RevisionedModelBinding
+from contracts.errors.exceptions import RunModelControlsError
 from infrastructure.agent_model_config import model_record_revision
 from infrastructure.rdb.model_bindings import get_bound_model
 from infrastructure.rdb.model_records import get_model_by_model_id
@@ -19,7 +20,7 @@ def prepare_analysis_tool(tool: ToolConfig, tenant_id: str) -> bool:
     if selected:
         record = get_model_by_model_id(int(selected), tenant_id)
         if not record:
-            raise ValueError(f"Model not found: {selected}")
+            raise RunModelControlsError("analysis_model_not_available")
         if record.get("model_type") != kind.slot:
             type_label = "an LLM" if kind.slot == "llm" else f"a {kind.slot}"
             raise ValueError(f"Selected model {selected} is not {type_label} model")

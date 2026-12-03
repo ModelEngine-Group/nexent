@@ -252,6 +252,7 @@ def test_runtime_admits_manual_automation_then_completes_locally(monkeypatch, mo
     mocker.patch.object(automation_admission, "find_active", return_value=SimpleNamespace(run_id=None))
     mocker.patch.object(automation_admission.store, "get_task", return_value=task)
     reserve = mocker.patch.object(automation_admission.store, "create_manual_run", return_value=(task, active))
+    mocker.patch.object(automation_admission, "bound_agent_deleted", return_value=False)
     mocker.patch.object(automation_admission, "read_automation_conversation", return_value={"selected_model_id": 11})
     mocker.patch.object(automation_admission, "get_model_by_model_id", return_value={"model_type": "llm"})
     capability = mocker.patch.object(automation_admission, "resolve_agent_capabilities",
@@ -447,7 +448,8 @@ def test_manual_run_rejects_foreign_task_and_skips_busy_conversation_without_man
 @pytest.mark.parametrize("wrong_identity", [False, True])
 async def test_manual_admission_binds_compilation_to_local_run(mocker, wrong_identity):
     run = {"run_id": 42, "runtime_run_id": RUN_ID, "conversation_id": 7, "status": "RUNNING"}
-    task = {"task_id": 8, "conversation_id": 7}
+    task = {"task_id": 8, "conversation_id": 7, "agent_id": 5}
+    mocker.patch.object(automation_admission, "bound_agent_deleted", return_value=False)
     mocker.patch.object(automation_admission.store, "get_task", return_value=task)
     write = mocker.patch.object(automation_admission.store, "create_manual_run", return_value=(task, run))
     fail = mocker.patch.object(automation_admission, "finish_legacy_run", return_value=(run, True))
@@ -524,14 +526,15 @@ def test_signed_automation_preparation_preserves_legacy_and_rejects_wrong_run(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("conversation", "model", "resolution", "error"), [
-    (None, None, None, "AUTOMATION_CONVERSATION_UNAVAILABLE"),
-    ({"selected_model_id": 5}, {"model_type": "embedding"}, None, "AUTOMATION_MODEL_UNAVAILABLE"),
-    ({"selected_model_id": 5}, {"model_type": "llm"}, CapabilityResolution(executable=True),
+@pytest.mark.parametrize(("deleted", "conversation", "model", "resolution", "error"), [
+    (True, None, None, None, "AUTOMATION_AGENT_DELETED"),
+    (False, None, None, None, "AUTOMATION_CONVERSATION_UNAVAILABLE"),
+    (False, {"selected_model_id": 5}, {"model_type": "embedding"}, None, "AUTOMATION_MODEL_UNAVAILABLE"),
+    (False, {"selected_model_id": 5}, {"model_type": "llm"}, CapabilityResolution(executable=True),
      "AUTOMATION_CAPABILITY_UNAVAILABLE"),
 ])
 async def test_runtime_rejects_unavailable_automation_resources_before_writing(
-    mocker, conversation, model, resolution, error,
+    mocker, deleted, conversation, model, resolution, error,
 ):
     task = {"task_id": 8, "conversation_id": 7, "agent_id": 2, "agent_version_no": 4, "instruction": "run",
             "capability_bindings": [{"binding_ref": "tool:removed"}]}
@@ -544,6 +547,7 @@ async def test_runtime_rejects_unavailable_automation_resources_before_writing(
     mocker.patch.object(automation_admission, "find_active", return_value=SimpleNamespace(run_id=None))
     mocker.patch.object(store, "get_task", return_value=task)
     mocker.patch.object(store, "create_manual_run", return_value=(task, run))
+    deletion = mocker.patch.object(automation_admission, "bound_agent_deleted", return_value=deleted)
     mocker.patch.object(automation_admission, "read_automation_conversation", return_value=conversation)
     mocker.patch.object(automation_admission, "get_model_by_model_id", return_value=model)
     mocker.patch.object(automation_admission, "resolve_agent_capabilities", return_value=resolution)
@@ -557,6 +561,7 @@ async def test_runtime_rejects_unavailable_automation_resources_before_writing(
     assert response.run == terminal
     assert response.snapshot is None
     assert finish.call_args.args[3]["error_code"] == error
+    deletion.assert_called_with(task["agent_id"], ACTOR.tenant_id)
     create.assert_not_called()
     compile_snapshot.assert_not_called()
 

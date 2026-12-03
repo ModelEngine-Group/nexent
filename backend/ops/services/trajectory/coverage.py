@@ -7,11 +7,12 @@ def conversation_coverage(
     meta,
     state,
     *,
+    availability,
     has_more_executions,
     messages_requested,
     has_more_messages,
 ):
-    """Use the whole published manifest rather than the currently returned page."""
+    """Use the snapshot's publication boundary across all pages."""
     history = service.coverage(meta)
     history_reasons = list(history["reasons"])
     window_reasons = [
@@ -19,7 +20,6 @@ def conversation_coverage(
         for reason in history_reasons
         if reason not in {"had_expired_history", "unarchived"}
     ]
-    availability = service.conversation_availability(meta, state["publication"])
     if availability != "available":
         history_reasons.append(availability)
         if availability != "expired":

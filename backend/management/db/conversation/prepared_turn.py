@@ -62,6 +62,9 @@ from infrastructure.rdb.conversation_admission_state import (
     prepared_turn_view as _view,
 )
 from infrastructure.rdb.conversation_admission_state import (
+    read_retry_user_turn as read_retry_user_turn,
+)
+from infrastructure.rdb.conversation_admission_state import (
     previous_automation_invitation as previous_automation_invitation,
 )
 from infrastructure.rdb.conversation_admission_state import (

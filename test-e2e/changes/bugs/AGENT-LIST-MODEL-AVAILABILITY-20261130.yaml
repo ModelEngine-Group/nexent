@@ -1,0 +1,49 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-LIST-MODEL-AVAILABILITY-20261130
+  change_type: bugfix
+  bug_id: AGENT-LIST-MODEL-AVAILABILITY-20261130
+  title: Keep agents with remaining models available in draft lists
+  description: Align the shared draft list and detail availability rules for partially deleted model selections.
+  observed_behavior: Removing one configured chat model made both draft lists report the agent as unavailable until the editor saved the surviving IDs.
+  expected_behavior: A remaining configured chat model preserves availability when no other blocker exists. Missing chat models and unavailable tools remain blocking.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: The existing draft list test expected model_deleted even with a surviving model. The formal list scenarios do not exercise partial model deletion.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-042, F-185]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [UT-BE-AUTO-97496DA0E32E2AD0]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Preserve surviving model IDs and report availability with partial model deletion and no other blocker.
+    - Retain model deletion guidance when no configured chat model remains.
+    - Preserve the tool-unavailable reason when a surviving chat model coexists with a tool bound to a deleted model.
+    reason: The existing list tests exercise the real shared projection and reason assembly with controlled model and tool records. The detail path uses the same helper and the repository list reuses the same draft projection.
+    test_selectors:
+    - test/backend/services/test_management_list_contracts.py
+    - test/backend/services/test_core_service_slimming.py::test_ac010_deleted_model_reason_is_added_once
+    - test/backend/services/test_agent_service.py::test_check_agent_availability_mcp_model_deleted
+  notes: >-
+    Design at ../nexent-doc/docs/Developing/dev-agent-list-model-availability/design.md.
+    API-055 and API-056 cover a broader live workflow without a partial-deletion assertion.
+    Preserve the existing D1 duplicate-name regression for reason precedence. No new formal
+    case duplicates the unit proof. HTTP schemas, UI rendering, persistence and runtime
+    selection are outside the change. The corrected draft list assertions reproduced three
+    failures before the fix. The focused Python checks passed 22 tests against 1f0054d76
+    plus this patch. On target revision a76075e3b plus this patch, the three traditional
+    UT selections passed 10 tests in separate processes, strict formal asset validation
+    passed, and D1 case UT-BE-AUTO-97496DA0E32E2AD0 passed with self-contained inputs.
+    A joint collection exposed test-module mock leakage, and a broader Python sweep was
+    stopped after it stopped making progress. In local Docker, both draft list pages kept
+    the partial-deletion sample available and showed the all-deleted sample as unavailable.
+    The browser check left the stored draft model selections intact.

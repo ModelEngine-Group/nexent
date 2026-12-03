@@ -20,6 +20,7 @@ from infrastructure.rdb.conversation_admission_state import (
     PreparedTurnConflict,
     SavedUserTurn,
     owned_conversation,
+    require_retry_user,
 )
 from infrastructure.rdb.conversation_admission_state import (
     next_message_index_in_session as _next_index,
@@ -101,7 +102,7 @@ def _create_staged_conversation(
 def stage_turn(
     scope: str, reference: AgentRunReference, user_id: str, tenant_id: str, message_index: int, user_turn: dict,
     *, initial_title: str | None = None, saved_user: SavedUserTurn | None = None, omitted_user: bool = False,
-    background_run: bool = False,
+    background_run: bool = False, retry_user: bool = False,
     selected_model_id: int | None = None, model_parameter_preferences: dict | None = None,
     create_conversation=_create_staged_conversation,
 ) -> PreparedTurn:
@@ -111,6 +112,8 @@ def stage_turn(
                          or message_index < 0 or message_index % 2):
         raise PreparedTurnConflict
     if saved_user is not None and (initial_title is not None or saved_user.message_index != message_index):
+        raise PreparedTurnConflict
+    if retry_user and saved_user is None:
         raise PreparedTurnConflict
     admission = ConversationRunAdmission
     workbench = user_turn.get("workbench_update")
@@ -139,7 +142,8 @@ def stage_turn(
                 if _next_index(session, reference.conversation_id) != message_index:
                     raise PreparedTurnConflict
             elif saved_user is not None:
-                _require_saved_head(session, reference.conversation_id, user_id, saved_user, user_turn)
+                validate_source = require_retry_user if retry_user else _require_saved_head
+                validate_source(session, reference.conversation_id, user_id, saved_user, user_turn)
             if workbench is not None:
                 _require_workbench_version(conversation, workbench["expected_version"], workbench["config"])
             if knowledge is not None and conversation.knowledge_scope != knowledge["expected"]:
@@ -195,6 +199,8 @@ def stage_turn(
                 **row.prepared_user_turn, "source_user_message_id": saved_user.message_id,
                 "source_user_message_source": saved_user.message_source,
             }
+            if retry_user:
+                row.prepared_user_turn["retry_user"] = True
         row.prepared_message_index = message_index + 1
         row.update_time = datetime.now(timezone.utc).replace(tzinfo=None)
         return _view(row, session)

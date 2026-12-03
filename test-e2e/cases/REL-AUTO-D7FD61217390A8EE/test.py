@@ -72,7 +72,7 @@ def test_rel_auto_d7fd61217390a8ee_fail_detecting_models_on_startup(caplog):
 
         for key in ('A1', 'A2'):
             status, update_time = rows[_model_name(key)]
-            assert status == 'unavailable'
+            assert status == 'not_detected'
             assert update_time is not None
             assert update_time > OLD_TIMESTAMP
 

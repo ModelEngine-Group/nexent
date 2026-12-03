@@ -13,6 +13,9 @@ profiles:
       AIDP_SERVER_URL: '{mock_product_url}'
       AIDP_API_KEY: '{mock_aidp_key}'
       AIDP_TENANT_ID: aidp
+  jiuwen:
+    environment:
+      NEXENT_AGENT_CORE: jiuwen
   tfp:
     environment:
       NEXENT_AGENT_CORE: smolagents
@@ -37,3 +40,16 @@ cases:
   V5-BASELINE-KB-AIDP-CHUNK-D4-001: aidp
   TFP-D3-001: tfp
   TFP-D4-001: tfp
+  JIUWEN-CONCURRENCY-D3-001: jiuwen
+  JIUWEN-IMAGE-D3-001: jiuwen
+  JIUWEN-RESOURCES-D3-003: jiuwen
+  JIUWEN-CLARIFICATION-D4-001: jiuwen
+  JIUWEN-CREATOR-RESOURCES-D4-001: jiuwen
+  JIUWEN-SKILL-CREATOR-D4-001: jiuwen
+  JIUWEN-SKILL-FILES-D4-001: jiuwen
+  JIUWEN-WORKBENCH-HITL-D4-001: jiuwen
+dual_core_cases:
+  CHAT-RETRY-HISTORY-D4-001: both
+  JIUWEN-DELEGATION-D4-001: both
+  JIUWEN-RELEASE-D3-001: roundtrip
+  JIUWEN-REAL-UI-D4-001: roundtrip
