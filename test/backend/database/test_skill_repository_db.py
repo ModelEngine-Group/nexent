@@ -8,6 +8,7 @@ from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy import column, table
 
 
 agent_repository_consts = MagicMock()
@@ -85,6 +86,24 @@ def mock_session():
     return session, query
 
 
+@pytest.fixture
+def listing_table(monkeypatch):
+    columns = (
+        "skill_repository_id",
+        "skill_id",
+        "publisher_tenant_id",
+        "status",
+        "delete_flag",
+        "skill_zip_base64",
+        "skill_info_json",
+        "update_time",
+        "updated_by",
+    )
+    listing = table("ag_skill_repository_t", *(column(name) for name in columns))
+    monkeypatch.setattr(repo_db, "SkillRepository", listing.c)
+    monkeypatch.setattr(repo_db, "update", lambda _: listing.update())
+
+
 def test_insert_repository_record_applies_defaults(monkeypatch, mock_session):
     session, _ = mock_session
     _patch_session(monkeypatch, session)
@@ -144,6 +163,24 @@ def test_get_repository_by_skill_id_without_status_filter(monkeypatch, mock_sess
     assert query.filter.call_count == 1
 
 
+@pytest.mark.parametrize(("delete_flag", "source_active"), [("N", True), ("Y", False), (None, False)])
+def test_lock_repository_source_checks_deleted_and_missing_skills(
+    monkeypatch, mock_session, delete_flag, source_active
+):
+    session, _ = mock_session
+    source = table("ag_skill_info_t", column("skill_id"), column("delete_flag"))
+    monkeypatch.setattr(repo_db, "SkillInfo", source.c)
+    session.scalar.return_value = delete_flag
+
+    assert repo_db.lock_skill_repository_source(8, db_session=session) is source_active
+
+    session.scalar.assert_called_once()
+    query = session.scalar.call_args.args[0].compile()
+    assert dict(query.params) == {"skill_id_1": 8}
+    assert "SELECT ag_skill_info_t.delete_flag" in str(query)
+    assert "WHERE ag_skill_info_t.skill_id = :skill_id_1 FOR UPDATE" in str(query)
+
+
 def test_reset_repository_status_resets_matching_peer_records(monkeypatch, mock_session):
     session, _ = mock_session
     session.execute.return_value.rowcount = 2
@@ -161,34 +198,44 @@ def test_reset_repository_status_resets_matching_peer_records(monkeypatch, mock_
     assert statement.values.call_args.kwargs == {"status": "not_shared"}
 
 
-@pytest.mark.parametrize("include_pending_review", [False, True])
-def test_retire_inactive_snapshots_clears_payload_and_preserves_selected_slot(
-    monkeypatch, mock_session, include_pending_review
+@pytest.mark.usefixtures("listing_table")
+@pytest.mark.parametrize(
+    ("include_pending_review", "keep_repository_id", "actor", "statuses"),
+    [(False, 5, "user-1", ["not_shared"]), (True, None, None, ["not_shared", "pending_review"])],
+)
+def test_retire_inactive_snapshots_clears_payload_and_scopes_rows(
+    mock_session, include_pending_review, keep_repository_id, actor, statuses
 ):
     session, _ = mock_session
-    statement = _patch_update(monkeypatch)
-    status = MagicMock()
-    monkeypatch.setattr(_SkillRepositoryModel, "status", status)
-
     repo_db.retire_inactive_skill_listings(
         8,
         "tenant-1",
-        user_id="user-1",
+        user_id=actor,
         db_session=session,
-        keep_repository_id=5,
+        keep_repository_id=keep_repository_id,
         include_pending_review=include_pending_review,
     )
 
-    expected_statuses = ("not_shared", "pending_review") if include_pending_review else ("not_shared",)
-    status.in_.assert_called_once_with(expected_statuses)
-    assert statement.where.call_count == 2
-    values = statement.values.call_args.kwargs
-    assert values["status"] == "not_shared"
-    assert values["delete_flag"] == "Y"
-    assert values["skill_zip_base64"] == ""
-    assert values["skill_info_json"] == {}
-    assert values["updated_by"] == "user-1"
-    session.execute.assert_called_once_with(statement)
+    session.execute.assert_called_once()
+    query = session.execute.call_args.args[0].compile()
+    where = str(query).split(" WHERE ", 1)[1]
+    assert "ag_skill_repository_t.status IN" in where
+    assert "ag_skill_repository_t.delete_flag != :delete_flag_1" in where
+    assert "ag_skill_repository_t.skill_id = :skill_id_1" in where
+    assert "ag_skill_repository_t.publisher_tenant_id = :publisher_tenant_id_1" in where
+    assert ("ag_skill_repository_t.skill_repository_id !=" in where) is (keep_repository_id is not None)
+    assert query.params == {
+        "status": "not_shared",
+        "delete_flag": "Y",
+        "skill_zip_base64": "",
+        "skill_info_json": {},
+        "skill_id_1": 8,
+        "publisher_tenant_id_1": "tenant-1",
+        "status_1": statuses,
+        "delete_flag_1": "Y",
+        **({"updated_by": actor} if actor is not None else {}),
+        **({"skill_repository_id_1": keep_repository_id} if keep_repository_id is not None else {}),
+    }
 
 
 def test_list_repository_summaries_with_filters(monkeypatch, mock_session):
@@ -248,7 +295,8 @@ def test_update_repository_returns_zero_without_allowed_fields():
     ) == 0
 
 
-def test_update_repository_executes_allowed_fields(monkeypatch, mock_session):
+@pytest.mark.parametrize("publisher_user_id", [None, "publisher-2"])
+def test_update_repository_executes_allowed_fields(monkeypatch, mock_session, publisher_user_id):
     session, _ = mock_session
     session.execute.return_value.rowcount = 1
     _patch_session(monkeypatch, session)
@@ -259,11 +307,16 @@ def test_update_repository_executes_allowed_fields(monkeypatch, mock_session):
         publisher_tenant_id="tenant-1",
         user_id="user-1",
         updates={"name": "Updated", "unknown": "ignored"},
+        publisher_user_id=publisher_user_id,
     )
 
     assert affected == 1
     values = statement.values.call_args.kwargs
-    assert values == {"name": "Updated", "updated_by": "user-1"}
+    assert values == {
+        "name": "Updated",
+        "updated_by": "user-1",
+        **({"publisher_user_id": publisher_user_id} if publisher_user_id is not None else {}),
+    }
 
 
 def test_update_repository_status_applies_optional_values(monkeypatch, mock_session):
@@ -287,6 +340,39 @@ def test_update_repository_status_applies_optional_values(monkeypatch, mock_sess
     values = statement.values.call_args.kwargs
     assert values["publisher_tenant_id"] == "tenant-2"
     assert values["content"] == "please review"
+
+
+@pytest.mark.usefixtures("listing_table")
+@pytest.mark.parametrize("matched_rows", [0, 1])
+def test_update_repository_status_compares_expected_status(monkeypatch, mock_session, matched_rows):
+    session, _ = mock_session
+    session.execute.return_value.rowcount = matched_rows
+    get_session = MagicMock(return_value=_session_context(session))
+    monkeypatch.setattr(repo_db, "get_db_session", get_session)
+
+    affected = repo_db.update_skill_repository_status_by_id(
+        repository_id=8,
+        status="shared",
+        user_id="reviewer",
+        filter_publisher_tenant_id="tenant-1",
+        expected_status="pending_review",
+        db_session=session,
+    )
+
+    assert affected == matched_rows
+    get_session.assert_called_once_with(session)
+    session.execute.assert_called_once()
+    query = session.execute.call_args.args[0].compile()
+    where = str(query).split(" WHERE ", 1)[1]
+    assert "ag_skill_repository_t.status = :status_1" in where
+    assert query.params == {
+        "status": "shared",
+        "updated_by": "reviewer",
+        "skill_repository_id_1": 8,
+        "delete_flag_1": "Y",
+        "publisher_tenant_id_1": "tenant-1",
+        "status_1": "pending_review",
+    }
 
 
 def test_increment_downloads_updates_audit_user(monkeypatch, mock_session):

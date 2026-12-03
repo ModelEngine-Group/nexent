@@ -34,6 +34,8 @@ change:
     - Retire inactive and pending snapshots when deleting the source, while preserving shared snapshots and other tenants.
     - Reject a pending-to-shared transition if the source no longer exists.
     - Handle a failed refresh, stale source and subsequent takedown without exposing retired snapshots.
+    - Lock the source row and distinguish active, deleted, and missing skills.
+    - Preserve the selected snapshot and existing audit actor when applicable, restore the new publisher on resubmission, and compare the expected status before approving.
     reason: Repository and service tests verify the mutation rules and failures. The API case checks observable identity, visibility and cleanup.
   notes: >-
     Design in nexent-doc/docs/Developing/skill-listing-lifecycle/design.md.
@@ -57,3 +59,8 @@ change:
     migration 021. A deployed-route check found one pending application before source deletion,
     zero afterward, HTTP 400 on stale approval and zero shared listings. Database readback
     confirmed the listing was retired and its snapshot payload was cleared.
+    Codecov reported seven missing or partial patch lines in the catalog. The service UT
+    stubs the catalog, and the existing D2 cases already verify API behavior. Catalog UT
+    now assert the lock and update SQL, both cleanup scopes, the optional publisher, and
+    the zero-row result of a stale transition. Local branch coverage found all 25
+    measured changed catalog lines fully covered. The D2 contract and bindings are unchanged.
