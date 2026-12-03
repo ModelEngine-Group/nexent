@@ -407,9 +407,26 @@ export function KnowledgeDrawer({
     [knowledgeBases, selectedIdsSet]
   );
 
+  const selectable = filteredKbs.filter(checkCanSelect);
+  const bulkModel = isAidpSearch
+    ? null
+    : [
+        ...knowledgeBases.filter((kb) => selectedIdsSet.has(kb.id)),
+        ...selectable,
+      ]
+        .filter((kb) => kb.source === "nexent")
+        .map(getKnowledgeBaseEmbeddingIdentity)
+        .find(Boolean);
+  const bulkSelectable = bulkModel
+    ? selectable.filter((kb) => {
+        if (kb.source !== "nexent") return true;
+        const model = getKnowledgeBaseEmbeddingIdentity(kb);
+        return !model || model === bulkModel;
+      })
+    : selectable;
   const allSelected =
-    filteredKbs.length > 0 &&
-    filteredKbs.every((kb) => selectedIdsSet.has(kb.id));
+    bulkSelectable.length > 0 &&
+    bulkSelectable.every((kb) => selectedIdsSet.has(kb.id));
 
   const handleRefresh = () => {
     if (open && pagedItems.length && !slots?.renderTags)
@@ -425,11 +442,11 @@ export function KnowledgeDrawer({
     }
     const remaining = maxSelect ? maxSelect - selectedIdsSet.size : undefined;
     if (remaining !== undefined && remaining <= 0) return;
-    const selectable = filteredKbs
-      .filter((kb) => checkCanSelect(kb) && !selectedIdsSet.has(kb.id))
+    const unselected = bulkSelectable
+      .filter((kb) => !selectedIdsSet.has(kb.id))
       .map((kb) => kb.id);
     const toAdd =
-      remaining !== undefined ? selectable.slice(0, remaining) : selectable;
+      remaining !== undefined ? unselected.slice(0, remaining) : unselected;
     setSelectedIdsSet((prev) => {
       const next = new Set(prev);
       toAdd.forEach((id) => next.add(id));

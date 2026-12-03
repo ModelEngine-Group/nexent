@@ -26,6 +26,7 @@ change:
     decision: strengthen
     behaviors:
     - The real picker enables a compatible nonempty knowledge base whose model differs from the tenant default.
+    - Bulk selection and its checkbox follow the model of the current selection, or the first eligible model when starting with no selection.
     - Recommendation and saved selections include nondefault models and automatic selection groups by the leading match's model.
     - Catalog modality comes from the bound model and unavailable knowledge remains excluded.
     reason: Component and service tests isolate eligibility and grouping. The existing D3 knowledge recommendation obligation covers HTTP behavior, provider fallback and write isolation.

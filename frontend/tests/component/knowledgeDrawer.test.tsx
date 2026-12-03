@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { render, changePageSize } from "./resourceDrawerTestUtils";
 import { KnowledgeDrawer } from "@/components/resource-picker/KnowledgeDrawer";
 import { Nl2AgentKnowledgePicker } from "@/app/newchat/ui/nl2agent-knowledge-picker";
+import knowledgeBaseService from "@/services/knowledgeBaseService";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type { KnowledgeBase } from "@/types/knowledgeBase";
 
@@ -100,6 +101,74 @@ it("lets NL2Agent select a nonempty knowledge base using a nondefault model", ()
   fireEvent.click(option);
   expect(option).toHaveAttribute("aria-selected", "true");
 });
+
+it.each([
+  { selectedIds: [], modelId: 99 },
+  { selectedIds: ["kb:11:1"], modelId: 11 },
+])(
+  "bulk-selects only model $modelId and confirms that group",
+  async ({ selectedIds, modelId }) => {
+    const items = [99, 11, 99, 11].map((embeddingModelId, index) => ({
+      ...knowledgeBases[0],
+      id: `kb:${embeddingModelId}:${index}`,
+      name: `Knowledge ${index}`,
+      source: "nexent" as const,
+      embeddingModelId,
+    }));
+    const confirm = vi.fn();
+    const getModelStatus = vi
+      .spyOn(knowledgeBaseService, "getEmbeddingModelStatus")
+      .mockResolvedValue({
+        status: "configured",
+        needs_config: false,
+        index_name: "",
+        knowledge_name: "",
+        model_id: String(modelId),
+        embedding_model_name: null,
+        model_info: null,
+        message: "",
+      });
+
+    try {
+      render(
+        <KnowledgeDrawer
+          open
+          onClose={vi.fn()}
+          onConfirm={confirm}
+          knowledgeBases={items}
+          selectedIds={selectedIds}
+        />
+      );
+      const selectAll = screen.getByRole("checkbox", { name: "全选" });
+      fireEvent.click(selectAll);
+      for (const item of items) {
+        expect(screen.getByRole("option", { name: item.name })).toHaveAttribute(
+          "aria-selected",
+          String(item.embeddingModelId === modelId)
+        );
+      }
+      expect(selectAll).toBeChecked();
+      fireEvent.click(selectAll);
+      expect(selectAll).not.toBeChecked();
+      expect(screen.queryAllByRole("option", { selected: true })).toHaveLength(
+        0
+      );
+
+      if (selectedIds.length) {
+        fireEvent.click(screen.getByRole("option", { name: "Knowledge 1" }));
+      }
+      fireEvent.click(selectAll);
+      fireEvent.click(screen.getByRole("button", { name: "确认" }));
+      await waitFor(() =>
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(
+          items.filter((item) => item.embeddingModelId === modelId)
+        )
+      );
+    } finally {
+      getModelStatus.mockRestore();
+    }
+  }
+);
 
 it("changes the actual page size, returns to page one and retains off-page selection", async () => {
   const items = Array.from({ length: 21 }, (_, index) => ({
