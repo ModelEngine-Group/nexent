@@ -1,10 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Own prepared public turns and reconcile Runtime output through signed AgentOS."""
 
-import asyncio
 import json
 import logging
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
@@ -588,15 +586,3 @@ async def reconcile_turn(turn, client):
             raise
         failure_status = "stopped" if state.status == "stopped" else "failed"
         await _io("prepared-turn-log-expired", store.close_turn, turn, failure_status=failure_status)
-
-
-@asynccontextmanager
-async def prepared_turn_lifespan():
-    from management.services.memory.prepared_completion import recover_memory_jobs
-
-    memory = asyncio.create_task(recover_memory_jobs(), name="prepared-memory-recovery")
-    try:
-        yield
-    finally:
-        memory.cancel()
-        await asyncio.gather(memory, return_exceptions=True)

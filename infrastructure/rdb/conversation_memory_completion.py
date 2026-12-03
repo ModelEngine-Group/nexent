@@ -4,6 +4,7 @@
 from dataclasses import dataclass
 from datetime import timedelta
 from uuid import uuid4
+from typing import Any, Dict, List
 
 from sqlalchemy import Column, Integer, String, TIMESTAMP, func, select, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
@@ -13,7 +14,7 @@ from infrastructure.rdb.base import SCHEMA, TableBase
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.agent_admission import ConversationRunAdmission
 from infrastructure.rdb.agent_execution import AgentExecution
-from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
+from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 
@@ -183,3 +184,40 @@ def settle(job: MemoryJob, *, retry: bool) -> bool:
         values.update(finished_at=func.now(), selected_items=None)
     with get_db_session() as session:
         return bool(session.execute(update(MemoryCompletion).where(*_leased(job)).values(**values)).rowcount)
+
+
+def get_units_by_message(message_id: int) -> List[Dict[str, Any]]:
+    """Query all completed units for a given assistant message.
+
+    Returns a list of dicts with keys: unit_id, unit_type, unit_content,
+    unit_index, message_id.  Used by the per-turn external memory supplement.
+    """
+    with get_db_session() as session:
+        message_id = int(message_id)
+
+        stmt = (
+            select(
+                ConversationMessageUnit.unit_id,
+                ConversationMessageUnit.unit_type,
+                ConversationMessageUnit.unit_content,
+                ConversationMessageUnit.unit_index,
+                ConversationMessageUnit.message_id,
+            )
+            .where(
+                ConversationMessageUnit.message_id == message_id,
+                ConversationMessageUnit.unit_status == "completed",
+                ConversationMessageUnit.delete_flag == "N",
+            )
+            .order_by(ConversationMessageUnit.unit_index.asc())
+        )
+        results = session.execute(stmt).all()
+        return [
+            {
+                "unit_id": r.unit_id,
+                "unit_type": r.unit_type,
+                "unit_content": r.unit_content,
+                "unit_index": r.unit_index,
+                "message_id": r.message_id,
+            }
+            for r in results
+        ]

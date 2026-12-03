@@ -181,7 +181,6 @@ MIGRATED_MODULES = {
     'memory/index.py',
     'memory/ingestion.py',
     'memory/long_term.py',
-    'memory/prepared_completion.py',
     'memory/provider.py',
     'memory/providers/configuration.py',
     'memory/providers/plugins.py',

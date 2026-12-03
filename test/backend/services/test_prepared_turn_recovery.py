@@ -14,7 +14,6 @@ from contracts.agentos import AgentRunReference, AgentRunState, AgentStop
 from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from management.services.agent import prepared_turn as service
-from management.services.memory import prepared_completion
 
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
 
@@ -138,21 +137,3 @@ async def test_recovery_sweep_advances_after_a_failed_turn_and_retries_a_failed_
     assert [call.args[2:] for call in list_pending.await_args_list] == [("", 4), (REFERENCE.run_id, 4), (REFERENCE.run_id, 4)]
     assert [call.args for call in pause.await_args_list] == [(1,), (1,), (3,)]
     recover.assert_awaited_once_with(flow.turn)
-
-
-async def test_prepared_turn_lifespan_still_owns_memory_worker(mocker):
-    started = asyncio.Event()
-    stopped = asyncio.Event()
-
-    async def worker():
-        started.set()
-        try:
-            await asyncio.Future()
-        finally:
-            stopped.set()
-
-    mocker.patch.object(prepared_completion, "recover_memory_jobs", side_effect=worker, new_callable=mocker.Mock)
-    async with service.prepared_turn_lifespan():
-        await asyncio.wait_for(started.wait(), timeout=5)
-        assert not stopped.is_set()
-    assert stopped.is_set()

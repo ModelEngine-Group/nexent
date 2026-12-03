@@ -165,7 +165,6 @@ async def _watch_creator_execution_leases():
 @asynccontextmanager
 async def config_lifespan(_app):
     from contracts.constants.environment import NEXENT_RECOVERY_MODE
-    from management.services.agent.prepared_turn import prepared_turn_lifespan
     from management.services.conversation.creator_runtime import shutdown_creator_streams
 
     # One Management manager owns ordinary and Northbound requests and recovery.
@@ -181,7 +180,7 @@ async def config_lifespan(_app):
             await validate_external_service_configuration()
             dreaming_started = True
             await start_dreaming_scheduler()
-            async with automation_lifespan(), prepared_turn_lifespan():
+            async with automation_lifespan():
                 if NEXENT_RECOVERY_MODE == "fixed_replicas":
                     lease_watcher = asyncio.create_task(_watch_creator_execution_leases())
                 yield

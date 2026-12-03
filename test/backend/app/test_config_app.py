@@ -347,23 +347,6 @@ class TestConfigAppRouterConfiguration:
             agent_automation_scheduler=automation_scheduler, recover_automation_runs=automation_recover,
         ))
 
-        # The function-wide local binding from a mid-function import would
-        # shadow the module-level `from contextlib import asynccontextmanager`
-        # and turn the earlier decorator use at the `_northbound_lifespan`
-        # definition into an UnboundLocalError. Rely on the top-level import.
-        prepared_events = []
-
-        @asynccontextmanager
-        async def prepared_lifespan():
-            prepared_events.append("start")
-            try:
-                yield
-            finally:
-                prepared_events.append("stop")
-
-        monkeypatch.setitem(sys.modules, "management.services.agent.prepared_turn", types.SimpleNamespace(
-            prepared_turn_lifespan=prepared_lifespan,
-        ))
         shutdown_creators = AsyncMock()
         monkeypatch.setitem(sys.modules, "management.services.conversation.creator_runtime", types.SimpleNamespace(
             shutdown_creator_streams=shutdown_creators,
@@ -419,7 +402,6 @@ class TestConfigAppRouterConfiguration:
 
         shutdown_creators.assert_awaited_once_with(timeout=1)
         assert config_app.app.lifespan is config_app.config_lifespan
-        assert prepared_events == ["start", "stop"]
         migration.migrate_legacy_outlets.assert_called_once_with()
         concurrency_module.run_blocking.assert_awaited_once_with(
             "model-outlet-upgrade", migration.migrate_legacy_outlets

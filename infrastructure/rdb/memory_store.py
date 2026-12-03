@@ -3,11 +3,12 @@
 
 import json
 import time
+from typing import Literal
 from collections.abc import Callable
 
 from sqlalchemy import select, text
 
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID, MODEL_CONFIG_MAPPING
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.rdb.conversation_state import tenant_membership_matches
@@ -163,11 +164,11 @@ def mirror_current_memory(
         return publish(as_dict(row))
 
 
-def read_memory_embedding_model_id(tenant_id: str) -> int | None:
+def read_memory_model_id(tenant_id: str, modality: Literal["embedding", "llm"]) -> int | None:
     with get_db_session() as session:
         value = session.scalar(select(TenantConfig.config_value).where(
             TenantConfig.tenant_id == tenant_id,
-            TenantConfig.config_key == "EMBEDDING_ID",
+            TenantConfig.config_key == MODEL_CONFIG_MAPPING[modality],
             TenantConfig.delete_flag == "N",
         ).order_by(TenantConfig.tenant_config_id.desc()).limit(1))
     try:
@@ -175,6 +176,20 @@ def read_memory_embedding_model_id(tenant_id: str) -> int | None:
     except (TypeError, ValueError):
         return None
     return model_id if model_id > 0 else None
+
+
+def read_memory_embedding_model_id(tenant_id: str) -> int | None:
+    return read_memory_model_id(tenant_id, "embedding")
+
+
+def automatic_memory_allowed(tenant_id: str, user_id: str, agent_id: int, version_no: int) -> bool:
+    with get_db_session() as session:
+        try:
+            _require_scope(session, tenant_id, user_id, agent_id, None)
+            _require_automatic_memory(session, tenant_id, user_id, agent_id, version_no)
+        except MemoryStoreScopeError:
+            return False
+        return True
 
 
 def read_owned_stored_memory(tenant_id: str, user_id: str, agent_id: int, conversation_id: int,
