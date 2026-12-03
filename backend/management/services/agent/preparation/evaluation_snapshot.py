@@ -102,8 +102,9 @@ async def _prepare_workbench_debug_snapshot(request, user_id, tenant_id, *, lang
     from management.db.agent.repository import search_agent_info_by_agent_id
     from management.services.agent.preparation.run import create_agent_run_info
     from management.services.agent.workbench import (
-        PreparedWorkbench, resolve_workbench_config, resolve_workbench_knowledge, runtime_skill_snapshot,
+        PreparedWorkbench, resolve_runtime_workbench_plan, resolve_workbench_knowledge, runtime_skill_snapshot,
     )
+    from infrastructure.agentos_identity import ServicePrincipal
     from management.services.model.run_controls import preflight_agent_turn_controls, validate_agent_model_selection
 
     config = request.workbench
@@ -115,8 +116,8 @@ async def _prepare_workbench_debug_snapshot(request, user_id, tenant_id, *, lang
         search_agent_info_by_agent_id, lane="control-io", owner="management",
     )
     config, plan = await run_blocking(
-        "snapshot-debug-workbench", resolve_workbench_config, config, tenant_id=tenant_id,
-        is_debug=True, user_id=user_id, lane="control-io", owner="management",
+        "snapshot-debug-workbench", resolve_runtime_workbench_plan, config, ServicePrincipal(user_id, tenant_id),
+        is_debug=True, lane="control-io", owner="management",
     )
     root = plan.root.identity
     generation = None

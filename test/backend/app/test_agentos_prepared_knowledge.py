@@ -227,7 +227,7 @@ async def test_portable_tool_compiler_resolves_knowledge_without_building_legacy
         root = SimpleNamespace(agent_id=7, version_no=2)
         plan = SimpleNamespace(root=SimpleNamespace(identity=root), root_skills=())
         mocker.patch.object(mount, "ENABLE_AIDP_KNOWLEDGE", False)
-        mocker.patch.object(workbench, "resolve_workbench_config", return_value=(config, plan))
+        mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
         mocker.patch.object(mount, "query_all_tools", return_value=[definition])
         mocker.patch.object(scope, "snapshot_runtime_knowledge_tree", return_value=[
             {"agent_name": "root", "tools": []}, {"agent_name": "child", "tools": [definition]},

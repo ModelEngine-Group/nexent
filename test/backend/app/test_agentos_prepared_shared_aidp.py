@@ -113,7 +113,7 @@ async def test_workbench_mounts_tenant_catalog_aidp_with_signed_scope(mocker, mo
         "aidp": {"mode": "override", "kds_ids": ["kb1", "kb2", "private"]},
     })
     plan = SimpleNamespace(root=SimpleNamespace(identity=SimpleNamespace(agent_id=8, version_no=3)), root_skills=())
-    mocker.patch.object(workbench, "resolve_workbench_config", return_value=(config, plan))
+    mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
     mocker.patch.object(mount, "query_all_tools", return_value=[row])
     mocker.patch.object(scope, "snapshot_runtime_knowledge_tree", return_value=[
         {"agent_name": "root", "tools": []}, {"agent_name": "child", "tools": [row]},

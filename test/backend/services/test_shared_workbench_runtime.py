@@ -92,6 +92,7 @@ def test_shared_plan_mounts_published_capabilities_with_tenant_runtime(mocker):
         workbench=canonical,
         expected_workbench_config_version=1,
     )
+    mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(canonical, plan))
     prepared = workbench.prepare_portable_workbench(
         request, {"workbench_config": canonical.model_dump(mode="json"), "workbench_config_version": 1},
         "user-a", "tenant-a",

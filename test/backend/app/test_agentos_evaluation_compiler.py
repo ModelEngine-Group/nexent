@@ -155,7 +155,7 @@ async def test_workbench_debug_runs_through_agentos(mocker, mode, child_ids, sco
         workbench.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
         child_mounts=children,
     )
-    resolve = mocker.patch.object(workbench, "resolve_workbench_config", return_value=(config, plan))
+    resolve = mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
     if scoped:
         from management.services.knowledge_base import mount, scope
 
@@ -207,7 +207,7 @@ async def test_workbench_debug_runs_through_agentos(mocker, mode, child_ids, sco
         CompatibilityConversationRun(request=request.model_dump(mode="json")), "actor", "tenant-a",
     )
     client.run_conversation.assert_not_awaited()
-    resolve.assert_called_once_with(config, tenant_id="tenant-a", is_debug=True, user_id="actor")
+    resolve.assert_called_once_with(config, ServicePrincipal("actor", "tenant-a"), is_debug=True)
     options = compile_run.await_args.kwargs
     assert options["prepared_workbench"].plan == plan
     assert options["override_version_no"] == 2
@@ -264,7 +264,7 @@ async def test_workbench_debug_rejects_creation_modes_without_dispatch(mocker, m
 @pytest.mark.asyncio
 async def test_workbench_debug_denies_mount_without_dispatch(mocker):
     mocker.patch.object(runtime_client, "ENABLE_AGENT_WORKBENCH", True)
-    mocker.patch.object(workbench, "resolve_workbench_config", side_effect=WorkbenchError("AGENT_NOT_RUNNABLE", 403))
+    mocker.patch.object(workbench, "resolve_runtime_workbench_plan", side_effect=WorkbenchError("AGENT_NOT_RUNNABLE", 403))
     client = mocker.patch.object(runtime_client, "_agentos_client").return_value
     payload = CompatibilityConversationRun(request={
         "query": "hello", "is_debug": True, "entrypoint": "workbench",
@@ -288,7 +288,7 @@ async def test_workbench_debug_checks_root_metadata_policy_before_dispatch(mocke
         workbench.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
     )
     config = WorkbenchSessionConfig(mode="generic_chat")
-    mocker.patch.object(workbench, "resolve_workbench_config", return_value=(config, plan))
+    mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
     policy = mocker.patch(
         "management.db.agent.repository.search_agent_info_by_agent_id", return_value={"allow_chat_metadata": False},
     )
