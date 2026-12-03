@@ -189,7 +189,7 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
         )],
         context_manager_config=ContextManagerConfig(token_threshold=1234),
     )
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[record])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=record)
 
@@ -348,7 +348,7 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
         agent_id=8, version_no=1, name="root", description="", tools=[], model_name=model.cite_name,
         worker_agents=[child],
     )
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[model_row])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model_row])
     stub_resolved_model_catalog(mocker, model_row)
     snapshot = export_snapshot(root, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
     assert snapshot is not None
@@ -433,7 +433,7 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
         agent_id=7, version_no=2, name="agent", description="", model_name=model.cite_name,
         tools=compiled,
     )
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[model_row])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model_row])
     stub_resolved_model_catalog(mocker, model_row)
     mocker.patch("management.services.agent.preparation.evaluation_snapshot.read_bound_mcp_tools", return_value=[tool_row])
     mocker.patch("management.services.agent.preparation.evaluation_snapshot.read_mcp_execution_servers", return_value=[server])
@@ -530,7 +530,7 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
             "metadata": {"authority": "platform", "layout_order": 32},
         }],
     )
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[record])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=record)
     mocker.patch("runtime.agentos.prepared_evaluation.AGENT_WORKSPACE_ROOT", str(tmp_path))

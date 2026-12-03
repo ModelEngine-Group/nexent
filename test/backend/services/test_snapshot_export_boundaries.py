@@ -101,11 +101,11 @@ def test_legacy_model_export_does_not_rebind_a_frozen_or_foreign_outlet(mocker, 
     model = ModelConfig(cite_name=alias, model_name="chat", url="https://model.example/v1")
     record = {"model_id": 11, "tenant_id": "tenant", "model_type": "llm", "delete_flag": "N"}
     rows = [record] if case in {"wrong-revision", "unsupported"} else []
-    mocker.patch.object(snapshot, "get_model_records", return_value=rows)
-    mocker.patch.object(snapshot, "model_record_revision", return_value="current")
-    mocker.patch.object(snapshot, "normalize_model_revision", side_effect=lambda value: value)
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=rows)
+    mocker.patch("infrastructure.agent_snapshot_models.model_record_revision", return_value="current")
+    mocker.patch("infrastructure.agent_snapshot_models.normalize_model_revision", side_effect=lambda value: value)
     read_default = mocker.patch.object(snapshot.tenant_config_manager, "get_model_config", return_value=record)
-    create_default = mocker.patch.object(snapshot, "create_tenant_default_model_config", return_value=model)
+    create_default = mocker.patch("infrastructure.agent_snapshot_models.create_tenant_default_model_config", return_value=model)
     if case == "default-foreign":
         record["tenant_id"] = "another-tenant"
     fixture = dict(alias=alias, models=[model], tenant_id="tenant", resource=SimpleNamespace(agent_id=7, version_no=3),
@@ -127,7 +127,7 @@ def test_legacy_model_export_does_not_rebind_a_frozen_or_foreign_outlet(mocker, 
         create_default.assert_not_called()
     elif case == "unsupported":
         configured = model.model_copy(update={"url": "https://another.example"})
-        mocker.patch.object(snapshot, "create_model_config_from_record", return_value=configured)
+        mocker.patch("infrastructure.agent_snapshot_models.create_model_config_from_record", return_value=configured)
         with pytest.raises(ValueError, match="Unsupported evaluation model override"):
             snapshot._export_model(**fixture)
     else:

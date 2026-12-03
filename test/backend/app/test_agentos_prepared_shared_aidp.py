@@ -232,7 +232,7 @@ async def test_native_scope_exports_only_authorized_child_aidp_and_runtime_reche
         accessible_id_set={"kb1", "outside"}, name_to_id={"One": "kb1"}, tenant_name_to_id={},
     ))
     model = model_record(model_id=11)
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[model])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model])
     stub_resolved_model_catalog(mocker, model)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=model)
     selected = create_model_config_from_record(model)

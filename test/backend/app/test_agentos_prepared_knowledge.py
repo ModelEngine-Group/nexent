@@ -55,7 +55,7 @@ def test_prepared_knowledge_search_preserves_scope_and_model_revision(mocker, kn
         agent_id=7, version_no=2, name="evaluation", description="", model_name=selected.cite_name,
         tools=[knowledge_tool],
     )
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[llm])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[llm])
     stub_resolved_model_catalog(mocker, llm)
     snapshot = evaluation_snapshot.export_snapshot(
         agent, [selected], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
@@ -277,7 +277,7 @@ def test_prepared_model_revision_matches_database_list_and_id_formats(mocker):
     row = model_record(model_id=11, update_time=datetime(2026, 11, 10, 13, 40))
     selected = create_model_config_from_record(row)
     listed = row | {"update_time": "2026-11-10T13:40:00Z"}
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[listed])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[listed])
     stub_resolved_model_catalog(mocker, listed)
     mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=row)
     agent = AgentConfig(agent_id=7, version_no=2, name="agent", description="", model_name=selected.cite_name, tools=[])

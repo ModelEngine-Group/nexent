@@ -10,6 +10,7 @@ from contracts.agentos import PreparedConversationScope, TurnModelGeneration
 from contracts.errors.exceptions import RunModelControlsError
 from contracts.tool import ToolParamsRequest
 from infrastructure.agent_model_overrides import apply_turn_model_generation, merge_provider_body
+from infrastructure.agent_snapshot_input import build_evaluation_input
 from management.db.agent.repository import search_agent_info_by_agent_id
 from management.db.agent.version import query_current_version_no, update_agent_snapshot
 from management.db.model.repository import get_model_by_model_id
@@ -133,8 +134,6 @@ async def create_agent_run_info(
         validate_selected_record(
             get_model_by_model_id(override_model_id, tenant_id=tenant_id)
         )
-    from management.services.agent.preparation.evaluation_snapshot import build_evaluation_input
-
     run_input = build_evaluation_input(query, minio_files, history, user_id, tenant_id)
     if user_query is not None and user_query != query:
         run_input = run_input.model_copy(update={"user_query": user_query})

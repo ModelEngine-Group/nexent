@@ -8,12 +8,10 @@ from functools import cache, wraps
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from fastapi import HTTPException
 from pydantic_core import PydanticSerializationError
 
 from contracts.errors.exceptions import SnapshotCompilationError
 from contracts.conversation import format_annotations_for_llm
-from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 from infrastructure.local_tool_execution import is_catalog_local_tool
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
@@ -22,8 +20,8 @@ from contracts.agentos import (
     KNOWLEDGE_TOOL_BINDING_PREFIX,
     AgentResource, AgentRunReference, AnalysisToolBinding, EvaluationAgentOptions, EvaluationAnalysisTool, EvaluationAgentRun, EvaluationFileTool, EvaluationSkillTool,
     ExternalA2AExecutionBinding, FileToolDescription, KnowledgeSearchBinding, MCPExecutionBinding, ModelBindings, ParallelExecutorBinding,
-    PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun, PreparedEvaluationRun, PreparedHistoryCheckpoint, RunAttachment, RunAttachmentHistory, RunHistoryMessage, RunInput, RunModelBinding, RunModelOverrides,
-    PreparedMemorySearch, SkillDerivedMCPBinding, SkillExecutionBinding, ToolBinding, ToolCallerContext, TurnModelGeneration,
+    PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun, PreparedEvaluationRun, PreparedHistoryCheckpoint, RunHistoryMessage, RunInput,
+    PreparedMemorySearch, SkillDerivedMCPBinding, SkillExecutionBinding, ToolBinding, ToolCallerContext,
     WorkbenchSkillBinding, memory_context_requires_search,
 )
 from contracts.constants import environment
@@ -35,13 +33,10 @@ from contracts.errors.exceptions import (
 from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields, validate_runtime_metadata
 from infrastructure.a2a_execution import external_agent_execution_revision
-from infrastructure.agent_attachments import _build_internal_s3_url, validate_attachment_references
-from infrastructure.agent_model_config import (
-    create_model_config_from_record, create_tenant_default_model_config, model_record_revision, normalize_model_revision,
-)
-from infrastructure.agent_model_overrides import (
-    apply_run_model_generation, get_provider_body_patch, merge_provider_body, provider_body_revision,
-)
+from infrastructure.agent_attachments import validate_attachment_references
+from infrastructure.agent_snapshot_input import _export_attachments, build_evaluation_input as build_evaluation_input
+from infrastructure.agent_snapshot_langchain import export_langchain_tool
+from infrastructure.agent_snapshot_models import export_model_binding
 from infrastructure.agent_tool_config import (
     AUTOMATION_PROPOSAL_TOOL, PLAN_TOOL_NAMES, STORE_MEMORY_TOOL, build_automation_proposal_tool,
     build_parallel_executor_tool_config, build_plan_tool_configs, build_store_memory_tool,
@@ -59,7 +54,6 @@ from infrastructure.rdb.local_tool_records import (
 from infrastructure.rdb.mcp_execution_records import (
     read_bound_mcp_tools, read_mcp_execution_servers, read_skill_derived_mcp_tools,
 )
-from infrastructure.rdb.model_records import get_model_records
 from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools
 from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
@@ -68,44 +62,12 @@ from management.db.conversation.repository import get_conversation, get_historic
 from management.services.agent.context import prepend_current_time
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.configuration.user.memory import get_memory_switch
-from management.services.agent.preparation.langchain_tool import export_langchain_tool
 from management.services.agent.preparation.local_tool import export_local_tool, export_scoped_shared_aidp
 from nexent.core.agents.prompt.composer import EXECUTOR_CONTEXT_IDS
 from nexent.core.concurrency import run_blocking
-from nexent.multi_modal.utils import parse_s3_url
 
 if TYPE_CHECKING:
     from management.services.agent.workbench import PreparedWorkbench
-
-
-def _export_attachments(files):
-    refs = []
-    for file in (files or []):
-        if not isinstance(file, dict) or not file.get("name") or not (url := _build_internal_s3_url(file)):
-            continue
-        bucket, key = parse_s3_url(url)
-        refs.append(RunAttachment(
-            name=file["name"], url=f"s3://{bucket}/{key}", presign=bool(file.get("presigned_url")),
-        ))
-    return refs
-
-
-def build_evaluation_input(query, minio_files, history, user_id, tenant_id) -> RunInput:
-    turns = []
-    for item in history or []:
-        refs = _export_attachments(item.minio_files)
-        if item.role in {"user", "assistant"}:
-            turns.append(RunHistoryMessage(role=item.role, content=item.content, attachment_refs=refs))
-        elif refs:
-            turns.append(RunAttachmentHistory(role="attachment", attachment_refs=refs))
-    request = RunInput(
-        query=query, attachment_refs=_export_attachments(minio_files),
-        history=turns,
-    )
-    urls = {file.url for file in request.attachment_refs}
-    urls.update(file.url for message in request.history for file in message.attachment_refs)
-    validate_attachment_references(list(urls), user_id, tenant_id)
-    return request
 
 
 async def prepare_evaluation_snapshot(request: EvaluationAgentRun, user_id: str, tenant_id: str):
@@ -848,71 +810,12 @@ def _export_resource(
     )
 
 
-def _export_model(
-    alias, models, tenant_id, resource, agent_model_overrides, *, root_generation=None, turn_generation=None,
-    source_alias=None, catalog_model_versions=None, model_parameter_preferences=None,
-):
-    selected = next((model for model in models if model.cite_name == alias), None)
-    if (selected is not None and isinstance(selected.resolved_profile, ResolvedModelProfile)
-            and root_generation is None and turn_generation is None):
-        from management.services.agent.preparation.model_bindings import export_resolved_model
+def _load_default_llm(tenant_id: str) -> dict:
+    return tenant_config_manager.get_model_config(MODEL_CONFIG_MAPPING["llm"], tenant_id=tenant_id)
 
-        return export_resolved_model(alias, selected, tenant_id, resource,
-                                     model_parameter_preferences, catalog_model_versions)
-    record_alias = source_alias if root_generation is not None or turn_generation is not None else alias
-    candidates = get_model_records({"display_name": record_alias, "model_type": "llm"}, tenant_id)
-    effective = [model for model in models if model.cite_name == record_alias]
-    reserved = record_alias in {"main_model", "sub_model"}
-    profile = None
-    pinned = (catalog_model_versions or {}).get(record_alias)
-    if pinned is not None:
-        model_id, revision = pinned
-        record = next((row for row in candidates if row["model_id"] == model_id), None)
-        if record is None or not effective or model_record_revision(record) != normalize_model_revision(revision):
-            raise HTTPException(status_code=409, detail={"code": "MODEL_REVISION_MISMATCH"})
-        selected = effective[0]
-        base = create_model_config_from_record(record)
-    elif candidates and (len(effective) == len(candidates) or (reserved and len(effective) == len(candidates) + 1)):
-        # Both catalog reads use the same order. The SDK selects the first matching alias.
-        # Full configuration comparison below rejects a binding that changed between reads.
-        record = candidates[0]
-        selected = effective[0]
-        base = create_model_config_from_record(record)
-    elif reserved and not candidates and len(effective) == 1:
-        record = tenant_config_manager.get_model_config(MODEL_CONFIG_MAPPING["llm"], tenant_id=tenant_id)
-        if (not record or record.get("tenant_id") != tenant_id or record.get("model_type") != "llm"
-                or record.get("delete_flag") != "N"):
-            raise ValueError("Tenant default LLM is unavailable")
-        selected = effective[0]
-        include_logprobs = selected.extra_body == {"logprobs": True}
-        base = create_tenant_default_model_config(record, record_alias, include_logprobs=include_logprobs)
-        profile = "logprobs" if include_logprobs else "standard"
-    else:
-        raise ValueError("Evaluation requires an unambiguous model binding")
-    if root_generation is not None or turn_generation is not None:
-        overlay = apply_run_model_generation(selected, alias, root_generation, turn_generation)
-        if [model for model in models if model.cite_name == alias] != [overlay]:
-            raise ValueError("Unsupported root model overlay")
-    changes = {
-        name: getattr(selected, name) for name in RunModelOverrides.model_fields
-        if getattr(selected, name) != getattr(base, name)
-    }
-    model_id = record["model_id"]
-    body_revision = None
-    if base.extra_body != selected.extra_body:
-        patch = get_provider_body_patch(agent_model_overrides, model_id)
-        if profile is not None or patch is None or merge_provider_body(base.extra_body, patch) != selected.extra_body:
-            raise ValueError("Unsupported evaluation provider body")
-        body_revision = provider_body_revision(
-            (tenant_id, resource.agent_id, resource.version_no, model_id), selected.extra_body,
-        )
-    if base.model_copy(update={**changes, "extra_body": selected.extra_body}) != selected:
-        raise ValueError("Unsupported evaluation model override")
-    return RunModelBinding(
-        model_id=model_id, alias=alias, revision=model_record_revision(record),
-        overrides=RunModelOverrides(**changes) if changes else None, provider_body_revision=body_revision,
-        tenant_default_profile=profile, root_generation=root_generation, turn_generation=turn_generation,
-    )
+
+def _export_model(*args, **kwargs):
+    return export_model_binding(*args, load_default_llm=_load_default_llm, **kwargs)
 
 
 def compile_snapshot(

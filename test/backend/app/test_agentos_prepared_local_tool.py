@@ -242,7 +242,7 @@ def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_to
         tools=[], worker_agents=[child],
     )
     mocker.patch.object(evaluation_snapshot, "read_bound_local_tools", return_value=[stored_tool])
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[record])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch.object(local_tool, "_rerank_bindings", return_value=(None, None))
     mocker.patch.object(tool_identity, "resolve_tool_user_context", return_value={})

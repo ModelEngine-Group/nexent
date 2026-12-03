@@ -226,8 +226,8 @@ def test_search_agent_info_by_agent_id_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.agent.repository.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("infrastructure.rdb.agent_snapshot_records.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.agent_snapshot_records.as_dict", lambda obj: obj.__dict__)
 
     result = search_agent_info_by_agent_id(1, "tenant1")
 
@@ -248,7 +248,7 @@ def test_search_agent_info_by_agent_id_not_found(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.agent_snapshot_records.get_db_session", lambda: mock_ctx)
 
     with pytest.raises(AgentNotFoundError, match="agent not found"):
         search_agent_info_by_agent_id(999, "tenant1")

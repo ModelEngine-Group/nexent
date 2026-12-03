@@ -44,7 +44,7 @@ def skill_snapshot(mocker, tmp_path):
     mocker.patch.object(evaluation_snapshot, "read_bound_skills", return_value=[row])
     runtime_read = mocker.patch.object(prepared_skills, "read_bound_skills", return_value=[row])
     model = model_record(model_id=11)
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[model])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model])
     stub_resolved_model_catalog(mocker, model)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=model)
     binding = create_model_config_from_record(model)
