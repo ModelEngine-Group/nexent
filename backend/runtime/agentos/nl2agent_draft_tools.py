@@ -66,7 +66,7 @@ _ARGUMENTS = {
 def handles_draft_tool(call: NL2AgentToolCall) -> bool:
     if call.tool in {"read_agent_configuration", "save_agent_configuration"}:
         section = call.arguments.get("section")
-        return isinstance(section, str) and section in DIRECT_SECTIONS
+        return isinstance(section, str) and (section in DIRECT_SECTIONS or section == "collaborators")
     return call.tool in _ARGUMENTS
 
 

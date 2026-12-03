@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Agent draft and published version table shared by configuration and execution."""
 
-from sqlalchemy import Boolean, Column, Integer, Sequence, String, Text, text
+from sqlalchemy import BigInteger, Boolean, Column, Integer, Sequence, String, Text, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from infrastructure.rdb.base import SCHEMA, TableBase
@@ -124,3 +124,27 @@ class AgentRelation(TableBase):
         Integer, nullable=True,
         doc="Pinned version of selected_agent_id. NULL = runtime fallback to child current_version_no",
     )
+
+
+class AgentVersion(TableBase):
+    """
+    Agent version metadata table. Stores version info, release notes, and version lineage.
+    """
+    __tablename__ = "ag_tenant_agent_version_t"
+    __table_args__ = {"schema": SCHEMA}
+
+    id = Column(BigInteger, Sequence("ag_tenant_agent_version_t_id_seq", schema=SCHEMA),
+                primary_key=True, nullable=False, doc="Primary key, auto-increment")
+    tenant_id = Column(String(100), nullable=False, doc="Tenant ID")
+    agent_id = Column(Integer, nullable=False, doc="Agent ID")
+    version_no = Column(Integer, nullable=False,
+                        doc="Version number, starts from 1. Does not include 0 (draft)")
+    version_name = Column(
+        String(100), doc="User-defined version name for display")
+    release_note = Column(Text, doc="Release notes / publish remarks")
+    source_version_no = Column(
+        Integer, doc="Source version number. If this version is a rollback, record the source version")
+    source_type = Column(String(
+        30), doc="Source type: NORMAL (normal publish) / ROLLBACK (rollback and republish)")
+    status = Column(String(30), default="RELEASED",
+                    doc="Version status: RELEASED / DISABLED / ARCHIVED")

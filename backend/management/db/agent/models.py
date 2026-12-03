@@ -13,38 +13,13 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 
-from infrastructure.rdb.agent_record import AgentInfo as AgentInfo, AgentRelation as AgentRelation
+from infrastructure.rdb.agent_record import AgentInfo as AgentInfo, AgentRelation as AgentRelation, AgentVersion as AgentVersion
 from management.db.base import (
     SCHEMA,
     TableBase,
-    _PRIMARY_KEY_DOC,
     _PUBLISHER_TENANT_ID_DOC,
     _PUBLISHER_USER_ID_DOC,
 )
-
-
-class AgentVersion(TableBase):
-    """
-    Agent version metadata table. Stores version info, release notes, and version lineage.
-    """
-    __tablename__ = "ag_tenant_agent_version_t"
-    __table_args__ = {"schema": SCHEMA}
-
-    id = Column(BigInteger, Sequence("ag_tenant_agent_version_t_id_seq", schema=SCHEMA),
-                primary_key=True, nullable=False, doc=_PRIMARY_KEY_DOC)
-    tenant_id = Column(String(100), nullable=False, doc="Tenant ID")
-    agent_id = Column(Integer, nullable=False, doc="Agent ID")
-    version_no = Column(Integer, nullable=False,
-                        doc="Version number, starts from 1. Does not include 0 (draft)")
-    version_name = Column(
-        String(100), doc="User-defined version name for display")
-    release_note = Column(Text, doc="Release notes / publish remarks")
-    source_version_no = Column(
-        Integer, doc="Source version number. If this version is a rollback, record the source version")
-    source_type = Column(String(
-        30), doc="Source type: NORMAL (normal publish) / ROLLBACK (rollback and republish)")
-    status = Column(String(30), default="RELEASED",
-                    doc="Version status: RELEASED / DISABLED / ARCHIVED")
 
 
 class AgentRepository(TableBase):

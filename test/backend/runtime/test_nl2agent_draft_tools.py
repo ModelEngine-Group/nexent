@@ -114,3 +114,17 @@ async def test_local_configuration_preserves_grant_policy_and_saved_receipt(mock
     assert json.loads(result["content"][0]["text"])["code"] == "policy_clarification_required"
     assert result["meta"] is None
     save.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_collaborator_patch_dispatches_to_local_relationship_transaction(mocker, draft_io):
+    save = mocker.patch.object(tools, "save_draft_configuration", return_value=["related_agents"])
+    patch = {"add": [{"agent_id": 8, "version_no": 0}]}
+    call = NL2AgentToolCall(
+        run_id=RUN_ID, agent_id=7, tool="save_agent_configuration",
+        arguments={"section": "collaborators", "changes": patch},
+    )
+    assert tools.handles_draft_tool(call)
+    result = await tools.execute_draft_tool(call, ACTOR)
+    save.assert_called_once_with(7, "tenant", "owner", "collaborators", patch)
+    assert result["meta"][NL2AGENT_RECEIPT_KEY]["payload"]["updated_fields"] == ["related_agents"]

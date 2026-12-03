@@ -22,6 +22,11 @@ from infrastructure.rdb.account_record import TenantGroupInfo
 from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.model_record import ModelRecord
+from infrastructure.rdb.nl2agent_collaborators import (
+    lock_creator_relation_graph,
+    read_creator_collaborators,
+    save_creator_collaborators,
+)
 from infrastructure.rdb.nl2agent_drafts import _owned_editable_draft
 from infrastructure.rdb.orm import as_dict
 
@@ -60,9 +65,22 @@ def _configuration_draft(session, agent_id, tenant_id, user_id, *, for_update):
     return row
 
 
+def _collaboration_scope(session, tenant_id, user_id):
+    def sessions():
+        return nullcontext(session)
+
+    groups = set(query_group_ids_by_user_in_tenant(user_id, tenant_id, session_factory=sessions))
+    roles = get_user_role_by_tenant(user_id, tenant_id, session_factory=sessions)
+    return groups, has_any_role(roles, CAN_EDIT_ALL_USER_ROLES)
+
+
 def read_draft_configuration(agent_id, tenant_id, user_id, section):
     with get_db_session() as session:
         draft = _configuration_draft(session, agent_id, tenant_id, user_id, for_update=False)
+        if section == "collaborators":
+            return read_creator_collaborators(
+                session, tenant_id, user_id, agent_id, *_collaboration_scope(session, tenant_id, user_id),
+            )
         return read_direct_section(
             section, as_dict(draft), models=partial(_models, session, tenant_id), groups=partial(_groups, session, tenant_id),
         )
@@ -70,7 +88,12 @@ def read_draft_configuration(agent_id, tenant_id, user_id, section):
 
 def save_draft_configuration(agent_id, tenant_id, user_id, section, patch):
     with get_db_session() as session:
+        if section == "collaborators":
+            lock_creator_relation_graph(session, tenant_id)
         row = _configuration_draft(session, agent_id, tenant_id, user_id, for_update=True)
+        if section == "collaborators":
+            groups, elevated = _collaboration_scope(session, tenant_id, user_id)
+            return save_creator_collaborators(session, tenant_id, user_id, agent_id, groups, elevated, patch)
         changes = prepare_direct_patch(
             section, patch, as_dict(row), models=partial(_models, session, tenant_id), groups=partial(_groups, session, tenant_id),
         )
