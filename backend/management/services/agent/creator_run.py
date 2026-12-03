@@ -14,6 +14,7 @@ from contracts.agent import NL2AgentRunRequest
 from contracts.agentos import PreparedAgentCreatorRun
 from infrastructure.agent_output.creator_stream import with_creator_progress
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.nl2agent_creator_card import apply_creator_card
 from infrastructure.redis.nl2agent_state import ResourceScope
 from management.services.agent.agentos_events import iter_sse_frames
 from management.services.agent.nl2agent import (
@@ -71,72 +72,23 @@ async def prepare_nl2agent_snapshot(
 
 
 async def _apply_card_action(payload, actor, request, *, validate_only=False, apply_prompt=None):
-    """Apply the authorized user action before dispatching the next creator run."""
-    from contracts.nl2agent_resources import ResourceCardAction
     from management.services.agent.authorization import require_agent_draft_edit
-    from services.nl2agent_state_service import ResourceScope, ResourceStateError
+    from services.nl2agent_prompt_service import apply_action
+    from services.nl2agent_resource_flow import apply_card_action
 
-    if _parse_nl2agent_card_action_agent_id(request.query) is None:
-        return payload, []
-    action = json.loads(request.query)
-    data = action.get("result")
-    scope = ResourceScope(actor.tenant_id, actor.user_id, payload.agent_id,
-                          str(payload.conversation_id or ""), payload.run_id)
-    require_agent_draft_edit(agent_id=payload.agent_id, tenant_id=actor.tenant_id, user_id=actor.user_id)
-    frames = []
-    resume = getattr(request, "_resume_confirmed_requirements", False)
-    prompt_scope = None
-    if action.get("subtype") == "prompt_generation":
-        from services.nl2agent_prompt_service import apply_action
-        if not scope.conversation_id:
-            raise ResourceStateError("prompt_card_stale")
-        result = await (apply_prompt or apply_action)(scope, action.get("action"), data, resume_confirmation=resume)
-        if result["saved"]:
-            frames.append({"type": "nl2a_state", "content": json.dumps({
-                "event": "agent_draft_fields_saved", "agent_id": payload.agent_id, "updated_fields": ["prompt"],
-            })})
-        frames.append({"type": "nl2a", "content": json.dumps(result["card"], ensure_ascii=False)})
-        if not result["resume"]:
-            return None, frames
-        payload = payload.model_copy(update={"generation_stage": "finalize"})
-        query = ("The runtime has applied the exact prompt approved by the user. Do not regenerate or save prompt. "
-                 "Continue the original full-generation task: save greeting_message and example_questions, "
-                 "then call nl2a_validate_agent_generation_complete and report its actual result.")
-    elif action.get("subtype") in {"installed_resource_binding", "local_mcp_recommendation", "suggested_resource_installation"}:
-        raise ResourceStateError("resource_card_stale")
-    elif isinstance(data, dict) and ("card_id" in data or "state_version" in data):
-        from services.nl2agent_resource_flow import apply_card_action
-        if not scope.conversation_id:
-            raise ResourceStateError("resource_state_expired")
-        try:
-            parsed = ResourceCardAction.model_validate(data)
-        except ValueError as exc:
-            raise ResourceStateError("invalid_resource_action") from exc
-        result = await apply_card_action(scope, action.get("subtype"), action.get("action"), parsed,
-                                         resume_confirmation=resume, validate_only=validate_only)
-        if validate_only:
-            return payload, []
-        if result.get("card") is not None:
-            frames.append({"type": "nl2a", "content": json.dumps(result["card"], ensure_ascii=False)})
-            return None, frames
-        if result.get("purpose") == "generate":
-            verification_pending = result.get("next_step") == "verify_resources"
-            payload = payload.model_copy(update={
-                "resource_pending": verification_pending,
-                "generation_stage": "verify_resources" if verification_pending else "generate_prompt",
-            })
-            if not verification_pending:
-                prompt_scope = scope
-        query = "Continue from the resource action accepted by the runtime. Accepted resource action: " + json.dumps(result)
-    else:
-        return payload, frames
-    context = await build_verified_bound_resources_context(
-        agent_id=payload.agent_id, user_id=actor.user_id, tenant_id=actor.tenant_id,
-        prompt_scope=prompt_scope,
+    async def authorize(scope):
+        require_agent_draft_edit(agent_id=scope.agent_id, tenant_id=scope.tenant_id, user_id=scope.user_id)
+
+    async def bound_context(scope, *, prompt_scope):
+        context = await build_verified_bound_resources_context(
+            agent_id=scope.agent_id, user_id=scope.user_id, tenant_id=scope.tenant_id, prompt_scope=prompt_scope,
+        )
+        return context.content["text"]
+
+    return await apply_creator_card(
+        payload, actor, request, authorize=authorize, apply_prompt=apply_prompt or apply_action,
+        apply_resources=apply_card_action, bound_context=bound_context, validate_only=validate_only,
     )
-    return payload.model_copy(update={
-        "input": payload.input.model_copy(update={"query": query}), "bound_resources": context.content["text"],
-    }), frames
 
 
 async def create_nl2agent_stream(

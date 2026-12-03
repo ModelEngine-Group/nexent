@@ -18,11 +18,14 @@ from contracts.nl2agent_resources import (
     VerificationCheck,
 )
 from infrastructure import nl2agent_resource_flow as flow
+from infrastructure.nl2agent_binding_facts import verified_binding_facts
 from infrastructure.nl2agent_resource_recommendation import Nl2AgentResourceError, recommend_installed_resources
 from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY
 from infrastructure.rdb.nl2agent_binding_records import read_creator_binding_records, read_creator_catalog_records
 from infrastructure.rdb.nl2agent_drafts import authorize_creator_draft
-from infrastructure.rdb.nl2agent_installable_records import read_creator_repository_mcp_states
+from infrastructure.rdb.nl2agent_installable_records import (
+    read_creator_repository_mcp_states, read_visible_creator_repository_mcps,
+)
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from runtime.agentos.nl2agent_catalog import load_installable_catalog, project_creator_catalog
 
@@ -71,6 +74,55 @@ async def _recommend_installed(scope, candidates, recommended, catalog, binding_
     )
 
 
+def _sources():
+    return flow.ResourceSources(_installed, _installable, _mcp_status, _recommend_installed)
+
+
+async def _visible_repository_mcps(scope, refs):
+    if not refs:
+        return {}
+    ids = {int(ref.split(":", 1)[1]) for ref in refs}
+    records = await _read(scope, "visible-repository-mcps", read_visible_creator_repository_mcps, ids)
+    visible = {}
+    for row in records:
+        visible.setdefault(f"tenant_mcp_repository:{row['market_id']}", []).append(row)
+    return visible
+
+
+async def _bound_refs(scope):
+    records = await _read(scope, "resource-bindings", read_creator_binding_records)
+    catalog = await run_blocking(
+        "nl2agent-project-bound-catalog", project_creator_catalog, records, scope.tenant_id,
+        lane="control-io", owner="runtime",
+    )
+    facts = verified_binding_facts(catalog, records["tools"], records["skills"])
+    return {f'{item["resource_type"]}:{item["resource_id"]}' for item in facts}
+
+
+async def apply_resource_card(scope, subtype, action, data, *, resume_confirmation=False, validate_only=False):
+    sources = _sources()
+
+    async def check_batch(scope, state):
+        return await flow._authorized_batch_result(scope, state, sources=sources)
+
+    async def recheck(scope, state, edits):
+        return await flow.repository_tools_to_recheck(
+            scope, state, edits, visible_mcps=_visible_repository_mcps, installed=sources.installed,
+        )
+
+    async def continued(scope, state, action):
+        async def show(scope):
+            return await flow.show_card(scope, sources=sources)
+
+        return await flow.continue_confirmed_requirements(scope, state, action, card_for_scope=show)
+
+    return await flow.apply_card_action(
+        scope, subtype, action, data, authorized_batch=check_batch, repository_rechecks=recheck,
+        bound_refs=_bound_refs, continue_requirements=continued,
+        resume_confirmation=resume_confirmation, validate_only=validate_only,
+    )
+
+
 def _error(code, retryable=False):
     return {"status": "error", "code": code, "retryable": retryable}
 
@@ -80,8 +132,7 @@ async def _run(scope: ResourceScope, operation, *args):
         if not scope.run_id or not scope.conversation_id:
             raise ResourceStateError("invalid_resource_context")
         await _read(scope, "authorize-resource-tool", authorize_creator_draft)
-        sources = flow.ResourceSources(_installed, _installable, _mcp_status, _recommend_installed)
-        return True, await operation(scope, *args, sources=sources)
+        return True, await operation(scope, *args, sources=_sources())
     except flow.VerificationBatchRetry as exc:
         return False, {**exc.result, **_error(exc.code, exc.retryable), "next_step": "verify_resources"}
     except (ResourceStateError, Nl2AgentResourceError) as exc:

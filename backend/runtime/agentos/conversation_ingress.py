@@ -11,7 +11,6 @@ from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, Response
 
-from backend.http.client import create_httpx_client
 from contracts.agentos import (
     REPLAY_COUNT_HEADER,
     AgentLegacyResume,
@@ -19,7 +18,7 @@ from contracts.agentos import (
     AgentRunReference,
     CompatibilityConversationRun,
 )
-from contracts.constants.environment import MANAGEMENT_AGENTOS_URL, NEXENT_AGENT_CORE
+from contracts.constants.environment import NEXENT_AGENT_CORE
 from contracts.errors.exceptions import (
     AgentRunConcurrencyExceededError,
     RuntimeServiceUnavailableError,
@@ -32,7 +31,6 @@ from infrastructure.agent_output.agentos_events import (
 from infrastructure.agent_output.artifacts import (
     enrich_file_uploads_with_presigned_urls,
 )
-from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.rdb.conversation_admission_state import reject_unconfirmed_turn
@@ -56,10 +54,6 @@ async def sign_outputs(task, artifacts):
     return await run_blocking(
         task, enrich_file_uploads_with_presigned_urls, artifacts, lane="control-io", owner="runtime",
     )
-
-
-def _management_client():
-    return AgentOSClient(MANAGEMENT_AGENTOS_URL, create_httpx_client)
 
 
 async def _reject_turn(reference, actor):

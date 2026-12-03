@@ -21,36 +21,45 @@ async def with_creator_progress(frames, scope, *, owner):
 
     from infrastructure.redis.nl2agent_retrieval_progress import clear_progress, read_progress
 
+    # The source may open a context manager that uses ContextVar tokens. Keep
+    # its iteration and close in the same task while retrieval polling proceeds.
+    queue = asyncio.Queue(maxsize=1)
+
+    async def observe():
+        async with aclosing(frames):
+            async for frame in frames:
+                await queue.put(frame)
+
+    observer = asyncio.create_task(observe())
     pending = None
     sequence = 0
-    async with aclosing(frames):
-        try:
-            while True:
-                if pending is None:
-                    pending = asyncio.create_task(anext(frames))
-                done, _ = await asyncio.wait({pending}, timeout=0.3)
-                events = await run_blocking(
-                    "nl2agent-read-retrieval-progress", read_progress, scope, sequence,
-                    lane="control-io", owner=owner,
-                )
-                for event in events:
-                    sequence = event["sequence"]
-                    yield ("data: " + json.dumps({"type": "nl2a_state", "content": json.dumps(event)})).encode()
-                if not done:
-                    continue
-                try:
-                    frame = pending.result()
-                except StopAsyncIteration:
-                    return
+    try:
+        while True:
+            if pending is None:
+                pending = asyncio.create_task(queue.get())
+            await asyncio.wait({observer, pending}, timeout=0.3, return_when=asyncio.FIRST_COMPLETED)
+            events = await run_blocking(
+                "nl2agent-read-retrieval-progress", read_progress, scope, sequence,
+                lane="control-io", owner=owner,
+            )
+            for event in events:
+                sequence = event["sequence"]
+                yield ("data: " + json.dumps({"type": "nl2a_state", "content": json.dumps(event)})).encode()
+            if pending.done():
+                frame = pending.result()
                 pending = None
                 yield frame
-        finally:
-            if pending is not None:
-                pending.cancel()
-                await asyncio.gather(pending, return_exceptions=True)
-            with CancelScope(shield=True):
-                await run_blocking("nl2agent-clear-retrieval-progress", clear_progress, scope,
-                                   lane="control-io", owner=owner)
+            elif observer.done() and queue.empty():
+                await observer
+                return
+    finally:
+        observer.cancel()
+        if pending is not None:
+            pending.cancel()
+        with CancelScope(shield=True):
+            await asyncio.gather(*(task for task in (observer, pending) if task is not None), return_exceptions=True)
+            await run_blocking("nl2agent-clear-retrieval-progress", clear_progress, scope,
+                               lane="control-io", owner=owner)
 
 
 class CreatorStream:

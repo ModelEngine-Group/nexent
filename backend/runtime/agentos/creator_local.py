@@ -16,19 +16,27 @@ from contracts.errors.exceptions import (
     RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError, UnauthorizedError, WorkbenchError,
 )
 from infrastructure.agent_output.agentos_events import iter_sse_frames
+from infrastructure.agent_output.creator_history import validate_creator_card_action
 from infrastructure.agent_output.creator_stream import bind_creator_trajectory, with_creator_progress
 from infrastructure.agent_output.skill_creation import project_creation_events
 from infrastructure.nl2agent_draft_validation import (
     Nl2AgentDraftSaveError, _parse_nl2agent_card_action_agent_id, _requires_policy_clarification,
 )
+from infrastructure.nl2agent_creator_card import apply_creator_card
+from infrastructure.nl2agent_resource_recommendation import Nl2AgentResourceError
 from infrastructure.nl2agent_tool_scope import (
     NL2AgentToolScope, NL2AgentToolScopeUnavailable, close_nl2agent_tool_grant, open_nl2agent_tool_grant,
 )
 from infrastructure.rdb.creator_access import may_create_resource
+from infrastructure.rdb.creator_history import read_creator_history
+from infrastructure.rdb.nl2agent_drafts import authorize_creator_draft
+from infrastructure.rdb.system_agent_records import find_system_creator_id
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from nexent.core.concurrency import run_blocking
 from runtime.agentos.creator_snapshot import prepare_agent_creator_snapshot, prepare_skill_creator_snapshot
 from runtime.agentos.ephemeral import open_ephemeral_run
+from runtime.agentos.nl2agent_prompt import apply_creator_prompt_action, bound_resources_context
+from runtime.agentos.nl2agent_resource_tools import apply_resource_card
 
 logger = logging.getLogger(__name__)
 _COMPLETE = b"event: agentos_execution_complete\ndata: {}"
@@ -62,9 +70,33 @@ def skill_creator_stream(payload, actor):
     return project_creation_events(_skill_observer_events(payload, actor), payload.target_files)
 
 
-async def agent_creator_stream(payload, actor, *, initial_frames=()):
+def creator_card_subtype(query):
+    if _parse_nl2agent_card_action_agent_id(query) is None:
+        return None
+    return json.loads(query).get("subtype")
+
+
+async def apply_agent_creator_card(payload, actor, request, *, validate_only=False):
+    async def authorize(scope):
+        await run_blocking(
+            "creator-card-draft", authorize_creator_draft, scope.agent_id, scope.tenant_id, scope.user_id,
+            lane="control-io", owner="runtime",
+        )
+
+    async def bound_context(scope, *, prompt_scope):
+        return await bound_resources_context(prompt_scope or scope, record_prompt_basis=prompt_scope is not None)
+
+    return await apply_creator_card(
+        payload, actor, request, authorize=authorize, apply_prompt=apply_creator_prompt_action,
+        apply_resources=apply_resource_card, bound_context=bound_context, validate_only=validate_only,
+    )
+
+
+async def agent_creator_stream(payload, actor, *, initial_frames=(), request=None):
     granted = False
     try:
+        if request is not None and payload is not None:
+            payload, initial_frames = await apply_agent_creator_card(payload, actor, request)
         for frame in initial_frames:
             yield "data: " + json.dumps(frame, ensure_ascii=False) + "\n\n"
         if payload is None:
@@ -131,6 +163,22 @@ async def open_transient_creator(request, kind, actor, language):
 async def _transient_response(request, kind, actor, language):
     if kind == "agent":
         payload = await prepare_agent_creator_snapshot(request, actor, language)
+        if request.conversation_id is not None:
+            system_id = await run_blocking("creator-system-id", find_system_creator_id, "nl2agent_main",
+                                           lane="control-io", owner="runtime")
+            history = await run_blocking(
+                "creator-transient-owner", read_creator_history, request.conversation_id, actor.user_id, actor.tenant_id,
+                system_id, lane="control-io", owner="runtime",
+            ) if system_id is not None else None
+            if history is None or (history.get("target") or {}).get("id") != payload.agent_id:
+                raise PermissionError("Conversation is not an accessible creation session")
+            validate_creator_card_action(history, request.query)
+            if creator_card_subtype(request.query) == "prompt_generation":
+                payload, frames = await apply_agent_creator_card(payload, actor, request)
+                stream = agent_creator_stream(payload, actor, initial_frames=frames)
+            else:
+                stream = agent_creator_stream(payload, actor, request=request)
+            return StreamingResponse(stream, media_type="text/event-stream")
         action = json.loads(request.query) if _parse_nl2agent_card_action_agent_id(request.query) is not None else {}
         if action.get("subtype") == "prompt_generation":
             raise ResourceStateError("prompt_card_stale")
@@ -157,7 +205,7 @@ async def open_creator_response(request, kind, actor, open_response):
     try:
         await authorize_creator_request(request, kind, actor)
         return await open_response()
-    except ResourceStateError as exc:
+    except (ResourceStateError, Nl2AgentResourceError) as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "retryable": exc.retryable}) from exc
     except AgentRunAlreadyActiveError as exc:
         raise HTTPException(status_code=409, detail={"code": "CREATOR_RUN_ACTIVE"}) from exc

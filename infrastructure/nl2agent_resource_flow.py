@@ -21,6 +21,7 @@ from contracts.nl2agent_resources import (
     RequirementEdit,
     RequirementInput,
     ResourcePurpose,
+    ResourceCardAction,
     VerificationCheck,
 )
 from infrastructure import nl2agent_semantic_retrieval as semantic
@@ -31,6 +32,7 @@ from infrastructure.redis.nl2agent_state import (
     ResourceStateError,
     issue_card,
     read_resource_state,
+    require_current_card,
     require_current_run,
     update_resource_state,
 )
@@ -681,3 +683,156 @@ async def show_card(scope: ResourceScope, *, sources: ResourceSources) -> dict |
 
     updated = await update_resource_state(scope, publish)
     return {**card_payload(scope, updated, rows), "resources": resources}
+
+
+async def repository_tools_to_recheck(
+    scope: ResourceScope, state: ResourceState, edits: list[RequirementEdit], *, visible_mcps, installed,
+) -> dict[str, list[str]]:
+    """Resume coverage for unchanged rows when actual tools from a verified MCP appear."""
+    retained = {edit.requirement_id: edit.query for edit in edits}
+    refs_by_requirement = {
+        row["requirement_id"]: [
+            item["candidate_ref"] for item in row["installable_resources"]
+            if item["source"] == "TENANT_MCP_REPOSITORY"
+        ]
+        for row in coverage_rows(state)
+        if retained.get(row["requirement_id"]) == row["query"]
+    }
+    records = await visible_mcps(scope, {ref for refs in refs_by_requirement.values() for ref in refs})
+    enabled_names = {
+        ref: {record["mcp_name"] for record in group if record.get("enabled") and record.get("mcp_name")}
+        for ref, group in records.items()
+    }
+    if not any(enabled_names.values()):
+        return {}
+    catalog = await installed(scope)
+    rechecks = {}
+    for key, refs in refs_by_requirement.items():
+        names = {name for ref in refs for name in enabled_names.get(ref, ())}
+        row = state["requirements"][key]
+        tools = [
+            item for item in catalog
+            if item["source"] == "MCP_TOOL" and item.get("mcp_service_name") in names
+        ]
+        candidates = _rank(key, row["query"], tools, search_query=row.get("search_query"), minimum_score=0,
+                           search_queries=row.get("search_queries"))
+        preferred = [item["candidate_ref"] for item in candidates]
+        previous = {item["candidate_ref"] for item in row.get("installed", [])}
+        if any(ref not in previous for ref in preferred):
+            rechecks[key] = preferred
+    return rechecks
+
+
+async def apply_card_action(
+    scope: ResourceScope, subtype: str, action: str, data: ResourceCardAction, *, resume_confirmation: bool = False,
+    validate_only: bool = False, authorized_batch, repository_rechecks, bound_refs, continue_requirements,
+) -> dict:
+    if subtype != "requirement_resources":
+        raise ResourceStateError("resource_card_stale")
+    if action == "return_requirements":
+        raise ResourceStateError("invalid_resource_action")
+    if action in {"continue", "retry_generation"}:
+        current_state = await read_resource_state(scope)
+        if current_state and current_state.get("purpose") == "recommend":
+            raise ResourceStateError("invalid_resource_action")
+    if subtype == "requirement_resources" and action == "retry_generation":
+        def retry(current):
+            if not current or current["conversation_id"] != scope.conversation_id or current["card"] is not None:
+                raise ResourceStateError("resource_card_stale")
+            if current.get("continuation") != {"id": data.card_id, "version": data.state_version}:
+                raise ResourceStateError("resource_card_stale")
+            return {**current, "run_id": scope.run_id}
+
+        if validate_only:
+            retry(await read_resource_state(scope))
+            return {"validated": True}
+        updated = await update_resource_state(scope, retry)
+        return {"purpose": updated["purpose"], "action": "continue", "retry_prompt": True,
+                "confirmed_requirements": updated.get("confirmed_requirements", [])}
+    state = await read_resource_state(scope)
+    if (
+        resume_confirmation and action == "confirm_requirements"
+        and subtype == "requirement_resources"
+        and state and state["card"] is None
+    ):
+        def resume(current):
+            # The creator has already matched the exact retry to the most recent failed turn.
+            if (not current or current["conversation_id"] != scope.conversation_id
+                    or current["version"] != data.state_version + 1 or current["card"] is not None):
+                raise ResourceStateError("resource_card_stale")
+            return {**current, "run_id": scope.run_id}
+
+        if validate_only:
+            resume(state)
+            return {"validated": True}
+        updated = await update_resource_state(scope, resume)
+        return await continue_requirements(scope, updated, action)
+
+    state = require_current_card(state, scope, subtype, data)
+    rechecks = (
+        await repository_rechecks(scope, state, data.requirements)
+        if action == "confirm_requirements" and data.requirements else {}
+    )
+    if subtype == "requirement_resources" and action == "continue":
+        await authorized_batch(scope, state)
+        if any("accepted" not in row or row.get("needs_link_verification") for row in state["requirements"].values()):
+            raise ResourceStateError("verification_incomplete")
+        if data.selected_resource_refs is None:
+            raise ResourceStateError("invalid_resource_action")
+        rows = coverage_rows(state)
+        allowed = {item["candidate_ref"] for row in rows for item in row["covered_resources"]}
+        actual = await bound_refs(scope)
+        confirmed_requirements = [
+            {"query": row["query"], "required": row["required"],
+             "bound": any(item["candidate_ref"] in actual for item in row["covered_resources"])}
+            for row in rows
+        ]
+        selected = set(data.selected_resource_refs)
+        if not selected <= allowed or not selected <= actual:
+            raise ResourceStateError("binding_not_ready")
+        if any(not row["bound"] for row in confirmed_requirements):
+            raise ResourceStateError("required_resource_not_bound")
+
+    def accept(current):
+        current = require_current_card(current, scope, subtype, data)
+        current = {**current, "run_id": scope.run_id}
+        if subtype == "requirement_resources" and action == "confirm_requirements":
+            if data.requirements is None:
+                raise ResourceStateError("invalid_resource_action")
+            current = apply_requirement_edits(current, data.requirements)
+            for key, refs in rechecks.items():
+                row = current["requirements"][key]
+                row["repository_tool_refs"] = refs
+                for field in ("accepted", "installed", "installable"):
+                    row.pop(field, None)
+        elif subtype == "requirement_resources" and action == "use_recommendation":
+            if current["purpose"] != "recommend":
+                raise ResourceStateError("invalid_resource_action")
+            current = {**current, "purpose": "bind"}
+        elif subtype == "requirement_resources" and action == "continue":
+            current = {**current, "continuation": {"id": data.card_id, "version": data.state_version},
+                       "confirmed_requirements": confirmed_requirements}
+        elif action != "continue":
+            raise ResourceStateError("invalid_resource_action")
+        return {**current, "previous_card_id": data.card_id, "card": None, "submitted_batches": {}, "version": current["version"] + 1}
+
+    if validate_only:
+        accept(state)
+        return {"validated": True}
+    updated = await update_resource_state(scope, accept)
+    if action in {"confirm_requirements", "use_recommendation"}:
+        return await continue_requirements(scope, updated, action)
+    return {"purpose": updated["purpose"], "action": action,
+            **({"confirmed_requirements": updated["confirmed_requirements"]} if action == "continue" else {})}
+
+
+async def continue_confirmed_requirements(scope: ResourceScope, state: ResourceState, action: str, *, card_for_scope) -> dict:
+    if any("accepted" not in row for row in state["requirements"].values()):
+        return {"purpose": state["purpose"], "action": action, "next_step": "verify_resources"}
+    card = await card_for_scope(scope)
+    if card is not None:
+        return {"card": card}
+    if state["purpose"] == "generate":
+        return {"purpose": "generate", "action": action, "confirmed_requirements": [],
+                "next_step": "generate_prompt"}
+    return {"purpose": state["purpose"], "action": action}

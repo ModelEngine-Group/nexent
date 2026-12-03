@@ -1,30 +1,19 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Public Creator endpoints run their workers inside Runtime."""
 
-from contextlib import aclosing
-from uuid import uuid4
-
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
-from redis.exceptions import RedisError
-from starlette.responses import JSONResponse
 
 from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest
 from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentOperation
-from contracts.creator_ingress import CreatorIngressRequest, CreatorPromptAction
-from contracts.errors.exceptions import (
-    AgentDraftEditError, RuntimeCoordinationUnavailableError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError,
-)
+from contracts.creator_ingress import CreatorPromptAction
+from contracts.errors.exceptions import AgentDraftEditError
 from gateway.identity.context import trusted_identity
-from infrastructure.agent_output.stream import ClosingStreamingResponse
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.redis.creator_ingress import creator_stream_bus
-from runtime.agentos.conversation_ingress import _management_client
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
-from runtime.agentos.creator_ingress import start_creator_observation
 from runtime.agentos.creator_local import open_transient_creator
 from runtime.agentos.creator_resume import open_creator_resume
-from runtime.agentos.creator_turn import open_persisted_skill
+from runtime.agentos.creator_turn import open_persisted_creator
 from runtime.agentos.nl2agent_prompt import apply_creator_prompt_action
 
 router = APIRouter()
@@ -38,47 +27,9 @@ async def _create(creation, kind, resume):
     language = identity.get("language") or "zh"
     if resume or creation.resume_message_id is not None:
         return await open_creator_resume(creation, kind, actor)
-    if kind == "skill":
-        if creation.persist_history:
-            return await open_persisted_skill(creation, actor, language)
-        return await open_transient_creator(creation, kind, actor, language)
-    if not creation.persist_history and creation.conversation_id is None:
-        return await open_transient_creator(creation, kind, actor, language)
-    bridge_id = uuid4().hex
-    producer = None
-    try:
-        async with creator_stream_bus(bridge_id, actor) as bus:
-            await bus.mark_writer(preparing=True)
-        producer = start_creator_observation(bridge_id, actor)
-        payload = CreatorIngressRequest(
-            bridge_id=bridge_id,
-            kind=kind,
-            request=creation.model_dump(mode="json", exclude_unset=True),
-            language=language,
-        )
-        projection = await _management_client().project_creator_run(payload, actor.user_id, actor.tenant_id)
-    except (RedisError, RuntimeCoordinationUnavailableError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError):
-        if producer is not None:
-            producer.cancel()
-        return JSONResponse(
-            status_code=503, headers={"Retry-After": "1"},
-            content={
-                "code": "RUNTIME_COORDINATION_UNAVAILABLE",
-                "message": "Runtime coordination is unavailable.", "retryable": True,
-            },
-        )
-
-    if producer is not None and projection.status_code != 200:
-        producer.cancel()
-
-    async def frames():
-        async with aclosing(projection.body_iterator) as upstream:
-            async for frame in upstream:
-                yield frame
-
-    return ClosingStreamingResponse(
-        frames(), status_code=projection.status_code, headers=projection.headers, background=projection.background,
-    )
+    if creation.persist_history:
+        return await open_persisted_creator(creation, kind, actor, language)
+    return await open_transient_creator(creation, kind, actor, language)
 
 
 @router.post("/agent/nl2agent/run")

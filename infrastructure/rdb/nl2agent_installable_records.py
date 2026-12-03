@@ -92,19 +92,22 @@ def read_creator_installable_records(agent_id: int, tenant_id: str, user_id: str
         )
 
 
-def read_creator_repository_mcp_states(agent_id: int, tenant_id: str, user_id: str, market_ids: set[int]):
+def read_visible_creator_repository_mcps(agent_id: int, tenant_id: str, user_id: str, market_ids: set[int]):
     with get_db_session() as session:
         _owned_editable_draft(session, agent_id, tenant_id, user_id)
         groups = query_group_ids_by_user_in_tenant(user_id, tenant_id, session_factory=lambda: nullcontext(session))
         mcp = McpRecord
         rows = session.execute(select(
-            mcp.market_id, mcp.enabled, mcp.created_by, mcp.user_id, mcp.group_ids, mcp.ingroup_permission,
+            mcp.market_id, mcp.mcp_name, mcp.enabled, mcp.created_by, mcp.user_id, mcp.group_ids, mcp.ingroup_permission,
         ).where(
             mcp.market_id.in_(market_ids), mcp.tenant_id == tenant_id, mcp.delete_flag != "Y",
         )).mappings()
-        records = filter_visible_mcp_records([dict(row) for row in rows], user_id, [str(group) for group in groups])
+        return filter_visible_mcp_records([dict(row) for row in rows], user_id, [str(group) for group in groups])
+
+
+def read_creator_repository_mcp_states(agent_id: int, tenant_id: str, user_id: str, market_ids: set[int]):
     statuses = {}
-    for record in records:
+    for record in read_visible_creator_repository_mcps(agent_id, tenant_id, user_id, market_ids):
         ref = f"tenant_mcp_repository:{record['market_id']}"
         if record.get("enabled"):
             statuses[ref] = "installed"

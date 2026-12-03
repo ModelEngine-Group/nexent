@@ -8,6 +8,7 @@ from sqlalchemy import func, insert, select, update
 
 from contracts.agent import WorkbenchSessionConfig
 from infrastructure.rdb.agent_execution import require_execution_assistant
+from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_message_write import (
@@ -147,7 +148,7 @@ def stage_runtime_creator_turn(
     binding_target = expected_target != target
     with get_db_session() as session:
         if binding_target:
-            if retrying or expected_target is not None or target is None:
+            if retrying or target is None:
                 raise ValueError("Cannot change this creation target")
             lock_creator_history(session, user_id, executor_id, target)
         lock_conversation_limit_scope(session, f"conversation-turn-limit:{conversation_id}")
@@ -158,6 +159,12 @@ def stage_runtime_creator_turn(
         if conversation.target != expected_target:
             raise ValueError("Creator target changed during preparation")
         if binding_target:
+            if expected_target is not None:
+                states = session.scalars(select(AgentInfo.delete_flag).where(
+                    AgentInfo.tenant_id == tenant_id, AgentInfo.agent_id == expected_target["id"],
+                )).all() if expected_target["type"] == "agent" else []
+                if not states or any(flag != "Y" for flag in states):
+                    raise ValueError("Conversation already has another target")
             conversation.target = target
             conversation.updated_by = user_id
             touch_conversation_activity(session, conversation_id, user_id)

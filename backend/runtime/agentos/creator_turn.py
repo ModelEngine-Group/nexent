@@ -40,8 +40,10 @@ from nexent.core.concurrency import ThreadManagerError, run_blocking
 from nexent.core.model_service.profiles.protocol_parameters import without_outlet_token_limits
 from nexent.core.models.sampling import without_unset_sampling
 from nexent.monitor import AgentRunMetadata
-from runtime.agentos.creator_local import open_creator_response, skill_creator_stream
-from runtime.agentos.creator_snapshot import prepare_skill_creator_snapshot
+from runtime.agentos.creator_local import (
+    agent_creator_stream, apply_agent_creator_card, creator_card_subtype, open_creator_response, skill_creator_stream,
+)
+from runtime.agentos.creator_snapshot import prepare_agent_creator_snapshot, prepare_skill_creator_snapshot
 from runtime.thread_management import agent_stream_producer_tasks, channel_cleanup_tasks
 
 logger = logging.getLogger(__name__)
@@ -184,7 +186,7 @@ async def _produce(source, metadata, turn, key, run_id, durable, channel, starte
         await asyncio.shield(settlement)
 
 
-async def _prepare_skill(request, actor, language, executor_id, history, run_id):
+def _apply_history(request, history, run_id):
     saved = (history or {}).get("model_parameter_preferences") or {}
     request.__dict__["_runtime_model_parameter_preferences"] = {
         key: without_unset_sampling(without_outlet_token_limits(values)) if isinstance(values, dict) else values
@@ -196,23 +198,48 @@ async def _prepare_skill(request, actor, language, executor_id, history, run_id)
     if history is not None:
         retrying = request.retry_user_message_id is not None or request.retry_message_index is not None
         if retrying:
-            source, _ = creator_retry_turn(
+            source, assistant_index = creator_retry_turn(
                 history["message_records"], request.query, request.minio_files,
                 request.retry_user_message_id, request.retry_message_index,
             )
             retry_index = source["message_index"]
+            last = history["message_records"][-1]
+            request.__dict__["_resume_confirmed_requirements"] = (
+                last["role"] == "assistant" and last["message_index"] == assistant_index
+                and last["status"] in {"failed", "stopped"}
+            )
         else:
             retry_index = None
             validate_creator_card_action(history, request.query)
         request.history = creator_history_context(history, retry_index)
-    payload = await _io("nl2skill-prepare", prepare_skill_creator_snapshot, request, actor, language)
+
+
+async def _prepare_snapshot(request, kind, actor, language, executor_id):
+    if kind == "agent":
+        payload = await prepare_agent_creator_snapshot(request, actor, language)
+    else:
+        payload = await _io("nl2skill-prepare", prepare_skill_creator_snapshot, request, actor, language)
     return payload.model_copy(update={"system_agent": AgentVersionReference(agent_id=executor_id, version_no=0)})
 
 
-async def _admit_skill(request, actor, language):
+async def _prepare_stream(payload, request, kind, actor):
+    if kind == "skill":
+        return skill_creator_stream(payload, actor)
+    payload = payload.model_copy(update={"conversation_id": request.conversation_id})
+    subtype = creator_card_subtype(request.query)
+    if subtype == "prompt_generation":
+        payload, frames = await apply_agent_creator_card(payload, actor, request)
+        return agent_creator_stream(payload, actor, initial_frames=frames)
+    if subtype in {"requirement_resources", "installed_resource_binding", "local_mcp_recommendation",
+                   "suggested_resource_installation"}:
+        await apply_agent_creator_card(payload, actor, request, validate_only=True)
+    return agent_creator_stream(payload, actor, request=request)
+
+
+async def _admit(request, kind, actor, language):
     request = request.model_copy()
     user_id, tenant_id = actor.user_id, actor.tenant_id
-    scope, run_id = "nl2skill_main", uuid4().hex
+    scope, run_id = f"nl2{kind}_main", uuid4().hex
     coordinated = environment.NEXENT_RECOVERY_MODE == "fixed_replicas"
     if coordinated and not state.enabled:
         raise RuntimeCoordinationUnavailableError("Creator Redis coordination is unavailable")
@@ -223,7 +250,7 @@ async def _admit_skill(request, actor, language):
     if request_key and not await _claim_request(request_key):
         raise AgentRunAlreadyActiveError("Creator request was already accepted")
 
-    key = durable = turn = channel = None
+    key = durable = turn = channel = source = None
     redis_claimed = False
     try:
         history = None
@@ -232,15 +259,24 @@ async def _admit_skill(request, actor, language):
             if history is None:
                 raise PermissionError("Conversation is not an accessible creation session")
         stored_target = (history or {}).get("target")
-        target = request.target.model_dump() if request.target is not None else stored_target
+        target = request.target.model_dump() if request.target is not None else None
+        if target is None and kind == "agent" and request.agent_id is not None:
+            target = {"type": "agent", "id": request.agent_id}
+        if target is None:
+            target = stored_target
         if target is not None:
-            if target["type"] != "skill":
+            if target["type"] != kind:
                 raise ValueError("Creator target type does not match executor")
             await _io("creator-target-access", authorize_creator_target, target, user_id, tenant_id)
-        payload = await _prepare_skill(request, actor, language, executor_id, history, run_id)
+        if kind == "agent":
+            if target is None:
+                raise ValueError("NL2Agent requires an editable Agent target")
+            request.agent_id = target["id"]
+        _apply_history(request, history, run_id)
+        payload = await _prepare_snapshot(request, kind, actor, language, executor_id)
         if history is None:
             request.conversation_id = await _io(
-                "creator-create-history", create_runtime_creator_conversation, request, kind="skill",
+                "creator-create-history", create_runtime_creator_conversation, request, kind=kind,
                 user_id=user_id, tenant_id=tenant_id, executor_id=executor_id, target=target,
             )
             stored_target = target
@@ -260,8 +296,13 @@ async def _admit_skill(request, actor, language):
         if not redis_claimed:
             raise AgentRunAlreadyActiveError("Creator conversation already has an active run")
         head = max((row["message_id"] for row in (history or {}).get("message_records", [])), default=None)
+        if kind == "agent" and creator_card_subtype(request.query) is not None:
+            current = await _io("creator-card-history", read_creator_history, key[0], user_id, tenant_id, executor_id)
+            if current is None or current["target"] != target or current["message_records"] != (history or {}).get("message_records", []):
+                raise ValueError("Creator history changed before applying the card")
+        source = await _prepare_stream(payload, request, kind, actor)
         turn = await _io(
-            "creator-stage-turn", stage_runtime_creator_turn, request, kind="skill", user_id=user_id,
+            "creator-stage-turn", stage_runtime_creator_turn, request, kind=kind, user_id=user_id,
             tenant_id=tenant_id, executor_id=executor_id, target=target, expected_target=stored_target,
             expected_head=head, execution_identity=durable,
         )
@@ -275,6 +316,8 @@ async def _admit_skill(request, actor, language):
         channel.durable_replay = coordinated
     except BaseException:
         try:
+            if source is not None:
+                await source.aclose()
             if turn is not None:
                 await _io("creator-fail-message", checkpoint_creator_message, turn.assistant_message_id,
                           key[0], user_id, [], "", "failed", tenant_id=tenant_id, execution_identity=durable)
@@ -293,10 +336,10 @@ async def _admit_skill(request, actor, language):
     metadata = AgentRunMetadata(
         tenant_id=tenant_id, user_id=user_id, agent_id=executor_id, conversation_id=key[0], query=request.query,
         is_debug=False, extra_metadata={"app_version": environment.APP_VERSION, "core_type": "smolagents",
-                                       "creator_mode": "nl2skill", "trajectory_source_message_id": str(turn.source_message_id)},
+                                       "creator_mode": f"nl2{kind}", "trajectory_source_message_id": str(turn.source_message_id)},
     )
     started = asyncio.Event()
-    task = asyncio.create_task(_produce(skill_creator_stream(payload, actor), metadata, turn, key, run_id, durable, channel, started))
+    task = asyncio.create_task(_produce(source, metadata, turn, key, run_id, durable, channel, started))
     _active[key] = (run_id, task)
     agent_stream_producer_tasks.add(task)
     task.add_done_callback(agent_stream_producer_tasks.discard)
@@ -305,13 +348,13 @@ async def _admit_skill(request, actor, language):
     return ClosingStreamingResponse(stream, media_type="text/event-stream", headers={"conversation_id": str(key[0]), "run_id": run_id})
 
 
-async def open_persisted_skill(request, actor, language):
+async def open_persisted_creator(request, kind, actor, language):
     async def admit():
-        task = asyncio.create_task(_admit_skill(request, actor, language))
+        task = asyncio.create_task(_admit(request, kind, actor, language))
         try:
             return await asyncio.shield(task)
         except asyncio.CancelledError:
             await asyncio.gather(task, return_exceptions=True)
             raise
 
-    return await open_creator_response(request, "skill", actor, admit)
+    return await open_creator_response(request, kind, actor, admit)

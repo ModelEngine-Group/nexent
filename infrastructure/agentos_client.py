@@ -22,7 +22,6 @@ from contracts.agentos import (
     AgentRunLookup,
     AgentRunReference,
     AgentStop,
-    BackgroundRun,
     DebugRunReference,
     AgentLegacyResume, AgentResume,
     AgentRunState,
@@ -45,14 +44,13 @@ from contracts.agentos import (
     PreparedEphemeralRun,
     PreparedEvaluationRun,
     PreparedSkillCreatorRun,
-    TrackedBackgroundResult,
     RunSpecModel,
     RuntimeRecoveryStatus,
     WorkbenchDebugSkillLookup,
 )
 from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundPreparedChat
 from contracts.northbound_a2a import NorthboundA2AResult, NorthboundA2ATask
-from contracts.creator_ingress import CreatorIngressRequest, CreatorPromptAction, CreatorPromptActionResult
+from contracts.creator_ingress import CreatorPromptAction, CreatorPromptActionResult
 from contracts.automation_ingress import (
     AutomationCancellationResult,
     AutomationManualAdmission,
@@ -244,9 +242,6 @@ class AgentOSClient:
             return CreatorPromptActionResult.model_validate(result)
         except ValidationError as exc:
             raise RuntimeServiceUnavailableError("Invalid Creator prompt action response") from exc
-
-    async def project_creator_run(self, payload: CreatorIngressRequest, user_id: str, tenant_id: str) -> StreamingResponse:
-        return await self._open_stream(ManagementOperation.PREPARE_CREATOR_RUN, payload, user_id, tenant_id)
 
     async def resume(self, request: AgentResume, user_id: str, tenant_id: str) -> StreamingResponse:
         return await self._open_stream(AgentOperation.RESUME, request, user_id, tenant_id)
