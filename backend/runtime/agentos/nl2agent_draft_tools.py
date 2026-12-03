@@ -18,14 +18,21 @@ from contracts.errors.exceptions import (
 )
 from contracts.nl2agent_configuration import PATCH_MODELS
 from contracts.nl2agent_resource_tools import (
+    UNINSTALLED_RESOURCE_SOURCES,
+    RecommendResourcesInput,
+    RecommendResourcesOutput,
     SearchInstalledResourcesInput,
+    SearchUninstalledResourcesInput,
     _dump_resource_search_input_error,
     _dump_resource_tool_error,
     build_nl2a_wrapper,
 )
 from nexent.core.concurrency import ManagedTaskSpec, run_blocking
 from pydantic import ValidationError
-from runtime.agentos.nl2agent_catalog import project_creator_catalog
+from runtime.agentos.nl2agent_catalog import (
+    load_installable_catalog,
+    project_creator_catalog,
+)
 from runtime.agentos.nl2agent_prompt import (
     propose_creator_prompt,
     read_generation_context,
@@ -50,6 +57,10 @@ from infrastructure.nl2agent_draft_validation import (
 )
 from infrastructure.nl2agent_receipt import extract_nl2agent_receipt
 from infrastructure.nl2agent_resource_ranking import _rank_resource_catalog
+from infrastructure.nl2agent_resource_recommendation import (
+    Nl2AgentResourceError,
+    recommend_installable_resources,
+)
 from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY
 from infrastructure.nl2agent_tool_scope import (
     NL2AgentToolScope,
@@ -75,6 +86,8 @@ _TIMEOUT_SECONDS = 180
 _ARGUMENTS = {
     "wrapper": ({"subtype"}, {"questions", "resource_result"}),
     "search_installed_resources": ({"requirements"}, set()),
+    "search_uninstalled_resources": ({"requirements"}, {"exclude_refs"}),
+    "recommend_resources": ({"candidates", "recommended_refs"}, set()),
     "validate_agent_generation_complete": (set(), set()),
     "save_agent_draft_fields": ({"fields"}, set()),
     "read_generation_context": (set(), {"goal"}),
@@ -85,7 +98,13 @@ _ARGUMENTS = {
 
 def handles_draft_tool(call: NL2AgentToolCall) -> bool:
     if call.tool == "wrapper":
-        return call.arguments.get("subtype") == "requirement_clarification"
+        return call.arguments.get("subtype") in ("requirement_clarification", "suggested_resource_installation")
+    if call.tool == "recommend_resources":
+        candidates = call.arguments.get("candidates")
+        if not isinstance(candidates, list):
+            return False
+        return any(isinstance(candidate, dict) and isinstance(candidate.get("source"), str)
+                   and candidate["source"] in UNINSTALLED_RESOURCE_SOURCES for candidate in candidates)
     if call.tool in {"read_agent_configuration", "save_agent_configuration"}:
         section = call.arguments.get("section")
         return isinstance(section, str) and (section in DIRECT_SECTIONS or section in {"collaborators", "tags"})
@@ -270,16 +289,74 @@ async def _search_installed_resources(scope: NL2AgentToolScope, requirements) ->
         return _dump_resource_tool_error("resource_search_failed", retryable=True)
 
 
-async def _clarification_card(scope: NL2AgentToolScope, arguments: dict) -> dict | str:
+async def _read_installable_catalog(scope: NL2AgentToolScope) -> list[dict]:
+    return await _draft_io("nl2agent-installable-catalog", load_installable_catalog,
+                           scope.agent_id, scope.tenant_id, scope.user_id)
+
+
+async def _search_uninstalled_resources(scope: NL2AgentToolScope, requirements, exclude_refs=None) -> dict:
     try:
-        await _draft_io("nl2agent-clarification-draft", authorize_creator_draft,
-                        scope.agent_id, scope.tenant_id, scope.user_id)
+        payload = SearchUninstalledResourcesInput(requirements=requirements, exclude_refs=exclude_refs or [])
+    except ValidationError as exc:
+        return _dump_resource_search_input_error(exc)
+    try:
+        catalog = await _read_installable_catalog(scope)
+        excluded = set(payload.exclude_refs)
+        return _rank_resource_catalog(
+            requirements=payload.requirements,
+            catalog=[item for item in catalog if item["candidate_ref"] not in excluded],
+        ).model_dump(mode="json")
+    except AgentDraftEditError as exc:
+        return _dump_resource_tool_error(exc.code, retryable=False)
+    except (PermissionError, UnauthorizedError):
+        return _dump_resource_tool_error("unauthorized", retryable=False)
+    except Exception:
+        logger.exception("Runtime could not search installable NL2Agent resources")
+        return _dump_resource_tool_error("resource_search_failed", retryable=True)
+
+
+async def _recommend_installable_resources(scope: NL2AgentToolScope, candidates, recommended_refs) -> dict:
+    try:
+        payload = RecommendResourcesInput(candidates=candidates, recommended_refs=recommended_refs)
+    except ValidationError:
+        return _dump_resource_tool_error("invalid_candidates", retryable=False)
+    try:
+        if any(candidate.source not in UNINSTALLED_RESOURCE_SOURCES for candidate in payload.candidates):
+            raise Nl2AgentResourceError("invalid_candidates")
+        catalog = await _read_installable_catalog(scope)
+        return recommend_installable_resources(catalog, payload.candidates, payload.recommended_refs).model_dump(mode="json")
+    except AgentDraftEditError as exc:
+        return _dump_resource_tool_error(exc.code, retryable=False)
+    except Nl2AgentResourceError as exc:
+        return _dump_resource_tool_error(exc.code, retryable=exc.retryable)
+    except (PermissionError, UnauthorizedError):
+        return _dump_resource_tool_error("unauthorized", retryable=False)
+    except Exception:
+        logger.exception("Runtime could not resolve installable NL2Agent resources")
+        return _dump_resource_tool_error("resource_resolution_failed", retryable=True)
+
+
+async def _wrapper_card(scope: NL2AgentToolScope, arguments: dict) -> dict | str:
+    try:
+        if arguments["subtype"] == "requirement_clarification":
+            await _draft_io("nl2agent-clarification-draft", authorize_creator_draft,
+                            scope.agent_id, scope.tenant_id, scope.user_id)
+        else:
+            catalog = await _read_installable_catalog(scope)
     except AgentDraftEditError as exc:
         return _error(exc.code)
     except (PermissionError, UnauthorizedError):
         return _error("unauthorized")
 
-    output = build_nl2a_wrapper(agent_id=scope.agent_id, **arguments)
+    resource_result = arguments.get("resource_result")
+    if arguments["subtype"] == "suggested_resource_installation":
+        supplied = RecommendResourcesOutput.model_validate(resource_result)
+        candidates = [item.candidate for item in supplied.resources]
+        if not candidates or any(candidate.source not in UNINSTALLED_RESOURCE_SOURCES for candidate in candidates):
+            raise ValueError("invalid resources for suggested_resource_installation")
+        selected = [item.candidate.candidate_ref for item in supplied.resources if item.recommendation == "recommended"]
+        resource_result = recommend_installable_resources(catalog, candidates, selected)
+    output = build_nl2a_wrapper(arguments["subtype"], scope.agent_id, resource_result, arguments.get("questions"))
     converted = extract_nl2agent_receipt(output, scope.run_id, scope.conversation_id, card=True)
     if converted is None:
         return output
@@ -297,11 +374,15 @@ async def execute_draft_tool(call: NL2AgentToolCall, actor: ServicePrincipal) ->
     if scope is None:
         return None
     if call.tool == "wrapper":
-        return await _clarification_card(scope, call.arguments)
+        return await _wrapper_card(scope, call.arguments)
     if call.tool in {"read_agent_configuration", "save_agent_configuration"}:
         return await _configuration_tool(scope, call)
     if call.tool == "search_installed_resources":
         return await _search_installed_resources(scope, call.arguments["requirements"])
+    if call.tool == "search_uninstalled_resources":
+        return await _search_uninstalled_resources(scope, **call.arguments)
+    if call.tool == "recommend_resources":
+        return await _recommend_installable_resources(scope, **call.arguments)
     if call.tool == "read_generation_context":
         return await _generation_context(scope, call.arguments.get("goal", "prompt"))
     if call.tool == "save_agent_draft_fields":

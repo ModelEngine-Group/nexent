@@ -6,7 +6,6 @@ import json
 import logging
 import unicodedata
 from typing import Any
-from urllib.parse import quote
 
 from rapidfuzz import fuzz
 
@@ -22,7 +21,7 @@ from infrastructure.nl2agent_binding_facts import (
     verified_binding_facts,
 )
 from infrastructure.nl2agent_catalog import (
-    _flatten_resource_text,
+    _flatten_resource_text as _flatten_resource_text,
     _normalize_labels,
     build_creator_catalog,
     is_recommendable_tool,
@@ -35,12 +34,21 @@ from infrastructure.nl2agent_draft_validation import (
     validate_draft_completion,
     validate_draft_patch,
 )
+from infrastructure.nl2agent_installable_catalog import (
+    _redact_installation_snapshot as _redact_installation_snapshot,
+    project_installable_catalog,
+)
 from infrastructure.nl2agent_resource_ranking import (
     MINIMUM_RESOURCE_SCORE as MINIMUM_RESOURCE_SCORE,
     _normalize_search_text as _normalize_search_text,
     _rank_resource_catalog as _rank_resource_catalog,
     _resource_similarity as _resource_similarity,
     _score_resource_requirement as _score_resource_requirement,
+)
+from infrastructure.nl2agent_resource_recommendation import (
+    Nl2AgentResourceError as Nl2AgentResourceError,
+    _recommended_resource,
+    recommend_installable_resources,
 )
 from management.db.agent.repository import query_all_agent_info_by_tenant_id, update_agent_draft_fields
 from management.db.skill.repository import query_enabled_skill_instances
@@ -58,7 +66,6 @@ from management.services.agent.nl2agent_tools import (
     RecommendResourcesOutput,
     RecommendedResource,
     ResourceCandidate,
-    ResourceInstallationOption,
     ResourceRequirement,
     ResourceSearchOutput,
     UNINSTALLED_RESOURCE_SOURCES,
@@ -206,15 +213,6 @@ def search_installed_mcp_tools_by_query(
     ]
 
 
-class Nl2AgentResourceError(Exception):
-    """Stable resource workflow error consumed by the MCP boundary."""
-
-    def __init__(self, code: str, retryable: bool = False):
-        super().__init__(code)
-        self.code = code
-        self.retryable = retryable
-
-
 async def _load_installed_resource_catalog(
     *,
     tenant_id: str,
@@ -266,76 +264,6 @@ async def search_installed_resources_impl(
     )
 
 
-def _redact_installation_snapshot(value: Any, *, parent_key: str = "") -> Any:
-    """Remove persisted credentials while preserving a serializable form shape."""
-
-    normalized_parent = parent_key.casefold().replace("_", "")
-    if isinstance(value, dict):
-        secret_object = value.get("isSecret") is True
-        is_env_context = normalized_parent in {
-            "env",
-            "environment",
-            "environmentvariables",
-        }
-        is_header_context = normalized_parent in {
-            "headers",
-            "customheaders",
-        }
-        is_field_descriptor = any(
-            key in value
-            for key in (
-                "name",
-                "key",
-                "value",
-                "default",
-                "isRequired",
-                "isSecret",
-            )
-        )
-        redacted: dict[str, Any] = {}
-        for key, item in value.items():
-            normalized_key = str(key).casefold().replace("_", "")
-            is_secret_key = (
-                normalized_key != "issecret"
-                and any(
-                    marker in normalized_key
-                    for marker in ("password", "secret", "token", "apikey")
-                )
-            ) or normalized_key == "authorization"
-            if (
-                (is_env_context or is_header_context)
-                and not is_field_descriptor
-                and not isinstance(item, (dict, list))
-            ):
-                redacted[str(key)] = ""
-            elif (
-                (
-                    is_secret_key
-                    or is_env_context
-                    or is_header_context
-                    or secret_object
-                )
-                and normalized_key
-                in {"value", "default", "authorization"}
-            ):
-                redacted[str(key)] = ""
-            elif is_secret_key and not isinstance(item, (dict, list)):
-                redacted[str(key)] = ""
-            else:
-                redacted[str(key)] = _redact_installation_snapshot(
-                    item, parent_key=str(key)
-                )
-        return redacted
-    if isinstance(value, list):
-        return [
-            _redact_installation_snapshot(item, parent_key=parent_key)
-            for item in value
-        ]
-    if normalized_parent in {"env", "environment", "environmentvariables"}:
-        return ""
-    return value
-
-
 async def _load_internal_uninstalled_resource_catalog(
     *,
     tenant_id: str,
@@ -349,36 +277,7 @@ async def _load_internal_uninstalled_resource_catalog(
 
     if not tenant_id or not user_id:
         raise ValueError("Resource discovery requires an authenticated identity")
-    catalog: list[dict[str, Any]] = []
-    for skill in get_official_skills_with_status(tenant_id=tenant_id):
-        name = str(skill.get("name") or "").strip()
-        if skill.get("status") != "installable" or not name:
-            continue
-        option = ResourceInstallationOption(
-            option_id="official",
-            label="Install",
-            form_kind="SKILL_CONFIG",
-            config=[],
-        )
-        catalog.append({
-            "candidate_ref": f"nexent_official_skill:{quote(name, safe='')}",
-            "resource_type": "skill",
-            "source": "NEXENT_OFFICIAL_SKILL",
-            "name": name,
-            "description": _collapse_whitespace(
-                str(skill.get("description") or "")
-            ),
-            "names": [name],
-            "labels": [],
-            "descriptions": [str(skill.get("description") or "")],
-            "interfaces": [],
-            "installed": False,
-            "quality": 1.0,
-            "form_kind": option.form_kind,
-            "config": option.config,
-            "installation_options": [option],
-            "default_option_id": option.option_id,
-        })
+    official_skills = get_official_skills_with_status(tenant_id=tenant_id)
 
     repository_items: list[dict[str, Any]] = []
     page = 1
@@ -403,46 +302,6 @@ async def _load_internal_uninstalled_resource_catalog(
         if page >= result["pagination"]["total_pages"]:
             break
         page += 1
-    for item in repository_items:
-        repository_id = item.get("skill_repository_id") or item.get("id")
-        name = str(item.get("name") or "").strip()
-        if not isinstance(repository_id, int) or repository_id <= 0 or not name:
-            continue
-        config = [{
-            "name": "target_name",
-            "type": "string",
-            "required": False,
-            "value": "",
-            "description": "Optional installed Skill name",
-        }]
-        option = ResourceInstallationOption(
-            option_id="repository",
-            label="Install a copy",
-            form_kind="SKILL_CONFIG",
-            config=config,
-        )
-        catalog.append({
-            "candidate_ref": f"tenant_skill_repository:{repository_id}",
-            "resource_type": "skill",
-            "source": "TENANT_SKILL_REPOSITORY",
-            "name": name,
-            "description": _collapse_whitespace(
-                str(item.get("description") or "")
-            ),
-            "names": [name],
-            "labels": _normalize_labels(item.get("tags")),
-            "descriptions": [
-                str(item.get("description") or ""),
-                str(item.get("content") or "")[:4000],
-            ],
-            "interfaces": [],
-            "installed": False,
-            "quality": 1.0,
-            "form_kind": option.form_kind,
-            "config": option.config,
-            "installation_options": [option],
-            "default_option_id": option.option_id,
-        })
 
     community_items: list[dict[str, Any]] = []
     cursor: str | None = None
@@ -466,75 +325,10 @@ async def _load_internal_uninstalled_resource_catalog(
             raise ValueError("Invalid or repeated MCP repository cursor")
         seen_cursors.add(next_cursor)
         cursor = next_cursor
-    for item in community_items:
-        market_id = item.get("marketId") or item.get("communityId")
-        name = str(item.get("name") or "").strip()
-        transport_type = str(item.get("transportType") or "").casefold()
-        if not isinstance(market_id, int) or market_id <= 0 or not name:
-            continue
-        if transport_type == "container":
-            if not isinstance(item.get("configJson"), dict):
-                continue
-            form_kind = "MCP_CONTAINER"
-        else:
-            server_url = str(item.get("serverUrl") or "").strip()
-            if not server_url.lower().startswith(("http://", "https://")):
-                continue
-            form_kind = "MCP_REMOTE"
-        draft = {
-            "name": name,
-            "description": str(item.get("description") or ""),
-            "transportType": transport_type or "url",
-            "serverUrl": str(item.get("serverUrl") or ""),
-            "authorizationToken": "",
-            "customHeaders": "",
-            "containerConfigJson": json.dumps(
-                _redact_installation_snapshot(item.get("configJson") or {}),
-                ensure_ascii=False,
-                indent=2,
-            ),
-            "containerPort": item.get("containerPort"),
-            "tags": _normalize_labels(item.get("tags")),
-            "version": item.get("version"),
-            "registryJson": _redact_installation_snapshot(
-                item.get("registryJson") or {}
-            ),
-            "marketId": market_id,
-        }
-        option = ResourceInstallationOption(
-            option_id="repository",
-            label="Install",
-            form_kind=form_kind,
-            config=draft,
-        )
-        catalog.append({
-            "candidate_ref": f"tenant_mcp_repository:{market_id}",
-            "resource_type": "mcp_server",
-            "source": "TENANT_MCP_REPOSITORY",
-            "name": name,
-            "description": _collapse_whitespace(
-                str(item.get("description") or "")
-            ),
-            "names": [name],
-            "labels": _normalize_labels(item.get("tags")),
-            "descriptions": [
-                str(item.get("description") or ""),
-                str(item.get("content") or "")[:4000],
-            ],
-            "interfaces": _flatten_resource_text({
-                "server": item.get("serverUrl"),
-                "config": item.get("configJson"),
-                "registry": item.get("registryJson"),
-            }),
-            "installed": False,
-            "quality": 1.0,
-            "form_kind": option.form_kind,
-            "config": option.config,
-            "installation_options": [option],
-            "default_option_id": option.option_id,
-        })
+
     from management.services.configuration.resource_denylist import filter_uninstalled_resources
 
+    catalog = project_installable_catalog(official_skills, repository_items, community_items)
     return filter_uninstalled_resources(catalog, tenant_id)
 
 
@@ -560,53 +354,6 @@ async def search_uninstalled_resources_impl(
     )
 
 
-def _verified_resource_candidate(
-    actual: dict[str, Any],
-    supplied: ResourceCandidate,
-) -> ResourceCandidate:
-    if (
-        supplied.resource_type != actual["resource_type"]
-        or supplied.source != actual["source"]
-    ):
-        raise Nl2AgentResourceError("invalid_candidates")
-    return ResourceCandidate(
-        candidate_ref=actual["candidate_ref"],
-        resource_type=actual["resource_type"],
-        source=actual["source"],
-        name=actual["name"],
-        description=actual["description"],
-        requirement_ids=supplied.requirement_ids,
-        score=supplied.score,
-        knowledge_queries=supplied.knowledge_queries,
-    )
-
-
-def _recommended_resource(
-    *,
-    actual: dict[str, Any],
-    supplied: ResourceCandidate,
-    recommended_refs: set[str],
-    is_bound: bool = False,
-) -> RecommendedResource:
-    return RecommendedResource(
-        candidate=_verified_resource_candidate(actual, supplied),
-        recommendation=(
-            "recommended"
-            if supplied.candidate_ref in recommended_refs
-            else "optional"
-        ),
-        is_bound=is_bound,
-        form_kind=actual.get("form_kind") or (
-            "TOOL_CONFIG"
-            if actual["resource_type"] == "tool"
-            else "SKILL_CONFIG"
-        ),
-        config=actual["config"],
-        installation_options=actual.get("installation_options") or [],
-        default_option_id=actual.get("default_option_id"),
-    )
-
-
 async def recommend_uninstalled_resources_impl(
     *,
     candidates: list[ResourceCandidate],
@@ -620,19 +367,7 @@ async def recommend_uninstalled_resources_impl(
         tenant_id=tenant_id,
         user_id=user_id,
     )
-    by_ref = {item["candidate_ref"]: item for item in internal_catalog}
-    recommended = set(recommended_refs)
-    resources: list[RecommendedResource] = []
-    for supplied in candidates:
-        actual = by_ref.get(supplied.candidate_ref)
-        if actual is None:
-            raise Nl2AgentResourceError("resource_not_visible")
-        resources.append(_recommended_resource(
-            actual=actual,
-            supplied=supplied,
-            recommended_refs=recommended,
-        ))
-    return RecommendResourcesOutput(resources=resources)
+    return recommend_installable_resources(internal_catalog, candidates, recommended_refs)
 
 
 async def recommend_installed_resources_impl(

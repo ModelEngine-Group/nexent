@@ -105,6 +105,36 @@ def test_clarification_wrapper_routes_locally_without_http(mocker):
     network.assert_not_called()
 
 
+@pytest.mark.parametrize(("tool", "arguments"), [
+    ("search_uninstalled_resources", {"requirements": [{"requirement_id": "r1", "query": "release notes"}]}),
+    ("recommend_resources", {"candidates": [{"source": "NEXENT_OFFICIAL_SKILL"}], "recommended_refs": []}),
+    ("wrapper", {"subtype": "suggested_resource_installation"}),
+])
+def test_installable_tools_dispatch_locally_without_http(mocker, tool, arguments):
+    local = mocker.patch.object(prepared_agent_creator, "invoke_draft_tool", return_value="local")
+    management_http = mocker.patch.object(prepared_agent_creator.httpx, "Client")
+    assert prepared_agent_creator._invoke_tool(RUN_ID, ACTOR, tool, 7, **arguments) == "local"
+    assert local.call_args.args[0].arguments == arguments
+    management_http.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_installable_recommendation_rejects_mixed_sources_before_reading(mocker, draft_io):
+    catalog = mocker.patch.object(tools, "load_installable_catalog")
+    call = NL2AgentToolCall(run_id=RUN_ID, agent_id=7, tool="recommend_resources", arguments={
+        "candidates": [
+            {"candidate_ref": "nexent_official_skill:official", "resource_type": "skill",
+             "source": "NEXENT_OFFICIAL_SKILL", "name": "official", "requirement_ids": ["r1"], "score": 1},
+            {"candidate_ref": "tool:1", "resource_type": "tool", "source": "LOCAL_TOOL",
+             "name": "installed", "requirement_ids": ["r1"], "score": 1},
+        ],
+        "recommended_refs": [],
+    })
+    result = await tools.execute_draft_tool(call, ACTOR)
+    assert result["code"] == "invalid_candidates"
+    catalog.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_read_and_propose_use_the_same_authorized_creator_scope(mocker, draft_io):
     read_context = mocker.patch.object(tools, "read_generation_context", return_value={

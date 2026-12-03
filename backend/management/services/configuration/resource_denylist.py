@@ -5,10 +5,13 @@ from hashlib import sha256
 
 from contracts.errors.exceptions import ResourceBindingError
 from contracts.resource_denylist import GlobalDenylist, TenantDenylist
-from infrastructure.rdb import client
-from infrastructure.resource_denylist import ToolDenylist as ToolDenylist, load_tool_denylist as _load_tool_denylist
-from infrastructure.system_configuration.database import configuration_database
 from management.db.configuration import resource_denylist as repository
+
+from infrastructure.nl2agent_installable_catalog import filter_installable_catalog
+from infrastructure.rdb import client
+from infrastructure.resource_denylist import ToolDenylist as ToolDenylist
+from infrastructure.resource_denylist import load_tool_denylist as _load_tool_denylist
+from infrastructure.system_configuration.database import configuration_database
 
 
 class DenylistConflict(ValueError):
@@ -44,11 +47,7 @@ def filter_uninstalled_resources(catalog, tenant_id):
     """Exclude globally blocked Skill and MCP names from installable resources."""
     if not catalog:
         return []
-    policy = load_tool_denylist(tenant_id)
-    return [item for item in catalog if not (
-        item["resource_type"] == "skill" and policy.blocks_skill(item["name"])
-        or item["resource_type"] == "mcp_server" and policy.blocks_mcp(item["name"])
-    )]
+    return filter_installable_catalog(catalog, load_tool_denylist(tenant_id))
 
 
 def _editor_state(session, tenant_id):
