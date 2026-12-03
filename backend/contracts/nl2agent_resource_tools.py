@@ -363,6 +363,31 @@ class RequirementClarificationPayload(BaseModel):
     )
 
 
+def _clarification_tool_questions(questions):
+    """Convert model shorthand into the canonical option objects sent to the browser."""
+    if not isinstance(questions, list):
+        return questions
+    normalized = []
+    for question in questions:
+        if not isinstance(question, dict) or not isinstance(question.get("options"), list):
+            normalized.append(question)
+            continue
+        options = question["options"]
+        ids = {option["option_id"].strip() for option in options if isinstance(option, dict)
+               and isinstance(option.get("option_id"), str)}
+        expanded = []
+        next_id = 1
+        for option in options:
+            if isinstance(option, str):
+                while f"option-{next_id}" in ids:
+                    next_id += 1
+                option = {"option_id": f"option-{next_id}", "label": option}
+                next_id += 1
+            expanded.append(option)
+        normalized.append({**question, "options": expanded})
+    return normalized
+
+
 def build_nl2a_wrapper(
     subtype: NL2A_SUBTYPES,
     agent_id: int,
@@ -376,7 +401,7 @@ def build_nl2a_wrapper(
             raise ValueError("requirement_clarification requires questions")
         output = RequirementClarificationPayload(
             agent_id=agent_id,
-            questions=questions,
+            questions=_clarification_tool_questions(questions),
         ).model_dump(mode="json")
     elif subtype in {
         "suggested_resource_installation",

@@ -384,7 +384,12 @@ async def _wrapper_card(scope: NL2AgentToolScope, arguments: dict) -> dict | str
     except (PermissionError, UnauthorizedError):
         return _error("unauthorized")
 
-    output = build_nl2a_wrapper(subtype, scope.agent_id, resource_result, arguments.get("questions"))
+    try:
+        output = build_nl2a_wrapper(subtype, scope.agent_id, resource_result, arguments.get("questions"))
+    except ValueError:
+        if subtype != "requirement_clarification":
+            raise
+        return _error("invalid_clarification_questions")
     converted = extract_nl2agent_receipt(output, scope.run_id, scope.conversation_id, card=True)
     if converted is None:
         return output

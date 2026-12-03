@@ -117,11 +117,13 @@ def create_runtime_creator_conversation(request, *, kind, user_id, tenant_id, ex
         if target is not None:
             lock_creator_history(session, user_id, executor_id, target)
         data = add_creation_tracking({
-            "conversation_title": title, "agent_id": executor_id, "target": target, "workbench_config": config,
-            "workbench_config_version": int(config is not None), "selected_model_id": request.model_id,
+            "conversation_title": title, "agent_id": executor_id, "selected_model_id": request.model_id,
             "model_parameter_preferences": request.model_parameter_preferences or {}, "delete_flag": "N",
-            **({"last_activity_time": func.timezone("UTC", func.clock_timestamp())} if target is not None else {}),
         }, user_id)
+        if target is not None:
+            data.update(target=target, last_activity_time=func.timezone("UTC", func.clock_timestamp()))
+        if config is not None:
+            data.update(workbench_config=config, workbench_config_version=1)
         conversation_id = session.execute(insert(ConversationRecord).values(**data).returning(
             ConversationRecord.conversation_id,
         )).scalar_one()

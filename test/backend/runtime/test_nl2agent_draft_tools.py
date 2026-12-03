@@ -101,6 +101,31 @@ def test_clarification_wrapper_routes_locally_without_http(mocker):
     assert local.call_args.args[0].arguments["subtype"] == "requirement_clarification"
 
 
+@pytest.mark.asyncio
+async def test_clarification_wrapper_normalizes_model_choice_labels(mocker, draft_io):
+    mocker.patch.object(tools, "authorize_creator_draft")
+    question = {
+        "question_id": "format", "question_type": "single_choice", "title": "Output format",
+        "options": ["Outline", {"option_id": "option-1", "label": "Table"}, "Summary"],
+    }
+    call = NL2AgentToolCall(run_id=RUN_ID, agent_id=7, tool="wrapper", arguments={
+        "subtype": "requirement_clarification", "questions": [question],
+    })
+
+    result = await tools.execute_draft_tool(call, ACTOR)
+    receipt = result["meta"][NL2AGENT_RECEIPT_KEY]
+    assert receipt["payload"]["questions"][0]["options"] == [
+        {"option_id": "option-2", "label": "Outline"},
+        {"option_id": "option-1", "label": "Table"},
+        {"option_id": "option-3", "label": "Summary"},
+    ]
+    assert question["options"][0] == "Outline"
+
+    call.arguments["questions"][0]["options"] = [10]
+    failure = await tools.execute_draft_tool(call, ACTOR)
+    assert json.loads(failure) == {"status": "error", "code": "invalid_clarification_questions", "retryable": False}
+
+
 @pytest.mark.parametrize(("tool", "arguments"), [
     ("discover_requirements", {"requirements": []}),
     ("verify_requirements", {"verification_batch_id": "verification", "checks": []}),
