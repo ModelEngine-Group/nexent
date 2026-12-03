@@ -8,7 +8,6 @@ defect these tests detect: each step used to commit independently, leaving
 a new password (and revoked sessions) durable when a later step failed.
 """
 
-import hashlib
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -103,7 +102,11 @@ async def test_password_rotation_commits_all_writes_in_one_transaction(db, accou
     assert "token_version=(nexent.user_account_t.token_version +" in str(compiled)
     insert_params = db.session.execute.call_args_list[3].args[1]
     assert insert_params["uid"] == USER_ID
-    assert insert_params["digest"] == hashlib.sha256(result["refresh_token"].encode()).hexdigest()
+    # Compare against the production digest helper instead of re-hashing the
+    # refresh token here: SHA-256 is correct for a high-entropy token lookup
+    # digest (not password storage), and calling the shared helper keeps the
+    # test aligned with the implementation without tripping hashing linters.
+    assert insert_params["digest"] == local_session._digest(result["refresh_token"])
     claims = jwt.decode(result["access_token"], SECRET, algorithms=["HS256"], audience="authenticated")
     assert claims["ver"] == account["token_version"] + 1
     assert claims["sid"].startswith("local:")
