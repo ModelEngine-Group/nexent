@@ -68,7 +68,8 @@ def assess_capabilities(
     agent_config, enabled_skills: Iterable[dict], instruction: str,
     *, agent_id: int, version_no: int, agent_display_name: str | None,
 ) -> CapabilityResolution:
-    tool_bindings = [_tool_binding(tool) for tool in getattr(agent_config, "tools", []) or []]
+    tools = getattr(agent_config, "tools", []) or []
+    tool_bindings = [_tool_binding(tool) for tool in tools]
     skill_bindings = []
     try:
         skill_bindings.extend(_skill_binding(skill) for skill in enabled_skills)
@@ -109,7 +110,11 @@ def assess_capabilities(
             ),
         })
 
-    has_knowledge = any(binding.type == CapabilityType.KNOWLEDGE_BASE for binding in all_bindings)
+    has_knowledge = any(
+        binding.type == CapabilityType.KNOWLEDGE_BASE
+        and (getattr(tool, "metadata", None) or {}).get("allowed_index_names", True)
+        for tool, binding in zip(tools, tool_bindings, strict=True)
+    )
     if any(hint in instruction for hint in KNOWLEDGE_HINTS) and not has_knowledge:
         missing.append({
             "type": CapabilityType.KNOWLEDGE_BASE.value,

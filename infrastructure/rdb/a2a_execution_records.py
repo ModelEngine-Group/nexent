@@ -151,20 +151,25 @@ def active_external_agent_filters(parent_id: int, tenant_id: str):
     )
 
 
-def read_external_agent_bindings(parent_id: int, tenant_id: str, external_ids: list[int]) -> dict[int, dict]:
+def read_external_agent_bindings(
+    parent_id: int, tenant_id: str, external_ids: list[int] | None = None,
+) -> dict[int, dict]:
     """Read only the active external endpoints authorized for the given parent."""
     from infrastructure.rdb.client import get_db_session
 
     relation = A2AExternalAgentRelation
     agent = A2AExternalAgent
+    statement = (
+        select(
+            agent.id.label("external_agent_id"), agent.name, agent.description, agent.agent_url,
+            agent.ssl_verify, agent.protocol_type, agent.raw_card, agent.security_schemes,
+            agent.security_requirements, agent.security_credentials,
+        )
+        .join(relation, relation.external_agent_id == agent.id)
+        .where(*active_external_agent_filters(parent_id, tenant_id))
+    )
+    if external_ids is not None:
+        statement = statement.where(agent.id.in_(external_ids))
     with get_db_session() as session:
-        rows = session.execute(
-            select(
-                agent.id.label("external_agent_id"), agent.name, agent.description, agent.agent_url,
-                agent.ssl_verify, agent.protocol_type, agent.raw_card, agent.security_schemes,
-                agent.security_requirements, agent.security_credentials,
-            )
-            .join(relation, relation.external_agent_id == agent.id)
-            .where(*active_external_agent_filters(parent_id, tenant_id), agent.id.in_(external_ids))
-        ).mappings()
+        rows = session.execute(statement).mappings()
         return {row["external_agent_id"]: dict(row) for row in rows}

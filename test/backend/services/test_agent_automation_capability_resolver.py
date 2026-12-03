@@ -194,3 +194,17 @@ async def test_validate_bindings_available_returns_stale_bindings(monkeypatch):
     assert result["available"] is False
     assert result["unavailable_bindings"] == [stale]
     assert result["resolution"]["executable"] is True
+
+
+def test_knowledge_tool_without_readable_indexes_cannot_satisfy_a_knowledge_requirement():
+    knowledge = SimpleNamespace(
+        class_name="KnowledgeBaseSearchTool",
+        name="knowledge_base_search",
+        params={"index_names": ["configured"]},
+        metadata={"allowed_index_names": []},
+    )
+    resolution = automation_capabilities.assess_capabilities(
+        SimpleNamespace(tools=[knowledge]), [], "查找知识库", agent_id=7, version_no=5, agent_display_name=None,
+    )
+    assert not resolution.executable
+    assert [item["name"] for item in resolution.missing_capabilities] == ["knowledge_base"]

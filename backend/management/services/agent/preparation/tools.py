@@ -3,7 +3,6 @@
 """Enrich effective tools with per-run providers and execution metadata."""
 
 import copy
-import json
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -17,6 +16,7 @@ from contracts.constants.environment import (
 )
 from contracts.errors.exceptions import ValidationError
 from contracts.tool import ToolParamsRequest
+from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools
 from infrastructure.agent_tool_config import PLAN_TOOL_NAMES, build_plan_tool_configs
 from infrastructure.ind_aidp_images import create_ind_aidp_image_url_builder
 from infrastructure.local_tool_execution import (
@@ -40,7 +40,6 @@ from management.services.knowledge_base.service import (
 from management.services.model.adapter import get_llm_adapter, get_vlm_adapter
 from management.services.model.resolver import get_rerank_model
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
-from nexent.core.agents.prompt import get_builtin_tool_descriptions
 from nexent.core.concurrency import run_blocking
 
 logger = logging.getLogger("create_agent_info")
@@ -124,26 +123,6 @@ def _get_skill_script_tools(
     Returns:
         Fixed file-transfer tools plus skill tools when this Agent has skills.
     """
-    from contracts.constants.environment import CONTAINER_SKILLS_PATH
-
-    skill_context = {
-        "agent_id": agent_id,
-        "tenant_id": tenant_id,
-        "version_no": version_no,
-    }
-    file_context = dict(runtime_file_context or {})
-    tool_prose_en = get_builtin_tool_descriptions("en")
-    tool_prose_zh = get_builtin_tool_descriptions("zh")
-    skill_snapshot_root = next(
-        (
-            str(skill.get("_snapshot_root"))
-            for skill in (runtime_skill_snapshot or [])
-            if skill.get("_snapshot_root")
-        ),
-        None,
-    )
-
-    skill_config_values: Dict[str, Dict[str, Any]] = {}
     try:
         from management.services.skill.service import SkillService
 
@@ -156,153 +135,15 @@ def _get_skill_script_tools(
             if runtime_skill_snapshot is None
             else runtime_skill_snapshot
         )
-        skill_config_values = {
-            skill.get("name", ""): dict(skill.get("config_values") or {})
-            for skill in enabled_skills
-            if skill.get("name")
-        }
-        skill_name_to_id = {
-            skill.get("name"): skill.get("skill_id")
-            for skill in enabled_skills
-            if skill.get("name") and skill.get("skill_id") is not None
-        }
-    except Exception as exc:
-        logger.warning(
-            f"Failed to resolve effective skill configuration: {exc}", exc_info=True
-        )
-
+    except Exception:
+        logger.warning("Failed to resolve effective skill configuration", exc_info=True)
+        enabled_skills = []
     try:
-        tools: List[ToolConfig] = []
-        if skill_config_values:
-            tools.extend(
-                [
-                    ToolConfig(
-                        class_name="RunSkillScriptTool",
-                        name="run_skill_script",
-                        description=tool_prose_en["run_skill_script"],
-                        description_zh=tool_prose_zh["run_skill_script"],
-                        inputs=(
-                            '{"skill_name": "str", "script_path": "str", '
-                            '"params": "str", "source": "str"}'
-                        ),
-                        output_type="string",
-                        params={
-                            "local_skills_dir": skill_snapshot_root
-                            or CONTAINER_SKILLS_PATH,
-                            "isolated_skills_root": bool(skill_snapshot_root),
-                            "workspace_path": file_context.get("workspace_path"),
-                            "authorized_skill_names": sorted(skill_config_values),
-                            "skill_name_to_id": skill_name_to_id,
-                        },
-                        source="builtin",
-                        usage="builtin",
-                        metadata=skill_context,
-                    ),
-                    ToolConfig(
-                        class_name="ReadSkillMdTool",
-                        name="read_skill_md",
-                        description=tool_prose_en["read_skill_md"],
-                        description_zh=tool_prose_zh["read_skill_md"],
-                        inputs='{"skill_name": "str", "additional_files": "list[str]"}',
-                        output_type="string",
-                        params={
-                            "local_skills_dir": skill_snapshot_root
-                            or CONTAINER_SKILLS_PATH,
-                            "isolated_skills_root": bool(skill_snapshot_root),
-                            "authorized_skill_names": sorted(skill_config_values),
-                            "skill_name_to_id": skill_name_to_id,
-                        },
-                        source="builtin",
-                        usage="builtin",
-                        metadata=skill_context,
-                    ),
-                    ToolConfig(
-                        class_name="ReadSkillConfigTool",
-                        name="read_skill_config",
-                        description=tool_prose_en["read_skill_config"],
-                        description_zh=tool_prose_zh["read_skill_config"],
-                        inputs='{"skill_name": "str"}',
-                        output_type="string",
-                        params={
-                            "local_skills_dir": skill_snapshot_root
-                            or CONTAINER_SKILLS_PATH,
-                            "config_overrides": skill_config_values,
-                            "authorized_skill_names": sorted(skill_config_values),
-                        },
-                        source="builtin",
-                        usage="builtin",
-                        metadata=skill_context,
-                    ),
-                ]
-            )
-
-        tools.extend(
-            [
-                ToolConfig(
-                    class_name="DownloadFromS3Tool",
-                    name="download_from_s3",
-                    description=tool_prose_en["download_from_s3"],
-                    description_zh=tool_prose_zh["download_from_s3"],
-                    inputs=json.dumps(
-                        {
-                            "s3_path": {
-                                "type": "string",
-                                "description": tool_prose_en["s3_path"],
-                                "description_zh": tool_prose_zh["s3_path"],
-                            },
-                            "local_filename": {
-                                "type": "string",
-                                "description": tool_prose_en["local_filename"],
-                                "description_zh": tool_prose_zh["local_filename"],
-                                "nullable": True,
-                            },
-                        }
-                    ),
-                    output_type="string",
-                    params={
-                        "workspace_path": file_context.get(
-                            "workspace_path", "/mnt/nexent/workdir"
-                        )
-                    },
-                    source="builtin",
-                    usage="builtin",
-                    metadata=file_context,
-                ),
-                ToolConfig(
-                    class_name="UploadToS3Tool",
-                    name="upload_to_s3",
-                    description=tool_prose_en["upload_to_s3"],
-                    description_zh=tool_prose_zh["upload_to_s3"],
-                    inputs=json.dumps(
-                        {
-                            "file_path": {
-                                "type": "string",
-                                "description": tool_prose_en["file_path"],
-                                "description_zh": tool_prose_zh["file_path"],
-                            },
-                            "target_filename": {
-                                "type": "string",
-                                "description": tool_prose_en["target_filename"],
-                                "description_zh": tool_prose_zh["target_filename"],
-                                "nullable": True,
-                            },
-                        }
-                    ),
-                    output_type="string",
-                    params={
-                        "workspace_path": file_context.get(
-                            "workspace_path", "/mnt/nexent/workdir"
-                        )
-                    },
-                    source="builtin",
-                    usage="builtin",
-                    metadata=file_context,
-                ),
-            ]
+        return build_fixed_skill_tools(
+            agent_id, tenant_id, version_no, enabled_skills, runtime_file_context,
         )
-        return tools
-    except Exception as e:
-        logger.warning(f"Failed to load skill script tool: {e}")
+    except Exception as exc:
+        logger.warning(f"Failed to load skill script tool: {exc}")
         return []
 
 
