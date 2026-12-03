@@ -3,7 +3,6 @@
 
 import asyncio
 import json
-import logging
 import socket
 import sys
 import threading
@@ -985,7 +984,6 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         prepared_local_tool, prepared_mcp, prepared_skills,
     )
     from runtime.executions import LocalExecutionRegistry
-    from fastapi import HTTPException
 
     key = "synthetic-prepared-evaluation-fixture-secret"
     monkeypatch.setattr(environment, "JWT_SECRET", key)
@@ -1171,7 +1169,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
                         lambda user_id, tenant_id: (membership, list(groups)))
     monkeypatch.setattr(agent_preparation_knowledge, "find_named_rerank_record", lambda *_: None)
     monkeypatch.setattr(agent_preparation_knowledge, "get_bound_model", lambda *_: None)
-    monkeypatch.setattr(prepared_knowledge, "read_knowledge_search_actor", lambda user_id: (membership, list(groups)))
+    monkeypatch.setattr(prepared_knowledge, "read_knowledge_search_actor", lambda user_id, tenant_id: (membership, list(groups)))
     monkeypatch.setattr(prepared_knowledge, "build_adapter_fresh", lambda *args: object())
     monkeypatch.setattr(prepared_knowledge, "create_elasticsearch_core", lambda **kwargs: SimpleNamespace(accurate_search=accurate_search))
     kb_tool = ToolConfig(
@@ -1314,17 +1312,6 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
 
     monkeypatch.setattr(prepared_evaluation, "get_model_by_model_id", lookup)
     monkeypatch.setattr(prepared_evaluation, "agent_run", run)
-    materialize = prepared_evaluation.prepare_run_snapshot
-
-    def prepare_test_snapshot(payload, actor, **kwargs):
-        try:
-            return materialize(payload, actor, **kwargs)
-        except HTTPException as exc:
-            if exc.__cause__ is not None:
-                logging.getLogger(__name__).warning("Fixture snapshot rejected: %s", exc.__cause__)
-            raise
-
-    monkeypatch.setattr(prepared_evaluation, "prepare_run_snapshot", prepare_test_snapshot)
 
     runtime = FastAPI(root_path="/api")
     runtime.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
@@ -1767,7 +1754,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
     from nexent.core.tools.store_memory_tool import StoreMemoryTool
     from nexent.core.tools.upload_to_s3_tool import UploadToS3Tool
-    from runtime.agentos import prepared_evaluation, prepared_memory, prepared_run, resume
+    from runtime.agentos import memory_delivery, prepared_evaluation, prepared_memory, prepared_run, resume
 
     reference = AgentRunReference(conversation_id=42, run_id="a" * 32)
     actor = ServicePrincipal("user-a", "tenant-a")
@@ -2024,11 +2011,21 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
         }
 
     monkeypatch.setattr(memory_callback, "get_memory_record", read_memory)
+
+    def read_owned_memory(tenant_id, user_id, agent_id, conversation_id, memory_id, *, agent_version_no):
+        assert (tenant_id, user_id, agent_id, conversation_id, agent_version_no) == (
+            actor.tenant_id, actor.user_id, 7, 42, 3,
+        )
+        return read_memory(memory_id, tenant_id)
+
+    delivered = AsyncMock()
+    monkeypatch.setattr(memory_delivery, "run_blocking", control_io)
+    monkeypatch.setattr(memory_delivery, "read_owned_stored_memory", read_owned_memory)
+    monkeypatch.setattr(memory_delivery, "ingestion_service", lambda: SimpleNamespace(send_ingest_all_enabled=delivered))
     callback_app = FastAPI(root_path="/api")
     callback_app.add_middleware(GatewayIdentityMiddleware, audience="management", required=True)
     callback_app.include_router(memory_api.router)
     with serve(runtime) as runtime_url, serve(callback_app) as callback_url:
-        monkeypatch.setattr(environment, "MANAGEMENT_AGENTOS_URL", callback_url)
         operation = ManagementOperation.MEMORY_STORED
         notice = AgentMemoryStored(memory_id=17, agent_id=7, conversation_id=42)
         body = notice.model_dump_json().encode()
@@ -2104,11 +2101,12 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
         submission = await automation.AgentAutomationRunner()._execute_active_run(stored_run.copy(), task)
         assert submission["status"] == "RUNNING" and stored_run["projection_message_index"] == 1
         assert await asyncio.to_thread(finished.wait, 5)
-        memory_policy.assert_called_once_with(actor.tenant_id, actor.user_id, 7, 3)
-        ingested.assert_awaited_once()
-        stored_record, event = ingested.await_args.args
-        assert (stored_record["content"], stored_record["conversation_id"], event) == (
-            "committed memory", "42", {"memory_id": 17},
+        ingested.assert_not_awaited()
+        delivered.assert_awaited_once()
+        event = delivered.await_args.kwargs
+        assert (event["tenant_id"], event["user_id"], event["agent_id"], event["conversation_id"],
+                event["event_type"], event["event_id"], event["units"][0].unit_content) == (
+            actor.tenant_id, actor.user_id, "7", "42", "memory_stored", "17", "committed memory",
         )
         monkeypatch.setattr(agentos, "start_prepared_run", real_start)
         with pytest.raises(RuntimeUpstreamError) as duplicate:
@@ -2316,7 +2314,7 @@ async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, 
     from management.services.agent.workbench import ResolvedSkillMount
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
-    from runtime.agentos import prepared_mcp, prepared_run, prepared_skills
+    from runtime.agentos import prepared_mcp, prepared_run, prepared_skills, prepared_workbench
 
     actor = ServicePrincipal("workbench-user", "workbench-tenant")
     reference = AgentRunReference(conversation_id=88, run_id="a" * 32)
@@ -2395,7 +2393,7 @@ async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, 
             langchain_plugins.build_langchain_tool(chain_row), build_local_tool(aidp_row, "en", None, None),
         ],
     )
-    resource = evaluation_snapshot._export_resource(
+    resource = agent_snapshot._export_resource(
         agent, {}, actor.tenant_id, "en", lambda tenant: servers, {}, workbench_skills=(skill,),
     )
     versions = {binding.tool_id: binding.version for binding in resource.tools}
@@ -2467,6 +2465,7 @@ async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, 
 
     monkeypatch.setattr(workbench_callback, "run_blocking", blocking)
     monkeypatch.setattr(workbench_callback, "read_workbench_skill_mounts", read_scope)
+    monkeypatch.setattr(prepared_workbench, "read_workbench_skill_mounts", read_scope)
     management = FastAPI(root_path="/api")
     management.add_middleware(GatewayIdentityMiddleware, audience="management", required=True)
     management.include_router(workbench_callback.router)
@@ -2482,7 +2481,6 @@ async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, 
     monkeypatch.setattr(aidp, "read_workbench_derived_tools", read_tools)
     monkeypatch.setattr(aidp, "run_blocking", blocking)
     with serve(runtime) as runtime_url, serve(management) as management_url:
-        monkeypatch.setattr(environment, "MANAGEMENT_AGENTOS_URL", management_url)
         operation = ManagementOperation.WORKBENCH_SKILL_MOUNTS
         body = lookup.model_dump_json().encode()
         url = management_url + "/api" + operation.value
@@ -2558,7 +2556,8 @@ async def _assert_public_prepared_turn_over_signed_http(
     from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionScopeError
     from infrastructure.redis.agent_events import START
     from management.api.agent import conversation_run
-    from management.services.agent import conversation_submission, prepared_projection, prepared_turn, runtime_client
+    from backend.http.server import conversation_submission
+    from management.services.agent import prepared_projection, prepared_turn, runtime_client
     from runtime.agentos import prepared_run, resume
 
     raw_new = raw_prior_users is not None
@@ -2705,7 +2704,7 @@ async def _assert_public_prepared_turn_over_signed_http(
                 terminal,
             ], [terminal]
 
-    monkeypatch.setattr(conversation_submission, "_control_io", inline)
+    monkeypatch.setattr(conversation_submission, "run_blocking", inline)
     monkeypatch.setattr(conversation_submission, "claim_conversation_run", claim)
     monkeypatch.setattr(conversation_submission, "conversation_belongs_to", owned)
     monkeypatch.setattr(prepared_turn, "run_blocking", inline)
@@ -2724,7 +2723,7 @@ async def _assert_public_prepared_turn_over_signed_http(
             "runtime_metadata_version": 5,
         })
         identity = SimpleNamespace(agent_id=7, version_no=2)
-        monkeypatch.setattr(workbench, "resolve_workbench_config", lambda requested, **_kwargs: (
+        monkeypatch.setattr(workbench, "resolve_runtime_workbench_plan", lambda requested, principal: (
             requested, SimpleNamespace(
                 root_skills=(SimpleNamespace(tool_ids=()),) if use_root_skill else (), root=SimpleNamespace(identity=identity),
             ),
@@ -2884,7 +2883,7 @@ async def _assert_public_prepared_turn_over_signed_http(
                 }
                 forbidden = await browser.post("/agent/run?resume=true", json=body, headers={"Authorization": "foreign"})
                 assert forbidden.status_code == 403
-        assert first.status_code == 200 and first.headers["run_id"] == reference.run_id
+        assert first.status_code == 200 and first.headers["run_id"] == reference.run_id, first.text
         assert first.headers["conversation_id"] == str(reference.conversation_id)
         prefix = f'id: {reference.run_id}:1\ndata: {{"type":"final_answer","content":"answer"}}\n\n'
         if new_conversation:
@@ -3394,7 +3393,7 @@ async def _assert_automation_proposal_callback(monkeypatch):
     from management.api.automation import agentos_callback as callback_api
     from management.services.automation import agentos_callback, proposal
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
-    from runtime.agentos import resume
+    from runtime.agentos import automation_context, automation_proposals, resume
     from runtime.agentos.prepared_automation import materialize_automation_tool
 
     actor = ServicePrincipal("proposal-user", "proposal-tenant")
@@ -3428,11 +3427,20 @@ async def _assert_automation_proposal_callback(monkeypatch):
     monkeypatch.setattr(agentos_callback.store, "automation_turn", owned_turn)
     confirm = Mock(return_value=confirmed)
     monkeypatch.setattr(agentos_callback.store, "confirm_turn", confirm)
-    monkeypatch.setattr(agentos_callback.store, "automation_source", lambda current: {
-        "agent_id": 7, "agent_version_no": 3, "source_message_id": 92,
-        "user_message": "Remind me every Monday",
-    } if current is confirmed else None)
+    def read_source(current):
+        if current is not confirmed:
+            return None
+        return {"agent_id": 7, "agent_version_no": 3, "source_message_id": 92,
+                "user_message": "Remind me every Monday"}
+
+    monkeypatch.setattr(agentos_callback.store, "automation_source", read_source)
     monkeypatch.setattr(proposal.agent_automation_facade, "create_proposal", AsyncMock(side_effect=create))
+    monkeypatch.setattr(automation_context, "run_blocking", inline)
+    monkeypatch.setattr(automation_context.store, "automation_turn", owned_turn)
+    monkeypatch.setattr(automation_context.store, "automation_source", read_source)
+    local_confirmation = Mock(return_value=confirmed)
+    monkeypatch.setattr(automation_context.store, "confirm_admitted_turn", local_confirmation)
+    monkeypatch.setattr(automation_proposals, "_create_from_turn", create)
     monkeypatch.setattr(resume, "_control_io", inline)
     monkeypatch.setattr(resume, "read_execution", inspect)
     monkeypatch.setattr(resume, "runtime_state_service", SimpleNamespace(enabled=False))
@@ -3446,7 +3454,6 @@ async def _assert_automation_proposal_callback(monkeypatch):
     with serve(runtime) as runtime_url, serve(management) as management_url:
         monkeypatch.setattr(agentos_callback, "_agentos_client",
                             lambda: AgentOSClient(runtime_url, lambda **kw: _local_http_client(**kw)))
-        monkeypatch.setattr(environment, "MANAGEMENT_AGENTOS_URL", management_url)
         resource = AgentResource(
             agent_id=7, version_no=3, name="agent", description="", prompt_templates={},
             tools=[ToolBinding(tool_id=AUTOMATION_PROPOSAL_TOOL, version="1")],
@@ -3475,7 +3482,8 @@ async def _assert_automation_proposal_callback(monkeypatch):
         assert (raw.status_code, rejected.status_code, denied.status_code, tampered.status_code) == (401, 401, 404, 401)
         assert forbidden.status_code == 404
     assert sources == [92]
-    confirm.assert_called_once_with(turn)
+    local_confirmation.assert_called_once_with(reference, actor.user_id, actor.tenant_id)
+    confirm.assert_not_called()
 
 
 @pytest.mark.stage("D3")

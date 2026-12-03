@@ -350,9 +350,12 @@ with patch("nexent.core.nlp.stopwords.load_stopwords"):
     assert completed.returncode == 0, completed.stderr
 
 
-def test_runtime_sources_do_not_import_management():
+def test_runtime_sources_do_not_depend_on_management():
     for path in (ROOT / "backend/runtime").rglob("*.py"):
-        tree = ast.parse(path.read_bytes(), filename=str(path))
+        source = path.read_bytes()
+        assert b"MANAGEMENT_AGENTOS_URL" not in source, path
+        assert b"http://nexent-management" not in source and b"http://nexent-config" not in source, path
+        tree = ast.parse(source, filename=str(path))
         for node in ast.walk(tree):
             modules = ([node.module or ""] if isinstance(node, ast.ImportFrom) else
                        [alias.name for alias in node.names] if isinstance(node, ast.Import) else [])
@@ -371,6 +374,8 @@ def test_runtime_sources_do_not_import_management():
 def test_runtime_app_serves_liveness_without_management_source(
     tmp_path, provider, telemetry, historical_reads, trajectory_enabled,
 ):
+    if trajectory_enabled and not hasattr(os, "O_DIRECTORY"):
+        pytest.skip("Local trajectory storage requires POSIX directory file descriptors")
     script = """
 import asyncio, importlib.abc, sys
 from unittest.mock import patch
@@ -384,7 +389,7 @@ with patch("nexent.core.nlp.stopwords.load_stopwords"):
     from runtime.api.application import app, local_trajectory_processor
 assert (local_trajectory_processor is not None) == (sys.argv[1] == "True")
 assert not any("/compat/" in getattr(route, "path", "") for route in app.routes)
-assert not {"/agent/run", "/agent/stop/{run_id}"} & {getattr(route, "path", "") for route in app.routes}
+assert {"/agent/run", "/agent/stop/{run_id}"} <= app.openapi()["paths"].keys()
 async def verify():
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://runtime") as client:
         result=await client.get("/health/live")
