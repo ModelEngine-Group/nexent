@@ -9,6 +9,7 @@ import os
 from infrastructure.agent_output.artifacts import (
     enrich_file_uploads_with_presigned_urls as enrich_file_uploads_with_presigned_urls,
     is_run_output_object as is_run_output_object,
+    transform_skill_files_to_standard_format as transform_skill_files_to_standard_format,
 )
 from management.db.file.attachment import upload_fileobj
 from management.services.file.service import is_allowed_skill_upload_path
@@ -50,24 +51,6 @@ def extract_skill_file_upload_payloads(content: str) -> list[dict]:
         for payload in extract_json_objects_from_text(content)
         if payload.get("absolute_path")
     ]
-
-
-def transform_skill_files_to_standard_format(upload_results: list[dict]) -> list[dict]:
-    """Transform skill upload results to the frontend attachment format."""
-    attachments = []
-    for result in upload_results:
-        attachment = {
-            "object_name": result.get("object_name", ""),
-            "name": result.get("file_name", result.get("name", "")),
-            "type": "file",
-            "size": result.get("file_size", result.get("size", 0)),
-            "url": result.get("url", ""),
-            "description": "",
-        }
-        if result.get("presigned_url"):
-            attachment["presigned_url"] = result["presigned_url"]
-        attachments.append(attachment)
-    return attachments
 
 
 async def process_skill_file_uploads(

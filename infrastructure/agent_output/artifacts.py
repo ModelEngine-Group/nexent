@@ -47,3 +47,21 @@ def enrich_file_uploads_with_presigned_urls(
                 )
         enriched_results.append(enriched_result)
     return enriched_results
+
+
+def transform_skill_files_to_standard_format(upload_results: list[dict]) -> list[dict]:
+    """Transform skill upload results to the frontend attachment format."""
+    attachments = []
+    for result in upload_results:
+        attachment = {
+            "object_name": result.get("object_name", ""),
+            "name": result.get("file_name", result.get("name", "")),
+            "type": "file",
+            "size": result.get("file_size", result.get("size", 0)),
+            "url": result.get("url", ""),
+            "description": "",
+        }
+        if result.get("presigned_url"):
+            attachment["presigned_url"] = result["presigned_url"]
+        attachments.append(attachment)
+    return attachments

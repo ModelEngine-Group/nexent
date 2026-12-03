@@ -311,14 +311,18 @@ def test_factory_owns_local_observer_and_stop_event(monkeypatch):
 
 
 def test_assistant_projection_is_a_separate_responsibility():
-    path = ROOT / "backend/management/services/agent/persistence.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    functions = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
-    assert "canonicalize_assistant_units" in functions
-    execution = (ROOT / "backend/management/services/agent/prepared_projection.py").read_text(
-        encoding="utf-8"
+    shared = ROOT / "infrastructure/agent_output/prepared_projection.py"
+    tree = ast.parse(shared.read_text(encoding="utf-8"))
+    assert not any(
+        node.module and node.module.startswith(("management", "runtime"))
+        for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
     )
-    assert "canonicalize_assistant_units(" in execution
+    assert any(
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "canonicalize_assistant_units"
+        for node in ast.walk(tree)
+    )
+    execution = (ROOT / "backend/management/services/agent/prepared_projection.py").read_text(encoding="utf-8")
+    assert "read_assistant_projection(" in execution
     assert "persist_prepared_assistant_projection" in execution
 
 
