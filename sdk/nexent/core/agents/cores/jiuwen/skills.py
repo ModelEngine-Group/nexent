@@ -5,8 +5,6 @@
 from pathlib import Path
 import logging
 
-from openjiuwen.core.single_agent.ability_manager import resolve_tool_result_text
-from openjiuwen.core.single_agent.rail.base import AgentRail, ToolCallInputs
 from openjiuwen.harness.rails.skills.skill_use_rail import SkillUseRail
 
 
@@ -51,18 +49,3 @@ class NexentSkillRail(SkillUseRail):
     async def _load_yaml(self, path: Path):
         text = await self._read_skill_text(path)
         return self._split_front_matter(text) or (None, text)
-
-
-class SkillResultRail(AgentRail):
-    """Publish the Skill script message that Jiuwen delivers to the Core."""
-
-    priority = 5
-
-    def __init__(self, name, publish):
-        self._name = name
-        self._publish = publish
-
-    async def after_tool_call(self, ctx):
-        inputs = ctx.inputs
-        if isinstance(inputs, ToolCallInputs) and inputs.tool_call and inputs.tool_call.name == self._name:
-            self._publish(inputs.tool_call.id, resolve_tool_result_text(inputs, ctx.exception))

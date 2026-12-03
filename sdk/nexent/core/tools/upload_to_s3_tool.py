@@ -145,22 +145,16 @@ class UploadToS3Tool(Tool):
         Raises:
             Exception: If path is outside workspace or invalid.
         """
-        if self.workspace_mapping is not None:
-            return str(self.workspace_mapping.resolve_file(file_path, self.workspace_path))
-        workspace = Path(self.workspace_path).resolve()
-        if os.path.isabs(file_path):
-            abs_path = Path(file_path).resolve()
-        else:
-            abs_path = (workspace / file_path).resolve()
-
         try:
+            if self.workspace_mapping is not None:
+                return str(self.workspace_mapping.resolve_file(file_path, self.workspace_path))
+            workspace = Path(self.workspace_path).resolve()
+            abs_path = (workspace / file_path).resolve()
             abs_path.relative_to(workspace)
         except ValueError as exc:
-            raise Exception(
-                f"Permission denied: file path must be within the workspace directory "
-                f"'{self.workspace_path}'. Attempted path '{abs_path}' is outside the allowed area."
+            raise SandboxCallbackPublicError(
+                f"Permission denied: file path is outside the allowed workspace or invalid: {file_path}"
             ) from exc
-
         return str(abs_path)
 
     def _build_s3_key(self, filename: str) -> str:
@@ -224,7 +218,7 @@ class UploadToS3Tool(Tool):
                 raise SandboxCallbackPublicError("File path cannot be empty")
 
             if self.minio_client is None:
-                raise Exception("MinIO client is not configured. Cannot upload files to S3.")
+                raise SandboxCallbackPublicError("MinIO client is not configured. Cannot upload files to S3.")
 
             if not self.user_id:
                 raise SandboxCallbackPublicError("User authentication required for uploading files to S3.")
@@ -264,12 +258,18 @@ class UploadToS3Tool(Tool):
                 # 5. Determine target filename and S3 key
                 target_name = target_filename or os.path.basename(abs_path)
                 filename = os.path.basename(target_name)
-                s3_key = self._build_s3_key(target_name)
+                try:
+                    s3_key = self._build_s3_key(target_name)
+                except ValueError as exc:
+                    raise SandboxCallbackPublicError(str(exc)) from exc
 
                 # 6. Upload to MinIO without reopening the mutable path.
                 success, result = self.minio_client.upload_fileobj(file_obj, s3_key)
                 if not success:
-                    raise Exception(f"Failed to upload file to S3: {result}")
+                    logger.error("Storage rejected upload: %s", result)
+                    raise SandboxCallbackPublicError(
+                        "S3 storage rejected the upload. Check the bucket configuration and write access."
+                    )
 
             # 7. Build the permanent S3 reference. Browser-facing URLs are
             # derived by the frontend and authenticated file API at render time.

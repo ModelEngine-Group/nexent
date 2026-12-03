@@ -15,18 +15,24 @@ from jiuwen_bridge_fixture import jiuwen_a2a_runtime
 
 @pytest.mark.parametrize("protocol", ["native", "text"])
 @pytest.mark.parametrize("lang", ["zh", "en"])
-@pytest.mark.parametrize("scenario", ["auth", "tool_recovered", "mcp_timeout", "mcp_auth"])
+@pytest.mark.parametrize("scenario", ["auth", "tool_recovered", "tool_output_recovered", "mcp_timeout", "mcp_auth"])
 def test_failure_diagnostics_roundtrip(monkeypatch, tmp_path, protocol, lang, scenario):
     from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
+    from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
     from management.services.conversation.service import get_conversation_history_service
 
     private = "PRIVATE_EXCEPTION_NOT_FOR_CLIENTS"
-    if scenario == "tool_recovered":
+    output_text = "stdout:\n  before failure\n\nstderr:\n生成失败\n"
+    public_failure = scenario == "tool_output_recovered"
+    recovered = scenario in {"tool_recovered", "tool_output_recovered"}
+    if recovered:
         original = JiuwenAdapter._business_handler
 
         def bind(adapter, name, forward, **kwargs):
             if name == "add":
                 def forward(**arguments):
+                    if public_failure:
+                        raise SandboxCallbackPublicError(output_text)
                     raise RuntimeError(private)
             return original(adapter, name, forward, **kwargs)
 
@@ -50,12 +56,12 @@ def test_failure_diagnostics_roundtrip(monkeypatch, tmp_path, protocol, lang, sc
                 with resource_provider(tmp_path) as url:
                     info, _, output, *_ = asyncio.run(run_resources(monkeypatch, tmp_path, url, protocol, "timeout"))
         else:
-            info, _, output = asyncio.run(run_worker(monkeypatch, protocol,
+            info, state, output = asyncio.run(run_worker(monkeypatch, protocol,
                 "auth" if scenario == "auth" else "normal",
                 configure_run=lambda run: setattr(run.observer, "lang", lang)))
-        expected = "completed" if scenario == "tool_recovered" else "failed"
+        expected = "completed" if recovered else "failed"
         assert info.run_result.status == expected
-        if scenario != "tool_recovered":
+        if not recovered:
             code = {"auth": "MODEL_AUTHENTICATION_ERROR", "mcp_auth": "mcp_auth_failed",
                     "mcp_timeout": "mcp_timeout"}[scenario]
             assert info.run_result.error.category == code
@@ -76,7 +82,7 @@ def test_failure_diagnostics_roundtrip(monkeypatch, tmp_path, protocol, lang, sc
         restored = get_conversation_history_service(info.conversation_id, "owner")[0]
         history = next(item for item in restored["message"] if item["role"] == "assistant")["message"]
         assert private not in json.dumps([saved, public, history])
-        if scenario != "tool_recovered":
+        if not recovered:
             live_error = next(item for item in public if item["type"] == "error")
             old_error = next(item for item in history if item["type"] == "error")
             for key in ("content", "error_code", "retryable", "request_id"):
@@ -85,6 +91,21 @@ def test_failure_diagnostics_roundtrip(monkeypatch, tmp_path, protocol, lang, sc
             assert not any(item["type"] == "final_answer" for item in public)
         else:
             assert not any(item["type"] == "error" for item in public)
+            if protocol == "native":
+                tool_messages = [message for request in state["requests"] for message in request["messages"]
+                                 if message["role"] == "tool" and message["tool_call_id"] == "provider-call-1"]
+                assert tool_messages
+                result = next(item for item in errors if item["provider_call_id"] == "provider-call-1")
+                assert all(message["content"] == result["result"] for message in tool_messages)
+                assert private not in json.dumps(tool_messages)
+            if public_failure:
+                for records in (public, history):
+                    call = next(item for item in records if item["type"] == "tool" and item["tool_name"] == "add")
+                    observed = [item for item in records if item["type"] == "execution_logs"
+                                and item.get("tool_call_id") == call["tool_call_id"]]
+                    assert len(observed) == 1
+                    assert observed[0]["is_error"] is True
+                    assert observed[0]["content"] == output_text
 
 @pytest.mark.parametrize("protocol,scenario,code,reason,text", [
     ("native", "bad_args", "INVALID_TOOL_ARGUMENTS", "arguments_invalid_json", "不是有效的 JSON"),
