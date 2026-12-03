@@ -1,7 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Authorize and dispatch NL2Agent creation through AgentOS."""
 
-import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Iterable
@@ -13,7 +12,9 @@ from redis.exceptions import RedisError
 
 from contracts.agent import NL2AgentRunRequest
 from contracts.agentos import PreparedAgentCreatorRun
+from infrastructure.agent_output.creator_stream import with_creator_progress
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.redis.nl2agent_state import ResourceScope
 from management.services.agent.agentos_events import iter_sse_frames
 from management.services.agent.nl2agent import (
     Nl2AgentDraftSaveError, _parse_nl2agent_card_action_agent_id,
@@ -31,48 +32,10 @@ from services.nl2agent_prompt_service import build_verified_bound_resources_cont
 
 logger = logging.getLogger(__name__)
 
-async def _creator_frames(response, payload, actor):
-    """Forward retrieval progress while Runtime waits for a resource callback."""
-    if payload.conversation_id is None:
-        async with aclosing(iter_sse_frames(response)) as frames:
-            async for frame in frames:
-                yield frame
-        return
-    from infrastructure.redis.nl2agent_retrieval_progress import clear_progress, read_progress
-    from services.nl2agent_state_service import ResourceScope
-
+def _creator_frames(response, payload, actor):
     scope = ResourceScope(actor.tenant_id, actor.user_id, payload.agent_id,
-                          str(payload.conversation_id), payload.run_id)
-    pending = None
-    sequence = 0
-    async with aclosing(iter_sse_frames(response)) as frames:
-        try:
-            while True:
-                if pending is None:
-                    pending = asyncio.create_task(anext(frames))
-                done, _ = await asyncio.wait({pending}, timeout=0.3)
-                events = await run_blocking(
-                    "nl2agent-read-retrieval-progress", read_progress, scope, sequence,
-                    lane="control-io", owner="management",
-                )
-                for event in events:
-                    sequence = event["sequence"]
-                    yield ("data: " + json.dumps({"type": "nl2a_state", "content": json.dumps(event)})).encode()
-                if not done:
-                    continue
-                try:
-                    frame = pending.result()
-                except StopAsyncIteration:
-                    return
-                pending = None
-                yield frame
-        finally:
-            if pending is not None:
-                pending.cancel()
-                await asyncio.gather(pending, return_exceptions=True)
-            with CancelScope(shield=True):
-                await run_blocking("nl2agent-clear-retrieval-progress", clear_progress, scope,
-                                   lane="control-io", owner="management")
+                          str(payload.conversation_id), payload.run_id) if payload.conversation_id is not None else None
+    return with_creator_progress(iter_sse_frames(response), scope, owner="management")
 
 
 async def prepare_nl2agent_snapshot(

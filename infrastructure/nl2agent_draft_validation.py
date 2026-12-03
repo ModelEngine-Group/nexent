@@ -1,7 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Validate Agent Creator draft saves and final persisted state."""
 
+import json
 import re
+import unicodedata
 
 from nexent.core.agent_names import validate_agent_name
 
@@ -88,3 +90,34 @@ def validate_draft_completion(draft: dict) -> None:
             "prompt_fields_incomplete",
             missing_prompts,
         )
+
+
+def _parse_nl2agent_card_action_agent_id(query: str) -> int | None:
+    """Return the required Agent ID from a structured NL2Agent action."""
+
+    try:
+        action = json.loads(query)
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if not isinstance(action, dict) or action.get("type") != "nl2agent_card_action":
+        return None
+    agent_id = action.get("agent_id")
+    if not isinstance(agent_id, int) or isinstance(agent_id, bool) or agent_id <= 0:
+        raise Nl2AgentDraftSaveError("agent_context_mismatch")
+    return agent_id
+
+
+def _requires_policy_clarification(query: str) -> bool:
+    """Prevent an unspecified retry request from authorizing a policy write."""
+    try:
+        action = json.loads(query)
+    except (TypeError, json.JSONDecodeError):
+        action = None
+    if isinstance(action, dict) and action.get("type") == "nl2agent_card_action":
+        return False
+    normalized = unicodedata.normalize("NFKC", query).casefold()
+    mentions_retry = "重试" in normalized or "retry" in normalized or "retries" in normalized
+    names_policy = any(term in normalized for term in (
+        "协议", "protocol", "静默修复", "silent repair", "enable_protocol_repair_retry",
+    ))
+    return mentions_retry and not names_policy

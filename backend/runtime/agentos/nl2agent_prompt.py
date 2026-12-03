@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resolve a Creator prompt basis from Runtime's tenant-scoped storage."""
 
+import json
 import logging
 from functools import partial
 
@@ -54,6 +55,15 @@ async def _generation_state(scope):
     return await run_blocking(
         "nl2agent-generation-state", _load_generation_state, scope, lane="control-io", owner="runtime",
     )
+
+
+async def bound_resources_context(scope, *, record_prompt_basis=False):
+    state = await _generation_state(scope)
+    if record_prompt_basis:
+        await refresh_prompt_basis(scope, state, read_state=read_resource_state, update_state=update_resource_state,
+                                   complete_generation=True)
+    state.pop("binding_revision")
+    return "Verified database binding facts: " + json.dumps(state, ensure_ascii=False, separators=(",", ":"))
 
 
 async def read_generation_context(scope, goal):

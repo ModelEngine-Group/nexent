@@ -2,9 +2,7 @@
 
 """NL2Agent draft authorization, resource recommendations and persisted completion checks."""
 
-import json
 import logging
-import unicodedata
 from typing import Any
 
 from rapidfuzz import fuzz
@@ -30,6 +28,8 @@ from infrastructure.nl2agent_draft_validation import (
     AGENT_DRAFT_FIELD_ORDER,
     Nl2AgentCompletionError as Nl2AgentCompletionError,
     Nl2AgentDraftSaveError as Nl2AgentDraftSaveError,
+    _parse_nl2agent_card_action_agent_id as _parse_nl2agent_card_action_agent_id,
+    _requires_policy_clarification as _requires_policy_clarification,
     ordered_updated_fields,
     validate_draft_completion,
     validate_draft_patch,
@@ -442,38 +442,6 @@ async def recommend_resources_impl(
             user_id=user_id,
         )
     raise Nl2AgentResourceError("invalid_candidates")
-
-
-def _parse_nl2agent_card_action_agent_id(query: str) -> int | None:
-    """Return the required Agent ID from a structured NL2Agent action."""
-
-    try:
-        action = json.loads(query)
-    except (TypeError, json.JSONDecodeError):
-        return None
-    if not isinstance(action, dict) or action.get("type") != "nl2agent_card_action":
-        return None
-    agent_id = action.get("agent_id")
-    if not isinstance(agent_id, int) or isinstance(agent_id, bool) or agent_id <= 0:
-        raise Nl2AgentDraftSaveError("agent_context_mismatch")
-    return agent_id
-
-
-def _requires_policy_clarification(query: str) -> bool:
-    """Prevent an unspecified retry request from authorizing a policy write."""
-    try:
-        action = json.loads(query)
-    except (TypeError, json.JSONDecodeError):
-        action = None
-    if isinstance(action, dict) and action.get("type") == "nl2agent_card_action":
-        return False
-    normalized = unicodedata.normalize("NFKC", query).casefold()
-    mentions_retry = "重试" in normalized or "retry" in normalized or "retries" in normalized
-    names_policy = any(term in normalized for term in (
-        "协议", "protocol", "静默修复", "silent repair", "enable_protocol_repair_retry",
-    ))
-    return mentions_retry and not names_policy
-
 
 
 async def _load_verified_nl2agent_state(

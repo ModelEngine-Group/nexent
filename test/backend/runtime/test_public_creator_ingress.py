@@ -23,10 +23,70 @@ from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from management.api.agent import creator_ingress as management_ingress
 from runtime.agentos import creator_ingress as driver
+from runtime.agentos import creator_local
 from runtime.api import creator_ingress as public_ingress
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
+
+
+@pytest.mark.parametrize("kind,path", [
+    ("agent", "/api/agent/nl2agent/run"),
+    ("skill", "/api/skills/nl2skill/run"),
+])
+def test_transient_creator_executes_without_management(mocker, monkeypatch, kind, path):
+    monkeypatch.setattr(environment, "JWT_SECRET", "transient-creator-test")
+    runtime = FastAPI(root_path="/api")
+    runtime.include_router(public_ingress.router)
+    runtime.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
+
+    async def inline(_task, function, *args, **kwargs):
+        return function(*args)
+
+    monkeypatch.setattr(creator_local, "run_blocking", inline)
+    membership = mocker.patch.object(creator_local, "may_create_resource", return_value=True)
+    manager = mocker.patch.object(public_ingress, "_management_client")
+    setup = {
+        "run_id": RUN_ID, "language": "en", "input": {"query": "hello"},
+        "model": {"model_id": 5, "alias": "model", "revision": "rev"},
+        "input_budget": 512, "context_window_tokens": 1024,
+    }
+    if kind == "agent":
+        snapshot = PreparedAgentCreatorRun(mode="nl2agent", agent_id=11, bound_resources="verified", **setup)
+        mocker.patch.object(creator_local, "prepare_agent_creator_snapshot", return_value=snapshot)
+        created = mocker.patch.object(creator_local, "open_nl2agent_tool_grant")
+        revoked = mocker.patch.object(creator_local, "close_nl2agent_tool_grant")
+    else:
+        snapshot = PreparedSkillCreatorRun(mode="nl2skill", target_files=["docs/keep.md"], **setup)
+        mocker.patch.object(creator_local, "prepare_skill_creator_snapshot", return_value=snapshot)
+
+    async def events():
+        yield b'data: {"type":"text","content":"observed"}\n\n'
+        yield b'event: agentos_execution_complete\ndata: {}\n\n'
+
+    @asynccontextmanager
+    async def consume():
+        yield
+
+    worker = StreamingResponse(events(), media_type="text/event-stream")
+    worker.consume = consume
+    run = mocker.patch.object(creator_local, "open_ephemeral_run", return_value=worker)
+    identity = {"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id, "language": "en"}
+    with TestClient(runtime) as client:
+        headers = {IDENTITY_HEADER: sign_identity(identity, "runtime", "POST", path, b"")}
+        response = client.post(path, json={"query": "hello", "persist_history": False}, headers=headers)
+        membership.return_value = False
+        forbidden = client.post(path, json={"query": "hello", "persist_history": False}, headers=headers)
+    assert response.status_code == 200 and "observed" in response.text
+    assert forbidden.status_code == 403
+    assert "conversation_id" not in response.headers
+    run.assert_awaited_once_with(None, snapshot, ACTOR, watch_disconnect=False)
+    manager.assert_not_called()
+    if kind == "agent":
+        assert created.call_args.args[0].run_id == RUN_ID
+        revoked.assert_called_once_with(RUN_ID)
+    else:
+        assert '"type": "target_files"' in response.text and '"type": "done"' in response.text
 
 
 class _Bus:
