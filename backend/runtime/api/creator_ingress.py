@@ -24,6 +24,7 @@ from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateErro
 from runtime.agentos.creator_ingress import start_creator_observation
 from runtime.agentos.creator_local import open_transient_creator
 from runtime.agentos.creator_resume import open_creator_resume
+from runtime.agentos.creator_turn import open_persisted_skill
 from runtime.agentos.nl2agent_prompt import apply_creator_prompt_action
 
 router = APIRouter()
@@ -37,6 +38,10 @@ async def _create(creation, kind, resume):
     language = identity.get("language") or "zh"
     if resume or creation.resume_message_id is not None:
         return await open_creator_resume(creation, kind, actor)
+    if kind == "skill":
+        if creation.persist_history:
+            return await open_persisted_skill(creation, actor, language)
+        return await open_transient_creator(creation, kind, actor, language)
     if not creation.persist_history and creation.conversation_id is None:
         return await open_transient_creator(creation, kind, actor, language)
     bridge_id = uuid4().hex

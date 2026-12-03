@@ -68,6 +68,9 @@ from management.db.conversation.models import (
 )
 from management.db.knowledge_base.models import KnowledgeRecord
 from management.utils.audit_fields import add_creation_tracking, add_update_tracking
+from infrastructure.rdb.creator_history import (
+    delete_owned_conversations, lock_creator_history, retain_owned_creator_histories,
+)
 from infrastructure.rdb.orm import as_dict
 
 
@@ -147,7 +150,7 @@ def create_conversation(
     with (get_db_session() if db_session is None else get_db_session(db_session)) as session:
         _enforce_user_conversation_limit(session, user_id)
         if user_id and agent_id and target and target.get("type") in ("agent", "skill"):
-            _lock_conversation_limit_scope(session, f"creator-history:{user_id}:{agent_id}:{target['type']}:{target['id']}")
+            lock_creator_history(session, user_id, agent_id, target)
 
         # Prepare data dictionary
         data = {"conversation_title": conversation_title, "delete_flag": "N"}
@@ -1542,68 +1545,8 @@ def delete_conversations_batch(
         List of conversation IDs that were actually deleted
     """
     with (nullcontext(session) if session is not None else get_db_session()) as session:
-        ids = [int(i) for i in conversation_ids]
-        if not ids:
-            return []
+        return delete_owned_conversations(session, conversation_ids, user_id)
 
-        # Ownership boundary: resolve requested ids that belong to the user.
-        # Only this set is cascaded below, enforcing tenant isolation.
-        owned_rows = session.execute(
-            select(ConversationRecord.conversation_id).where(
-                ConversationRecord.conversation_id.in_(ids),
-                ConversationRecord.created_by == user_id,
-                ConversationRecord.delete_flag == 'N'
-            ).order_by(asc(ConversationRecord.conversation_id)).with_for_update()
-        ).all()
-        owned_ids = [row[0] for row in owned_rows]
-        if not owned_ids:
-            return []
-
-        update_data = {"delete_flag": "Y", "update_time": func.current_timestamp()}
-        if user_id:
-            update_data = add_update_tracking(update_data, user_id)
-
-        # 1. Mark the owned conversations as deleted
-        session.execute(
-            update(ConversationRecord)
-            .where(ConversationRecord.conversation_id.in_(owned_ids), ConversationRecord.delete_flag == "N")
-            .values(update_data)
-        )
-
-        from infrastructure.rdb.trajectory.repository import delete_summaries
-        delete_summaries(session, owned_ids, user_id)
-
-        # 2. Mark related messages as deleted
-        session.execute(
-            update(ConversationMessage)
-            .where(ConversationMessage.conversation_id.in_(owned_ids), ConversationMessage.delete_flag == "N")
-            .values(update_data)
-        )
-
-        # 3. Mark message units as deleted
-        session.execute(
-            update(ConversationMessageUnit)
-            .where(ConversationMessageUnit.conversation_id.in_(owned_ids), ConversationMessageUnit.delete_flag == "N")
-            .values(update_data)
-        )
-
-        # 4. Mark search sources as deleted
-        session.execute(
-            update(ConversationSourceSearch)
-            .where(
-                ConversationSourceSearch.conversation_id.in_(owned_ids), ConversationSourceSearch.delete_flag == "N"
-            )
-            .values(update_data)
-        )
-
-        # 5. Mark image sources as deleted
-        session.execute(
-            update(ConversationSourceImage)
-            .where(ConversationSourceImage.conversation_id.in_(owned_ids), ConversationSourceImage.delete_flag == "N")
-            .values(update_data)
-        )
-
-        return owned_ids
 
 
 def soft_delete_all_conversations_by_user(user_id: str) -> int:
@@ -2581,24 +2524,18 @@ def retain_creator_histories(user_id, executor_id, target, *, session=None):
     if not user_id or not executor_id or not target or target.get("type") not in ("agent", "skill"):
         return
     with (nullcontext(session) if session is not None else get_db_session()) as session:
-        _lock_conversation_limit_scope(session, f"creator-history:{user_id}:{executor_id}:{target['type']}:{target['id']}")
-        excess = session.scalars(
-            select(ConversationRecord.conversation_id).where(
-                ConversationRecord.created_by == user_id,
-                ConversationRecord.agent_id == executor_id,
-                ConversationRecord.target == target,
-                ConversationRecord.delete_flag == "N",
-            ).order_by(_activity_time_expression().desc(), ConversationRecord.conversation_id.desc()).offset(3)
-        ).all()
-        if excess:
-            delete_conversations_batch(excess, user_id, session=session)
+        retain_owned_creator_histories(
+            session, user_id, executor_id, target,
+            delete=lambda active_session, ids, owner: delete_conversations_batch(ids, owner, session=active_session),
+        )
+
 
 
 def bind_creation_conversation_target(conversation_id, executor_id, expected_target, target, user_id):
     """Compare-and-set a resource target without changing the executor or messages."""
     with get_db_session() as session:
         if target.get("type") in ("agent", "skill"):
-            _lock_conversation_limit_scope(session, f"creator-history:{user_id}:{executor_id}:{target['type']}:{target['id']}")
+            lock_creator_history(session, user_id, executor_id, target)
         predicate = ConversationRecord.target.is_(None) if expected_target is None else ConversationRecord.target == expected_target
         update_data = {"target": target, "updated_by": user_id}
         if target.get("type") in ("agent", "skill"):

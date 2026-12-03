@@ -10,12 +10,15 @@ from redis.exceptions import RedisError, TimeoutError as RedisTimeout
 from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.agentos import RUN_ID_PATTERN, AgentStop, CompatibilityStop, DebugRunReference
+from contracts.constants import environment
 from gateway.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.rdb.agent_execution import RunIdentity, request_runtime_creator_stop
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from infrastructure.redis.run_state import creator_runtime_state_service
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
+from runtime.agentos.creator_turn import stop_local_creator
 from runtime.agentos.resume import find_active, stop_run
 
 router = APIRouter(prefix="/agent")
@@ -74,10 +77,20 @@ async def _stop_legacy_creator(conversation_id, generation, actor):
         )
         if not owned:
             raise HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"})
-        return await run_blocking(
+        if not creator_runtime_state_service.enabled:
+            stopped = stop_local_creator(conversation_id, actor, generation)
+            if stopped is not None:
+                return stopped
+        stopped = await run_blocking(
             "creator-stop", creator_runtime_state_service.cancel_creator_run,
             actor.user_id, conversation_id, generation, lane="control-io", owner="runtime",
         )
+        if stopped and generation is not None and environment.NEXENT_RECOVERY_MODE == "fixed_replicas":
+            await run_blocking(
+                "creator-record-stop", request_runtime_creator_stop,
+                RunIdentity(actor.tenant_id, actor.user_id, conversation_id, generation), lane="control-io", owner="runtime",
+            )
+        return stopped
     except RedisTimeout as exc:
         raise HTTPException(status_code=504, detail="Creator state timed out") from exc
     except (SQLAlchemyError, RedisError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:

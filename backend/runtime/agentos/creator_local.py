@@ -12,7 +12,7 @@ from starlette.responses import JSONResponse, StreamingResponse
 
 from contracts.constants import environment
 from contracts.errors.exceptions import (
-    AgentDraftEditError, ForbiddenError, RunModelControlsError, RuntimeCapacityExceededError,
+    AgentDraftEditError, AgentRunAlreadyActiveError, AppException, ForbiddenError, RunModelControlsError, RuntimeCapacityExceededError,
     RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError, UnauthorizedError, WorkbenchError,
 )
 from infrastructure.agent_output.agentos_events import iter_sse_frames
@@ -159,6 +159,8 @@ async def open_creator_response(request, kind, actor, open_response):
         return await open_response()
     except ResourceStateError as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "retryable": exc.retryable}) from exc
+    except AgentRunAlreadyActiveError as exc:
+        raise HTTPException(status_code=409, detail={"code": "CREATOR_RUN_ACTIVE"}) from exc
     except (RuntimeCapacityExceededError, RuntimeQueueTimeoutError) as exc:
         return JSONResponse(
             status_code=429, content={"message": {"code": "RUNTIME_CAPACITY_EXCEEDED", "retryable": True}},
@@ -187,7 +189,7 @@ async def open_creator_response(request, kind, actor, open_response):
         raise HTTPException(status_code=403, detail=message) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid Workbench creation session.") from exc
-    except HTTPException:
+    except (AppException, HTTPException):
         raise
     except Exception as exc:
         logger.exception("Runtime Creator preparation failed")

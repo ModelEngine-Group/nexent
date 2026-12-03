@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from redis.exceptions import RedisError
 from starlette.responses import JSONResponse, StreamingResponse
 
-from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest
+from contracts.agent import NL2AgentRunRequest
 from contracts.agentos import ManagementOperation, PreparedAgentCreatorRun, PreparedSkillCreatorRun
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceUnavailableError
@@ -118,8 +118,8 @@ class _Bus:
         return self.closed
 
 
-@pytest.mark.parametrize("kind", ["agent", "skill"])
-def test_public_creator_opens_model_only_in_runtime(monkeypatch, mocker, kind):
+def test_public_creator_opens_model_only_in_runtime(monkeypatch, mocker):
+    kind = "agent"
     monkeypatch.setattr(environment, "JWT_SECRET", "creator-ingress-test")
     management = FastAPI(root_path="/api")
     management.include_router(management_ingress.router)
@@ -154,14 +154,8 @@ def test_public_creator_opens_model_only_in_runtime(monkeypatch, mocker, kind):
         "model": {"model_id": 5, "alias": "model", "revision": "rev"},
         "input_budget": 512, "context_window_tokens": 1024,
     }
-    if kind == "agent":
-        schema = NL2AgentRunRequest
-        snapshot = PreparedAgentCreatorRun(mode="nl2agent", agent_id=11, bound_resources="None", **common)
-        path = "/api/agent/nl2agent/run"
-    else:
-        schema = NL2SkillRunRequest
-        snapshot = PreparedSkillCreatorRun(mode="nl2skill", **common)
-        path = "/api/skills/nl2skill/run"
+    snapshot = PreparedAgentCreatorRun(mode="nl2agent", agent_id=11, bound_resources="None", **common)
+    path = "/api/agent/nl2agent/run"
 
     async def events():
         yield b'data: {"type":"text","content":"observed"}\n\n'
@@ -184,12 +178,12 @@ def test_public_creator_opens_model_only_in_runtime(monkeypatch, mocker, kind):
 
     async def project(creation, actor, language, *, resume, open_response, apply_prompt=None):
         assert (creation.query, actor, language) == ("hello", ACTOR, "en")
-        assert apply_prompt is (management_ingress.apply_creator_prompt_in_runtime if kind == "agent" else None)
+        assert apply_prompt is management_ingress.apply_creator_prompt_in_runtime
         handoff.append(resume)
         raw = await open_response(snapshot, actor.user_id, actor.tenant_id)
         return StreamingResponse(raw.body_iterator, media_type="text/event-stream", headers={"run_id": RUN_ID})
 
-    monkeypatch.setitem(management_ingress.CREATOR_APIS, kind, (schema, project))
+    monkeypatch.setitem(management_ingress.CREATOR_APIS, kind, (NL2AgentRunRequest, project))
     identity = {"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id, "language": "en"}
     with TestClient(runtime) as client:
         headers = {IDENTITY_HEADER: sign_identity(identity, "runtime", "POST", path, b"")}
@@ -202,6 +196,25 @@ def test_public_creator_opens_model_only_in_runtime(monkeypatch, mocker, kind):
     permission.assert_called_once_with(("ADMIN",), f"{kind}:create")
     run.assert_awaited_once_with(None, snapshot, ACTOR, watch_disconnect=False)
     assert cleanup == ["closed"]
+
+
+@pytest.mark.asyncio
+async def test_persisted_skill_uses_local_admission(mocker):
+    from contracts.agent import NL2SkillRunRequest
+    from runtime.agentos import creator_turn
+
+    request = NL2SkillRunRequest(query="Skill with history", conversation_id=42)
+    identity = {"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id, "language": "en"}
+    mocker.patch.object(public_ingress, "trusted_identity", return_value=identity)
+    manager = mocker.patch.object(public_ingress, "_management_client")
+    authorize = mocker.patch.object(creator_local, "authorize_creator_request")
+    response = JSONResponse({"accepted": True})
+    admit = mocker.patch.object(creator_turn, "_admit_skill", return_value=response)
+
+    assert await public_ingress.run_skill_creator(request) is response
+    authorize.assert_awaited_once_with(request, "skill", ACTOR)
+    admit.assert_awaited_once_with(request, ACTOR, "en")
+    manager.assert_not_called()
 
 
 @pytest.mark.parametrize(("kind", "mode", "query"), [
