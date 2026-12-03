@@ -1,0 +1,53 @@
+schema_version: '1.0'
+stage: D2
+module: AGENT-EDITOR
+case:
+  case_id: AGENT-COLLABORATOR-VERSIONS-D2-001
+  feature_id: AGENT-COLLABORATOR-VERSIONS
+  requirement_ids: [AGENT-COLLABORATOR-VERSIONS-20261202]
+  business_rule_ids: [AGENT-COLLABORATOR-VERSIONS-RULE-001, AGENT-COLLABORATOR-VERSIONS-RULE-002]
+  title: Conditional collaborator writes and version deletion conflict responses
+  type: API-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Exercise the Agent HTTP routes with controlled identity and repository state.
+  preconditions:
+  - The fixture owns Agent A with two pinned local collaborators and a referenced historical version of B.
+  test_data:
+    profile: mock
+    identities: [owner, readonly, unauthenticated]
+  steps:
+  - order: 1
+    action: Submit the same conditional draft update as an unauthenticated caller, a read-only caller, then a caller with a stale target version.
+    expected: The routes return 401, 403 and 409 respectively and preserve both original bindings.
+  - order: 2
+    action: Submit an authorized draft update with matching original versions and current target, then send the original binding with a different revision.
+    expected: The first request saves only the requested update and the stale request returns 409 without overwriting it.
+  - order: 3
+    action: Request deletion of a historical version with a live reference, once from a published parent snapshot and once from a draft only.
+    expected: The route returns 409 agent_version_in_use with the authorized parent reference and performs no deletion.
+  expected_results:
+  - Conditional updates distinguish authentication, permission and version conflicts, and preserve the draft on rejected writes.
+  - Deletion preserves active referenced snapshots and returns a structured conflict.
+  forbidden_side_effects:
+  - No partial mutation, lost update, or snapshot deletion.
+  contract:
+    protocol: HTTP JSON
+    method: POST and DELETE
+    endpoint: /api/agent/update; /api/agent/{agent_id}/versions/{version_no}
+    request_expectations: [Explicit target and expected bindings for conditional draft updates]
+    response_expectations: [200 on valid save, 401 unauthenticated, 403 readonly, 409 conflict]
+  execution:
+    profiles: [{name: mock, required_services: [http-fixture]}]
+  acceptance:
+  - id: AC-01
+    description: Authorized updates require matching bindings and targets and leave rejected drafts intact.
+    steps: [1, 2]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Version deletion conflicts expose the structured reference and do no write.
+    steps: [3]
+    expected_results: [2]
+    forbidden_side_effects: [1]

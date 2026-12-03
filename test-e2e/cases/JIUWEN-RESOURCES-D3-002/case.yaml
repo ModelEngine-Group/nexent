@@ -27,7 +27,8 @@ case:
   automation: automated
   objective: Prove configured child dispatch and owned remote execution.
   preconditions:
-  - Installed Jiuwen and smolagents; controlled local model HTTP/SSE and A2A endpoints.
+  - The test Python environment matches the backend's OpenJiuwen requirement with its all-a2a extra and
+    includes smolagents; controlled local model HTTP/SSE and A2A endpoints.
   - A Linux worker with Docker access and the provisioned Nexent full sandbox image for the Python scenario.
   test_data:
     profile: mock

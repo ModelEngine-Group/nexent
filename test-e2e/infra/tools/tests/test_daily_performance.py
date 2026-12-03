@@ -82,7 +82,7 @@ async def test_load_tiers_reach_50_with_an_independent_request_for_each_conversa
     harness = LOAD["run_tier"].__globals__
     containers = [{"restarts": 0, "state": {"Running": True, "OOMKilled": False, "StartedAt": "fixed"}}
                   for _ in LOAD["SERVICES"]]
-    monkeypatch.setitem(harness, "container_state", lambda: containers)
+    monkeypatch.setitem(harness, "container_state", lambda services: containers)
     monkeypatch.setitem(harness, "docker_json", lambda *args: [])
     monkeypatch.setitem(harness, "activity", lambda conversations: (0, 5))
     monkeypatch.setitem(harness, "readiness_url", lambda service: f"http://fixture.invalid/{service}/ready")
@@ -108,7 +108,7 @@ async def test_load_tiers_reach_50_with_an_independent_request_for_each_conversa
             for target, _ in LOAD["TIERS"]:
                 evidence = {}
                 await LOAD["run_tier"](api, probe, "http://fixture.invalid", "http://fixture.invalid/activity",
-                                      AGENT, list(range(target)), 0.2, evidence)
+                                      AGENT, list(range(target)), 0.2, evidence, LOAD["SERVICES"])
                 assert max(peaks) == target
                 assert evidence["summary"]["success_rate"] == 1
                 assert evidence["summary"]["completed_conversations"] == target

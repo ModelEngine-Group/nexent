@@ -4,16 +4,25 @@ import { expect, Page, type Download, type Locator, type Response } from "playwr
 import { appPath } from "../runner/runtime-config";
 import { assertSuccessfulRunStream } from "../runner/generation-progress";
 
+export function publishedVersionPattern(versionName: string, prefix = ""): RegExp {
+  const literal = versionName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${prefix}v[1-9]\\d* · ${literal}$`);
+}
+
 export class AgentPage {
   constructor(readonly page: Page) {}
 
+  createButton(): Locator {
+    return this.page.getByRole("button", { name: /^(新建|新建智能体|创建智能体)$/ }).first();
+  }
+
   async open(): Promise<void> {
     await this.page.goto(appPath("/agents"), { waitUntil: "domcontentloaded" });
-    await expect(this.page.getByRole("button", { name: /^(新建|新建智能体|创建智能体)$/ }).first()).toBeVisible();
+    await expect(this.createButton()).toBeVisible();
   }
 
   async create(displayName: string, variableName: string): Promise<number> {
-    await this.page.getByRole("button", { name: /^(新建|新建智能体|创建智能体)$/ }).first().click();
+    await this.createButton().click();
     const modal = this.page.getByRole("dialog", { name: "创建智能体" });
     const nameInput = modal.getByRole("textbox");
     await expect(nameInput).toHaveCount(1);
@@ -786,7 +795,7 @@ export class AgentPage {
   async expectCurrentVersion(versionName: string): Promise<void> {
     await this.versionManageButton().hover();
     await expect(this.page.getByRole("tooltip").filter({ hasText: "当前发布版本:" }))
-      .toHaveText(`当前发布版本: ${versionName}`);
+      .toHaveText(publishedVersionPattern(versionName, "当前发布版本: "));
   }
 
   private versionManageDrawer(): Locator {
@@ -805,7 +814,7 @@ export class AgentPage {
   }
 
   async expandVersionDetails(versionName: string): Promise<void> {
-    const card = this.versionManageDrawer().getByText(versionName, { exact: true })
+    const card = this.versionManageDrawer().getByText(publishedVersionPattern(versionName))
       .locator("xpath=ancestor::*[contains(@class,'ant-card')][1]");
     await expect(card).toBeVisible();
     const detail = this.page.waitForResponse(

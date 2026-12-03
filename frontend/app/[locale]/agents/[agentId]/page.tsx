@@ -54,6 +54,7 @@ import { searchAgentInfo } from "@/services/agentConfigService";
 import type { Agent } from "@/types/agentConfig";
 import log from "@/lib/logger";
 import { canReturnToAgentEditorReferrer } from "@/lib/agentEditorNavigation";
+import { formatAgentVersion } from "@/lib/agentVersionLabel";
 import type {
   Nl2AgentDraftField,
   Nl2AgentStateEvent,
@@ -205,11 +206,11 @@ function AgentSetupContent({
     currentVersionNo || null,
     shouldFetchVersionDetail
   );
-  const currentVersionName = shouldFetchVersionDetail
-    ? agentVersionDetail?.version.version_name?.trim() || `V${currentVersionNo}`
+  const currentVersionDisplay = shouldFetchVersionDetail
+    ? formatAgentVersion(currentVersionNo, agentVersionDetail?.version.version_name)
     : null;
-  const currentVersionLabel = currentVersionName
-    ? `${t("agent.version.current")}: ${currentVersionName}`
+  const currentVersionLabel = currentVersionDisplay
+    ? `${t("agent.version.current")}: ${currentVersionDisplay}`
     : undefined;
   const permissionReadOnly = useAgentStore((state) => state.isReadOnly);
   const {
@@ -503,15 +504,15 @@ function AgentSetupContent({
                     t("agent.page.panel.config"),
                 })}
                 titleSuffix={
-                  currentVersionName && (
+                  currentVersionDisplay && (
                     <Tag
                       color="blue"
                       icon={<TagIcon size={12} aria-hidden="true" />}
-                      className="!m-0 min-w-0 max-w-[45%] shrink-0 truncate"
+                      className="!m-0 min-w-0 max-w-[55%] !whitespace-normal [overflow-wrap:anywhere]"
                       title={currentVersionLabel}
                       aria-label={currentVersionLabel}
                     >
-                      {currentVersionName}
+                      {currentVersionDisplay}
                     </Tag>
                   )
                 }

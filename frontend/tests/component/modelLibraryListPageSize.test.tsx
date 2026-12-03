@@ -201,6 +201,19 @@ describe("ModelLibraryList adaptive pagination", () => {
   });
 });
 
+it("marks the display name separately from a shared upstream model name", () => {
+  const [first, second] = makeModels(2);
+  renderList([
+    { ...first, name: "shared-model", displayName: "shared-model" },
+    { ...second, name: "shared-model", displayName: "Other outlet" },
+  ]);
+
+  expect(screen.getAllByText("shared-model", { exact: true })).toHaveLength(3);
+  expect(
+    screen.getAllByTestId("model-display-name").map((name) => name.textContent)
+  ).toEqual(["shared-model", "Other outlet"]);
+});
+
 it.each([
   ["migrated" as const, true, "modelMigration.pending"],
   ["failed" as const, undefined, "modelMigration.failed"],

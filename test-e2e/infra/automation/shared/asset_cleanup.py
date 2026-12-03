@@ -352,10 +352,12 @@ async def cleanup_registered_assets(*, owner_case_ids: set[str] | None = None) -
                 if response.status_code not in allowed:
                     record['http_status'] = response.status_code
                     # A test may already have deleted its owned conversation.
-                    # Current runtime maps repeated DELETE to 500. Never accept
+                    # The conversation API maps repeated DELETE to 500. Never accept
                     # that status blindly: verify the owner's history is absent.
                     absent = False
-                    if service == 'runtime' and method == 'DELETE' and re.fullmatch(r'/conversation/[0-9]+', path):
+                    if (section == 'owned_conversations' and service in {'config', 'runtime'}
+                            and method == 'DELETE' and path == f'/conversation/{key}'
+                            and re.fullmatch(r'/conversation/[0-9]+', path)):
                         async with client(service, token=identity.access_token) as api:
                             verified = await api.get(path)
                         if verified.status_code == 200:

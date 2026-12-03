@@ -1012,7 +1012,7 @@ async def test_delete_agent_impl_success(
     await delete_agent_impl(123, "test_tenant", "test_user")
 
     # Assert
-    mock_delete_agent.assert_called_once_with(123, "test_tenant", "test_user")
+    mock_delete_agent.assert_called_once_with(123, "test_tenant", "test_user", protect_published_references=True)
     mock_delete_related.assert_called_once_with(123, "test_tenant", "test_user")
     mock_delete_tools.assert_called_once_with(123, "test_tenant", "test_user")
     mock_delete_skills.assert_called_once_with(123, "test_tenant", "test_user")
