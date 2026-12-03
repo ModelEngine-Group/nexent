@@ -9,6 +9,7 @@ from infrastructure import nl2agent_resource_ranking as ranking
 
 from contracts.nl2agent_resources import VerificationCheck
 from management.services.agent import nl2agent as legacy
+from infrastructure import nl2agent_resource_flow as shared_flow
 from services import nl2agent_resource_flow as flow
 from services.nl2agent_state_service import ResourceScope, ResourceStateError
 
@@ -36,28 +37,28 @@ def setup_policy(monkeypatch):
 
 
 def test_post_verification_order_keeps_scores_alternatives_and_rejection(setup_policy):
-    candidates = [flow._candidate(tool("tool:1", "datamate_search"), .99),
-                  flow._candidate(tool("tool:2", "knowledge_base_search"), .1),
-                  flow._candidate(tool("tool:3", "other"), .6)]
+    candidates = [shared_flow._candidate(tool("tool:1", "datamate_search"), .99),
+                  shared_flow._candidate(tool("tool:2", "knowledge_base_search"), .1),
+                  shared_flow._candidate(tool("tool:3", "other"), .6)]
     row = {"query": "知识库", "installed": candidates, "accepted": ["tool:1", "tool:2", "tool:3"],
            "knowledge_validation": {"tool_name": "knowledge_base_search", "status": "configurable", "ready_refs": []}}
     state = {"requirements": {"r": row}}
-    ordered = flow.coverage_rows(state)[0]["covered_resources"]
+    ordered = shared_flow.coverage_rows(state)[0]["covered_resources"]
     assert [item["candidate_ref"] for item in ordered] == ["tool:1", "tool:3", "tool:2"]
     assert ordered[-1]["retrieval_score"] == .1
     row["knowledge_validation"]["ready_refs"] = ["tool:2"]
     row["knowledge_preference"] = {"tool_name": "knowledge_base_search", "status": "configurable"}
     row["source_preference"] = ["tool:2"]
-    assert flow.coverage_rows(state)[0]["covered_resources"] == ordered
+    assert shared_flow.coverage_rows(state)[0]["covered_resources"] == ordered
     row["accepted"] = ["tool:1", "tool:3"]
-    assert [item["candidate_ref"] for item in flow.coverage_rows(state)[0]["covered_resources"]] == ["tool:1", "tool:3"]
+    assert [item["candidate_ref"] for item in shared_flow.coverage_rows(state)[0]["covered_resources"]] == ["tool:1", "tool:3"]
 
 
 def test_equal_scores_use_stable_reference_order(setup_policy):
-    candidates = [flow._candidate(tool("tool:2", "knowledge_base_search"), .9),
-                  flow._candidate(tool("tool:1", "datamate_search"), .9)]
+    candidates = [shared_flow._candidate(tool("tool:2", "knowledge_base_search"), .9),
+                  shared_flow._candidate(tool("tool:1", "datamate_search"), .9)]
     row = {"query": "knowledge", "installed": candidates, "accepted": ["tool:1", "tool:2"]}
-    assert [item["candidate_ref"] for item in flow.coverage_rows({"requirements": {"r": row}})[0]["covered_resources"]] == [
+    assert [item["candidate_ref"] for item in shared_flow.coverage_rows({"requirements": {"r": row}})[0]["covered_resources"]] == [
         "tool:1", "tool:2",
     ]
 
@@ -80,14 +81,14 @@ def test_native_bonus_is_small_and_uses_resource_identity(setup_policy, monkeypa
 
 @pytest.mark.asyncio
 async def test_card_rechecks_visibility_before_recommending(setup_policy, monkeypatch):
-    candidate = flow._candidate(tool("tool:2", "knowledge_base_search"), .1)
+    candidate = shared_flow._candidate(tool("tool:2", "knowledge_base_search"), .1)
     state = {"conversation_id": "2", "run_id": "run", "version": 1, "card": None, "batch": None,
              "requirements": {"r": {"query": "知识库", "installed": [candidate], "accepted": ["tool:2"],
                  "knowledge_validation": {"tool_name": "knowledge_base_search", "status": "configurable", "ready_refs": []}}}}
-    monkeypatch.setattr(flow, "read_resource_state", AsyncMock(return_value=state))
+    monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(return_value=state))
     monkeypatch.setattr(flow.legacy, "_load_installed_resource_catalog", AsyncMock(return_value=[]))
     publish = AsyncMock()
-    monkeypatch.setattr(flow, "update_resource_state", publish)
+    monkeypatch.setattr(shared_flow, "update_resource_state", publish)
     with pytest.raises(ResourceStateError, match="resource_evidence_changed") as error:
         await flow.show_card(setup_policy)
     assert error.value.retryable
@@ -98,7 +99,7 @@ async def test_card_rechecks_visibility_before_recommending(setup_policy, monkey
 async def test_later_rejected_batch_preserves_earlier_native_coverage(setup_policy, monkeypatch):
     catalog = [tool("tool:2", "knowledge_base_search")]
     catalog.extend(tool(f"tool:{index}", f"other_{index}") for index in range(10, 16))
-    candidates = [flow._candidate(item, .1) for item in catalog]
+    candidates = [shared_flow._candidate(item, .1) for item in catalog]
     state = {"conversation_id": "2", "run_id": "run", "version": 1, "card": None,
              "batch": {"id": "first", "requirements": ["r"]}, "requirements": {"r": {
                  "query": "知识库", "installed": candidates, "installable": [],
@@ -107,8 +108,8 @@ async def test_later_rejected_batch_preserves_earlier_native_coverage(setup_poli
     async def update(scope, change):
         state.update(change(state))
         return state
-    monkeypatch.setattr(flow, "read_resource_state", AsyncMock(side_effect=lambda scope: state))
-    monkeypatch.setattr(flow, "update_resource_state", update)
+    monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(side_effect=lambda scope: state))
+    monkeypatch.setattr(shared_flow, "update_resource_state", update)
     monkeypatch.setattr(flow.legacy, "_load_installed_resource_catalog", AsyncMock(return_value=catalog))
     await flow.verify(setup_policy, "first", [VerificationCheck(requirement_id="r", accepted=["tool:2"])])
     assert state["requirements"]["r"]["verification_offset"] == 6
@@ -126,13 +127,13 @@ async def test_discovery_does_not_add_low_score_native_in_any_route(setup_policy
     async def update(scope, change):
         state.update(change(state))
         return state
-    monkeypatch.setattr(flow, "read_resource_state", AsyncMock(side_effect=lambda scope: state))
-    monkeypatch.setattr(flow, "update_resource_state", update)
-    monkeypatch.setattr(flow, "_progress", AsyncMock())
+    monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(side_effect=lambda scope: state))
+    monkeypatch.setattr(shared_flow, "update_resource_state", update)
+    monkeypatch.setattr(shared_flow, "_progress", AsyncMock())
     monkeypatch.setattr(flow.legacy, "_load_installed_resource_catalog", AsyncMock(return_value=catalog))
     monkeypatch.setattr(flow.legacy, "_load_internal_uninstalled_resource_catalog", AsyncMock(return_value=[]))
-    monkeypatch.setattr(flow.semantic, "resolve_model", AsyncMock(return_value=None if mode == "text" else object()))
-    monkeypatch.setattr(flow.semantic, "retrieve", AsyncMock(
+    monkeypatch.setattr(shared_flow.semantic, "resolve_model", AsyncMock(return_value=None if mode == "text" else object()))
+    monkeypatch.setattr(shared_flow.semantic, "retrieve", AsyncMock(
         side_effect=TimeoutError() if mode == "fallback" else None,
         return_value={"r": {"installed": [], "installable": []}},
     ))
@@ -143,4 +144,4 @@ async def test_discovery_does_not_add_low_score_native_in_any_route(setup_policy
         {"candidate_ref": ref, "satisfies": True, "reason": "Meets the knowledge retrieval requirement."}
         for ref in refs])]
     await flow.verify(setup_policy, result["verification_batch_id"], checks)
-    assert flow.coverage_rows(state)[0]["covered_resources"][0]["name"] == "datamate_search"
+    assert shared_flow.coverage_rows(state)[0]["covered_resources"][0]["name"] == "datamate_search"

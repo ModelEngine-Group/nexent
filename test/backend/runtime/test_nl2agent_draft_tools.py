@@ -67,10 +67,8 @@ async def test_completion_respects_pending_prompt_and_revoked_grant(mocker, draf
 
 def test_bound_save_dispatches_locally_without_http(mocker):
     local = mocker.patch.object(prepared_agent_creator, "invoke_draft_tool", return_value="local")
-    network = mocker.patch.object(prepared_agent_creator.httpx, "Client")
     assert prepared_agent_creator._invoke_tool(RUN_ID, ACTOR, "save_agent_draft_fields", 7, fields={"name": "draft"}) == "local"
     assert local.call_args.args[0].arguments == {"fields": {"name": "draft"}}
-    network.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -96,16 +94,17 @@ async def test_clarification_card_uses_local_draft_permission_and_scoped_receipt
 
 def test_clarification_wrapper_routes_locally_without_http(mocker):
     local = mocker.patch.object(prepared_agent_creator, "invoke_draft_tool", return_value="local")
-    network = mocker.patch.object(prepared_agent_creator.httpx, "Client")
     result = prepared_agent_creator._invoke_tool(
         RUN_ID, ACTOR, "wrapper", 7, subtype="requirement_clarification", questions=[],
     )
     assert result == "local"
     assert local.call_args.args[0].arguments["subtype"] == "requirement_clarification"
-    network.assert_not_called()
 
 
 @pytest.mark.parametrize(("tool", "arguments"), [
+    ("discover_requirements", {"requirements": []}),
+    ("verify_requirements", {"verification_batch_id": "verification", "checks": []}),
+    ("show_resource_card", {}),
     ("search_uninstalled_resources", {"requirements": [{"requirement_id": "r1", "query": "release notes"}]}),
     ("recommend_resources", {"candidates": [{"source": "NEXENT_OFFICIAL_SKILL"}], "recommended_refs": []}),
     ("wrapper", {"subtype": "suggested_resource_installation"}),
@@ -114,10 +113,19 @@ def test_clarification_wrapper_routes_locally_without_http(mocker):
 ])
 def test_resource_tools_dispatch_locally_without_http(mocker, tool, arguments):
     local = mocker.patch.object(prepared_agent_creator, "invoke_draft_tool", return_value="local")
-    management_http = mocker.patch.object(prepared_agent_creator.httpx, "Client")
     assert prepared_agent_creator._invoke_tool(RUN_ID, ACTOR, tool, 7, **arguments) == "local"
     assert local.call_args.args[0].arguments == arguments
-    management_http.assert_not_called()
+
+
+def test_oversized_creator_call_is_rejected_before_runtime_dispatch(mocker):
+    local = mocker.patch.object(prepared_agent_creator, "invoke_draft_tool")
+    with pytest.raises(ValueError, match="too large"):
+        prepared_agent_creator._invoke_tool(
+            RUN_ID, ACTOR, "discover_requirements", 7, requirements=[
+                {"query": "x" * prepared_agent_creator.MAX_REQUEST_BYTES},
+            ],
+        )
+    local.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -276,13 +284,11 @@ async def test_tag_configuration_reads_and_writes_in_the_authorized_scope(mocker
 
 def test_installed_search_dispatches_locally_without_http(mocker):
     local = mocker.patch.object(prepared_agent_creator, "invoke_draft_tool", return_value={"status": "success"})
-    network = mocker.patch.object(prepared_agent_creator.httpx, "Client")
     requirements = [{"requirement_id": "weather", "query": "weather forecast"}]
     assert prepared_agent_creator._invoke_tool(
         RUN_ID, ACTOR, "search_installed_resources", 7, requirements=requirements,
     ) == {"status": "success"}
     assert local.call_args.args[0].arguments == {"requirements": requirements}
-    network.assert_not_called()
 
 
 @pytest.mark.asyncio

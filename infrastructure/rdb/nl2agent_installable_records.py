@@ -5,6 +5,8 @@ from contextlib import nullcontext
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from contracts.roles import has_any_role
+
+from infrastructure.mcp_visibility import filter_visible_mcp_records
 from sqlalchemy import and_, func, or_, select
 
 from infrastructure.rdb.account_access import (
@@ -88,3 +90,24 @@ def read_creator_installable_records(agent_id: int, tenant_id: str, user_id: str
             _repository_mcps(session, tenant_id, user_id),
             load_tool_denylist(tenant_id, session=session),
         )
+
+
+def read_creator_repository_mcp_states(agent_id: int, tenant_id: str, user_id: str, market_ids: set[int]):
+    with get_db_session() as session:
+        _owned_editable_draft(session, agent_id, tenant_id, user_id)
+        groups = query_group_ids_by_user_in_tenant(user_id, tenant_id, session_factory=lambda: nullcontext(session))
+        mcp = McpRecord
+        rows = session.execute(select(
+            mcp.market_id, mcp.enabled, mcp.created_by, mcp.user_id, mcp.group_ids, mcp.ingroup_permission,
+        ).where(
+            mcp.market_id.in_(market_ids), mcp.tenant_id == tenant_id, mcp.delete_flag != "Y",
+        )).mappings()
+        records = filter_visible_mcp_records([dict(row) for row in rows], user_id, [str(group) for group in groups])
+    statuses = {}
+    for record in records:
+        ref = f"tenant_mcp_repository:{record['market_id']}"
+        if record.get("enabled"):
+            statuses[ref] = "installed"
+        else:
+            statuses.setdefault(ref, "disabled")
+    return statuses

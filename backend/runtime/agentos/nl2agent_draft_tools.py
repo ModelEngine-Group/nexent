@@ -35,6 +35,7 @@ from runtime.agentos.nl2agent_catalog import (
     project_creator_catalog,
 )
 from runtime.agentos.nl2agent_knowledge_catalog import load_visible_knowledge
+from runtime.agentos import nl2agent_resource_tools
 from runtime.agentos.nl2agent_prompt import (
     propose_creator_prompt,
     read_generation_context,
@@ -87,6 +88,9 @@ _TIMEOUT_SECONDS = 180
 
 
 _ARGUMENTS = {
+    "discover_requirements": (set(), {"requirements", "purpose", "search_queries"}),
+    "verify_requirements": ({"verification_batch_id", "checks"}, set()),
+    "show_resource_card": (set(), set()),
     "wrapper": ({"subtype"}, {"questions", "resource_result"}),
     "search_installed_resources": ({"requirements"}, set()),
     "search_uninstalled_resources": ({"requirements"}, {"exclude_refs"}),
@@ -397,6 +401,9 @@ async def execute_draft_tool(call: NL2AgentToolCall, actor: ServicePrincipal) ->
     scope = await _draft_io("nl2agent-tool-grant", load_nl2agent_tool_grant, call, actor)
     if scope is None:
         return None
+    if call.tool in {"discover_requirements", "verify_requirements", "show_resource_card"}:
+        handler = getattr(nl2agent_resource_tools, call.tool)
+        return await handler(_resource_scope(scope), **call.arguments)
     if call.tool == "wrapper":
         return await _wrapper_card(scope, call.arguments)
     if call.tool in {"read_agent_configuration", "save_agent_configuration"}:

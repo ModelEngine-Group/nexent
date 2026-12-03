@@ -1,20 +1,16 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Materialize the request-owned NL2Agent and bind its signed tool callbacks."""
+"""Materialize the request-owned NL2Agent and bind its local resource tools."""
 
 import json
-import logging
 import threading
 from typing import Annotated, Any, Literal
 
-import httpx
 from fastapi import HTTPException
 from langchain_core.tools import StructuredTool
 from pydantic import ConfigDict, Field, WithJsonSchema, create_model
 
-from contracts.agentos import MAX_REQUEST_BYTES, ManagementOperation, NL2AgentToolCall, PreparedAgentCreatorRun
-from contracts.constants.environment import MANAGEMENT_AGENTOS_URL
-from infrastructure.agentos_client import log_agentos_response
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from contracts.agentos import MAX_REQUEST_BYTES, NL2AgentToolCall, PreparedAgentCreatorRun
+from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos.agent_creator_config import create_nl2agent_agent_config
 from infrastructure.nl2agent_tool_config import (
     NL2A_WRAPPER_NAME, RECOMMEND_RESOURCES_NAME, SAVE_AGENT_DRAFT_FIELDS_NAME,
@@ -29,7 +25,7 @@ from nexent.core.agents.context.authorized_input import build_authorized_context
 from nexent.core.utils.observer import MessageObserver, ProcessType
 from runtime.adapters.nexent.factory import build_run_info
 from runtime.agentos.creator_context import apply_creator_budget
-from runtime.agentos.nl2agent_draft_tools import handles_draft_tool, invoke_draft_tool
+from runtime.agentos.nl2agent_draft_tools import invoke_draft_tool
 from runtime.agentos.prepared_attachments import materialize_evaluation_input
 from runtime.agentos.prepared_evaluation import _materialize_model
 
@@ -65,36 +61,12 @@ _TOOL_INPUTS = {
         "questions": (_OPTIONAL_OBJECTS, None),
     }),
 }
-logger = logging.getLogger(__name__)
-_TIMEOUT = httpx.Timeout(180, connect=10)
-
-
 def _invoke_tool(run_id, actor, tool, agent_id, **arguments):
-    operation = ManagementOperation.NL2AGENT_TOOL
     call = NL2AgentToolCall(run_id=run_id, agent_id=agent_id, tool=tool, arguments=arguments)
     body = call.model_dump_json().encode()
     if len(body) > MAX_REQUEST_BYTES:
         raise ValueError("NL2Agent tool arguments are too large")
-    if handles_draft_tool(call):
-        return invoke_draft_tool(call, actor)
-    token = sign_call(operation, body, actor)
-    try:
-        with httpx.Client(timeout=_TIMEOUT, trust_env=False, follow_redirects=False) as client:
-            response = client.post(
-                f"{MANAGEMENT_AGENTOS_URL}/api{operation.value}", content=body,
-                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-            )
-            log_agentos_response(operation, response)
-            response.raise_for_status()
-            output = response.json()
-    except httpx.HTTPStatusError as exc:
-        logger.warning("NL2Agent tool rejected run_id=%s tool=%s status=%d", run_id, tool, exc.response.status_code)
-        raise RuntimeError("NL2Agent tool request was rejected by Management") from exc
-    except (httpx.HTTPError, ValueError) as exc:
-        raise RuntimeError("NL2Agent tool service is unavailable") from exc
-    if not isinstance(output, (dict, str)):
-        raise ValueError("Invalid NL2Agent tool response")
-    return output
+    return invoke_draft_tool(call, actor)
 
 
 def _callback_tools(payload, actor, observer=None):

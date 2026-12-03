@@ -14,17 +14,14 @@ from redis.exceptions import ResponseError
 from backend.http import logging as service_logging
 from contracts.agentos import (
     AgentOperation,
-    ManagementOperation,
     RunSpecModel,
 )
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeUpstreamError
 from infrastructure.agentos_client import AgentOSClient
-from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis.kv import RedisKeyValueConfig, RedisKeyValueStore
 from nexent.storage.errors import OutcomeUnknown, Unavailable
 from nexent.storage.models import TTL, OperationContext, Revision, StorageScope, TTLMode
-from runtime.agentos import prepared_agent_creator
 
 _ERROR_TEXT = "upstream failure\n" + "原始错误正文\n" * 500 + "end of original error"
 
@@ -173,29 +170,6 @@ async def test_error_body_read_failure_is_logged_and_forwarded(agentos_client, i
     assert stream.closed
     contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
     assert "partial error body" in contents and "httpx.ReadError: peer disconnected" in contents
-
-
-@pytest.fixture
-def callback_actor(monkeypatch):
-    monkeypatch.setattr(environment, "JWT_SECRET", "local-callback-error-test-secret")
-    monkeypatch.setattr(environment, "MANAGEMENT_AGENTOS_URL", "http://management.test")
-    monkeypatch.setattr(prepared_agent_creator, "MANAGEMENT_AGENTOS_URL", "http://management.test")
-    return ServicePrincipal("owner", "tenant")
-
-
-def test_creator_callback_logs_before_wrapping_http_error(interface_logs, callback_actor, monkeypatch):
-    def reject(request):
-        assert request.url.path == f"/api{ManagementOperation.NL2AGENT_TOOL.value}"
-        return httpx.Response(503, content=_ERROR_TEXT.encode())
-
-    client = httpx.Client(transport=httpx.MockTransport(reject), trust_env=False)
-    monkeypatch.setattr(prepared_agent_creator.httpx, "Client", lambda **kwargs: client)
-    with pytest.raises(RuntimeError, match="request was rejected by Management") as caught:
-        prepared_agent_creator._invoke_tool("a" * 32, callback_actor, "show_resource_card", 7)
-    assert isinstance(caught.value.__cause__, httpx.HTTPStatusError)
-    contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
-    assert f"operation={ManagementOperation.NL2AGENT_TOOL.value} status=503" in contents
-    assert _ERROR_TEXT in contents
 
 
 @pytest.mark.parametrize("command, exception", [("hmget", Unavailable), ("eval", OutcomeUnknown)])

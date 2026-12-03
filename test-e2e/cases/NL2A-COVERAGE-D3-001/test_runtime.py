@@ -2,6 +2,7 @@
 
 """Exercise versioned resource cards and completion through the real creator runtime."""
 
+from infrastructure import nl2agent_resource_flow as shared_flow
 import json
 import socket
 import threading
@@ -33,7 +34,7 @@ PATH = "/api/agent/nl2agent/run"
 
 
 def assessed_check(state, key, accepted):
-    from services.nl2agent_resource_flow import _candidates_in_batch
+    from infrastructure.nl2agent_resource_flow import _candidates_in_batch
 
     return {"requirement_id": key, "accepted": accepted, "assessments": [
         {"candidate_ref": item["candidate_ref"], "satisfies": item["candidate_ref"] in accepted,
@@ -56,7 +57,7 @@ def test_tool_denylist_filters_catalog_and_rejects_stale_card(monkeypatch):
 
     monkeypatch.setattr(SkillService, "list_visible_skills", lambda *args, **kwargs: [])
     monkeypatch.setattr(nl2agent_service, "_load_internal_uninstalled_resource_catalog", AsyncMock(return_value=[]))
-    monkeypatch.setattr(flow.semantic, "resolve_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(shared_flow.semantic, "resolve_model", AsyncMock(return_value=None))
 
     with owned_runtime(monkeypatch) as (runtime, redis):
         storage = runtime.storage
@@ -122,7 +123,7 @@ def test_tool_denylist_filters_catalog_and_rejects_stale_card(monkeypatch):
         def verify():
             state = json.loads(redis.get(_state_key(runtime)))
             check = assessed_check(state, "r1", [second_ref])
-            assert {item["candidate_ref"] for item in flow._candidates_in_batch(state["requirements"]["r1"])} == {
+            assert {item["candidate_ref"] for item in shared_flow._candidates_in_batch(state["requirements"]["r1"])} == {
                 second_ref,
             }
             return f"<code>print(nl2a_verify_requirements(verification_batch_id={state['batch']['id']!r}, checks={[check]!r}))</code>"
@@ -284,14 +285,14 @@ def test_search_alternatives_runtime(monkeypatch):
 
         def verify():
             snapshot = json.loads(redis.get(_state_key(runtime)))
-            offered = flow._candidates_in_batch(snapshot["requirements"]["r1"])
+            offered = shared_flow._candidates_in_batch(snapshot["requirements"]["r1"])
             assert [row["candidate_ref"] for row in snapshot["requirements"]["r1"]["installed"]] == ["tool:701", "tool:702", "tool:703"]
             check = assessed_check(snapshot, "r1", [item["candidate_ref"] for item in offered])
             # A missing assessment must not advance or alter the batch.
             from contracts.nl2agent_resources import VerificationCheck
             invalid = {**check, "assessments": check["assessments"][:-1]}
             with pytest.raises(flow.ResourceStateError, match="verification_assessments_incomplete"):
-                flow.validate_checks(snapshot, snapshot["batch"]["id"], [VerificationCheck(**invalid)])
+                shared_flow.validate_checks(snapshot, snapshot["batch"]["id"], [VerificationCheck(**invalid)])
             assert json.loads(redis.get(_state_key(runtime))) == snapshot
             return (f"<code>print(nl2a_verify_requirements(verification_batch_id={snapshot['batch']['id']!r}, "
                     f"checks={[check]!r}))</code>")
@@ -472,10 +473,20 @@ def action(card, name, **result):
 
 @contextmanager
 def owned_runtime(monkeypatch):
+    from runtime.agentos import nl2agent_resource_tools
+
     loader = nl2agent_service._load_installed_resource_catalog
     if isinstance(loader, AsyncMock) and isinstance(loader.return_value, list):
         for item in loader.return_value:
             item.setdefault("config", [])
+        async def installed(scope):
+            return await loader(tenant_id=scope.tenant_id, user_id=scope.user_id)
+        monkeypatch.setattr(nl2agent_resource_tools, "_installed", installed)
+    repository = nl2agent_service._load_internal_uninstalled_resource_catalog
+    if isinstance(repository, AsyncMock):
+        async def installable(scope):
+            return await repository(tenant_id=scope.tenant_id, user_id=scope.user_id)
+        monkeypatch.setattr(nl2agent_resource_tools, "_installable", installable)
     with nl2agent_test_redis() as redis:
         monkeypatch.setattr(nl2agent_state_service, "get_redis_client", lambda: redis)
         from infrastructure.redis import nl2agent_retrieval_progress
@@ -538,6 +549,8 @@ def post(runtime, query, actions, conversation_id=None, **values):
 
 
 def test_coverage_return_and_generation(monkeypatch):
+    from runtime.agentos import nl2agent_resource_tools
+
     installed = {
         "candidate_ref": "tool:9", "resource_type": "tool", "source": "LOCAL_TOOL",
         "name": "weather", "description": "weather", "names": ["weather"], "labels": [],
@@ -556,6 +569,9 @@ def test_coverage_return_and_generation(monkeypatch):
     monkeypatch.setattr(nl2agent_service, "_load_internal_uninstalled_resource_catalog",
                         AsyncMock(return_value=[repository_mcp]))
     monkeypatch.setattr(mcp_service, "list_visible_mcp_records", lambda *_: ([mcp_record], []))
+    monkeypatch.setattr(nl2agent_resource_tools, "read_creator_repository_mcp_states", lambda *_: {
+        repository_mcp["candidate_ref"]: "installed" if mcp_record["enabled"] else "disabled",
+    })
 
     with owned_runtime(monkeypatch) as (runtime, redis):
         # This journey generates the first prompt, rather than replacing an existing one.
@@ -994,7 +1010,6 @@ def test_top3_hybrid_uncovered_runtime(monkeypatch, owned_resource_es, empty):
     import math
     from management.services.model.resolver import create_embedding_model
     from infrastructure import nl2agent_semantic_retrieval as semantic
-    from services import nl2agent_resource_flow as flow
 
     pair = {"zh": "甲乙丙丁戊", "en": "zzzzzz"}
     vectors = {pair["zh"]: [1., 0., 0.], pair["en"]: [0., 1., 0.]}
@@ -1042,7 +1057,7 @@ def test_top3_hybrid_uncovered_runtime(monkeypatch, owned_resource_es, empty):
                 assert set(evidence["text_refs"]) == (set() if empty else {f"{prefix}{i}" for i in (0, 1, 4)})
                 assert set(evidence["semantic_refs"]) == (set() if empty else {
                     f"{prefix}{i}" for i in (0, 1, 2, 4, 5)})
-            offered = flow._candidates_in_batch(row)
+            offered = shared_flow._candidates_in_batch(row)
             checked.extend(item["candidate_ref"] for item in offered)
             return (f"<code>print(nl2a_verify_requirements(verification_batch_id={snapshot['batch']['id']!r}, "
                     f"checks={[assessed_check(snapshot, 'r1', [])]!r}))</code>")

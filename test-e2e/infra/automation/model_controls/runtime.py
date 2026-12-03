@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 
 from management.api.agent import creator as agent_creator_api, nl2agent_callback as callback_api
 from management.services.agent import nl2agent_callback
-from runtime.agentos import nl2agent_draft_tools, prepared_agent_creator
+from runtime.agentos import nl2agent_draft_tools
 from contracts.constants import environment
 from management.api.skill import creation as skill_app_creation
 from management.clients.agentos import AgentOSClient
@@ -236,8 +236,7 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
             runtime.add_middleware(AgentOSMiddleware)
             runtime.include_router(ephemeral.create_ephemeral_run_router())
             monkeypatch.setattr(environment, "JWT_SECRET", "model-controls-fixture-agentos-key")
-            with serve_fixture(runtime) as runtime_url, serve_fixture(app) as management_url, TestClient(app) as http:
-                monkeypatch.setattr(prepared_agent_creator, "MANAGEMENT_AGENTOS_URL", management_url)
+            with serve_fixture(runtime) as runtime_url, TestClient(app) as http:
                 monkeypatch.setattr(runtime_client, "_agentos_client", lambda: AgentOSClient(
                     runtime_url, lambda **kwargs: httpx.AsyncClient(trust_env=False, **kwargs),
                 ))
