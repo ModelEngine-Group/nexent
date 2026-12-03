@@ -28,6 +28,7 @@ from infrastructure.rdb.nl2agent_collaborators import (
     save_creator_collaborators,
 )
 from infrastructure.rdb.nl2agent_drafts import _owned_editable_draft
+from infrastructure.rdb.nl2agent_tags import read_creator_tags, save_creator_tags
 from infrastructure.rdb.orm import as_dict
 
 
@@ -77,6 +78,8 @@ def _collaboration_scope(session, tenant_id, user_id):
 def read_draft_configuration(agent_id, tenant_id, user_id, section):
     with get_db_session() as session:
         draft = _configuration_draft(session, agent_id, tenant_id, user_id, for_update=False)
+        if section == "tags":
+            return read_creator_tags(session, tenant_id, agent_id)
         if section == "collaborators":
             return read_creator_collaborators(
                 session, tenant_id, user_id, agent_id, *_collaboration_scope(session, tenant_id, user_id),
@@ -91,6 +94,8 @@ def save_draft_configuration(agent_id, tenant_id, user_id, section, patch):
         if section == "collaborators":
             lock_creator_relation_graph(session, tenant_id)
         row = _configuration_draft(session, agent_id, tenant_id, user_id, for_update=True)
+        if section == "tags":
+            return save_creator_tags(session, tenant_id, agent_id, user_id, patch)
         if section == "collaborators":
             groups, elevated = _collaboration_scope(session, tenant_id, user_id)
             return save_creator_collaborators(session, tenant_id, user_id, agent_id, groups, elevated, patch)

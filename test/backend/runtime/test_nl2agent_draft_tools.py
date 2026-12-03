@@ -128,3 +128,22 @@ async def test_collaborator_patch_dispatches_to_local_relationship_transaction(m
     result = await tools.execute_draft_tool(call, ACTOR)
     save.assert_called_once_with(7, "tenant", "owner", "collaborators", patch)
     assert result["meta"][NL2AGENT_RECEIPT_KEY]["payload"]["updated_fields"] == ["related_agents"]
+
+
+@pytest.mark.asyncio
+async def test_tag_configuration_reads_and_writes_in_the_authorized_scope(mocker, draft_io):
+    read = mocker.patch.object(tools, "read_draft_configuration", return_value={"options": [], "assignments": []})
+    save = mocker.patch.object(tools, "save_draft_configuration", return_value=["tags"])
+    identity = {"run_id": RUN_ID, "agent_id": 7}
+    lookup = NL2AgentToolCall(**identity, tool="read_agent_configuration", arguments={"section": "tags"})
+    patch = {"add": [11], "remove": [10]}
+    update = NL2AgentToolCall(
+        **identity, tool="save_agent_configuration", arguments={"section": "tags", "changes": patch},
+    )
+    assert tools.handles_draft_tool(lookup) and tools.handles_draft_tool(update)
+    result = await tools.execute_draft_tool(lookup, ACTOR)
+    assert result["configuration"]["assignments"] == []
+    read.assert_called_once_with(7, "tenant", "owner", "tags")
+    receipt = (await tools.execute_draft_tool(update, ACTOR))["meta"][NL2AGENT_RECEIPT_KEY]
+    assert receipt["payload"]["updated_fields"] == ["tags"]
+    save.assert_called_once_with(7, "tenant", "owner", "tags", patch)

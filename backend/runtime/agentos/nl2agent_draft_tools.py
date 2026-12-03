@@ -7,7 +7,14 @@ import logging
 from uuid import uuid4
 
 from contracts.agentos import NL2AgentToolCall
-from contracts.errors.exceptions import AgentDraftEditError
+from contracts.errors.exceptions import (
+    AgentDraftEditError,
+    TagManagementConflictError,
+    TagManagementNotFoundError,
+)
+from contracts.errors.exceptions import (
+    ValidationError as DomainValidationError,
+)
 from contracts.nl2agent_configuration import PATCH_MODELS
 from nexent.core.concurrency import ManagedTaskSpec, run_blocking
 from pydantic import ValidationError
@@ -66,7 +73,7 @@ _ARGUMENTS = {
 def handles_draft_tool(call: NL2AgentToolCall) -> bool:
     if call.tool in {"read_agent_configuration", "save_agent_configuration"}:
         section = call.arguments.get("section")
-        return isinstance(section, str) and (section in DIRECT_SECTIONS or section == "collaborators")
+        return isinstance(section, str) and (section in DIRECT_SECTIONS or section in {"collaborators", "tags"})
     return call.tool in _ARGUMENTS
 
 
@@ -205,7 +212,7 @@ async def _configuration_tool(scope, call):
         code = exc.code
     except ConfigurationError as exc:
         code = str(exc)
-    except ValueError:
+    except (ValueError, DomainValidationError, TagManagementConflictError, TagManagementNotFoundError):
         code = "invalid_configuration"
     except Exception:
         logger.exception("Runtime could not process NL2Agent configuration")
