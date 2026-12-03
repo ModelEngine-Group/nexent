@@ -109,13 +109,74 @@ def test_clarification_wrapper_routes_locally_without_http(mocker):
     ("search_uninstalled_resources", {"requirements": [{"requirement_id": "r1", "query": "release notes"}]}),
     ("recommend_resources", {"candidates": [{"source": "NEXENT_OFFICIAL_SKILL"}], "recommended_refs": []}),
     ("wrapper", {"subtype": "suggested_resource_installation"}),
+    ("recommend_resources", {"candidates": [{"source": "LOCAL_TOOL"}], "recommended_refs": []}),
+    ("wrapper", {"subtype": "installed_resource_binding"}),
 ])
-def test_installable_tools_dispatch_locally_without_http(mocker, tool, arguments):
+def test_resource_tools_dispatch_locally_without_http(mocker, tool, arguments):
     local = mocker.patch.object(prepared_agent_creator, "invoke_draft_tool", return_value="local")
     management_http = mocker.patch.object(prepared_agent_creator.httpx, "Client")
     assert prepared_agent_creator._invoke_tool(RUN_ID, ACTOR, tool, 7, **arguments) == "local"
     assert local.call_args.args[0].arguments == arguments
     management_http.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unknown_configuration_section_is_rejected_locally(mocker, draft_io):
+    read = mocker.patch.object(tools, "read_draft_configuration")
+    save = mocker.patch.object(tools, "save_draft_configuration")
+    identity = {"run_id": RUN_ID, "agent_id": 7}
+    lookup = NL2AgentToolCall(**identity, tool="read_agent_configuration", arguments={"section": "unknown"})
+    saving = NL2AgentToolCall(**identity, tool="save_agent_configuration",
+                              arguments={"section": "unknown", "changes": {}})
+    assert (await tools.execute_draft_tool(lookup, ACTOR))["code"] == "invalid_configuration"
+    saved = await tools.execute_draft_tool(saving, ACTOR)
+    assert json.loads(saved["content"][0]["text"])["code"] == "invalid_configuration"
+    read.assert_not_called()
+    save.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_installed_knowledge_recommendation_preserves_binding_and_revalidates_card(mocker, draft_io):
+    authorize = mocker.patch.object(tools, "authorize_creator_draft")
+    read = mocker.patch.object(tools, "read_creator_binding_records", return_value={
+        "draft": {"description": "Expense policy"},
+        "tools": [{"tool_id": 7, "params": {"index_names": ["bound"], "top_k": 8}}],
+    })
+    catalog = mocker.patch.object(tools, "project_creator_catalog", return_value=[{
+        "candidate_ref": "tool:7", "resource_type": "tool", "source": "LOCAL_TOOL",
+        "name": "knowledge_base_search", "description": "Knowledge search",
+        "config": [{"name": "top_k", "type": "number", "value": 3}],
+    }])
+    knowledge = mocker.patch.object(tools, "load_visible_knowledge", return_value=[
+        {"id": "11", "binding_value": "bound", "name": "Travel expense policy", "embedding_model_id": 5},
+        {"id": "12", "binding_value": "matching", "name": "Expense policy", "embedding_model_id": 5},
+        {"id": "13", "binding_value": "wrong_model", "name": "Expense policy", "embedding_model_id": 6},
+    ])
+    candidate = {
+        "candidate_ref": "tool:7", "resource_type": "tool", "source": "LOCAL_TOOL",
+        "name": "untrusted", "requirement_ids": ["r1"], "score": 0.9,
+    }
+    identity = {"run_id": RUN_ID, "agent_id": 7}
+    result = await tools.execute_draft_tool(NL2AgentToolCall(
+        **identity, tool="recommend_resources", arguments={"candidates": [candidate], "recommended_refs": ["tool:7"]},
+    ), ACTOR)
+    read.assert_called_once_with(7, "tenant", "owner", include_unbound=True)
+    knowledge.assert_called_once_with("knowledge_base_search", "owner", "tenant")
+    resource = result["resources"][0]
+    assert resource["candidate"]["name"] == "knowledge_base_search"
+    assert resource["knowledge_bound_values"] == ["bound"]
+    assert [item["binding_value"] for item in resource["knowledge_recommendations"]] == ["matching"]
+    assert {item["name"]: item["value"] for item in resource["config"]} == {
+        "index_names": ["bound", "matching"], "top_k": 8,
+    }
+
+    catalog.return_value = []
+    with pytest.raises(tools.Nl2AgentResourceError, match="resource_not_visible"):
+        await tools.execute_draft_tool(NL2AgentToolCall(
+            **identity, tool="wrapper", arguments={"subtype": "installed_resource_binding", "resource_result": result},
+        ), ACTOR)
+    authorize.assert_called_once_with(7, "tenant", "owner")
+    assert read.call_count == 2
 
 
 @pytest.mark.asyncio

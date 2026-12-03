@@ -47,24 +47,21 @@ from infrastructure.nl2agent_resource_ranking import (
 )
 from infrastructure.nl2agent_resource_recommendation import (
     Nl2AgentResourceError as Nl2AgentResourceError,
-    _recommended_resource,
+    _recommended_resource as _recommended_resource,
+    recommend_installed_resources,
     recommend_installable_resources,
 )
 from management.db.agent.repository import query_all_agent_info_by_tenant_id, update_agent_draft_fields
 from management.db.skill.repository import query_enabled_skill_instances
 from management.db.tool.repository import query_all_enabled_tool_instances, query_all_tools
 from management.services.agent.authorization import require_agent_draft_edit
-from management.services.knowledge_base.recommendation import (
-    MANAGED_KNOWLEDGE_NAMES, load_visible_knowledge, merge_selection, rank_knowledge, selection_values,
-)
+from management.services.knowledge_base.recommendation import load_visible_knowledge
 from nexent.core.concurrency import run_blocking
 from management.services.agent.nl2agent_tools import (
     AgentDraftFields,
     INSTALLED_RESOURCE_SOURCES,
     InstalledMcpToolRecommendation,
-    KnowledgeBaseRecommendation,
     RecommendResourcesOutput,
-    RecommendedResource,
     ResourceCandidate,
     ResourceRequirement,
     ResourceSearchOutput,
@@ -326,7 +323,9 @@ async def _load_internal_uninstalled_resource_catalog(
         seen_cursors.add(next_cursor)
         cursor = next_cursor
 
-    from management.services.configuration.resource_denylist import filter_uninstalled_resources
+    from management.services.configuration.resource_denylist import (
+        filter_uninstalled_resources,
+    )
 
     catalog = project_installable_catalog(official_skills, repository_items, community_items)
     return filter_uninstalled_resources(catalog, tenant_id)
@@ -389,132 +388,31 @@ async def recommend_installed_resources_impl(
             tenant_id=tenant_id,
             user_id=user_id,
         )
-    by_ref = {item["candidate_ref"]: item for item in catalog}
     bound_instances = query_all_enabled_tool_instances(
         agent_id=agent_id, tenant_id=tenant_id, version_no=0
     )
-    bound_tool_params = {
-        f"tool:{instance['tool_id']}": instance.get("params")
-        for instance in bound_instances
-        if isinstance(instance.get("tool_id"), int)
-    }
     bound_skill_params = {}
     if binding_facts is not None and any(item.resource_type == "skill" for item in candidates):
         bound_skill_params = {
             f"skill:{instance['skill_id']}": instance.get("config_values")
             for instance in query_enabled_skill_instances(agent_id=agent_id, tenant_id=tenant_id, version_no=0)
         }
-    knowledge_catalogs: dict[str, list[dict]] = {}
-    recommended = set(recommended_refs)
-    resources: list[RecommendedResource] = []
-    for supplied in candidates:
-        actual = by_ref.get(supplied.candidate_ref)
-        if actual is None:
-            raise Nl2AgentResourceError("resource_not_visible")
-        resource = _recommended_resource(
-            actual=actual,
-            supplied=supplied,
-            recommended_refs=recommended,
-            is_bound=(supplied.candidate_ref in bound_tool_params and (
-                include_knowledge_recommendations
-                or _bound_config_ready(actual, bound_tool_params[supplied.candidate_ref])
-            )),
+    async def load_knowledge(tool_name):
+        return await run_blocking(
+            "nl2agent-visible-knowledge", load_visible_knowledge, tool_name,
+            user_id=user_id, tenant_id=tenant_id, lane="control-io", owner="management",
         )
-        tool_name = next(
-            (
-                name
-                for name in actual.get("names", [actual["name"]])
-                if name in MANAGED_KNOWLEDGE_NAMES
-            ),
-            None,
-        )
-        if include_knowledge_recommendations and actual["resource_type"] == "tool" and tool_name:
-            try:
-                if tool_name not in knowledge_catalogs:
-                    knowledge_catalogs[tool_name] = await run_blocking(
-                        "nl2agent-visible-knowledge",
-                        load_visible_knowledge,
-                        tool_name,
-                        user_id=user_id,
-                        tenant_id=tenant_id,
-                        lane="control-io",
-                        owner="management",
-                    )
-                range_name = "kds_list" if tool_name == "aidp_search" else "index_names"
-                current_params = {}
-                bound_values = []
-                for instance in bound_instances:
-                    bound_actual = by_ref.get(f"tool:{instance.get('tool_id')}", {})
-                    if tool_name not in bound_actual.get(
-                        "names", [bound_actual.get("name")]
-                    ):
-                        continue
-                    params = (
-                        instance.get("params")
-                        if isinstance(instance.get("params"), dict)
-                        else {}
-                    )
-                    current_params.update(params)
-                    bound_values.extend(selection_values(params.get(range_name)))
-                bound_values = list(dict.fromkeys(bound_values))
-                resource.knowledge_bound_values = bound_values
-                queries = supplied.knowledge_queries
-                if not queries:
-                    draft = require_agent_draft_edit(
-                        agent_id=agent_id, tenant_id=tenant_id, user_id=user_id
-                    )
-                    queries = [str(draft.get("description") or "")]
-                suggestions = rank_knowledge(
-                    knowledge_catalogs[tool_name],
-                    queries,
-                    bound_values,
-                    tool_name=tool_name,
-                    multimodal=current_params.get("multimodal"),
-                )
-                resource.knowledge_recommendations = [
-                    KnowledgeBaseRecommendation(**item) for item in suggestions
-                ]
-                base_config = [
-                    {
-                        **param,
-                        **(
-                            {"value": current_params[param["name"]]}
-                            if param["name"] in current_params
-                            else {}
-                        ),
-                    }
-                    for param in resource.config
-                ]
-                resource.config = merge_selection(
-                    base_config,
-                    tool_name,
-                    list(
-                        dict.fromkeys(
-                            [
-                                *bound_values,
-                                *(item["binding_value"] for item in suggestions),
-                            ]
-                        )
-                    ),
-                )
-                if suggestions or not bound_values:
-                    resource.is_bound = False
-            except Exception as exc:
-                logger.warning(
-                    "NL2Agent knowledge recommendation failed: %s", type(exc).__name__
-                )
-                raise Nl2AgentResourceError(
-                    "knowledge_search_failed", retryable=True
-                ) from exc
-        if binding_facts is not None:
-            saved_params = bound_skill_params if actual["resource_type"] == "skill" else bound_tool_params
-            exists = supplied.candidate_ref in saved_params
-            ready = exists and _bound_config_ready(actual, saved_params[supplied.candidate_ref])
-            binding_facts[supplied.candidate_ref] = {
-                "is_bound": exists, "readiness": "ready" if ready else "not_ready" if exists else "unbound",
-            }
-        resources.append(resource)
-    return RecommendResourcesOutput(resources=resources)
+
+    async def draft_description():
+        draft = require_agent_draft_edit(agent_id=agent_id, tenant_id=tenant_id, user_id=user_id)
+        return str(draft.get("description") or "")
+
+    return await recommend_installed_resources(
+        catalog=catalog, candidates=candidates, recommended_refs=recommended_refs,
+        bound_instances=bound_instances, bound_skill_params=bound_skill_params,
+        load_knowledge=load_knowledge if include_knowledge_recommendations else None,
+        draft_description=draft_description, binding_facts=binding_facts,
+    )
 
 
 async def recommend_resources_impl(

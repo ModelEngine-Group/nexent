@@ -93,14 +93,16 @@ def read_creator_catalog_records(agent_id: int, tenant_id: str, user_id: str) ->
         return _catalog_records(session, tenant_id, user_id)
 
 
-def read_creator_binding_records(agent_id: int, tenant_id: str, user_id: str) -> dict:
+def read_creator_binding_records(
+    agent_id: int, tenant_id: str, user_id: str, *, include_unbound: bool = False,
+) -> dict:
     with get_db_session() as session:
         draft = as_dict(_owned_editable_draft(session, agent_id, tenant_id, user_id))
         tools = _instances(session, ToolInstance, agent_id, tenant_id)
         skills = _instances(session, SkillInstance, agent_id, tenant_id)
         catalog = _catalog_records(
             session, tenant_id, user_id,
-            tool_ids={row["tool_id"] for row in tools},
-            skill_ids={row["skill_id"] for row in skills},
+            tool_ids=None if include_unbound else {row["tool_id"] for row in tools},
+            skill_ids=None if include_unbound else {row["skill_id"] for row in skills},
         )
         return {"draft": draft, "tools": tools, "skills": skills, **catalog}
