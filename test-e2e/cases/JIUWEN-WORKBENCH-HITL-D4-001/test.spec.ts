@@ -4,10 +4,11 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { journey, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
+import { journey, observeAgentRunBodies, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
 
 journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
   const config = readFixtureConfig("NEXENT_REAL_WORKBENCH_HITL_CONFIG");
+  const readRunBody = await observeAgentRunBodies(page);
   const container = config.container || "nexent-config";
   const base = process.env.NEXENT_BASE_URL!;
   const target =
@@ -96,17 +97,15 @@ journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
       response.request().postDataJSON().conversation_id ||
       Number(response.headers()["conversation_id"]);
     expect(cid).toBeGreaterThan(0);
-    const wire = (await response.text())
+    const body = await readRunBody();
+    const wire = body
       .split(/\r?\n/)
-      .filter((line: string) => line.startsWith("data:"))
+      .filter((line: string) => line.startsWith("data:") && line.slice(5).trim() !== "[DONE]")
       .map((line: string) => JSON.parse(line.slice(5)));
     expect(wire.filter((event: any) => event.type === "error")).toEqual([]);
-    const terminal = wire.filter(
-      (event: any) => event.type === "run_terminal" && !event.invocation_id,
-    );
-    expect(terminal).toHaveLength(1);
-    expect(terminal[0].status, terminal[0].error?.category).toBe("completed");
-    expect(terminal[0].agent_core).toBe("jiuwen");
+    const terminals = [...body.matchAll(/^event: agentos_terminal\r?\ndata: (.+)$/gm)]
+      .map((frame) => JSON.parse(frame[1]).status);
+    expect(terminals).toEqual(["completed"]);
     return wire;
   };
   const send = async (query: string) => {
@@ -194,9 +193,6 @@ journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
         (question: any) => question.creation_request === undefined,
       ),
     ).toBe(true);
-    expect(
-      wire.find((event: any) => event.type === "run_terminal").end_reason,
-    ).toBe("awaiting_input");
     await expect(card()).toBeVisible();
     await expect(
       page.locator('[data-slot="agent-creation-result"]'),
@@ -205,6 +201,9 @@ journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
     pendingAudit = fixture("audit", cid);
     expect(pendingAudit.mode).toBe("generic_chat");
     expect(pendingAudit.message_count).toBe(2);
+    expect(pendingAudit.root_terminals).toEqual([
+      { status: "completed", end_reason: "awaiting_input", agent_core: "jiuwen" },
+    ]);
   });
   await contract.step(steps[1], async () => {
     await page.goto(`${base}/zh/workbench?thread_id=${cid}`);

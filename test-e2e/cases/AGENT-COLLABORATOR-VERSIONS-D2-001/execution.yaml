@@ -1,0 +1,15 @@
+schema_version: '1.0'
+case_id: AGENT-COLLABORATOR-VERSIONS-D2-001
+implementations:
+- framework: pytest
+  file: test_api.py
+  selector: ''
+acceptance_bindings:
+  AC-01: [test_conditional_relationship_write]
+  AC-02: [test_referenced_version_delete_conflict]
+timeout_seconds: 120
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []

@@ -108,6 +108,26 @@ def test_restores_only_owned_local_config_and_retains_private_before_images(aban
         modes.assert_recovered(home, allow_retry=True)
 
 
+@pytest.mark.parametrize("permitted", [True, False])
+def test_daily_recovery_only_accepts_jiuwen_core_for_its_owned_marker(abandoned, permitted):
+    repo, home, _, marker, switch = abandoned
+    env = switch.paths[0]
+    original = env.read_bytes()
+    env.write_bytes(original + b"NEXENT_AGENT_CORE=jiuwen\n")
+    value = json.loads(marker.read_text())
+    value["jiuwen_requested"] = permitted
+    save(marker, value)
+    launch = home / "runs/daily-launch/retry-jiuwen"
+    if permitted:
+        with deployment_lock(repo), recovery.prepare_daily_retry(repo, home, launch):
+            assert env.read_bytes() == original
+    else:
+        with deployment_lock(repo), pytest.raises(RuntimeError, match="backup/configuration"):
+            with recovery.prepare_daily_retry(repo, home, launch):
+                pytest.fail("Changed Core was accepted without the owning marker")
+        assert env.read_bytes() == original + b"NEXENT_AGENT_CORE=jiuwen\n"
+
+
 @pytest.mark.parametrize("outside_change", [None, "mount", "monitoring", "deployment"])
 def test_tfp_retry_restores_the_six_file_snapshot_without_overwriting_unrelated_changes(tmp_path, outside_change):
     repo, home = tmp_path / "repo", tmp_path / "home"

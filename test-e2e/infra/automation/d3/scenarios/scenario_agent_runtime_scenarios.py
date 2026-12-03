@@ -22,6 +22,7 @@ from shared.auth import sign_in
 from shared.case_evidence import read_sse_with_evidence, write_case_evidence
 from shared.final_answers import final_answer_text
 from shared.factories.conversation import owned_conversation
+from shared.stop_observation import owned_history
 
 
 RUNTIME_CASES = ['AGT-013', 'AGT-014', 'AGT-015', 'AGT-016', 'AGT-017', 'AGT-018', 'AGT-019', 'AGT-020', 'AGT-021', 'AGT-022', 'AGT-023', 'AGT-024', 'AGT-025', 'AGT-026', 'AGT-027', 'AGT-029', 'AGT-030', 'AGT-031', 'AGT-032', 'AGT-033', 'AGT-034', 'AGT-035', 'AGT-036', 'AGT-037', 'AGT-038', 'AGT-039']
@@ -140,19 +141,33 @@ async def _resume(identity, valid: bool) -> None:
                     assert_status(response, 200)
                     content_type = response.headers.get("content-type", "").lower()
                     if "text/event-stream" in content_type:
-                        resumed = await read_sse(response, limit=2000)
+                        resumed = await read_sse(response, limit=2000, include_ids=True)
                         assert_terminal_event(resumed)
                         text = _event_text(resumed)
-                        assert "resumed" in text
+                        assert response.headers.get("X-Stream-Status") == "resumed", "Missing resume acknowledgement"
+                        run_id = response.headers.get("X-AgentOS-Run-ID")
+                        event_ids = [event["id"].rsplit(":", 1) for event in resumed if event.get("id")]
+                        assert run_id and event_ids, "Resumed stream has no run or event identity"
+                        assert all(owner == run_id for owner, _ in event_ids), "Resumed events belong to another run"
+                        indices = [int(index) for _, index in event_ids]
+                        assert indices == sorted(set(indices)), "Resume cursors must increase without duplicates"
                         assert "resume-42" in text
                     else:
                         body = json.loads((await response.aread()).decode("utf-8"))
                         assert str(body.get("status", "")).lower() in {"completed", "stopped"}, body
-                        # A very fast provider may finish between disconnect and
-                        # reconnect.  In that race, verify the persisted result.
-                        history = await api.get(f"/conversation/{conversation_id}")
-                        assert_status(history, 200)
-                        assert "resume-42" in json.dumps(history.json(), ensure_ascii=False).lower()
+                history = await api.get(f"/conversation/{conversation_id}")
+                assert_status(history, 200)
+                messages = owned_history(history.json(), conversation_id)["message"]
+                assert [message["role"] for message in messages] == ["user", "assistant"]
+                assert [message["message_index"] for message in messages] == [0, 1]
+                assistant = messages[1]
+                assert "resume-42" in json.dumps(assistant, ensure_ascii=False).lower()
+                units = assistant["message"]
+                positions = [unit["unit_index"] for unit in units if type(unit.get("unit_index")) is int]
+                assert positions and positions == sorted(set(positions)), "Duplicated or reordered saved units"
+                tool_calls = [unit["tool_call_id"] for unit in units
+                              if unit.get("type") in {"tool", "tool-call"} and unit.get("tool_call_id")]
+                assert len(tool_calls) == len(set(tool_calls)), "Resume persisted a tool call twice"
         else:
             await _run(
                 identity,

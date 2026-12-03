@@ -1096,7 +1096,11 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
             continue;
           }
 
-          if (isReasoningChunkType(part.type)) {
+          if (
+            isReasoningChunkType(part.type) ||
+            // Older Skill transcripts stored raw Jiuwen intermediate deltas.
+            (part.type === "model_output" && getCreatorMode(detail) === "skill_create")
+          ) {
             if (part.content) {
               const top = currentSubAgent(part.invocation_id);
               if (top) {

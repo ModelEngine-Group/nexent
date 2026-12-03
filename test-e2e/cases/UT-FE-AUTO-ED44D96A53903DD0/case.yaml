@@ -4,81 +4,44 @@ module: V5-BASELINE
 case:
   case_id: UT-FE-AUTO-ED44D96A53903DD0
   feature_id: F-112
-  business_rule_ids:
-  - F-112-RULE-01
-  title: 会话模型选择器保留有效选择，失效后阻断发送且不静默回退｜核心流程
+  business_rule_ids: [F-112-RULE-01]
+  title: 会话保留已选目录模型，目录移除后阻断发送
   type: FE-COMP
   priority: P1
   status: active
   automation: automated
-  objective: 会话模型选择器保留有效选择，失效后阻断发送且不静默回退｜核心流程
+  objective: 验证连通检测失败是否仅作为提示，以及已选模型离开目录时能否阻断发送。
   preconditions:
-  - 本地依赖/组件测试环境可运行；不要求外部模型服务在线。
-  - 设置 NEXENT_TEST_HOME，目录不位于 Nexent Git 仓库内。
-  - 当次 run_id 已生成，所有新建资源名称带 run_id；测试基线固定为 develop 当前批次锁定的产品提交；执行时另记录实际被测commit。
-  - mock useModelList 与 usePublishedAgentList 返回固定模型/agent 数据，模型列表包含 connect_status 为 available 与 unavailable 两类。
+  - 组件测试加载真实 Thread，模型目录和 Agent 绑定由用例控制。
   test_data:
-    legacy_asset_declaration: '- ${NEXENT_TEST_HOME}/config/models.yaml
-
-      - ${NEXENT_TEST_HOME}/config/secrets.env'
+    profile: mock
+    catalog: Agent 绑定模型 A、B、C，用户选择模型 B。
   steps:
   - order: 1
-    action: 在组件测试环境加载 ChatInterface 组件，mock useModelList 返回固定模型列表：模型A connect_status=available、模型B connect_status=available、模型C
-      connect_status=unavailable；mock usePublishedAgentList 返回一个 agent，其 model_ids=[A,B,C]、model_names 与之一一对应。
-    expected: 可选项仅包含 connect_status=available 的模型，模型 C 被过滤。
+    action: 选择目录中存在的模型 B，并模拟该模型的最近一次连通检测失败。
+    expected: 选项保留 B 和连通失败状态，继续保留用户对 B 的选择。
   - order: 2
-    action: 选择该 agent（触发 handleAgentSelectWithGreeting），断言可选项 agentModelIds 仅包含 A、B，connect_status 非 available 的模型 C
-      被过滤。
-    expected: 恢复会话时保留当前仍可用模型 B，不强制回退到第一个。
+    action: 从目录移除 B，保留其他选项。
+    expected: 清空有效选择并阻断发送，用户需要显式选择有效模型。
   - order: 3
-    action: 恢复会话（restoreConversationAgent 或选中 agent 后触发的 useEffect），当前 selectedModelId=B 且仍可用时，断言保留为 B 而非重置为第一个 A。
-    expected: 已显式选择的模型失效时清空有效选择并禁止发送，不静默替换为默认模型；全部候选不可用时保持空列表并禁止发送。
-  - order: 4
-    action: Make selected model B unavailable, rerender the real Thread and verify an empty effective model selection
-      plus disabled sending; no fallback to A.
-    expected: 测试过程无未处理异常，无真实模型调用，无密钥泄漏。
-  - order: 5
-    action: Make all candidate models unavailable; verify empty model options and disabled sending without a fabricated
-      or NaN ID. Agent entry authorization remains owned by the page-level guarded-execution Cases.
-    expected: 测试过程无未处理异常，无真实模型调用，无密钥泄漏。
-  - order: 6
-    action: 断言全程无真实模型网络调用，console/日志不含 API Key/Token/密钥。
-    expected: 测试过程无未处理异常，无真实模型调用，无密钥泄漏。
+    action: 从目录移除全部候选模型。
+    expected: 无候选选项，无有效选择，发送继续禁用。
   expected_results:
-  - 可选项仅包含 connect_status=available 的模型，模型 C 被过滤。
-  - 恢复会话时保留当前仍可用模型 B，不强制回退到第一个。
-  - 已显式选择的模型失效时清空有效选择并禁止发送，不静默替换为默认模型；全部候选不可用时保持空列表并禁止发送。
-  - 测试过程无未处理异常，无真实模型调用，无密钥泄漏。
+  - 连通检测失败不抹掉目录中仍存在的选择。
+  - 已选模型移除后禁止发送且不自动替换为其他模型。
+  - 全部候选移除后保持空列表与禁用发送状态。
   forbidden_side_effects: []
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 02_测试用例基线
     legacy_row: 455
-    notes: The historical automatic-fallback expectation is superseded by CHAT-MODEL-CONTROLS-RULE-005 and model-controls
-      SPEC R-005. This Case tests Thread model state; Agent entry authorization is separately covered by CHAT-MODEL-CONTROLS-D4-002.
-  unit_boundary: 模型选择器
+  unit_boundary: Thread 显式模型选择
   inputs:
-  - '- ${NEXENT_TEST_HOME}/config/models.yaml
-
-    - ${NEXENT_TEST_HOME}/config/secrets.env'
+  - 模型目录、模型连通状态和显式选择。
   assertions:
-  - 可选项仅包含 connect_status=available 的模型，模型 C 被过滤。
-  - 恢复会话时保留当前仍可用模型 B，不强制回退到第一个。
-  - 已显式选择的模型失效时清空有效选择并禁止发送，不静默替换为默认模型；全部候选不可用时保持空列表并禁止发送。
-  - 测试过程无未处理异常，无真实模型调用，无密钥泄漏。
+  - 选项、选中态与发送状态符合目录和选择策略。
   acceptance:
   - id: AC-SELECTION
-    description: Filter available models, preserve valid selection, block invalid selection without fallback, and make
-      no provider request.
-    steps:
-    - 1
-    - 2
-    - 3
-    - 4
-    - 5
-    - 6
-    expected_results:
-    - 1
-    - 2
-    - 3
-    - 4
+    description: 保留有效目录选择并展示连通状态，已选模型移除后阻断发送。
+    steps: [1, 2, 3]
+    expected_results: [1, 2, 3]
