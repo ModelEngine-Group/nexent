@@ -1,15 +1,23 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Compile a persisted Agent snapshot for an ephemeral Runtime run."""
+"""Compile persisted Agent resources from Runtime-accessible catalogs."""
 
 from functools import cache, partial
+from uuid import uuid4
 
-from contracts.agentos import PreparedEvaluationRun
+from contracts.agent import ToolParamsRequest, WorkbenchSessionConfig
+from contracts.agentos import (
+    PreparedAgentRun,
+    PreparedConversationScope,
+    PreparedEvaluationRun,
+    RunInput,
+)
 from contracts.constants.constants import LANGUAGE
 from contracts.constants.environment import NEXENT_AGENT_CORE
 from contracts.conversation import HistoryItem
 from contracts.errors.exceptions import (
     RunModelControlsError,
     ValidationError,
+    WorkbenchError,
 )
 from contracts.model import ModelConnectStatusEnum
 from nexent.core.agents.contracts.config import AgentConfig
@@ -19,6 +27,12 @@ from nexent.core.agents.cores.smolagents.agent import (
 from nexent.core.agents.prompt import AgentPromptComposer
 from nexent.core.model_service.profiles.outlet_storage import (
     encode_resolved_model_profile,
+)
+from nexent.core.model_service.profiles.protocol_parameters import (
+    without_outlet_token_limits,
+)
+from nexent.core.model_service.profiles.runtime_parameters import (
+    merge_runtime_parameters,
 )
 from nexent.core.model_service.registry import model_service_references
 
@@ -32,13 +46,22 @@ from infrastructure.agent_context_policy import (
     read_tenant_context_policy,
 )
 from infrastructure.agent_core_policy import apply_agent_core_policy
+from infrastructure.agent_knowledge_scope import (
+    build_runtime_knowledge_resources,
+    resolve_runtime_workbench_knowledge,
+)
 from infrastructure.agent_model_catalog import load_agent_model_catalog
+from infrastructure.agent_model_config import validate_selected_record
 from infrastructure.agent_model_overrides import (
     apply_legacy_root_model_overrides,
     bind_agent_model_profiles,
 )
-from infrastructure.agent_portable_tools import prepare_bound_portable_tools
+from infrastructure.agent_portable_tools import (
+    compile_portable_tool_records,
+    prepare_bound_portable_tools,
+)
 from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools
+from infrastructure.agent_preparation_tools import merge_runtime_tool_records
 from infrastructure.agent_prompt_catalog import (
     filter_agent_prompt_tools,
     load_agent_prompt_bundle,
@@ -61,11 +84,16 @@ from infrastructure.rdb.agent_snapshot_records import (
     resolve_child_agent_version,
     search_agent_info_by_agent_id,
 )
+from infrastructure.rdb.agent_tool_records import read_agent_tools
 from infrastructure.rdb.knowledge_search_records import read_knowledge_search_records
 from infrastructure.rdb.model_bindings import get_bound_model
 from infrastructure.rdb.model_records import get_model_by_model_id
 from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.system_configuration.runtime import get_config_snapshot
+from infrastructure.workbench_plan import (
+    resolve_runtime_workbench_plan,
+    runtime_skill_snapshot,
+)
 
 _LANGUAGE = LANGUAGE["ZH"]
 _MEMORY_TOOL_NAMES = {"store_memory", "search_memory"}
@@ -80,25 +108,7 @@ def compile_persisted_snapshot(
     root_info = preparation.read_agent(agent_id, version_no)
     if metadata is not None and not root_info.get("allow_chat_metadata", False):
         raise ValidationError("Agent does not allow runtime metadata")
-    versions = {}
-    models = load_agent_model_catalog(actor.tenant_id, versions=versions)
-    references = model_service_references()
-    preparation.model_snapshots = {
-        model.resolved_profile.outlet_id: encode_resolved_model_profile(
-            model.resolved_profile, registered_references=references,
-        )
-        for model in models
-        if model.resolved_profile is not None and model.resolved_profile.outlet_id is not None
-    }
-
-    default_model_id = versions.get("main_model", (None, None))[0]
-    preparation.default_model_snapshot = preparation.model_snapshots.get(default_model_id)
-
-    root = preparation.compile_agent(agent_id, version_no)
-    apply_agent_core_policy(root, NEXENT_AGENT_CORE)
-    overrides = root_info.get("model_params_override") or {}
-    bind_agent_model_profiles(models, root, root_info, preparation.read_agent)
-    apply_legacy_root_model_overrides(models, overrides, preparation.read_model)
+    root, models, overrides, versions = preparation.compile_tree(agent_id, version_no)
     run_input = build_evaluation_input(query, None, history, actor.user_id, actor.tenant_id)
     return compile_snapshot(
         root, models, query, None, tenant_id=actor.tenant_id, user_id=actor.user_id,
@@ -107,9 +117,64 @@ def compile_persisted_snapshot(
     )
 
 
+def compile_workbench_snapshot(
+    config: WorkbenchSessionConfig, scope: PreparedConversationScope, run_input: RunInput,
+    actor: ServicePrincipal, *, model_id: int | None = None, tool_params: ToolParamsRequest | None = None,
+    model_parameter_preferences: dict | None = None, language: str = _LANGUAGE,
+) -> PreparedAgentRun:
+    """Compile the pinned Workbench resources for a previously admitted conversation."""
+    if scope.workbench_config_version is None:
+        raise WorkbenchError("WORKBENCH_CONFIG_UNAVAILABLE")
+    tenant, user = actor.tenant_id, actor.user_id
+    canonical, plan = resolve_runtime_workbench_plan(config, actor)
+    identity = plan.root.identity
+    agent_id, version = identity.agent_id, identity.version_no
+    info = plan.root.published_snapshot
+    skills = runtime_skill_snapshot(plan)
+    definitions = [definition for skill in skills for definition in skill["tool_definitions"]]
+    records = merge_runtime_tool_records(
+        read_agent_tools(agent_id, tenant, version_no=version),
+        ((None, skill) for skill in skills), lambda _: definitions, use_snapshot_definitions=True,
+    )
+    knowledge_tools = knowledge_context = None
+    if canonical.knowledge_scope is not None:
+        knowledge, knowledge_tools = resolve_runtime_workbench_knowledge(
+            canonical.knowledge_scope, agent_id, version, tenant_id=tenant, user_id=user,
+            request_tool_params=tool_params,
+        )
+        if any(warning["code"] == "KNOWLEDGE_SCOPE_ITEM_UNAVAILABLE" for warning in knowledge.warnings):
+            raise WorkbenchError("WORKBENCH_KNOWLEDGE_UNAVAILABLE")
+        knowledge_context = build_runtime_knowledge_resources(knowledge)
+        tool_params = knowledge.tool_params
+    tools = compile_portable_tool_records(
+        records, agent_id=agent_id, version_no=version, tenant_id=tenant, user_id=user,
+        agent_name=info["name"], language=language, tool_params=tool_params, runtime_knowledge_tools=knowledge_tools,
+    )
+    preferences = {
+        key: without_outlet_token_limits(value) if isinstance(value, dict) else value
+        for key, value in (model_parameter_preferences or {}).items()
+    }
+    preparation = _PersistedAgentPreparation(actor, language)
+    if model_id is not None:
+        validate_selected_record(preparation.read_model(model_id))
+    root, models, overrides, versions = preparation.compile_tree(
+        agent_id, version, root_info=info, root_identity=identity, child_mounts=plan.child_mounts,
+        root_tools=tools, root_skills=skills, knowledge_scope=knowledge_context,
+        model_id=model_id, requested_output_tokens=plan.overlay.requested_output_tokens,
+        model_parameter_preferences=preferences,
+    )
+    return compile_snapshot(
+        root, models, run_input.query, None, tenant_id=tenant, user_id=user, language=language,
+        conversation_id=scope.conversation_id, run_input=run_input, prepared_conversation=scope,
+        agent_model_overrides=overrides, catalog_model_versions=versions, workbench_skills=plan.root_skills,
+        workbench_knowledge_tools=knowledge_tools, model_parameter_preferences=preferences,
+    )
+
+
 class _PersistedAgentPreparation:
-    def __init__(self, actor: ServicePrincipal):
+    def __init__(self, actor: ServicePrincipal, language: str = _LANGUAGE):
         self.actor = actor
+        self.language = language
         tenant = actor.tenant_id
         self.read_agent = cache(lambda agent_id, version: search_agent_info_by_agent_id(agent_id, tenant, version))
         self.read_model = cache(partial(get_model_by_model_id, tenant_id=tenant))
@@ -119,12 +184,50 @@ class _PersistedAgentPreparation:
         self.tenant_policy = read_tenant_context_policy(tenant)
         self.parallel_timeout = get_config_snapshot().get("RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS")
 
-    def compile_agent(self, agent_id: int, version: int, ancestors: frozenset[tuple[int, int]] = frozenset()) -> AgentConfig:
+    def compile_tree(self, agent_id, version, *, model_parameter_preferences=None, **root_options):
+        versions = {}
+        models = load_agent_model_catalog(self.actor.tenant_id, versions=versions)
+        references = model_service_references()
+        self.model_snapshots = {
+            model.resolved_profile.outlet_id: encode_resolved_model_profile(
+                model.resolved_profile, registered_references=references,
+            )
+            for model in models
+            if model.resolved_profile is not None and model.resolved_profile.outlet_id is not None
+        }
+        default_model_id = versions.get("main_model", (None, None))[0]
+        self.default_model_snapshot = self.model_snapshots.get(default_model_id)
+        root = self.compile_agent(agent_id, version, **root_options)
+        apply_agent_core_policy(root, NEXENT_AGENT_CORE)
+        info = root_options.get("root_info") or self.read_agent(agent_id, version)
+        overrides = info.get("model_params_override") or {}
+        base_model = next((model for model in models if model.cite_name == root.model_name), None)
+        bind_agent_model_profiles(models, root, info, self.read_agent)
+        apply_legacy_root_model_overrides(models, overrides, self.read_model)
+        profile = getattr(base_model, "resolved_profile", None)
+        if profile is not None and model_parameter_preferences:
+            outlet = str(profile.outlet_id)
+            if outlet in model_parameter_preferences:
+                resolved = merge_runtime_parameters(
+                    profile, overrides.get(outlet, {}), model_parameter_preferences[outlet],
+                )
+                selected = next(model for model in models if model.cite_name == root.model_name)
+                root.model_name = "conversation_root_model_" + uuid4().hex
+                models.append(selected.model_copy(deep=True, update={
+                    "cite_name": root.model_name, "resolved_profile": resolved,
+                }))
+        return root, models, overrides, versions
+
+    def compile_agent(
+        self, agent_id: int, version: int, ancestors: frozenset[tuple[int, int]] = frozenset(), *,
+        root_info=None, root_identity=None, child_mounts=(), root_tools=None, root_skills=None,
+        knowledge_scope=None, model_id=None, requested_output_tokens=None,
+    ) -> AgentConfig:
         key = (agent_id, version)
         if key in ancestors:
             raise ValidationError("Agent configuration contains a child Agent cycle")
         tenant = self.actor.tenant_id
-        info = self.read_agent(agent_id, version)
+        info = root_info if root_info is not None else self.read_agent(agent_id, version)
         children = []
         for relation in read_child_agent_relations(agent_id, tenant, version):
             child_id = relation["selected_agent_id"]
@@ -133,51 +236,75 @@ class _PersistedAgentPreparation:
             child.invocation_name = child.name
             children.append(child)
 
+        used_names = {child.invocation_name for child in children}
+        for mount in child_mounts:
+            if (mount.agent_id, mount.version_no) == key:
+                raise WorkbenchError("WORKBENCH_AGENT_CYCLE")
+            if mount.invocation_name in used_names:
+                raise WorkbenchError("WORKBENCH_AGENT_NAME_CONFLICT")
+            child = self.compile_agent(
+                mount.agent_id, mount.version_no, ancestors | {key}, root_identity=mount,
+            )
+            children.append(child)
+            used_names.add(child.invocation_name)
+
         external = _external_agents(agent_id, tenant)
-        tools = prepare_bound_portable_tools(
-            agent_id, version, tenant_id=tenant, user_id=self.actor.user_id, agent_name=info["name"], language=_LANGUAGE,
-        )
+        tools = root_tools
+        if tools is None:
+            tools = prepare_bound_portable_tools(
+                agent_id, version, tenant_id=tenant, user_id=self.actor.user_id,
+                agent_name=info["name"], language=self.language,
+            )
         tools = [
             tool for tool in tools if tool.name not in _MEMORY_TOOL_NAMES and tool.class_name not in _MEMORY_TOOL_CLASSES
         ]
         tools.append(build_parallel_executor_tool_config(self.parallel_timeout))
         summaries, no_indexes = _knowledge_summaries(tools, tenant)
-        skills = read_bound_skills(agent_id, version, tenant)
+        skills = root_skills if root_skills is not None else [
+            {**skill, "config_values": skill["config"]} for skill in read_bound_skills(agent_id, version, tenant)
+        ]
         tools.extend(build_fixed_skill_tools(
-            agent_id, tenant, version, [{**skill, "config_values": skill["config"]} for skill in skills],
+            agent_id, tenant, version, skills,
         ))
 
         tool_policy = info.get("prompt_tool_policy_snapshot")
         is_manager = bool(children or external)
-        bundle = load_agent_prompt_bundle(is_manager=is_manager, language=_LANGUAGE)
+        bundle = load_agent_prompt_bundle(is_manager=is_manager, language=self.language)
         verification, local_python = resolve_prompt_runtime_flags(info)
         prompt_tools = filter_agent_prompt_tools(tools, tool_policy)
         context = build_context_inputs(
-            prompt=localized_system_prompt(info, _LANGUAGE), language=_LANGUAGE, is_manager=is_manager,
+            prompt=localized_system_prompt(info, self.language), language=self.language, is_manager=is_manager,
             verification_enabled=verification.enabled, tools=prompt_tools,
             enable_automation_tool_policy=should_enable_automation_tool_policy(prompt_tools),
             skills=[{"name": skill["name"], "description": skill["description"]} for skill in skills],
             worker_agents={child.name: child for child in children},
             external_a2a_agents={agent.agent_id: agent for agent in external},
             knowledge_base_summaries=summaries, knowledge_base_no_indexes=no_indexes,
+            knowledge_scope=knowledge_scope,
             restricted_python_authorized_imports=get_local_python_authorized_imports() if local_python else None,
             sandbox_workspace_enabled=not local_python, prompt_bundle=bundle,
         )
 
-        model_name, model = self._resolve_model(info, agent_id, version)
+        model_name, model = self._resolve_model(info, agent_id, version, model_id=model_id)
         input_budget, capacity, resolved_capacity = _resolve_input_budget(model)
         budget = _resolve_context_budget(
             capacity_snapshot=resolved_capacity, tenant_id=tenant,
-            agent_requested_output_tokens=None, request_requested_output_tokens=None,
+            agent_requested_output_tokens=None,
+            request_requested_output_tokens=requested_output_tokens,
         )
         policy = build_agent_context_policy(
             info.get("enable_context_manager", False), self.tenant_policy, info.get("context_policy"), None,
         )
         name = info["name"] if info["name"] is not None else "undefined"
+        if root_identity is not None:
+            name = root_identity.invocation_name
         return AgentConfig(
-            agent_id=agent_id, version_no=version, name=name, display_name=info.get("display_name") or name,
-            invocation_name=f"agent_{agent_id}_v{version}", runtime_ref=f"agent:{agent_id}:v{version}",
-            origin="PERSISTED", description=info["description"] if info["description"] is not None else "undefined",
+            agent_id=agent_id, version_no=version, name=name,
+            display_name=root_identity.display_name if root_identity else info.get("display_name") or name,
+            invocation_name=root_identity.invocation_name if root_identity else f"agent_{agent_id}_v{version}",
+            runtime_ref=root_identity.runtime_ref if root_identity else f"agent:{agent_id}:v{version}",
+            origin=root_identity.origin if root_identity else "PERSISTED",
+            description=info["description"] if info["description"] is not None else "undefined",
             prompt_templates=AgentPromptComposer(bundle).compatibility_templates(),
             tools=tools, max_steps=info.get("max_steps", 15), model_name=model_name, worker_agents=children,
             provide_run_summary=info.get("provide_run_summary", False),
@@ -189,18 +316,19 @@ class _PersistedAgentPreparation:
             verification_config=verification,
         )
 
-    def _resolve_model(self, info, agent_id, version):
+    def _resolve_model(self, info, agent_id, version, *, model_id=None):
         model_ids = info.get("model_ids") or []
-        if not model_ids:
+        if model_id is None and not model_ids:
             return "main_model", self.default_model_snapshot or self.read_default_model()
-        model_id = next(
-            (
-                candidate for candidate in model_ids
-                if ModelConnectStatusEnum.get_value((self.read_model(candidate) or {}).get("connect_status"))
-                == ModelConnectStatusEnum.AVAILABLE.value
-            ),
-            model_ids[0],
-        )
+        if model_id is None:
+            model_id = next(
+                (
+                    candidate for candidate in model_ids
+                    if ModelConnectStatusEnum.get_value((self.read_model(candidate) or {}).get("connect_status"))
+                    == ModelConnectStatusEnum.AVAILABLE.value
+                ),
+                model_ids[0],
+            )
         model = self.model_snapshots.get(model_id) if self.model_snapshots else self.read_model(model_id)
         if model is None:
             raise RunModelControlsError(

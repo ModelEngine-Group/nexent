@@ -6,10 +6,13 @@ from unittest.mock import AsyncMock, call
 from uuid import UUID
 
 import pytest
+from contracts.agent import WorkbenchSessionConfig
 from contracts.agentos import (
     EvaluationAgentResult,
     ManagementOperation,
+    PreparedConversationScope,
     PreparedEvaluationRun,
+    RunInput,
 )
 from contracts.constants import environment
 from contracts.errors.codes import ErrorCode
@@ -19,6 +22,7 @@ from contracts.errors.exceptions import (
     RuntimeServiceUnavailableError,
     SnapshotCompilationError,
     ValidationError,
+    WorkbenchError,
 )
 from contracts.evaluation import AgentEvaluationTrialRunRequest
 from fastapi import FastAPI
@@ -38,6 +42,7 @@ from sqlalchemy.orm import Session
 
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from infrastructure.rdb import trial_evaluators
+from infrastructure.workbench_plan import create_workbench_plan
 
 PATH = "/api/agent-evaluations/trial-run"
 ACTOR = ServicePrincipal("actor", "tenant")
@@ -309,3 +314,40 @@ def test_trial_knowledge_prompt_uses_only_authorized_indexes(mocker):
     tool.metadata["allowed_index_names"] = []
     assert persisted._knowledge_summaries([tool], ACTOR.tenant_id) == ([], True)
     read.assert_called_once()
+
+
+def test_workbench_snapshot_requires_a_versioned_configuration(mocker):
+    resolve = mocker.patch.object(persisted, "resolve_runtime_workbench_plan")
+    with pytest.raises(WorkbenchError) as error:
+        persisted.compile_workbench_snapshot(
+            WorkbenchSessionConfig(mode="generic_chat"),
+            PreparedConversationScope(run_id=UUID(int=1).hex, conversation_id=23),
+            RunInput(query="question"), ACTOR,
+        )
+
+    assert error.value.code == "WORKBENCH_CONFIG_UNAVAILABLE"
+    resolve.assert_not_called()
+
+
+def test_workbench_snapshot_rejects_an_unavailable_knowledge_selection(mocker):
+    config = WorkbenchSessionConfig.model_validate({
+        "mode": "generic_chat", "knowledge_scope": {"local": {"mode": "disabled"}},
+    })
+    plan = create_workbench_plan(config, {"name": "workbench_main"}, 7, 2, (), ())
+    mocker.patch.object(persisted, "resolve_runtime_workbench_plan", return_value=(config, plan))
+    mocker.patch.object(persisted, "read_agent_tools", return_value=[])
+    resolve_knowledge = mocker.patch.object(persisted, "resolve_runtime_workbench_knowledge", return_value=(
+        SimpleNamespace(warnings=[{"code": "KNOWLEDGE_SCOPE_ITEM_UNAVAILABLE"}]), [],
+    ))
+    compile_snapshot = mocker.patch.object(persisted, "compile_snapshot")
+    with pytest.raises(WorkbenchError) as error:
+        persisted.compile_workbench_snapshot(
+            config, PreparedConversationScope(run_id=UUID(int=1).hex, conversation_id=23, workbench_config_version=4),
+            RunInput(query="question"), ACTOR,
+        )
+
+    assert error.value.code == "WORKBENCH_KNOWLEDGE_UNAVAILABLE"
+    resolve_knowledge.assert_called_once_with(
+        config.knowledge_scope, 7, 2, tenant_id=ACTOR.tenant_id, user_id=ACTOR.user_id, request_tool_params=None,
+    )
+    compile_snapshot.assert_not_called()
