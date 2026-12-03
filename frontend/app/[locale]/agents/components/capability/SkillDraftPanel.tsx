@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type {
   ChangeEvent,
   Dispatch,
@@ -38,6 +38,8 @@ interface SkillDraftPanelProps {
   setSkillTabs: Dispatch<SetStateAction<SkillFileContent[]>>;
   activeSkillTab: string;
   setActiveSkillTab: Dispatch<SetStateAction<string>>;
+  isActiveFileLoading?: boolean;
+  onRetryFile?: (path: string) => void;
   isStreaming?: boolean;
   readOnly?: boolean;
   onNameChange?: (event: ChangeEvent<HTMLInputElement>) => void;
@@ -60,6 +62,8 @@ export default function SkillDraftPanel({
   setSkillTabs,
   activeSkillTab,
   setActiveSkillTab,
+  isActiveFileLoading = false,
+  onRetryFile,
   isStreaming = false,
   readOnly = false,
   onNameChange,
@@ -82,13 +86,14 @@ export default function SkillDraftPanel({
   const [expandedEditorContent, setExpandedEditorContent] = useState("");
   const [sourceEditorPath, setSourceEditorPath] = useState("");
 
-  const dedupeSkillTabs = (tabs: SkillFileContent[]) =>
-    tabs.filter(
-      (tab, index, self) =>
-        self.findIndex((item) => item.path === tab.path) === index
-    );
-
-  const visibleSkillTabs = dedupeSkillTabs(skillTabs);
+  const visibleSkillTabs = useMemo(() => {
+    const seen = new Set<string>();
+    return skillTabs.filter(({ path }) => {
+      if (seen.has(path)) return false;
+      seen.add(path);
+      return true;
+    });
+  }, [skillTabs]);
   const activeFile =
     visibleSkillTabs.find((tab) => tab.path === activeSkillTab) ||
     visibleSkillTabs[0];
@@ -549,7 +554,7 @@ export default function SkillDraftPanel({
                     />
                   </Tooltip>
                 ) : null}
-                {!activeFileUnavailable ? (
+                {!isActiveFileLoading && !activeFileUnavailable ? (
                   <Tooltip title={t("skillManagement.detail.expand")}>
                     <Button
                       type="text"
@@ -563,13 +568,29 @@ export default function SkillDraftPanel({
                   </Tooltip>
                 ) : null}
               </div>
-              {activeFileUnavailable ? (
-                <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-sm text-slate-500">
+              {isActiveFileLoading ? (
+                <div
+                  role="status"
+                  className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-sm text-slate-500"
+                >
+                  {t("common.loading")}
+                </div>
+              ) : activeFileUnavailable ? (
+                <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-sm text-slate-500">
                   {t(
                     activeFile.status === "read_error"
                       ? "skillManagement.detail.fileReadFailed"
                       : "skillManagement.detail.filePreviewUnsupported"
                   )}
+                  {activeFile.status === "read_error" && onRetryFile ? (
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => onRetryFile(activeFile.path)}
+                    >
+                      {t("common.retry")}
+                    </Button>
+                  ) : null}
                 </div>
               ) : showMarkdownPreview ? (
                 <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-4">
