@@ -6116,6 +6116,7 @@
   "tagManagement.warning.assignmentCapacity": "A single resource accepts at most 100 assigned values",
   "tagManagement.warning.projectionPending": "Document tag projection is {{status}}; retrieval filtering is not effective yet",
   "tagManagement.warning.bulkPartialFailure": "{{count}} targets were not updated; review the details",
+  "tagManagement.error.assignmentsLoadFailed": "Failed to load tags; saving is unavailable",
   "tagManagement.confirm.deleteDefinition": "Delete this tag definition?",
   "tagManagement.confirm.deleteValue": "Delete this tag value?",
   "tagManagement.libraryCapacity": "{{count}}/100 tags",
