@@ -7,11 +7,9 @@ import logging
 import time
 import uuid
 from concurrent.futures import Future
-from contextlib import suppress
+from contextlib import aclosing, suppress
 from threading import Event
 from types import SimpleNamespace
-
-from redis.exceptions import RedisError
 
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError,
@@ -23,8 +21,7 @@ from infrastructure.agent_stream_channels import streaming_channel_manager
 from infrastructure.local_execution_registry import LocalExecutionRegistry
 from management.thread_management import config_thread_manager as runtime_thread_manager
 from management.services.conversation.runtime_output import is_runtime_event
-from management.services.conversation.creator_events import unit_event
-from management.services.conversation.creator_replay import creator_checkpoint_stream
+from infrastructure.agent_output import creator_replay
 from management.db.conversation.repository import (
     checkpoint_creator_message,
     get_conversation_history,
@@ -33,10 +30,9 @@ from management.db.conversation.repository import (
 from infrastructure.redis.run_state import creator_runtime_state_service as runtime_state_service
 from management.services.agent.admission import shutdown_creator_settlements
 from management.services.agent.control import get_owned_execution
-from management.services.agent.replay import ExecutionReplayUnavailable, follow_execution_replay
 from nexent.core.agents.orchestration.entry import DeferredAgentRun
 from nexent.core.concurrency import ManagedTaskSpec, RunCancellationScope, run_blocking
-from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadManagerError, ThreadQueueTimedOut
+from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 
 logger = logging.getLogger(__name__)
 class CreatorExecutionRegistry(LocalExecutionRegistry):
@@ -362,197 +358,32 @@ async def launch_creator(stream, *, control, conversation_id, user_id, reservati
 
 
 async def resume_owned_creator(conversation_id, user_id, tenant_id, execution_id, snapshot, message_id, *, agent_scope):
-    """Replay an owned Creator generation without ever recovering or mutating the producer."""
-    last_index = -1
-    unavailable = False
+    async def is_current():
+        current = await get_owned_execution(tenant_id, user_id, conversation_id, agent_scope=agent_scope, active_only=True)
+        return current is not None and current[0] == execution_id
 
-    async def is_active():
-        current = await get_owned_execution(
-            tenant_id, user_id, conversation_id, agent_scope=agent_scope, active_only=True,
-        )
-        return current is not None and current[0] == execution_id and await runtime_state_service.creator_lease_async(
-            user_id, conversation_id, snapshot["generation"],
-        )
-
-    if snapshot is not None and (snapshot["checkpoint"] is not None or not snapshot["terminal_status"]):
-        try:
-            async for frame, _outcome in follow_execution_replay(
-                runtime_state_service, user_id, conversation_id, execution_id, snapshot, is_active=is_active,
-            ):
-                if frame is None:
-                    return
-                for line in frame.splitlines():
-                    if line.startswith("data: "):
-                        last_index = max(last_index, json.loads(line[6:]).get("unit_index", -1))
-                yield frame
-        except (RedisError, ThreadManagerError, RuntimeCoordinationUnavailableError, ExecutionReplayUnavailable):
-            unavailable = True
-
-    if message_id is not None:
-        units = await run_blocking("creator-owned-resume-units", get_message_units, message_id)
-        context = {}
-        for unit in units:
-            event = unit_event(unit, context)
-            if unit["unit_index"] > last_index:
-                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
-    if unavailable:
-        yield 'data: {"type":"error","content":"Shared Creator replay unavailable; showing saved history."}\n\n'
+    async with aclosing(creator_replay.resume_owned_creator(
+        runtime_state_service, conversation_id, user_id, execution_id, snapshot, message_id, is_current=is_current,
+        read_units=get_message_units, dispatch=run_blocking,
+    )) as replay:
+        async for frame in replay:
+            yield frame
 
 
 async def resume_creator(conversation_id, user_id):
-    """Replay complete local/shared events, using durable units as the fallback."""
-    history = await run_blocking(
-        "creator-resume-history", get_conversation_history, conversation_id, user_id
+    history = await run_blocking("creator-resume-history", get_conversation_history, conversation_id, user_id)
+    message = max(
+        (item for item in (history or {}).get("message_records", []) if item.get("role") == "assistant"),
+        key=lambda item: item["message_id"], default=None,
     )
-    assistants = [
-        m for m in history.get("message_records", []) if m.get("role") == "assistant"
-    ]
-    if not assistants:
+    if message is None:
         raise ValueError("Creator has no answer to resume")
-    message = max(assistants, key=lambda m: m["message_id"])
-    message_id = message["message_id"]
     state = await runtime_state_service.get_run_state_async(user_id, conversation_id)
-    generation = state.get("generation")
     channel = streaming_channel_manager.get_channel(conversation_id, user_id)
-    preferred = await creator_checkpoint_stream(
-        runtime_state_service, channel, generation, user_id, conversation_id
+    return await creator_replay.resume_legacy_creator(
+        runtime_state_service, channel, conversation_id, user_id, message, state,
+        read_units=get_message_units, write_checkpoint=checkpoint_creator_message, dispatch=run_blocking,
     )
-
-    async def replay():
-        last_index = -1
-        if preferred is not None:
-            try:
-                async for frame in preferred:
-                    for line in frame.splitlines():
-                        if line.startswith("data: "):
-                            last_index = max(last_index, json.loads(line[6:]).get("unit_index", -1))
-                    yield frame
-                return
-            except (RedisError, RuntimeError):
-                logger.warning("Creator replay checkpoint unavailable conversation_id=%s", conversation_id)
-        units = await run_blocking("creator-resume-units", get_message_units, message_id)
-        context = {}
-        for unit in units:
-            event = unit_event(unit, context)
-            if unit["unit_index"] > last_index:
-                if unit["unit_index"] != last_index + 1:
-                    raise RuntimeError("Creator replay checkpoint has a gap")
-                last_index = unit["unit_index"]
-                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
-        if message.get("status") != "streaming":
-            return
-
-        async def persisted(until=None):
-            nonlocal last_index
-            latest = await run_blocking(
-                "creator-replay-checkpoint", get_message_units, message_id
-            )
-            context.clear()
-            for unit in latest:
-                event = unit_event(unit, context)
-                index = unit["unit_index"]
-                if index > last_index and (until is None or index < until):
-                    if index != last_index + 1:
-                        raise RuntimeError("Creator replay checkpoint has a gap")
-                    last_index = index
-                    yield (
-                        "data: "
-                        + json.dumps(event, ensure_ascii=False)
-                        + "\n\n"
-                    )
-
-        async def fresh(event):
-            nonlocal last_index
-            for line in event.splitlines():
-                if line.startswith("data: "):
-                    chunk = json.loads(line[6:])
-                    index = chunk.get("unit_index", -1)
-                    if index > last_index + 1:
-                        async for saved in persisted(index):
-                            yield saved
-                        if index != last_index + 1:
-                            raise RuntimeError("Creator replay buffer is incomplete")
-                    if index > last_index:
-                        last_index = index
-                        yield "data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n"
-
-        async def interrupted():
-            async for saved in persisted():
-                yield saved
-            current = await runtime_state_service.get_run_state_async(
-                user_id, conversation_id
-            )
-            if current.get("generation") != generation:
-                return
-            error = {
-                "unit_index": last_index + 1,
-                "unit_type": "error",
-                "unit_content": "Creator execution was interrupted. Retry to continue.",
-            }
-            try:
-                await run_blocking(
-                    "creator-mark-interrupted",
-                    checkpoint_creator_message,
-                    message_id,
-                    conversation_id,
-                    user_id,
-                    [error],
-                    message.get("message_content", ""),
-                    "failed",
-                )
-            except ValueError:
-                # A terminal checkpoint or a newer turn won the conversation lock.
-                return
-            await runtime_state_service._run_managed(
-                "creator-interrupted-state",
-                runtime_state_service.mark_run_finished,
-                user_id,
-                conversation_id,
-                "failed",
-                generation,
-            )
-            yield "data: " + json.dumps(unit_event(error), ensure_ascii=False) + "\n\n"
-
-        if state.get("status") in {"completed", "failed", "stopped"}:
-            async for saved in persisted():
-                yield saved
-            return
-        alive = (
-            runtime_state_service.enabled
-            and await runtime_state_service.creator_lease_async(
-                user_id, conversation_id, generation
-            )
-        )
-        if not alive:
-            async for chunk in interrupted():
-                yield chunk
-            return
-        last_id = "0-0"
-        while True:
-            current = await runtime_state_service.get_run_state_async(
-                user_id, conversation_id
-            )
-            if current.get("generation") != generation:
-                return
-            events = await runtime_state_service.wait_for_stream_events_async(
-                user_id, conversation_id, last_id
-            )
-            for event_id, event in events:
-                last_id = event_id
-                async for chunk in fresh(event):
-                    yield chunk
-            if current.get("status") != "running":
-                async for saved in persisted():
-                    yield saved
-                return
-            if not await runtime_state_service.creator_lease_async(
-                user_id, conversation_id, generation
-            ):
-                async for chunk in interrupted():
-                    yield chunk
-                return
-
-    return replay()
 
 
 async def stop_creator(conversation_id, user_id, expected_generation=None):

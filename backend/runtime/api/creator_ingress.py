@@ -23,6 +23,7 @@ from runtime.agentos.conversation_ingress import _management_client
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from runtime.agentos.creator_ingress import start_creator_observation
 from runtime.agentos.creator_local import open_transient_creator
+from runtime.agentos.creator_resume import open_creator_resume
 from runtime.agentos.nl2agent_prompt import apply_creator_prompt_action
 
 router = APIRouter()
@@ -34,21 +35,21 @@ async def _create(creation, kind, resume):
         raise HTTPException(status_code=401, detail="Unauthorized")
     actor = ServicePrincipal(identity["user_id"], identity["tenant_id"])
     language = identity.get("language") or "zh"
-    if not creation.persist_history and not resume and creation.conversation_id is None and creation.resume_message_id is None:
+    if resume or creation.resume_message_id is not None:
+        return await open_creator_resume(creation, kind, actor)
+    if not creation.persist_history and creation.conversation_id is None:
         return await open_transient_creator(creation, kind, actor, language)
     bridge_id = uuid4().hex
     producer = None
     try:
-        if not resume:
-            async with creator_stream_bus(bridge_id, actor) as bus:
-                await bus.mark_writer(preparing=True)
-            producer = start_creator_observation(bridge_id, actor)
+        async with creator_stream_bus(bridge_id, actor) as bus:
+            await bus.mark_writer(preparing=True)
+        producer = start_creator_observation(bridge_id, actor)
         payload = CreatorIngressRequest(
             bridge_id=bridge_id,
             kind=kind,
             request=creation.model_dump(mode="json", exclude_unset=True),
             language=language,
-            resume=resume,
         )
         projection = await _management_client().project_creator_run(payload, actor.user_id, actor.tenant_id)
     except (RedisError, RuntimeCoordinationUnavailableError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError):

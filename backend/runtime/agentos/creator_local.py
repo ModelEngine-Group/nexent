@@ -123,31 +123,40 @@ async def authorize_creator_request(request, kind, actor):
 
 async def open_transient_creator(request, kind, actor, language):
     """Start a request-owned Creator when there is no history to coordinate."""
+    return await open_creator_response(
+        request, kind, actor, lambda: _transient_response(request, kind, actor, language),
+    )
+
+
+async def _transient_response(request, kind, actor, language):
+    if kind == "agent":
+        payload = await prepare_agent_creator_snapshot(request, actor, language)
+        action = json.loads(request.query) if _parse_nl2agent_card_action_agent_id(request.query) is not None else {}
+        if action.get("subtype") == "prompt_generation":
+            raise ResourceStateError("prompt_card_stale")
+        result = action.get("result")
+        if (
+            action.get("subtype") in {"installed_resource_binding", "local_mcp_recommendation",
+                                      "suggested_resource_installation"}
+            or isinstance(result, dict) and ("card_id" in result or "state_version" in result)
+        ):
+            return StreamingResponse(
+                agent_creator_stream(None, actor, initial_frames=[{"type": "error", "content": "NL2Agent execution failed."}]),
+                media_type="text/event-stream",
+            )
+        stream = agent_creator_stream(payload, actor)
+    else:
+        payload = await run_blocking(
+            "nl2skill-snapshot", prepare_skill_creator_snapshot, request, actor, language,
+            lane="control-io", owner="runtime",
+        )
+        stream = skill_creator_stream(payload, actor)
+    return StreamingResponse(stream, media_type="text/event-stream")
+
+async def open_creator_response(request, kind, actor, open_response):
     try:
         await authorize_creator_request(request, kind, actor)
-        if kind == "agent":
-            payload = await prepare_agent_creator_snapshot(request, actor, language)
-            action = json.loads(request.query) if _parse_nl2agent_card_action_agent_id(request.query) is not None else {}
-            if action.get("subtype") == "prompt_generation":
-                raise ResourceStateError("prompt_card_stale")
-            result = action.get("result")
-            if (
-                action.get("subtype") in {"installed_resource_binding", "local_mcp_recommendation",
-                                          "suggested_resource_installation"}
-                or isinstance(result, dict) and ("card_id" in result or "state_version" in result)
-            ):
-                return StreamingResponse(
-                    agent_creator_stream(None, actor, initial_frames=[{"type": "error", "content": "NL2Agent execution failed."}]),
-                    media_type="text/event-stream",
-                )
-            stream = agent_creator_stream(payload, actor)
-        else:
-            payload = await run_blocking(
-                "nl2skill-snapshot", prepare_skill_creator_snapshot, request, actor, language,
-                lane="control-io", owner="runtime",
-            )
-            stream = skill_creator_stream(payload, actor)
-        return StreamingResponse(stream, media_type="text/event-stream")
+        return await open_response()
     except ResourceStateError as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "retryable": exc.retryable}) from exc
     except (RuntimeCapacityExceededError, RuntimeQueueTimeoutError) as exc:

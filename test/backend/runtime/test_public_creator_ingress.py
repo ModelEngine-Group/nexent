@@ -23,7 +23,7 @@ from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from management.api.agent import creator_ingress as management_ingress
 from runtime.agentos import creator_ingress as driver
-from runtime.agentos import creator_local
+from runtime.agentos import creator_local, creator_resume
 from runtime.api import creator_ingress as public_ingress
 
 ACTOR = ServicePrincipal("actor", "tenant")
@@ -118,8 +118,8 @@ class _Bus:
         return self.closed
 
 
-@pytest.mark.parametrize("kind,resume", [("agent", False), ("skill", False), ("agent", True), ("skill", True)])
-def test_public_creator_opens_model_only_in_runtime(monkeypatch, mocker, kind, resume):
+@pytest.mark.parametrize("kind", ["agent", "skill"])
+def test_public_creator_opens_model_only_in_runtime(monkeypatch, mocker, kind):
     monkeypatch.setattr(environment, "JWT_SECRET", "creator-ingress-test")
     management = FastAPI(root_path="/api")
     management.include_router(management_ingress.router)
@@ -186,32 +186,76 @@ def test_public_creator_opens_model_only_in_runtime(monkeypatch, mocker, kind, r
         assert (creation.query, actor, language) == ("hello", ACTOR, "en")
         assert apply_prompt is (management_ingress.apply_creator_prompt_in_runtime if kind == "agent" else None)
         handoff.append(resume)
-        if resume:
-            iterator = events()
-        else:
-            raw = await open_response(snapshot, actor.user_id, actor.tenant_id)
-            iterator = raw.body_iterator
-        return StreamingResponse(iterator, media_type="text/event-stream", headers={"run_id": RUN_ID})
+        raw = await open_response(snapshot, actor.user_id, actor.tenant_id)
+        return StreamingResponse(raw.body_iterator, media_type="text/event-stream", headers={"run_id": RUN_ID})
 
     monkeypatch.setitem(management_ingress.CREATOR_APIS, kind, (schema, project))
-    query = b"resume=true" if resume else b""
-    url = f"{path}?{query.decode()}" if query else path
     identity = {"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id, "language": "en"}
     with TestClient(runtime) as client:
-        headers = {IDENTITY_HEADER: sign_identity(identity, "runtime", "POST", path, query)}
-        response = client.post(url, json={"query": "hello"}, headers=headers)
+        headers = {IDENTITY_HEADER: sign_identity(identity, "runtime", "POST", path, b"")}
+        response = client.post(path, json={"query": "hello"}, headers=headers)
     assert response.status_code == 200
     assert response.headers["run_id"] == RUN_ID
     assert "observed" in response.text
-    assert handoff == [resume]
+    assert handoff == [False]
     membership.assert_called_once_with("actor", "tenant")
     permission.assert_called_once_with(("ADMIN",), f"{kind}:create")
-    if resume:
-        run.assert_not_awaited()
-        assert not slots
-    else:
-        run.assert_awaited_once_with(None, snapshot, ACTOR, watch_disconnect=False)
-        assert cleanup == ["closed"]
+    run.assert_awaited_once_with(None, snapshot, ACTOR, watch_disconnect=False)
+    assert cleanup == ["closed"]
+
+
+@pytest.mark.parametrize(("kind", "mode", "query"), [
+    ("agent", "startup", b"resume=true"),
+    ("skill", "fixed_replicas", b""),
+])
+def test_creator_replays_owned_history_without_management(monkeypatch, mocker, kind, mode, query):
+    monkeypatch.setattr(environment, "JWT_SECRET", "creator-resume-test")
+    monkeypatch.setattr(environment, "NEXENT_RECOVERY_MODE", mode)
+    runtime = FastAPI(root_path="/api")
+    runtime.include_router(public_ingress.router)
+    runtime.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
+
+    async def inline(_task, function, *args, lane, owner, **kwargs):
+        return function(*args, **kwargs)
+
+    for module in (creator_local, creator_resume):
+        monkeypatch.setattr(module, "run_blocking", inline)
+    mocker.patch.object(creator_local, "may_create_resource", return_value=True)
+    mocker.patch.object(creator_resume, "find_system_creator_id", return_value=11)
+    mocker.patch.object(creator_resume, "find_owned_agent_execution", return_value=None)
+    mocker.patch.object(creator_resume.replay_state, "get_run_state_async", return_value={"status": "completed"})
+    target = {"type": "agent", "id": 42} if kind == "agent" else None
+    target_admission = mocker.patch.object(creator_resume, "authorize_creator_target")
+    history = mocker.patch.object(creator_resume, "read_creator_history", return_value={
+        "target": target,
+        "message_records": [{"role": "assistant", "message_id": 91, "status": "completed"}],
+    })
+    units = mocker.patch.object(creator_resume, "read_creator_message_units", return_value=[
+        {"unit_index": 0, "unit_type": "final_answer", "unit_content": "saved output"},
+    ])
+    manager = mocker.patch.object(public_ingress, "_management_client")
+    path = "/api/agent/nl2agent/run" if kind == "agent" else "/api/skills/nl2skill/run"
+    url = f"{path}?{query.decode()}" if query else path
+    identity = {"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id}
+    payload = {"query": "original prompt", "conversation_id": 21, "resume_message_id": 91}
+    if target:
+        payload["agent_id"] = target["id"]
+    with TestClient(runtime) as client:
+        headers = {IDENTITY_HEADER: sign_identity(identity, "runtime", "POST", path, query)}
+        response = client.post(url, json=payload, headers=headers)
+        stale = client.post(url, json={**payload, "resume_message_id": 90}, headers=headers)
+        history.return_value = None
+        forbidden = client.post(url, json=payload, headers=headers)
+
+    assert response.status_code == 200 and "saved output" in response.text
+    assert response.headers["conversation_id"] == "21"
+    assert stale.status_code == 200 and '"replay_unavailable":true' in stale.text
+    assert forbidden.status_code == 403
+    history.assert_called_with(21, ACTOR.user_id, ACTOR.tenant_id, 11)
+    units.assert_called_once_with(91, conversation_id=21, user_id=ACTOR.user_id, tenant_id=ACTOR.tenant_id)
+    manager.assert_not_called()
+    if target:
+        target_admission.assert_called_with(target, ACTOR.user_id, ACTOR.tenant_id)
 
 
 @pytest.mark.asyncio
