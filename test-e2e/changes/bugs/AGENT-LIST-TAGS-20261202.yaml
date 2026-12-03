@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-LIST-TAGS-20261202
+  change_type: bugfix
+  bug_id: AGENT-LIST-TAGS-20261202
+  title: Show additional Agent card tags and refresh the list after assignment saves
+  description: Keep card tags readable in one row and refresh cached list results after the editor saves assignments.
+  observed_behavior: The card only renders its first tag and the list can reuse stale tags after a successful configuration edit.
+  expected_behavior: Cards display up to three distinct tags with an overflow count. Returning to the list after saving loads the new assignments without a browser reload.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Card coverage used single-tag fixtures and editor coverage checked its preview without checking list cache invalidation.
+  feature_contract_changed: true
+  affected_features:
+    existing: [F-054]
+    added: []
+    modified: [AGENT-LIST-VIEWS]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AGENT-LIST-D1-002, UT-FE-AUTO-3D13A0DB24D58E7C]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - frontend/tests/component/agentListCard.test.tsx
+      - frontend/tests/component/resourceTagManagement.test.tsx
+    behaviors:
+      - Render up to three distinct labels and report overflow without hiding the existing card metadata or actions.
+      - Preserve the assignment dialog success callback and failed or canceled save behavior.
+    reason: Existing component tests prove rendering and dialog behavior. The editor case exercises its callback with a real query cache.
+  notes: >-
+    SPEC ../nexent-doc/docs/Developing/dev-agent-config-visual-spacing/changes/dev-agent-list-tag-refresh/design.md.
+    The existing AgentInfo Case adds a scoped cache regression while its historical acceptance coverage remains unreviewed.

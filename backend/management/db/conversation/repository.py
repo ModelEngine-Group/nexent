@@ -51,6 +51,7 @@ from infrastructure.rdb.client import db_client, get_db_session
 from management.db.conversation.branch_titles import build_branch_title as _build_branch_title
 from management.db.conversation.classification import (
     executor_system_key,
+    is_standalone_nl2agent_history,
     is_workbench_history,
 )
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
@@ -1967,7 +1968,7 @@ def get_conversation_list_page(
             ConversationRecord.created_by == user_id,
         )
         if conversation_type == "workbench":
-            scope = scope.where(is_workbench_history())
+            scope = scope.where(is_workbench_history(), ~is_standalone_nl2agent_history())
         elif conversation_type == "agent_chat":
             scope = scope.where(~is_workbench_history())
         if creator_agent_id is not None:
