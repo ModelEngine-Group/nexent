@@ -192,7 +192,13 @@ def test_token_delete_success_records_audit_entry(caplog, mocker):
 
 def test_password_update_success_records_audit_entry(caplog, mocker):
     """Password change records the operator identity, never the passwords."""
-    mocker.patch("management.api.identity.user_management.update_password", new_callable=AsyncMock)
+    # The endpoint serializes the reissued session into the response envelope,
+    # so the mock must return a JSON-serializable session dict, not a bare AsyncMock.
+    mocker.patch(
+        "management.api.identity.user_management.update_password",
+        new_callable=AsyncMock,
+        return_value={"expires_at": 1893456000, "expires_in_seconds": 3600},
+    )
     mocker.patch("management.api.identity.user_management.get_current_user_id", return_value=("u-6", "t-6"))
 
     with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
