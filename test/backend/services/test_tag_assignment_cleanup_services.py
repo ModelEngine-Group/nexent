@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import pytest
-from contracts.errors.exceptions import McpNotFoundError
+from contracts.errors.exceptions import AgentRelationConflict, McpNotFoundError
 from management.db.tag.repository import TagManagementDB
 from management.services.agent import management as agent_service
 from management.services.skill.service import SkillService
@@ -62,6 +62,25 @@ async def test_agent_delete_does_not_clean_assignments_for_another_tenant(monkey
     await agent_service.delete_agent_impl(7, "tenant-a", "user-a")
 
     assert cleanup_calls == []
+
+
+@pytest.mark.asyncio
+async def test_referenced_agent_delete_preserves_conflict_and_skips_cleanup(mocker):
+    mocker.patch.object(agent_service, "is_system_agent", return_value=False)
+    mocker.patch.object(agent_service, "search_agent_info_by_agent_id", return_value={"tenant_id": "tenant-a"})
+    conflict = AgentRelationConflict("agent_version_in_use", [{"agent_id": 8, "version_no": 1}])
+    mocker.patch.object(agent_service, "delete_agent_by_id", side_effect=conflict)
+    delete_relations = mocker.patch.object(agent_service, "delete_agent_relationship")
+    delete_tools = mocker.patch.object(agent_service, "delete_tools_by_agent_id")
+    delete_skills = mocker.patch.object(agent_service.skill_db, "delete_skills_by_agent_id")
+    cleanup = mocker.patch.object(TagManagementService, "cleanup_resource_assignments")
+
+    with pytest.raises(AgentRelationConflict) as failure:
+        await agent_service.delete_agent_impl(7, "tenant-a", "user-a")
+
+    assert failure.value is conflict
+    for operation in (delete_relations, delete_tools, delete_skills, cleanup):
+        operation.assert_not_called()
 
 
 def test_skill_delete_cleans_up_the_tenant_scoped_stable_skill_id(monkeypatch):

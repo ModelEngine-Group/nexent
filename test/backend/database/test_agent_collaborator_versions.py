@@ -106,6 +106,73 @@ def test_stale_batch_changes_no_pins_and_success_preserves_published_snapshot(bi
                 for row in session.query(relation).all()} == {(0, 2): 3, (1, 2): 2, (0, 3): 2}
 
 
+def test_conditional_update_rejects_missing_parent_or_stale_bindings(bindings):
+    transaction, _, relation = bindings
+    for parent in (42, 1):
+        assert repository.update_related_agents(
+            parent, "tenant", "owner", related_agents=[{"agent_id": 2, "version_no": 3}],
+            expected_relations={2: 1}, require_current_targets=True,
+        ) is False
+    with transaction() as session:
+        assert {(row.selected_agent_id, row.selected_agent_version_no)
+                for row in session.query(relation).filter_by(version_no=0)} == {(2, 2), (3, 2)}
+
+
+def test_legacy_update_cannot_add_collaborators_to_missing_parent(bindings):
+    transaction, _, relation = bindings
+    with pytest.raises(AgentRelationValidationError, match="Parent Agent version is unavailable"):
+        repository.update_related_agents(42, "tenant", "owner", related_agents=[{"agent_id": 2, "version_no": 3}])
+    with transaction() as session:
+        assert session.query(relation).filter_by(parent_agent_id=42).count() == 0
+
+
+@pytest.mark.parametrize("require_current_targets", [True, False])
+def test_update_rejects_a_current_version_with_missing_snapshot(bindings, require_current_targets):
+    transaction, agent, relation = bindings
+    with transaction() as session:
+        session.query(agent).filter_by(agent_id=2, version_no=3).update({"delete_flag": "Y"})
+
+    error = AgentRelationConflict if require_current_targets else AgentRelationValidationError
+    message = "collaborator_version_changed" if require_current_targets else "version 3 is unavailable"
+    with pytest.raises(error, match=message):
+        repository.update_related_agents(
+            1, "tenant", "owner", related_agents=[{"agent_id": 2, "version_no": 3}],
+            expected_relations={2: 2, 3: 2} if require_current_targets else None,
+            require_current_targets=require_current_targets,
+        )
+
+    with transaction() as session:
+        assert {(row.selected_agent_id, row.selected_agent_version_no)
+                for row in session.query(relation).filter_by(version_no=0)} == {(2, 2), (3, 2)}
+
+
+@pytest.mark.parametrize("parent, requested, stored", [
+    (1, None, 3),
+    (1, 2, 2),
+    (42, None, None),
+    (1, 99, None),
+])
+def test_insert_relation_pins_only_an_available_snapshot(bindings, parent, requested, stored):
+    transaction, _, relation = bindings
+    inserted = repository.insert_related_agent(
+        parent, 3, "tenant", "owner", version_no=1, selected_agent_version_no=requested,
+    )
+    assert inserted is (stored is not None)
+    with transaction() as session:
+        pins = session.query(relation).filter_by(version_no=1, selected_agent_id=3).all()
+        assert [row.selected_agent_version_no for row in pins] == ([] if stored is None else [stored])
+
+
+def test_protected_agent_delete_leaves_a_referenced_agent_intact(bindings):
+    transaction, agent, _ = bindings
+    with pytest.raises(AgentRelationConflict, match="agent_version_in_use"):
+        repository.delete_agent_by_id(2, "tenant", "owner", protect_published_references=True)
+
+    with transaction() as session:
+        snapshots = session.query(agent).filter_by(agent_id=2).all()
+        assert {row.version_no: row.delete_flag for row in snapshots} == {0: "N", 2: "N", 3: "N"}
+
+
 def test_draft_and_published_references_block_deletion_and_limit_details(bindings):
     transaction, agent, relation = bindings
     with transaction() as session:
@@ -168,6 +235,20 @@ def test_publication_fills_only_null_draft_pins(bindings):
         assert [row["selected_agent_version_no"] for row in draft] == [2, 3]
     with transaction() as session:
         assert session.query(relation).filter_by(selected_agent_id=3, version_no=0).one().selected_agent_version_no == 3
+
+
+def test_publication_cannot_pin_a_legacy_binding_without_a_published_version(bindings):
+    transaction, agent, relation = bindings
+    with transaction() as session:
+        session.query(agent).filter_by(agent_id=3, version_no=0).update({"current_version_no": 0})
+        session.query(relation).filter_by(selected_agent_id=3, version_no=0).update({"selected_agent_version_no": None})
+    draft = [{"selected_agent_id": 3, "selected_agent_version_no": None}]
+
+    with pytest.raises(ValueError, match="Sub-agent 3 has no published version"), transaction() as session:
+        version.pin_unversioned_draft_collaborators(session, 1, "tenant", "owner", draft)
+
+    with transaction() as session:
+        assert session.query(relation).filter_by(selected_agent_id=3, version_no=0).one().selected_agent_version_no is None
 
 
 @pytest.mark.parametrize("target", [None, 0, 7])

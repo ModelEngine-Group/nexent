@@ -7,6 +7,7 @@ from copy import deepcopy
 import pytest
 from pydantic import ValidationError
 
+from contracts.errors.exceptions import AgentRelationConflict
 from contracts.tag import AuthenticatedCaller
 from services import nl2agent_configuration as service
 
@@ -41,6 +42,8 @@ def test_remove_only_collaboration_skips_candidate_directory(collaboration_bound
                                   {"agent_id": 4, "version_no": 5}]),
     ({"add": [{"agent_id": 2}]}, [{"agent_id": 2, "version_no": 1},
                                                    {"agent_id": 3, "version_no": None}]),
+    ({"add": [{"agent_id": 2, "version_no": 1}]}, [{"agent_id": 2, "version_no": 1},
+                                                   {"agent_id": 3, "version_no": None}]),
     ({"add": [{"agent_id": 4}], "remove": [2]}, [{"agent_id": 3, "version_no": None},
                                                   {"agent_id": 4, "version_no": 5}]),
 ])
@@ -58,7 +61,9 @@ def test_added_or_replaced_collaboration_checks_visibility(collaboration_boundar
         service.query_current_version_no.assert_not_called()
 
 
-@pytest.mark.parametrize("current_version, requested", [(None, {}), (5, {"version_no": 0}), (5, {"version_no": 4})])
+@pytest.mark.parametrize("current_version, requested", [
+    (None, {}), (0, {}), (5, {"version_no": 0}), (5, {"version_no": 4}),
+])
 def test_add_requires_the_current_published_version(collaboration_boundary, current_version, requested):
     _, _, validate, persist = collaboration_boundary
     service.query_current_version_no.return_value = current_version
@@ -66,6 +71,27 @@ def test_add_requires_the_current_published_version(collaboration_boundary, curr
         service._update_collaboration(AuthenticatedCaller("user", "tenant"), 1, {"add": [{"agent_id": 4, **requested}]})
     validate.assert_not_called()
     persist.assert_not_called()
+
+
+@pytest.mark.parametrize("version_no", [0, 5])
+def test_existing_collaborator_cannot_be_rebound_by_configuration(collaboration_boundary, version_no):
+    _, _, validate, persist = collaboration_boundary
+    caller = AuthenticatedCaller("user", "tenant")
+    with pytest.raises(service.ConfigurationError, match="invalid_collaborators"):
+        service._update_collaboration(caller, 1, {"add": [{"agent_id": 2, "version_no": version_no}]})
+    service.query_current_version_no.assert_not_called()
+    validate.assert_not_called()
+    persist.assert_not_called()
+
+
+def test_collaboration_update_translates_stale_version_conflict(collaboration_boundary):
+    _, _, _, persist = collaboration_boundary
+    caller = AuthenticatedCaller("user", "tenant")
+    conflict = AgentRelationConflict("collaborator_version_changed")
+    persist.side_effect = conflict
+    with pytest.raises(service.ConfigurationError, match="configuration_changed") as failure:
+        service._update_collaboration(caller, 1, {"add": [{"agent_id": 4}]})
+    assert failure.value.__cause__ is conflict
 
 
 def test_invisible_collaboration_is_rejected_before_validation_or_write(collaboration_boundary):
