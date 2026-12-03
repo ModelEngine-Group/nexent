@@ -41,6 +41,7 @@ from infrastructure.rdb.conversation_admission_state import reject_unconfirmed_t
 from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, release_workbench_debug_grant
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
+from runtime.agentos.conversation_confirmation import confirm_conversation
 from runtime.agentos.conversation_resume import resolve_cursorless_plan
 from runtime.agentos.ephemeral import open_ephemeral_run
 from runtime.agentos.legacy_resume import resume_legacy_run
@@ -116,9 +117,9 @@ async def open_staged_conversation(
     if admitted != reference:
         raise RuntimeServiceUnavailableError("Runtime admitted a different conversation run")
 
-    confirmed = await manager.confirm_conversation_ingress(reference, actor.user_id, actor.tenant_id)
+    confirmed = await confirm_conversation(reference, actor)
     if confirmed != reference:
-        raise RuntimeServiceUnavailableError("Management confirmed a different conversation run")
+        raise RuntimeServiceUnavailableError("Confirmed a different conversation run")
 
     cursor = AgentResume(**reference.model_dump())
     upstream = await resume_run(cursor, actor)

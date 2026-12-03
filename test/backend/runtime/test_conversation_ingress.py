@@ -45,7 +45,7 @@ def services(monkeypatch):
             snapshot=SNAPSHOT, created=True, workbench_version=3,
             opening_events=[{"type": "workbench_config_resolved", "content": {"config_version": 3}}],
         )),
-        confirm_conversation_ingress=AsyncMock(return_value=REFERENCE),
+        confirm=AsyncMock(return_value=REFERENCE),
         project_conversation_ingress=AsyncMock(),
     )
 
@@ -56,6 +56,7 @@ def services(monkeypatch):
     admission = AsyncMock(return_value=REFERENCE)
     resume = AsyncMock(return_value=StreamingResponse(frames(), headers={"X-AgentOS-Run-ID": REFERENCE.run_id}))
     monkeypatch.setattr(conversation_ingress, "AgentOSClient", lambda *args: manager)
+    monkeypatch.setattr(conversation_ingress, "confirm_conversation", manager.confirm)
     monkeypatch.setattr(conversation_ingress, "start_prepared_run", admission)
     monkeypatch.setattr(conversation_ingress, "resume_run", resume)
     return manager, admission, resume
@@ -69,7 +70,7 @@ async def test_runtime_admits_locally_and_streams_with_existing_public_format(se
 
     manager.prepare_conversation_ingress.assert_awaited_once_with(PAYLOAD, ACTOR.user_id, ACTOR.tenant_id)
     admission.assert_awaited_once_with(SNAPSHOT, ACTOR)
-    manager.confirm_conversation_ingress.assert_awaited_once_with(REFERENCE, ACTOR.user_id, ACTOR.tenant_id)
+    manager.confirm.assert_awaited_once_with(REFERENCE, ACTOR)
     resume.assert_awaited_once_with(AgentResume(**REFERENCE.model_dump()), ACTOR)
     manager.project_conversation_ingress.assert_not_awaited()
     assert response.headers["conversation_id"] == "42"
@@ -95,13 +96,13 @@ async def test_duplicate_response_returns_without_admitting_or_subscribing(servi
 
     admission.assert_not_awaited()
     resume.assert_not_awaited()
-    manager.confirm_conversation_ingress.assert_not_awaited()
+    manager.confirm.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_wrong_confirmed_reference_does_not_open_another_stream(services):
     manager, admission, resume = services
-    manager.confirm_conversation_ingress.return_value = REFERENCE.model_copy(update={"run_id": "b" * 32})
+    manager.confirm.return_value = REFERENCE.model_copy(update={"run_id": "b" * 32})
 
     with pytest.raises(RuntimeServiceUnavailableError, match="different conversation run"):
         await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
@@ -127,7 +128,7 @@ async def test_rejection_releases_staged_turn_without_subscribing(services, monk
         "agentos-reject-prepared-turn", conversation_ingress.reject_unconfirmed_turn,
         REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="control-io", owner="runtime",
     )
-    manager.confirm_conversation_ingress.assert_not_awaited()
+    manager.confirm.assert_not_awaited()
     resume.assert_not_awaited()
 
 
@@ -209,7 +210,7 @@ async def test_capacity_rejection_preserves_response_when_local_cleanup_is_defer
         "agentos-reject-prepared-turn", conversation_ingress.reject_unconfirmed_turn,
         REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="control-io", owner="runtime",
     )
-    manager.confirm_conversation_ingress.assert_not_awaited()
+    manager.confirm.assert_not_awaited()
     replay.assert_not_awaited()
 
 
@@ -221,7 +222,7 @@ async def test_foreign_admission_receipt_is_never_confirmed(services):
     with pytest.raises(RuntimeServiceUnavailableError, match="Runtime admitted a different"):
         await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
 
-    manager.confirm_conversation_ingress.assert_not_awaited()
+    manager.confirm.assert_not_awaited()
     resume.assert_not_awaited()
 
 

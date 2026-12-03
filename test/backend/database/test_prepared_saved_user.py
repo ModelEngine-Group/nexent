@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from contracts.agentos import AgentRunReference
+from infrastructure.rdb import conversation_admission_state
 from infrastructure.rdb.agent_execution import AgentExecution
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
@@ -43,7 +44,7 @@ def database(mocker):
     clarification = mocker.patch.object(store, "_resolve_clarification_response", side_effect=AssertionError("saved twice"))
     creates = []
 
-    def create(message, user, *, db_session, status, streaming_owner, message_source="CHAT"):
+    def create(db_session, message, user, *, status, streaming_owner, message_source="CHAT"):
         assert message["role"] == "assistant" and status == "streaming" and streaming_owner == "management"
         creates.append(message)
         db_session.add(ConversationMessage(
@@ -54,7 +55,7 @@ def database(mocker):
         db_session.flush()
         return 61
 
-    mocker.patch.object(store, "create_conversation_message", side_effect=create)
+    mocker.patch.object(conversation_admission_state, "insert_conversation_message", side_effect=create)
     with sessions() as session:
         session.add(ConversationRecord(conversation_id=42, created_by="actor", delete_flag="N"))
         session.add(ConversationMessage(

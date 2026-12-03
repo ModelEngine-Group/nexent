@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Shared storage operations for a staged conversation turn."""
 
+import json
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -9,9 +11,16 @@ from sqlalchemy import func, select, update
 from contracts.agentos import AgentRunReference
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.conversation import MessageSource
-from contracts.errors.exceptions import WorkbenchError
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import (
+    AppException, RuntimeMetadataVersionConflict, WorkbenchConfigVersionConflict, WorkbenchError,
+)
+from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.conversation_message_write import (
+    assert_workbench_topology, insert_conversation_message, lock_conversation_limit_scope,
+)
 from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
 from infrastructure.rdb.conversation_state import tenant_membership_matches
@@ -243,3 +252,174 @@ def read_legacy_resume_index(conversation_id: int, message_id: int, user_id: str
         if owned_conversation(session, conversation_id, user_id) is None:
             raise AdmissionScopeError
         return legacy_resume_index_in_session(session, conversation_id, message_id, user_id)
+
+
+class PreparedTurnConflict(ValueError):
+    """The conversation changed before the prepared turn could be accepted."""
+
+
+@dataclass(frozen=True)
+class SavedUserTurn:
+    message_id: int
+    message_index: int
+    message_source: str
+
+
+def saved_user_message(session, conversation_id, user_id, message_index, query, files):
+    message = ConversationMessage
+    row = session.scalar(select(message).where(
+        message.conversation_id == conversation_id, message.created_by == user_id,
+        message.message_index == message_index, message.message_role == "user",
+        message.status == "completed", message.delete_flag == "N",
+    ).order_by(message.message_id.desc()).limit(1))
+    if row is None or message_index < 0 or message_index % 2 or row.message_content != query:
+        raise PreparedTurnConflict
+    try:
+        attachments = json.loads(row.minio_files) if row.minio_files else []
+    except (ValueError, TypeError) as exc:
+        raise PreparedTurnConflict from exc
+    if (attachments or []) != (files or []) or row.message_source not in {"CHAT", "AUTOMATION"}:
+        raise PreparedTurnConflict
+    return SavedUserTurn(row.message_id, row.message_index, row.message_source)
+
+
+def require_saved_head(session, conversation_id, user_id, source, user_turn):
+    current = saved_user_message(
+        session, conversation_id, user_id, source.message_index, user_turn["query"], user_turn["minio_files"],
+    )
+    message = ConversationMessage
+    head = session.scalar(select(message.message_id).where(
+        message.conversation_id == conversation_id, message.delete_flag == "N",
+    ).order_by(message.message_index.desc(), message.message_id.desc()).limit(1))
+    if current != source or head != source.message_id:
+        raise PreparedTurnConflict
+
+
+def require_metadata_version(conversation: ConversationRecord, expected: int) -> None:
+    current = conversation.runtime_metadata_version or 0
+    if current != expected:
+        raise RuntimeMetadataVersionConflict(current)
+
+
+def require_workbench_version(conversation: ConversationRecord, expected: int, config: dict) -> None:
+    current = conversation.workbench_config_version or 0
+    if current != expected:
+        raise WorkbenchConfigVersionConflict(current, deepcopy(conversation.workbench_config))
+    assert_workbench_topology(conversation, config)
+
+
+def confirm_turn_in_session(session, conversation, turn: PreparedTurn) -> PreparedTurn | None:
+    """Commit an admitted turn using the caller's conversation and quota locks."""
+    conversation_id = turn.reference.conversation_id
+    row = session.scalar(select(ConversationRunAdmission).where(*prepared_turn_scope(turn.reference, turn.user_id, turn.tenant_id)).with_for_update())
+    if row is None or (row.prepared_assistant_id is None and row.prepared_message_index is None):
+        return None
+    if row.prepared_message_index is None:
+        return prepared_turn_view(row, session, message_index=turn.message_index)
+    if row.prepared_assistant_id is None:
+        user_turn = row.prepared_user_turn
+        source_message_id = user_turn.get("source_user_message_id")
+        omitted_user = user_turn.get("omitted_user") is True
+        if omitted_user and user_turn.get("background_run") is True:
+            if user_turn.get("new_conversation") or source_message_id is not None:
+                raise PreparedTurnConflict
+        elif omitted_user:
+            if (not user_turn.get("new_conversation") or source_message_id is not None
+                    or session.scalar(select(ConversationMessage.message_id).where(
+                        ConversationMessage.conversation_id == conversation_id,
+                        ConversationMessage.delete_flag == "N",
+                    ).limit(1)) is not None):
+                raise PreparedTurnConflict
+        elif source_message_id is None:
+            if next_message_index_in_session(session, conversation_id) != row.prepared_message_index - 1:
+                raise PreparedTurnConflict
+        else:
+            require_saved_head(session, conversation_id, turn.user_id, SavedUserTurn(
+                source_message_id, row.prepared_message_index - 1, user_turn["source_user_message_source"],
+            ), user_turn)
+        workbench = user_turn.get("workbench_update")
+        knowledge = user_turn.get("knowledge_update")
+        metadata_update = user_turn.get("metadata_update")
+        if knowledge is not None:
+            expected = knowledge["value"] if user_turn["new_conversation"] else knowledge["expected"]
+            if conversation.knowledge_scope != expected:
+                raise PreparedTurnConflict
+        if workbench is not None:
+            config = workbench["config"]
+            config_version = workbench["version"] if user_turn["new_conversation"] else workbench["expected_version"]
+            require_workbench_version(conversation, config_version, config)
+        if metadata_update is not None:
+            metadata_version = metadata_update["expected_version"]
+            require_metadata_version(conversation, metadata_version)
+
+        if workbench is not None and (config != conversation.workbench_config or metadata_update is not None):
+            conversation.workbench_config = config
+            conversation.workbench_config_version = workbench["version"]
+            conversation.knowledge_scope = config.get("knowledge_scope")
+            conversation.updated_by = turn.user_id
+            conversation.update_time = func.now()
+        if knowledge is not None and conversation.knowledge_scope != knowledge["value"]:
+            conversation.knowledge_scope = knowledge["value"]
+            conversation.updated_by = turn.user_id
+            conversation.update_time = func.now()
+        if metadata_update is not None:
+            conversation.runtime_metadata = strip_reserved_runtime_metadata_fields(metadata_update["value"])
+            conversation.runtime_metadata_version = metadata_version + 1
+            conversation.updated_by = turn.user_id
+            conversation.update_time = func.now()
+        user_message = {
+            "conversation_id": conversation_id, "message_idx": row.prepared_message_index - 1,
+            "role": "user", "content": user_turn["query"], "minio_files": user_turn["minio_files"],
+        }
+        if user_turn.get("annotations") is not None:
+            user_message["annotations"] = user_turn["annotations"]
+        clarification = user_turn.get("clarification_response")
+        options = {}
+        if clarification is not None and source_message_id is None:
+            user_message["clarification_response"] = clarification
+            options["expected_clarification_source_id"] = user_turn["clarification_source_id"]
+        try:
+            if source_message_id is None and not omitted_user:
+                source_message_id = insert_conversation_message(session, user_message, turn.user_id, **options)
+        except AppException as exc:
+            if clarification is None or exc.error_code != ErrorCode.COMMON_VALIDATION_ERROR:
+                raise
+            raise PreparedTurnConflict from exc
+        source_options = {"message_source": MessageSource(user_turn["source_user_message_source"])} if (
+            "source_user_message_source" in user_turn
+        ) else {}
+        row.prepared_assistant_id = insert_conversation_message(session, {
+            "conversation_id": conversation_id, "message_idx": row.prepared_message_index,
+            "role": "assistant", "content": "",
+        }, turn.user_id, status="streaming", streaming_owner="management", **source_options)
+        conversation.chat_mode = user_turn["chat_mode"]
+        if workbench is None:
+            conversation.agent_id = user_turn["agent_id"]
+        row.prepared_user_turn = {
+            key: user_turn[key]
+            for key in ("memory_agent_id", "workbench_skill_root", "source_user_message_source", "background_run") if key in user_turn
+        } or None
+        if omitted_user and user_turn.get("memory_agent_id") is not None:
+            row.prepared_user_turn = {**(row.prepared_user_turn or {}), "omitted_user_query": user_turn["query"]}
+        if row.prepared_automation_context is not None:
+            row.prepared_automation_context = {
+                **row.prepared_automation_context, "source_message_id": source_message_id,
+            }
+        row.status = "admitted"
+        row.journal_available = True
+    return prepared_turn_view(row, session)
+
+
+def confirm_admitted_turn(reference: AgentRunReference, user_id: str, tenant_id: str) -> PreparedTurn | None:
+    """Look up and confirm the exact staging record in a single transaction."""
+    with get_db_session() as session:
+        lock_conversation_limit_scope(session, f"conversation-turn-limit:{reference.conversation_id}")
+        if not tenant_membership_matches(session, user_id, tenant_id):
+            raise AdmissionScopeError
+        conversation = owned_conversation(session, reference.conversation_id, user_id, lock=True)
+        if conversation is None:
+            raise AdmissionScopeError
+        row = session.scalar(pending_prepared_turn(*prepared_turn_scope(reference, user_id, tenant_id)))
+        if row is None:
+            return None
+        return confirm_turn_in_session(session, conversation, prepared_turn_view(row, session))
