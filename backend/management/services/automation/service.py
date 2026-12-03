@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from contracts.agent import WorkbenchSessionConfig
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS, AGENT_AUTOMATION_MIN_INTERVAL_SECONDS
+from infrastructure.automation_execution import prepare_run_cancellation
 from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation
 from management.services.conversation.service import (
@@ -19,7 +20,7 @@ from management.services.automation.capabilities import resolve_agent_capabiliti
 from management.services.automation.conversation import automation_conversation_adapter
 from contracts.errors.exceptions import AutomationCapabilityBindingInvalidError, AutomationCapabilityNotReadyError, AutomationConversationAlreadyBoundError, AutomationNotFoundError, AutomationScheduleInvalidError
 from management.services.automation.intent import AutomationIntentContext, automation_intent_analyzer
-from contracts.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationProposalStatus, AutomationRunStatus, AutomationSource, AutomationTaskCreateRequest, AutomationTaskPatchRequest, AutomationTaskStatus, CapabilityBinding, ScheduleTrigger
+from contracts.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationProposalStatus, AutomationRunStatus, AutomationSource, AutomationTaskCreateRequest, AutomationTaskPatchRequest, AutomationTaskStatus, ScheduleTrigger
 from management.services.automation.prompt import (
     AutomationPromptContext,
     AutomationTaskContent,
@@ -827,27 +828,15 @@ class AgentAutomationFacade:
         return run
 
     def prepare_run_cancellation(self, run_id: int, tenant_id: str, user_id: str) -> tuple[dict, dict | None]:
-        run = agent_automation_db.get_run(run_id, tenant_id, user_id)
-        if not run:
-            raise AutomationNotFoundError("Automation run not found.")
+        def cancel_legacy(run, owner_tenant, owner_user):
+            from management.services.automation.runner import agent_automation_runner
 
-        if run["status"] not in {AutomationRunStatus.QUEUED.value, AutomationRunStatus.RUNNING.value}:
-            return run, None
+            task = self.get_task(run["task_id"], owner_tenant, owner_user)
+            return agent_automation_runner.cancel_run_by_user(run, task)
 
-        from management.services.automation.runner import agent_automation_runner
-
-        if run.get("projection_message_index") is not None:
-            canceled = agent_automation_db.cancel_run(
-                run_id, tenant_id, user_id, "Automation run was canceled by user.",
-            )
-            return (
-                canceled or agent_automation_db.get_run(run_id, tenant_id, user_id) or run,
-                run if canceled else None,
-            )
-        task = self.get_task(run["task_id"], tenant_id, user_id)
-        canceled, won = agent_automation_runner.cancel_run_by_user(run, task)
-        return canceled, run if won else None
-
+        return prepare_run_cancellation(
+            run_id, tenant_id, user_id, store=agent_automation_db, cancel_legacy=cancel_legacy,
+        )
 
     def delete_run(self, run_id: int, tenant_id: str, user_id: str) -> bool:
         run = agent_automation_db.get_run(run_id, tenant_id, user_id)

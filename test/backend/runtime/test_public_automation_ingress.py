@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import asyncio
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -8,6 +10,10 @@ import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import JSON, MetaData, create_engine
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from contracts.agentos import AgentRunReference, AgentStop, PreparedAgentRun
 from contracts.automation_ingress import AutomationManualCompletion
@@ -17,6 +23,8 @@ from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.rdb import automation_execution as store
+from infrastructure.rdb.automation_ownership import AgentAutomationRun, AgentAutomationTask
 from management.api.agent import automation_ingress
 from runtime.api import agent_automation
 
@@ -83,16 +91,14 @@ async def test_manual_task_does_not_complete_when_no_owned_admission_exists(mock
     (RuntimeUpstreamError(401, b"internal token", {}), 503),
     (RuntimeUpstreamError(409, b"known conflict", {"Retry-After": "1"}), 409),
 ])
-@pytest.mark.parametrize("cancel", [False, True])
-def test_public_automation_routes_map_service_errors(mocker, failure, status, cancel):
+def test_public_manual_automation_maps_service_errors(mocker, failure, status):
     mocker.patch.object(agent_automation, "trusted_identity",
                         return_value={"kind": "session", "user_id": "actor", "tenant_id": "tenant"})
-    manager = SimpleNamespace(prepare_automation_run=AsyncMock(side_effect=failure),
-                              cancel_automation_run=AsyncMock(side_effect=failure))
+    manager = SimpleNamespace(prepare_automation_run=AsyncMock(side_effect=failure))
     mocker.patch.object(agent_automation, "_management_client", return_value=manager)
     app = FastAPI()
     app.include_router(agent_automation.router)
-    path = "/agent/automations/" + ("runs/42/cancel" if cancel else "8/run")
+    path = "/agent/automations/8/run"
 
     with TestClient(app) as client:
         result = client.post(path)
@@ -105,47 +111,107 @@ def test_public_automation_routes_map_service_errors(mocker, failure, status, ca
         assert result.json() == {"detail": "Automation service is unavailable"}
 
 
-@pytest.mark.parametrize("won", [True, False])
-def test_runtime_cancels_only_when_management_wins_the_state_transition(monkeypatch, mocker, won):
+@pytest.fixture
+def cancellation_database(monkeypatch):
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
+        execution_options={"schema_translate_map": {"nexent": None}},
+    )
+    metadata = MetaData()
+    for model in (AgentAutomationTask, AgentAutomationRun):
+        table = model.__table__.to_metadata(metadata, schema=None)
+        for column in table.c:
+            if isinstance(column.type, JSONB):
+                column.type = JSON()
+    metadata.create_all(engine)
+
+    @contextmanager
+    def sessions(db_session=None):
+        if db_session is not None:
+            yield db_session
+            return
+        with Session(engine) as session, session.begin():
+            yield session
+
+    monkeypatch.setattr(store, "get_db_session", sessions)
+    yield sessions
+    engine.dispose()
+
+
+@pytest.mark.parametrize("kind", ["prepared", "scheduled", "manual", "already_finished"])
+def test_runtime_cancels_owned_automation_with_no_management_route(monkeypatch, mocker, cancellation_database, kind):
     monkeypatch.setattr(environment, "JWT_SECRET", "automation-cancel-test")
-    management = FastAPI(root_path="/api")
-    management.include_router(automation_ingress.router)
     runtime = FastAPI(root_path="/api")
     runtime.include_router(agent_automation.router)
     runtime.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
-    manager = AgentOSClient(
-        "http://management", lambda **options: httpx.AsyncClient(transport=httpx.ASGITransport(app=management), **options),
-    )
-    monkeypatch.setattr(agent_automation, "_management_client", lambda: manager)
+    management_client = mocker.patch.object(agent_automation, "_management_client",
+                                            side_effect=AssertionError("Management is unavailable"))
 
     async def inline(_task, fn, *args, lane, owner):
-        assert (lane, owner) == ("control-io", "management")
+        assert (lane, owner) == ("control-io", "runtime")
         return fn(*args)
 
-    active = {"run_id": 42, "conversation_id": 7, "runtime_run_id": RUN_ID, "projection_message_index": 2}
-    result = {**active, "status": "CANCELED" if won else "SUCCEEDED"}
-    prepare = mocker.patch.object(
-        automation_ingress.agent_automation_facade, "prepare_run_cancellation",
-        return_value=(result, active if won else None),
-    )
-    stop = AsyncMock()
-    monkeypatch.setattr(automation_ingress, "run_blocking", inline)
-    monkeypatch.setattr(agent_automation, "stop_run", stop)
+    monkeypatch.setattr(agent_automation, "run_blocking", inline)
+    fire_at = datetime.now(timezone.utc) - timedelta(minutes=3)
+    with cancellation_database() as session:
+        session.add(AgentAutomationTask(
+            task_id=8, tenant_id="tenant", user_id="actor", conversation_id=7, agent_id=5,
+            title="test", instruction="run", status="ACTIVE", source="MANUAL",
+            schedule_mode="ONCE", schedule_rule_type="AT", timezone="UTC",
+            schedule_config={"mode": "ONCE", "rule_type": "AT", "timezone": "UTC", "start_at": fire_at.isoformat()},
+            next_fire_at=fire_at, fire_count=0, timeout_seconds=60, overlap_policy="SKIP", misfire_policy="SKIP",
+            lock_owner="test-scheduler", lock_until=fire_at + timedelta(minutes=5),
+        ))
+        session.add(AgentAutomationRun(
+            run_id=42, task_id=8, tenant_id="tenant", user_id="actor", conversation_id=7,
+            runtime_run_id=RUN_ID, projection_message_index=2 if kind == "prepared" else None,
+            scheduled_fire_at=fire_at, started_at=fire_at,
+            trigger_type="SCHEDULED" if kind == "scheduled" else "MANUAL",
+            status="SUCCEEDED" if kind == "already_finished" else "RUNNING",
+        ))
 
-    identity = {"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id}
+    async def stop_persisted(reference, actor):
+        assert (reference, actor) == (AgentStop(run_id=RUN_ID, conversation_id=7, prevent_start=True), ACTOR)
+        assert store.get_run(42, "tenant", "actor")["status"] == "CANCELED"
+
+    stop = mocker.patch.object(agent_automation, "stop_run", side_effect=stop_persisted)
+
+    def headers(user, tenant):
+        identity = {"kind": "session", "user_id": user, "tenant_id": tenant}
+        return {IDENTITY_HEADER: sign_identity(identity, "runtime", "POST", PATH, b"")}
+
     with TestClient(runtime) as client:
         assert client.post(PATH).status_code == 401
-        headers = {IDENTITY_HEADER: sign_identity(identity, "runtime", "POST", PATH, b"")}
-        response = client.post(PATH, headers=headers)
-    assert response.status_code == 200
+        for user, tenant in [("other", "tenant"), ("actor", "other")]:
+            denied = client.post(PATH, headers=headers(user, tenant))
+            assert denied.status_code == 404
+            assert denied.json()["detail"]["code"] == "AUTOMATION_TASK_NOT_FOUND"
+        response = client.post(PATH, headers=headers("actor", "tenant"))
+        repeated = client.post(PATH, headers=headers("actor", "tenant"))
+
+    assert response.status_code == repeated.status_code == 200
     assert response.headers["X-AgentOS-Run-ID"] == RUN_ID
-    expected = {key: value for key, value in result.items() if key != "projection_message_index"}
-    assert response.json() == {"code": 0, "message": "success", "data": expected}
-    prepare.assert_called_once_with(42, "tenant", "actor")
-    if won:
-        stop.assert_awaited_once_with(AgentStop(run_id=RUN_ID, conversation_id=7, prevent_start=True), ACTOR)
+    result = response.json()["data"]
+    replay = repeated.json()["data"]
+    for key in ("finished_at", "update_time"):
+        if result[key] is not None:
+            assert datetime.fromisoformat(replay.pop(key).replace("Z", "+00:00")) == datetime.fromisoformat(
+                result.pop(key).replace("Z", "+00:00"),
+            )
+        else:
+            assert replay.pop(key) is result.pop(key) is None
+    assert replay == result
+    assert result["status"] == ("SUCCEEDED" if kind == "already_finished" else "CANCELED")
+    assert "projection_message_index" not in result
+    assert stop.await_count == int(kind != "already_finished")
+    management_client.assert_not_called()
+    task = store.get_task(8, "tenant", "actor")
+    if kind == "scheduled":
+        assert (task["status"], task["fire_count"], task["next_fire_at"], task["lock_owner"]) == (
+            "COMPLETED", 1, None, None,
+        )
     else:
-        stop.assert_not_awaited()
+        assert (task["status"], task["fire_count"], task["lock_owner"]) == ("ACTIVE", 0, "test-scheduler")
 
 
 def test_runtime_admits_manual_automation_before_management_projects(monkeypatch, mocker):

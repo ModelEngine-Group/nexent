@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
-from contracts.automation import AutomationRunStatus, ScheduleTrigger
+from contracts.automation import AutomationRunStatus
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import (
@@ -19,6 +19,8 @@ from contracts.errors.exceptions import (
     RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
     RunModelControlsError, WorkbenchError,
 )
+from infrastructure.automation_execution import finish_legacy_run
+from infrastructure.automation_schedule import advance_scheduled_task
 from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation, get_prepared_projection_receipt
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot
@@ -579,49 +581,13 @@ class AgentAutomationRunner:
     ) -> Dict[str, Any]:
         if run.get("projection_message_index") is not None:
             return self._finish_prepared_run_state(run, task, status, extra)
-        with agent_automation_db.task_run_transaction(
-            task["task_id"], task["tenant_id"], task["user_id"], run["run_id"],
-        ) as (session, current_task, current_run):
-            if not current_task or not current_run:
-                return run
-            if current_run["status"] not in {"QUEUED", "RUNNING"}:
-                return current_run
-            scheduled = current_run.get("trigger_type") == "SCHEDULED"
-            owner = run.get("_lease_owner")
-            if scheduled and owner and not user_cancel and not self._owns_occurrence(
-                session, current_task, current_run["scheduled_fire_at"], owner, require_active=False,
-            ):
-                return current_run
-            now = _utcnow()
-            updated = agent_automation_db.update_run(run["run_id"], {
-                **extra, "status": status, "finished_at": now,
-                "duration_ms": max(0, int((now - _parse_dt(current_run.get("started_at"))).total_seconds() * 1000)),
-            }, task["user_id"], expected_statuses=["QUEUED", "RUNNING"], db_session=session)
-            if not updated:
-                return current_run
-            values = {"last_fire_at": now, "last_run_status": status,
-                      "last_error": extra.get("error_message")}
-            # An edited/reclaimed schedule must not be advanced by an old run.
-            same_occurrence = (current_task.get("next_fire_at") is not None and
-                               _parse_dt(current_task["next_fire_at"]) == _parse_dt(current_run["scheduled_fire_at"]))
-            if scheduled and same_occurrence:
-                count, next_fire, task_status = self._advance_scheduled_task(current_task, now)
-                failures = int(current_task.get("consecutive_failures") or 0)
-                if status == "SUCCEEDED":
-                    failures = 0
-                elif status in {"FAILED", "TIMEOUT"}:
-                    failures += 1
-                    if failures >= 5 and next_fire is not None:
-                        task_status = "PAUSED_BY_SYSTEM"
-                if current_task.get("status") in {"PAUSED", "PAUSED_BY_SYSTEM"}:
-                    task_status = current_task["status"]
-                values.update(status=task_status, fire_count=count, next_fire_at=next_fire,
-                              consecutive_failures=failures, lock_owner=None, lock_until=None)
-            agent_automation_db.update_task(task["task_id"], task["tenant_id"], task["user_id"],
-                                            values, db_session=session)
-            if transitioned is not None:
-                transitioned.append(True)
-            return updated
+        result, won = finish_legacy_run(
+            run, task, status, extra, user_cancel=user_cancel, store=agent_automation_db,
+            clock=_utcnow, occurrence_is_owned=self._owns_occurrence, advance_schedule=self._advance_scheduled_task,
+        )
+        if won and transitioned is not None:
+            transitioned.append(True)
+        return result
 
     def _finish_prepared_run_state(
         self,
@@ -727,16 +693,9 @@ class AgentAutomationRunner:
         task: Dict[str, Any],
         after: datetime,
     ) -> tuple[int, Optional[datetime], str]:
-        """Advance exactly one scheduled occurrence without consuming manual runs."""
-        fire_count = int(task.get("fire_count") or 0) + 1
-        trigger = ScheduleTrigger.model_validate(task["schedule_config"])
         from management.services.automation.scheduler import compute_next_fire_at
 
-        next_fire_at = compute_next_fire_at(trigger, after, fire_count)
-        task_status = task.get("status", "ACTIVE")
-        if next_fire_at is None:
-            task_status = "COMPLETED"
-        return fire_count, next_fire_at, task_status
+        return advance_scheduled_task(task, after, compute_next=compute_next_fire_at)
 
 
 agent_automation_runner = AgentAutomationRunner()

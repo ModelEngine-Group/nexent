@@ -6,19 +6,23 @@ import logging
 
 from anyio import CancelScope
 from fastapi import APIRouter, HTTPException
+from fastapi.encoders import jsonable_encoder
 from starlette.responses import Response
 
+from backend.http.server.automation import automation_http_error, public_automation_run
 from contracts.agentos import AgentRunReference, AgentStop
 from contracts.automation import AutomationResponse
-from contracts.automation_ingress import AutomationManualCompletion, AutomationManualPreparation, AutomationRunCancellation
+from contracts.automation_ingress import AutomationManualCompletion, AutomationManualPreparation
 from contracts.errors.exceptions import (
+    AgentAutomationError,
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
 from gateway.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
-from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut
+from infrastructure.automation_execution import prepare_run_cancellation
+from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
 from runtime.agentos.conversation_ingress import _management_client
 from runtime.agentos.prepared_run import start_prepared_run
 from runtime.agentos.resume import stop_run
@@ -108,16 +112,17 @@ async def run_automation_task(task_id: int, response: Response):
 @router.post("/runs/{run_id}/cancel", response_model=AutomationResponse)
 async def cancel_automation_run(run_id: int, response: Response):
     actor = _session_actor()
-    manager = _management_client()
     try:
         with CancelScope(shield=True):
-            result = await manager.cancel_automation_run(
-                AutomationRunCancellation(run_id=run_id), actor.user_id, actor.tenant_id,
+            run, target = await run_blocking(
+                "automation-cancel", prepare_run_cancellation,
+                run_id, actor.tenant_id, actor.user_id, lane="control-io", owner="runtime",
             )
-            if result.stop is not None:
-                await _stop_local(result.stop, actor)
-        return _public_result(result.run, response)
-    except RuntimeUpstreamError as exc:
-        return _upstream_error(exc)
-    except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError) as exc:
-        raise HTTPException(status_code=503, detail="Automation service is unavailable") from exc
+            if target is not None and target.get("runtime_run_id"):
+                reference = AgentStop(
+                    run_id=target["runtime_run_id"], conversation_id=target["conversation_id"], prevent_start=True,
+                )
+                await _stop_local(reference, actor)
+        return _public_result(jsonable_encoder(public_automation_run(run)), response)
+    except AgentAutomationError as exc:
+        raise automation_http_error(exc) from exc

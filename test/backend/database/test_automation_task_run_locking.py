@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy.dialects import postgresql
 
+from infrastructure.rdb import automation_execution
 from management.db.automation import repository
 
 
@@ -29,8 +30,8 @@ def test_task_run_transaction_locks_owned_rows_in_order(monkeypatch, task_presen
         finally:
             events.append("exit")
 
-    monkeypatch.setattr(repository, "get_db_session", session_scope)
-    monkeypatch.setattr(repository, "as_dict", lambda row: dict(row))
+    monkeypatch.setattr(automation_execution, "get_db_session", session_scope)
+    monkeypatch.setattr(automation_execution, "as_dict", lambda row: dict(row))
     with repository.task_run_transaction(2, "tenant", "owner", run_id) as result:
         assert events == ["enter"]
         assert result == (session, task, run if task_present and run_id is not None else None)
