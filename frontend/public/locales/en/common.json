@@ -869,6 +869,7 @@
   "agent.guardrail.delete": "Delete",
   "agent.guardrail.empty": "No rules configured. Click 'Add Rule' or 'Restore Defaults'.",
   "agent.guardrail.disabledHint": "Guardrail is off. Toggle the switch above to enable.",
+  "agent.guardrail.coreUnsupported": "The current Jiuwen core does not yet support safety guardrails",
   "agent.guardrail.rulesCount": "rules",
   "agent.guardrail.invalidPattern": "Invalid regex",
   "agent.guardrail.duplicateName": "Duplicate name",
