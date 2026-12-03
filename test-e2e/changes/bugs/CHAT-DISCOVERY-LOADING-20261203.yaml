@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-DISCOVERY-LOADING-20261203
+  change_type: bugfix
+  bug_id: CHAT-DISCOVERY-LOADING-20261203
+  title: Load Agent chat discovery one page at a time
+  description: Read history groups independently from discovery and page eligible published Agents on the server.
+  observed_behavior: Ordinary entry redundantly loads the full published Agent catalog and eagerly exhausts recent history pages.
+  expected_behavior: Ordinary entry requests history groups and one discovery page without calling the full catalog. History and links resolve their target by ID.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: The discovery pagination UT checked client-side slicing, and the sidebar journey did not assert the discovery request scope.
+  feature_contract_changed: true
+  traditional_ut:
+    decision: strengthen
+    reason: Cover the page contract, request timing, and server-side eligibility before pagination.
+    behaviors:
+    - Send the active tab, search and page parameters and preserve 12 as the initial size.
+    - Page after publication, visibility and availability filtering; preserve the recent ordering and support empty and error cases.
+    - Resolve a linked or historical Agent by ID without loading the catalog.
+    test_selectors:
+    - frontend/tests/component/agentLandingPagination.test.tsx
+    - frontend/tests/component/agentChatPageDeepLink.test.tsx
+    - test/backend/services/test_management_list_contracts.py
+    - test/backend/app/test_agent_discovery.py
+    - test/backend/database/test_conversation_agent_history_db.py
+  affected_features:
+    existing: [CHAT-SIDEBAR]
+    added: []
+    modified: [CHAT-AGENT-DISCOVERY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-SIDEBAR-D4-002, CHAT-SIDEBAR-D4-003, CHAT-DETAIL-D4-001]
+    retired: []
+  notes: See nexent-doc/docs/Developing/chat-discovery-page-size/published-agent-loading.md.

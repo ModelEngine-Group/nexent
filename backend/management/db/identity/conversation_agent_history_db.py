@@ -59,6 +59,18 @@ def _group_source(user_id: str):
     )
 
 
+def list_recent_conversation_agent_ids(user_id: str) -> list[int]:
+    """Order distinct Agent IDs by the same activity as the history groups."""
+    groups = _group_source(user_id)
+    statement = (
+        select(groups.c.agent_id)
+        .where(groups.c.agent_id.is_not(None))
+        .order_by(desc(groups.c.activity_time), desc(groups.c.agent_id))
+    )
+    with get_db_session() as session:
+        return list(session.scalars(statement))
+
+
 def _group_query(user_id: str, tenant_id: str, search: str):
     groups = _group_source(user_id)
     group_id = func.coalesce(groups.c.agent_id, -1).label("group_id")

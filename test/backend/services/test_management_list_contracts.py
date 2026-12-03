@@ -143,3 +143,27 @@ def test_list_errors_remain_visible_and_preserve_service_mapping(mocker, sources
     mocker.patch.object(management, "get_user_tenant_by_user_id", side_effect=RuntimeError("database down"))
     with pytest.raises(ValueError, match="Failed to query all agent info: database down"):
         management._list_all_agent_info_sync("a", "reader")
+
+
+def test_published_discovery_pages_only_eligible_cards(mocker, sources):
+    mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={"user_role": "USER"})
+    mocker.patch.object(versions, "query_published_discovery_candidates", side_effect=lambda tenant: deepcopy(sources[0]))
+    mocker.patch.object(versions, "query_published_discovery_snapshots", side_effect=lambda selected, tenant, **kwargs: {
+        agent_id: deepcopy(next(row for row in sources[0] if row["agent_id"] == agent_id))
+        for agent_id in selected
+    })
+    card_query = mocker.patch.object(versions, "query_published_discovery_cards", return_value={
+        ("a", 3): {"agent_id": 3, "tenant_id": "a", "name": "agent3"},
+    })
+    recent = mocker.patch.object(versions, "list_recent_conversation_agent_ids", return_value=[6, 3, 2, 1])
+    knowledge_sources = mocker.patch.object(versions, "_published_knowledge_sources")
+
+    page = versions._list_published_discovery_page_sync(["a"], "reader", "recent", "", 2, 1, [1])
+
+    assert page["total"] == 2
+    assert [row["agent_id"] for row in page["items"]] == [3]
+    card_query.assert_called_once_with([("a", 3, 1)])
+    versions.project_authorized_resource_tags.assert_called_once()
+    assert [row["agent_id"] for row in versions.project_authorized_resource_tags.call_args.args[0]] == [3]
+    recent.assert_called_once_with("reader")
+    knowledge_sources.assert_not_called()
