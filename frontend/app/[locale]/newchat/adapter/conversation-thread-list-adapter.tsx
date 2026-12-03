@@ -10,6 +10,7 @@ import { getCreatorMode } from "@/lib/creatorConversation";
 import { recordNl2AgentState } from "./nl2agent-state-history";
 import type { Nl2AgentStateEvent } from "./remote-chat-model-adapter";
 import { describeConversationRunError } from "@/lib/conversationRunError";
+import { formatStepLimitWarning } from "@/lib/stepLimitWarning";
 import {
   hasRootExecutionError,
   messageExecutionStatus,
@@ -1170,12 +1171,16 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
             continue;
           }
 
-          if (part.type === "warning") {
+          if (part.type === "warning" || part.type === "max_steps_reached") {
             flushReasoning(part.invocation_id);
-            if (part.content) {
+            const text =
+              part.type === "max_steps_reached"
+                ? formatStepLimitWarning(part.content)
+                : part.content;
+            if (text) {
               const warningPart: any = {
                 type: "text",
-                text: part.content,
+                text,
                 isWarning: true,
               };
               const meta = buildMetadata(part.invocation_id);

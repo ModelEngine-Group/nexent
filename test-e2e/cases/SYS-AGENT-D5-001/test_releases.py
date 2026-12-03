@@ -510,7 +510,7 @@ def test_standalone_creator_history_does_not_persist_workbench_config(release_da
     monkeypatch.setattr(pins, "get_db_session", history_db.get_db_session)
     monkeypatch.setattr(groups, "get_db_session", history_db.get_db_session)
     identities = initialize_installation(engine)
-    created = []
+    created = {}
     for kind in ("agent", "skill"):
         actor = identities[f"nl2{kind}_main"]
         target = {"type": kind, "id": 201}
@@ -539,9 +539,12 @@ def test_standalone_creator_history_does_not_persist_workbench_config(release_da
             assert after["workbench_config_version"] == before["workbench_config_version"]
             messages = [row for row in records(engine, ConversationMessage) if row["conversation_id"] == conversation_id]
             assert len(messages) == 2
-            created.append(conversation_id)
+            created[kind, configured] = conversation_id
+    standalone_agent = created["agent", False]
+    visible = set(created.values()) - {standalone_agent}
     page = history_db.get_conversation_list_page("user-a", 0, 0, conversation_type="workbench")
-    assert {row["conversation_id"] for row in page["items"]} == set(created)
+    assert {row["conversation_id"] for row in page["items"]} == visible
+    assert page["metadata"]["total"] == len(visible)
     assert not history_db.get_conversation_list_page("user-b", 0, 0, conversation_type="workbench")["items"]
     assert not history_db.get_conversation_list_page("user-a", 0, 0, conversation_type="agent_chat")["items"]
     assert not groups.get_agent_conversation_group_page("user-a", "tenant-a")["items"]
@@ -555,8 +558,14 @@ def test_standalone_creator_history_does_not_persist_workbench_config(release_da
     for row in ordinary:
         assert history_db.get_conversation_history(row["conversation_id"], "user-a")["agent_system_key"] is None
     assert {row["agent_id"] for row in groups.get_agent_conversation_group_page("user-a", "tenant-a")["items"]} == {999, None}
-    pins_after = pins.set_workbench_pin(created[0], True, "user-a", "tenant-a")
-    assert pins_after[0]["conversation_type"] == "workbench"
+    for conversation_id in created.values():
+        pins.set_workbench_pin(conversation_id, True, "user-a", "tenant-a")
+    assert {
+        row["conversation_id"]: row["conversation_type"]
+        for row in pins.list_workbench_pins("user-a", "tenant-a")
+    } == dict.fromkeys(visible, "workbench")
+    stored = next(row for row in records(engine, ConversationRecord) if row["conversation_id"] == standalone_agent)
+    assert stored["workbench_pinned_at"] is not None
     assert not pins.list_workbench_pins("user-b", "tenant-b")
 
 
