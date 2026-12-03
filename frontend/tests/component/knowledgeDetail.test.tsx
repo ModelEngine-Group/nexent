@@ -128,30 +128,34 @@ function renderDetail(
   onUpload?: (files: File[]) => Promise<void>,
   onCatalogRefresh?: () => void
 ) {
-  return render(
-    <App>
+  function Detail() {
+    const [knowledgeBase, setKnowledgeBase] = useState({
+      id: "test-kb",
+      name: "Test knowledge base",
+      chunkCount: 7,
+      ingroup_permission: "READ_ONLY",
+      group_ids: [1],
+      preserve_source_file: false,
+    } as KnowledgeBase);
+    return (
       <DocumentList
         documents={documents}
         onDelete={vi.fn()}
         onDeleteKnowledgeBase={vi.fn()}
-        onCatalogKnowledgeBaseChange={vi.fn()}
+        onCatalogKnowledgeBaseChange={setKnowledgeBase}
         onCatalogRefresh={onCatalogRefresh}
         onFileSelect={vi.fn()}
         onUpload={onUpload}
         knowledgeBaseId="test-kb"
         knowledgeBaseName="Test knowledge base"
-        catalogKnowledgeBase={
-          {
-            id: "test-kb",
-            name: "Test knowledge base",
-            chunkCount: 7,
-            ingroup_permission: "READ_ONLY",
-            group_ids: [1],
-            preserve_source_file: false,
-          } as KnowledgeBase
-        }
+        catalogKnowledgeBase={knowledgeBase}
         permission={permission}
       />
+    );
+  }
+  return render(
+    <App>
+      <Detail />
     </App>
   );
 }
@@ -159,9 +163,13 @@ function renderDetail(
 function CreateFields({
   onQuotaChange,
   onCopyChange,
+  onEditEmbeddingModel,
 }: {
   onQuotaChange: (bytes: number | null) => void;
   onCopyChange?: (preserve: boolean) => void;
+  onEditEmbeddingModel?: (
+    model: import("@/types/modelConfig").ModelOption
+  ) => void;
 }) {
   const [copy, setCopy] = useState(true);
   const [permission, setPermission] = useState("READ_ONLY");
@@ -189,6 +197,7 @@ function CreateFields({
           } as import("@/types/modelConfig").ModelOption,
         ]}
         onEmbeddingModelChange={vi.fn()}
+        onEditEmbeddingModel={onEditEmbeddingModel}
         ingroupPermission={permission}
         onIngroupPermissionChange={setPermission}
         selectedGroupIds={groupIds}
@@ -207,6 +216,26 @@ function CreateFields({
     </App>
   );
 }
+
+it("passes the selected embedding model to the editor", () => {
+  const onEditEmbeddingModel = vi.fn();
+  render(
+    <CreateFields
+      onQuotaChange={vi.fn()}
+      onEditEmbeddingModel={onEditEmbeddingModel}
+    />
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "knowledgeBase.create.modelParameters" })
+  );
+  expect(onEditEmbeddingModel).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      id: 4,
+      type: "embedding",
+      expectedChunkSize: 256,
+    })
+  );
+});
 
 it("shows create settings, applies the copy dropdown, and clears selected groups for private access", async () => {
   const onCopyChange = vi.fn();
@@ -270,20 +299,26 @@ describe("knowledge base detail", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("Edit knowledge base");
     await screen.findByDisplayValue("Existing summary");
   });
-  it("lets editors deselect the last user group and save without changing the copy setting", async () => {
+  it("automatically saves removal of the last user group without changing the copy setting", async () => {
     const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
-    update.mockResolvedValueOnce(undefined);
+    update.mockClear().mockResolvedValueOnce(undefined);
     renderDetail();
     await screen.findByDisplayValue("Existing summary");
     const group = screen.getByRole("button", { name: "Default Group" });
     expect(group).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(group);
     expect(group).toHaveAttribute("aria-pressed", "false");
-    expect(update).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
-    await waitFor(() =>
-      expect(update).toHaveBeenCalledWith("test-kb", { group_ids: [] })
-    );
+    expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
+      group_ids: [],
+    });
+    expect(
+      screen.queryByRole("button", { name: "common.save" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "common.cancel" })
+    ).not.toBeInTheDocument();
+    await waitFor(() => expect(group).toBeEnabled());
+    expect(group).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByText("common.disabled")).toBeVisible();
   });
 
@@ -301,13 +336,42 @@ describe("knowledge base detail", () => {
       await screen.findByText("knowledgeBase.ingroup.permission.PRIVATE")
     );
     expect(screen.queryByRole("button", { name: "Default Group" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
-    await waitFor(() =>
-      expect(update).toHaveBeenCalledWith("test-kb", {
-        ingroup_permission: "PRIVATE",
-        group_ids: [],
-      })
-    );
+    expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
+      ingroup_permission: "PRIVATE",
+      group_ids: [],
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("combobox", {
+          name: "knowledgeBase.create.field.permission",
+        })
+      ).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: "Default Group" })
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("restores the last saved group selection and reports a failed automatic save", async () => {
+    const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
+    update
+      .mockClear()
+      .mockRejectedValueOnce(new Error("Access update rejected"));
+    renderDetail();
+    await screen.findByDisplayValue("Existing summary");
+
+    const group = screen.getByRole("button", { name: "Default Group" });
+    fireEvent.click(group);
+    expect(group).toBeDisabled();
+    expect(group).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Engineering" }));
+    expect(update).toHaveBeenCalledOnce();
+
+    expect(
+      await screen.findByText("Access update rejected")
+    ).toBeInTheDocument();
+    expect(group).toBeEnabled();
+    expect(group).toHaveAttribute("aria-pressed", "true");
   });
   it("saves a generated summary automatically and refreshes the catalog", async () => {
     const refreshCatalog = vi.fn();

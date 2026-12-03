@@ -16,9 +16,9 @@ import {
   Button,
   Card,
   Checkbox,
-  Dropdown,
   InputNumber,
   Popover,
+  Progress,
   Select,
   Spin,
   Tag,
@@ -32,17 +32,12 @@ import {
   FilterOutlined,
 } from "@ant-design/icons";
 import {
-  ChevronDown,
-  PencilRuler,
   Eye,
-  Glasses,
-  CircleOff,
   Search,
   Clock3,
   FolderOpen,
   ListChecks,
   Plus,
-  Tag as TagIcon,
   Trash2,
   X,
 } from "lucide-react";
@@ -52,7 +47,7 @@ import { useAuthorizationContext } from "@/components/providers/AuthorizationPro
 import { useGroupList } from "@/hooks/group/useGroupList";
 import KnowledgeBaseBatchDeleteDialog from "./KnowledgeBaseBatchDeleteDialog";
 import PersonalKnowledgeBaseCapacityBar from "./PersonalKnowledgeBaseCapacityBar";
-import TagFilterControls from "@/components/tag/TagFilterControls";
+import GroupedTagFilterPanel from "@/components/tag/GroupedTagFilterPanel";
 import ResourceTagChips from "@/components/tag/ResourceTagChips";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import { tagManagementApi } from "@/services/tagManagementService";
@@ -64,10 +59,6 @@ import knowledgeBaseService from "@/services/knowledgeBaseService";
 import { formatDateOrFallback } from "@/lib/date";
 import { formatFileSize } from "@/lib/utils";
 import { getKnowledgeBaseQuotaDisplay } from "@/lib/knowledgeBaseQuota";
-import {
-  getTagDefinitionDisplayName,
-  getTagValueDisplayName,
-} from "@/lib/systemTagLabels";
 
 import log from "@/lib/logger";
 import type { KBQuotaStatus, QuotaUsageResponse } from "@/types/quota";
@@ -77,9 +68,9 @@ function KnowledgeTagRow({ children }: { children: React.ReactNode }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const [layout, setLayout] = useState<{
-    visibleCount: number | null;
+    hasOverflow: boolean;
     reservedWidth: number;
-  }>({ visibleCount: null, reservedWidth: 0 });
+  }>({ hasOverflow: false, reservedWidth: 0 });
   useLayoutEffect(() => {
     const row = rowRef.current;
     if (!row) return;
@@ -96,17 +87,16 @@ function KnowledgeTagRow({ children }: { children: React.ReactNode }) {
       const widths = candidates.map(
         (item) => item.getBoundingClientRect().width
       );
-      const gap = 4;
+      const gap = Number.parseFloat(getComputedStyle(content).columnGap) || 0;
       const totalWidth =
         widths.reduce((sum, width) => sum + width, 0) +
         Math.max(0, widths.length - 1) * gap;
       if (totalWidth <= row.clientWidth) {
         candidates.forEach((item) => item.style.removeProperty("display"));
         setLayout((current) =>
-          current.visibleCount === candidates.length &&
-          current.reservedWidth === 0
-            ? current
-            : { visibleCount: candidates.length, reservedWidth: 0 }
+          current.hasOverflow
+            ? { hasOverflow: false, reservedWidth: 0 }
+            : current
         );
         return;
       }
@@ -126,10 +116,9 @@ function KnowledgeTagRow({ children }: { children: React.ReactNode }) {
           item.style.setProperty("display", "none", "important");
       });
       setLayout((current) =>
-        current.visibleCount === count &&
-        current.reservedWidth === reservedWidth
+        current.hasOverflow && current.reservedWidth === reservedWidth
           ? current
-          : { visibleCount: count, reservedWidth }
+          : { hasOverflow: true, reservedWidth }
       );
     };
     const resize = new ResizeObserver(measure);
@@ -145,24 +134,15 @@ function KnowledgeTagRow({ children }: { children: React.ReactNode }) {
       mutation.disconnect();
     };
   }, [children]);
-  const totalCount = (() => {
-    const content = rowRef.current?.firstElementChild;
-    if (!content) return 0;
-    return Array.from(content.children).reduce((count, item) => {
-      const nestedTags = item.querySelectorAll(".ant-tag").length;
-      return count + (nestedTags > 0 ? nestedTags : 1);
-    }, 0);
-  })();
-  const hasOverflow =
-    layout.visibleCount !== null && layout.visibleCount < totalCount;
+  const { hasOverflow } = layout;
   return (
     <div
       ref={rowRef}
       data-testid="knowledge-tags"
-      className="flex h-6 min-w-0 items-center gap-1"
+      className="flex h-6 min-w-0 items-center gap-1.5"
     >
       <div
-        className="flex w-max min-w-0 flex-none flex-nowrap items-center gap-1 overflow-hidden [&>*]:shrink-0"
+        className="flex w-max min-w-0 flex-none flex-nowrap items-center gap-1.5 overflow-hidden [&>*]:shrink-0"
         style={{
           maxWidth: hasOverflow
             ? `calc(100% - ${layout.reservedWidth}px)`
@@ -177,7 +157,7 @@ function KnowledgeTagRow({ children }: { children: React.ReactNode }) {
         placement="topRight"
         content={
           <div
-            className="flex max-w-[360px] flex-wrap items-center gap-1 [&_.knowledge-tag-more-wrap]:!contents"
+            className="flex max-w-[360px] flex-wrap items-center gap-1.5 [&_.knowledge-tag-more-wrap]:!contents"
             onClick={(event) => event.stopPropagation()}
           >
             {children}
@@ -189,7 +169,7 @@ function KnowledgeTagRow({ children }: { children: React.ReactNode }) {
           type="button"
           aria-hidden={!hasOverflow}
           tabIndex={hasOverflow ? 0 : -1}
-          className={`shrink-0 rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs text-gray-600 ${hasOverflow ? "relative" : "invisible absolute"}`}
+          className={`shrink-0 rounded-md bg-[var(--color-fill)] px-1.5 py-0.5 text-xs text-[var(--color-text-secondary)] ${hasOverflow ? "relative" : "invisible absolute"}`}
           onClick={(event) => event.stopPropagation()}
         >
           {t("chat.composer.more")}
@@ -200,7 +180,10 @@ function KnowledgeTagRow({ children }: { children: React.ReactNode }) {
 }
 
 const CARD_TAG_CLASSNAME =
-  "!m-0 !inline-flex !h-[22px] !max-w-[120px] !shrink-0 !items-center !rounded-full !border-gray-200 !bg-gray-50 !px-2 !py-0 !text-xs !font-normal !leading-5 !text-gray-600";
+  "!m-0 !inline-flex !h-5 !max-w-[120px] !shrink-0 !items-center !gap-0.5 !rounded-md !border-transparent !bg-[var(--color-fill)] !px-1.5 !py-0 !text-xs !font-normal !leading-4 !text-[var(--color-text-primary)] before:text-[var(--color-text-secondary)] [&[aria-label]]:before:content-['#']";
+
+const CARD_METADATA_CLASSNAME =
+  "inline-flex h-5 max-w-[120px] min-w-0 shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded-md border px-1.5 text-xs font-normal leading-4";
 
 function KnowledgeValueTags({ values }: { values: string[] }) {
   return (
@@ -228,8 +211,6 @@ interface KnowledgeBaseListProps {
   onPageSizeChange?: (size: number) => void;
   error?: string | null;
   onRetry?: () => void;
-  availableSources?: string[];
-  availableModels?: string[];
   quotaUsage?: QuotaUsageResponse | null;
   serverFiltered?: boolean;
   initialLoadPending?: boolean;
@@ -247,10 +228,6 @@ interface KnowledgeBaseListProps {
   onTagFilterChange?: (values: TagResourcePredicate[]) => void;
   searchQuery?: string;
   onSearchChange?: (value: string) => void;
-  sourceFilter?: string | string[];
-  onSourceFilterChange?: (values: string[] | string) => void;
-  modelFilter?: string | string[];
-  onModelFilterChange?: (values: string[] | string) => void;
 }
 
 const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
@@ -265,8 +242,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
   onPageSizeChange,
   error,
   onRetry,
-  availableSources: availableSourceOptions,
-  availableModels: availableModelOptions,
   quotaUsage = null,
   serverFiltered = false,
   initialLoadPending = false,
@@ -283,10 +258,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
   onTagFilterChange,
   searchQuery,
   onSearchChange,
-  sourceFilter,
-  onSourceFilterChange,
-  modelFilter,
-  onModelFilterChange,
 }) => {
   const { t } = useTranslation();
 
@@ -335,25 +306,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
       .filter((name): name is string => !!name);
   };
 
-  // Get permission icon based on ingroup_permission type
-  const getPermissionIcon = (permission: string) => {
-    const iconProps = {
-      size: 14,
-      className: "text-gray-500",
-    };
-
-    switch (permission) {
-      case "EDIT":
-        return <PencilRuler {...iconProps} />;
-      case "READ_ONLY":
-        return <Eye {...iconProps} />;
-      case "PRIVATE":
-        return <Glasses {...iconProps} />;
-      default:
-        return <CircleOff {...iconProps} />;
-    }
-  };
-
   // Get permission tooltip key
   const getPermissionTooltipKey = (permission: string) => {
     return `knowledgeBase.ingroup.permission.${permission || "DEFAULT"}`;
@@ -365,8 +317,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
 
   // Search and filter states
   const [searchKeyword, setSearchKeyword] = useState("");
-  const [selectedSources, setSelectedSources] = useState<string[]>([]);
-  const [selectedModels, setSelectedModels] = useState<string[]>([]);
 
   const [internalTagPredicates, setInternalTagPredicates] = useState<
     TagResourcePredicate[]
@@ -388,7 +338,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
     ) ?? null;
   const {
     data: assignDefinitions,
-    loading: assignDefinitionsLoading,
     error: assignDefinitionsError,
     refresh: refreshAssignDefinitions,
   } = useTagDefinitions(defaultLibrary?.bucket_id ?? null, {
@@ -404,71 +353,85 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
   // Effective (controlled or uncontrolled) values
   const effectiveSearchKeyword =
     typeof searchQuery !== "undefined" ? searchQuery : searchKeyword;
-  const effectiveSelectedSources = useMemo(
-    () =>
-      sourceFilter === undefined
-        ? selectedSources
-        : Array.isArray(sourceFilter)
-          ? sourceFilter
-          : sourceFilter
-            ? [sourceFilter]
-            : [],
-    [sourceFilter, selectedSources]
+  const tagLibraryId = defaultLibrary?.bucket_id ?? null;
+  const [tagFilterOpen, setTagFilterOpen] = useState(false);
+  const localTagCandidates = serverFiltered ? null : knowledgeBases;
+  const loadTagCandidates = useCallback(
+    async (isCancelled: () => boolean) => {
+      const candidates = localTagCandidates ? [...localTagCandidates] : [];
+      if (!localTagCandidates) {
+        let offset = 0;
+        for (;;) {
+          const result = await knowledgeBaseService.getKnowledgeBasesInfo(
+            true,
+            false,
+            null,
+            null,
+            {
+              keyword: effectiveSearchKeyword,
+              offset,
+              limit: 100,
+            },
+            { strict: true }
+          );
+          if (isCancelled()) return [];
+          candidates.push(...result.knowledgeBases);
+          if (!result.hasMore) break;
+          if (result.nextOffset == null || result.nextOffset <= offset) {
+            throw new Error("Knowledge catalog pagination did not advance");
+          }
+          offset = result.nextOffset;
+        }
+      }
+      return [...new Map(candidates.map((kb) => [kb.id, kb])).values()];
+    },
+    [localTagCandidates, effectiveSearchKeyword]
   );
-  const effectiveSelectedModels = useMemo(
-    () =>
-      modelFilter === undefined
-        ? selectedModels
-        : Array.isArray(modelFilter)
-          ? modelFilter
-          : modelFilter
-            ? [modelFilter]
-            : [],
-    [modelFilter, selectedModels]
+
+  const countScope = useMemo(
+    () => ({ tagLibraryId, tenantId, userId: user?.id, loadTagCandidates }),
+    [tagLibraryId, tenantId, user?.id, loadTagCandidates]
   );
-  const quickTagOptions = (assignDefinitions ?? [])
-    .filter((definition) => definition.status === "active")
-    .flatMap((definition) =>
-      (definition.values ?? [])
-        .filter((value) => value.status === "active")
-        .map((value) => ({
-          key: `${definition.definition_id}:${value.value_id}`,
-          label:
-            definition.selection_mode === "no_value"
-              ? getTagDefinitionDisplayName(
-                  definition.definition_key,
-                  definition.definition_name,
-                  t
-                )
-              : getTagValueDisplayName(
-                  definition.definition_key,
-                  value.display_value,
-                  t
-                ),
-          predicate: {
-            definition_id: definition.definition_id,
-            value_ids: [value.value_id],
-          },
-        }))
-    );
-  const quickTagKey =
-    tagPredicates.length === 1 && tagPredicates[0].value_ids?.length === 1
-      ? `${tagPredicates[0].definition_id}:${tagPredicates[0].value_ids[0]}`
-      : null;
-  const quickTag = quickTagOptions.find(({ key }) => key === quickTagKey);
-  const allTagsLabel = t("knowledgeBase.tagFilter.all");
-  const quickTagStatus =
-    tagLibrariesError || assignDefinitionsError
-      ? { key: "retry", label: t("repository.common.retry") }
-      : !tagsUiRequested || tagLibrariesLoading || assignDefinitionsLoading
-        ? { key: "loading", label: t("common.loading"), disabled: true }
-        : quickTagOptions.length === 0
-          ? {
-              key: "empty",
-              label: t("tagManagement.empty.noActiveDefinitions"),
-              disabled: true,
-            }
-          : null;
+  const [tagCountResult, setTagCountResult] = useState<{
+    scope: typeof countScope;
+    counts: Map<number, number>;
+  } | null>(null);
+  const tagCounts =
+    tagCountResult?.scope === countScope ? tagCountResult.counts : null;
+
+  useEffect(() => {
+    if (!tagFilterOpen || countScope.tagLibraryId === null) return;
+    let cancelled = false;
+
+    const loadCounts = async () => {
+      const candidates = await countScope.loadTagCandidates(() => cancelled);
+      if (cancelled) return;
+      const counts = new Map<number, number>();
+      // The knowledge assignment batch endpoint accepts at most 500 IDs.
+      for (let start = 0; start < candidates.length; start += 500) {
+        const batch = candidates.slice(start, start + 500);
+        const rows = await tagManagementApi.getKnowledgeAssignmentsBatch(
+          batch.map(({ id }) => String(id))
+        );
+        if (cancelled) return;
+        for (const row of rows) {
+          const valueIds = new Set(
+            row.assignments.map(({ value_id }) => value_id)
+          );
+          for (const valueId of valueIds) {
+            counts.set(valueId, (counts.get(valueId) ?? 0) + 1);
+          }
+        }
+      }
+      setTagCountResult({ scope: countScope, counts });
+    };
+    void loadCounts().catch((failure) => {
+      if (!cancelled) log.error("Knowledge catalog tag counts failed", failure);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [tagFilterOpen, countScope]);
 
   useEffect(() => {
     if (tagPredicates.length === 0) {
@@ -482,35 +445,8 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
     setTagLoading(true);
     setTagError(false);
     const loadMatches = async () => {
-      let candidates = knowledgeBases;
-      if (serverFiltered) {
-        candidates = [];
-        let offset = 0;
-        for (;;) {
-          const result = await knowledgeBaseService.getKnowledgeBasesInfo(
-            true,
-            false,
-            null,
-            null,
-            {
-              keyword: effectiveSearchKeyword,
-              sources: effectiveSelectedSources,
-              models: effectiveSelectedModels,
-              offset,
-              limit: 100,
-            },
-            { strict: true }
-          );
-          if (cancelled) return;
-          candidates.push(...result.knowledgeBases);
-          if (!result.hasMore) break;
-          if (result.nextOffset == null || result.nextOffset <= offset) {
-            throw new Error("Knowledge catalog pagination did not advance");
-          }
-          offset = result.nextOffset;
-        }
-      }
-      const unique = [...new Map(candidates.map((kb) => [kb.id, kb])).values()];
+      const unique = await loadTagCandidates(() => cancelled);
+      if (cancelled) return;
       const result = await tagManagementApi.filterResourceIds(
         "knowledge_base",
         unique.map((kb) => String(kb.id)),
@@ -534,30 +470,12 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [
-    knowledgeBases,
-    serverFiltered,
-    tagPredicates,
-    effectiveSearchKeyword,
-    effectiveSelectedSources,
-    effectiveSelectedModels,
-    tagRetry,
-  ]);
+  }, [loadTagCandidates, knowledgeBases, tagPredicates, tagRetry]);
 
   // Handlers that respect controlled props
   const handleSearchChange = (value: string) => {
     if (onSearchChange) onSearchChange(value);
     else setSearchKeyword(value);
-  };
-
-  const handleSourcesChange = (values: string[]) => {
-    if (onSourceFilterChange) onSourceFilterChange(values);
-    else setSelectedSources(values);
-  };
-
-  const handleModelsChange = (values: string[]) => {
-    if (onModelFilterChange) onModelFilterChange(values);
-    else setSelectedModels(values);
   };
 
   const handleKnowledgeBaseSelect = useCallback(
@@ -585,23 +503,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
     }
   );
 
-  // Calculate available filter options
-  const availableSources = useMemo(() => {
-    if (availableSourceOptions?.length) return availableSourceOptions;
-    const sources = new Set(knowledgeBases.map((kb) => kb.source));
-    return Array.from(sources)
-      .filter((source) => source)
-      .sort();
-  }, [availableSourceOptions, knowledgeBases]);
-
-  const availableModels = useMemo(() => {
-    if (availableModelOptions?.length) return availableModelOptions;
-    const models = new Set(knowledgeBases.map((kb) => kb.embeddingModel));
-    return Array.from(models)
-      .filter((model) => model && model !== "unknown")
-      .sort();
-  }, [availableModelOptions, knowledgeBases]);
-
   // Filter knowledge bases based on search and filters
   const filteredKnowledgeBases = useMemo(() => {
     const result = serverFiltered
@@ -619,22 +520,9 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
             kbDescription.toLowerCase().includes(keyword.toLowerCase()) ||
             kbNickname.toLowerCase().includes(keyword.toLowerCase());
 
-          // Source filter
-          const matchesSource =
-            effectiveSelectedSources.length === 0 ||
-            effectiveSelectedSources.includes(kb.source);
-
-          // Model filter
-          const matchesModel =
-            effectiveSelectedModels.length === 0 ||
-            effectiveSelectedModels.includes(kb.embeddingModel);
-
           const matchesTag =
             matchedTagIds === null || matchedTagIds.has(String(kb.id));
-          const matches =
-            matchesSearch && matchesSource && matchesModel && matchesTag;
-
-          return matches;
+          return matchesSearch && matchesTag;
         });
 
     const tagFilteredResult =
@@ -647,8 +535,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
   }, [
     sortedKnowledgeBases,
     effectiveSearchKeyword,
-    effectiveSelectedSources,
-    effectiveSelectedModels,
     matchedTagIds,
     serverFiltered,
   ]);
@@ -671,8 +557,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
     currentPage,
     pageSize,
     effectiveSearchKeyword,
-    effectiveSelectedSources,
-    effectiveSelectedModels,
     tagPredicates,
   ]);
   const selectableBatchItems = isBatchMode
@@ -738,175 +622,71 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
             className="!min-w-0 !max-w-96 !flex-1"
             allowClear
           />
-          <Dropdown
-            trigger={["click"]}
-            onOpenChange={(open) => {
-              if (open) setTagsUiRequested(true);
-            }}
-            menu={{
-              selectable: true,
-              selectedKeys: quickTag
-                ? [quickTag.key]
-                : tagPredicates.length === 0
-                  ? ["all"]
-                  : [],
-              items: [
-                { key: "all", label: allTagsLabel },
-                ...quickTagOptions.map(({ key, label }) => ({ key, label })),
-                ...(quickTagStatus ? [quickTagStatus] : []),
-              ],
-              onClick: ({ key }) => {
-                if (key === "retry") {
-                  if (tagLibrariesError) void refreshTagLibraries();
-                  else void refreshAssignDefinitions();
-                  return;
-                }
-                const option = quickTagOptions.find((item) => item.key === key);
-                setTagPredicates(option ? [option.predicate] : []);
-                onPageChange?.(1);
-              },
-            }}
-          >
-            <Button
-              className="shrink-0"
-              icon={<TagIcon className="size-4" aria-hidden />}
-              aria-haspopup="menu"
-            >
-              <span className="max-w-32 truncate">
-                {quickTag?.label ??
-                  (tagPredicates.length
-                    ? t("knowledgeBase.tagFilter.placeholder")
-                    : allTagsLabel)}
-              </span>
-              <ChevronDown className="size-3 shrink-0" aria-hidden />
-            </Button>
-          </Dropdown>
           <Popover
             trigger="click"
-            placement="bottomRight"
-            title={t("knowledgeBase.filter.title")}
+            placement="bottomLeft"
+            open={tagFilterOpen}
             onOpenChange={(open) => {
+              setTagFilterOpen(open);
               if (open) setTagsUiRequested(true);
+              else setTagCountResult(null);
             }}
+            styles={{ container: { padding: 0 } }}
             content={
-              <div className="w-[300px] max-w-[calc(100vw-48px)] space-y-3">
-                {availableSources.length > 0 && (
-                  <div>
-                    <div className="mb-1 text-xs text-gray-500">
-                      {t("knowledgeBase.filter.source")}
-                    </div>
-                    <Select
-                      mode="multiple"
-                      placeholder={t("knowledgeBase.filter.source.placeholder")}
-                      value={effectiveSelectedSources}
-                      onChange={handleSourcesChange}
-                      className="w-full"
-                      allowClear
-                      maxTagCount={2}
-                      options={availableSources.map((source) => ({
-                        value: source,
-                        label: t("knowledgeBase.source." + source, {
-                          defaultValue: source,
-                        }),
-                      }))}
-                    />
+              <div className="w-[440px] max-w-[calc(100vw-32px)]">
+                <div className="px-3 pb-2 pt-3">
+                  <h3 className="font-semibold">
+                    {t("knowledgeBase.tagFilter.panelTitle")}
+                  </h3>
+                  <p className="text-xs text-[var(--color-text-secondary)]">
+                    {t("knowledgeBase.tagFilter.countScope")}
+                  </p>
+                </div>
+                {tagLibrariesError || assignDefinitionsError ? (
+                  <div className="px-3 pb-3">
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        if (tagLibrariesError) void refreshTagLibraries();
+                        else void refreshAssignDefinitions();
+                      }}
+                    >
+                      {t("repository.common.retry")}
+                    </Button>
                   </div>
-                )}
-                {availableModels.length > 0 && (
-                  <div>
-                    <div className="mb-1 text-xs text-gray-500">
-                      {t("knowledgeBase.filter.model")}
-                    </div>
-                    <Select
-                      mode="multiple"
-                      placeholder={t("knowledgeBase.filter.model.placeholder")}
-                      value={effectiveSelectedModels}
-                      onChange={handleModelsChange}
-                      className="w-full"
-                      allowClear
-                      maxTagCount={2}
-                      options={availableModels.map((model) => ({
-                        value: model,
-                        label: getModelDisplayName(model),
-                      }))}
-                    />
+                ) : !tagsUiRequested ||
+                  tagLibrariesLoading ||
+                  (defaultLibrary && !assignDefinitions) ? (
+                  <div className="flex justify-center p-3">
+                    <Spin size="small" />
                   </div>
+                ) : (
+                  <GroupedTagFilterPanel
+                    definitions={assignDefinitions ?? []}
+                    counts={tagCounts}
+                    predicates={tagPredicates}
+                    onChange={(next) => {
+                      setTagPredicates(next);
+                      onPageChange?.(1);
+                    }}
+                  />
                 )}
-                {tagsUiRequested && (
-                  <div>
-                    <div className="mb-1 text-xs text-gray-500">
-                      {t("knowledgeBase.tagFilter.placeholder")}
-                    </div>
-                    {assignDefinitions ? (
-                      <TagFilterControls
-                        definitions={assignDefinitions}
-                        value={tagPredicates}
-                        onChange={(values) => {
-                          setTagPredicates(values);
-                          onPageChange?.(1);
-                        }}
-                      />
-                    ) : tagLibrariesLoading || assignDefinitionsLoading ? (
-                      <div className="flex justify-center py-2">
-                        <Spin size="small" />
-                      </div>
-                    ) : (
-                      <Button
-                        size="small"
-                        block
-                        onClick={() => {
-                          if (tagLibrariesError) void refreshTagLibraries();
-                          else void refreshAssignDefinitions();
-                        }}
-                      >
-                        {t("repository.common.retry")}
-                      </Button>
-                    )}
-                  </div>
-                )}
-                <Button
-                  size="small"
-                  block
-                  onClick={() => {
-                    handleSearchChange("");
-                    handleSourcesChange([]);
-                    handleModelsChange([]);
-                    setTagPredicates([]);
-                    onPageChange?.(1);
-                  }}
-                >
-                  {t("knowledgeBase.filter.clear")}
-                </Button>
               </div>
             }
           >
             <Button
-              className="!h-8"
-              aria-label={t("knowledgeBase.filter.button")}
-              aria-pressed={
-                effectiveSelectedSources.length > 0 ||
-                effectiveSelectedModels.length > 0 ||
-                tagPredicates.length > 0
-              }
-              icon={<FilterOutlined />}
-              type={
-                effectiveSelectedSources.length > 0 ||
-                effectiveSelectedModels.length > 0 ||
-                tagPredicates.length > 0
-                  ? "primary"
-                  : "default"
-              }
+              className="!h-8 shrink-0"
+              type={tagPredicates.length ? "primary" : "default"}
+              icon={<FilterOutlined aria-hidden />}
+              aria-expanded={tagFilterOpen}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setTagFilterOpen(false);
+                  setTagCountResult(null);
+                }
+              }}
             >
-              {t("knowledgeBase.filter.button")}
-              {(effectiveSelectedSources.length > 0 ||
-                effectiveSelectedModels.length > 0 ||
-                tagPredicates.length > 0) && (
-                <span className="ml-1">
-                  {effectiveSelectedSources.length +
-                    effectiveSelectedModels.length +
-                    tagPredicates.length}
-                </span>
-              )}
+              {t("knowledgeBase.tagFilter.button")}
             </Button>
           </Popover>
         </div>
@@ -1009,10 +789,12 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
               );
               const groupNames = getGroupNames(kb.group_ids);
               const quotaData = quotaMap.get(kb.index_name || kb.id);
-              const { totalCapacity } = getKnowledgeBaseQuotaDisplay(
-                quotaData,
-                t
-              );
+              const {
+                hasQuota,
+                availableCapacity,
+                totalCapacity,
+                usagePercent,
+              } = getKnowledgeBaseQuotaDisplay(quotaData, t);
               return (
                 <article
                   key={kb.id}
@@ -1106,7 +888,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
 
                       {quotaData && (
                         <Tooltip
-                          title={`${t("knowledgeBase.capacity.available")}: ${getKnowledgeBaseQuotaDisplay(quotaData, t).availableCapacity}`}
+                          title={`${t("knowledgeBase.capacity.available")}: ${availableCapacity}`}
                         >
                           <div
                             data-testid="knowledge-capacity"
@@ -1121,17 +903,47 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                               <span className="mx-1 text-gray-300">/</span>
                               {totalCapacity}
                             </span>
+                            {hasQuota && (
+                              <Progress
+                                aria-label={t("knowledgeBase.capacity.title")}
+                                className="!m-0 min-w-8 flex-1"
+                                percent={usagePercent}
+                                size={["100%", 4]}
+                                showInfo={false}
+                                status="normal"
+                                strokeColor="var(--color-brand)"
+                                railColor="var(--color-select)"
+                                styles={{
+                                  track: {
+                                    minWidth:
+                                      quotaData.actual_bytes > 0 ? 4 : 0,
+                                  },
+                                }}
+                              />
+                            )}
                           </div>
                         </Tooltip>
                       )}
 
                       <KnowledgeTagRow>
+                        {source === "datamate" ? (
+                          <ResourceTagChips
+                            resourceType="knowledge_base"
+                            resourceId={kb.id}
+                            max={99}
+                            singleLine
+                            className="knowledge-tag-more-wrap min-w-0 max-w-full !gap-1.5"
+                            tagClassName={CARD_TAG_CLASSNAME}
+                          />
+                        ) : (
+                          <KnowledgeValueTags values={kb.tags ?? []} />
+                        )}
                         <Can permission="group:read">
                           {kb.ingroup_permission !== "PRIVATE" &&
                             groupNames.slice(0, 2).map((groupName) => (
                               <span
                                 key={groupName}
-                                className="inline-flex max-w-[120px] min-w-0 shrink-0 items-center overflow-hidden whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-normal text-blue-700"
+                                className={`${CARD_METADATA_CLASSNAME} border-[var(--color-brand-border)] bg-[var(--color-select)] text-[var(--color-brand)]`}
                                 title={groupName}
                               >
                                 <span className="min-w-0 truncate">
@@ -1145,8 +957,14 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                             getPermissionTooltipKey(kb.ingroup_permission || "")
                           )}
                         >
-                          <span className="inline-flex max-w-[120px] min-w-0 shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs font-normal text-gray-600">
-                            {getPermissionIcon(kb.ingroup_permission || "")}
+                          <span
+                            className={`${CARD_METADATA_CLASSNAME} border-transparent bg-[var(--color-fill)] text-[var(--color-text-secondary)]`}
+                          >
+                            <Eye
+                              size={14}
+                              className="shrink-0 text-[var(--color-icon-secondary)]"
+                              aria-hidden
+                            />
                             <span className="min-w-0 truncate">
                               {t(
                                 getPermissionTooltipKey(
@@ -1156,18 +974,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                             </span>
                           </span>
                         </Tooltip>
-                        {source === "datamate" ? (
-                          <ResourceTagChips
-                            resourceType="knowledge_base"
-                            resourceId={kb.id}
-                            max={99}
-                            singleLine
-                            className="knowledge-tag-more-wrap min-w-0 max-w-full"
-                            tagClassName={CARD_TAG_CLASSNAME}
-                          />
-                        ) : (
-                          <KnowledgeValueTags values={kb.tags ?? []} />
-                        )}
                         {kb.is_multimodal &&
                           hasIndexedDocumentsAndChunks(kb) && (
                             <span
@@ -1233,10 +1039,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
             </div>
           ) : (
             <div className="py-10 text-center text-sm text-gray-400">
-              {effectiveSearchKeyword ||
-              effectiveSelectedSources.length > 0 ||
-              effectiveSelectedModels.length > 0 ||
-              tagPredicates.length > 0
+              {effectiveSearchKeyword || tagPredicates.length > 0
                 ? t("knowledgeBase.list.noResults")
                 : t("knowledgeBase.list.empty")}
             </div>

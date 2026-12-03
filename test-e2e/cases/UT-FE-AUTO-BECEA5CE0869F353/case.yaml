@@ -27,12 +27,12 @@ case:
   - order: 1
     action: 在组件测试环境加载 KnowledgeBaseList 组件，注入最小 props（knowledgeBases 固定列表、activeKnowledgeBase、getModelDisplayName），mock useTagLibraries/useTagDefinitions
       在标签 UI 打开后返回 default_resource 库和固定标签定义、tagManagementApi.filterResourceIds 返回可控 matched_resource_ids。
-    expected: 无谓词时标签筛选按钮 aria-pressed=false 且列表不过滤；选择谓词后 aria-pressed=true 并出现清空入口。
+    expected: 工具栏只显示“按标签筛选”。无谓词时按钮为默认样式且列表不过滤；选择谓词后按钮高亮并可清除全部。
   - order: 2
-    action: 首次渲染断言默认状态：无标签谓词时筛选按钮 aria-pressed=false、无清空入口、列表全量渲染。
+    action: 首次渲染断言默认状态：仅显示“按标签筛选”，按钮为默认样式、初始弹层关闭、列表全量渲染。
     expected: filterResourceIds 以 resource_type=knowledge_base 和当前 KB id 列表为参数调用，其 matched_resource_ids 驱动列表过滤，谓词清空后恢复全量。
   - order: 3
-    action: 点击组合筛选按钮打开 Popover，在 TagFilterControls 中选择谓词条件，断言 tagPredicates 更新、按钮切换为 aria-pressed=true 并出现清空按钮。
+    action: 点击“按标签筛选”打开双栏弹层，勾选标签值，断言筛选按钮高亮并可以清除全部。
     expected: 卡片行内直接渲染投影的 kb.tags 值（KnowledgeValueTags），不再逐卡请求 ResourceTagChips/getAssignments。
   - order: 4
     action: 断言 tagManagementApi.filterResourceIds 以 resource_type="knowledge_base"、当前 KB id 字符串数组、当前 tagPredicates 为参数被调用。
@@ -52,7 +52,7 @@ case:
       refreshAssignDefinitions 刷新标签定义。
     expected: 测试过程无未处理异常，mock service 调用参数与组件状态迁移一致，无明文密钥泄露。
   expected_results:
-  - 无谓词时标签筛选按钮 aria-pressed=false 且列表不过滤；选择谓词后 aria-pressed=true 并出现清空入口。
+  - 工具栏只显示“按标签筛选”。无谓词时按钮为默认样式且列表不过滤；选择谓词后按钮高亮并可清除全部。
   - filterResourceIds 以 resource_type=knowledge_base 和当前 KB id 列表为参数调用，其 matched_resource_ids 驱动列表过滤，谓词清空后恢复全量。
   - 卡片行内直接渲染投影的 kb.tags 值（KnowledgeValueTags），不再逐卡请求 ResourceTagChips/getAssignments。
   - 卡片直接打开详情。详情中的标签入口受 kb:update 权限控制，READ_ONLY 知识库只能查看标签（canEdit=false）。
@@ -61,7 +61,7 @@ case:
   forbidden_side_effects: []
   acceptance:
   - id: AC-01
-    description: 保留组合筛选、按资源匹配和清空恢复。
+    description: 只显示一个标签筛选入口，并支持按资源匹配和清空恢复。
     steps: [1, 2, 3, 4, 5]
     expected_results: [1, 2]
   - id: AC-02
@@ -86,7 +86,7 @@ case:
 
     - ${NEXENT_TEST_HOME}/config/secrets.env'
   assertions:
-  - 无谓词时标签筛选按钮 aria-pressed=false 且列表不过滤；选择谓词后 aria-pressed=true 并出现清空入口。
+  - 工具栏只显示“按标签筛选”。无谓词时按钮为默认样式且列表不过滤；选择谓词后按钮高亮并可清除全部。
   - filterResourceIds 以 resource_type=knowledge_base 和当前 KB id 列表为参数调用，其 matched_resource_ids 驱动列表过滤，谓词清空后恢复全量。
   - 卡片行内直接渲染投影的 kb.tags 值（KnowledgeValueTags），不再逐卡请求 ResourceTagChips/getAssignments。
   - 卡片直接打开详情。详情中的标签入口受 kb:update 权限控制，READ_ONLY 知识库只能查看标签（canEdit=false）。

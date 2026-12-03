@@ -19,7 +19,6 @@ import {
   Select,
   Popover,
   Progress,
-  Modal,
   Spin,
   Tabs,
   Tooltip,
@@ -69,13 +68,6 @@ import { formatDateOrFallback } from "@/lib/date";
 import { getKnowledgeBaseQuotaDisplay } from "@/lib/knowledgeBaseQuota";
 import { unwrapKnowledgeBaseSummary } from "@/lib/knowledgeBaseSummary";
 import log from "@/lib/logger";
-import { useInferenceFieldSpecs } from "@/hooks/model/useInferenceFieldSpecs";
-import {
-  ModelAdvancedSettings,
-  ModelAdvancedSettingsValue,
-  advancedSettingsValueFromRecord,
-  buildModelOverrideEntry,
-} from "../../../models/components/model/ModelAdvancedSettings";
 import { useConfig } from "@/hooks/useConfig";
 import { useGroupDetails, useGroupList } from "@/hooks/group/useGroupList";
 
@@ -86,7 +78,7 @@ import UploadFormatsPopover from "../upload/UploadFormatsPopover";
 import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
 import TagChips from "@/components/tag/TagChips";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
-import TagFilterControls from "@/components/tag/TagFilterControls";
+import GroupedTagFilterPanel from "@/components/tag/GroupedTagFilterPanel";
 import KnowledgeBaseDetailTags from "../knowledge/KnowledgeBaseDetailTags";
 import { KnowledgeBaseEditModal } from "../knowledge/KnowledgeBaseEditModal";
 import KnowledgeBaseAccessCard from "../knowledge/KnowledgeBaseAccessCard";
@@ -132,26 +124,7 @@ interface DocumentListProps {
   availableEmbeddingModels?: ModelOption[];
   selectedEmbeddingModel?: string;
   onEmbeddingModelChange?: (value: string) => void;
-  // v2.6.0: per-KB embedding model params override
-  // Shape: { "<model_id>": { temperature?, top_p?, extra_params? } }
-  embeddingModelParamsOverride?: Record<
-    string,
-    {
-      temperature?: number | null;
-      top_p?: number | null;
-      extra_params?: Record<string, unknown> | null;
-    }
-  >;
-  onEmbeddingModelParamsOverrideChange?: (
-    value: Record<
-      string,
-      {
-        temperature?: number | null;
-        top_p?: number | null;
-        extra_params?: Record<string, unknown> | null;
-      }
-    >
-  ) => void;
+  onEditEmbeddingModel?: (model: ModelOption) => void;
   isMultimodal?: boolean;
   quotaLimitBytes?: number | null;
   onQuotaLimitBytesChange?: (value: number | null) => void;
@@ -215,8 +188,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       selectedEmbeddingModel,
       onEmbeddingModelChange,
       // v2.6.0: per-KB embedding model params override
-      embeddingModelParamsOverride,
-      onEmbeddingModelParamsOverrideChange,
+      onEditEmbeddingModel,
       isMultimodal = false,
       onMultimodalChange,
       permission,
@@ -295,6 +267,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     const {
       data: assignDefinitions,
       loading: assignDefinitionsLoading,
+      error: assignDefinitionsError,
       refresh: refreshAssignDefinitions,
     } = useTagDefinitions(documentLibrary?.bucket_id ?? null, {
       enabled: tagsUiRequested,
@@ -306,12 +279,26 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     const [editingKnowledgeBase, setEditingKnowledgeBase] = useState(false);
 
     const [tagManagementOpen, setTagManagementOpen] = useState(false);
+    const [documentTagFilterOpen, setDocumentTagFilterOpen] = useState(false);
     const [documentPredicates, setDocumentPredicates] = useState<
       TagDocumentPredicate[]
     >([]);
     const [documentBatchStatus, setDocumentBatchStatus] = useState<
       TagDocumentBatchStatusEntry[]
     >([]);
+    const documentTagCounts = useMemo(() => {
+      if (!documentTagFilterOpen) return null;
+      const counts = new Map<number, number>();
+      for (const document of documents) {
+        const valueIds = new Set(
+          document.tags?.map(({ value_id }) => value_id)
+        );
+        for (const valueId of valueIds) {
+          counts.set(valueId, (counts.get(valueId) ?? 0) + 1);
+        }
+      }
+      return counts;
+    }, [documentTagFilterOpen, documents]);
 
     const activeDocumentIds = useMemo(() => {
       if (documentPredicates.length === 0) return null;
@@ -347,15 +334,29 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       }
       let cancelled = false;
       const timeoutId = window.setTimeout(() => {
-        void tagManagementApi
-          .getDocumentBatchStatus(
-            {
-              provider: "local",
-              knowledgeBaseId,
-              documentIds: visibleIds.slice(0, 200),
-            },
-            documentPredicates
-          )
+        const readStatus = async () => {
+          const documentIds = documentPredicates.length
+            ? visibleIds
+            : visibleIds.slice(0, 200);
+          const entries: TagDocumentBatchStatusEntry[] = [];
+          for (
+            let offset = 0;
+            offset < documentIds.length && !cancelled;
+            offset += 200
+          ) {
+            const batch = await tagManagementApi.getDocumentBatchStatus(
+              {
+                provider: "local",
+                knowledgeBaseId,
+                documentIds: documentIds.slice(offset, offset + 200),
+              },
+              documentPredicates
+            );
+            entries.push(...batch);
+          }
+          return entries;
+        };
+        void readStatus()
           .then((entries) => {
             if (!cancelled) setDocumentBatchStatus(entries);
           })
@@ -443,14 +444,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     const [frequencyOptions, setFrequencyOptions] = useState<FrequencyOption[]>(
       []
     );
-    // v2.6.0: embedding model advanced settings modal state
-    const [embeddingAdvancedOpen, setEmbeddingAdvancedOpen] = useState(false);
-    const [embeddingAdvancedValue, setEmbeddingAdvancedValue] =
-      useState<ModelAdvancedSettingsValue>({});
     const { t } = useTranslation();
-    const { specs: inferenceSpecs } = useInferenceFieldSpecs({
-      enabled: embeddingAdvancedOpen,
-    });
     const {
       hasQuota,
       totalCapacity: quotaTotal,
@@ -463,8 +457,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     const canToggleMultimodal =
       isCreatingMode && typeof onMultimodalChange === "function";
 
-    // v2.6.0: resolve the currently selected embedding model to a ModelOption
-    // for the advanced settings modal. The Select value is "displayName::type".
+    // The select value combines the display name and model type.
     const selectedEmbeddingModelOption = React.useMemo<
       ModelOption | undefined
     >(() => {
@@ -478,63 +471,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
         (m) => m.displayName === displayName && m.type === modelType
       );
     }, [selectedEmbeddingModel, availableEmbeddingModels]);
-
-    // Sync the advanced settings form value when opening the modal or switching models
-    React.useEffect(() => {
-      if (!embeddingAdvancedOpen) return;
-      if (!selectedEmbeddingModelOption) {
-        setEmbeddingAdvancedValue({});
-        return;
-      }
-      const existingOverride =
-        embeddingModelParamsOverride?.[
-          String(selectedEmbeddingModelOption.id)
-        ] ?? {};
-      const hasOverride = Object.keys(existingOverride).length > 0;
-      // When no per-KB override exists yet, fall back to the model-level defaults
-      // (temperature/top_p/extra_params, including __custom__) so the user can
-      // see the currently effective values. Once an override exists, it takes
-      // precedence.
-      const formRecord = hasOverride
-        ? existingOverride
-        : {
-            temperature: selectedEmbeddingModelOption.temperature,
-            top_p: selectedEmbeddingModelOption.topP,
-            extra_params: selectedEmbeddingModelOption.extraParams,
-          };
-      setEmbeddingAdvancedValue(
-        advancedSettingsValueFromRecord(
-          formRecord,
-          inferenceSpecs,
-          selectedEmbeddingModelOption.type
-        )
-      );
-    }, [
-      embeddingAdvancedOpen,
-      selectedEmbeddingModelOption,
-      embeddingModelParamsOverride,
-      inferenceSpecs,
-    ]);
-
-    const handleEmbeddingAdvancedChange = (
-      next: ModelAdvancedSettingsValue
-    ) => {
-      setEmbeddingAdvancedValue(next);
-      if (
-        !selectedEmbeddingModelOption ||
-        !onEmbeddingModelParamsOverrideChange
-      )
-        return;
-      const entry = buildModelOverrideEntry(next);
-      const current = embeddingModelParamsOverride ?? {};
-      const updated = { ...current };
-      if (Object.keys(entry).length === 0) {
-        delete updated[String(selectedEmbeddingModelOption.id)];
-      } else {
-        updated[String(selectedEmbeddingModelOption.id)] = entry;
-      }
-      onEmbeddingModelParamsOverrideChange(updated);
-    };
 
     // Initialize default group ID when entering create mode
     React.useEffect(() => {
@@ -1001,6 +937,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                   activeKey={showChunk ? "chunks" : "documents"}
                   onChange={(key) => {
                     setChunkDocumentId(undefined);
+                    setDocumentTagFilterOpen(false);
                     setShowChunk(key === "chunks");
                   }}
                   items={[
@@ -1039,40 +976,44 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                   <div className="mb-3 flex flex-wrap items-center gap-2">
                     <Popover
                       trigger="click"
-                      placement="bottomRight"
-                      title={t("document.tagFilter.placeholder")}
+                      placement="bottomLeft"
+                      open={documentTagFilterOpen}
+                      styles={{ container: { padding: 0 } }}
                       onOpenChange={(open) => {
+                        setDocumentTagFilterOpen(open);
                         if (open) setTagsUiRequested(true);
                       }}
                       content={
-                        <div className="w-64">
+                        <div className="w-[460px] max-w-[calc(100vw-32px)]">
+                          <div className="mb-3 border-b border-[var(--color-border-separator)] px-3 py-2.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="font-medium">
+                                {t("document.tagFilter.placeholder")}
+                              </h3>
+                              <code className="rounded-md bg-[var(--color-fill)] px-1.5 py-0.5 text-xs text-[var(--color-text-secondary)]">
+                                knowledge_content
+                              </code>
+                            </div>
+                            <p className="text-xs text-[var(--color-text-secondary)]">
+                              {t("document.tagFilter.description")}
+                            </p>
+                          </div>
                           {assignDefinitions ? (
-                            <>
-                              <TagFilterControls
-                                definitions={assignDefinitions}
-                                value={documentPredicates}
-                                onChange={setDocumentPredicates}
-                              />
-                              {documentPredicates.length > 0 && (
-                                <Button
-                                  size="small"
-                                  block
-                                  className="mt-2"
-                                  onClick={() => setDocumentPredicates([])}
-                                >
-                                  {t("document.tagFilter.clear")}
-                                </Button>
-                              )}
-                            </>
+                            <GroupedTagFilterPanel
+                              definitions={assignDefinitions}
+                              predicates={documentPredicates}
+                              counts={documentTagCounts}
+                              onChange={setDocumentPredicates}
+                            />
                           ) : tagLibrariesLoading ||
                             assignDefinitionsLoading ? (
                             <div className="flex justify-center py-2">
                               <Spin size="small" />
                             </div>
-                          ) : (
+                          ) : tagLibrariesError || assignDefinitionsError ? (
                             <Button
                               size="small"
-                              block
+                              className="mx-3 mb-3"
                               onClick={() => {
                                 if (tagLibrariesError)
                                   void refreshTagLibraries();
@@ -1081,12 +1022,18 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                             >
                               {t("repository.common.retry")}
                             </Button>
+                          ) : (
+                            <p className="px-3 pb-3 text-sm text-[var(--color-text-secondary)]">
+                              {t("tagManagement.empty.noActiveDefinitions")}
+                            </p>
                           )}
                         </div>
                       }
                     >
                       <Button
-                        icon={<FilterOutlined />}
+                        icon={<FilterOutlined aria-hidden />}
+                        aria-expanded={documentTagFilterOpen}
+                        type={documentPredicates.length ? "primary" : "default"}
                         onClick={(event) => event.stopPropagation()}
                       >
                         {t("document.tagFilter.placeholder")}
@@ -1169,6 +1116,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                           </label>
                           <Input
                             id="kb-create-name"
+                            className="!h-8"
                             value={knowledgeBaseName}
                             onChange={(e) =>
                               onNameChange && onNameChange(e.target.value)
@@ -1177,7 +1125,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                               "knowledgeBase.create.namePlaceholder",
                               "例如：产品知识中心"
                             )}
-                            size="large"
+                            size="middle"
                             status={
                               nameStatus ===
                                 NAME_CHECK_STATUS.EXISTS_IN_TENANT ||
@@ -1219,8 +1167,8 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                 id="kb-create-model"
                                 value={selectedEmbeddingModel}
                                 onChange={onEmbeddingModelChange}
-                                className="min-w-40 flex-1"
-                                size="large"
+                                className="!h-8 min-w-40 flex-1"
+                                size="middle"
                                 placeholder={
                                   t(
                                     "knowledgeBase.create.embeddingModelPlaceholder"
@@ -1267,17 +1215,24 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                   },
                                 ].filter((group) => group.options.length > 0)}
                               />
-                              <Button
-                                icon={<Settings2 size={14} />}
-                                onClick={() => setEmbeddingAdvancedOpen(true)}
-                                disabled={
-                                  !selectedEmbeddingModel ||
-                                  !availableEmbeddingModels ||
-                                  availableEmbeddingModels.length === 0
-                                }
-                              >
-                                {t("knowledgeBase.create.modelParameters")}
-                              </Button>
+                              {onEditEmbeddingModel && (
+                                <Can permission="model:update">
+                                  <Button
+                                    className="!h-8"
+                                    size="middle"
+                                    icon={<Settings2 size={14} />}
+                                    disabled={!selectedEmbeddingModelOption}
+                                    onClick={() => {
+                                      if (selectedEmbeddingModelOption)
+                                        onEditEmbeddingModel(
+                                          selectedEmbeddingModelOption
+                                        );
+                                    }}
+                                  >
+                                    {t("knowledgeBase.create.modelParameters")}
+                                  </Button>
+                                </Can>
+                              )}
                             </div>
                             {selectedEmbeddingModelOption && (
                               <dl className="mt-2 grid grid-cols-2 gap-px overflow-hidden rounded-lg bg-[var(--color-select)] sm:grid-cols-4">
@@ -1313,14 +1268,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                 ))}
                               </dl>
                             )}
-                            <p className="mt-2 text-sm text-[var(--color-text-secondary)]">
-                              {t(
-                                selectedEmbeddingModelOption?.type ===
-                                  "multi_embedding"
-                                  ? "knowledgeBase.create.multimodalModelHint"
-                                  : "knowledgeBase.create.modelHint"
-                              )}
-                            </p>
                           </div>
                         )}
 
@@ -1544,6 +1491,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                       className={LAYOUT.ACTION_PREVIEW_TEXT}
                                       onClick={() => {
                                         setChunkDocumentId(doc.id);
+                                        setDocumentTagFilterOpen(false);
                                         setShowChunk(true);
                                       }}
                                     >
@@ -1801,31 +1749,30 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                     <p className="text-xs text-[var(--color-text-secondary)]">
                       {t("document.summary.retrievalHint")}
                     </p>
-                    {!isReadOnlyMode && (
-                      <div
-                        className="flex items-center gap-2 text-xs text-[var(--color-text-secondary)]"
-                        role="status"
-                      >
-                        {isSaving ? (
-                          t("common.saving")
-                        ) : summarySaveFailed && !isSummarizing ? (
-                          <>
-                            {t("document.summary.saveFailed")}
-                            <Button
-                              type="link"
-                              size="small"
-                              data-summary-action
-                              disabled={!summary.trim()}
-                              onClick={() => void saveEditedSummary(summary)}
-                            >
-                              {t("repository.common.retry")}
-                            </Button>
-                          </>
-                        ) : (
-                          t("document.summary.editAutosave")
-                        )}
-                      </div>
-                    )}
+                    {!isReadOnlyMode &&
+                      (isSaving || (summarySaveFailed && !isSummarizing)) && (
+                        <div
+                          className="flex items-center gap-2 text-xs text-[var(--color-text-secondary)]"
+                          role="status"
+                        >
+                          {isSaving ? (
+                            t("common.saving")
+                          ) : (
+                            <>
+                              {t("document.summary.saveFailed")}
+                              <Button
+                                type="link"
+                                size="small"
+                                data-summary-action
+                                disabled={!summary.trim()}
+                                onClick={() => void saveEditedSummary(summary)}
+                              >
+                                {t("repository.common.retry")}
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      )}
                   </div>
                 </div>
               </Card>
@@ -1863,6 +1810,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
           bucketId={documentLibrary?.bucket_id ?? 0}
           bucketName={documentLibrary?.bucket_name ?? ""}
           canManage={!isReadOnlyMode}
+          documentTags
         />
 
         <ResourceTagAssignmentModal
@@ -1893,38 +1841,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
             onClose={handlePreviewClose}
           />
         )}
-
-        {/* v2.6.0: Embedding model advanced settings modal */}
-        <Modal
-          open={embeddingAdvancedOpen}
-          onCancel={() => setEmbeddingAdvancedOpen(false)}
-          onOk={() => setEmbeddingAdvancedOpen(false)}
-          title={t("knowledgeBase.create.embeddingAdvancedSettings", {
-            defaultValue: "Embedding 模型高级设置",
-          })}
-          okText={t("common.confirm", { defaultValue: "确定" })}
-          cancelText={t("common.cancel", { defaultValue: "取消" })}
-          width={720}
-          centered
-          destroyOnHidden={false}
-          styles={{ body: { maxHeight: "70vh", overflowY: "auto" } }}
-        >
-          {selectedEmbeddingModelOption ? (
-            <ModelAdvancedSettings
-              modelType={selectedEmbeddingModelOption.type}
-              specs={inferenceSpecs}
-              value={embeddingAdvancedValue}
-              onChange={handleEmbeddingAdvancedChange}
-              mode="override"
-            />
-          ) : (
-            <div className="text-gray-500 text-sm">
-              {t("knowledgeBase.create.noEmbeddingModelSelected", {
-                defaultValue: "请先选择 Embedding 模型",
-              })}
-            </div>
-          )}
-        </Modal>
       </div>
     );
   }

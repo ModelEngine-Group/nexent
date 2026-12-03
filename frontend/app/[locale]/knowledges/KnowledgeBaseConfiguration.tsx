@@ -36,6 +36,8 @@ import { KnowledgeBase } from "@/types/knowledgeBase";
 import { useConfig } from "@/hooks/useConfig";
 import { useModelList } from "@/hooks/model/useModelList";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { ModelEditDialog } from "@/components/model/ModelEditDialog";
+import type { ModelOption } from "@/types/modelConfig";
 import { SETUP_PAGE_CONTAINER, STANDARD_CARD } from "@/const/layoutConstants";
 import { QUOTA_USAGE_CHANGED_EVENT } from "@/lib/quotaEvents";
 import quotaService from "@/services/quotaService";
@@ -285,18 +287,10 @@ function DataConfig({ isActive }: DataConfigProps) {
     useState<boolean>(true);
   const [newKbQuotaBytes, setNewKbQuotaBytes] = useState<number | null>(null);
   const [newKbEmbeddingModel, setNewKbEmbeddingModel] = useState<string>(""); // Selected embedding model for new KB
-  // v2.6.0: per-KB embedding model params override
-  const [newKbEmbeddingParamsOverride, setNewKbEmbeddingParamsOverride] =
-    useState<
-      Record<
-        string,
-        {
-          temperature?: number | null;
-          top_p?: number | null;
-          extra_params?: Record<string, unknown> | null;
-        }
-      >
-    >({});
+  const [editingEmbeddingModel, setEditingEmbeddingModel] =
+    useState<ModelOption | null>(null);
+  const [modelEditorContainer, setModelEditorContainer] =
+    useState<HTMLDivElement | null>(null);
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [hasClickedUpload, setHasClickedUpload] = useState(false);
   const [showEmbeddingWarning, setShowEmbeddingWarning] = useState(false);
@@ -304,25 +298,22 @@ function DataConfig({ isActive }: DataConfigProps) {
   const [newlyCreatedKbId, setNewlyCreatedKbId] = useState<string | null>(null); // Track newly created KB waiting for documents
 
   // Embedding models are only needed once the create dialog is open.
-  const { models, isSuccess: modelsLoaded } = useModelList({
+  const {
+    models,
+    isSuccess: modelsLoaded,
+    isFetching: modelsFetching,
+    refetch: refetchModels,
+  } = useModelList({
     enabled: isCreatingMode,
   });
 
   // Search and filter state
   const [searchQuery, setSearchQuery] = useState("");
-  const [sourceFilter, setSourceFilter] = useState<string[]>([]);
-  const [modelFilter, setModelFilter] = useState<string[]>([]);
   const [tagFilter, setTagFilter] = useState<TagResourcePredicate[]>([]);
   const [listPage, setListPage] = useState(1);
   const [listPageSize, setListPageSize] = useState(12);
   const initialLoadStartedRef = useRef(false);
-  const listRequestKey = JSON.stringify([
-    listPage,
-    listPageSize,
-    searchQuery,
-    sourceFilter,
-    modelFilter,
-  ]);
+  const listRequestKey = JSON.stringify([listPage, listPageSize, searchQuery]);
   const [completedListRequestKey, setCompletedListRequestKey] = useState<
     string | null
   >(null);
@@ -337,8 +328,6 @@ function DataConfig({ isActive }: DataConfigProps) {
         initialLoadStartedRef.current = true;
         void fetchKnowledgeBases(!initial, false, initial, {
           keyword: searchQuery,
-          sources: sourceFilter,
-          models: modelFilter,
           offset: (listPage - 1) * listPageSize,
           limit: listPageSize,
         })
@@ -360,9 +349,7 @@ function DataConfig({ isActive }: DataConfigProps) {
     listRequestKey,
     listPage,
     listPageSize,
-    modelFilter,
     searchQuery,
-    sourceFilter,
   ]);
 
   const availableEmbeddingModels = useMemo(() => {
@@ -842,19 +829,10 @@ function DataConfig({ isActive }: DataConfigProps) {
   const refreshKnowledgeBaseCatalog = useCallback(() => {
     void fetchKnowledgeBases(false, true, false, {
       keyword: searchQuery,
-      sources: sourceFilter,
-      models: modelFilter,
       offset: (listPage - 1) * listPageSize,
       limit: listPageSize,
     });
-  }, [
-    fetchKnowledgeBases,
-    listPage,
-    listPageSize,
-    modelFilter,
-    searchQuery,
-    sourceFilter,
-  ]);
+  }, [fetchKnowledgeBases, listPage, listPageSize, searchQuery]);
 
   // Handle new knowledge base creation
   const handleCreateNew = () => {
@@ -871,8 +849,6 @@ function DataConfig({ isActive }: DataConfigProps) {
     // Clear the previous choice; the load effect picks the default once the
     // embedding models have actually arrived.
     setNewKbEmbeddingModel("");
-    // v2.6.0: reset embedding model params override when entering create mode
-    setNewKbEmbeddingParamsOverride({});
     setIsCreatingMode(true);
     setHasClickedUpload(false); // Reset upload button click state
     setUploadFiles([]); // Reset upload files array, clear all pending upload files
@@ -1125,9 +1101,28 @@ function DataConfig({ isActive }: DataConfigProps) {
   };
 
   const handleCloseCreateModal = () => {
+    setEditingEmbeddingModel(null);
     setIsCreatingMode(false);
     setHasClickedUpload(false);
     setUploadFiles([]);
+  };
+
+  const refreshEditedEmbeddingModel = async (model: ModelOption) => {
+    const refreshed = await refetchModels();
+    const updatedModel = refreshed.data?.find(({ id }) => id === model.id);
+    if (refreshed.isError || !updatedModel) return;
+
+    const previousValue = toEmbeddingModelOptionValue(
+      model.displayName,
+      model.type
+    );
+    const updatedValue = toEmbeddingModelOptionValue(
+      updatedModel.displayName,
+      updatedModel.type
+    );
+    setNewKbEmbeddingModel((current) =>
+      current === previousValue ? updatedValue : current
+    );
   };
 
   // If Embedding model is not configured, show warning container instead of content
@@ -1205,8 +1200,6 @@ function DataConfig({ isActive }: DataConfigProps) {
                 onRetry={() => {
                   void fetchKnowledgeBases(true, false, false);
                 }}
-                availableSources={listPagination.facets.sources}
-                availableModels={listPagination.facets.models}
                 quotaUsage={quotaUsage}
                 serverFiltered
                 initialLoadPending={initialListPending}
@@ -1228,20 +1221,6 @@ function DataConfig({ isActive }: DataConfigProps) {
                 searchQuery={searchQuery}
                 onSearchChange={(value) => {
                   setSearchQuery(value);
-                  setListPage(1);
-                }}
-                sourceFilter={sourceFilter}
-                onSourceFilterChange={(values) => {
-                  setSourceFilter(
-                    Array.isArray(values) ? values : values ? [values] : []
-                  );
-                  setListPage(1);
-                }}
-                modelFilter={modelFilter}
-                onModelFilterChange={(values) => {
-                  setModelFilter(
-                    Array.isArray(values) ? values : values ? [values] : []
-                  );
                   setListPage(1);
                 }}
               />
@@ -1277,6 +1256,7 @@ function DataConfig({ isActive }: DataConfigProps) {
                         !newKbName.trim() ||
                         !newKbEmbeddingModel ||
                         !uploadFiles.length ||
+                        modelsFetching ||
                         hasClickedUpload ||
                         docState.isUploading
                       }
@@ -1296,7 +1276,11 @@ function DataConfig({ isActive }: DataConfigProps) {
                   placement: "end",
                   disabled: hasClickedUpload || docState.isUploading,
                 }}
-                keyboard={!hasClickedUpload && !docState.isUploading}
+                keyboard={
+                  !editingEmbeddingModel &&
+                  !hasClickedUpload &&
+                  !docState.isUploading
+                }
                 mask={{ closable: false }}
                 destroyOnHidden
                 onClose={handleCloseCreateModal}
@@ -1330,11 +1314,7 @@ function DataConfig({ isActive }: DataConfigProps) {
                   availableEmbeddingModels={availableEmbeddingModels}
                   selectedEmbeddingModel={newKbEmbeddingModel}
                   onEmbeddingModelChange={setNewKbEmbeddingModel}
-                  // v2.6.0: embedding model params override
-                  embeddingModelParamsOverride={newKbEmbeddingParamsOverride}
-                  onEmbeddingModelParamsOverrideChange={
-                    setNewKbEmbeddingParamsOverride
-                  }
+                  onEditEmbeddingModel={setEditingEmbeddingModel}
                   // Upload related props
                   isDragging={uiState.isDragging}
                   onDragOver={handleDragOver}
@@ -1346,6 +1326,19 @@ function DataConfig({ isActive }: DataConfigProps) {
                   uploadStorageBlocked={uploadStorageBlocked}
                   uploadStorageBlockedMessage={uploadStorageBlockedMessage}
                 />
+                <div ref={setModelEditorContainer} />
+                {editingEmbeddingModel && modelEditorContainer && (
+                  <ModelEditDialog
+                    key={editingEmbeddingModel.id}
+                    model={editingEmbeddingModel}
+                    defaultAdvancedOpen
+                    portalContainer={modelEditorContainer}
+                    onClose={() => setEditingEmbeddingModel(null)}
+                    onSuccess={() =>
+                      void refreshEditedEmbeddingModel(editingEmbeddingModel)
+                    }
+                  />
+                )}
               </Drawer>
             </>
           ) : (

@@ -6,7 +6,7 @@ implementations:
   selector: UT-FE-AUTO-BECEA5CE0869F353
 acceptance_bindings:
   AC-01:
-  - UT-FE-AUTO-BECEA5CE0869F353 renders the full list and exposes tag filters in the combined filter popover
+  - UT-FE-AUTO-BECEA5CE0869F353 renders the full list and exposes only the tag filter
   - selecting a predicate switches the filter to primary, shows clear, and calls filterResourceIds
   - matched_resource_ids filters the list and clearing restores the full list
   AC-02:

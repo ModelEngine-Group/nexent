@@ -32,6 +32,7 @@ vi.mock('@/services/tagManagementService', () => ({
     listLibraries: vi.fn(),
     listDefinitions: vi.fn(),
     filterResourceIds: vi.fn(),
+    getKnowledgeAssignmentsBatch: vi.fn().mockResolvedValue([]),
     getAssignments: vi.fn(),
     replaceAssignments: vi.fn(),
     replaceAssignmentsBulk: vi.fn(),
@@ -185,30 +186,32 @@ async function renderList() {
 }
 
 describe('KnowledgeBaseList tag filtering and assignment', () => {
-  it('UT-FE-AUTO-BECEA5CE0869F353 renders the full list and exposes tag filters in the combined filter popover', async () => {
+  it('UT-FE-AUTO-BECEA5CE0869F353 renders the full list and exposes only the tag filter', async () => {
     await renderList();
 
     expect(screen.getByText('Alpha KB')).toBeTruthy();
     expect(screen.getByText('Beta KB')).toBeTruthy();
     expect(screen.getByText('Gamma KB')).toBeTruthy();
 
-    const filterButton = screen.getByRole('button', { name: /knowledgeBase\.filter\.button/ });
+    const filterButton = screen.getByRole('button', { name: 'knowledgeBase.tagFilter.button' });
     expect(filterButton.className).toContain('ant-btn-default');
-    expect(filterButton).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.queryByRole('button', { name: 'knowledgeBase.filter.clear' })).toBeNull();
+    expect(filterButton).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'knowledgeBase.filter.button' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'tagManagement.groupedFilter.clearAll' })).toBeNull();
     fireEvent.click(filterButton);
-    expect(await screen.findByText('knowledgeBase.tagFilter.placeholder')).toBeTruthy();
+    expect(await screen.findByText('knowledgeBase.tagFilter.panelTitle')).toBeTruthy();
+    expect(filterButton).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('selecting a predicate switches the filter to primary, shows clear, and calls filterResourceIds', async () => {
     await renderList();
 
-    fireEvent.click(screen.getByRole('button', { name: /knowledgeBase\.filter\.button/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'knowledgeBase.tagFilter.button' }));
     fireEvent.click(await screen.findByRole('checkbox'));
 
-    await screen.findByRole('button', { name: 'knowledgeBase.filter.clear' });
+    await screen.findByRole('button', { name: 'tagManagement.groupedFilter.clearAll' });
 
-    await waitFor(() => expect(screen.getByRole('button', { name: /knowledgeBase\.filter\.button/ })).toHaveAttribute('aria-pressed', 'true'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'knowledgeBase.tagFilter.button' })).toHaveClass('ant-btn-primary'));
 
     await waitFor(() => {
       expect(tagManagementApi.filterResourceIds).toHaveBeenCalledWith(
@@ -227,7 +230,7 @@ describe('KnowledgeBaseList tag filtering and assignment', () => {
 
     await renderList();
 
-    fireEvent.click(screen.getByRole('button', { name: /knowledgeBase\.filter\.button/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'knowledgeBase.tagFilter.button' }));
     fireEvent.click(await screen.findByRole('checkbox'));
 
     await waitFor(() => {
@@ -236,7 +239,7 @@ describe('KnowledgeBaseList tag filtering and assignment', () => {
       expect(screen.getByText('Beta KB')).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'knowledgeBase.filter.clear' }));
+    fireEvent.click(screen.getByRole('button', { name: 'tagManagement.groupedFilter.clearAll' }));
 
     await waitFor(() => {
       expect(screen.getByText('Alpha KB')).toBeTruthy();
@@ -244,7 +247,7 @@ describe('KnowledgeBaseList tag filtering and assignment', () => {
       expect(screen.getByText('Gamma KB')).toBeTruthy();
     });
 
-    expect(screen.getByRole('button', { name: /knowledgeBase\.filter\.button/ })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'knowledgeBase.tagFilter.button' })).toHaveClass('ant-btn-default');
   });
 
   it('renders the projected tag values per row without extra tag requests', async () => {

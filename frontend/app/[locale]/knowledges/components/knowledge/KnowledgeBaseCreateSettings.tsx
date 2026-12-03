@@ -14,6 +14,10 @@ const permissions = [
 ] as const;
 
 const quotaUnits = { GB: 1024 ** 3, MB: 1024 ** 2 };
+const optionListClassName =
+  "!flex w-full flex-col !gap-0 divide-y divide-[var(--color-border-separator)] overflow-hidden rounded-lg border border-[var(--color-border-separator)]";
+const optionRowClassName =
+  "!m-0 h-14 w-full shrink-0 !items-center !gap-2 !px-3 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1";
 
 interface KnowledgeBaseCreateSettingsProps {
   preserveSourceFile: boolean;
@@ -67,8 +71,8 @@ export default function KnowledgeBaseCreateSettings({
             </label>
             <Select
               id="kb-create-copy"
-              className="w-full"
-              size="large"
+              className="!h-8 w-full"
+              size="middle"
               value={preserveSourceFile ? "original" : "chunks"}
               onChange={(value) =>
                 onPreserveSourceFileChange(value === "original")
@@ -104,8 +108,8 @@ export default function KnowledgeBaseCreateSettings({
             <div className="flex flex-wrap items-center gap-2">
               <InputNumber
                 id="kb-create-quota"
-                size="large"
-                className="w-40"
+                size="middle"
+                className="!h-8 w-40"
                 min={0}
                 value={
                   quotaLimitBytes == null
@@ -124,6 +128,8 @@ export default function KnowledgeBaseCreateSettings({
               />
               <Segmented
                 aria-label={t("knowledgeBase.create.quotaUnit")}
+                className="!h-8"
+                size="middle"
                 options={["GB", "MB"]}
                 value={quotaUnit}
                 onChange={setQuotaUnit}
@@ -153,13 +159,13 @@ export default function KnowledgeBaseCreateSettings({
             aria-labelledby="kb-create-access"
             value={permission}
             onChange={(event) => onPermissionChange?.(event.target.value)}
-            className="w-full divide-y divide-[var(--color-border-separator)] overflow-hidden rounded-lg border border-[var(--color-border-separator)]"
+            className={optionListClassName}
           >
             {permissions.map(({ value, icon: Icon }) => (
               <Radio
                 key={value}
                 value={value}
-                className={`!m-0 w-full items-center !gap-2 px-3 py-2.5 ${permission === value ? "bg-[var(--color-select)]" : ""}`}
+                className={`${optionRowClassName} ${permission === value ? "bg-[var(--color-select)]" : ""}`}
               >
                 <span className="flex items-center gap-3">
                   <Icon
@@ -167,11 +173,14 @@ export default function KnowledgeBaseCreateSettings({
                     aria-hidden
                     className="shrink-0 text-[var(--color-text-secondary)]"
                   />
-                  <span>
-                    <span className="block">
+                  <span className="min-w-0">
+                    <span className="block truncate">
                       {t(`knowledgeBase.create.access.${value}`)}
                     </span>
-                    <span className="block text-sm text-[var(--color-text-secondary)]">
+                    <span
+                      className="block truncate text-sm text-[var(--color-text-secondary)]"
+                      title={t(`knowledgeBase.create.access.${value}.hint`)}
+                    >
                       {t(`knowledgeBase.create.access.${value}.hint`)}
                     </span>
                   </span>
@@ -209,19 +218,27 @@ export default function KnowledgeBaseCreateSettings({
                   aria-labelledby="kb-create-groups"
                   value={selectedGroups.map((group) => group.group_id)}
                   onChange={onGroupsChange}
-                  className="!flex flex-col !gap-0 divide-y divide-[var(--color-border-separator)] overflow-hidden rounded-lg border border-[var(--color-border-separator)]"
+                  className={optionListClassName}
                 >
                   {groups.map((group) => (
                     <Checkbox
                       key={group.group_id}
                       value={group.group_id}
-                      className={`!m-0 w-full items-center !gap-2 px-3 py-2.5 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 ${selectedGroupIds.includes(group.group_id) ? "bg-[var(--color-select)]" : ""}`}
+                      className={`${optionRowClassName} ${selectedGroupIds.includes(group.group_id) ? "bg-[var(--color-select)]" : ""}`}
                     >
                       <span className="flex items-center justify-between gap-3">
-                        <span className="min-w-0 break-words">
-                          <span className="block">{group.group_name}</span>
+                        <span className="min-w-0">
+                          <span
+                            className="block truncate"
+                            title={group.group_name}
+                          >
+                            {group.group_name}
+                          </span>
                           {group.group_description && (
-                            <span className="block text-sm text-[var(--color-text-secondary)]">
+                            <span
+                              className="block truncate text-sm text-[var(--color-text-secondary)]"
+                              title={group.group_description}
+                            >
                               {group.group_description}
                             </span>
                           )}

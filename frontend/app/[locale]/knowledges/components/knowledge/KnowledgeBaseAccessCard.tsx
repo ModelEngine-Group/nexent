@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { App, Button, Card, Select, Tag } from "antd";
 import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -35,8 +35,18 @@ export default function KnowledgeBaseAccessCard({
   const { t } = useTranslation("common");
   const { message } = App.useApp();
   const { can } = usePermission();
-  const [draft, setDraft] = useState<AccessSettings | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState<AccessSettings | null>(null);
+  const current = useRef<{
+    knowledgeBase: KnowledgeBase;
+    onChange: typeof onChange;
+  } | null>(null);
+  useLayoutEffect(() => {
+    current.current = { knowledgeBase, onChange };
+    return () => {
+      current.current = null;
+    };
+  }, [knowledgeBase, onChange]);
+  const saving = pending !== null;
   const canEdit =
     Boolean(onChange) &&
     knowledgeBase.permission !== "READ_ONLY" &&
@@ -45,16 +55,11 @@ export default function KnowledgeBaseAccessCard({
   const canViewGroups = can("group:read");
   const savedPermission = knowledgeBase.ingroup_permission || "READ_ONLY";
   const savedGroups = knowledgeBase.group_ids ?? [];
-  const { permission, groupIds } = (canEdit ? draft : null) ?? {
+  const { permission, groupIds } = (canEdit ? pending : null) ?? {
     permission: savedPermission,
     groupIds: savedPermission === "PRIVATE" ? [] : savedGroups,
   };
   const isPrivate = permission === "PRIVATE";
-  const permissionChanged = permission !== savedPermission;
-  const groupsChanged =
-    groupIds.length !== savedGroups.length ||
-    groupIds.some((id) => !savedGroups.includes(id));
-  const hasChanges = draft !== null && (permissionChanged || groupsChanged);
   const groupOptions = buildGroupSelectOptions({
     groups: canEdit
       ? groups
@@ -67,20 +72,27 @@ export default function KnowledgeBaseAccessCard({
     groupIds.includes(value)
   ).length;
 
-  const save = async () => {
-    if (!canEdit || !hasChanges || saving) return;
-    setSaving(true);
+  const save = async (next: AccessSettings) => {
+    if (!canEdit || saving) return;
+    const permissionChanged = next.permission !== savedPermission;
+    const groupsChanged =
+      next.groupIds.length !== savedGroups.length ||
+      next.groupIds.some((id) => !savedGroups.includes(id));
+    if (!permissionChanged && !groupsChanged) return;
+
+    const changes = {
+      ...(permissionChanged && { ingroup_permission: next.permission }),
+      ...((groupsChanged || next.permission === "PRIVATE") && {
+        group_ids: next.groupIds,
+      }),
+    };
+    setPending(next);
     try {
-      await knowledgeBaseService.updateKnowledgeBase(knowledgeBase.id, {
-        ...(permissionChanged && { ingroup_permission: permission }),
-        ...((groupsChanged || isPrivate) && { group_ids: groupIds }),
-      });
-      onChange?.({
-        ...knowledgeBase,
-        ingroup_permission: permission,
-        group_ids: groupIds,
-      });
-      setDraft(null);
+      await knowledgeBaseService.updateKnowledgeBase(knowledgeBase.id, changes);
+      const active = current.current;
+      if (active?.knowledgeBase.id === knowledgeBase.id) {
+        active.onChange?.({ ...active.knowledgeBase, ...changes });
+      }
       knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
       message.success(t("tenantResources.knowledgeBase.updated"));
     } catch (error) {
@@ -90,7 +102,8 @@ export default function KnowledgeBaseAccessCard({
           : t("tenantResources.knowledgeBase.updateFailed")
       );
     } finally {
-      setSaving(false);
+      if (current.current?.knowledgeBase.id === knowledgeBase.id)
+        setPending(null);
     }
   };
 
@@ -116,7 +129,7 @@ export default function KnowledgeBaseAccessCard({
                 label: t(`knowledgeBase.ingroup.permission.${value}`),
               }))}
               onChange={(value) =>
-                setDraft({
+                void save({
                   permission: value,
                   groupIds: value === "PRIVATE" ? [] : groupIds,
                 })
@@ -159,7 +172,7 @@ export default function KnowledgeBaseAccessCard({
                       aria-pressed={selected}
                       disabled={saving}
                       onClick={() =>
-                        setDraft({
+                        void save({
                           permission,
                           groupIds: selected
                             ? groupIds.filter((id) => id !== value)
@@ -192,15 +205,13 @@ export default function KnowledgeBaseAccessCard({
             )}
           </Tag>
         </div>
-        {canEdit && hasChanges && (
-          <div className="flex justify-end gap-2">
-            <Button onClick={() => setDraft(null)} disabled={saving}>
-              {t("common.cancel")}
-            </Button>
-            <Button type="primary" onClick={() => void save()} loading={saving}>
-              {t("common.save")}
-            </Button>
-          </div>
+        {saving && (
+          <p
+            role="status"
+            className="text-xs text-[var(--color-text-secondary)]"
+          >
+            {t("common.saving")}
+          </p>
         )}
       </div>
     </Card>

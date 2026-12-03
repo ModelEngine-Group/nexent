@@ -1,9 +1,16 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { App } from "antd";
+import { App, Drawer } from "antd";
+import { useState } from "react";
 
 import { ModelEditDialog } from "../../app/[locale]/models/components/model/ModelEditDialog";
 import type { ModelOption } from "@/types/modelConfig";
@@ -99,9 +106,69 @@ it("keeps personal edits on the single-model endpoint", async () => {
   expect(updateManageTenantModel).not.toHaveBeenCalled();
 });
 
+it("opens embedding settings over a drawer and saves the shared model configuration", async () => {
+  const model: ModelOption = {
+    ...llmModel,
+    id: 8,
+    name: "BAAI/bge-m3",
+    displayName: "BAAI/bge-m3",
+    type: "embedding",
+    maxTokens: 1024,
+    expectedChunkSize: 1024,
+    maximumChunkSize: 1792,
+    chunkingBatchSize: 10,
+  };
+  const onSuccess = vi.fn();
+
+  function DrawerWithEditor() {
+    const [container, setContainer] = useState<HTMLDivElement | null>(null);
+    const [open, setOpen] = useState(true);
+    return (
+      <App>
+        <Drawer open title="Create knowledge base">
+          <input aria-label="Knowledge base name" defaultValue="Draft" />
+          <div ref={setContainer} data-testid="model-editor-container" />
+          {container && open && (
+            <ModelEditDialog
+              model={model}
+              portalContainer={container}
+              defaultAdvancedOpen
+              onSuccess={onSuccess}
+              onClose={() => setOpen(false)}
+            />
+          )}
+        </Drawer>
+      </App>
+    );
+  }
+
+  render(<DrawerWithEditor />);
+  const host = screen.getByTestId("model-editor-container");
+  const editor = await within(host).findByRole("dialog", { name: "编辑模型" });
+  fireEvent.change(within(editor).getByDisplayValue("10"), {
+    target: { value: "12" },
+  });
+  fireEvent.click(within(editor).getByRole("button", { name: "保存" }));
+
+  await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce());
+  expect(updateSingleModel).toHaveBeenCalledWith(
+    expect.objectContaining({
+      currentDisplayName: "BAAI/bge-m3",
+      chunkingBatchSize: 12,
+    })
+  );
+  expect(
+    screen.getByRole("textbox", { name: "Knowledge base name" })
+  ).toHaveValue("Draft");
+});
+
 it("ME-04 migration failures use the existing edit dialog with an inline warning", () => {
   renderDialog({ model: { ...llmModel, migrationStatus: "failed" } });
-  expect(screen.getByRole("alert")).toHaveTextContent("modelMigration.failedHint");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "modelMigration.failedHint"
+  );
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
-  expect(screen.queryByText("modelMigration.reviewTitle")).not.toBeInTheDocument();
+  expect(
+    screen.queryByText("modelMigration.reviewTitle")
+  ).not.toBeInTheDocument();
 });
