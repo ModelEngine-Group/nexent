@@ -14,7 +14,6 @@ from contracts.agentos import AgentRunReference, AgentRunState, AgentStop
 from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from management.services.agent import prepared_turn as service
-from management.services.agent import runtime_client
 from management.services.memory import prepared_completion
 
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
@@ -126,36 +125,34 @@ async def test_expired_journal_closes_the_reserved_turn_without_retrying_project
 
 
 async def test_recovery_sweep_advances_after_a_failed_turn_and_retries_a_failed_page(flow, mocker):
-    list_pending = mocker.patch.object(service.store, "pending_turns", side_effect=[
+    from runtime.agentos import conversation_projection
+
+    list_pending = mocker.patch.object(conversation_projection, "_io", side_effect=[
         [flow.turn], RuntimeError("database unavailable"), [],
     ])
-    recover = mocker.patch.object(service, "reconcile_turn", side_effect=RuntimeError("journal deferred"))
-    mocker.patch.object(runtime_client, "_agentos_client", return_value=flow.client)
+    recover = mocker.patch.object(conversation_projection, "_reconcile_turn", side_effect=RuntimeError("journal deferred"))
     pause = AsyncMock(side_effect=[None, None, asyncio.CancelledError()])
-    mocker.patch.object(service, "asyncio", SimpleNamespace(wait_for=asyncio.wait_for, gather=asyncio.gather, sleep=pause))
+    mocker.patch.object(conversation_projection, "asyncio", SimpleNamespace(wait_for=asyncio.wait_for, gather=asyncio.gather, sleep=pause))
     with pytest.raises(asyncio.CancelledError):
-        await service._recover_pending_turns()
-    assert [call.args for call in list_pending.call_args_list] == [("", 4), (REFERENCE.run_id, 4), (REFERENCE.run_id, 4)]
+        await conversation_projection.recover_pending_turns()
+    assert [call.args[2:] for call in list_pending.await_args_list] == [("", 4), (REFERENCE.run_id, 4), (REFERENCE.run_id, 4)]
     assert [call.args for call in pause.await_args_list] == [(1,), (1,), (3,)]
-    recover.assert_awaited_once_with(flow.turn, flow.client)
+    recover.assert_awaited_once_with(flow.turn)
 
 
-async def test_prepared_turn_lifespan_discards_both_background_workers(mocker):
-    started = {name: asyncio.Event() for name in ("turn", "memory")}
-    stopped = []
+async def test_prepared_turn_lifespan_still_owns_memory_worker(mocker):
+    started = asyncio.Event()
+    stopped = asyncio.Event()
 
-    async def worker(name):
-        started[name].set()
+    async def worker():
+        started.set()
         try:
             await asyncio.Future()
         finally:
-            stopped.append(name)
+            stopped.set()
 
-    mocker.patch.object(service, "_recover_pending_turns", side_effect=lambda: worker("turn"), new_callable=mocker.Mock)
-    mocker.patch.object(
-        prepared_completion, "recover_memory_jobs", side_effect=lambda: worker("memory"), new_callable=mocker.Mock,
-    )
+    mocker.patch.object(prepared_completion, "recover_memory_jobs", side_effect=worker, new_callable=mocker.Mock)
     async with service.prepared_turn_lifespan():
-        await asyncio.wait_for(asyncio.gather(*(event.wait() for event in started.values())), timeout=5)
-        assert stopped == []
-    assert set(stopped) == {"turn", "memory"}
+        await asyncio.wait_for(started.wait(), timeout=5)
+        assert not stopped.is_set()
+    assert stopped.is_set()

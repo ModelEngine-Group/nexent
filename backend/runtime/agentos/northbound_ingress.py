@@ -87,7 +87,7 @@ async def run_northbound_chat(
             result = await open_staged_conversation(
                 prepared.conversation.model_copy(update={"created": False}) if prepared.conversation.created
                 else prepared.conversation,
-                actor, manager, include_journal_controls=chat.stream_cursor,
+                actor, include_journal_controls=chat.stream_cursor,
                 complete_answer=chat.final_answer_mode == "complete",
             )
         except (HTTPException, RuntimeUpstreamError) as exc:

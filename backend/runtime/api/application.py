@@ -20,10 +20,11 @@ from runtime.agentos.model_administration import create_model_administration_rou
 from runtime.agentos.prepared_run import create_prepared_run_router
 from runtime.agentos.resume import create_run_lifecycle_router
 from runtime.model.service import ModelService
+from runtime.agentos.conversation_projection import recover_pending_turns
 from runtime.recovery import recover_streaming_runs, watch_executions
 from infrastructure.rdb.model_records import fail_detecting_models_on_startup, get_model_by_model_id
 from infrastructure.model_adapter import get_adapter_from_config
-from runtime.agentos.debug import stop_agentos_debug
+from runtime.agentos.debug import stop_agentos_debug as stop_agentos_debug
 from runtime.agentos.ephemeral import create_ephemeral_run_router
 from runtime.agentos.evaluation import create_evaluation_router
 from runtime.api.voice.streaming import voice_runtime_router as voice_router
@@ -114,12 +115,14 @@ async def runtime_lifespan(_app):
             runtime_thread_manager,
             getattr(_app, "state", None),
         )
+        recovery = asyncio.create_task(recover_pending_turns(), name="prepared-public-turn-recovery")
         reconciler = asyncio.create_task(watch_executions(runtime_thread_manager))
         try:
             yield
         finally:
+            recovery.cancel()
             reconciler.cancel()
-            await asyncio.gather(reconciler, return_exceptions=True)
+            await asyncio.gather(recovery, reconciler, return_exceptions=True)
     finally:
         shutdown_deadline = time.monotonic() + RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
 

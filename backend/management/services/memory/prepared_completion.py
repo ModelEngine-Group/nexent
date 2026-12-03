@@ -5,7 +5,7 @@ import asyncio
 import logging
 
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
-from management.db.conversation import memory_completion as queue
+from infrastructure.rdb import conversation_memory_completion as queue
 from management.db.conversation.repository import get_units_by_message
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.memory.access import can_write_automatic_memory

@@ -590,36 +590,13 @@ async def reconcile_turn(turn, client):
         await _io("prepared-turn-log-expired", store.close_turn, turn, failure_status=failure_status)
 
 
-async def _recover_pending_turns():
-    from management.services.agent.runtime_client import _agentos_client
-
-    async def recover(turn):
-        try:
-            await asyncio.wait_for(reconcile_turn(turn, _agentos_client()), timeout=30)
-        except Exception as exc:
-            logger.warning("Deferred conversation recovery run_id=%s error=%s",
-                           turn.reference.run_id, type(exc).__name__)
-
-    after_run_id = ""
-    while True:
-        try:
-            turns = await _io("prepared-turn-recovery-list", store.pending_turns, after_run_id, 4)
-            after_run_id = turns[-1].reference.run_id if turns else ""
-            await asyncio.gather(*(recover(turn) for turn in turns))
-        except Exception as exc:
-            logger.warning("Unable to read pending conversation turns error=%s", type(exc).__name__)
-        await asyncio.sleep(1 if after_run_id else 3)
-
-
 @asynccontextmanager
 async def prepared_turn_lifespan():
     from management.services.memory.prepared_completion import recover_memory_jobs
 
-    recovery = asyncio.create_task(_recover_pending_turns(), name="prepared-public-turn-recovery")
     memory = asyncio.create_task(recover_memory_jobs(), name="prepared-memory-recovery")
     try:
         yield
     finally:
-        recovery.cancel()
         memory.cancel()
-        await asyncio.gather(recovery, memory, return_exceptions=True)
+        await asyncio.gather(memory, return_exceptions=True)

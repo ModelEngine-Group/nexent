@@ -2,13 +2,11 @@
 
 import json
 import logging
-import re
 from contextlib import nullcontext
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Sequence, Set
 
 from sqlalchemy import and_, asc, desc, func, insert, or_, select, update
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
@@ -30,7 +28,6 @@ from contracts.conversation import (
     parse_message_annotation_unit,
 )
 from contracts.errors.codes import ErrorCode
-from contracts.agentos import RUN_ID_PATTERN
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
 
 from contracts.errors.exceptions import (
@@ -49,13 +46,21 @@ from infrastructure.rdb.conversation_message_write import (
     assert_workbench_topology as _assert_workbench_topology,
     insert_conversation_message,
 )
+from infrastructure.rdb.conversation_projection import (
+    fail_unfinished_assistant_projection as fail_unfinished_assistant_projection,
+    get_prepared_projection_receipt as get_prepared_projection_receipt,
+    parse_history_summary_content as _parse_history_summary_content,
+    persist_assistant_run_batch as persist_assistant_run_batch,
+    persist_prepared_assistant_projection as persist_prepared_assistant_projection,
+    save_history_summary_in_session,
+    serialize_unit_content as _serialize_unit_content,
+)
 from management.db.conversation.branch_titles import build_branch_title as _build_branch_title
 from management.db.conversation.classification import (
     executor_system_key,
     is_workbench_history,
 )
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.db.automation.models import AgentAutomationProposal
 from management.db.conversation.models import (
     ConversationMessage,
     ConversationMessageUnit,
@@ -86,71 +91,10 @@ def load_execution_result_content(
 logger = logging.getLogger(__name__)
 
 
-def _serialize_unit_content(content: Any) -> str:
-    """Serialize structured unit content for the text database column."""
-    if isinstance(content, str):
-        return content
-    return json.dumps(content, ensure_ascii=False)
-
-
-def _compact_native_thinking_units(units):
-    """Coalesce Jiuwen text by step and block, retaining the first unit index."""
-    compacted = []
-    groups = {}
-    for unit in units:
-        kind = unit.get("unit_type")
-        if kind not in {"model_output", "model_output_deep_thinking"}:
-            compacted.append(unit)
-            continue
-        payload = unit.get("unit_content")
-        if isinstance(payload, str):
-            try:
-                payload = json.loads(payload)
-            except ValueError:
-                compacted.append(unit)
-                continue
-        if (not isinstance(payload, dict) or payload.get("type") != kind
-                or payload.get("schema_version") != 1 or payload.get("runtime_mode") != "native_agent"
-                or payload.get("agent_core") != "jiuwen" or not isinstance(payload.get("content"), str)):
-            compacted.append(unit)
-            continue
-
-        turn_id, step_id, block_id = (payload.get(field) for field in ("turn_id", "step_id", "block_id"))
-        key = (kind, turn_id, step_id, block_id, unit.get("invocation_id"), payload.get("attempt_id"))
-        if not turn_id or not (step_id or block_id) or any(value is not None and not isinstance(value, str) for value in key):
-            compacted.append(unit)
-            continue
-        if key not in groups:
-            stored_kind = "model_output_thinking" if kind == "model_output" else kind
-            envelope = {**payload, "type": stored_kind}
-            groups[key] = (envelope, [])
-            compacted.append({**unit, "unit_type": stored_kind, "unit_content": envelope})
-        groups[key][1].append(payload["content"])
-
-    for envelope, fragments in groups.values():
-        envelope["content"] = "".join(fragments)
-    return compacted
-
-
 def _optional_conversation_column(name: str, fallback: Any):
     """Keep rolling-schema and unit-test stubs readable during migration."""
     column = getattr(ConversationRecord, name, None)
     return column if column is not None else fallback
-
-
-def _parse_history_summary_content(content: Any) -> Optional[Dict[str, Any]]:
-    """Return a valid summary payload, or ``None`` for malformed/stale units."""
-    try:
-        payload = json.loads(content) if isinstance(content, str) else content
-        if not isinstance(payload, dict) or not isinstance(payload.get("summary"), dict):
-            return None
-        boundary = payload.get("covered_through_message_id")
-        if isinstance(boundary, bool) or int(boundary) <= 0:
-            return None
-        payload["covered_through_message_id"] = int(boundary)
-        return payload
-    except (TypeError, ValueError, json.JSONDecodeError):
-        return None
 
 
 def _get_user_tenant(user_id: str) -> Optional[Dict[str, Any]]:
@@ -465,107 +409,6 @@ def create_message_units(message_units: List[Dict[str, Any]], message_id: int, c
         return unit_ids
 
 
-def _lock_projection_conversation(session, conversation_id: int, user_id: str) -> None:
-    conversation = session.scalar(
-        select(ConversationRecord.conversation_id).where(
-            ConversationRecord.conversation_id == conversation_id,
-            ConversationRecord.created_by == user_id,
-            ConversationRecord.delete_flag == "N",
-        ).with_for_update()
-    )
-    if conversation is None:
-        raise ValueError("Conversation does not exist or is not accessible")
-
-
-def get_prepared_projection_receipt(
-    *, projection_run_id: str, conversation_id: int, message_index: int,
-    message_source: MessageSource, user_id: str, tenant_id: str,
-) -> tuple[int, str] | None:
-    from infrastructure.rdb.conversation_state import tenant_membership_matches
-    from management.db.conversation.projection_receipt import ConversationProjectionReceipt
-
-    receipt = ConversationProjectionReceipt
-    with get_db_session() as session:
-        if not tenant_membership_matches(session, user_id, tenant_id):
-            return None
-        row = session.execute(
-            select(receipt.message_id, ConversationMessage.status)
-            .join(ConversationMessage, ConversationMessage.message_id == receipt.message_id)
-            .join(ConversationRecord, ConversationRecord.conversation_id == ConversationMessage.conversation_id)
-            .where(
-                receipt.run_id == projection_run_id, receipt.tenant_id == tenant_id,
-                receipt.created_by == user_id, receipt.delete_flag == "N",
-                ConversationMessage.conversation_id == conversation_id, ConversationMessage.created_by == user_id,
-                ConversationMessage.message_role == "assistant", ConversationMessage.delete_flag == "N",
-                ConversationMessage.message_index == message_index,
-                ConversationMessage.message_source == MessageSource(message_source).value,
-                ConversationRecord.created_by == user_id, ConversationRecord.delete_flag == "N",
-            )
-        ).one_or_none()
-        return (row.message_id, row.status) if row is not None else None
-
-
-def persist_prepared_assistant_projection(
-    *, projection_run_id: str, conversation_id: int, message_index: int, message_source: MessageSource,
-    user_id: str, tenant_id: str, assistant_message_id: int | None = None, memory_agent_id: int | None = None,
-    memory_source_message_id: int | None = None, **batch,
-) -> int:
-    """Create or replay a remote projection in the same transaction as its receipt."""
-    from infrastructure.rdb.conversation_state import tenant_membership_matches
-    from management.db.conversation.projection_receipt import ConversationProjectionReceipt
-
-    if not isinstance(projection_run_id, str) or not re.fullmatch(RUN_ID_PATTERN, projection_run_id):
-        raise ValueError("Invalid assistant projection run ID")
-    with get_db_session() as session:
-        if not tenant_membership_matches(session, user_id, tenant_id):
-            raise ValueError("Conversation does not exist or is not accessible")
-        _lock_projection_conversation(session, conversation_id, user_id)
-        receipt = ConversationProjectionReceipt
-        existing = session.execute(
-            select(receipt.message_id, receipt.created_by, receipt.tenant_id, ConversationMessage.conversation_id,
-                   ConversationMessage.message_index, ConversationMessage.message_source)
-            .join(ConversationMessage, ConversationMessage.message_id == receipt.message_id)
-            .where(receipt.run_id == projection_run_id, receipt.delete_flag == "N")
-        ).first()
-        source = MessageSource(message_source).value
-        if existing is not None:
-            if (existing.created_by, existing.tenant_id, existing.conversation_id) != (user_id, tenant_id, conversation_id):
-                raise ValueError("Conversation does not exist or is not accessible")
-            if (existing.message_index, existing.message_source) != (message_index, source):
-                raise ValueError("Assistant projection conflicts with the original message index or source")
-            message_id = existing.message_id
-            if assistant_message_id is not None and assistant_message_id != message_id:
-                raise ValueError("Assistant projection does not match the reserved message")
-        elif assistant_message_id is not None:
-            message_id = session.scalar(select(ConversationMessage.message_id).where(
-                ConversationMessage.message_id == assistant_message_id,
-                ConversationMessage.conversation_id == conversation_id,
-                ConversationMessage.created_by == user_id, ConversationMessage.delete_flag == "N",
-                ConversationMessage.message_role == "assistant", ConversationMessage.message_source == source,
-                ConversationMessage.message_index == message_index, ConversationMessage.streaming_owner == "management",
-            ))
-            if message_id is None:
-                raise ValueError("Assistant projection does not match the reserved message")
-        else:
-            message_id = session.scalar(insert(ConversationMessage).values(
-                conversation_id=conversation_id, message_index=message_index, message_role="assistant",
-                message_source=source, message_content="", status="streaming",
-                created_by=user_id, updated_by=user_id, delete_flag="N",
-            ).returning(ConversationMessage.message_id))
-        persist_assistant_run_batch(
-            message_id, conversation_id, user_id=user_id, tenant_id=tenant_id,
-            projection_run_id=projection_run_id, db_session=session, **batch,
-        )
-        if memory_agent_id is not None:
-            from management.db.conversation.memory_completion import enqueue, read_omitted_memory_query
-
-            if (source == MessageSource.AUTOMATION.value and memory_source_message_id is None
-                    and read_omitted_memory_query(session, projection_run_id, conversation_id, message_id,
-                                                 user_id, tenant_id, memory_agent_id, source) is None):
-                raise ValueError("Automation Memory completion requires its original prompt message")
-            enqueue(session, projection_run_id, memory_agent_id, user_id,
-                    batch["terminal_status"], batch["message_content"] or "", source_message_id=memory_source_message_id)
-        return message_id
 def _select_branch_turn_rows(
     rows: Sequence[ConversationMessage],
     turn_index: int,
@@ -897,317 +740,6 @@ def branch_conversation(
             "branched_message_count": len(branch_rows),
         }
 
-
-def _completed_turn_checkpoint(session, parent, checkpoint):
-    """Resolve a Runtime proposal only inside its authorized completed projection transaction."""
-    from contracts.agentos import CompletedTurnHistoryCheckpointCandidate
-
-    candidate = CompletedTurnHistoryCheckpointCandidate.model_validate(checkpoint)
-    prior = session.scalar(select(ConversationMessage.message_id).where(
-        ConversationMessage.conversation_id == parent.conversation_id,
-        ConversationMessage.message_role == "assistant", ConversationMessage.delete_flag == "N",
-        ConversationMessage.message_index < parent.message_index)
-        .order_by(desc(ConversationMessage.message_index)).limit(1))
-    if prior != candidate.history_tail_message_id:
-        raise HistorySummaryPersistenceError("completed-turn history boundary changed")
-    checkpoints = session.execute(select(ConversationMessageUnit.unit_id, ConversationMessageUnit.unit_content,
-                                         ConversationMessage.message_id)
-        .join(ConversationMessage, ConversationMessage.message_id == ConversationMessageUnit.message_id)
-        .where(ConversationMessageUnit.conversation_id == parent.conversation_id,
-            ConversationMessage.conversation_id == parent.conversation_id,
-            ConversationMessageUnit.unit_type == HISTORY_SUMMARY_UNIT_TYPE,
-            ConversationMessageUnit.unit_status == "completed", ConversationMessageUnit.delete_flag == "N",
-            ConversationMessage.status == "completed", ConversationMessage.delete_flag == "N",
-            ConversationMessage.message_index < parent.message_index)
-        .order_by(desc(ConversationMessage.message_index), desc(ConversationMessageUnit.unit_index))).all()
-    latest = next((row.unit_id for row in checkpoints
-                   if (parsed := _parse_history_summary_content(row.unit_content))
-                   and parsed["covered_through_message_id"] == row.message_id), None)
-    if latest != candidate.previous_summary_unit_id:
-        raise HistorySummaryPersistenceError("completed-turn previous checkpoint changed")
-    return {"summary": candidate.summary, "covered_through_message_id": parent.message_id,
-            "previous_summary_unit_id": candidate.previous_summary_unit_id, "trigger": candidate.trigger}
-
-
-def persist_assistant_run_batch(
-    message_id: int,
-    conversation_id: int,
-    message_content: str,
-    terminal_status: str,
-    message_units: List[Dict[str, Any]],
-    search_records: List[Dict[str, Any]],
-    image_urls: List[str],
-    skill_files: List[Dict[str, Any]],
-    automation_proposals: List[Dict[str, Any]],
-    user_id: str,
-    tenant_id: str,
-    projection_run_id: str | None = None,
-    *, db_session=None, history_checkpoints: list[dict] | None = None,
-) -> Dict[int, int]:
-    """Persist one completed assistant stream in a single transaction.
-
-    The assistant parent row is created before streaming starts. This function
-    performs the only normal-path commit after streaming: it inserts all message
-    units and sources, links automation proposal cards, attaches generated files,
-    and moves the parent row to its terminal status.
-
-    Returns:
-        Mapping from unit_index to the generated unit_id.
-    """
-    if history_checkpoints and projection_run_id is None:
-        raise ValueError("History checkpoints require a run projection receipt")
-    if terminal_status not in {"completed", "failed", "stopped"}:
-        raise ValueError(f"Unsupported assistant terminal status: {terminal_status}")
-
-    message_id = int(message_id)
-    conversation_id = int(conversation_id)
-
-    payload_digest = None
-    if projection_run_id is not None:
-        if not re.fullmatch(RUN_ID_PATTERN, projection_run_id):
-            raise ValueError("Invalid assistant projection run ID")
-        from management.db.conversation.projection_receipt import (
-            ConversationProjectionReceipt,
-            find_projection_receipts,
-            projection_payload_digest,
-        )
-        from infrastructure.rdb.conversation_state import tenant_membership_matches
-
-        digest_payload = {
-            "message_content": message_content or "",
-            "terminal_status": terminal_status,
-            "message_units": message_units,
-            "search_records": search_records,
-            "image_urls": image_urls,
-            "skill_files": skill_files,
-            "automation_proposals": automation_proposals,
-        }
-        if history_checkpoints:
-            digest_payload["history_checkpoints"] = history_checkpoints
-        payload_digest = projection_payload_digest(digest_payload)
-
-    with (get_db_session() if db_session is None else get_db_session(db_session)) as session:
-        if projection_run_id is not None and not tenant_membership_matches(session, user_id, tenant_id):
-            raise ValueError("Conversation does not exist or is not accessible")
-        # Match deletion's conversation-before-message lock order and reject
-        # finalization if deletion committed while this locking read waited.
-        _lock_projection_conversation(session, conversation_id, user_id)
-
-        parent = session.execute(
-            select(ConversationMessage)
-            .where(
-                ConversationMessage.message_id == message_id,
-                ConversationMessage.conversation_id == conversation_id,
-                ConversationMessage.message_role == "assistant",
-                ConversationMessage.created_by == user_id,
-                ConversationMessage.delete_flag == "N",
-            )
-            .with_for_update()
-        ).scalar_one_or_none()
-        if parent is None:
-            raise ValueError("Assistant streaming message does not exist or is not accessible")
-        if projection_run_id is not None:
-            receipts = find_projection_receipts(session, projection_run_id, message_id)
-            if receipts:
-                existing = receipts[0]
-                if (
-                    len(receipts) == 1
-                    and existing.run_id == projection_run_id
-                    and existing.message_id == message_id
-                    and existing.tenant_id == tenant_id
-                    and existing.created_by == user_id
-                    and existing.payload_sha256 == payload_digest
-                    and parent.status == terminal_status
-                ):
-                    return {int(index): unit_id for index, unit_id in existing.unit_ids.items()}
-                raise ValueError("Assistant projection conflicts with a committed run")
-        if parent.status != "streaming":
-            raise ValueError(f"Assistant message is already finalized with status {parent.status}")
-
-        # Receipts fingerprint the original projection so pre-upgrade runs can be replayed.
-        stored_units = _compact_native_thinking_units(message_units)
-        unit_rows: List[Dict[str, Any]] = []
-        for unit in stored_units:
-            unit_rows.append(
-                add_creation_tracking(
-                    {
-                        "message_id": message_id,
-                        "conversation_id": conversation_id,
-                        "unit_index": int(unit["unit_index"]),
-                        "unit_type": unit["unit_type"],
-                        "unit_content": _serialize_unit_content(unit.get("unit_content", "")),
-                        "unit_status": "completed",
-                        "tool_call_id": unit.get("tool_call_id"),
-                        "invocation_id": unit.get("invocation_id"),
-                        "delete_flag": "N",
-                    },
-                    user_id,
-                )
-            )
-
-        unit_id_by_index: Dict[int, int] = {}
-        if unit_rows:
-            inserted_units = session.execute(
-                insert(ConversationMessageUnit).returning(
-                    ConversationMessageUnit.unit_id,
-                    ConversationMessageUnit.unit_index,
-                ),
-                unit_rows,
-            ).all()
-            unit_id_by_index = {int(row.unit_index): int(row.unit_id) for row in inserted_units}
-
-        source_rows: List[Dict[str, Any]] = []
-        for record in search_records:
-            unit_index = int(record["unit_index"])
-            unit_id = unit_id_by_index.get(unit_index)
-            if unit_id is None:
-                raise ValueError(f"Search source references missing unit_index {unit_index}")
-            source_rows.append(
-                add_creation_tracking(
-                    {
-                        "message_id": message_id,
-                        "conversation_id": conversation_id,
-                        "unit_id": unit_id,
-                        "source_type": record.get("source_type", ""),
-                        "source_title": record.get("source_title", ""),
-                        "source_location": record.get("source_location", ""),
-                        "source_content": record.get("source_content", ""),
-                        "score_overall": record.get("score_overall"),
-                        "score_accuracy": record.get("score_accuracy"),
-                        "score_semantic": record.get("score_semantic"),
-                        "retrieval_highlight_terms": record.get("retrieval_highlight_terms"),
-                        "aidp_metadata": record.get("aidp_metadata"),
-                        "aidp_source_reference": record.get("aidp_source_reference"),
-                        "published_date": record.get("published_date"),
-                        "cite_index": record.get("cite_index"),
-                        "search_type": record.get("search_type"),
-                        "tool_sign": record.get("tool_sign", ""),
-                        "delete_flag": "N",
-                    },
-                    user_id,
-                )
-            )
-        if source_rows:
-            session.execute(insert(ConversationSourceSearch), source_rows)
-
-        unique_image_urls = list(dict.fromkeys(url for url in image_urls if url))
-        if unique_image_urls:
-            image_rows = [
-                add_creation_tracking(
-                    {
-                        "message_id": message_id,
-                        "conversation_id": conversation_id,
-                        "image_url": image_url,
-                        "delete_flag": "N",
-                    },
-                    user_id,
-                )
-                for image_url in unique_image_urls
-            ]
-            session.execute(insert(ConversationSourceImage), image_rows)
-
-        if automation_proposals:
-            pass
-
-        for proposal_link in automation_proposals:
-            unit_index = int(proposal_link["unit_index"])
-            unit_id = unit_id_by_index.get(unit_index)
-            if unit_id is None:
-                raise ValueError(f"Automation proposal references missing unit_index {unit_index}")
-            proposal = session.execute(
-                select(AgentAutomationProposal)
-                .where(
-                    AgentAutomationProposal.proposal_id == int(proposal_link["proposal_id"]),
-                    AgentAutomationProposal.tenant_id == tenant_id,
-                    AgentAutomationProposal.user_id == user_id,
-                    AgentAutomationProposal.delete_flag == "N",
-                )
-                .with_for_update()
-            ).scalar_one_or_none()
-            if proposal is None:
-                raise ValueError("Automation proposal does not exist or is not accessible")
-            proposed_task = dict(proposal.proposed_task or {})
-            proposed_task["_conversation_message_id"] = message_id
-            proposed_task["_conversation_unit_id"] = unit_id
-            proposal.proposed_task = proposed_task
-            proposal.updated_by = user_id
-            proposal.update_time = func.current_timestamp()
-
-        if skill_files:
-            existing_files = parent.minio_files
-            if isinstance(existing_files, str) and existing_files:
-                try:
-                    existing_files = json.loads(existing_files)
-                except (TypeError, json.JSONDecodeError):
-                    existing_files = []
-            if not isinstance(existing_files, list):
-                existing_files = []
-            parent.minio_files = json.dumps(
-                [*existing_files, *skill_files],
-                ensure_ascii=False,
-            )
-
-        parent.message_content = message_content or ""
-        parent.status = terminal_status
-        parent.updated_by = user_id
-        parent.update_time = func.current_timestamp()
-        if history_checkpoints:
-            session.flush()
-        for checkpoint in history_checkpoints or ():
-            try:
-                with session.begin_nested():
-                    if checkpoint.get("coverage_scope") == "current_completed_turn":
-                        if terminal_status != "completed" or any(
-                                unit.get("unit_type") == "human_interaction" for unit in message_units):
-                            continue
-                        checkpoint = _completed_turn_checkpoint(session, parent, checkpoint)
-                    save_history_summary(
-                        conversation_id, user_id, tenant_id, db_session=session, **checkpoint,
-                    )
-            except (HistorySummaryPersistenceError, SQLAlchemyError, ValueError) as exc:
-                logger.warning("Unable to save history checkpoint conversation=%s error=%s",
-                               conversation_id, type(exc).__name__)
-
-        if message_content or any(
-            unit.get("unit_type") not in {HISTORY_SUMMARY_UNIT_TYPE, "history_summary_candidate"}
-            and unit.get("unit_content")
-            for unit in message_units
-        ):
-            _touch_conversation_activity(session, conversation_id, user_id)
-
-        if projection_run_id is not None:
-            session.add(ConversationProjectionReceipt(
-                run_id=projection_run_id,
-                message_id=message_id,
-                tenant_id=tenant_id,
-                payload_sha256=payload_digest,
-                unit_ids={str(index): unit_id for index, unit_id in unit_id_by_index.items()},
-                created_by=user_id,
-                updated_by=user_id,
-            ))
-
-        return unit_id_by_index
-
-
-
-def fail_unfinished_assistant_projection(message_id: int, status: str, user_id: str, *, tenant_id: str) -> None:
-    """Preserve a committed projection if the sender lost the commit response."""
-    from infrastructure.rdb.conversation_state import tenant_membership_matches
-
-    with get_db_session() as session:
-        if not tenant_membership_matches(session, user_id, tenant_id):
-            return
-        session.execute(
-            update(ConversationMessage)
-            .where(
-                ConversationMessage.message_id == message_id,
-                ConversationMessage.created_by == user_id,
-                ConversationMessage.message_role == "assistant",
-                ConversationMessage.status == "streaming",
-                ConversationMessage.delete_flag == "N",
-            )
-            .values(status=status, updated_by=user_id, update_time=func.current_timestamp())
-        )
 
 
 def create_message_unit(
@@ -3048,106 +2580,11 @@ def save_history_summary(
             raise HistorySummaryPersistenceError("conversation is not accessible")
 
     with (get_db_session() if db_session is None else get_db_session(db_session)) as session:
-        owner = session.execute(
-            select(ConversationRecord.conversation_id).where(
-                ConversationRecord.conversation_id == conversation_id,
-                ConversationRecord.created_by == user_id,
-                ConversationRecord.delete_flag == "N",
-            )
-        ).first()
-        if not owner:
-            raise HistorySummaryPersistenceError("conversation is not accessible")
-
-        covered = session.execute(
-            select(
-                ConversationMessage.message_id,
-                ConversationMessage.message_index,
-                ConversationMessage.message_role,
-                ConversationMessage.status,
-            ).where(
-                ConversationMessage.message_id == covered_through_message_id,
-                ConversationMessage.conversation_id == conversation_id,
-                ConversationMessage.delete_flag == "N",
-            )
-        ).first()
-        if not covered or covered.message_role != "assistant" or covered.status != "completed":
-            raise HistorySummaryPersistenceError("coverage must end at a completed assistant message")
-
-        previous_boundary_index = -1
-        if previous_summary_unit_id is not None:
-            previous = session.execute(
-                select(
-                    ConversationMessageUnit.unit_content,
-                    ConversationMessage.message_index,
-                )
-                .join(ConversationMessage, ConversationMessage.message_id == ConversationMessageUnit.message_id)
-                .where(
-                    ConversationMessageUnit.unit_id == int(previous_summary_unit_id),
-                    ConversationMessageUnit.conversation_id == conversation_id,
-                    ConversationMessageUnit.unit_type == HISTORY_SUMMARY_UNIT_TYPE,
-                    ConversationMessageUnit.unit_status == "completed",
-                    ConversationMessageUnit.delete_flag == "N",
-                    ConversationMessage.delete_flag == "N",
-                )
-            ).first()
-            if not previous or not _parse_history_summary_content(previous.unit_content):
-                raise HistorySummaryPersistenceError("previous summary is invalid")
-            previous_boundary_index = previous.message_index
-            if previous_boundary_index >= covered.message_index:
-                raise HistorySummaryPersistenceError("summary coverage must advance")
-
-        incomplete_count = session.scalar(
-            select(func.count())
-            .select_from(ConversationMessage)
-            .where(
-                ConversationMessage.conversation_id == conversation_id,
-                ConversationMessage.message_index > previous_boundary_index,
-                ConversationMessage.message_index <= covered.message_index,
-                ConversationMessage.status != "completed",
-                ConversationMessage.delete_flag == "N",
-            )
+        return save_history_summary_in_session(
+            session, conversation_id, user_id, tenant_id, summary, covered_through_message_id,
+            previous_summary_unit_id, trigger, history_tokens_before, history_tokens_after,
+            compaction_attempts, compaction_trigger_threshold_tokens, compaction_target_tokens,
         )
-        if incomplete_count:
-            raise HistorySummaryPersistenceError("history summaries may cover completed messages only")
-
-        max_index = session.scalar(
-            select(func.max(ConversationMessageUnit.unit_index)).where(
-                ConversationMessageUnit.message_id == covered_through_message_id,
-                ConversationMessageUnit.delete_flag == "N",
-            )
-        )
-        payload: Dict[str, Any] = {
-            "summary": summary,
-            "covered_through_message_id": covered_through_message_id,
-        }
-        if previous_summary_unit_id is not None:
-            payload["previous_summary_unit_id"] = int(previous_summary_unit_id)
-        if trigger:
-            payload["trigger"] = trigger
-        for key, value in {
-            "history_tokens_before": history_tokens_before,
-            "history_tokens_after": history_tokens_after,
-            "compaction_attempts": compaction_attempts,
-            "compaction_trigger_threshold_tokens": compaction_trigger_threshold_tokens,
-            "compaction_target_tokens": compaction_target_tokens,
-        }.items():
-            if value is not None:
-                payload[key] = int(value)
-        row = add_creation_tracking(
-            {
-                "message_id": covered_through_message_id,
-                "conversation_id": conversation_id,
-                "unit_index": (max_index if max_index is not None else -1) + 1,
-                "unit_type": HISTORY_SUMMARY_UNIT_TYPE,
-                "unit_content": json.dumps(payload, ensure_ascii=False),
-                "unit_status": "completed",
-                "delete_flag": "N",
-            },
-            user_id,
-        )
-        return session.execute(
-            insert(ConversationMessageUnit).values(**row).returning(ConversationMessageUnit.unit_id)
-        ).scalar_one()
 
 
 _STOPPED_CONTEXT_NOTE = "上一轮已由用户停止，以下内容为已保存的部分结果。"

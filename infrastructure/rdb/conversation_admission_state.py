@@ -423,3 +423,29 @@ def confirm_admitted_turn(reference: AgentRunReference, user_id: str, tenant_id:
         if row is None:
             return None
         return confirm_turn_in_session(session, conversation, prepared_turn_view(row, session))
+
+
+def read_prepared_turn(reference: AgentRunReference, user_id: str, tenant_id: str) -> PreparedTurn | None:
+    with get_db_session() as session:
+        if (not tenant_membership_matches(session, user_id, tenant_id)
+                or owned_conversation(session, reference.conversation_id, user_id) is None):
+            raise AdmissionScopeError
+        row = session.scalar(pending_prepared_turn(*prepared_turn_scope(reference, user_id, tenant_id)))
+        return prepared_turn_view(row, session) if row is not None else None
+
+
+def close_turn(turn: PreparedTurn, *, failure_status: str | None = None) -> None:
+    with get_db_session() as session:
+        conversation = None
+        if tenant_membership_matches(session, turn.user_id, turn.tenant_id):
+            conversation = owned_conversation(session, turn.reference.conversation_id, turn.user_id, lock=True)
+        close_prepared_turn(
+            session, conversation, turn.reference, turn.user_id, turn.tenant_id, failure_status=failure_status,
+        )
+
+
+def pending_turns(after_run_id: str, limit: int) -> list[PreparedTurn]:
+    admission = ConversationRunAdmission
+    with get_db_session() as session:
+        rows = session.scalars(pending_prepared_turn(admission.run_id > after_run_id).order_by(admission.run_id).limit(limit))
+        return [prepared_turn_view(row, session) for row in rows]

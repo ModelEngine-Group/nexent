@@ -161,7 +161,7 @@ async def test_prepared_run_preserves_stream_mode_and_releases_reservation(monke
 
     assert response.headers["x-request-id"] == "request-123"
     assert response.headers["conversation_id"] == "42"
-    run.assert_awaited_once_with(staged, ACTOR, manager, include_journal_controls=cursor, complete_answer=mode == "complete")
+    run.assert_awaited_once_with(staged, ACTOR, include_journal_controls=cursor, complete_answer=mode == "complete")
     audit, user_id, tenant_id = manager.record_northbound_chat.await_args.args
     assert (audit.operation, audit.reservation_key, audit.metadata, audit.accepted, audit.token_id) == (
         "run_chat", "reserved", {"trace": "test"}, True, 17,
@@ -265,7 +265,7 @@ async def test_created_chat_announces_only_once_and_audit_errors_do_not_break_pr
 
     assert response.headers["conversation_id"] == "42"
     staged.model_copy.assert_called_once_with(update={"created": False})
-    start.assert_awaited_once_with(sentinel.admission, ACTOR, manager,
+    start.assert_awaited_once_with(sentinel.admission, ACTOR,
                                    include_journal_controls=False, complete_answer=True)
     chunks = [part.decode() if isinstance(part, bytes) else part async for part in response.body_iterator]
     assert sum("conversation_created" in part for part in chunks) == 1

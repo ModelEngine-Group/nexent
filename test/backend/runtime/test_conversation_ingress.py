@@ -46,7 +46,7 @@ def services(monkeypatch):
             opening_events=[{"type": "workbench_config_resolved", "content": {"config_version": 3}}],
         )),
         confirm=AsyncMock(return_value=REFERENCE),
-        project_conversation_ingress=AsyncMock(),
+        project=AsyncMock(return_value=True),
     )
 
     async def frames():
@@ -56,6 +56,7 @@ def services(monkeypatch):
     admission = AsyncMock(return_value=REFERENCE)
     resume = AsyncMock(return_value=StreamingResponse(frames(), headers={"X-AgentOS-Run-ID": REFERENCE.run_id}))
     monkeypatch.setattr(conversation_ingress, "AgentOSClient", lambda *args: manager)
+    monkeypatch.setattr(conversation_ingress, "project_conversation", manager.project)
     monkeypatch.setattr(conversation_ingress, "confirm_conversation", manager.confirm)
     monkeypatch.setattr(conversation_ingress, "start_prepared_run", admission)
     monkeypatch.setattr(conversation_ingress, "resume_run", resume)
@@ -72,7 +73,7 @@ async def test_runtime_admits_locally_and_streams_with_existing_public_format(se
     admission.assert_awaited_once_with(SNAPSHOT, ACTOR)
     manager.confirm.assert_awaited_once_with(REFERENCE, ACTOR)
     resume.assert_awaited_once_with(AgentResume(**REFERENCE.model_dump()), ACTOR)
-    manager.project_conversation_ingress.assert_not_awaited()
+    manager.project.assert_not_awaited()
     assert response.headers["conversation_id"] == "42"
     assert response.headers["run_id"] == REFERENCE.run_id
     assert response.headers["X-Workbench-Config-Version"] == "3"
@@ -83,7 +84,7 @@ async def test_runtime_admits_locally_and_streams_with_existing_public_format(se
     assert '{"type":"text","content":"answer"}' in content
     assert "agentos_observer" not in content
     assert "event: agentos_terminal" in content
-    manager.project_conversation_ingress.assert_awaited_once_with(REFERENCE, ACTOR.user_id, ACTOR.tenant_id)
+    manager.project.assert_awaited_once_with(REFERENCE, ACTOR)
 
 
 @pytest.mark.asyncio
@@ -109,7 +110,7 @@ async def test_wrong_confirmed_reference_does_not_open_another_stream(services):
 
     admission.assert_awaited_once()
     resume.assert_not_awaited()
-    manager.project_conversation_ingress.assert_not_awaited()
+    manager.project.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -248,7 +249,7 @@ async def test_prepared_cursorless_resume_preserves_control_headers_when_project
     mocker.patch.object(conversation_ingress, "resolve_cursorless_plan", return_value=CursorlessConversationResume(
         kind="prepared", cursor=AgentResume(**REFERENCE.model_dump()),
     ))
-    manager.project_conversation_ingress.side_effect = RuntimeServiceUnavailableError("offline")
+    manager.project.return_value = False
     public = mocker.patch.object(conversation_ingress, "present_public_resume", return_value=JSONResponse({}))
 
     response = await conversation_ingress.resume_cursorless_conversation(AgentLegacyResume(conversation_id=42), ACTOR)
@@ -257,7 +258,7 @@ async def test_prepared_cursorless_resume_preserves_control_headers_when_project
     assert response.headers["run_id"] == REFERENCE.run_id
     assert response.headers["conversation_id"] == "42"
     assert await public.call_args.kwargs["on_terminal"]() is False
-    manager.project_conversation_ingress.assert_awaited_once_with(REFERENCE, ACTOR.user_id, ACTOR.tenant_id)
+    manager.project.assert_awaited_once_with(REFERENCE, ACTOR)
 
 
 @pytest.mark.asyncio

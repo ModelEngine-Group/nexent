@@ -22,9 +22,7 @@ from contracts.agentos import (
 from contracts.constants.environment import MANAGEMENT_AGENTOS_URL, NEXENT_AGENT_CORE
 from contracts.errors.exceptions import (
     AgentRunConcurrencyExceededError,
-    RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
-    RuntimeUpstreamError,
 )
 from infrastructure.agent_output.agentos_events import (
     present_ephemeral_stream,
@@ -42,6 +40,7 @@ from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavai
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.conversation_confirmation import confirm_conversation
+from runtime.agentos.conversation_projection import project_conversation
 from runtime.agentos.conversation_resume import resolve_cursorless_plan
 from runtime.agentos.ephemeral import open_ephemeral_run
 from runtime.agentos.legacy_resume import resume_legacy_run
@@ -72,27 +71,17 @@ async def _reject_turn(reference, actor):
                        reference.run_id, type(exc).__name__)
 
 
-async def _project_turn(manager, reference, actor):
-    try:
-        await manager.project_conversation_ingress(reference, actor.user_id, actor.tenant_id)
-    except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError) as exc:
-        logger.warning("Deferred terminal conversation projection run_id=%s error=%s",
-                       reference.run_id, type(exc).__name__)
-        return False
-    return True
-
-
 async def open_conversation(payload: CompatibilityConversationRun, actor: ServicePrincipal) -> Response:
     manager = _management_client()
     staged = await manager.prepare_conversation_ingress(payload, actor.user_id, actor.tenant_id)
     if isinstance(staged, Response):
         return staged
 
-    return await open_staged_conversation(staged, actor, manager)
+    return await open_staged_conversation(staged, actor)
 
 
 async def open_staged_conversation(
-    staged, actor, manager, *, include_journal_controls=True, complete_answer=False,
+    staged, actor, *, include_journal_controls=True, complete_answer=False,
 ) -> Response:
     snapshot = staged.snapshot
     reference = AgentRunReference(conversation_id=snapshot.conversation_id, run_id=snapshot.run_id)
@@ -125,7 +114,7 @@ async def open_staged_conversation(
     upstream = await resume_run(cursor, actor)
 
     response = present_public_resume(
-        upstream, cursor, actor.user_id, on_terminal=partial(_project_turn, manager, reference, actor), created=staged.created,
+        upstream, cursor, actor.user_id, on_terminal=partial(project_conversation, reference, actor), created=staged.created,
         opening_events=staged.opening_events, sign_outputs=sign_outputs, agent_core=NEXENT_AGENT_CORE,
         include_journal_controls=include_journal_controls, complete_answer=complete_answer,
     )
@@ -166,11 +155,10 @@ async def resume_cursorless_conversation(payload: AgentLegacyResume, actor: Serv
     if cursor is None or cursor.conversation_id != payload.conversation_id:
         raise RuntimeServiceUnavailableError("Resolved a different conversation run")
     if plan.kind == "prepared":
-        manager = _management_client()
         upstream = await resume_run(cursor, actor)
         reference = AgentRunReference(conversation_id=cursor.conversation_id, run_id=cursor.run_id)
         response = present_public_resume(
-            upstream, cursor, actor.user_id, on_terminal=partial(_project_turn, manager, reference, actor),
+            upstream, cursor, actor.user_id, on_terminal=partial(project_conversation, reference, actor),
             sign_outputs=sign_outputs, agent_core=NEXENT_AGENT_CORE,
         )
         response.headers["conversation_id"] = str(cursor.conversation_id)
