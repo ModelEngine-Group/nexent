@@ -24,6 +24,7 @@ change:
     - frontend/tests/component/agentChatPageDeepLink.test.tsx
     - test/backend/services/test_management_list_contracts.py
     - test/backend/app/test_agent_discovery.py
+    - test/backend/database/test_agent_discovery_queries.py
     - test/backend/database/test_conversation_agent_history_db.py
   affected_features:
     existing: [CHAT-SIDEBAR]

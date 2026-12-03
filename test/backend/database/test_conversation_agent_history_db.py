@@ -111,6 +111,22 @@ def test_group_page_rejects_invalid_limit_and_cursor_before_query(session):
     session.execute.assert_not_called()
 
 
+def test_recent_agent_ids_use_history_activity_and_exclude_other_conversations(session):
+    session.scalars.return_value = [9, 4]
+
+    assert db.list_recent_conversation_agent_ids("reader") == [9, 4]
+
+    statement = session.scalars.call_args.args[0]
+    compiled = statement.compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+    assert "max(coalesce(" in sql
+    assert "GROUP BY nexent.conversation_record_t.agent_id" in sql
+    assert "anon_1.agent_id IS NOT NULL" in sql
+    assert "ORDER BY anon_1.activity_time DESC, anon_1.agent_id DESC" in sql
+    assert "NOT (nexent.conversation_record_t.workbench_config IS NOT NULL OR" in sql
+    assert compiled.params["created_by_1"] == "reader"
+
+
 def test_group_conversation_page_returns_cursor_and_full_pin_snapshot(session):
     activity = datetime(2026, 10, 26, 8, 30)
     session.execute.side_effect = [

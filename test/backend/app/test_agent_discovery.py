@@ -59,3 +59,19 @@ def test_chat_published_lookup_does_not_disclose_an_invisible_agent(mocker, disc
     response = discovery_client.get("/agent/7/published")
     assert response.status_code == 404
     lookup.assert_awaited_once_with(["tenant", ASSET_OWNER_TENANT_ID], "reader", 7)
+
+
+def test_chat_published_lookup_returns_the_agent_in_asset_owner_scope(mocker, discovery_client):
+    mocker.patch(
+        "management.api.agent.agent.get_current_user_info",
+        return_value=("reader", ASSET_OWNER_TENANT_ID, "en"),
+    )
+    agent = {"agent_id": 7, "name": "Research", "current_version_no": 2}
+    lookup = mocker.patch(
+        "management.api.agent.agent.get_published_agent_for_chat", new_callable=AsyncMock, return_value=agent,
+    )
+    response = discovery_client.get("/agent/7/published")
+
+    assert response.status_code == 200
+    assert response.json() == agent
+    lookup.assert_awaited_once_with([ASSET_OWNER_TENANT_ID], "reader", 7)
