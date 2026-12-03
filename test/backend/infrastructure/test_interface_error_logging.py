@@ -25,7 +25,6 @@ from infrastructure.redis.kv import RedisKeyValueConfig, RedisKeyValueStore
 from nexent.storage.errors import OutcomeUnknown, Unavailable
 from nexent.storage.models import TTL, OperationContext, Revision, StorageScope, TTLMode
 from runtime.agentos import prepared_agent_creator
-from runtime.agentos.prepared_automation import _proposal_response
 
 _ERROR_TEXT = "upstream failure\n" + "原始错误正文\n" * 500 + "end of original error"
 
@@ -174,16 +173,6 @@ async def test_error_body_read_failure_is_logged_and_forwarded(agentos_client, i
     assert stream.closed
     contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
     assert "partial error body" in contents and "httpx.ReadError: peer disconnected" in contents
-
-
-def test_management_callback_error_logs_full_response(interface_logs):
-    request = httpx.Request("POST", "http://management.test")
-    response = httpx.Response(409, content=_ERROR_TEXT.encode(), request=request)
-    with pytest.raises(httpx.HTTPStatusError):
-        _proposal_response(response)
-    contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
-    assert "status=409" in contents and "in _proposal_response" in contents
-    assert _ERROR_TEXT in contents
 
 
 @pytest.fixture

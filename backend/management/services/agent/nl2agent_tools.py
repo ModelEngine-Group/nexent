@@ -8,19 +8,25 @@ import re
 import unicodedata
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from fastmcp.server.dependencies import get_http_request
-from nexent.core.agent_names import validate_agent_name
 from pydantic import (
-    BaseModel, ConfigDict, Field, StrictBool, StringConstraints,
-    ValidationError, field_validator, model_validator,
+    BaseModel, ConfigDict, Field,
+    ValidationError, model_validator,
 )
 
 from contracts.errors.exceptions import AgentDraftEditError, UnauthorizedError
 from contracts.nl2agent_resources import MAX_REQUIREMENTS
+from infrastructure.nl2agent_draft_fields import (
+    AgentDraftFields as AgentDraftFields,
+    SaveAgentDraftFieldsError as SaveAgentDraftFieldsError,
+    SaveAgentDraftFieldsInput as SaveAgentDraftFieldsInput,
+    SaveAgentDraftFieldsSuccess as SaveAgentDraftFieldsSuccess,
+    serialize_agent_draft_save_result as _serialize_agent_draft_save_result,
+)
+from infrastructure.nl2agent_tool_scope import NL2AgentToolScope as NL2AgentToolScope
 from infrastructure.nl2agent_tool_config import (
     NL2A_WRAPPER_DESCRIPTION,
     SAVE_AGENT_DRAFT_FIELDS_DESCRIPTION,
@@ -155,16 +161,6 @@ RECOMMEND_RESOURCES_DESCRIPTION = (
 )
 NL2AGENT_MCP_TOOL_META = {"nexent_internal": True}
 MAX_REQUIREMENT_CLARIFICATION_QUESTIONS = 5
-_NL2AGENT_PROMPT_FIELDS = frozenset(
-    {
-        "prompt",
-        "greeting_message",
-        "example_questions",
-    }
-)
-_NL2AGENT_DRAFT_SYNC_FIELDS = frozenset(
-    {"name", "display_name", "description", "enable_protocol_repair_retry", *_NL2AGENT_PROMPT_FIELDS}
-)
 NL2A_SUBTYPES = Literal[
     "requirement_clarification",
     "suggested_resource_installation",
@@ -432,110 +428,6 @@ class SuggestedResourceInstallationPayload(BaseModel):
         return self
 
 
-class AgentDraftFields(BaseModel):
-    """Whitelisted partial fields accepted by the database draft tool."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    name: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
-        default=None,
-        min_length=1,
-        max_length=100,
-        description="A valid Python identifier, not a Python keyword; no fixed suffix is required.",
-    )
-    display_name: str | None = Field(default=None, min_length=1, max_length=100)
-    description: str | None = None
-    enable_protocol_repair_retry: StrictBool | None = None
-    prompt: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
-        default=None,
-        description="Complete Agent instructions: responsibilities, constraints, tool-use rules and necessary few-shot.",
-    )
-    greeting_message: str | None = None
-    example_questions: list[str] | None = Field(
-        default=None, max_length=6, description="Array of suggested question strings; not a newline-delimited string."
-    )
-
-    @field_validator("name")
-    @classmethod
-    def validate_name_as_runtime_identifier(cls, value: str) -> str:
-        """Match backend import and runtime identifier rules without trimming names."""
-        return validate_agent_name(value)
-
-    @model_validator(mode="before")
-    @classmethod
-    def reject_explicit_null(cls, value: Any) -> Any:
-        if isinstance(value, dict):
-            null_fields = [key for key, item in value.items() if item is None]
-            if null_fields:
-                raise ValueError("agent draft fields cannot be null")
-        return value
-
-    @model_validator(mode="after")
-    def reject_empty_patch(self) -> "AgentDraftFields":
-        if not self.model_fields_set:
-            raise ValueError("agent draft fields cannot be empty")
-        return self
-
-
-class SaveAgentDraftFieldsInput(BaseModel):
-    """Frozen input model for existing-draft persistence."""
-
-    model_config = ConfigDict(extra="forbid")
-    agent_id: int = Field(gt=0)
-    fields: AgentDraftFields
-
-
-class SaveAgentDraftFieldsSuccess(BaseModel):
-    """Stable success result returned by save_agent_draft_fields."""
-
-    model_config = ConfigDict(extra="forbid")
-    status: Literal["success"] = "success"
-    agent_id: int = Field(gt=0)
-    created: Literal[False] = False
-    updated_fields: list[str]
-
-    @model_validator(mode="after")
-    def validate_updated_fields(self) -> "SaveAgentDraftFieldsSuccess":
-        if (
-            not self.updated_fields
-            or len(self.updated_fields) != len(set(self.updated_fields))
-            or any(
-                field_name not in _NL2AGENT_DRAFT_SYNC_FIELDS
-                for field_name in self.updated_fields
-            )
-        ):
-            raise ValueError("updated_fields must be non-empty, unique draft fields")
-        return self
-
-
-class SaveAgentDraftFieldsError(BaseModel):
-    """Stable non-sensitive error returned by save_agent_draft_fields."""
-
-    model_config = ConfigDict(extra="forbid")
-    status: Literal["error"] = "error"
-    agent_id: int | None = None
-    created: Literal[False] = False
-    updated_fields: list[str] = Field(default_factory=list)
-    code: Literal[
-        "invalid_agent_fields",
-        "policy_clarification_required",
-        "resource_confirmation_required",
-        "agent_not_found",
-        "agent_not_draft",
-        "agent_deleted",
-        "agent_read_only",
-        "agent_context_mismatch",
-        "draft_save_failed",
-        "agent_name_already_set",
-        "agent_name_duplicate",
-        "agent_display_name_immutable",
-        "draft_fields_incomplete",
-        "prompt_fields_incomplete",
-        "unauthorized",
-    ]
-    retryable: bool
-
-
 class RequirementClarificationOption(BaseModel):
     """One selectable answer in a clarification question."""
 
@@ -693,17 +585,6 @@ from infrastructure.nl2agent_tool_config import create_nl2agent_mcp_tool_configs
 
 class AgentContextMismatchError(Exception):
     """The model supplied an Agent ID that conflicts with trusted run context."""
-
-
-@dataclass(frozen=True)
-class NL2AgentToolScope:
-    agent_id: int
-    user_id: str
-    tenant_id: str
-    policy_clarification: bool
-    run_id: str = ""
-    conversation_id: str = ""
-    resource_pending: bool = False
 
 
 _tool_scope: ContextVar[NL2AgentToolScope | None] = ContextVar("nl2agent_tool_scope", default=None)
@@ -1123,48 +1004,6 @@ async def nl2a_wrapper(
     )
 
 
-def _serialize_agent_draft_save_result(
-    result: SaveAgentDraftFieldsSuccess | SaveAgentDraftFieldsError,
-    attempted_fields: list[str] | None = None,
-) -> str:
-    payload = result.model_dump(mode="json")
-    serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    if isinstance(result, SaveAgentDraftFieldsSuccess):
-        state_payload = {
-            "event": "agent_draft_fields_saved",
-            "agent_id": result.agent_id,
-            "updated_fields": payload["updated_fields"],
-        }
-        state = json.dumps(
-            state_payload,
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-        return f"{serialized}\n<nl2a_state>{state}</nl2a_state>"
-
-    prompt_fields = sorted(
-        set(attempted_fields or [])
-        & _NL2AGENT_PROMPT_FIELDS
-    )
-    if (
-        isinstance(result, SaveAgentDraftFieldsError)
-        and isinstance(result.agent_id, int)
-        and result.agent_id > 0
-        and prompt_fields
-    ):
-        state = json.dumps(
-            {
-                "event": "prompt_generation_failed",
-                "agent_id": result.agent_id,
-                "failed_fields": prompt_fields,
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-        return f"{serialized}\n<nl2a_state>{state}</nl2a_state>"
-    return serialized
-
-
 async def save_agent_draft_fields(
     agent_id: int,
     fields: dict[str, Any],
@@ -1199,7 +1038,6 @@ async def save_agent_draft_fields(
 
     try:
         from management.services.agent.nl2agent import (
-            Nl2AgentCompletionError,
             Nl2AgentDraftSaveError,
             save_agent_draft_fields_impl,
         )

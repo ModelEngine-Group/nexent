@@ -5,30 +5,22 @@
 import asyncio
 import hashlib
 import json
-from dataclasses import dataclass
 from uuid import uuid4
 
 from nexent.core.agents.context import ContextItemInput, ContextItemType
 from nexent.core.concurrency import run_blocking
 
 from management.db.agent.repository import agent_draft_operation_lock, update_agent_draft_fields
+from infrastructure.redis.nl2agent_prompt_state import (
+    PromptScope as PromptScope,
+    prompt_key as _key,
+    require_no_pending as _require_no_pending,
+)
 from services.nl2agent_state_service import (
     ResourceScope, ResourceStateError, read_resource_state, update_resource_state,
 )
 
 
-@dataclass(frozen=True)
-class PromptScope(ResourceScope):
-    suffix: str = "pending"
-
-    @property
-    def key(self):
-        return super().key.replace("nl2agent:resources:", "nl2agent:prompts:") + ":" + self.suffix
-
-
-def _key(scope, suffix="pending"):
-    return PromptScope(scope.tenant_id, scope.user_id, scope.agent_id,
-                       scope.conversation_id, scope.run_id, suffix)
 
 
 def revision(value):
@@ -300,7 +292,4 @@ async def _apply_action(scope, action, data, *, resume_confirmation=False):
 
 
 async def require_no_pending(scope):
-    state = await read_resource_state(_key(scope))
-    if (state and state.get("conversation_id") == scope.conversation_id
-            and state.get("status") in {"pending", "applying"}):
-        raise ResourceStateError("prompt_confirmation_required")
+    return await _require_no_pending(scope, read_state=read_resource_state)

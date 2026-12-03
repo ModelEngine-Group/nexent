@@ -29,6 +29,7 @@ from nexent.core.agents.context.authorized_input import build_authorized_context
 from nexent.core.utils.observer import MessageObserver, ProcessType
 from runtime.adapters.nexent.factory import build_run_info
 from runtime.agentos.creator_context import apply_creator_budget
+from runtime.agentos.nl2agent_draft_tools import handles_draft_tool, invoke_draft_tool
 from runtime.agentos.prepared_attachments import materialize_evaluation_input
 from runtime.agentos.prepared_evaluation import _materialize_model
 
@@ -74,6 +75,8 @@ def _invoke_tool(run_id, actor, tool, agent_id, **arguments):
     body = call.model_dump_json().encode()
     if len(body) > MAX_REQUEST_BYTES:
         raise ValueError("NL2Agent tool arguments are too large")
+    if handles_draft_tool(call):
+        return invoke_draft_tool(call, actor)
     token = sign_call(operation, body, actor)
     try:
         with httpx.Client(timeout=_TIMEOUT, trust_env=False, follow_redirects=False) as client:

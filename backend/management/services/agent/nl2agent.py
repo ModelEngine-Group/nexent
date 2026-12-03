@@ -15,6 +15,14 @@ from rapidfuzz import fuzz
 from contracts.constants.environment import ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.exceptions import AgentDraftEditError
 from contracts.tool import ToolSourceEnum
+from infrastructure.nl2agent_draft_validation import (
+    AGENT_DRAFT_FIELD_ORDER,
+    Nl2AgentCompletionError as Nl2AgentCompletionError,
+    Nl2AgentDraftSaveError as Nl2AgentDraftSaveError,
+    ordered_updated_fields,
+    validate_draft_completion,
+    validate_draft_patch,
+)
 from management.db.agent.repository import query_all_agent_info_by_tenant_id, update_agent_draft_fields
 from management.db.skill.repository import query_enabled_skill_instances
 from management.db.tool.repository import query_all_enabled_tool_instances, query_all_tools
@@ -23,7 +31,6 @@ from management.services.agent.runtime_inputs import runtime_input_contract as _
 from management.services.knowledge_base.recommendation import (
     MANAGED_KNOWLEDGE_NAMES, load_visible_knowledge, merge_selection, rank_knowledge, selection_values,
 )
-from nexent.core.agent_names import validate_agent_name
 from nexent.core.concurrency import run_blocking
 from management.services.agent.nl2agent_tools import (
     AgentDraftFields,
@@ -64,40 +71,6 @@ def _is_nl2agent_recommendable_tool(name: str) -> bool:
 STRONG_RESOURCE_SCORE = 0.65
 MINIMUM_RESOURCE_SCORE = 0.50
 UNINSTALLED_SOURCE_PAGE_SIZE = 100
-AGENT_DRAFT_FIELD_ORDER = (
-    "name",
-    "display_name",
-    "description",
-    "enable_protocol_repair_retry",
-    "prompt",
-    "greeting_message",
-    "example_questions",
-)
-_WORKBENCH_DRAFT_NAME = re.compile(r"Workbench Draft [a-z0-9]+-[a-z0-9]{6}\Z")
-
-
-class Nl2AgentDraftSaveError(Exception):
-    """Stable service error consumed by the MCP boundary."""
-
-    def __init__(self, code: str, retryable: bool = False):
-        super().__init__(code)
-        self.code = code
-        self.retryable = retryable
-
-
-class Nl2AgentCompletionError(Exception):
-    """Stable persisted-state validation failure at generation completion."""
-
-    def __init__(self, code: str, failed_fields: list[str] | None = None):
-        super().__init__(code)
-        self.code = code
-        self.failed_fields = failed_fields or []
-
-
-def _ordered_updated_fields(fields: AgentDraftFields) -> list[str]:
-    return [name for name in AGENT_DRAFT_FIELD_ORDER if name in fields.model_fields_set]
-
-
 def _update_agent_draft_from_fields(
     agent_id: int,
     fields: AgentDraftFields,
@@ -113,24 +86,13 @@ def _update_agent_draft_from_fields(
     except AgentDraftEditError as exc:
         raise Nl2AgentDraftSaveError(exc.code) from exc
 
-    patch = fields.model_dump(mode="python", exclude_unset=True)
-    generated_name = patch.get("name")
-    if "display_name" in patch and not (
-        generated_name is not None
-        and not str(draft.get("name") or "").strip()
-        and not str(draft.get("description") or "").strip()
-        and _WORKBENCH_DRAFT_NAME.fullmatch(str(draft.get("display_name") or ""))
-    ):
-        raise Nl2AgentDraftSaveError("agent_display_name_immutable")
-    if generated_name is not None:
-        if str(draft.get("name") or "").strip():
-            raise Nl2AgentDraftSaveError("agent_name_already_set")
-        if any(
-            agent.get("agent_id") != agent_id
-            and agent.get("name") == generated_name
+    def name_taken(name):
+        return any(
+            agent.get("agent_id") != agent_id and agent.get("name") == name
             for agent in query_all_agent_info_by_tenant_id(tenant_id)
-        ):
-            raise Nl2AgentDraftSaveError("agent_name_duplicate", retryable=True)
+        )
+
+    patch = validate_draft_patch(draft, fields, name_taken)
     try:
         rowcount = update_agent_draft_fields(
             agent_id=agent_id,
@@ -147,7 +109,7 @@ def _update_agent_draft_from_fields(
         "status": "success",
         "agent_id": agent_id,
         "created": False,
-        "updated_fields": _ordered_updated_fields(fields),
+        "updated_fields": ordered_updated_fields(fields),
     }
 
 
@@ -1449,31 +1411,4 @@ async def validate_agent_generation_complete_impl(
         tenant_id=tenant_id,
         user_id=user_id,
     )
-    name = draft.get("name")
-    try:
-        validate_agent_name(name)
-    except ValueError as exc:
-        raise Nl2AgentCompletionError("draft_fields_incomplete", ["name"]) from exc
-    description = draft.get("description")
-    if not isinstance(description, str) or not description.strip():
-        raise Nl2AgentCompletionError("draft_fields_incomplete", ["description"])
-
-    required_prompt_fields = ["prompt", "greeting_message"]
-    missing_prompts = [
-        field_name
-        for field_name in required_prompt_fields
-        if not isinstance(draft.get(field_name), str)
-        or not draft[field_name].strip()
-    ]
-    example_questions = draft.get("example_questions")
-    if (
-        not isinstance(example_questions, list)
-        or not example_questions
-        or any(not isinstance(item, str) or not item.strip() for item in example_questions)
-    ):
-        missing_prompts.append("example_questions")
-    if missing_prompts:
-        raise Nl2AgentCompletionError(
-            "prompt_fields_incomplete",
-            missing_prompts,
-        )
+    validate_draft_completion(draft)
