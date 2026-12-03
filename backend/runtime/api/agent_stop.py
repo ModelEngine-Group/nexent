@@ -6,23 +6,16 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from backend.http.client import create_httpx_client
-from contracts.agentos import (
-    RUN_ID_PATTERN,
-    AgentStop,
-    CompatibilityStop,
-    CreatorRunStop,
-    DebugRunReference,
-)
-from contracts.constants.environment import MANAGEMENT_AGENTOS_URL
-from contracts.errors.exceptions import (
-    RuntimeServiceTimeoutError,
-    RuntimeServiceUnavailableError,
-    RuntimeUpstreamError,
-)
+from redis.exceptions import RedisError, TimeoutError as RedisTimeout
+from sqlalchemy.exc import SQLAlchemyError
+
+from contracts.agentos import RUN_ID_PATTERN, AgentStop, CompatibilityStop, DebugRunReference
 from gateway.identity.context import trusted_identity
-from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.rdb.conversation_state import conversation_belongs_to
+from infrastructure.redis.run_state import creator_runtime_state_service
+from nexent.core.concurrency import run_blocking
+from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.resume import find_active, stop_run
 
 router = APIRouter(prefix="/agent")
@@ -74,18 +67,18 @@ async def stop_conversation(
 
 
 async def _stop_legacy_creator(conversation_id, generation, actor):
-    client = AgentOSClient(MANAGEMENT_AGENTOS_URL, create_httpx_client)
     try:
-        result = await client.stop_creator_run(
-            CreatorRunStop(conversation_id=conversation_id, generation=generation),
-            actor.user_id, actor.tenant_id,
+        owned = await run_blocking(
+            "creator-stop-owner", conversation_belongs_to, conversation_id, user_id=actor.user_id,
+            tenant_id=actor.tenant_id, lane="control-io", owner="runtime",
         )
-    except RuntimeServiceTimeoutError as exc:
-        raise HTTPException(status_code=504, detail="Management service timed out") from exc
-    except RuntimeUpstreamError as exc:
-        if exc.status_code == 404:
-            raise HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"}) from exc
-        raise HTTPException(status_code=503, detail="Management service is unavailable") from exc
-    except RuntimeServiceUnavailableError as exc:
-        raise HTTPException(status_code=503, detail="Management service is unavailable") from exc
-    return result.cancellation_requested
+        if not owned:
+            raise HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"})
+        return await run_blocking(
+            "creator-stop", creator_runtime_state_service.cancel_creator_run,
+            actor.user_id, conversation_id, generation, lane="control-io", owner="runtime",
+        )
+    except RedisTimeout as exc:
+        raise HTTPException(status_code=504, detail="Creator state timed out") from exc
+    except (SQLAlchemyError, RedisError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+        raise HTTPException(status_code=503, detail="Creator state is unavailable") from exc

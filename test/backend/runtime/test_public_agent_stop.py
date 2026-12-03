@@ -5,6 +5,8 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from redis.exceptions import RedisError, TimeoutError as RedisTimeout
+from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.agentos import (
     AgentActiveRun,
@@ -12,7 +14,6 @@ from contracts.agentos import (
     CompatibilityStop,
     DebugRunReference,
 )
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.api import agent_stop
 
@@ -100,16 +101,37 @@ def test_requires_session_identity(client, monkeypatch, kind):
     stop.assert_not_awaited()
 
 
-@pytest.mark.parametrize(("error", "status"), [
-    (RuntimeServiceTimeoutError("Timeout"), 504),
-    (RuntimeUpstreamError(status_code=404, content=b"", headers={}), 404),
-    (RuntimeUpstreamError(status_code=401, content=b"service-only", headers={}), 503),
+@pytest.mark.parametrize(("failure", "status"), [
+    (False, 404),
+    (SQLAlchemyError("database-only"), 503),
+    (RedisTimeout("redis-only"), 504),
+    (RedisError("redis-only"), 503),
 ])
-def test_management_service_failures_are_mapped(client, monkeypatch, error, status):
-    creator = AsyncMock(side_effect=error)
-    monkeypatch.setattr(agent_stop.AgentOSClient, "stop_creator_run", creator)
+def test_creator_stop_checks_ownership_and_maps_store_failure(client, monkeypatch, failure, status):
+    control_io = AsyncMock(side_effect=[failure] if failure is False or isinstance(failure, SQLAlchemyError)
+                           else [True, failure])
+    find = AsyncMock()
+    monkeypatch.setattr(agent_stop, "run_blocking", control_io)
+    monkeypatch.setattr(agent_stop, "find_active", find)
 
     response = client.get("/agent/stop/42")
 
     assert response.status_code == status
-    assert "service-only" not in response.text
+    assert "-only" not in response.text
+    assert control_io.await_args_list[0].args == ("creator-stop-owner", agent_stop.conversation_belongs_to, 42)
+    assert control_io.await_args_list[0].kwargs["tenant_id"] == ACTOR.tenant_id
+    assert control_io.await_count == (2 if isinstance(failure, RedisError) else 1)
+    find.assert_not_awaited()
+
+
+def test_numeric_stop_signals_legacy_creator_without_http(client, monkeypatch):
+    control_io = AsyncMock(side_effect=[True, True])
+    monkeypatch.setattr(agent_stop, "run_blocking", control_io)
+
+    response = client.get("/agent/stop/42", params={"generation": RUN_ID})
+
+    assert response.status_code == 200
+    assert response.json()["cancellation_requested"] is True
+    assert control_io.await_args.args == (
+        "creator-stop", agent_stop.creator_runtime_state_service.cancel_creator_run, ACTOR.user_id, 42, RUN_ID,
+    )
