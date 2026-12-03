@@ -5205,6 +5205,7 @@
   "agentRepository.copy.skillDuplicate.message": "请为每个冲突的 Skill 选择处理方式：",
   "agentRepository.copy.skillDuplicate.rename": "安装为新技能",
   "agentRepository.copy.skillDuplicate.renameTarget": "新名称：{{name}}",
+  "agentRepository.copy.missingSuggestedName": "请刷新导入预检获取新名称，或使用现有资源。",
   "agentRepository.copy.skillDuplicate.useExisting": "使用本地同名技能",
   "repository.mine.applyModal.sharedFields": "选择要共享的配置信息",
   "tenantResources.tabs.apiKeys": "API Key",

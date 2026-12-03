@@ -5267,6 +5267,7 @@
   "agentRepository.copy.skillDuplicate.message": "Choose how to handle each conflicting skill:",
   "agentRepository.copy.skillDuplicate.rename": "Install as new skill",
   "agentRepository.copy.skillDuplicate.renameTarget": "New name: {{name}}",
+  "agentRepository.copy.missingSuggestedName": "Refresh the import precheck for a new name, or use the existing resource.",
   "agentRepository.copy.skillDuplicate.useExisting": "Use existing local skill",
   "repository.mine.applyModal.sharedFields": "Select configuration to share",
   "tenantResources.tabs.apiKeys": "API Key",
