@@ -1,12 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Input, output, and error contracts shared by Creator resource tools."""
 
+import json
 import unicodedata
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
-
 from contracts.nl2agent_resources import MAX_REQUIREMENTS
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 MAX_RESOURCE_REQUIREMENTS_PER_SEARCH = MAX_REQUIREMENTS
 
@@ -240,3 +240,184 @@ def _dump_resource_search_input_error(error: ValidationError) -> dict[str, Any]:
             "max_requirements": MAX_RESOURCE_REQUIREMENTS_PER_SEARCH,
         }
     return _dump_resource_tool_error("invalid_requirements", retryable=False)
+
+
+MAX_REQUIREMENT_CLARIFICATION_QUESTIONS = 5
+NL2A_SUBTYPES = Literal[
+    "requirement_clarification",
+    "suggested_resource_installation",
+    "installed_resource_binding",
+]
+
+INSTALLED_RESOURCE_SOURCES = frozenset(
+    {"LOCAL_TOOL", "MCP_TOOL", "INSTALLED_SKILL"}
+)
+UNINSTALLED_RESOURCE_SOURCES = frozenset(
+    {
+        "NEXENT_OFFICIAL_SKILL",
+        "TENANT_SKILL_REPOSITORY",
+        "TENANT_MCP_REPOSITORY",
+    }
+)
+
+
+class InstalledResourceBindingPayload(BaseModel):
+    """Verified NL2A payload for the installed-resource binding card."""
+
+    model_config = ConfigDict(extra="forbid")
+    subtype: Literal["installed_resource_binding"] = "installed_resource_binding"
+    agent_id: int = Field(gt=0)
+    resources: list[RecommendedResource] = Field(max_length=12)
+
+    @model_validator(mode="after")
+    def validate_installed_sources(self) -> "InstalledResourceBindingPayload":
+        if any(
+            resource.candidate.source not in INSTALLED_RESOURCE_SOURCES
+            or resource.installation_options
+            for resource in self.resources
+        ):
+            raise ValueError("binding resources must already be installed")
+        return self
+
+
+class SuggestedResourceInstallationPayload(BaseModel):
+    """Verified NL2A payload for the per-resource installation card."""
+
+    model_config = ConfigDict(extra="forbid")
+    subtype: Literal["suggested_resource_installation"] = (
+        "suggested_resource_installation"
+    )
+    agent_id: int = Field(gt=0)
+    resources: list[RecommendedResource] = Field(min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def validate_installable_sources(
+        self,
+    ) -> "SuggestedResourceInstallationPayload":
+        if any(
+            resource.candidate.source not in UNINSTALLED_RESOURCE_SOURCES
+            or not resource.installation_options
+            for resource in self.resources
+        ):
+            raise ValueError("installation resources must be installable")
+        return self
+
+
+class RequirementClarificationOption(BaseModel):
+    """One selectable answer in a clarification question."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    option_id: str = Field(min_length=1, max_length=100)
+    label: str = Field(min_length=1, max_length=300)
+
+
+class RequirementClarificationQuestion(BaseModel):
+    """One schema-driven clarification question rendered by the old frontend."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    question_id: str = Field(min_length=1, max_length=100)
+    question_type: Literal["single_choice", "multiple_choice", "text"]
+    title: str = Field(min_length=1, max_length=500)
+    required: bool = True
+    options: list[RequirementClarificationOption] = Field(default_factory=list)
+    allow_other: bool = True
+    other_input_expanded: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def apply_question_type_defaults(cls, value: Any) -> Any:
+        if isinstance(value, dict) and value.get("question_type") == "text":
+            normalized = dict(value)
+            normalized.setdefault("allow_other", False)
+            normalized.setdefault("other_input_expanded", False)
+            return normalized
+        return value
+
+    @model_validator(mode="after")
+    def validate_options(self) -> "RequirementClarificationQuestion":
+        if self.question_type == "text":
+            if self.options:
+                raise ValueError("text clarification questions cannot have options")
+            if self.allow_other or self.other_input_expanded:
+                raise ValueError(
+                    "text clarification questions cannot allow other answers"
+                )
+        elif not self.options:
+            raise ValueError("choice clarification questions require options")
+        elif not self.allow_other or not self.other_input_expanded:
+            raise ValueError(
+                "choice clarification questions require expanded other input"
+            )
+        return self
+
+
+class RequirementClarificationPayload(BaseModel):
+    """NL2A payload for the PR1 clarification card."""
+
+    model_config = ConfigDict(extra="forbid")
+    subtype: Literal["requirement_clarification"] = "requirement_clarification"
+    agent_id: int = Field(gt=0)
+    questions: list[RequirementClarificationQuestion] = Field(
+        min_length=1,
+        max_length=MAX_REQUIREMENT_CLARIFICATION_QUESTIONS,
+    )
+
+
+def build_nl2a_wrapper(
+    subtype: NL2A_SUBTYPES,
+    agent_id: int,
+    resource_result: dict[str, Any] | RecommendResourcesOutput | None = None,
+    questions: list[RequirementClarificationQuestion] | None = None,
+) -> str:
+    """Fill the JSON template selected by subtype and return its wrapper."""
+
+    if subtype == "requirement_clarification":
+        if questions is None:
+            raise ValueError("requirement_clarification requires questions")
+        output = RequirementClarificationPayload(
+            agent_id=agent_id,
+            questions=questions,
+        ).model_dump(mode="json")
+    elif subtype in {
+        "suggested_resource_installation",
+        "installed_resource_binding",
+    }:
+        if agent_id is None or resource_result is None:
+            raise ValueError(
+                f"{subtype} requires agent_id and resource_result"
+            )
+        verified = RecommendResourcesOutput.model_validate(resource_result)
+        if subtype == "installed_resource_binding" and not verified.resources:
+            return json.dumps(
+                {
+                    "status": "success",
+                    "subtype": subtype,
+                    "agent_id": agent_id,
+                    "binding_required": False,
+                    "resources": [],
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        payload_model = (
+            SuggestedResourceInstallationPayload
+            if subtype == "suggested_resource_installation"
+            else InstalledResourceBindingPayload
+        )
+        output = payload_model(
+            agent_id=agent_id, resources=verified.resources
+        ).model_dump(mode="json")
+    else:
+        raise ValueError(f"unsupported nl2a subtype: {subtype}")
+
+    return _serialize_nl2a_payload(output)
+
+
+def _serialize_nl2a_payload(output: BaseModel | dict[str, Any]) -> str:
+    payload = (
+        output.model_dump(mode="json")
+        if isinstance(output, BaseModel)
+        else output
+    )
+    serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return f"<nl2a>\n{serialized}\n</nl2a>\nNL2A payload generated."

@@ -21,6 +21,7 @@ from contracts.nl2agent_resource_tools import (
     SearchInstalledResourcesInput,
     _dump_resource_search_input_error,
     _dump_resource_tool_error,
+    build_nl2a_wrapper,
 )
 from nexent.core.concurrency import ManagedTaskSpec, run_blocking
 from pydantic import ValidationError
@@ -60,6 +61,7 @@ from infrastructure.rdb.nl2agent_configuration import (
     save_draft_configuration,
 )
 from infrastructure.rdb.nl2agent_drafts import (
+    authorize_creator_draft,
     save_creator_draft_fields,
     validate_creator_draft_completion,
 )
@@ -71,6 +73,7 @@ _TIMEOUT_SECONDS = 180
 
 
 _ARGUMENTS = {
+    "wrapper": ({"subtype"}, {"questions", "resource_result"}),
     "search_installed_resources": ({"requirements"}, set()),
     "validate_agent_generation_complete": (set(), set()),
     "save_agent_draft_fields": ({"fields"}, set()),
@@ -81,6 +84,8 @@ _ARGUMENTS = {
 
 
 def handles_draft_tool(call: NL2AgentToolCall) -> bool:
+    if call.tool == "wrapper":
+        return call.arguments.get("subtype") == "requirement_clarification"
     if call.tool in {"read_agent_configuration", "save_agent_configuration"}:
         section = call.arguments.get("section")
         return isinstance(section, str) and (section in DIRECT_SECTIONS or section in {"collaborators", "tags"})
@@ -265,6 +270,23 @@ async def _search_installed_resources(scope: NL2AgentToolScope, requirements) ->
         return _dump_resource_tool_error("resource_search_failed", retryable=True)
 
 
+async def _clarification_card(scope: NL2AgentToolScope, arguments: dict) -> dict | str:
+    try:
+        await _draft_io("nl2agent-clarification-draft", authorize_creator_draft,
+                        scope.agent_id, scope.tenant_id, scope.user_id)
+    except AgentDraftEditError as exc:
+        return _error(exc.code)
+    except (PermissionError, UnauthorizedError):
+        return _error("unauthorized")
+
+    output = build_nl2a_wrapper(agent_id=scope.agent_id, **arguments)
+    converted = extract_nl2agent_receipt(output, scope.run_id, scope.conversation_id, card=True)
+    if converted is None:
+        return output
+    content, meta = converted
+    return _tool_result(content, meta)
+
+
 async def execute_draft_tool(call: NL2AgentToolCall, actor: ServicePrincipal) -> dict | str | None:
     if not handles_draft_tool(call):
         raise ValueError("Unsupported local NL2Agent draft operation")
@@ -274,6 +296,8 @@ async def execute_draft_tool(call: NL2AgentToolCall, actor: ServicePrincipal) ->
     scope = await _draft_io("nl2agent-tool-grant", load_nl2agent_tool_grant, call, actor)
     if scope is None:
         return None
+    if call.tool == "wrapper":
+        return await _clarification_card(scope, call.arguments)
     if call.tool in {"read_agent_configuration", "save_agent_configuration"}:
         return await _configuration_tool(scope, call)
     if call.tool == "search_installed_resources":

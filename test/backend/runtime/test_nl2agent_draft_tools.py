@@ -74,6 +74,38 @@ def test_bound_save_dispatches_locally_without_http(mocker):
 
 
 @pytest.mark.asyncio
+async def test_clarification_card_uses_local_draft_permission_and_scoped_receipt(mocker, draft_io):
+    authorize = mocker.patch.object(tools, "authorize_creator_draft")
+    arguments = {
+        "subtype": "requirement_clarification",
+        "questions": [{"question_id": "scope", "question_type": "text", "title": "What should it cover?"}],
+    }
+    call = NL2AgentToolCall(run_id=RUN_ID, agent_id=7, tool="wrapper", arguments=arguments)
+    assert tools.handles_draft_tool(call)
+
+    result = await tools.execute_draft_tool(call, ACTOR)
+    authorize.assert_called_once_with(7, "tenant", "owner")
+    receipt = result["meta"][NL2AGENT_RECEIPT_KEY]
+    assert (receipt["run_id"], receipt["conversation_id"]) == (RUN_ID, "42")
+    assert receipt["payload"]["agent_id"] == 7
+    assert receipt["payload"]["questions"][0]["allow_other"] is False
+
+    authorize.side_effect = AgentDraftEditError("agent_read_only")
+    assert json.loads(await tools.execute_draft_tool(call, ACTOR))["code"] == "agent_read_only"
+
+
+def test_clarification_wrapper_routes_locally_without_http(mocker):
+    local = mocker.patch.object(prepared_agent_creator, "invoke_draft_tool", return_value="local")
+    network = mocker.patch.object(prepared_agent_creator.httpx, "Client")
+    result = prepared_agent_creator._invoke_tool(
+        RUN_ID, ACTOR, "wrapper", 7, subtype="requirement_clarification", questions=[],
+    )
+    assert result == "local"
+    assert local.call_args.args[0].arguments["subtype"] == "requirement_clarification"
+    network.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_read_and_propose_use_the_same_authorized_creator_scope(mocker, draft_io):
     read_context = mocker.patch.object(tools, "read_generation_context", return_value={
         "status": "success", "type": "nl2agent_verified_state",
