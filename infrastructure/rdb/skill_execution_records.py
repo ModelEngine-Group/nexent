@@ -127,3 +127,33 @@ def read_bound_skills(agent_id: int, version_no: int, tenant_id: str) -> list[di
              "config": {**(defaults or {}), **(overrides or {})}}
             for instance_id, skill_id, name, description, defaults, overrides in session.execute(statement)
         ]
+
+
+def read_tool_skill_pairs(agent_id: int, version_no: int, tenant_id: str) -> list[tuple[dict, dict]]:
+    """Load skill tool dependencies from enabled tenant or platform-bound skill instances."""
+    from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+    from infrastructure.rdb.client import get_db_session
+
+    statement = select(
+        SkillInstance.config_values, SkillInfo.skill_id, SkillInfo.skill_name, SkillInfo.config_values,
+        SkillToolRelation.tool_id,
+    ).join(
+        SkillInfo, (SkillInfo.skill_id == SkillInstance.skill_id) &
+        (SkillInfo.tenant_id == SkillInstance.tenant_id) & (SkillInfo.delete_flag != "Y"),
+    ).outerjoin(SkillToolRelation, SkillToolRelation.skill_id == SkillInfo.skill_id).where(
+        SkillInstance.agent_id == agent_id,
+        SkillInstance.version_no == version_no,
+        SkillInstance.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)),
+        SkillInstance.enabled.is_(True),
+        SkillInstance.delete_flag != "Y",
+    ).add_columns(SkillInstance.skill_instance_id)
+    pairs = {}
+    with get_db_session() as session:
+        for overrides, skill_id, name, config, tool_id, instance_id in session.execute(statement):
+            _, skill = pairs.setdefault(instance_id, (
+                {"config_values": overrides},
+                {"skill_id": skill_id, "name": name, "config_values": config, "tool_ids": []},
+            ))
+            if tool_id is not None:
+                skill["tool_ids"].append(tool_id)
+    return list(pairs.values())

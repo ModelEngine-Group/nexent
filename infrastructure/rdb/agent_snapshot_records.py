@@ -7,7 +7,7 @@ from sqlalchemy import or_
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import AgentNotFoundError
-from infrastructure.rdb.agent_record import AgentInfo
+from infrastructure.rdb.agent_record import AgentInfo, AgentRelation
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 
@@ -67,3 +67,26 @@ def query_current_version_no(
             .first()
         )
         return agent.current_version_no if agent else None
+
+
+def read_child_agent_relations(
+    agent_id: int, tenant_id: str, version_no: int = 0, *,
+    relation=AgentRelation, sessions=get_db_session, serialize=as_dict,
+) -> list[dict]:
+    """Load exactly the parent's scoped child bindings, including version pins."""
+    with sessions() as session:
+        rows = session.query(relation).filter(
+            relation.parent_agent_id == agent_id,
+            relation.tenant_id == tenant_id,
+            relation.version_no == version_no,
+            relation.delete_flag != "Y",
+        ).all()
+        return [serialize(row) for row in rows]
+
+
+def resolve_child_agent_version(
+    agent_id: int, pinned: int | None, tenant_id: str, *, current_version=query_current_version_no,
+) -> int:
+    if pinned is not None:
+        return pinned
+    return current_version(agent_id=agent_id, tenant_id=tenant_id) or 0

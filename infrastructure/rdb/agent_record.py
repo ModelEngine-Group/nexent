@@ -102,3 +102,25 @@ class AgentInfo(TableBase):
     greeting_message = Column(Text, doc="Agent greeting message displayed on chat initial screen")
     example_questions = Column(JSONB, doc="List of example questions for starting a conversation with this agent")
     icon_url = Column(String(1024), doc="Object storage key for the agent icon")
+
+
+class AgentRelation(TableBase):
+    """
+    Agent parent-child relationship table
+    Primary key: (relation_id, version_no)
+    """
+    __tablename__ = "ag_agent_relation_t"
+    __table_args__ = {"schema": SCHEMA}
+
+    relation_id = Column(Integer, Sequence("ag_agent_relation_t_relation_id_seq", schema=SCHEMA),
+                         primary_key=True, nullable=False, doc="Relationship ID, primary key")
+    version_no = Column(Integer, primary_key=True, default=0, nullable=False,
+                        doc="Version number. 0 = draft/editing state, >=1 = published snapshot")
+    selected_agent_id = Column(
+        Integer, doc="Selected agent ID")
+    parent_agent_id = Column(Integer, doc="Parent agent ID")
+    tenant_id = Column(String(100), doc="Tenant ID")
+    selected_agent_version_no = Column(
+        Integer, nullable=True,
+        doc="Pinned version of selected_agent_id. NULL = runtime fallback to child current_version_no",
+    )

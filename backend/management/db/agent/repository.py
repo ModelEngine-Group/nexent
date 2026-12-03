@@ -1,13 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from infrastructure.rdb.orm import as_dict, filter_property
-from contracts.errors.exceptions import AgentNotFoundError, TenantResourceLimitError
 import logging
 from contextlib import contextmanager
 from typing import List, Optional, Sequence, Tuple
 from sqlalchemy import String, and_, cast, func, or_, text, tuple_, update
 from sqlalchemy.orm import aliased
 
+from infrastructure.rdb.agent_snapshot_records import read_child_agent_relations, resolve_child_agent_version
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id as search_agent_info_by_agent_id
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict, filter_property
@@ -198,24 +197,9 @@ def query_sub_agents_id_list(main_agent_id: int, tenant_id: str, version_no: int
 
 
 def query_sub_agent_relations(main_agent_id: int, tenant_id: str, version_no: int = 0) -> List[dict]:
-    """
-    Query sub-agent relations by main agent id, including pinned version info.
-    Default version_no=0 queries the draft version.
-
-    Args:
-        main_agent_id: Parent agent ID
-        tenant_id: Tenant ID
-        version_no: Version number to filter. Default 0 = draft/editing state
-    """
-    with get_db_session() as session:
-        query = session.query(AgentRelation).filter(
-            AgentRelation.parent_agent_id == main_agent_id,
-            AgentRelation.tenant_id == tenant_id,
-            AgentRelation.version_no == version_no,
-            AgentRelation.delete_flag != "Y",
-        )
-        relations = query.all()
-        return [as_dict(relation) for relation in relations]
+    return read_child_agent_relations(
+        main_agent_id, tenant_id, version_no, relation=AgentRelation, sessions=get_db_session, serialize=as_dict,
+    )
 
 
 def resolve_sub_agent_version_no(
@@ -223,13 +207,9 @@ def resolve_sub_agent_version_no(
     selected_agent_version_no: Optional[int],
     tenant_id: str,
 ) -> int:
-    """
-    Resolve the effective version number for a sub-agent relation.
-    Uses pinned version when set; otherwise falls back to child's current published version.
-    """
-    if selected_agent_version_no is not None:
-        return selected_agent_version_no
-    return query_current_version_no(agent_id=selected_agent_id, tenant_id=tenant_id) or 0
+    return resolve_child_agent_version(
+        selected_agent_id, selected_agent_version_no, tenant_id, current_version=query_current_version_no,
+    )
 
 
 def clear_agent_new_mark(agent_id: int, tenant_id: str, user_id: str, version_no: int = 0):
