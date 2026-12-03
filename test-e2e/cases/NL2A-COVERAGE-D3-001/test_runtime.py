@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import inspect, select
 
 from management.db.models import AgentInfo
-from management.db.tool.models import ToolInstance
+from management.db.tool.models import ToolInfo, ToolInstance
 from management.services.mcp import service as mcp_service
 from model_controls.nl2agent_services import nl2agent_test_redis
 from model_controls.runtime import runtime_fixture
@@ -562,6 +562,10 @@ def test_coverage_return_and_generation(monkeypatch):
         with runtime.storage["sessions"]() as session:
             draft = session.scalars(select(AgentInfo).where(AgentInfo.agent_id == runtime.agent_id)).one()
             draft.prompt = ""
+            session.add(ToolInfo(
+                tool_id=9, author=runtime.storage["tenant"], name="weather", description="weather",
+                source="local", is_available=True, params=[], inputs="{}",
+            ))
         scope = ResourceScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
         before = runtime.draft()
         def verify():
@@ -650,6 +654,7 @@ def test_coverage_return_and_generation(monkeypatch):
             ))
 
         _, events = post(runtime, action(latest, "continue", selected_resource_refs=["tool:9"]), [
+            "<code>print(nl2a_read_generation_context(goal='complete'))</code>",
             f"<code>print(nl2a_save_agent_draft_fields(agent_id={runtime.agent_id}, "
             "fields={'prompt': 'Call weather.'}))</code>",
             f"<code>print(nl2a_save_agent_draft_fields(agent_id={runtime.agent_id}, "
@@ -941,6 +946,8 @@ def test_knowledge_recommendation_runtime(monkeypatch, owned_resource_es):
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding", "base_url": url,
                   "api_key": "fixture", "embedding_dim": 2, "model_factory": "OpenAI-API-Compatible"}
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, slot: config if slot == "embedding" else {})
+        monkeypatch.setattr(knowledge.tenant_config_manager, "get_model_config",
+                            lambda *, key, tenant_id: config if key == "EMBEDDING_ID" else {})
         monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
         scope = ResourceScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "777", "")
         state = {"conversation_id": "777", "version": 1, "card": {"id": "knowledge-card", "subtype": "requirement_resources"},
