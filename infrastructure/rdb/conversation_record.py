@@ -126,14 +126,3 @@ class ConversationMessageUnit(TableBase):
         String(36), doc="Unique ID of the originating tool invocation. Used to attribute side-channel units to the correct tool call when multiple calls run in parallel.")
     invocation_id = Column(
         String(36), doc="Identifies which sub-agent invocation produced this unit. Used by the frontend history adapter to route deep-thinking / reasoning chunks into the correct nested sub-agent card.")
-
-
-class ConversationProjectionReceipt(TableBase):
-    __tablename__ = "conversation_projection_receipt_t"
-    __table_args__ = {"schema": SCHEMA}
-
-    run_id = Column(String(32), primary_key=True, doc="Server-issued AgentOS run identifier.")
-    message_id = Column(Integer, nullable=False, doc="Assistant message finalized by the run.")
-    tenant_id = Column(String(100), nullable=False, doc="Tenant of the authorized projection actor.")
-    payload_sha256 = Column(String(64), nullable=False, doc="Versioned digest of the submitted projection.")
-    unit_ids = Column(JSONB, nullable=False, doc="Mapping of unit indexes to persisted unit identifiers.")

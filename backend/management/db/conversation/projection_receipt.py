@@ -9,7 +9,9 @@ from uuid import UUID
 
 from sqlalchemy import or_, select
 
-from infrastructure.rdb.conversation_record import ConversationProjectionReceipt as ConversationProjectionReceipt
+from infrastructure.rdb.conversation_projection_receipt import (
+    ConversationProjectionReceipt as ConversationProjectionReceipt,
+)
 
 
 def find_projection_receipts(session, run_id: str, message_id: int):

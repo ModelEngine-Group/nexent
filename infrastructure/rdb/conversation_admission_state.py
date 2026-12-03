@@ -12,9 +12,8 @@ from contracts.conversation import MessageSource
 from contracts.errors.exceptions import WorkbenchError
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
 from infrastructure.rdb.client import get_db_session
-from infrastructure.rdb.conversation_record import (
-    ConversationMessage, ConversationMessageUnit, ConversationProjectionReceipt, ConversationRecord,
-)
+from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
+from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 
 
