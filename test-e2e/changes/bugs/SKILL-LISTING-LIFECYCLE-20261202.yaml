@@ -74,3 +74,7 @@ change:
     retired row kept the pending status and byte-identical snapshot, recorded the deleting
     user and a newer timestamp, disappeared from review reads, and returned HTTP 400 on
     stale approval. The previously recorded payload-clearing behavior predates this revision.
+    Consolidation kept both SQL statements in their original order in a single versioned
+    migration. On isolated PostgreSQL the combined file matched the previous pair on fresh
+    fixtures, skipped already retired rows when applied again, and left rows unchanged after
+    execution of either earlier migration pair.

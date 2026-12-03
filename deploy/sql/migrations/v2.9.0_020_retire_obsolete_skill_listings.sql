@@ -18,3 +18,16 @@ SET delete_flag = 'Y', update_time = CURRENT_TIMESTAMP, updated_by = 'system'
 FROM inactive_listings AS inactive
 WHERE listing.skill_repository_id = inactive.skill_repository_id
     AND (NOT inactive.source_active OR inactive.reuse_rank > 1);
+
+-- Retire pending listings whose source Skill was deleted or no longer exists.
+UPDATE nexent.ag_skill_repository_t AS listing
+SET delete_flag = 'Y',
+    update_time = CURRENT_TIMESTAMP,
+    updated_by = 'system'
+WHERE listing.status = 'pending_review'
+    AND listing.delete_flag = 'N'
+    AND NOT EXISTS (
+        SELECT 1
+        FROM nexent.ag_skill_info_t AS skill
+        WHERE skill.skill_id = listing.skill_id AND skill.delete_flag = 'N'
+    );
