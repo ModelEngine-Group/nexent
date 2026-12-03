@@ -6,13 +6,14 @@ import type { ApiConversationDetail } from "@/types/conversation";
 
 async function restoreSkillTurn(
   units: Array<{ type: string; content: string }>,
-  standalone = false
+  standalone = false,
+  creator = true
 ) {
   const detail = {
     conversation_id: "42",
     conversation_title: "创建合同审查技能",
-    agent_system_key: "nl2skill_main",
-    workbench_config: standalone ? null : { mode: "skill_create" },
+    agent_system_key: creator ? "nl2skill_main" : undefined,
+    workbench_config: standalone || !creator ? null : { mode: "skill_create" },
     message: [{ role: "assistant", message_id: 5, message: units }],
   } as ApiConversationDetail;
   const adapter = new RemoteConversationHistoryAdapter(
@@ -177,16 +178,47 @@ it("restores standalone Skill summary and files without a Workbench declaration"
   );
 });
 
-it("restores old Skill model_output fragments as continuous intermediate Markdown", async () => {
-  const fragments = ["1", ". **", "分析请求", "**：\n", "- 目标：", "会议纪要整理"];
-  const content = await restoreSkillTurn([
-    ...fragments.map((fragment) => ({ type: "model_output", content: fragment })),
-    { type: "summary", content: "Ready." },
-  ]);
-  expect(content.filter((part) => part.type === "reasoning")).toEqual([
-    expect.objectContaining({ text: fragments.join("") }),
-  ]);
-  expect(content.filter((part) => part.type === "text")).toEqual([
-    expect.objectContaining({ text: "Ready." }),
-  ]);
+it.each([false, true])(
+  "restores old Skill model_output fragments (standalone: %s)",
+  async (standalone) => {
+    const fragments = [
+      "1",
+      ". **",
+      "分析请求",
+      "**：\n",
+      "- 目标：",
+      "会议纪要整理",
+    ];
+    const content = await restoreSkillTurn(
+      [
+        ...fragments.map((fragment) => ({
+          type: "model_output",
+          content: fragment,
+        })),
+        { type: "summary", content: "Ready." },
+      ],
+      standalone
+    );
+    expect(content.filter((part) => part.type === "reasoning")).toEqual([
+      expect.objectContaining({ text: fragments.join("") }),
+    ]);
+    expect(content.filter((part) => part.type === "text")).toEqual([
+      expect.objectContaining({ text: "Ready." }),
+    ]);
+  }
+);
+
+it("does not reclassify ordinary conversation model_output as Skill reasoning", async () => {
+  const content = await restoreSkillTurn(
+    [
+      { type: "model_output", content: "ordinary model text" },
+      { type: "final_answer", content: "Final answer" },
+    ],
+    false,
+    false
+  );
+  expect(content.some((part) => part.type === "reasoning")).toBe(false);
+  expect(content).toContainEqual(
+    expect.objectContaining({ type: "text", text: "Final answer" })
+  );
 });

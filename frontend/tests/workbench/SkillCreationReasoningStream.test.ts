@@ -36,7 +36,9 @@ async function renderSkillStream(
       start(controller) {
         for (const [index, event] of events.entries()) {
           controller.enqueue(
-            new TextEncoder().encode(`data: ${JSON.stringify(event)}${bufferedTail && index === events.length - 1 ? "" : "\n\n"}`)
+            new TextEncoder().encode(
+              `data: ${JSON.stringify(event)}${bufferedTail && index === events.length - 1 ? "" : "\n\n"}`
+            )
           );
         }
         controller.close();
@@ -234,10 +236,23 @@ it("sends the original request when continuing after an empty failed response", 
 
 for (const bufferedTail of [false, true]) {
   it(`accumulates projected Jiuwen intermediate Markdown (buffered tail: ${bufferedTail})`, async () => {
-    const fragments = ["1", ". **", "分析请求", "**：\n", "- 目标：", "会议纪要整理"];
+    const fragments = [
+      "1",
+      ". **",
+      "分析请求",
+      "**：\n",
+      "- 目标：",
+      "会议纪要整理",
+    ];
     const content = await renderSkillStream(
-      fragments.map((fragment) => ({ type: "model_output_thinking", content: fragment })),
-      undefined, undefined, undefined, bufferedTail
+      fragments.map((fragment) => ({
+        type: "model_output_thinking",
+        content: fragment,
+      })),
+      undefined,
+      undefined,
+      undefined,
+      bufferedTail
     );
     expect(content.filter((part) => part.type === "reasoning")).toEqual([
       expect.objectContaining({ text: fragments.join("") }),
