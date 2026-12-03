@@ -59,14 +59,6 @@ table definitions. The local session table and its audit fields are created
 together after the MCP SSL section. The application writes UTC values to the
 session timestamp columns.
 
-The skill repository listing cleanup migrations
-(`v2.9.0_020_retire_inactive_skill_listings.sql` and
-`v2.9.0_021_retire_orphan_pending_skill_listings.sql`) are consolidated at the
-end of `v2.9.0_merged_migrations.sql`, after the SU tenant-less membership
-section. Both statements are idempotent: they only retire rows that still
-match the inactive/orphan predicates, so environments that already applied
-the loose files re-run them safely inside the bundle.
-
 The remote MCP per-server TLS verification switch (`ssl_verify` on
 `nexent.mcp_record_t`) is embedded in
 `v2.9.0_merged_migrations.sql`, after the resource denylist section. It has no

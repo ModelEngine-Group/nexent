@@ -6,7 +6,7 @@ change:
   title: Reuse inactive Skill listings and retire obsolete snapshots
   description: Repair listing lifecycle after withdrawal, takedown, and source Skill deletion.
   observed_behavior: Resubmission inserts another listing after every withdrawal or takedown. Deleting the source leaves inactive snapshots and pending listings that can still be approved.
-  expected_behavior: Resubmission refreshes a reusable listing. Deletion retires inactive and pending snapshots, blocks stale approvals, and preserves independently shared snapshots until takedown.
+  expected_behavior: Resubmission refreshes a reusable listing. Deletion hides inactive and pending listings while retaining their status and frozen payloads for audit. Stale approvals are blocked, and independently shared snapshots remain available until takedown.
   escaped_stage: production
   coverage_gap:
     type: missing_assertion
@@ -35,7 +35,8 @@ change:
     - Reject a pending-to-shared transition if the source no longer exists.
     - Handle a failed refresh, stale source and subsequent takedown without exposing retired snapshots.
     - Lock the source row and distinguish active, deleted, and missing skills.
-    - Preserve the selected snapshot and existing audit actor when applicable, restore the new publisher on resubmission, and compare the expected status before approving.
+    - Soft-delete superseded and orphan listings without overwriting business fields, recording the acting user or the system identity with the update timestamp.
+    - Preserve the selected snapshot, restore the new publisher on resubmission, and compare the expected status before approving.
     reason: Repository and service tests verify the mutation rules and failures. The API case checks observable identity, visibility and cleanup.
   notes: >-
     Design in nexent-doc/docs/Developing/skill-listing-lifecycle/design.md.

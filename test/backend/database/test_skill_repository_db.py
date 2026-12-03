@@ -200,11 +200,14 @@ def test_reset_repository_status_resets_matching_peer_records(monkeypatch, mock_
 
 @pytest.mark.usefixtures("listing_table")
 @pytest.mark.parametrize(
-    ("include_pending_review", "keep_repository_id", "actor", "statuses"),
-    [(False, 5, "user-1", ["not_shared"]), (True, None, None, ["not_shared", "pending_review"])],
+    ("include_pending_review", "keep_repository_id", "actor", "expected_actor", "statuses"),
+    [
+        (False, 5, "user-1", "user-1", ["not_shared"]),
+        (True, None, None, "system", ["not_shared", "pending_review"]),
+    ],
 )
-def test_retire_inactive_snapshots_clears_payload_and_scopes_rows(
-    mock_session, include_pending_review, keep_repository_id, actor, statuses
+def test_retire_inactive_snapshots_updates_only_audit_fields(
+    mock_session, include_pending_review, keep_repository_id, actor, expected_actor, statuses
 ):
     session, _ = mock_session
     repo_db.retire_inactive_skill_listings(
@@ -218,22 +221,20 @@ def test_retire_inactive_snapshots_clears_payload_and_scopes_rows(
 
     session.execute.assert_called_once()
     query = session.execute.call_args.args[0].compile()
-    where = str(query).split(" WHERE ", 1)[1]
+    updates, where = str(query).split(" WHERE ", 1)
+    assert updates.split(" SET ", 1)[1] == "delete_flag=:delete_flag, update_time=now(), updated_by=:updated_by"
     assert "ag_skill_repository_t.status IN" in where
     assert "ag_skill_repository_t.delete_flag != :delete_flag_1" in where
     assert "ag_skill_repository_t.skill_id = :skill_id_1" in where
     assert "ag_skill_repository_t.publisher_tenant_id = :publisher_tenant_id_1" in where
     assert ("ag_skill_repository_t.skill_repository_id !=" in where) is (keep_repository_id is not None)
     assert query.params == {
-        "status": "not_shared",
         "delete_flag": "Y",
-        "skill_zip_base64": "",
-        "skill_info_json": {},
+        "updated_by": expected_actor,
         "skill_id_1": 8,
         "publisher_tenant_id_1": "tenant-1",
         "status_1": statuses,
         "delete_flag_1": "Y",
-        **({"updated_by": actor} if actor is not None else {}),
         **({"skill_repository_id_1": keep_repository_id} if keep_repository_id is not None else {}),
     }
 
