@@ -25,6 +25,7 @@ from contracts.northbound_chat import (
     NorthboundChatPreparation,
     NorthboundPreparedChat,
 )
+from infrastructure.redis.run_state import runtime_state_service
 from management.api.agent.conversation_ingress import stage_authorized_conversation
 from management.api.agentos_request import read_agentos_callback
 from management.db.identity.token import log_token_usage
@@ -71,7 +72,7 @@ async def prepare_northbound_chat(request: Request):
         accepted = True
         return JSONResponse(staged.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
     finally:
-        if not accepted and key:
+        if key and (not accepted or not runtime_state_service.enabled):
             asyncio.create_task(northbound._release_idempotency_after_delay(key))
 
 

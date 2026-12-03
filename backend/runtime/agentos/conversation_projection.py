@@ -78,7 +78,7 @@ async def finish_projection(turn: store.PreparedTurn, actor: ServicePrincipal) -
     await _io("prepared-turn-finished", store.close_turn, turn)
 
 
-async def _reconcile_turn(turn):
+async def reconcile_turn(turn: store.PreparedTurn) -> None:
     reference = turn.reference
     actor = ServicePrincipal(turn.user_id, turn.tenant_id)
     missing = False
@@ -133,7 +133,7 @@ async def _reconcile_turn(turn):
 async def recover_pending_turns():
     async def recover(turn):
         try:
-            await asyncio.wait_for(_reconcile_turn(turn), timeout=30)
+            await asyncio.wait_for(reconcile_turn(turn), timeout=30)
         except Exception as exc:
             logger.warning("Deferred conversation recovery run_id=%s error=%s", turn.reference.run_id, type(exc).__name__)
 

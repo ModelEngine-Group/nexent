@@ -434,6 +434,15 @@ def read_prepared_turn(reference: AgentRunReference, user_id: str, tenant_id: st
         return prepared_turn_view(row, session) if row is not None else None
 
 
+def read_pending_turn(conversation_id: int, user_id: str, tenant_id: str) -> PreparedTurn | None:
+    with get_db_session() as session:
+        if (not tenant_membership_matches(session, user_id, tenant_id)
+                or owned_conversation(session, conversation_id, user_id) is None):
+            raise AdmissionScopeError
+        row = pending_for_conversation(session, conversation_id, user_id, tenant_id)
+        return prepared_turn_view(row, session) if row is not None else None
+
+
 def close_turn(turn: PreparedTurn, *, failure_status: str | None = None) -> None:
     with get_db_session() as session:
         conversation = None

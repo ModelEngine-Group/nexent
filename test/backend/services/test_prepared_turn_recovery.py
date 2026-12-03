@@ -130,7 +130,7 @@ async def test_recovery_sweep_advances_after_a_failed_turn_and_retries_a_failed_
     list_pending = mocker.patch.object(conversation_projection, "_io", side_effect=[
         [flow.turn], RuntimeError("database unavailable"), [],
     ])
-    recover = mocker.patch.object(conversation_projection, "_reconcile_turn", side_effect=RuntimeError("journal deferred"))
+    recover = mocker.patch.object(conversation_projection, "reconcile_turn", side_effect=RuntimeError("journal deferred"))
     pause = AsyncMock(side_effect=[None, None, asyncio.CancelledError()])
     mocker.patch.object(conversation_projection, "asyncio", SimpleNamespace(wait_for=asyncio.wait_for, gather=asyncio.gather, sleep=pause))
     with pytest.raises(asyncio.CancelledError):
