@@ -59,7 +59,7 @@ def test_upload_rejection_is_visible_in_tool_result(adapter, tmp_path, with_mapp
     result = next(event for event in events if event["type"] == "tool_result")
     assert result["is_error"] is True
     assert path in result["result"]
-    assert "outside the allowed workspace" in result["result"]
+    assert "must be within the workspace" in result["result"]
     assert str(tmp_path) not in result["result"]
 
 
@@ -118,3 +118,19 @@ def test_upload_invalid_target_reports_its_validation_error(tmp_path):
 
     with pytest.raises(SandboxCallbackPublicError, match="Target filename must stay within the output prefix"):
         tool.forward("input.txt", "../invalid.txt")
+
+
+def test_storage_rejection_preserves_internal_detail_without_publishing_it(adapter, mocker, tmp_path):
+    (tmp_path / "input.txt").write_text("fixture", encoding="utf-8")
+    client = mocker.Mock()
+    client.upload_fileobj.return_value = False, "storage unavailable: private service detail"
+    tool = UploadToS3Tool(workspace_path=str(tmp_path), user_id="user", run_id="test", minio_client=client)
+
+    with pytest.raises(SandboxCallbackPublicError, match="storage unavailable"):
+        with adapter._observe_tool(tool.name, {"file_path": "input.txt"}):
+            tool.forward("input.txt")
+
+    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
+    result = next(event for event in events if event["type"] == "tool_result")
+    assert "S3 storage rejected the upload" in result["result"]
+    assert "private service detail" not in result["result"]

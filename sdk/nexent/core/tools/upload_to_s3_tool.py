@@ -153,7 +153,7 @@ class UploadToS3Tool(Tool):
             abs_path.relative_to(workspace)
         except ValueError as exc:
             raise SandboxCallbackPublicError(
-                f"Permission denied: file path is outside the allowed workspace or invalid: {file_path}"
+                f"Permission denied: file path must be within the workspace directory. Attempted path: {file_path}"
             ) from exc
         return str(abs_path)
 
@@ -268,7 +268,8 @@ class UploadToS3Tool(Tool):
                 if not success:
                     logger.error("Storage rejected upload: %s", result)
                     raise SandboxCallbackPublicError(
-                        "S3 storage rejected the upload. Check the bucket configuration and write access."
+                        "S3 storage rejected the upload. Check the bucket configuration and write access.",
+                        internal_message=f"Failed to upload file to S3: {result}",
                     )
 
             # 7. Build the permanent S3 reference. Browser-facing URLs are
@@ -301,7 +302,10 @@ class UploadToS3Tool(Tool):
 
         except SandboxCallbackPublicError as exc:
             logger.error("Upload rejected: %s", exc.public_message)
-            raise SandboxCallbackPublicError(f"Failed to upload file: {exc.public_message}") from exc
+            raise SandboxCallbackPublicError(
+                f"Failed to upload file: {exc.public_message}",
+                internal_message=f"Failed to upload file: {exc}",
+            ) from exc
         except Exception as e:
             logger.error(f"Upload failed: {e}")
             raise Exception(f"Failed to upload file: {e}")
