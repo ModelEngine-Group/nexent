@@ -37,7 +37,7 @@ from management.services.skill.service import SkillService
 from management.services.agent.versions import publish_version_impl
 from contracts.authentication import AuthenticatedIdentity
 from management.services.configuration.tenant.settings import tenant_config_manager
-from management.services.skill.naming import generate_available_copy_skill_name
+from management.services.skill.naming import build_skill_import_conflicts
 from management.utils.serialization import convert_list_to_string
 
 logger = logging.getLogger(__name__)
@@ -859,36 +859,6 @@ async def import_agent_with_skills_impl(
             )
 
     return agent_id_mapping
-
-
-def build_skill_import_conflicts(
-    skill_names: List[str],
-    existing_skill_names: set[str],
-    *,
-    language: str = LANGUAGE["ZH"],
-) -> List[Dict[str, str]]:
-    """Build duplicate skill resolutions without creating any data."""
-    ordered_skill_names = list(dict.fromkeys(skill_names))
-    unavailable_names = existing_skill_names | set(ordered_skill_names)
-    conflicts: List[Dict[str, str]] = []
-
-    for skill_name in ordered_skill_names:
-        if skill_name not in existing_skill_names:
-            continue
-        suggested_name = generate_available_copy_skill_name(
-            skill_name,
-            unavailable_names,
-            language=language,
-        )
-        unavailable_names.add(suggested_name)
-        conflicts.append(
-            {
-                "skill_name": skill_name,
-                "suggested_new_name": suggested_name,
-            }
-        )
-
-    return conflicts
 
 
 def check_skill_conflicts_impl(

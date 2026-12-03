@@ -9133,39 +9133,21 @@ async def test_update_agent_info_impl_skill_update_exception(mock_query_skills, 
 
 def test_build_skill_import_conflicts_avoids_bundle_and_existing_names():
     """Conflict suggestions should avoid tenant names and names in the upload bundle."""
-    from management.services.agent import transfer as ag_svc
-
-    unavailable_snapshots = []
-
-    def generate_name(base_name, unavailable_names, *, language):
-        unavailable_snapshots.append((base_name, set(unavailable_names)))
-        return "SkillA 副本 2" if base_name == "SkillA" else "SkillB 副本"
-
-    with patch.object(
-        agent_transfer,
-        "generate_available_copy_skill_name",
-        side_effect=generate_name,
-    ):
-        conflicts = ag_svc.build_skill_import_conflicts(
-            ["SkillA", "SkillA 副本", "SkillB", "SkillA"],
-            {"SkillA", "SkillB"},
-        )
+    conflicts = agent_transfer.build_skill_import_conflicts(
+        ["SkillA", "SkillA 副本", "SkillB", "SkillA"],
+        {"SkillA", "SkillB"},
+    )
 
     assert conflicts == [
         {"skill_name": "SkillA", "suggested_new_name": "SkillA 副本 2"},
         {"skill_name": "SkillB", "suggested_new_name": "SkillB 副本"},
     ]
-    assert unavailable_snapshots[0] == (
-        "SkillA",
-        {"SkillA", "SkillA 副本", "SkillB"},
-    )
-    assert "SkillA 副本 2" in unavailable_snapshots[1][1]
 
 
 def test_check_skill_conflicts_impl_uses_current_tenant():
     """Skill precheck should query only the authenticated tenant."""
     from management.services.agent import transfer as ag_svc
-    with patch.object(agent_transfer.skill_db, 'list_skills', return_value=[{'name': 'SkillA', 'skill_id': 10}]) as mock_list_skills, patch.object(agent_transfer, 'generate_available_copy_skill_name', return_value='SkillA 副本'):
+    with patch.object(agent_transfer.skill_db, 'list_skills', return_value=[{'name': 'SkillA', 'skill_id': 10}]) as mock_list_skills:
         conflicts = ag_svc.check_skill_conflicts_impl(['SkillA', 'SkillB'], AuthenticatedIdentity('user_123', 'tenant_abc'))
     assert conflicts == [{'skill_name': 'SkillA', 'suggested_new_name': 'SkillA 副本'}]
     mock_list_skills.assert_called_once_with('tenant_abc')
@@ -9227,7 +9209,12 @@ async def test_import_agent_with_skills_impl_duplicate_returns_suggestions_befor
     from management.services.agent import transfer as ag_svc
     agent_info = types.SimpleNamespace(agent_id=1, agent_info={})
     skills = [types.SimpleNamespace(skill_name='SkillA', skill_zip_base64='eA=='), types.SimpleNamespace(skill_name='SkillA 副本', skill_zip_base64='eA==')]
-    with patch.object(agent_transfer.skill_db, 'list_skills', return_value=[{'name': 'SkillA', 'skill_id': 10}]), patch.object(agent_transfer, 'generate_available_copy_skill_name', return_value='SkillA 副本 2'), patch.object(agent_transfer, 'SkillService') as mock_skill_service, patch.object(agent_transfer, 'import_agent_impl', new_callable=AsyncMock) as mock_import:
+    with (
+        patch.object(agent_transfer, "query_all_tools", return_value=[]),
+        patch.object(agent_transfer.skill_db, "list_skills", return_value=[{"name": "SkillA", "skill_id": 10}]),
+        patch.object(agent_transfer, "SkillService") as mock_skill_service,
+        patch.object(agent_transfer, "import_agent_impl", new_callable=AsyncMock) as mock_import,
+    ):
         with pytest.raises(agent_transfer.SkillDuplicateError) as exc_info:
             await import_agent_with_skills_impl(agent_info=agent_info, skills=skills, identity=AuthenticatedIdentity('user_123', 'tenant_abc'))
     assert exc_info.value.duplicate_names == ['SkillA']

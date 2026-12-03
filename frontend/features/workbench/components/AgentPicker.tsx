@@ -106,7 +106,6 @@ export function AgentPicker({
   const [refreshRevision, setRefreshRevision] = useState(0);
   const queryClient = useQueryClient();
   const { t } = useTranslation();
-  const copySuffix = t("ui.localization.copySuffix");
 
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -226,13 +225,11 @@ export function AgentPicker({
       cancelled = true;
     };
   }, [open, tab, repositoryRequest, t]);
-  const check = async (item: AgentRepositoryListingItem) => {
+  const check = async (agentRepositoryId: number) => {
     const operation = ++operationRef.current;
     setOperationLoading(true);
     try {
-      const result = await fetchRepositoryImportPrecheck(
-        item.agent_repository_id
-      );
+      const result = await fetchRepositoryImportPrecheck(agentRepositoryId);
       if (operation !== operationRef.current) return;
       setPrecheck(result);
       setSkillResolutions(
@@ -259,21 +256,34 @@ export function AgentPicker({
         !item.available &&
         !(item.type === "skill" && item.reason_code === "skill_duplicate")
     ) ?? [];
+  const duplicateSkills =
+    precheck?.items.filter(
+      (item) => item.type === "skill" && item.reason_code === "skill_duplicate"
+    ) ?? [];
+  const missingCopyName = duplicateSkills.some(
+    (item) => !item.suggested_new_name
+  );
+  const waitingForCopyName = duplicateSkills.some(
+    (item) =>
+      skillResolutions[item.name] !== "use_existing" && !item.suggested_new_name
+  );
   const importAgent = async () => {
-    if (!precheck || unresolvedDependencies.length > 0) return;
+    if (
+      !precheck ||
+      operationLoading ||
+      waitingForCopyName ||
+      unresolvedDependencies.length > 0
+    )
+      return;
     const operation = ++operationRef.current;
     setImporting(true);
     try {
-      const duplicateSkills = precheck.items.filter(
-        (item) =>
-          item.type === "skill" && item.reason_code === "skill_duplicate"
-      );
       const resolutions = duplicateSkills.map((item) => ({
         skill_name: item.name,
         action: skillResolutions[item.name] ?? "rename",
         ...((skillResolutions[item.name] ?? "rename") === "rename"
           ? {
-              new_name: item.suggested_new_name || `${item.name} ${copySuffix}`,
+              new_name: item.suggested_new_name ?? undefined,
             }
           : {}),
       }));
@@ -413,12 +423,12 @@ export function AgentPicker({
                       <Button
                         size="small"
                         disabled={loading || importing}
-                        onClick={() => void check(item)}
+                        onClick={() => void check(item.agent_repository_id)}
                       >
                         {t("ui.localization.precheckImport")}
                       </Button>
                     }
-                    onToggle={() => void check(item)}
+                    onToggle={() => void check(item.agent_repository_id)}
                   />
                 ))}
           </AgentSelectionGrid>
@@ -574,13 +584,33 @@ export function AgentPicker({
         cancelText={t("common.cancel", "取消")}
         okText={t("workbench.import.importAndSelect", "导入并选择")}
         okButtonProps={{
-          disabled: !precheck || unresolvedDependencies.length > 0,
+          disabled:
+            !precheck ||
+            operationLoading ||
+            waitingForCopyName ||
+            unresolvedDependencies.length > 0,
         }}
       >
         {unresolvedDependencies.length > 0 && (
           <Alert
             type="warning"
             title={t("ui.localization.importDependenciesMissing")}
+          />
+        )}
+        {precheck && missingCopyName && (
+          <Alert
+            type="warning"
+            title={t("agentRepository.copy.missingSuggestedName")}
+            action={
+              <Button
+                size="small"
+                loading={operationLoading}
+                disabled={importing}
+                onClick={() => void check(precheck.agent_repository_id)}
+              >
+                {t("agentRepository.copy.refresh")}
+              </Button>
+            }
           />
         )}
         <ul>
@@ -597,6 +627,7 @@ export function AgentPicker({
                       <input
                         type="radio"
                         name={`skill-resolution-${item.key}`}
+                        disabled={!item.suggested_new_name}
                         checked={
                           (skillResolutions[item.name] ?? "rename") === "rename"
                         }
@@ -607,8 +638,7 @@ export function AgentPicker({
                           }))
                         }
                       />
-                      {t("ui.localization.renameTo")}{" "}
-                      {item.suggested_new_name || `${item.name} ${copySuffix}`}
+                      {t("ui.localization.renameTo")} {item.suggested_new_name}
                     </label>
                     <label>
                       <input

@@ -325,10 +325,13 @@ def test_build_precheck_skill_duplicate(
     mock_get_model_id.return_value = 1
     mock_get_model_by_id.return_value = {"connect_status": "available"}
     mock_query_tools.return_value = []
-    mock_list_skills.return_value = [{"name": "dup-skill"}, {"name": f"dup-skill {suffix}"}]
+    mock_list_skills.return_value = [{"name": "dup-skill"}]
 
     snapshot = _snapshot(
-        skills=[SimpleNamespace(skill_name="dup-skill", skill_zip_base64="e30=")],
+        skills=[
+            SimpleNamespace(skill_name="dup-skill", skill_zip_base64="e30="),
+            SimpleNamespace(skill_name=f"dup-skill {suffix}", skill_zip_base64="e30="),
+        ],
     )
 
     result = build_repository_import_precheck(
@@ -340,10 +343,12 @@ def test_build_precheck_skill_duplicate(
     )
 
     skill_items = [item for item in result.items if item.type == "skill"]
-    assert len(skill_items) == 1
+    assert len(skill_items) == 2
     assert skill_items[0].available is False
     assert skill_items[0].reason_code == "skill_duplicate"
     assert skill_items[0].suggested_new_name == f"dup-skill {suffix} 2"
+    assert skill_items[1].available is True
+    assert skill_items[1].suggested_new_name is None
 
 
 @pytest.mark.parametrize(
@@ -377,6 +382,7 @@ def test_check_kb_embedding_available_checks_model_id_and_status(
             get_model.assert_not_called()
 
 
+@pytest.mark.parametrize(("language", "suffix"), [("zh", "副本"), ("en", "Copy")])
 @patch("management.services.repository.precheck.skill_db.list_skills", return_value=[])
 @patch("management.services.repository.precheck.query_all_tools", return_value=[])
 @patch("management.services.repository.precheck.get_model_by_model_id")
@@ -393,13 +399,19 @@ def test_build_precheck_falls_back_to_bundle_knowledge_name_and_checks_embedding
     mock_get_model_by_id,
     mock_query_tools,
     mock_list_skills,
+    language,
+    suffix,
 ):
-    mock_kb_record.return_value = {
+    original = {
         "knowledge_id": 9,
         "knowledge_describe": "Official guidance",
         "embedding_model_id": 7,
         "index_name": "42-abc",
     }
+    mock_kb_record.side_effect = lambda query: {
+        "Official KB": original,
+        f"Official KB {suffix}": {"index_name": "occupied"},
+    }.get(query["knowledge_name"])
     mock_get_model_by_id.return_value = {"connect_status": "available"}
     snapshot = _snapshot(
         tools=[
@@ -425,6 +437,7 @@ def test_build_precheck_falls_back_to_bundle_knowledge_name_and_checks_embedding
         snapshot=snapshot,
         tenant_id="tenant_a",
         require_kb_embedding_model=True,
+        language=language,
     )
 
     kb_items = [item for item in result.items if item.type == "knowledge_base"]
@@ -433,6 +446,8 @@ def test_build_precheck_falls_back_to_bundle_knowledge_name_and_checks_embedding
     assert kb_items[0].description == "Official guidance"
     assert mock_kb_record.call_args_list == [
         call({"knowledge_name": "Official KB", "tenant_id": "tenant_a"}),
+        call({"knowledge_name": f"Official KB {suffix}", "tenant_id": "tenant_a"}),
+        call({"knowledge_name": f"Official KB {suffix} 2", "tenant_id": "tenant_a"}),
     ]
     assert mock_get_model_by_id.call_count == 2
     assert mock_get_model_by_id.call_args_list == [
@@ -441,3 +456,4 @@ def test_build_precheck_falls_back_to_bundle_knowledge_name_and_checks_embedding
     ]
     assert kb_items[0].resolution_required is True
     assert kb_items[0].existing_index_name == "42-abc"
+    assert kb_items[0].suggested_new_name == f"Official KB {suffix} 2"
