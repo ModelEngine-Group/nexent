@@ -65,3 +65,12 @@ change:
     now assert the lock and update SQL, both cleanup scopes, the optional publisher, and
     the zero-row result of a stale transition. Local branch coverage found all 25
     measured changed catalog lines fully covered. The D2 contract and bindings are unchanged.
+    In the audit-preservation revision, the previous implementation failed both audit-field
+    regressions. After the correction and merge of develop 3a42a8b06, 93 focused Python UT
+    and all three D2 scenarios passed. The isolated PostgreSQL probe found that both revised
+    migrations preserved status and payloads, recorded system and the update time on five
+    eligible rows, and left five ineligible rows unchanged. A second execution made no changes.
+    An additional real-route check used separate submitting and deleting identities. The
+    retired row kept the pending status and byte-identical snapshot, recorded the deleting
+    user and a newer timestamp, disappeared from review reads, and returned HTTP 400 on
+    stale approval. The previously recorded payload-clearing behavior predates this revision.
