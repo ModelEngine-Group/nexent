@@ -439,9 +439,12 @@ it.each([true, false])(
   async (hasPictureUnit) => {
     const thumbnail = "https://example.test/search-thumbnail.png";
     const inline = "https://example.test/inline.png";
-    const markerImage = "https://example.test/ind-aidp/images/1";
+    const markerImage = "https://aidp.example/images/0.png";
     const images = [markerImage, thumbnail, inline];
-    const answer = `Answer with ![inline](${inline}) and ![AIDP image](/__aidp_image__/j1)`;
+    const answer = [
+      `Answer with ![inline](${inline}) and ![AIDP image](/__aidp_image__/j1)`,
+      "[A link to another marker](/__aidp_image__/j2)",
+    ].join("\n\n");
     const detail = {
       conversation_id: "42",
       create_time: 0,
@@ -478,7 +481,11 @@ it.each([true, false])(
       { type: "image", image: thumbnail },
     ]);
     expect(parts.filter((part) => part.type === "image")).toHaveLength(1);
-    expect(parts.filter((part) => part.type === "source")).toHaveLength(3);
+    expect(parts.filter((part) => part.type === "source")).toEqual([
+      expect.objectContaining({ url: markerImage, imageKey: "j1" }),
+      expect.objectContaining({ url: thumbnail, imageKey: "j2" }),
+      expect.objectContaining({ url: inline }),
+    ]);
   }
 );
 

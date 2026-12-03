@@ -37,7 +37,7 @@ import { safeUUID } from "@/lib/utils";
 import { acknowledgeConversationUser } from "@/lib/conversationRetry";
 import { completeTrailingToolCalls } from "@/lib/toolCallStatus";
 import type { SourceAttributes } from "@/types/source";
-import { getSourceAttributes } from "@/lib/source";
+import { getAidpImageMarkerKey, getSourceAttributes } from "@/lib/source";
 import {
   appendClarificationPart,
   isClarificationFallback,
@@ -1409,16 +1409,11 @@ export function buildSearchThumbnailParts(
   answerTexts: readonly string[]
 ) {
   const displayedUrls = new Set(extractMarkdownImageUrls(answerTexts));
-  const answerImageKeys = new Set(extractAidpImageKeys(answerTexts));
+  const inlineImageKeys = new Set([...displayedUrls].map(getAidpImageMarkerKey));
   const parts: { type: "image"; image: string }[] = [];
 
   for (const { url, imageKey } of images) {
-    if (
-      imageKey &&
-      answerImageKeys.has(imageKey) &&
-      (url.includes("/KnowledgeBase/Tenants/") ||
-        url.includes("/ind-aidp/images/"))
-    ) {
+    if (imageKey && inlineImageKeys.has(imageKey)) {
       displayedUrls.add(url);
     }
   }
