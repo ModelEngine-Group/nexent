@@ -16,7 +16,11 @@ from sqlalchemy import insert, select, update
 
 from infrastructure.automation_execution import automation_task_revision
 from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
-from infrastructure.rdb.automation_execution import lease_is_unexpired
+from infrastructure.rdb.automation_execution import (
+    lease_is_unexpired,
+    task_run_transaction,
+    update_run,
+)
 from infrastructure.rdb.automation_ownership import (
     AgentAutomationRun,
     AgentAutomationTask,
@@ -34,6 +38,7 @@ from infrastructure.rdb.conversation_record import (
 )
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.rdb.orm import as_dict
+from infrastructure.rdb.workbench_mounts import workbench_execution_config
 
 
 @dataclass(frozen=True)
@@ -42,6 +47,24 @@ class SavedAutomationTurn:
     run: dict
     conversation: dict
     history: dict
+
+
+def _validate_manual_source(task, run, conversation, message, source, user_id):
+    if (
+        automation_task_revision(task) != source.task_revision
+        or message is None
+        or message.message_id != source.message_id
+        or message.conversation_id != run["conversation_id"]
+        or message.created_by != user_id
+        or message.delete_flag != "N"
+        or message.message_role != "user"
+        or message.message_source != MessageSource.AUTOMATION.value
+        or message.message_content != run["generated_prompt"]
+        or message.message_content != task["instruction"].strip()
+    ):
+        raise AutomationCapabilityBindingInvalidError("Automation preparation has changed.")
+    if conversation.selected_model_id != source.model_id:
+        raise RunModelControlsError("model_not_available")
 
 
 def read_manual_automation_turn(
@@ -70,26 +93,56 @@ def read_manual_automation_turn(
         task_row, run_row, conversation_row, source_row = row
         if run_row.status != "RUNNING":
             return None
-        task_data = as_dict(task_row)
-        if (
-            automation_task_revision(task_data) != source.task_revision
-            or source_row is None
-            or source_row.message_id != source.message_id
-            or source_row.conversation_id != run_row.conversation_id
-            or source_row.created_by != user_id
-            or source_row.delete_flag != "N"
-            or source_row.message_role != "user"
-            or source_row.message_source != MessageSource.AUTOMATION.value
-            or source_row.message_content != run_row.generated_prompt
-            or source_row.message_content != task_row.instruction.strip()
-        ):
-            raise AutomationCapabilityBindingInvalidError("Automation preparation has changed.")
-        if conversation_row.selected_model_id != source.model_id:
-            raise RunModelControlsError("model_not_available")
+        task_data, run_data = as_dict(task_row), as_dict(run_row)
+        _validate_manual_source(task_data, run_data, conversation_row, source_row, source, user_id)
         history = read_historical_context_in_session(session, run_row.conversation_id, source.message_id, user_id)
         if history is None or history["current_user_message_index"] != source_row.message_index:
             raise AutomationCapabilityBindingInvalidError("Automation source changed while reading history.")
-        return SavedAutomationTurn(task_data, as_dict(run_row), as_dict(conversation_row), history)
+        return SavedAutomationTurn(task_data, run_data, as_dict(conversation_row), history)
+
+
+def bind_manual_automation_projection(
+    task_id: int, run_id: int, source: AutomationPreparedSource, user_id: str, tenant_id: str, *,
+    runtime_run_id: str, assistant_message_index: int, workbench_version: int | None, memory_agent_id: int | None,
+) -> tuple[dict, bool]:
+    """Commit the writeback reservation under the same task/run locks as cancellation."""
+    with task_run_transaction(task_id, tenant_id, user_id, run_id) as (session, task, run):
+        if (
+            task is None or run is None or run["trigger_type"] != "MANUAL"
+            or run["conversation_id"] != task["conversation_id"] or run["runtime_run_id"] != runtime_run_id
+            or not tenant_membership_matches(session, user_id, tenant_id)
+        ):
+            raise AutomationNotFoundError("Automation run not found.")
+        if run["status"] != "RUNNING":
+            return run, False
+        conversation = session.scalar(select(ConversationRecord).where(
+            ConversationRecord.conversation_id == run["conversation_id"], ConversationRecord.created_by == user_id,
+            ConversationRecord.delete_flag == "N",
+        ).with_for_update())
+        if conversation is None:
+            raise AutomationNotFoundError("Automation conversation not found.")
+        message = session.get(ConversationMessage, run["user_message_id"]) if run["user_message_id"] is not None else None
+        _validate_manual_source(task, run, conversation, message, source, user_id)
+        execution = workbench_execution_config(
+            task["runtime_snapshot"], conversation.workbench_config, conversation.workbench_config_version,
+        )
+        if (
+            (execution is not None and conversation.workbench_config is None)
+            or (execution["version"] if execution is not None else None) != workbench_version
+            or message.message_index + 1 != assistant_message_index
+        ):
+            raise AutomationCapabilityBindingInvalidError("Automation projection source has changed.")
+        if run["projection_message_index"] is not None:
+            if (run["projection_message_index"], run["projection_memory_agent_id"]) != (
+                assistant_message_index, memory_agent_id,
+            ):
+                raise AutomationCapabilityBindingInvalidError("Automation projection is already bound.")
+            return run, True
+        saved = update_run(
+            run_id, {"projection_message_index": assistant_message_index, "projection_memory_agent_id": memory_agent_id},
+            user_id, expected_statuses=["RUNNING"], tenant_id=tenant_id, db_session=session,
+        )
+        return (saved, True) if saved is not None else (run, False)
 
 
 def create_run_message(

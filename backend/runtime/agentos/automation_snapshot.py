@@ -15,6 +15,7 @@ from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import WorkbenchError
 from contracts.knowledge import ConversationKnowledgeScopeRequest
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
+from pydantic import ValidationError
 from runtime.agentos.persisted_agent_preparation import (
     compile_native_conversation_snapshot,
     compile_workbench_snapshot,
@@ -24,6 +25,7 @@ from infrastructure.agent_context_inputs import prepend_current_time
 from infrastructure.agent_knowledge_scope import resolve_root_version
 from infrastructure.agent_snapshot_input import export_conversation_history
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog
 from infrastructure.rdb.automation_messages import read_manual_automation_turn
 from infrastructure.rdb.workbench_mounts import workbench_execution_config
 
@@ -74,7 +76,10 @@ def compile_manual_automation_turn(
         version = workbench["version"]
         if type(version) is not int or version < 1 or conversation.get("workbench_config") is None:
             raise WorkbenchError("WORKBENCH_CONFIG_UNAVAILABLE")
-        config = WorkbenchSessionConfig.model_validate(workbench["config"])
+        try:
+            config = WorkbenchSessionConfig.model_validate(workbench["config"])
+        except (ValidationError, KeyError) as exc:
+            raise WorkbenchError("WORKBENCH_CONFIG_INVALID") from exc
         snapshot = compile_workbench_snapshot(
             config, scope.model_copy(update={"workbench_config_version": version}), run_input, actor, **options,
         )
@@ -86,4 +91,7 @@ def compile_manual_automation_turn(
             selection=ConversationKnowledgeScopeRequest.model_validate(selection) if selection is not None else None,
             **options,
         )
+    catalog = prepare_runtime_monitoring_catalog(actor.tenant_id)
+    if catalog is not None:
+        snapshot = snapshot.model_copy(update={"monitoring_mcp_servers": catalog})
     return CompiledAutomationTurn(snapshot, saved.history["current_user_message_index"] + 1)

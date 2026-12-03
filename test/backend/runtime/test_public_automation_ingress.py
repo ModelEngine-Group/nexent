@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
 import pytest
 from contracts.agentos import (
     AgentRunReference,
@@ -16,7 +15,6 @@ from contracts.agentos import (
 )
 from contracts.automation import CapabilityResolution
 from contracts.automation_ingress import (
-    AutomationManualAdmission,
     AutomationManualCompletion,
     AutomationManualPreparation,
     AutomationPreparedSource,
@@ -39,7 +37,6 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from infrastructure.rdb import automation_execution as store
 from infrastructure.rdb.automation_ownership import (
@@ -164,8 +161,6 @@ def test_runtime_cancels_owned_automation_with_no_management_route(monkeypatch, 
     runtime = FastAPI(root_path="/api")
     runtime.include_router(agent_automation.router)
     runtime.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
-    management_client = mocker.patch.object(agent_automation, "_management_client",
-                                            side_effect=AssertionError("Management is unavailable"))
 
     async def inline(_task, fn, *args, lane, owner):
         assert (lane, owner) == ("control-io", "runtime")
@@ -224,7 +219,6 @@ def test_runtime_cancels_owned_automation_with_no_management_route(monkeypatch, 
     assert result["status"] == ("SUCCEEDED" if kind == "already_finished" else "CANCELED")
     assert "projection_message_index" not in result
     assert stop.await_count == int(kind != "already_finished")
-    management_client.assert_not_called()
     task = store.get_task(8, "tenant", "actor")
     if kind == "scheduled":
         assert (task["status"], task["fire_count"], task["next_fire_at"], task["lock_owner"]) == (
@@ -236,20 +230,13 @@ def test_runtime_cancels_owned_automation_with_no_management_route(monkeypatch, 
 
 def test_runtime_admits_manual_automation_then_completes_locally(monkeypatch, mocker):
     monkeypatch.setattr(environment, "JWT_SECRET", "automation-manual-test")
-    management = FastAPI(root_path="/api")
-    management.include_router(automation_ingress.router)
     runtime = FastAPI(root_path="/api")
     runtime.include_router(agent_automation.router)
     runtime.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
-    manager = AgentOSClient(
-        "http://management", lambda **options: httpx.AsyncClient(transport=httpx.ASGITransport(app=management), **options),
-    )
-    monkeypatch.setattr(agent_automation, "_management_client", lambda: manager)
 
     async def inline(_task, fn, *args, lane, owner, **kwargs):
         return fn(*args, **kwargs)
 
-    monkeypatch.setattr(automation_ingress, "run_blocking", inline)
     snapshot = PreparedAgentRun.model_validate({
         "run_id": RUN_ID, "conversation_id": 7, "mode": "nexent",
         "resource": {"agent_id": 5, "version_no": 2, "name": "agent", "description": "", "prompt_templates": {}},
@@ -265,7 +252,6 @@ def test_runtime_admits_manual_automation_then_completes_locally(monkeypatch, mo
     mocker.patch.object(automation_admission, "find_active", return_value=SimpleNamespace(run_id=None))
     mocker.patch.object(automation_admission.store, "get_task", return_value=task)
     reserve = mocker.patch.object(automation_admission.store, "create_manual_run", return_value=(task, active))
-    signed_run = mocker.patch.object(automation_ingress, "get_run", return_value=active)
     mocker.patch.object(automation_admission, "read_automation_conversation", return_value={"selected_model_id": 11})
     mocker.patch.object(automation_admission, "get_model_by_model_id", return_value={"model_type": "llm"})
     capability = mocker.patch.object(automation_admission, "resolve_agent_capabilities",
@@ -274,9 +260,10 @@ def test_runtime_admits_manual_automation_then_completes_locally(monkeypatch, mo
     revision = automation_admission.automation_task_revision(task)
     source = AutomationPreparedSource(model_id=11, message_id=21, task_revision=revision)
     terminal = {**active, "status": "SUCCEEDED", "assistant_message_id": 9}
-    task_lookup = mocker.patch.object(automation_ingress.agent_automation_facade, "_get_owned_task", return_value=task)
-    stage = AsyncMock(return_value=(active, snapshot, 10.0))
-    monkeypatch.setattr(automation_ingress.agent_automation_runner, "prepare_admitted_manual_run", stage)
+    stage = mocker.patch.object(automation_admission, "compile_manual_automation_turn",
+                               return_value=automation_snapshot.CompiledAutomationTurn(snapshot, 2))
+    prepare_memory = mocker.patch.object(automation_admission, "prepare_snapshot_memory", return_value=snapshot)
+    bound = mocker.patch.object(automation_admission, "bind_manual_automation_projection", return_value=(active, True))
 
     reference = AgentRunReference(run_id=RUN_ID, conversation_id=7)
     start = AsyncMock(return_value=reference)
@@ -300,15 +287,18 @@ def test_runtime_admits_manual_automation_then_completes_locally(monkeypatch, mo
     assert response.status_code == 200
     assert response.headers["X-AgentOS-Run-ID"] == RUN_ID
     assert response.json()["data"] == {key: value for key, value in terminal.items() if key != "projection_message_index"}
-    task_lookup.assert_called_once_with(8, "tenant", "actor")
-    stage.assert_awaited_once_with(task, active, source=source)
+    stage.assert_called_once_with(8, 42, source, ACTOR)
+    prepare_memory.assert_awaited_once_with(snapshot, ACTOR)
+    bound.assert_called_once_with(
+        8, 42, source, "actor", "tenant", runtime_run_id=RUN_ID, assistant_message_index=2,
+        workbench_version=None, memory_agent_id=None,
+    )
     capability.assert_awaited_once_with(5, "tenant", "actor", " run ", 2)
     persist.assert_called_once_with(
         42, {"conversation_id": 7, "role": "user", "content": "run"}, "actor", "tenant",
         expected_task_revision=revision,
     )
     reserve.assert_called_once_with(task, conversation_busy=False, inspection_failed=False)
-    signed_run.assert_called_once_with(42, "tenant", "actor")
     project.assert_awaited_once()
     remote.assert_not_awaited()
 
@@ -413,8 +403,7 @@ def test_manual_run_rejects_foreign_task_and_skips_busy_conversation_without_man
     app = FastAPI(root_path="/api")
     app.include_router(agent_automation.router)
     app.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
-    compile_snapshot = mocker.patch.object(agent_automation, "_management_client",
-                                           side_effect=AssertionError("Management is unavailable"))
+    compile_snapshot = mocker.patch.object(automation_admission, "compile_manual_automation_turn")
 
     async def inline(_task, fn, *args, lane, owner, **kwargs):
         assert (lane, owner) == ("control-io", "runtime")
@@ -470,18 +459,26 @@ async def test_manual_admission_binds_compilation_to_local_run(mocker, wrong_ide
         return fn(*args, **kwargs)
 
     mocker.patch.object(automation_admission, "run_blocking", side_effect=inline)
-    prepared = AutomationManualAdmission(run={**run, "run_id": 43 if wrong_identity else 42})
-    compile_snapshot = AsyncMock(return_value=prepared)
+    snapshot = SimpleNamespace(run_id="b" * 32 if wrong_identity else RUN_ID, conversation_id=7,
+                               workbench_config_version=None, memory_enabled=None)
+    compile_snapshot = mocker.patch.object(automation_admission, "compile_manual_automation_turn",
+                                           return_value=automation_snapshot.CompiledAutomationTurn(snapshot, 2))
+    mocker.patch.object(automation_admission, "prepare_snapshot_memory", return_value=snapshot)
+    canceled = {**run, "status": "CANCELED"}
+    bind = mocker.patch.object(automation_admission, "bind_manual_automation_projection", return_value=(canceled, False))
 
     if wrong_identity:
         with pytest.raises(automation_admission.RuntimeServiceUnavailableError, match="does not match"):
-            await automation_admission.prepare_manual_admission(8, ACTOR, compile_snapshot)
+            await automation_admission.prepare_manual_admission(8, ACTOR)
         assert fail.call_args.args[:3] == (run, task, "FAILED")
+        bind.assert_not_called()
     else:
-        assert await automation_admission.prepare_manual_admission(8, ACTOR, compile_snapshot) == prepared
+        result = await automation_admission.prepare_manual_admission(8, ACTOR)
+        assert result.run == canceled and result.snapshot is None
+        bind.assert_called_once()
         fail.assert_not_called()
     write.assert_called_once_with(task, conversation_busy=False, inspection_failed=False)
-    compile_snapshot.assert_awaited_once_with(AutomationManualPreparation(task_id=8, run_id=42, source=source), ACTOR)
+    compile_snapshot.assert_called_once_with(8, 42, source, ACTOR)
 
 
 @pytest.mark.parametrize(("run_id", "admitted"), [
@@ -553,15 +550,15 @@ async def test_runtime_rejects_unavailable_automation_resources_before_writing(
     create = mocker.patch.object(automation_admission, "create_run_message")
     terminal = {**run, "status": "FAILED", "error_code": error}
     finish = mocker.patch.object(automation_admission, "finish_legacy_run", return_value=(terminal, True))
-    compile_snapshot = AsyncMock()
+    compile_snapshot = mocker.patch.object(automation_admission, "compile_manual_automation_turn")
 
-    response = await automation_admission.prepare_manual_admission(8, ACTOR, compile_snapshot)
+    response = await automation_admission.prepare_manual_admission(8, ACTOR)
 
     assert response.run == terminal
     assert response.snapshot is None
     assert finish.call_args.args[3]["error_code"] == error
     create.assert_not_called()
-    compile_snapshot.assert_not_awaited()
+    compile_snapshot.assert_not_called()
 
 
 def test_signed_snapshot_callback_rejects_a_stale_task_revision(monkeypatch, mocker):
@@ -616,6 +613,7 @@ def test_local_automation_compiler_preserves_the_saved_turn_boundary(mocker, wor
         task=task, run=run, conversation=conversation, history=history,
     ))
     mocker.patch.object(automation_snapshot, "ENABLE_AGENT_WORKBENCH", True)
+    mocker.patch.object(automation_snapshot, "prepare_runtime_monitoring_catalog", return_value=None)
     native = mocker.patch.object(automation_snapshot, "compile_native_conversation_snapshot")
     mounted = mocker.patch.object(automation_snapshot, "compile_workbench_snapshot")
 

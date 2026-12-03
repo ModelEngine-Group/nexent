@@ -4,20 +4,24 @@
 import asyncio
 
 from anyio import CancelScope
-from contracts.agentos import AgentRunReference, CompatibilityStop
+from contracts.agentos import CompatibilityStop
 from contracts.automation_ingress import (
     AutomationManualAdmission,
-    AutomationManualPreparation,
     AutomationPreparedSource,
 )
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.errors.exceptions import (
+    AutomationCapabilityBindingInvalidError,
     AutomationCapabilityNotReadyError,
     AutomationNotFoundError,
+    ForbiddenError,
     RunModelControlsError,
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
+    SnapshotCompilationError,
+    ValidationError,
+    WorkbenchError,
 )
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
@@ -27,6 +31,8 @@ from nexent.core.concurrency import (
     run_blocking,
 )
 from runtime.agentos.automation_capabilities import resolve_agent_capabilities
+from runtime.agentos.automation_snapshot import compile_manual_automation_turn
+from runtime.agentos.memory_preparation import prepare_snapshot_memory
 from runtime.agentos.resume import find_active
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -39,12 +45,15 @@ from infrastructure.automation_execution import (
     finish_legacy_run,
 )
 from infrastructure.rdb import automation_execution as store
-from infrastructure.rdb.automation_messages import create_run_message
+from infrastructure.rdb.automation_messages import (
+    bind_manual_automation_projection,
+    create_run_message,
+)
 from infrastructure.rdb.conversation_admission_state import read_automation_conversation
 from infrastructure.rdb.model_records import get_model_by_model_id
 
 
-async def prepare_manual_admission(task_id: int, actor: ServicePrincipal, prepare_snapshot) -> AutomationManualAdmission:
+async def prepare_manual_admission(task_id: int, actor: ServicePrincipal) -> AutomationManualAdmission:
     task = await run_blocking(
         "manual-automation-task", store.get_task, task_id, actor.tenant_id, actor.user_id,
         lane="control-io", owner="runtime",
@@ -75,27 +84,40 @@ async def prepare_manual_admission(task_id: int, actor: ServicePrincipal, prepar
     try:
         async with deadline:
             source = await _prepare_source(task, run, actor)
-            prepared = await prepare_snapshot(
-                AutomationManualPreparation(task_id=task_id, run_id=run["run_id"], source=source), actor,
+            prepared = await run_blocking(
+                "manual-automation-snapshot", compile_manual_automation_turn, task_id, run["run_id"], source, actor,
+                lane="control-io", owner="runtime",
             )
-        reference = AgentRunReference(run_id=run["runtime_run_id"], conversation_id=run["conversation_id"])
-        identity = (run["run_id"], reference.run_id, reference.conversation_id)
-        if (
-            (prepared.run.get("run_id"), prepared.run.get("runtime_run_id"), prepared.run.get("conversation_id"))
-            != identity
-            or (prepared.snapshot is not None and (
-                prepared.snapshot.run_id, prepared.snapshot.conversation_id,
-            ) != (reference.run_id, reference.conversation_id))
-        ):
-            raise RuntimeServiceUnavailableError("Automation snapshot does not match the admitted run")
-        remaining = max(0.0, expires_at - loop.time())
-        return prepared.model_copy(update={"remaining_seconds": min(prepared.remaining_seconds, remaining)})
+            if prepared is None:
+                current = await run_blocking(
+                    "manual-automation-status", store.get_run, run["run_id"], actor.tenant_id, actor.user_id,
+                    lane="control-io", owner="runtime",
+                )
+                return AutomationManualAdmission(run=jsonable_encoder(public_automation_run(current or run)))
+            snapshot = prepared.snapshot
+            if (snapshot.run_id, snapshot.conversation_id) != (run["runtime_run_id"], run["conversation_id"]):
+                raise RuntimeServiceUnavailableError("Automation snapshot does not match the admitted run")
+            snapshot = await prepare_snapshot_memory(snapshot, actor)
+            current, bound = await run_blocking(
+                "manual-automation-projection", bind_manual_automation_projection,
+                task_id, run["run_id"], source, actor.user_id, actor.tenant_id,
+                runtime_run_id=snapshot.run_id, assistant_message_index=prepared.assistant_message_index,
+                workbench_version=snapshot.workbench_config_version,
+                memory_agent_id=snapshot.resource.agent_id if snapshot.memory_enabled else None,
+                lane="control-io", owner="runtime",
+            )
+            return AutomationManualAdmission(
+                run=jsonable_encoder(public_automation_run(current)), snapshot=snapshot if bound else None,
+                remaining_seconds=max(0.0, expires_at - loop.time()) if bound else 0.0,
+            )
     except AutomationNotFoundError:
         return await _finish_preparation(
             run, task, "FAILED", "AUTOMATION_CONVERSATION_UNAVAILABLE",
             "The conversation bound to this task is unavailable.",
         )
-    except RunModelControlsError:
+    except RunModelControlsError as exc:
+        if exc.code not in {"model_not_available", "model_unavailable", "model_type_invalid"}:
+            return await _finish_preparation(run, task, "FAILED", "AUTOMATION_RUN_FAILED", str(exc))
         return await _finish_preparation(
             run, task, "FAILED", "AUTOMATION_MODEL_UNAVAILABLE",
             "No usable model is selected in the source conversation. Select a model and try again.",
@@ -110,7 +132,9 @@ async def prepare_manual_admission(task_id: int, actor: ServicePrincipal, prepar
         return await _finish_preparation(
             run, task, "TIMEOUT", "AUTOMATION_RUN_TIMEOUT", f"Automation run exceeded {timeout} seconds.",
         )
-    except ValueError:
+    except WorkbenchError as exc:
+        return await _finish_preparation(run, task, "FAILED", exc.code, f"Workbench execution setup failed: {exc.code}.")
+    except (ValueError, AutomationCapabilityBindingInvalidError, ForbiddenError, SnapshotCompilationError, ValidationError):
         return await _finish_preparation(
             run, task, "FAILED", "AUTOMATION_RUN_FAILED", "Automation resources changed during preparation.",
         )

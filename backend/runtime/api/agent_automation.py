@@ -7,10 +7,7 @@ import logging
 from anyio import CancelScope
 from contracts.agentos import AgentRunReference, AgentStop
 from contracts.automation import AutomationResponse
-from contracts.automation_ingress import (
-    AutomationManualCompletion,
-    AutomationManualPreparation,
-)
+from contracts.automation_ingress import AutomationManualCompletion
 from contracts.errors.exceptions import (
     AgentAutomationError,
     RuntimeServiceTimeoutError,
@@ -27,7 +24,6 @@ from nexent.core.concurrency import (
 )
 from runtime.agentos.automation_admission import prepare_manual_admission
 from runtime.agentos.automation_completion import complete_manual_run
-from runtime.agentos.conversation_ingress import _management_client
 from runtime.agentos.prepared_run import start_prepared_run
 from runtime.agentos.resume import stop_run
 from runtime.executions import AgentRunConcurrencyExceededError
@@ -103,15 +99,11 @@ async def _run_manual_task(prepared, actor):
         return await complete("timeout")
 
 
-async def _compile_manual_snapshot(payload: AutomationManualPreparation, actor: ServicePrincipal):
-    return await _management_client().prepare_automation_run(payload, actor.user_id, actor.tenant_id)
-
-
 @router.post("/{task_id}/run", response_model=AutomationResponse)
 async def run_automation_task(task_id: int, response: Response):
     actor = _session_actor()
     try:
-        prepared = await prepare_manual_admission(task_id, actor, _compile_manual_snapshot)
+        prepared = await prepare_manual_admission(task_id, actor)
         run = await _run_manual_task(prepared, actor)
         return _public_result(jsonable_encoder(public_automation_run(run)), response)
     except AgentAutomationError as exc:
