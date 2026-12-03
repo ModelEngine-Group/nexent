@@ -1,4 +1,4 @@
-// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ChatModelRunOptions } from "@assistant-ui/react";
@@ -434,6 +434,54 @@ it("keeps image metadata attached to its URL when picture events arrive out of o
   );
 });
 
+it.each([true, false])(
+  "restores search thumbnails from history with picture_web=%s",
+  async (hasPictureUnit) => {
+    const thumbnail = "https://example.test/search-thumbnail.png";
+    const inline = "https://example.test/inline.png";
+    const markerImage = "https://example.test/ind-aidp/images/1";
+    const images = [markerImage, thumbnail, inline];
+    const answer = `Answer with ![inline](${inline}) and ![AIDP image](/__aidp_image__/j1)`;
+    const detail = {
+      conversation_id: "42",
+      create_time: 0,
+      message: [
+        {
+          role: "assistant",
+          message_id: 5,
+          message: [
+            ...(hasPictureUnit
+              ? [
+                  {
+                    type: "picture_web",
+                    content: JSON.stringify({ images_url: images }),
+                  },
+                ]
+              : []),
+            { type: "final_answer", content: answer },
+          ],
+          picture: images,
+        },
+      ],
+    } as ApiConversationDetail;
+    const adapter = new RemoteConversationHistoryAdapter(
+      () => "42",
+      async () => ({ remoteId: "42", externalId: "42" }),
+      async () => detail
+    );
+
+    const { messages } = await adapter.load();
+    const parts = messages[0].message.content;
+
+    expect(parts.slice(0, 2)).toEqual([
+      expect.objectContaining({ type: "text", text: answer }),
+      { type: "image", image: thumbnail },
+    ]);
+    expect(parts.filter((part) => part.type === "image")).toHaveLength(1);
+    expect(parts.filter((part) => part.type === "source")).toHaveLength(3);
+  }
+);
+
 it("restores separate image hits with the same URL and different metadata", async () => {
   const imageUrl = "https://aidp.example/images/shared.png";
   const images = sourceHits.map((hit, index) => ({
@@ -473,4 +521,7 @@ it("restores separate image hits with the same URL and different metadata", asyn
       .filter((part) => part.type === "source")
       .map((part) => [part.imageKey, part.sourceMetadata])
   ).toEqual(images.map((hit) => [hit.image_key, hit.score_details.metadata]));
+  expect(parts.filter((part) => part.type === "image")).toEqual([
+    { type: "image", image: imageUrl },
+  ]);
 });

@@ -1404,6 +1404,34 @@ export function extractMarkdownImageUrls(texts: readonly string[]): string[] {
   return urls;
 }
 
+export function buildSearchThumbnailParts(
+  images: readonly Pick<SearchSource, "url" | "imageKey">[],
+  answerTexts: readonly string[]
+) {
+  const displayedUrls = new Set(extractMarkdownImageUrls(answerTexts));
+  const answerImageKeys = new Set(extractAidpImageKeys(answerTexts));
+  const parts: { type: "image"; image: string }[] = [];
+
+  for (const { url, imageKey } of images) {
+    if (
+      imageKey &&
+      answerImageKeys.has(imageKey) &&
+      (url.includes("/KnowledgeBase/Tenants/") ||
+        url.includes("/ind-aidp/images/"))
+    ) {
+      displayedUrls.add(url);
+    }
+  }
+
+  for (const { url } of images) {
+    if (displayedUrls.has(url)) continue;
+    displayedUrls.add(url);
+    parts.push({ type: "image", image: url });
+  }
+
+  return parts;
+}
+
 // Conversation-level search sources registry for historical messages.
 // Keyed by the assistant-ui messageId so the lookup matches the
 // `s.message.id` selector used by `markdown-text.tsx`. Populated by
@@ -3699,22 +3727,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       // SEARCH_CONTENT and PICTURE_WEB can reach the browser in either order.
       // Resolve them only after the stream is complete, using the markers that
       // actually survived into the final answer as the authoritative keys.
-      const answerImageKeys = extractAidpImageKeys(
-        contentParts.flatMap((part) =>
-          part?.type === "text" && typeof part.text === "string"
-            ? [part.text]
-            : []
-        )
+      const answerTexts = contentParts.flatMap((part) =>
+        part?.type === "text" && typeof part.text === "string" ? [part.text] : []
       );
-      const answerImageUrls = new Set(
-        extractMarkdownImageUrls(
-          contentParts.flatMap((part) =>
-            part?.type === "text" && typeof part.text === "string"
-              ? [part.text]
-              : []
-          )
-        )
-      );
+      const answerImageKeys = extractAidpImageKeys(answerTexts);
       const imageMetadata = searchSourcesAccumulator.filter(
         (source) => source.isImage
       );
@@ -3761,20 +3777,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       // those otherwise-unreferenced images after the answer, outside the
       // grouped source block. AIDP markers and explicit markdown images keep
       // their original inline position and are not duplicated here.
-      for (const image of searchImagesAccumulator) {
-        if (
-          answerImageUrls.has(image.url) ||
-          ((image.url.includes("/KnowledgeBase/Tenants/") ||
-            image.url.includes("/ind-aidp/images/")) &&
-            image.imageKey &&
-            answerImageKeys.includes(image.imageKey))
-        ) {
-          continue;
-        }
-        // Use assistant-ui's native image part. Custom fields attached to an
-        // empty text part are not preserved when history is reconstructed.
-        contentParts.push({ type: "image", image: image.url });
-      }
+      contentParts.push(
+        ...buildSearchThumbnailParts(searchImagesAccumulator, answerTexts)
+      );
 
       // Emit one contiguous source block after the answer and image cards.
       // Also register it so MarkdownText can resolve citation markers.
