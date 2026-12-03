@@ -21,6 +21,24 @@ from runtime.model.service import ModelService
 from runtime.thread_management import runtime_thread_manager
 
 
+def _require_trial_evaluators(evaluator_ids: list[int] | None, tenant_id: str) -> dict[int, dict]:
+    evaluators = read_published_trial_evaluators(evaluator_ids, tenant_id) if evaluator_ids else {}
+    if not evaluators:
+        raise AppException(
+            ErrorCode.AGENT_EVALUATION_EVALUATOR_REQUIRED,
+            "At least one published evaluator is required for a trial run.",
+        )
+    return evaluators
+
+
+async def resolve_trial_evaluator_ids(evaluator_ids: list[int] | None, actor: ServicePrincipal) -> list[int]:
+    evaluators = await run_blocking(
+        "evaluation-trial-evaluators", _require_trial_evaluators, evaluator_ids, actor.tenant_id,
+        lane="evaluation", owner="runtime",
+    )
+    return list(evaluators)
+
+
 async def score_evaluation_trial(
     trial: AgentEvaluationTrialRunRequest,
     result: EvaluationAgentResult,
@@ -39,12 +57,7 @@ def _score_trial(
     evaluator_ids: list[int],
     actor: ServicePrincipal,
 ) -> dict:
-    evaluators = read_published_trial_evaluators(evaluator_ids, actor.tenant_id)
-    if not evaluators:
-        raise AppException(
-            ErrorCode.AGENT_EVALUATION_EVALUATOR_REQUIRED,
-            "At least one published evaluator is required for a trial run.",
-        )
+    evaluators = _require_trial_evaluators(evaluator_ids, actor.tenant_id)
 
     if result.answer.strip():
         scores, reasons = _score_with_evaluators(

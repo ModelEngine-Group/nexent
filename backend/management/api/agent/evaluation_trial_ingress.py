@@ -6,8 +6,7 @@ from fastapi import APIRouter, Request
 from contracts.agentos import MAX_REQUEST_BYTES, EvaluationAgentRun, ManagementOperation
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.evaluation import AgentEvaluationTrialRunRequest
-from contracts.evaluation_trial import EvaluationTrialScore, PreparedEvaluationTrial
+from contracts.evaluation_trial import EvaluationTrialPreparation, EvaluationTrialScore, PreparedEvaluationTrial
 from management.api.agentos_request import read_agentos_callback
 from management.services.agent.preparation.evaluation_snapshot import prepare_evaluation_snapshot
 from management.services.evaluation.runs import load_trial_evaluators, run_evaluation_trial_in_worker
@@ -19,17 +18,20 @@ router = APIRouter()
 @router.post(ManagementOperation.PREPARE_EVALUATION_TRIAL.value, include_in_schema=False)
 async def prepare_trial(request: Request) -> PreparedEvaluationTrial:
     trial, actor = await read_agentos_callback(
-        request, ManagementOperation.PREPARE_EVALUATION_TRIAL, AgentEvaluationTrialRunRequest, max_bytes=MAX_REQUEST_BYTES,
+        request, ManagementOperation.PREPARE_EVALUATION_TRIAL, EvaluationTrialPreparation, max_bytes=MAX_REQUEST_BYTES,
     )
-    evaluators = await run_blocking(
-        "evaluation-trial-evaluators", load_trial_evaluators, trial.evaluator_ids, actor.tenant_id,
-        lane="evaluation", owner="management",
-    )
+    evaluators = []
+    if not trial.snapshot_only:
+        loaded = await run_blocking(
+            "evaluation-trial-evaluators", load_trial_evaluators, trial.evaluator_ids, actor.tenant_id,
+            lane="evaluation", owner="management",
+        )
+        evaluators = list(loaded)
     agent = EvaluationAgentRun(agent_id=trial.agent_id, version_no=trial.agent_version_no, query=trial.query)
     snapshot = await prepare_evaluation_snapshot(agent, actor.user_id, actor.tenant_id)
     if snapshot is None:
         raise AppException(ErrorCode.SYSTEM_INTERNAL_ERROR, "Failed to run trial evaluation")
-    return PreparedEvaluationTrial(snapshot=snapshot, evaluator_ids=list(evaluators))
+    return PreparedEvaluationTrial(snapshot=snapshot, evaluator_ids=evaluators)
 
 
 @router.post(ManagementOperation.SCORE_EVALUATION_TRIAL.value, include_in_schema=False)

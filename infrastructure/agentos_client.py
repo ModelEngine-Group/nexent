@@ -53,7 +53,7 @@ from contracts.agentos import (
 from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundPreparedChat
 from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared, NorthboundA2AResult, NorthboundA2ATask
 from contracts.evaluation import AgentEvaluationTrialRunRequest
-from contracts.evaluation_trial import EvaluationTrialScore, PreparedEvaluationTrial
+from contracts.evaluation_trial import EvaluationTrialPreparation, EvaluationTrialScore, PreparedEvaluationTrial
 from contracts.creator_ingress import CreatorIngressRequest, CreatorPromptAction, CreatorPromptActionResult
 from contracts.automation_ingress import (
     AutomationCancellationResult,
@@ -213,9 +213,10 @@ class AgentOSClient:
         await self._post_json(ManagementOperation.PROJECT_NORTHBOUND_A2A, payload, user_id, tenant_id)
 
     async def prepare_evaluation_trial(
-        self, payload: AgentEvaluationTrialRunRequest, user_id: str, tenant_id: str,
+        self, payload: AgentEvaluationTrialRunRequest, user_id: str, tenant_id: str, *, snapshot_only: bool = False,
     ) -> PreparedEvaluationTrial:
-        result = await self._post_json(ManagementOperation.PREPARE_EVALUATION_TRIAL, payload, user_id, tenant_id, _MODEL_TIMEOUT)
+        request = EvaluationTrialPreparation(**payload.model_dump(), snapshot_only=True) if snapshot_only else payload
+        result = await self._post_json(ManagementOperation.PREPARE_EVALUATION_TRIAL, request, user_id, tenant_id, _MODEL_TIMEOUT)
         return self._validate_result(PreparedEvaluationTrial, result)
 
     async def score_evaluation_trial(self, payload: EvaluationTrialScore, user_id: str, tenant_id: str) -> dict:

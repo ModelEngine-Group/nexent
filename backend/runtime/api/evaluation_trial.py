@@ -13,18 +13,22 @@ from contracts.evaluation import AgentEvaluationTrialRunRequest
 from gateway.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos.conversation_ingress import _management_client
-from runtime.agentos.evaluation_trial_scoring import score_evaluation_trial
+from runtime.agentos.evaluation_trial_scoring import resolve_trial_evaluator_ids, score_evaluation_trial
 from runtime.agentos.prepared_evaluation import execute_prepared_evaluation
 
 router = APIRouter(prefix="/agent-evaluations")
 
 
 async def _execute_trial(trial: AgentEvaluationTrialRunRequest, actor: ServicePrincipal):
+    evaluator_ids = await resolve_trial_evaluator_ids(trial.evaluator_ids, actor)
     manager = _management_client()
-    prepared = await manager.prepare_evaluation_trial(trial, actor.user_id, actor.tenant_id)
+    prepared = await manager.prepare_evaluation_trial(
+        trial.model_copy(update={"evaluator_ids": evaluator_ids}), actor.user_id, actor.tenant_id,
+        snapshot_only=True,
+    )
     run_id = uuid4().hex
     result = await execute_prepared_evaluation(prepared.snapshot, actor, run_id=run_id)
-    response = await score_evaluation_trial(trial, result, prepared.evaluator_ids, actor)
+    response = await score_evaluation_trial(trial, result, evaluator_ids, actor)
     return JSONResponse({"message": "Success", "data": response}, headers={"X-AgentOS-Run-ID": run_id})
 
 

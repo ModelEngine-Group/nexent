@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 from uuid import UUID
 
 from sqlalchemy import create_engine, text as sql_text
@@ -15,12 +15,13 @@ from fastapi.testclient import TestClient
 
 from contracts.agentos import EvaluationAgentResult, EvaluationAgentRun, ManagementOperation, PreparedEvaluationRun
 from contracts.constants import environment
+from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.evaluation import AgentEvaluationTrialRunRequest
 from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_client import AgentOSClient
-from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from infrastructure.rdb import trial_evaluators
 from management.api.agent import evaluation_trial_ingress
 from management.services.evaluation import runs
@@ -32,7 +33,7 @@ PATH = "/api/agent-evaluations/trial-run"
 ACTOR = ServicePrincipal("actor", "tenant")
 
 
-def test_runtime_trial_prepares_with_signed_management_then_scores_locally(monkeypatch, mocker):
+def test_runtime_trial_resolves_evaluators_and_only_requests_the_snapshot(monkeypatch, mocker):
     monkeypatch.setattr(environment, "JWT_SECRET", "signed-evaluation-trial-test")
     management = FastAPI(root_path="/api")
     management.include_router(evaluation_trial_ingress.router)
@@ -80,7 +81,7 @@ def test_runtime_trial_prepares_with_signed_management_then_scores_locally(monke
     management.middleware("http")(forbid_score_callback)
 
     identity = {"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id}
-    body = {"agent_id": 7, "agent_version_no": 2, "query": "question", "judge_model_id": 9, "evaluator_ids": [5]}
+    body = {"agent_id": 7, "agent_version_no": 2, "query": "question", "judge_model_id": 9, "evaluator_ids": [4, 5, 5]}
     with TestClient(runtime) as client:
         assert client.post(PATH, json=body).status_code == 401
         headers = {IDENTITY_HEADER: sign_identity(identity, "runtime", "POST", PATH, b"")}
@@ -94,8 +95,63 @@ def test_runtime_trial_prepares_with_signed_management_then_scores_locally(monke
     }}
     prepare.assert_awaited_once_with(EvaluationAgentRun(agent_id=7, version_no=2, query="question"), "actor", "tenant")
     run.assert_awaited_once_with(snapshot, ACTOR, run_id=run_id)
+    lookup.assert_not_called()
+    assert local_lookup.call_args_list == [call([4, 5, 5], ACTOR.tenant_id), call([5], ACTOR.tenant_id)]
+
+
+def test_legacy_signed_trial_callback_still_resolves_evaluators(monkeypatch, mocker):
+    monkeypatch.setattr(environment, "JWT_SECRET", "signed-evaluation-trial-test")
+    management = FastAPI(root_path="/api")
+    management.include_router(evaluation_trial_ingress.router)
+    path = "/api" + ManagementOperation.PREPARE_EVALUATION_TRIAL.value
+    snapshot = PreparedEvaluationRun.model_validate({
+        "mode": "nexent",
+        "resource": {"agent_id": 7, "version_no": 2, "name": "agent", "description": "", "prompt_templates": {}},
+        "models": {"llm": {"model_id": 11, "alias": "llm", "revision": "rev"}},
+        "input": {"query": "question"},
+    })
+    mocker.patch.object(evaluation_trial_ingress, "prepare_evaluation_snapshot", return_value=snapshot)
+
+    async def offload(_task, fn, *args, lane, owner):
+        assert (lane, owner) == ("evaluation", "management")
+        return fn(*args)
+
+    mocker.patch.object(evaluation_trial_ingress, "run_blocking", side_effect=offload)
+    lookup = mocker.patch.object(runs, "get_evaluator", return_value={"status": "PUBLISHED", "name": "judge"})
+    trial = AgentEvaluationTrialRunRequest(
+        agent_id=7, agent_version_no=2, query="question", judge_model_id=9, evaluator_ids=[5],
+    )
+    body = trial.model_dump_json().encode()
+    token = sign_call(ManagementOperation.PREPARE_EVALUATION_TRIAL, body, ACTOR)
+    with TestClient(management) as client:
+        response = client.post(path, content=body, headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+    assert response.json()["evaluator_ids"] == [5]
     lookup.assert_called_once_with(5, ACTOR.tenant_id)
-    local_lookup.assert_called_once_with([5], ACTOR.tenant_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("requested", [None, [], [4]])
+async def test_no_published_evaluators_rejects_before_snapshot_or_model_execution(mocker, requested):
+    async def offload(_task, fn, *args, lane, owner):
+        assert (lane, owner) == ("evaluation", "runtime")
+        return fn(*args)
+
+    mocker.patch.object(scoring, "run_blocking", side_effect=offload)
+    lookup = mocker.patch.object(scoring, "read_published_trial_evaluators", return_value={})
+    manager = mocker.patch.object(evaluation_trial, "_management_client")
+    execute = mocker.patch.object(evaluation_trial, "execute_prepared_evaluation")
+    trial = AgentEvaluationTrialRunRequest(agent_id=7, query="question", judge_model_id=9, evaluator_ids=requested)
+    with pytest.raises(AppException) as exc:
+        await evaluation_trial._execute_trial(trial, ACTOR)
+
+    assert exc.value.error_code == ErrorCode.AGENT_EVALUATION_EVALUATOR_REQUIRED
+    if requested:
+        lookup.assert_called_once_with(requested, ACTOR.tenant_id)
+    else:
+        lookup.assert_not_called()
+    manager.assert_not_called()
+    execute.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -109,6 +165,7 @@ async def test_public_trial_preserves_safe_preparation_errors_without_executing(
                         return_value={"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id})
     manager = SimpleNamespace(prepare_evaluation_trial=AsyncMock(side_effect=failure), score_evaluation_trial=AsyncMock())
     mocker.patch.object(evaluation_trial, "_management_client", return_value=manager)
+    mocker.patch.object(evaluation_trial, "resolve_trial_evaluator_ids", return_value=[5])
     execute = mocker.patch.object(evaluation_trial, "execute_prepared_evaluation")
     trial = AgentEvaluationTrialRunRequest(agent_id=7, agent_version_no=2, query="question",
                                            judge_model_id=9, evaluator_ids=[5])
@@ -128,7 +185,9 @@ async def test_public_trial_preserves_safe_preparation_errors_without_executing(
         with pytest.raises(AppException, match="Failed to run trial evaluation"):
             await evaluation_trial.trial_run(trial, object())
 
-    manager.prepare_evaluation_trial.assert_awaited_once_with(trial, ACTOR.user_id, ACTOR.tenant_id)
+    manager.prepare_evaluation_trial.assert_awaited_once_with(
+        trial.model_copy(update={"evaluator_ids": [5]}), ACTOR.user_id, ACTOR.tenant_id, snapshot_only=True,
+    )
     execute.assert_not_awaited()
     manager.score_evaluation_trial.assert_not_awaited()
 

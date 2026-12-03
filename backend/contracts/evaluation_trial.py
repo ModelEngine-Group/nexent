@@ -1,8 +1,16 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Signed handoffs for evaluating one sample without creating a persistent run."""
 
+from pydantic import StrictBool
+
 from contracts.agentos import EvaluationAgentResult, PreparedEvaluationRun, RunSpecModel
 from contracts.evaluation import AgentEvaluationTrialRunRequest
+
+
+class EvaluationTrialPreparation(AgentEvaluationTrialRunRequest):
+    """Internal request compatible with Runtime versions that resolve evaluators remotely."""
+
+    snapshot_only: StrictBool = False
 
 
 class PreparedEvaluationTrial(RunSpecModel):
