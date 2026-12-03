@@ -6,7 +6,9 @@ import logging
 from contextlib import aclosing, asynccontextmanager
 from datetime import datetime, timezone
 
-from contracts.northbound_a2a import NorthboundA2AResult
+from fastapi import HTTPException
+
+from contracts.northbound_a2a import NorthboundA2ATask
 from infrastructure.agent_output.a2a import (
     a2a_agent_adapter as adapter,
     build_agent_run_event_parts,
@@ -14,6 +16,8 @@ from infrastructure.agent_output.a2a import (
     extract_final_answer,
 )
 from infrastructure.agent_output.agentos_events import iter_sse_frames, present_ephemeral_stream
+from infrastructure.rdb.a2a_task_records import load_task_view, store_task_result
+from nexent.core.concurrency import run_blocking
 from runtime.agentos.conversation_ingress import sign_outputs
 from runtime.agentos.ephemeral import open_ephemeral_run
 
@@ -52,29 +56,43 @@ async def _decode_events(response):
                     yield event
 
 
-async def _project(manager, actor, endpoint_id, prepared, text, *, failed=False):
-    result = NorthboundA2AResult(endpoint_id=endpoint_id, task_id=prepared.task_id, text=text, failed=failed)
-    await manager.project_northbound_a2a(result, actor.user_id, actor.tenant_id)
+async def get_task(task: NorthboundA2ATask, actor):
+    result = await run_blocking(
+        "a2a-task-view", load_task_view, task.task_id, task.endpoint_id, actor.tenant_id, actor.user_id,
+        lane="control-io", owner="runtime",
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail={"code": "A2A_TASK_NOT_FOUND"})
+    return result
 
 
-async def _report_failure(manager, actor, endpoint_id, prepared, exc):
+async def _project(actor, endpoint_id, prepared, text, *, failed=False):
+    found = await run_blocking(
+        "a2a-task-result", store_task_result, prepared.task_id, endpoint_id, actor.tenant_id, actor.user_id,
+        text, failed=failed, lane="control-io", owner="runtime",
+    )
+    if not found:
+        raise HTTPException(status_code=404, detail={"code": "A2A_TASK_NOT_FOUND"})
+
+
+async def _report_failure(actor, endpoint_id, prepared, exc):
     message = str(exc) if isinstance(exc, A2AExecutionError) else "Agent execution failed"
     logger.warning("Inbound A2A execution failed for endpoint %s: %s", endpoint_id, type(exc).__name__)
     try:
-        await _project(manager, actor, endpoint_id, prepared, message, failed=True)
+        await _project(actor, endpoint_id, prepared, message, failed=True)
     except Exception:
         logger.exception("Failed to record inbound A2A execution failure")
     return message
 
 
-async def send_message(request, endpoint_id, prepared, actor, manager):
+async def send_message(request, endpoint_id, prepared, actor):
     try:
         async with _run_events(request, prepared, actor) as events:
             collected = [event async for event in events]
         final_answer = extract_final_answer(collected)
-        await _project(manager, actor, endpoint_id, prepared, final_answer)
+        await _project(actor, endpoint_id, prepared, final_answer)
     except Exception as exc:
-        message = await _report_failure(manager, actor, endpoint_id, prepared, exc)
+        message = await _report_failure(actor, endpoint_id, prepared, exc)
         return adapter.build_a2a_message_response(
             role="ROLE_AGENT", text=f"Error: {message}", context_id=prepared.context_id, task_id=prepared.task_id,
         )
@@ -91,7 +109,7 @@ async def send_message(request, endpoint_id, prepared, actor, manager):
     )
 
 
-async def stream_message(request, endpoint_id, prepared, actor, manager):
+async def stream_message(request, endpoint_id, prepared, actor):
     task_id = prepared.task_id or "simple"
     context_id = prepared.context_id
     yield adapter.build_a2a_task_event(
@@ -108,9 +126,9 @@ async def stream_message(request, endpoint_id, prepared, actor, manager):
                     {"artifact": {"parts": build_agent_run_event_parts([event])}, "append": True, "lastChunk": False},
                     context_id,
                 )
-        await _project(manager, actor, endpoint_id, prepared, "".join(answers))
+        await _project(actor, endpoint_id, prepared, "".join(answers))
     except Exception as exc:
-        message = await _report_failure(manager, actor, endpoint_id, prepared, exc)
+        message = await _report_failure(actor, endpoint_id, prepared, exc)
         yield adapter.build_a2a_task_event(
             task_id, "taskStatusUpdate", {"status": {"state": "TASK_STATE_FAILED", "message": message}}, context_id,
         )

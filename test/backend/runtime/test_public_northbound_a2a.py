@@ -13,7 +13,7 @@ from starlette.responses import JSONResponse, StreamingResponse
 from contracts.agentos import PreparedEphemeralRun
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
-from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared, NorthboundA2AResult, NorthboundA2ATask
+from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared
 from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_identity import ServicePrincipal
@@ -46,8 +46,8 @@ def runtime(monkeypatch):
         prepare_northbound_a2a=AsyncMock(return_value=NorthboundA2APrepared(
             snapshot=snapshot, task_id="task", context_id="context", is_complex=True,
         )),
-        get_northbound_a2a_task=AsyncMock(return_value={"id": "task"}),
-        project_northbound_a2a=AsyncMock(),
+        get_task_store=AsyncMock(return_value={"id": "task"}),
+        project_store=AsyncMock(return_value=True),
     )
     lifecycle = []
 
@@ -65,6 +65,12 @@ def runtime(monkeypatch):
     response = StreamingResponse(events(), media_type="text/event-stream")
     response.consume = consume
     open_run = AsyncMock(return_value=response)
+    async def storage(_name, function, *args, lane, owner, **kwargs):
+        assert (lane, owner) == ("control-io", "runtime")
+        operation = manager.get_task_store if function is a2a_ingress.load_task_view else manager.project_store
+        return await operation(*args, **kwargs)
+
+    monkeypatch.setattr(a2a_ingress, "run_blocking", storage)
     monkeypatch.setattr(northbound_a2a, "_management_client", lambda: manager)
     monkeypatch.setattr(a2a_ingress, "open_ephemeral_run", open_run)
     return manager, snapshot, open_run, lifecycle
@@ -107,8 +113,8 @@ def test_a2a_execution_uses_runtime_and_projects_the_result(client, runtime, pre
     )
     assert open_run.await_args.args[1:] == (snapshot, ACTOR)
     assert lifecycle == ["open", "close"]
-    manager.project_northbound_a2a.assert_awaited_once_with(
-        NorthboundA2AResult(endpoint_id="agent", task_id="task", text="answer"), "actor", "tenant",
+    manager.project_store.assert_awaited_once_with(
+        "task", "agent", "tenant", "actor", "answer", failed=False,
     )
 
 
@@ -119,10 +125,27 @@ def test_jsonrpc_get_task_uses_signed_lookup_without_opening_worker(client, runt
         "jsonrpc": "2.0", "id": 13, "method": "GetTask", "params": {"id": "task"},
     })
     assert response.json() == {"jsonrpc": "2.0", "id": 13, "result": {"id": "task"}}
-    manager.get_northbound_a2a_task.assert_awaited_once_with(
-        NorthboundA2ATask(endpoint_id="agent", task_id="task"), "actor", "tenant",
+    manager.get_task_store.assert_awaited_once_with(
+        "task", "agent", "tenant", "actor",
     )
     manager.prepare_northbound_a2a.assert_not_awaited()
+    open_run.assert_not_awaited()
+
+
+def test_get_task_does_not_require_management_and_masks_foreign_task(client, runtime, monkeypatch):
+    manager, _, open_run, _ = runtime
+    manager.get_task_store.return_value = None
+
+    def unexpected_client():
+        pytest.fail("GetTask attempted to construct a Management client")
+
+    monkeypatch.setattr(northbound_a2a, "_management_client", unexpected_client)
+    path = "/nb/a2a/agent/v1"
+    response = client.post(path, headers=headers(path), json={
+        "jsonrpc": "2.0", "id": 14, "method": "GetTask", "params": {"id": "foreign"},
+    })
+
+    assert response.json()["error"] == {"code": -32001, "message": "Task not found"}
     open_run.assert_not_awaited()
 
 
@@ -150,7 +173,7 @@ def test_a2a_management_rejection_preserves_transport_errors(client, runtime, su
     assert expected in response.text
     if suffix == "message:stream" or method == "SendStreamingMessage":
         assert response.headers["content-type"].startswith("text/event-stream")
-    manager.project_northbound_a2a.assert_not_awaited()
+    manager.project_store.assert_not_awaited()
     open_run.assert_not_awaited()
 
 
@@ -164,7 +187,7 @@ def test_rpc_rejects_missing_task_id_or_unsupported_method_without_worker(client
 
     assert response.status_code == 200
     assert response.json()["error"]["code"] == code
-    manager.get_northbound_a2a_task.assert_not_awaited()
+    manager.get_task_store.assert_not_awaited()
     manager.prepare_northbound_a2a.assert_not_awaited()
     open_run.assert_not_awaited()
 
@@ -182,7 +205,7 @@ def test_runtime_failure_is_projected_without_exposing_internal_details(client, 
         open_run.return_value = JSONResponse({"message": "Worker is busy"}, status_code=429)
     if failure == "unexpected":
         open_run.side_effect = RuntimeError("private failure")
-        manager.project_northbound_a2a.side_effect = RuntimeError("database disconnected")
+        manager.project_store.side_effect = RuntimeError("database disconnected")
     path = f"/nb/a2a/agent/{suffix}"
 
     response = client.post(path, headers=headers(path), json=MESSAGE)
@@ -193,8 +216,8 @@ def test_runtime_failure_is_projected_without_exposing_internal_details(client, 
     if suffix == "message:stream":
         assert "TASK_STATE_FAILED" in response.text
         assert "TASK_STATE_COMPLETED" not in response.text
-    manager.project_northbound_a2a.assert_awaited_once_with(
-        NorthboundA2AResult(endpoint_id="agent", task_id="task", text=safe_message, failed=True), "actor", "tenant",
+    manager.project_store.assert_awaited_once_with(
+        "task", "agent", "tenant", "actor", safe_message, failed=True,
     )
     assert open_run.await_count == int(failure != "missing")
     assert lifecycle == []
@@ -212,6 +235,6 @@ def test_simple_a2a_request_returns_agent_message_without_task(client, runtime):
     assert response.json()["message"]["role"] == "ROLE_AGENT"
     assert "answer" in response.text
     assert lifecycle == ["open", "close"]
-    manager.project_northbound_a2a.assert_awaited_once_with(
-        NorthboundA2AResult(endpoint_id="agent", task_id=None, text="answer"), "actor", "tenant",
+    manager.project_store.assert_awaited_once_with(
+        None, "agent", "tenant", "actor", "answer", failed=False,
     )

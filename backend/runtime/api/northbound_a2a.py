@@ -6,6 +6,7 @@ from contextlib import aclosing
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, Request
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from backend.http.server.agentos_lifecycle import run_until_disconnect
@@ -13,7 +14,8 @@ from contracts.a2a import JSONRPCRequest
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2ATask
 from infrastructure.agent_output.stream import ClosingStreamingResponse
-from runtime.agentos.a2a_ingress import send_message, stream_message
+from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
+from runtime.agentos.a2a_ingress import get_task, send_message, stream_message
 from runtime.agentos.conversation_ingress import _management_client
 from runtime.api.northbound_chat import _identity
 
@@ -57,9 +59,9 @@ async def _prepare(manager, actor, endpoint_id, message, token_id):
     return await manager.prepare_northbound_a2a(payload, actor.user_id, actor.tenant_id)
 
 
-def _stream_response(request, endpoint_id, prepared, actor, manager, wrap):
+def _stream_response(request, endpoint_id, prepared, actor, wrap):
     async def frames():
-        async with aclosing(stream_message(request, endpoint_id, prepared, actor, manager)) as events:
+        async with aclosing(stream_message(request, endpoint_id, prepared, actor)) as events:
             async for event in events:
                 yield f"data: {json.dumps(wrap(event))}\n\n"
 
@@ -91,7 +93,7 @@ async def rest_message_send(
     except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError) as exc:
         raise HTTPException(status_code=500, detail="Failed to send message") from exc
 
-    result = await run_until_disconnect(request, send_message(request, endpoint_id, prepared, actor, manager))
+    result = await run_until_disconnect(request, send_message(request, endpoint_id, prepared, actor))
     if isinstance(result, Response):
         return result
     return JSONResponse(result, headers=_run_headers(prepared))
@@ -108,7 +110,7 @@ async def rest_message_stream(
         prepared = await _prepare(manager, actor, endpoint_id, message, token_id)
     except (RuntimeUpstreamError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError):
         return _stream_failure(_REST_FAILURE)
-    return _stream_response(request, endpoint_id, prepared, actor, manager, lambda event: event)
+    return _stream_response(request, endpoint_id, prepared, actor, lambda event: event)
 
 
 @router.post("/{endpoint_id}/v1")
@@ -118,7 +120,6 @@ async def jsonrpc_handler(
     a2a_extensions: Annotated[str | None, Header(alias="A2A-Extensions")] = None,
 ):
     actor, _, token_id = _identity(request)
-    manager = _management_client()
     parameters = payload.params or {}
     headers = {}
     try:
@@ -127,26 +128,31 @@ async def jsonrpc_handler(
             if not task_id:
                 return JSONResponse(_rpc_error(payload.id, -32603, "Internal error"))
             task = NorthboundA2ATask(endpoint_id=endpoint_id, task_id=str(task_id))
-            result = await manager.get_northbound_a2a_task(task, actor.user_id, actor.tenant_id)
+            result = await get_task(task, actor)
         elif payload.method in {"SendMessage", "SendStreamingMessage"}:
-            prepared = await _prepare(manager, actor, endpoint_id, parameters, token_id)
+            prepared = await _prepare(_management_client(), actor, endpoint_id, parameters, token_id)
             if payload.method == "SendStreamingMessage":
                 return _stream_response(
-                    request, endpoint_id, prepared, actor, manager, lambda event: _rpc_result(payload.id, event),
+                    request, endpoint_id, prepared, actor, lambda event: _rpc_result(payload.id, event),
                 )
-            result = await run_until_disconnect(request, send_message(request, endpoint_id, prepared, actor, manager))
+            result = await run_until_disconnect(request, send_message(request, endpoint_id, prepared, actor))
             if isinstance(result, Response):
                 return result
             headers = _run_headers(prepared)
         else:
             return JSONResponse(_rpc_error(payload.id, -32601, f"Method not found: {payload.method}"))
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        code, message = _RPC_ERRORS.get(detail.get("code"), (-32603, "Internal error"))
+        return JSONResponse(_rpc_error(payload.id, code, message))
     except RuntimeUpstreamError as exc:
         detail = _detail(exc)
         if payload.method == "SendStreamingMessage":
             return _stream_failure(_rpc_error(payload.id, -32603, detail.get("message", "Internal error")))
         code, message = _RPC_ERRORS.get(detail.get("code"), (-32603, "Internal error"))
         return JSONResponse(_rpc_error(payload.id, code, message))
-    except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError):
+    except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, SQLAlchemyError,
+            ThreadCapacityExceeded, ThreadQueueTimedOut):
         error = _rpc_error(payload.id, -32603, "Internal error")
         return _stream_failure(error) if payload.method == "SendStreamingMessage" else JSONResponse(error)
     return JSONResponse(_rpc_result(payload.id, result), headers=headers)
