@@ -70,7 +70,7 @@ expect_status 200 /healthz
 expect_status 200 "$prefix/en/agents"
 expect_status 200 "$prefix/index.html"
 curl -kfSs "$base$prefix/en/agents" | grep -Fq "<base data-nexent-base href=\"$prefix/\""
-asset_file=$(find /srv/nexent/site/assets -maxdepth 1 -type f -name '*.js' | head -n1)
+asset_file=$(find /opt/web/assets -maxdepth 1 -type f -name '*.js' | head -n1)
 test -n "$asset_file"
 expect_status 200 "$prefix/assets/${asset_file##*/}"
 expect_status 404 "$prefix/assets/unavailable.js"
@@ -96,13 +96,7 @@ redirect=$(curl -ksS -o /dev/null -w '%{http_code} %header{location}' -H 'Cookie
 test "$redirect" = "307 $prefix/en/agents?hello=1"
 test "$(curl -ksS -o /dev/null -w '%header{cache-control}' "$base$prefix/api/frontend-config")" = no-store
 curl -kfSs "$base$prefix/api/frontend-config" > /tmp/test-public-config.json
-njs -c '
-    import fs from "fs";
-    const config = JSON.parse(fs.readFileSync("/tmp/test-public-config.json", "utf8"));
-    if (Object.keys(config).length !== 1 || config.shareBaseUrl !== process.env.SHARE_BASE_URL) {
-        throw new Error("Unexpected public Web configuration");
-    }
-'
+jq -e --arg share "$SHARE_BASE_URL" '. == {shareBaseUrl: $share}' /tmp/test-public-config.json >/dev/null
 curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:5013/ >/dev/null
 check_forward() {
     test "$(curl -kfSs -H 'Host: web.example:3000' "$base$prefix$1")" = "$2|web.example:3000|||$3||"

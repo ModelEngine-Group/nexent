@@ -241,7 +241,7 @@ Docker deployments store database files, objects, and raw traces in host directo
 | Service logs | Host directory `${ROOT_DIR}/logs` |
 | Agent workspace | Docker named volume `nexent-agent-workspace`, configurable with `NEXENT_SANDBOX_WORKSPACE_VOLUME` |
 
-Nginx writes access logs to standard output and to `/mnt/nexent-data/logs/web/nexent_web.log` inside the container. The Compose bind mount puts the file under `${ROOT_DIR}/logs/web/` on the host. The active log, archives, and rotation state survive container recreation.
+Nginx writes access logs to standard output and errors at `crit` or higher to standard error. Compose also stores `nexent_web.log` and `nexent_web_error.log` under `${ROOT_DIR}/logs/web/` on the host. Each file rotates independently. Container recreation preserves both files, their archives, and their rotation state.
 
 Web and Gateway share the file rotation settings in `deploy/env/.env`. Redeploy after changing them.
 

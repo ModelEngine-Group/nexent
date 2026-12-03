@@ -1,6 +1,8 @@
 {{- $mode := default "disabled" .Values.global.webHttpsMode -}}
 {{- if not (has $mode (list "disabled" "custom" "self-signed")) }}{{ fail "Invalid global.webHttpsMode" }}{{ end -}}
 {{- $tls := ne $mode "disabled" -}}
+{{- $sharedStorage := default dict .Values.global.sharedStorage -}}
+{{- $logsStorage := default dict $sharedStorage.logs -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -61,8 +63,10 @@ spec:
               value: {{ .Values.config.proxyTimeoutMs | quote }}
             - name: SSE_PROXY_TIMEOUT_MS
               value: {{ .Values.config.sseProxyTimeoutMs | quote }}
-{{- if $tls }}
           volumeMounts:
+            - name: nexent-logs
+              mountPath: /mnt/nexent-data/logs
+{{- if $tls }}
             - name: tls
               mountPath: /etc/nginx/ssl
               readOnly: true
@@ -97,8 +101,11 @@ spec:
               scheme: {{ ternary "HTTPS" "HTTP" $tls }}
             initialDelaySeconds: 5
             periodSeconds: 5
-{{- if $tls }}
       volumes:
+        - name: nexent-logs
+          persistentVolumeClaim:
+            claimName: {{ default "nexent-logs" $logsStorage.existingClaim }}
+{{- if $tls }}
         - name: tls
           secret:
             secretName: nexent-web-tls

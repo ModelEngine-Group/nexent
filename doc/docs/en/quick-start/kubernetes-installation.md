@@ -536,7 +536,7 @@ kubectl describe pod <pod-name> -n nexent
 
 ### View Logs
 
-Read Web access logs with `kubectl logs`. Nginx also writes to `/mnt/nexent-data/logs/web/nexent_web.log` and rotates the file inside the container. The default Helm deployment keeps this file and its archives in container-local storage, so recreating the container clears them.
+Use `kubectl logs` to read Web access and error logs. Nginx also writes `nexent_web.log` and `nexent_web_error.log` under `/mnt/nexent-data/logs/web/`. Each file rotates independently inside the container. Web Pods mount the `nexent-logs` PVC by default. Replacement Pods can read the existing logs and archives from the same volume. Local storage keeps the files on the node.
 
 The installer prints the current stage and the path to the deployment log. It writes Helm output, Pod readiness checks, and available bootstrap Job output to `logs/deploy/deploy-YYYYMMDD-HHMMSS.log` under the deployment directory. If deployment fails, use the exit code and log path shown in the terminal to locate the failed step. To investigate a running service, check the logs for its Pods.
 

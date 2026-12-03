@@ -25,6 +25,7 @@ from shared.asset_registry import AssetDependencyError
 from shared.config import load_secret_env
 
 CASE = "DEPLOY-WEB-STATIC-D5-001"
+WEB_ACCESS_LOG = "/mnt/nexent-data/logs/web/nexent_web.log"
 
 
 def missing(detail):
@@ -307,6 +308,23 @@ class Release:
     def resource(self, kind, name):
         return json.loads(self.kubectl("get", kind, name, "-o", "json").stdout)
 
+    def web_pod_uid(self):
+        uid, = self.kubectl("get", "pods", "-l", "app=nexent-web", "-o",
+                            "jsonpath={.items[*].metadata.uid}").stdout.split()
+        return uid
+
+    def latest_web_head_request(self):
+        return self.kubectl("exec", "deployment/nexent-web", "-c", "nexent-web", "--",
+                            "awk", '$3 == "HEAD" && $4 == 200 { id = $2 } END { print id }',
+                            WEB_ACCESS_LOG).stdout.strip()
+
+    def assert_web_request_retained(self, request_id):
+        self.kubectl("exec", "deployment/nexent-web", "-c", "nexent-web", "--", "sh", "-ec",
+                     'for file in "$1" "$1".[0-9]*; do '
+                     'if [ -f "$file" ] && grep -Fwq "$2" "$file"; then exit 0; fi; '
+                     'done; exit 1',
+                     "sh", WEB_ACCESS_LOG, request_id)
+
     def origin(self, scheme):
         if self.kubernetes:
             def address():
@@ -538,6 +556,11 @@ def deployment_trial(variant, profile, evidence):
         assert_one_protocol(client, origin)
         release.inspect_web("http", origin, "disabled")
         samples = []
+        if release.kubernetes:
+            old_web_uid = release.web_pod_uid()
+            assert client.head(origin + "/healthz").is_success
+            logged_request_id = eventually(release.latest_web_head_request, seconds=10)
+            assert re.fullmatch(r"[0-9a-f]{32}", logged_request_id)
         for mode in ("self-signed", "disabled", "custom"):
             scheme = "http" if mode == "disabled" else "https"
             target = release.origin(scheme)
@@ -545,6 +568,10 @@ def deployment_trial(variant, profile, evidence):
             assert sign_in(client, target, lab) == admin
             assert_one_protocol(client, target)
             release.inspect_web(scheme, target, mode)
+            if release.kubernetes and mode == "self-signed":
+                assert release.web_pod_uid() != old_web_uid
+                release.assert_web_request_retained(logged_request_id)
+                record("web-access-log-retained", web_pod_replaced=True)
             origin = target
         if release.kubernetes:
             wrong_kubernetes_certificates(release, client, origin)

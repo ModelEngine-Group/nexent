@@ -14,11 +14,11 @@ FROM nginx:stable-alpine AS runtime-files
 ARG APK_MIRROR
 ENV TZ=Asia/Shanghai
 RUN if [ "$APK_MIRROR" = tsinghua ]; then sed -i 's|dl-cdn.alpinelinux.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apk/repositories; fi && \
-    apk add --no-cache bash curl tzdata openssl logrotate vim && \
+    apk add --no-cache bash curl jq tzdata openssl logrotate vim && \
     ln -sf /run/nexent-web/site.conf /etc/nginx/conf.d/default.conf
-COPY --from=builder /site /srv/nexent/site
+COPY --from=builder /site /opt/web
 COPY --from=builder /web-metadata /etc/nexent-web/build
-COPY deploy/images/dockerfiles/web/site.conf.template deploy/images/dockerfiles/web/configure.js /etc/nexent-web/
+COPY deploy/images/dockerfiles/web/site.conf.template /etc/nexent-web/
 COPY deploy/images/dockerfiles/web/configure.sh /docker-entrypoint.d/40-nexent-web.sh
 COPY deploy/images/dockerfiles/web/rotate-logs.sh /usr/local/bin/nexent-web-logrotate
 COPY VERSION /etc/nexent-web/version
@@ -31,4 +31,4 @@ ENV TZ=Asia/Shanghai
 EXPOSE 3000
 STOPSIGNAL SIGQUIT
 ENTRYPOINT ["/docker-entrypoint.sh"]
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["nginx", "-g", "daemon off; error_log /mnt/nexent-data/logs/web/nexent_web_error.log crit;"]

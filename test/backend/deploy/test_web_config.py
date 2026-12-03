@@ -2,6 +2,8 @@
 """Check Web configuration rendering without starting a server or a container."""
 
 import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -13,22 +15,19 @@ WEB = Path(__file__).resolve().parents[3] / "deploy/images/dockerfiles/web"
 
 @pytest.fixture
 def render(tmp_path):
-    # Node runs the same ES module as the njs interpreter used in the image.
-    (tmp_path / "configure.mjs").write_bytes((WEB / "configure.js").read_bytes())
-    (tmp_path / "version").write_text("test\n")
+    missing_tools = [name for name in ("bash", "envsubst", "jq") if not shutil.which(name)]
+    if missing_tools:
+        pytest.skip(f"Web render needs its shell tools: {', '.join(missing_tools)}")
     (tmp_path / "site.conf.template").write_bytes((WEB / "site.conf.template").read_bytes())
     (tmp_path / "index.html").write_text('<html><head><base data-nexent-base href="./" /></head></html>')
-    (tmp_path / "run").mkdir()
-    paths = {"config": str(tmp_path), "runtime": str(tmp_path / "run"), "site": str(tmp_path)}
-    runner = """
-        import configure from './configure.mjs';
-        const {env, paths} = JSON.parse(process.argv[1]);
-        configure.render(env, paths);
-    """
 
     def execute(**env):
-        subprocess.run(["node", "--input-type=module", "-e", runner, json.dumps({"env": env, "paths": paths})],
-                       cwd=tmp_path, text=True, capture_output=True, check=True)
+        subprocess.run(
+            ["bash", "-c", 'source "$1"; render_config "$2" "$3" "$2"', "web-render",
+             str(WEB / "configure.sh"), str(tmp_path), str(tmp_path / "run")],
+            env={"PATH": os.environ.get("PATH", os.defpath), **env},
+            cwd=tmp_path, text=True, capture_output=True, check=True, timeout=10,
+        )
         return (tmp_path / "run/site.conf").read_text()
 
     return execute
@@ -40,6 +39,8 @@ def test_gateway_and_attachment_proxy_ignore_legacy_environment(render):
         MINIO_ENDPOINT="http://storage.invalid:19000",
         MINIO_EXTERNAL_ENDPOINT="http://signed.invalid:9010",
         MINIO_DEFAULT_BUCKET="unexpected-bucket",
+        http_host="spoofed.invalid",
+        nexent_relative_request="spoofed.invalid",
     )
     assert "upstream nexent_gateway { server nexent-gateway:5013; }" in conf
     assert "proxy_pass http://nexent_gateway/_web$nexent_relative_request;" in conf
@@ -69,9 +70,10 @@ def test_runtime_prefix_is_removed_before_location_matching(render, tmp_path, pr
         assert all(prefix not in line for line in conf.splitlines() if line.strip().startswith("location "))
 
 
-def test_dotted_runtime_prefix_is_rejected_before_rendering(render, tmp_path):
+@pytest.mark.parametrize("prefix", ["/team.v2", "/team\nreturn 200"])
+def test_unsafe_runtime_prefix_is_rejected_before_rendering(render, tmp_path, prefix):
     with pytest.raises(subprocess.CalledProcessError) as failure:
-        render(NEXT_PUBLIC_BASE_PATH="/team.v2")
+        render(NEXT_PUBLIC_BASE_PATH=prefix)
     assert "Invalid NEXT_PUBLIC_BASE_PATH" in failure.value.stderr
     assert not (tmp_path / "run/site.conf").exists()
 
@@ -91,6 +93,12 @@ def test_browser_api_uses_one_gateway_location_and_timeout(render):
     assert "map $uri $voice_upgrade {\n    default '';\n    ~^/api/voice/ $http_upgrade;\n}" in conf
     assert "proxy_read_timeout 1234ms;" in conf and "proxy_send_timeout 1234ms;" in conf
     assert "location ~ ^/(?:api/)?nb/ {\n        proxy_read_timeout 2345ms;" in conf
+
+
+def test_formatted_timeout_also_supplies_the_northbound_default(render):
+    conf = render(PROXY_TIMEOUT_MS=" +00123 ", SSE_PROXY_TIMEOUT_MS="")
+    assert conf.count("proxy_read_timeout 123ms;") == 2
+    assert "proxy_send_timeout 123ms;" in conf
 
 
 @pytest.mark.parametrize("mode", ["disabled", "self-signed", "custom"])
@@ -128,22 +136,30 @@ def test_file_logging_schedules_rotation_inside_web(render, tmp_path, overrides,
     log_dir = "/mnt/nexent-data/logs/web"
     conf = render(**overrides)
     runtime = tmp_path / "run"
-    directives = [line.strip() for line in (runtime / "logrotate.conf").read_text().splitlines()]
     assert f"access_log {log_dir}/nexent_web.log web;" in conf
-    assert directives[0] == f'"{log_dir}/nexent_web.log" {{'
-    assert {f"size {size}", f"rotate {count}", "nocreate", "postrotate"} <= set(directives)
-    assert 'kill -USR1 "$(cat /run/nginx.pid)"' in directives
-    cron = (runtime / "cron/root").read_text()
-    assert cron.startswith("* * * * * ")
-    assert f"nexent-web-logrotate {interval} {log_dir}" in cron
+    assert "error_log /dev/stderr crit;" in conf
+    assert f"error_log {log_dir}/nexent_web_error.log crit;" in conf
+    cron = (runtime / "cron/root").read_text().splitlines()
+    assert len(cron) == 2
+    for job, suffix in zip(cron, ("", "_error")):
+        config = runtime / f"logrotate{suffix}.conf"
+        directives = [line.strip() for line in config.read_text().splitlines()]
+        assert directives[0] == f'"{log_dir}/nexent_web{suffix}.log" {{'
+        assert {f"size {size}", f"rotate {count}", "notifempty", "nocreate", "postrotate"} <= set(directives)
+        assert 'kill -USR1 "$(cat /run/nginx.pid)"' in directives
+        assert job.startswith("* * * * * ")
+        args = f"{interval} {log_dir} {suffix}".rstrip()
+        assert job.endswith(f"nexent-web-logrotate {args} 2>/proc/1/fd/2")
 
 
 def test_file_log_location_cannot_be_overridden(render, tmp_path):
     conf = render(WEB_LOG_DIR="/tmp/legacy-log-dir")
     assert "access_log /dev/stdout web;" in conf
     assert "access_log /mnt/nexent-data/logs/web/nexent_web.log web;" in conf
+    assert "error_log /mnt/nexent-data/logs/web/nexent_web_error.log crit;" in conf
     assert "/tmp/legacy-log-dir" not in conf
     assert "/tmp/legacy-log-dir" not in (tmp_path / "run/logrotate.conf").read_text()
+    assert "/tmp/legacy-log-dir" not in (tmp_path / "run/logrotate_error.conf").read_text()
     assert "/tmp/legacy-log-dir" not in (tmp_path / "run/cron/root").read_text()
 
 
@@ -158,6 +174,7 @@ def test_invalid_rotation_settings_prevent_file_logging_startup(render, tmp_path
         render(**overrides)
     assert "Invalid LOG_MAX_BYTES or LOG_BACKUP_COUNT" in failure.value.stderr
     assert not (tmp_path / "run/logrotate.conf").exists()
+    assert not (tmp_path / "run/logrotate_error.conf").exists()
     assert not (tmp_path / "run/cron").exists()
 
 
@@ -171,6 +188,8 @@ def test_rotation_interval_requires_a_positive_integer(render, tmp_path, interva
 
 @pytest.mark.parametrize("invalid", [
     {"PROXY_TIMEOUT_MS": "0"},
+    {"PROXY_TIMEOUT_MS": "9007199254740992"},
+    {"SSE_PROXY_TIMEOUT_MS": "1200\nreturn 200"},
     {"NEXT_PUBLIC_BASE_PATH": "/team/"},
     {"NEXT_PUBLIC_BASE_PATH": "team"},
     {"NEXENT_HTTPS_MODE": "external"},

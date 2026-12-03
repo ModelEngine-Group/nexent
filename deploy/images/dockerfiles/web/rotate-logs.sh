@@ -4,11 +4,12 @@ set -eu
 
 interval=$1
 log_dir=$2
-state="$log_dir/.logrotate.status"
+suffix=${3:-}
+state="$log_dir/.logrotate$suffix.status"
 set --
 
 if [ -s "$state" ]; then
-    last_date=$(awk -v log_path="\"$log_dir/nexent_web.log\"" '
+    last_date=$(awk -v log_path="\"$log_dir/nexent_web$suffix.log\"" '
         $1 == log_path {
             split($2, stamp, "-")
             print stamp[1] "-" stamp[2] "-" stamp[3]
@@ -25,4 +26,4 @@ if [ -s "$state" ]; then
     fi
 fi
 
-exec logrotate "$@" --state "$state" /run/nexent-web/logrotate.conf
+exec logrotate "$@" --state "$state" "/run/nexent-web/logrotate$suffix.conf"

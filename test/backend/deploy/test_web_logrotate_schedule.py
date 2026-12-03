@@ -19,7 +19,8 @@ SCHEDULE = Path(__file__).resolve().parents[3] / "deploy/images/dockerfiles/web/
     ("2026-3-6-23:59:59", True),
     ("2026-3-5-23:59:59", True),
 ])
-def test_rotation_becomes_due_on_the_configured_local_midnight(tmp_path, monkeypatch, last_rotation, force):
+@pytest.mark.parametrize("suffix", ["", "_error"], ids=["access", "error"])
+def test_rotation_becomes_due_on_the_configured_local_midnight(tmp_path, monkeypatch, last_rotation, force, suffix):
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     fake_date = fake_bin / "date"
@@ -44,11 +45,18 @@ else:
 
     log_dir = tmp_path / "logs"
     log_dir.mkdir()
-    state = log_dir / ".logrotate.status"
+    state = log_dir / f".logrotate{suffix}.status"
+    other_suffix = "" if suffix else "_error"
+    (log_dir / f".logrotate{other_suffix}.status").write_text(
+        f'logrotate state -- version 2\n"{log_dir}/nexent_web{other_suffix}.log" 2026-2-28-0:0:0\n',
+    )
     if last_rotation:
         state.write_text('logrotate state -- version 2\n'
                          f'"{log_dir}/another.log" 2026-2-28-0:0:0\n'
-                         f'"{log_dir}/nexent_web.log" {last_rotation}\n')
-    result = subprocess.run(["sh", str(SCHEDULE), "3", str(log_dir)], text=True, capture_output=True, check=True)
-    expected = ["--state", str(state), "/run/nexent-web/logrotate.conf"]
+                         f'"{log_dir}/nexent_web{suffix}.log" {last_rotation}\n')
+    args = ["sh", str(SCHEDULE), "3", str(log_dir)]
+    if suffix:
+        args.append(suffix)
+    result = subprocess.run(args, text=True, capture_output=True, check=True)
+    expected = ["--state", str(state), f"/run/nexent-web/logrotate{suffix}.conf"]
     assert result.stdout.splitlines() == (["--force"] + expected if force else expected)

@@ -63,6 +63,30 @@ def test_explicit_local_storage_renders_matching_static_pvs_and_claims():
     assert volumes["nexent-ssh-keys-pv"]["hostPath"]["path"] == "/var/lib/nexent-data/nexent-ssh-keys"
 
 
+@pytest.mark.parametrize("storage_mode,claim_name", [
+    ("dynamic", "nexent-logs"), ("local", "nexent-logs"), ("existing", "shared-logs"),
+])
+@pytest.mark.parametrize("https", [False, True], ids=["http", "https"])
+def test_web_mounts_the_shared_log_claim(storage_mode, claim_name, https):
+    settings = [f"global.sharedStorage.mode={storage_mode}", "nexent-runtime.replicaCount=1",
+                "global.sandboxSingleNodeDevelopment=true"]
+    if storage_mode == "existing":
+        settings.append(f"global.sharedStorage.logs.existingClaim={claim_name}")
+    if https:
+        settings.extend(["global.webHttpsMode=custom", "nexent-web.tls.cert=fixture-cert",
+                         "nexent-web.tls.key=fixture-key"])
+    documents = render("nexent", *settings)
+    deployment = next(doc for doc in documents if doc["kind"] == "Deployment"
+                      and doc["metadata"]["name"] == "nexent-web")
+    pod = deployment["spec"]["template"]["spec"]
+    web, = pod["containers"]
+    mounts = {mount["name"]: mount for mount in web.get("volumeMounts", [])}
+    volumes = {volume["name"]: volume for volume in pod.get("volumes", [])}
+    assert mounts["nexent-logs"] == {"name": "nexent-logs", "mountPath": "/mnt/nexent-data/logs"}
+    assert volumes["nexent-logs"]["persistentVolumeClaim"] == {"claimName": claim_name}
+    assert ("tls" in mounts) == ("tls" in volumes) == https
+
+
 @pytest.mark.parametrize("mode,claim_name", [
     ("dynamic", "nexent-ssh-keys"), ("local", "nexent-ssh-keys"), ("existing", "shared-ssh-keys"),
 ])

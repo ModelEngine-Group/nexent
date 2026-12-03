@@ -536,7 +536,7 @@ kubectl describe pod <pod-name> -n nexent
 
 ### 查看日志
 
-用 `kubectl logs` 查看 Web 访问日志。Nginx 也会写入 `/mnt/nexent-data/logs/web/nexent_web.log` 并在容器内轮转。默认 Helm 部署将这份文件保存在容器本地，重建容器会清除文件和归档。
+用 `kubectl logs` 查看 Web 访问日志和错误日志。Nginx 同时在 `/mnt/nexent-data/logs/web/` 下写入 `nexent_web.log` 和 `nexent_web_error.log`，两份文件在容器内独立轮转。Web Pod 默认挂载 `nexent-logs` PVC，替换 Pod 后仍可通过同一日志卷读取已有日志和归档。本地存储模式的数据保存在所在节点。
 
 安装命令会在终端显示当前阶段和本次日志文件的路径。Helm 操作、Pod 就绪等待以及可取得的初始化 Job 输出写入部署目录下的 `logs/deploy/deploy-YYYYMMDD-HHMMSS.log`。部署失败时，可根据终端给出的退出码和日志路径定位失败步骤。需要排查服务启动后的问题时，再查看对应 Pod 的日志。
 

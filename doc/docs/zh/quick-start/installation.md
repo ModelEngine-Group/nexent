@@ -242,7 +242,7 @@ Docker 部署将数据库、对象存储和原始轨迹保存到宿主机目录�
 | 服务日志 | 宿主机目录 `${ROOT_DIR}/logs` |
 | 智能体运行工作区 | Docker 命名卷 `nexent-agent-workspace`，通过 `NEXENT_SANDBOX_WORKSPACE_VOLUME` 指定 |
 
-Nginx 将访问日志写入标准输出和容器内的 `/mnt/nexent-data/logs/web/nexent_web.log`。通过 Compose 挂载，可在宿主机的 `${ROOT_DIR}/logs/web/` 中查看日志。当前日志、归档和轮转状态在容器重建后保留。
+Nginx 将访问日志写入标准输出，将 `crit` 及以上错误写入标准错误。Compose 同时在宿主机的 `${ROOT_DIR}/logs/web/` 中保存访问日志 `nexent_web.log` 和错误日志 `nexent_web_error.log`。两份日志独立轮转，容器重建后仍保留日志、归档和轮转状态。
 
 Web 和 Gateway 共用 `deploy/env/.env` 中的文件日志轮转参数。修改后重新部署即可生效。
 

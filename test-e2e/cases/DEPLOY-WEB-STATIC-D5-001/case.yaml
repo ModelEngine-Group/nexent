@@ -4,8 +4,8 @@ module: V5-BASELINE
 case:
   case_id: DEPLOY-WEB-STATIC-D5-001
   feature_id: F-173
-  business_rule_ids: [F-173-RULE-09]
-  requirement_ids: [WEB-NGINX-STATIC-20261202]
+  business_rule_ids: [F-173-RULE-09, F-173-RULE-10, F-173-RULE-11]
+  requirement_ids: [WEB-NGINX-STATIC-20261202, WEB-HELM-LOG-PERSISTENCE-20261203, WEB-ERROR-LOG-PERSISTENCE-20261203]
   title: 使用当前离线包部署 Web，在 3000 端口验证单一协议
   type: DEPLOYMENT
   priority: P0
@@ -28,15 +28,20 @@ case:
     action: 检查 HTTP 页面、静态资源、登录账户和语音 WebSocket。核对真实端口映射或 Service、Web Pod 探针和内部 Gateway 可用性。使用相同参数重新部署并复验。
     expected: 已选择的 HTTP 和 ws 可用，HTTPS 和 wss 无法访问应用。重复部署后服务仍就绪，应用入口保持唯一。单镜像用例使用同一个候选镜像检查根路径和子路径，页面使用各自的启动前缀。
   - order: 3
-    action: 保持当前协议的一条 WebSocket 连接，以同一个包在 HTTP、自签证书 HTTPS、HTTP 和自有证书 HTTPS 之间依次切换。切换期间采样两个协议，部署完成后检查页面、WebSocket、探针和 TLS 证书指纹。
-    expected: 新协议可用时，原协议无法再提供应用页面，原连接已结束。HTTPS 只接受 TLS 和 wss，客户端收到 Web Nginx 加载的证书，Kubernetes 使用对应协议检查 Pod 的 3000 端口。
+    action: 保持当前协议的一条 WebSocket 连接，以同一个包在 HTTP、自签证书 HTTPS、HTTP 和自有证书 HTTPS 之间依次切换。切换期间采样两个协议，部署完成后检查页面、WebSocket、探针和 TLS 证书指纹。Helm 在第一次切换前发出 HEAD 健康请求，从访问日志读取记录，切换后核对 Pod UID 和同一条记录。
+    expected: 新协议可用时，原协议无法再提供应用页面，原连接已结束。HTTPS 只接受 TLS 和 wss，客户端收到 Web Nginx 加载的证书，Kubernetes 使用对应协议检查 Pod 的 3000 端口。替换后的 Web Pod 可通过日志卷读取旧 Pod 记录的 HEAD 请求。
   - order: 4
     action: 分别用缺失证书、无效证书和不匹配的私钥冷启动镜像，并在 Kubernetes 测试发布中对同三种 Secret 进行检查。更换为有效证书后重启，确认服务可用，回收测试资源。
     expected: 无效配置导致启动失败，Kubernetes 没有就绪后端。修复证书后 HTTPS 恢复，另一协议仍无法提供业务，每一轮的容器或专用实例均已清理。
+  - order: 5
+    action: 分别用 HTTP 和 HTTPS 启动临时 Web 容器，将临时卷内的访问日志写入目标设为 /dev/full，用健康请求触发 Nginx 错误。轮转错误日志后恢复访问日志正常写入，再用同一测试目录创建新容器。
+    expected: Nginx 将错误写入标准错误和持久化文件，轮转时正常重开文件。新容器可读取旧错误记录和归档，并继续写入访问日志。
   expected_results:
   - 当前离线包可在无 Nexent 实例的环境下完成安装和重复部署。Docker 安装与协议切换期间未发生公共镜像拉取。
   - 一个 Nginx Web 服务在容器和公开地址的 3000 端口提供所选协议，探针协议匹配，独立 Gateway 可用。
   - 两种证书来源均由 Web Nginx 处理，切换先释放原协议，错误证书拒绝启动，更正后可正常提供 HTTPS。
+  - Helm 的 Web Pod 替换后可在访问日志或轮转归档中找到替换前记录的请求。
+  - HTTP 和 HTTPS 均保存独立的错误日志和归档，替换容器后仍可读取。
   forbidden_side_effects:
   - 删除或修改测试以外的实例、命名空间、证书或数据卷，或留下属于本次测试的运行实例。
   - 同时对外提供 HTTP 和 HTTPS，另开备用 Web 端口，证书故障时返回有效的明文页面或自动重定向。
@@ -50,6 +55,16 @@ case:
     description: 验证当前离线包的全新安装、同版本重复部署和测试资源回收。
     steps: [1, 2, 3, 4]
     expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-07
+    description: 验证 Helm 的 Web 访问日志在 HTTP 切换到 HTTPS 并替换 Pod 后仍可读取。
+    steps: [3]
+    expected_results: [4]
+    forbidden_side_effects: [1]
+  - id: AC-08
+    description: 验证两种协议下的 Nginx 错误日志双写、独立轮转和容器替换后的保留。
+    steps: [5]
+    expected_results: [5]
     forbidden_side_effects: [1]
   risk_type: DEPLOYMENT
   risk: 离线交付缺少镜像、端口或探针配置错误、证书未生效。
