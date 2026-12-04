@@ -7,6 +7,7 @@ import { Alert, Button, Card, Spin } from "antd";
 
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
 import { oauthService } from "@/services/oauthService";
+import { withBasePath } from "@/lib/basePath";
 
 export default function OAuthCompletePage() {
   const params = useParams<{ locale: string }>();
@@ -50,7 +51,7 @@ export default function OAuthCompletePage() {
             showIcon
             title={t("auth.oauthPendingExpired")}
           />
-          <Button className="mt-6 w-full" type="primary" href={`/${locale}`}>
+          <Button className="mt-6 w-full" type="primary" href={withBasePath(`/${locale}`)}>
             {t("auth.oauthBackHome")}
           </Button>
         </Card>
