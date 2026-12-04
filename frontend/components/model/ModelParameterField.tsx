@@ -2,7 +2,7 @@
 
 "use client";
 
-import { RotateCcw } from "lucide-react";
+import { Check, RotateCcw } from "lucide-react";
 import { Form, Input, InputNumber, Select, Switch, Button } from "antd";
 import { useTranslation } from "react-i18next";
 
@@ -66,6 +66,11 @@ export function ModelParameterField({
             : undefined
         }
         popupMatchSelectWidth={inModelSelector ? false : undefined}
+        menuItemSelectedIcon={
+          inModelSelector && rule.key === "reasoning_effort" ? (
+            <Check aria-hidden="true" className="ms-2 size-4" />
+          ) : undefined
+        }
         styles={
           inModelSelector
             ? {

@@ -706,6 +706,10 @@ class StorageObjectConflictError(ValueError):
     """Raised when an object identity is already bound to different accounting data."""
 
 
+class UnknownMCPArgumentOverrideError(ValueError):
+    """Raised for an override outside a bound MCP tool argument declaration."""
+
+
 class SnapshotCompilationError(Exception):
     """Keep safe compiler diagnostics separate from the original failure cause."""
 

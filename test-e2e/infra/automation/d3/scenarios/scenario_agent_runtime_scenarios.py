@@ -504,6 +504,10 @@ async def _tool_params(identity, valid: bool) -> None:
         assert all(call["arguments"] == {"left": 40, "right": 2} and call["result"] == 42
                    for call in additions), "request overrides did not reach the actual tool invocation"
         assert "42" in _event_text(events)
+        wire_size = wire.stat().st_size
+        unknown = {"agents": {agent_name: {"tools": {tool["name"]: {"unknown_param": 1}}}}}
+        await _run(identity, agent_id, "Probe an unknown tool parameter.", expected=400, tool_params=unknown)
+        assert wire.stat().st_size == wire_size, "an unknown override must not call the MCP provider"
     else:
         params = {"agents": {"d3_tool_agent": {"tools": {"deterministic_test_tool": {"unknown_param": 1}}}}}
         events = await _run(identity, agent_id, "Reply UNKNOWN_MAPPING_IGNORED.", tool_params=params)
