@@ -82,6 +82,7 @@ import {
 } from "@/lib/workbenchPins";
 import { useTranslation } from "react-i18next";
 import { useConversationResume } from "@/hooks/chat/useConversationResume";
+import { useConversationScopedState } from "@/hooks/chat/useConversationScopedState";
 import { useConversationRouteGuard } from "@/features/workbench/hooks/useConversationRouteGuard";
 import type {
   ConversationKnowledgeScope,
@@ -321,10 +322,6 @@ const HomeContent: FC<{
   const queryClient = useQueryClient();
   const bindModelThread = useBindConversationModelThread();
   const [chatMode, setChatMode] = useState<ChatMode>("execution");
-  const [knowledgeScope, setKnowledgeScope] =
-    useState<ConversationKnowledgeScope | null>(null);
-  const [knowledgePreview, setKnowledgePreview] =
-    useState<KnowledgeScopeEffectivePreview | null>(null);
   const [runtimeMetadata, setRuntimeMetadata] = useState<
     Record<string, unknown>
   >({});
@@ -338,7 +335,7 @@ const HomeContent: FC<{
     Map<string, KnowledgeScopeEffectivePreview | null>
   >(new Map());
   // Skip resync during saves and discard reads started before a newer read or save.
-  const knowledgeScopeSavingRef = useRef(false);
+  const savingKnowledgeScopesRef = useRef(new Set<string>());
   const knowledgeScopeSyncRevisionRef = useRef(0);
 
   // All hooks must be called before any early returns
@@ -467,6 +464,18 @@ const HomeContent: FC<{
   const activeRemoteId =
     serverConversationIdForActiveThread ?? activeThread?.remoteId;
   const activeConversationId = activeRemoteId ?? activeThreadId;
+  const knowledgeScopeKey = JSON.stringify([
+    activeThreadId,
+    activeConversationId,
+  ]);
+  const [knowledgeScope, setKnowledgeScope] = useConversationScopedState<
+    ConversationKnowledgeScope | null | undefined
+  >(knowledgeScopeKey, undefined);
+  const [knowledgePreview, setKnowledgePreview] =
+    useConversationScopedState<KnowledgeScopeEffectivePreview | null>(
+      knowledgeScopeKey,
+      null
+    );
   const restoredAgentId = restoreViewTarget?.agentId
     ? Number(restoreViewTarget.agentId)
     : restoreViewTarget?.conversationId &&
@@ -475,6 +484,9 @@ const HomeContent: FC<{
       ? Number(activeAgentId)
       : null;
   const historyAgentId = activeAgentId == null ? restoredAgentId : Number(activeAgentId);
+  const knowledgeScopeReady =
+    knowledgeScope !== undefined &&
+    (historyAgentId == null || historyAgentId === Number(selectedAgent?.id));
   const lookupAgentId = historyAgentId && Number.isSafeInteger(historyAgentId)
     && historyAgentId > 0 && Number(selectedAgent?.id) !== historyAgentId
     ? historyAgentId
@@ -511,11 +523,7 @@ const HomeContent: FC<{
     );
 
   useEffect(() => {
-    if (!activeThreadId) {
-      setKnowledgeScope(null);
-      setKnowledgePreview(null);
-      return;
-    }
+    if (!activeThreadId) return;
 
     const numericConversationId = Number(activeConversationId);
     if (
@@ -531,14 +539,12 @@ const HomeContent: FC<{
 
     let cancelled = false;
     const revision = ++knowledgeScopeSyncRevisionRef.current;
-    setKnowledgeScope(null);
-    setKnowledgePreview(null);
     void conversationDetails
       .load(String(numericConversationId))
       .then((conversation) => {
         if (
           cancelled ||
-          knowledgeScopeSavingRef.current ||
+          savingKnowledgeScopesRef.current.has(knowledgeScopeKey) ||
           revision !== knowledgeScopeSyncRevisionRef.current
         )
           return;
@@ -557,7 +563,14 @@ const HomeContent: FC<{
     return () => {
       cancelled = true;
     };
-  }, [activeConversationId, activeThreadId, conversationDetails]);
+  }, [
+    activeConversationId,
+    activeThreadId,
+    conversationDetails,
+    knowledgeScopeKey,
+    setKnowledgeScope,
+    setKnowledgePreview,
+  ]);
 
   // Resync the conversation's saved knowledge selection whenever the page
   // becomes visible again. Deletion cascades on the server, so a knowledge
@@ -567,7 +580,7 @@ const HomeContent: FC<{
     let cancelled = false;
     const resyncKnowledgeScope = () => {
       if (document.visibilityState !== "visible") return;
-      if (knowledgeScopeSavingRef.current) return;
+      if (savingKnowledgeScopesRef.current.has(knowledgeScopeKey)) return;
       const numericConversationId = Number(activeConversationId);
       if (
         !Number.isInteger(numericConversationId) ||
@@ -581,7 +594,7 @@ const HomeContent: FC<{
         .then((conversation) => {
           if (
             cancelled ||
-            knowledgeScopeSavingRef.current ||
+            savingKnowledgeScopesRef.current.has(knowledgeScopeKey) ||
             revision !== knowledgeScopeSyncRevisionRef.current
           ) {
             return;
@@ -603,7 +616,14 @@ const HomeContent: FC<{
       cancelled = true;
       document.removeEventListener("visibilitychange", resyncKnowledgeScope);
     };
-  }, [activeConversationId, activeThreadId, conversationDetails]);
+  }, [
+    activeConversationId,
+    activeThreadId,
+    conversationDetails,
+    knowledgeScopeKey,
+    setKnowledgeScope,
+    setKnowledgePreview,
+  ]);
 
   useEffect(() => {
     const numericConversationId = Number(activeConversationId);
@@ -691,7 +711,7 @@ const HomeContent: FC<{
       const numericConversationId = Number(activeConversationId);
       let nextPreview = preview ?? null;
       knowledgeScopeSyncRevisionRef.current += 1;
-      knowledgeScopeSavingRef.current = true;
+      savingKnowledgeScopesRef.current.add(knowledgeScopeKey);
       try {
         if (
           Number.isInteger(numericConversationId) &&
@@ -716,12 +736,15 @@ const HomeContent: FC<{
         message.error(t("chat.knowledgeScope.saveFailed"));
         throw error;
       } finally {
-        knowledgeScopeSavingRef.current = false;
+        savingKnowledgeScopesRef.current.delete(knowledgeScopeKey);
       }
     },
     [
       activeConversationId,
       activeThreadId,
+      knowledgeScopeKey,
+      setKnowledgeScope,
+      setKnowledgePreview,
       showKnowledgeScopeWarnings,
       t,
       conversationDetails,
@@ -736,7 +759,7 @@ const HomeContent: FC<{
       setKnowledgePreview(resolution.effective);
       showKnowledgeScopeWarnings(resolution.warnings);
     },
-    [activeThreadId, showKnowledgeScopeWarnings]
+    [activeThreadId, setKnowledgePreview, showKnowledgeScopeWarnings]
   );
 
   const handleChatModeChange = useCallback((mode: ChatMode) => {
@@ -1086,7 +1109,9 @@ const HomeContent: FC<{
             inputTools={{ attachments: true, dictationConfigured: isDictationConfigured }}
             knowledgeScope={knowledgeScope}
             knowledgePreview={knowledgePreview}
-            onKnowledgeScopeChange={handleKnowledgeScopeChange}
+            onKnowledgeScopeChange={
+              knowledgeScopeReady ? handleKnowledgeScopeChange : undefined
+            }
             runtimeMetadata={runtimeMetadata}
             onRuntimeMetadataChange={handleRuntimeMetadataChange}
           />

@@ -1,6 +1,9 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import { fetchSkillsList } from "@/services/skillService";
 
@@ -19,12 +22,18 @@ export interface ComposerSkill {
 }
 
 /**
- * Real knowledge bases for the composer quick panel, newest first.
+ * Authorized knowledge bases used to resolve saved composer labels.
  */
 export function useComposerKnowledgeBases(enabled = true, aidp = false) {
+  const { user } = useAuthorizationContext();
   return useQuery<ComposerKnowledgeBase[]>({
-    queryKey: ["composerKnowledgeBases", aidp ? "aidp" : "local"],
-    enabled,
+    queryKey: [
+      "composerKnowledgeBases",
+      user?.tenantId,
+      user?.id,
+      aidp ? "aidp" : "local",
+    ],
+    enabled: enabled && Boolean(user?.tenantId && user.id),
     queryFn: async (): Promise<ComposerKnowledgeBase[]> => {
       const bases = aidp
         ? knowledgeBaseService.mapAidpKnowledgeBasesToKnowledgeBases(
@@ -32,7 +41,7 @@ export function useComposerKnowledgeBases(enabled = true, aidp = false) {
           )
         : (
             await knowledgeBaseService.getKnowledgeBasesInfo(
-              false,
+              true,
               false,
               null,
               null,
