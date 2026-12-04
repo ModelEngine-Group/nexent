@@ -18,9 +18,9 @@ change:
     modified: []
     retired: []
   affected_cases:
-    existing: [CHAT-TRAJECTORY-QUERY-D2-001]
+    existing: []
     added: []
-    modified: []
+    modified: [CHAT-TRAJECTORY-QUERY-D2-001]
     retired: []
   traditional_ut:
     decision: strengthen
@@ -28,7 +28,7 @@ change:
     - Project an archive matching the reported size and preserve its successful execution status and token summary.
     - Publish when cumulative byte charges fit within the active limit and reject the first whole-file size above it without writing a summary.
     - Use 1 GiB when the environment variable is absent, honor a positive integer override, and reject invalid values.
-    reason: The isolated projection test exercises the actual archive-read accounting and summary write decision with controlled file loading and persistence. The unchanged D2 case covers adjacent archived-node reads and PostgreSQL list behavior.
+    reason: The isolated projection test exercises the actual archive-read accounting and summary write decision with controlled file loading and persistence. The D2 case covers adjacent archived-node reads and PostgreSQL list behavior.
     test_selectors:
     - test/backend/services/trajectory/test_summary_projection.py::test_projection_applies_summary_byte_budget
     - test/backend/utils/test_trajectory_environment.py::test_trajectory_summary_budget_default_and_override
@@ -36,4 +36,5 @@ change:
   notes: >-
     See Nexent document repository docs/Developing/chat-local-file-trajectory/design.md section 3.5 and TRJ-RULE-002.
     Observability owns the query case. Its self-contained HTTP and archive fixtures cover adjacent list and detail behavior with controlled PostgreSQL and no shared preparation.
+    The query fixture implements the catalog's Agent deletion lookup for its active Agent records so list and facet assertions can run.
     The change does not alter HTTP, archive, or persistence contracts. The existing LOAD-D5-001 deployment-scale performance case remains blocked on its separate environment and automation prerequisites.

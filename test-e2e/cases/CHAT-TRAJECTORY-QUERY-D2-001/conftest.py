@@ -97,6 +97,10 @@ class Catalog:
             (tenant, agent): "Agent " + agent for tenant in tenants for agent in ids
         }
 
+    def agent_deleted(self, tenants, ids):
+        """All Agents in the query fixture are active."""
+        return set()
+
     def directory_page(
         self, tenant_id, user_id, category, group_key, after, limit, search
     ):
