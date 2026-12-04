@@ -2253,6 +2253,10 @@ class TestCreateToolConfigList:
 class TestCreateAgentConfig:
     """Tests for the create_agent_config function"""
 
+    @pytest.fixture(autouse=True)
+    def stub_context_materialization(self, mocker):
+        mocker.patch.object(preparation_compiler, "build_context_inputs", return_value=[])
+
     async def _run_context_manager_case(
         self,
         *,

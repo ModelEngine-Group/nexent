@@ -9,6 +9,9 @@ import pytest
 # Load concrete model classes before replacing the SQL expression constructors.
 import sqlalchemy.exc  # noqa: F401
 
+import infrastructure.rdb.conversation_admission_state  # noqa: F401
+import infrastructure.rdb.conversation_memory_completion  # noqa: F401
+import infrastructure.rdb.creator_history  # noqa: F401
 import infrastructure.rdb.agent_execution  # noqa: F401
 from infrastructure.rdb import conversation_message_write, conversation_projection
 from infrastructure.rdb.conversation_state import fail_streaming_assistant_messages

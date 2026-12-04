@@ -17,6 +17,7 @@ from contracts.errors.exceptions import AppException
 from contracts.agent import AgentRequest
 from contracts.conversation import MessageSource, decode_activity_cursor, encode_activity_cursor
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from infrastructure.rdb import conversation_message_write
 from management.db.conversation import repository as db
 
 
@@ -34,7 +35,7 @@ def session(monkeypatch):
     from test.backend.configuration.helpers import system_config_snapshot
 
     monkeypatch.setattr(
-        db,
+        conversation_message_write,
         "get_config_snapshot",
         lambda: system_config_snapshot(MAX_CONVERSATION_TURNS=100),
     )
