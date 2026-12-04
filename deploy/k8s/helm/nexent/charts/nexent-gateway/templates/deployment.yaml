@@ -67,6 +67,12 @@ spec:
                 secretKeyRef:
                   name: nexent-secrets
                   key: NEXENT_POSTGRES_PASSWORD
+            - name: NEXENT_HTTPS_MODE
+              value: {{ default "disabled" .Values.global.webHttpsMode | quote }}
+            - name: NEXENT_AUTH_COOKIE_SECURE
+              value: {{ ne (default "disabled" .Values.global.webHttpsMode) "disabled" | quote }}
+            - name: NEXT_PUBLIC_BASE_PATH
+              value: {{ default "" .Values.global.webBasePath | quote }}
             - name: GATEWAY_PORT
               value: "5013"
             - name: GATEWAY_AUTH_ENABLED

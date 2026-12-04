@@ -24,7 +24,7 @@ import {
   useGlobalConfigStoreAllLanguage,
 } from "@/stores/global";
 import { API_ENDPOINTS, ApiError } from "@/services/api";
-import { publicAsset } from "@/lib/publicAsset";
+import { getBrandETag, publicAsset } from "@/lib/publicAsset";
 import { getHomeLogo } from "@/lib/projectBranding";
 import logger from "@/lib/logger";
 
@@ -178,7 +178,9 @@ export default function ProjectConfigTab({
       location.reload();
     } catch (error) {
       logger.error("Failed to update project configuration", error);
-      message.error(t("errorCode.990202"));
+      message.error(t(error instanceof ApiError && error.code === 412
+        ? "project.config.versionConflict"
+        : "errorCode.990202"));
       setLoading(false);
     }
   };
@@ -213,7 +215,9 @@ export default function ProjectConfigTab({
       }
       if (homeLogoFile) formData.append("homeLogo", homeLogoFile);
       formData.append("removeHomeLogo", String(removeHomeLogo));
+      const etag = getBrandETag();
       const response = await fetch(API_ENDPOINTS.config.projectConfig, {
+        headers: etag ? { "If-Match": etag } : undefined,
         method: "POST",
         body: formData,
       });

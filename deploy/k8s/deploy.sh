@@ -485,15 +485,6 @@ render_infrastructure_runtime_values() {
   printf '{}\n' > "$output_file"
 }
 
-effective_northbound_api_server() {
-  local gateway_url="http://nexent-gateway:5013/api"
-  local configured="${NORTHBOUND_API_SERVER:-$gateway_url}"
-  case "$configured" in
-    http://nexent-northbound:5013/api) printf '%s' "$gateway_url" ;;
-    *) printf '%s' "$configured" ;;
-  esac
-}
-
 render_k8s_runtime_config_values() {
   local output_file="$1"
   local file
@@ -528,15 +519,17 @@ render_k8s_runtime_config_values() {
     printf '      port: %s\n' "$(yaml_quote "${POSTGRES_PORT:-5432}")"
     printf '      db: %s\n' "$(yaml_quote "${POSTGRES_DB:-nexent}")"
     printf '      user: %s\n' "$(yaml_quote "${POSTGRES_USER:-root}")"
-    # Web does not load the backend env Secret; keep its Northbound proxy URL.
-    echo "    services:"
-    printf '      northboundServer: %s\n' "$(yaml_quote "$(effective_northbound_api_server)")"
     # These inputs also supply defaults for runtime state and worker concurrency.
     echo "    redis:"
     printf '      url: %s\n' "$(yaml_quote "$(env_or_default REDIS_URL "redis://nexent-redis:6379/0")")"
     echo "    dataProcess:"
     printf '      partProcessorCount: %s\n' "$(yaml_quote "$(env_or_default DP_PART_PROCESSOR_COUNT "3")")"
     echo "nexent-web:"
+    echo "  config:"
+    printf '    shareBaseUrl: %s\n' "$(yaml_quote "${SHARE_BASE_URL:-}")"
+    printf '    nextPublicShareBaseUrl: %s\n' "$(yaml_quote "${NEXT_PUBLIC_SHARE_BASE_URL:-}")"
+    printf '    northboundExternalUrl: %s\n' "$(yaml_quote "${NORTHBOUND_EXTERNAL_URL:-}")"
+    echo "nexent-config:"
     echo "  config:"
     printf '    fileUploadSizeLimit: %s\n' "$(yaml_quote "$(env_or_default FILE_UPLOAD_SIZE_LIMIT "10")")"
 
@@ -1436,6 +1429,10 @@ generate_auth_secret() {
 
 # Pull MCP Docker image to local host (best-effort)
 pull_mcp_image() {
+    # Locally imported Kubernetes images may exist only in containerd.
+    if [ "${NEXENT_DEPLOYMENT_OFFLINE:-false}" = true ] && [ -z "${DEPLOYMENT_IMAGE_REGISTRY_PREFIX:-}" ]; then
+        return 0
+    fi
     echo "=========================================="
     echo "  MCP Image Pull"
     echo "=========================================="
@@ -1480,6 +1477,10 @@ pull_mcp_image() {
 
 # Pull sandbox Docker image to local host (best-effort)
 pull_sandbox_image() {
+    # Locally imported Kubernetes images may exist only in containerd.
+    if [ "${NEXENT_DEPLOYMENT_OFFLINE:-false}" = true ] && [ -z "${DEPLOYMENT_IMAGE_REGISTRY_PREFIX:-}" ]; then
+        return 0
+    fi
     echo "=========================================="
     echo "  Sandbox Image Pull"
     echo "=========================================="
@@ -1534,7 +1535,7 @@ render_runtime_secret_values() {
     fi
 
     env_checksum="$(deployment_env_values_checksum)"
-    env_checksum="$(deployment_sha256_string "${env_checksum}|root=${root_env_data}|monitoring=${monitoring_env_data}|northbound=$(effective_northbound_api_server)|sandboxMode=${DEPLOYMENT_SANDBOX_MODE:-lightweight}|mcp=${NEXENT_MCP_DOCKER_IMAGE:-}|sandbox=${NEXENT_SANDBOX_IMAGE:-}")"
+    env_checksum="$(deployment_sha256_string "${env_checksum}|root=${root_env_data}|monitoring=${monitoring_env_data}|sandboxMode=${DEPLOYMENT_SANDBOX_MODE:-lightweight}|mcp=${NEXENT_MCP_DOCKER_IMAGE:-}|sandbox=${NEXENT_SANDBOX_IMAGE:-}")"
     sql_checksum="$(sql_files_checksum)"
 
     {
@@ -1799,9 +1800,9 @@ apply() {
     pull_sandbox_image
 
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-        deployment_log "部署完成。应用地址：http://localhost:30000"
+        deployment_log "应用端口为 3000。使用选定的协议访问 nexent-web 的负载均衡地址。"
     else
-        deployment_log "Deployment completed. Application URL: http://localhost:30000"
+        deployment_log "Use the nexent-web load balancer address on port 3000 with the selected protocol."
     fi
     if [ "$ENABLE_OPENSSH" = "true" ]; then
         if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then

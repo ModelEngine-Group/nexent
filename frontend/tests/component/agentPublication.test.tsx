@@ -133,14 +133,26 @@ describe("published agent access information", () => {
         `${window.location.origin}/zh/newchat?agent_id=42`
       )
     );
-    const preview = screen.getByRole("link", {
+    const preview = screen.getByRole("button", {
       name: "agent.publication.preview",
     });
-    expect(preview).toHaveAttribute(
-      "href",
-      `${window.location.origin}/zh/newchat?agent_id=42`
-    );
-    expect(preview).not.toHaveAttribute("target");
+    const locationDescriptor = Object.getOwnPropertyDescriptor(
+      window,
+      "location"
+    )!;
+    const assign = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, assign },
+    });
+    try {
+      fireEvent.click(preview);
+      expect(assign).toHaveBeenCalledWith(
+        `${window.location.origin}/zh/newchat?agent_id=42`
+      );
+    } finally {
+      Object.defineProperty(window, "location", locationDescriptor);
+    }
     expect(screen.getByRole("link", { name: /API Key/ })).not.toHaveAttribute(
       "target"
     );

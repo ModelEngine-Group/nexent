@@ -95,7 +95,7 @@ bash deploy.sh docker --defaults --image-source local-latest
 
 #### HTTPS (Optional)
 
-Docker serves the web interface over HTTP on port 3000 by default. When you enable HTTPS, Nginx accepts encrypted connections on port 3100 and forwards requests to Web. Set `NEXENT_WEB_PORT` in `deploy/env/.env` to change the HTTP port. With the `production` port policy, set `NEXENT_HTTPS_PORT` to change the HTTPS port.
+The Web container runs Nginx on port 3000. Each deployment serves one protocol on that port. Select HTTP with `--https-mode disabled`. For HTTPS, select a certificate source below. Switching protocols briefly interrupts active connections.
 
 The interactive installer prompts you to choose an HTTPS mode. To enable it non-interactively, use one of these commands.
 
@@ -109,9 +109,9 @@ bash deploy.sh docker --defaults --https-mode custom --https-cert-file /path/to/
 
 - **self-signed**: the installer generates a 99-year certificate with an unencrypted private key under `<ROOT_DIR>/nginx/ssl/` and reuses it on redeployment. SAN entries are auto-detected from the host network interfaces (loopback and Docker bridges excluded); preset `NEXENT_HTTPS_SAN` in `deploy/env/.env` to override (for example `NEXENT_HTTPS_SAN=10.0.0.5,example.com`). Browsers show an untrusted-certificate warning; import the certificate into your trust store to silence it.
 - **custom**: point `NEXENT_HTTPS_CERT_FILE` and `NEXENT_HTTPS_KEY_FILE` at your PEM files. The installer validates the pair (PEM format, key/cert match, expiry) before deploying. Encrypted private keys are supported: provide the passphrase via `NEXENT_HTTPS_KEY_PASSPHRASE` or `--https-key-passphrase`; like other deployment credentials, it is stored in plain text in `deploy/env/.env`.
-- If you use OAuth or CAS, set `OAUTH_CALLBACK_BASE_URL` or `CAS_CALLBACK_BASE_URL` to the address users open in their browsers, for example `https://nexent.example.com:3100`. If you configured a fixed address for shared conversations, also update `SHARE_BASE_URL`.
+- If you use OAuth or CAS, set `OAUTH_CALLBACK_BASE_URL` or `CAS_CALLBACK_BASE_URL` to the address users open in their browsers, for example `https://nexent.example.com:3000`. If you configured a fixed address for shared conversations, also update `SHARE_BASE_URL`.
 
-- Disabling HTTPS again (`--https-mode disabled`) removes the Nginx container; the certificate files are kept and can be reused later.
+- To switch back to HTTP on port 3000, redeploy with `--https-mode disabled`. The installer retains the certificate files for later use.
 
 After a successful deployment, non-sensitive choices are saved to `deploy/docker/deploy.options`. `--defaults` reuses that file when it exists, otherwise it uses built-in defaults. The next interactive deployment can reuse the local config or run a full reconfiguration.
 
@@ -167,11 +167,11 @@ When the prefix is omitted, the wrapper prompts for it. `push-images.sh` then pr
 
 ### Access Your Installation
 
-1. On the deployment host, open `http://localhost:3000`. From another device, use the host's domain name or IP address. If you enabled built-in HTTPS, the default URL is `https://<deployment-host>:3100`.
+1. Open `http://<deployment-host>:3000` for HTTP or `https://<deployment-host>:3000` for HTTPS. Use the hostname on the certificate for HTTPS.
 2. Sign in as `suadmin@nexent.com` with the password set during installation. In **Tenant Resources**, create a tenant and invite a tenant administrator.
 3. Sign in as the tenant administrator to configure models and resources. See the [User Guide](../user-guide/home-page).
 
-Authentication cookies have the `Secure` attribute by default. Use HTTPS when connecting from other devices, including through an external reverse proxy. If an isolated test environment can reach the remote host only over HTTP, set `NEXENT_AUTH_COOKIE_SECURE=false` in `deploy/env/.env` and redeploy with the same options. Set it back to `true` when you enable HTTPS.
+HTTPS always sets the `Secure` attribute on authentication cookies. The HTTP installation defaults to `NEXENT_AUTH_COOKIE_SECURE=false` so browsers can sign in over HTTP. If you reuse an older configuration for an HTTP deployment, check this setting in `deploy/env/.env`.
 
 On the deployment host, check the container status and the readiness of Gateway and Ops. These commands use the default ports.
 
@@ -241,6 +241,20 @@ Docker deployments store database files, objects, and raw traces in host directo
 | Service logs | Host directory `${ROOT_DIR}/logs` |
 | Agent workspace | Docker named volume `nexent-agent-workspace`, configurable with `NEXENT_SANDBOX_WORKSPACE_VOLUME` |
 
+Nginx writes access logs to standard output and errors at `crit` or higher to standard error. Compose stores `nexent_web.log`, `nexent_web_error.log`, and `nexent_web_crond.log` under `${ROOT_DIR}/logs/web/` on the host. The crond log contains scheduler diagnostics and rotation task output and is available only in the file. Each file rotates independently. Container recreation preserves the files, archives, and rotation state.
+
+The Web access log starts with local time in `YYYY/MM/DD HH:MM:SS` format, followed by the request path relative to the site. Share tokens and invitation codes in paths are replaced with placeholders, such as `/api/share/{share_token}/assets/123/download`. Conversation IDs, asset IDs, and attachment names are recorded as requested, as are static files that return HTTP 304 and unknown paths that return 404. The log omits query parameters. The error log also records HTTP 4xx and 5xx requests in the same format.
+
+Web and Gateway share the file rotation settings in `deploy/env/.env`. Redeploy after changing them.
+
+| Environment variable | Default | Meaning |
+| --- | --- | --- |
+| `LOG_ROTATION_INTERVAL` | `1` | Rotation interval in days. Use a positive integer. |
+| `LOG_MAX_BYTES` | `52428800` (50 MiB) | File size threshold in bytes for early rotation. Set to `0` to rotate by time only. |
+| `LOG_BACKUP_COUNT` | `30` | Number of archives to retain. Set to `0` to keep all archives. |
+
+The interval counts local midnights. With a three-day interval, a nonempty file rotated on Monday afternoon is due again at midnight on Thursday. It can rotate sooner if its size reaches the threshold. Web checks every minute. Gateway checks when it writes a log entry.
+
 ### Uninstall Docker Deployment
 
 Use the root uninstall entrypoint from the repository root:
@@ -263,12 +277,11 @@ Choose to keep the volumes if you plan to reuse the data. If you choose to delet
 
 ## 🔌 Port Mapping
 
-The table shows common host port mappings under the `development` policy. The `production` policy publishes Web, Gateway, and Ops ports by default, plus the Nginx port when HTTPS is enabled.
+The table shows common host port mappings under the `development` policy. The `production` policy publishes Web, Gateway, and Ops by default.
 
 | Service | Internal Port | External Port | Description |
 |---------|---------------|---------------|-------------|
-| Web Interface | 3000 | 3000 (`NEXENT_WEB_PORT`) | Main application access |
-| HTTPS Entry | 3100 | 3100 | Optional encrypted entry via Nginx (when HTTPS is enabled) |
+| Web interface | 3000 | 3000 | HTTP or HTTPS, as selected at deployment |
 | Gateway API | 5013 | 5013 | Entry point for Web and Northbound APIs |
 | Ops API | 5016 | 5016 | Operations and historical traces |
 | Management API | 5010 | 5010 | Configuration and management service |
@@ -395,7 +408,7 @@ Provider enablement rules:
 | Link App | `LINK_APP_URL`, `LINK_APP_OAUTH_CLIENT_ID`, `LINK_APP_OAUTH_CLIENT_SECRET` | `{OAUTH_CALLBACK_BASE_URL}/api/user/oauth/callback?provider=link_app` |
 | WeChat | `ENABLE_WECHAT_OAUTH=true`, `WECHAT_OAUTH_APP_ID`, `WECHAT_OAUTH_APP_SECRET` | `{OAUTH_CALLBACK_BASE_URL}/api/user/oauth/callback?provider=wechat` |
 
-For local Docker, a GitHub callback example is `http://localhost:3000/api/user/oauth/callback?provider=github`. In production, use a public HTTPS domain such as `https://nexent.example.com/api/user/oauth/callback?provider=github` and register the exact same URL in the OAuth provider console.
+For local Docker, a GitHub callback example is `http://localhost:3000/api/user/oauth/callback?provider=github`. In production, use a public HTTPS domain such as `https://nexent.example.com:3000/api/user/oauth/callback?provider=github` and register the exact same URL in the OAuth provider console.
 
 `OAUTH_LOGIN_MODE` supports `disabled`, `button`, and `force`, and defaults to `button`. In `force` mode, unauthenticated users are redirected when exactly one provider is enabled. OAuth is disabled when no provider is available, while multiple providers fall back to login buttons. CAS `force` mode takes precedence when both are configured.
 
@@ -462,7 +475,7 @@ For Apereo CAS JSON Service Registry, create a service registration file such as
 ```json
 {
   "@class": "org.apereo.cas.services.RegexRegisteredService",
-  "serviceId": "http://localhost:3000.*",
+  "serviceId": "http://localhost:3000(/.*)?",
   "name": "Nexent CAS Client",
   "id": 10001,
   "description": "Nexent CAS SSO client",
@@ -509,7 +522,7 @@ Save the following JSON as `Nexent-10000001.json`, replacing `<Nexent IP>` with 
 ```json
 {
   "@class": "org.apereo.cas.services.CasRegisteredService",
-  "serviceId": "http://<Nexent IP>:3000.*",
+  "serviceId": "http://<Nexent IP>:3000(/.*)?",
   "name": "Nexent CAS Client",
   "id": 1000001,
   "description": "Nexent CAS SSO client",

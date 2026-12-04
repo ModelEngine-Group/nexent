@@ -17,12 +17,11 @@
     "isolatedModules": true,
     "jsx": "react-jsx",
     "incremental": true,
-    "plugins": [
-      {
-        "name": "next"
-      }
-    ],
     "paths": {
+      "next/navigation": ["./spa/navigation.ts"],
+      "next/link": ["./spa/link.tsx"],
+      "next/image": ["./spa/image.tsx"],
+      "next/dynamic": ["./spa/dynamic.tsx"],
       "@/*": [
         "./*"
       ],

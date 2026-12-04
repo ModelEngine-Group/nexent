@@ -102,7 +102,7 @@ Environment precedence, from lowest to highest, is the existing ConfigMap, `.env
 
 Application Secret values are rendered after credentials are finalized and written atomically with mode `0600`. The chart exposes `nexent-common.envFiles.rootData` and `monitoringData` as Base64-encoded string mappings; both default to `{}` so direct Helm rendering works without generated env files. Editing `.env` takes effect on the next deployment, when the environment checksum replaces backend Pods. Fresh Secret maps also remove deleted variables. Generated values contain sensitive configuration and must stay outside Git and shared logs.
 
-Ordinary backend configuration is injected through these file Secrets instead of being copied field by field into generated common values. The common ConfigMap and Chart values remain the fallback for omitted keys and direct Helm use. The runtime renderer retains timezone and Web's Northbound URL/upload limit, plus Redis URL and part-processor count because they also supply the runtime-state Redis fallback and derived worker concurrency. Deployment overrides, finalized credentials and infrastructure configuration keep their dedicated rendering paths.
+Ordinary backend configuration is injected through these file Secrets instead of being copied field by field into generated common values. The common ConfigMap and Chart values remain the fallback for omitted keys and direct Helm use. The runtime renderer retains timezone and Web's public URLs and Management's branded upload limit, plus Redis URL and part-processor count because they also supply the runtime-state Redis fallback and derived worker concurrency. Deployment overrides, finalized credentials and infrastructure configuration keep their dedicated rendering paths.
 
 New deployments default to `dynamic`. The charts create PVCs and let Kubernetes select the default StorageClass when no class is specified. An explicit `--persistence-mode` takes precedence over the saved mode in `deploy/k8s/deploy.options`; without either, the built-in default applies. When using Helm directly to upgrade an existing release with local storage, carry its storage overrides forward.
 
@@ -256,7 +256,7 @@ The deployment script uses Bash TUI menus when running interactively. It first s
 
 | Policy | Kubernetes behavior |
 |--------|---------------------|
-| `development` | Uses NodePort for Web and selected debug/internal services |
+| `development` | Publishes Web on TCP 3000 through a layer-four load balancer and uses NodePort for selected debug services |
 | `production` | Keeps internal services as ClusterIP and exposes the Web and northbound entrypoints |
 
 ## Deployment Workflow
@@ -314,10 +314,20 @@ After successful deployment:
 
 | Service | Default Address |
 |---------|-----------------|
-| Web Application | http://localhost:30000 |
+| Web Application | http://<web-load-balancer>:3000 |
 | SSH Terminal | localhost:30022 (if enabled) |
 | Langfuse | http://localhost:30001 |
 | Phoenix | http://localhost:30006 |
+
+### Web protocol
+
+The Web service exposes TCP 3000. Select HTTP with `--https-mode disabled`, or HTTPS in Nginx with `--https-mode self-signed` or `--https-mode custom`. Set the public OAuth/CAS callbacks and share links to the selected scheme, reachable hostname and port 3000. Set `NEXT_PUBLIC_BASE_PATH` at deployment, or set `global.webBasePath` directly in Helm. Use the root (`/` or empty) or a subpath such as `/team_1/web-v2~x`. Each slash-delimited segment accepts only ASCII letters, digits, underscores, hyphens, and tildes.
+
+Use a load balancer that supports routing to Pods, or select a private ClusterIP and supply equivalent layer-four forwarding to TCP 3000. A provider that needs backend NodePorts can enable `nexent-web.services.web.allocateLoadBalancerNodePorts` with node-level firewall rules limiting those ports to load balancer traffic. A protocol switch stops the old listener and disconnects existing streams before publishing the new listener. Use this command to find the assigned address:
+
+```shell
+kubectl get service nexent-web -n nexent -o wide
+```
 
 ## Data Persistence
 
@@ -331,7 +341,7 @@ The following local PersistentVolumes can preserve data:
 
 - `nexent-workspace-pv` - Shared user workspace mounted at `/mnt/nexent`
 - `nexent-skills-pv` - Shared skills data mounted at `/mnt/nexent-data/skills`
-- `nexent-project-config-pv` - Web names, localized customization, and logos mounted at `/mnt/nexent-data/project-config`
+- `nexent-project-config-pv` - Brand names, localized customization, and logos mounted by Management at `/mnt/nexent-data/project-config`
 - `nexent-ssh-keys-pv` - Shared SSH key files mounted read-only at `/opt/ssh-keys`
 - `nexent-elasticsearch-pv` - Search index data
 - `nexent-postgresql-pv` - Relational database data
@@ -461,7 +471,7 @@ helm upgrade --install nexent nexent \
 | `global.sharedStorage.sshKeys.size` | Shared SSH key PVC size | `1Gi` |
 | `global.sharedStorage.sshKeys.localPath` | Host path for the SSH key directory in local mode | `/var/lib/nexent-data/nexent-ssh-keys` |
 | `global.sharedStorage.sshKeys.existingClaim` | Existing SSH key PVC in existing-storage mode | `nexent-ssh-keys` |
-| `nexent-web.config.fileUploadSizeLimit` | File upload limit synchronized into persisted locale configuration at Web startup | `10` |
+| `nexent-config.config.fileUploadSizeLimit` | File upload limit used by Management for the persisted project configuration | `10` |
 | `deploymentVersion` | Deployment version | `speed` |
 
 #### Images

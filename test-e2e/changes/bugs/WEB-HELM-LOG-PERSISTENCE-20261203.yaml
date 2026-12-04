@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-HELM-LOG-PERSISTENCE-20261203
+  bug_id: WEB-HELM-LOG-PERSISTENCE-20261203
+  change_type: bugfix
+  title: 持久化 Helm Web 访问日志
+  description: Helm 的 Web Pod 复用应用日志卷保存访问日志、归档和轮转状态。
+  observed_behavior: Helm 的 Web Pod 没有日志卷挂载，访问日志写入容器文件系统。
+  expected_behavior: HTTP 和 HTTPS 均挂载应用日志卷，新 Pod 可读取旧 Pod 记录的访问日志。
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: 现有部署用例检查镜像日志非空，缺少 Helm 中替换 Pod 后读取已有日志的断言。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-173]
+    retired: []
+  affected_cases:
+    existing: [DEPLOY-APP-LOG-PERSISTENCE-D5-001]
+    added: []
+    modified: [DEPLOY-WEB-STATIC-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: Helm 渲染回归覆盖存储模式和协议组合，正式部署用例验证 Pod 替换后的实际日志。
+    behaviors:
+    - 校验 dynamic、local 和 existing 模式下 HTTP 与 HTTPS 的 Web 日志卷、读写挂载和证书挂载。
+    test_selectors:
+    - test/backend/deploy/test_k8s_persistence.py::test_web_mounts_the_shared_log_claim
+  notes: |
+    SPEC nexent-doc/docs/Developing/deploy-nginx-static-web，AC-07，基线 daf2b3dab。
+    部署用例沿用独占离线虚拟机及其清理，持久化检查复用第一次协议切换，不新增准备资源。

@@ -8,8 +8,8 @@ import { useTranslation } from "react-i18next";
 import { Alert, Button, Card, Spin } from "antd";
 
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
-import { oauthService } from "@/services/oauthService";
 import { withBasePath } from "@/lib/basePath";
+import { oauthService } from "@/services/oauthService";
 
 export default function OAuthCompletePage() {
   const params = useParams<{ locale: string }>();

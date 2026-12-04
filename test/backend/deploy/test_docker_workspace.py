@@ -112,7 +112,6 @@ SQL_DIR="$ROOT_DIR/sql"
 DOCKER_ASSETS_DIR="$ROOT_DIR/assets"
 create_dir_with_permission() { :; }
 prepare_project_config_dir() { echo "PROJECT_CONFIG_STARTED"; }
-migrate_legacy_project_config() { :; }
 chmod() {
   if [ "${!#}" = "$ROOT_DIR/agent-workspace" ]; then
     echo "WORKSPACE_CHMOD"

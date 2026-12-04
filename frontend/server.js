@@ -69,10 +69,7 @@ const HTTP_BACKEND = process.env.HTTP_BACKEND || "http://localhost:5010"; // con
 const WS_BACKEND = process.env.WS_BACKEND || "ws://localhost:5014"; // runtime
 const RUNTIME_HTTP_BACKEND =
   process.env.RUNTIME_HTTP_BACKEND || "http://localhost:5014"; // runtime
-// Reuse the existing northbound service address, which conventionally ends with /api.
-const NORTHBOUND_HTTP_BACKEND = (
-  process.env.NORTHBOUND_API_SERVER || "http://localhost:5013"
-).replace(/\/api$/, ""); // northbound
+const NORTHBOUND_HTTP_BACKEND = "http://localhost:5013"; // gateway
 const MINIO_BACKEND = process.env.MINIO_ENDPOINT || "http://localhost:9010";
 
 const BUILT_IN_PUBLIC_DIR = path.resolve(__dirname, "./public");
@@ -832,7 +829,11 @@ function handleFrontendConfigApi(pathname, req, res) {
 }
 
 function handleProjectConfigAsset(pathname, req, res) {
-  const asset = PROJECT_CONFIG_ASSETS[pathname];
+  const prefix = "/api/web_branding/assets";
+  const assetPath = pathname.startsWith(prefix + "/")
+    ? pathname.slice(prefix.length)
+    : pathname;
+  const asset = PROJECT_CONFIG_ASSETS[assetPath];
   if (!asset || (req.method !== "GET" && req.method !== "HEAD")) return false;
 
   const persistedPath = path.join(PROJECT_CONFIG_DIR, asset.relativePath);

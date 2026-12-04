@@ -1,5 +1,7 @@
 # Default values for nexent helm chart.
 global:
+  webHttpsMode: disabled
+  webBasePath: ""
   # Kubernetes SYSTEM execution is opt-in.
   sandboxProvider: "kubernetes"
   # Only for local verification; sandbox Pods stay on the Runtime node.
@@ -94,7 +96,7 @@ nexent-common:
       enabled: "false"
       serverUrl: ""
       validatePath: "/p3/serviceValidate"
-      callbackBaseUrl: "http://localhost:30000"
+      callbackBaseUrl: "http://localhost:3000"
       # Supported values:
       # - disabled: disable CAS login entry and automatic CAS redirects.
       # - button: show CAS as an optional login entry.
@@ -122,6 +124,8 @@ nexent-common:
 nexent-config:
   enabled: true
   replicaCount: 1
+  config:
+    fileUploadSizeLimit: "10"
 nexent-ops:
   enabled: true
 nexent-runtime:
@@ -135,28 +139,9 @@ nexent-gateway:
 nexent-web:
   enabled: true
   replicaCount: 1
-  config:
-    fileUploadSizeLimit: "10"
 nexent-data-process:
   enabled: true
 nexent-openssh:
   enabled: false
 nexent-monitoring:
   enabled: false
-
-# Ingress configuration
-ingress:
-  enabled: false
-  className: ""
-  annotations: {}
-    # kubernetes.io/ingress.class: nginx
-    # kubernetes.io/tls-acme: "true"
-  hosts:
-    - host: nexent.local
-      paths:
-        - path: /
-          pathType: Prefix
-  tls: []
-  #  - secretName: nexent-tls
-  #    hosts:
-  #      - nexent.local

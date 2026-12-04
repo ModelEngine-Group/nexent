@@ -1,4 +1,12 @@
-const configuredBasePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "/";
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+const browserBasePath =
+  typeof document === "undefined"
+    ? undefined
+    : document
+        .querySelector("base[data-nexent-base]")
+        ?.getAttribute("href")
+        ?.replace(/\/$/, "");
 
 function normalizeBasePath(value) {
   const trimmed = value.trim();
@@ -7,16 +15,18 @@ function normalizeBasePath(value) {
     return "";
   }
 
-  if (!trimmed.startsWith("/") || trimmed.endsWith("/")) {
+  if (!/^(?:\/[a-zA-Z0-9_~-]+)+$/.test(trimmed)) {
     throw new Error(
-      "basePath must be '/' or start with '/' without a trailing slash"
+      "basePath must be '/' or an absolute path with segments containing only letters, digits, underscores, hyphens, or tildes"
     );
   }
 
   return trimmed;
 }
 
-export const BASE_PATH = normalizeBasePath(configuredBasePath);
+export const BASE_PATH = normalizeBasePath(
+  browserBasePath ?? process.env.NEXT_PUBLIC_BASE_PATH ?? "/"
+);
 
 function trimTrailingSlashes(value) {
   return value.trim().replace(/\/+$/, "");

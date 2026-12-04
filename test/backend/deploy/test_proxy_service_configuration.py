@@ -28,11 +28,7 @@ def run_bash(script, env):
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize(
-    "configured,expected",
-    [("", GATEWAY_URL), ("http://nexent-northbound:5013/api", GATEWAY_URL), (REMOTE_URL, REMOTE_URL)],
-)
-def test_k8s_renders_the_effective_web_northbound_url(tmp_path, configured, expected):
+def test_k8s_does_not_render_a_separate_web_northbound_upstream(tmp_path):
     generated_values = tmp_path / "runtime-values.yaml"
     script = "\n".join(
         shell_function("k8s", name)
@@ -40,7 +36,6 @@ def test_k8s_renders_the_effective_web_northbound_url(tmp_path, configured, expe
             "yaml_quote",
             "env_or_default",
             "render_yaml_literal_file",
-            "effective_northbound_api_server",
             "render_k8s_runtime_config_values",
         )
     )
@@ -49,9 +44,9 @@ DEPLOY_ROOT="$PWD/deploy"
 SQL_INIT_FILE="$DEPLOY_ROOT/sql/init.sql"
 render_k8s_runtime_config_values "$FIXTURE_VALUES"
 '''
-    run_bash(script, {"NORTHBOUND_API_SERVER": configured, "FIXTURE_VALUES": generated_values.as_posix()})
+    run_bash(script, {"NORTHBOUND_API_SERVER": REMOTE_URL, "FIXTURE_VALUES": generated_values.as_posix()})
     config = yaml.safe_load(generated_values.read_text(encoding="utf-8"))["nexent-common"]["config"]
-    assert config["services"]["northboundServer"] == expected
+    assert "northboundServer" not in config.get("services", {})
 
 
 @pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])

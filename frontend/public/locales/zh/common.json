@@ -4910,6 +4910,7 @@
   "project.config.logo.upload.new": "上传应用 Logo",
   "project.config.logo.format": "图片格式不正确，只支持png、jpg格式图片",
   "project.config.logo.size": "图片大小不超过200KB",
+  "project.config.versionConflict": "项目配置已被其他管理员修改，请刷新页面后重新编辑。",
   "project.config.update.success": "更新配置成功，刷新页面后生效",
   "project.config.page.subtitle": "子标题",
   "project.config.page.description": "页面描述",

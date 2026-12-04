@@ -768,7 +768,7 @@ sync_monitoring_env_vars() {
 }
 
 pull_mcp_image() {
-  if [ "$DEPLOYMENT_IMAGE_SOURCE" = "local-latest" ]; then
+  if [ "$DEPLOYMENT_IMAGE_SOURCE" = "local-latest" ] || { [ "${NEXENT_DEPLOYMENT_OFFLINE:-false}" = true ] && [ -z "${DEPLOYMENT_IMAGE_REGISTRY_PREFIX:-}" ]; }; then
     echo "🔄 Skipping MCP image pull because image source is local-latest."
     echo ""
     echo "--------------------------------"
@@ -811,7 +811,7 @@ pull_sandbox_image() {
     return 0
   fi
 
-  if [ "$DEPLOYMENT_IMAGE_SOURCE" = "local-latest" ]; then
+  if [ "$DEPLOYMENT_IMAGE_SOURCE" = "local-latest" ] || { [ "${NEXENT_DEPLOYMENT_OFFLINE:-false}" = true ] && [ -z "${DEPLOYMENT_IMAGE_REGISTRY_PREFIX:-}" ]; }; then
     echo "🔄 Skipping sandbox image pull because image source is local-latest."
     echo ""
     echo "--------------------------------"
@@ -991,11 +991,6 @@ create_dir_with_permission() {
   fi
 }
 
-project_config_dir_is_empty() {
-  local target_dir="$1"
-  [ ! -d "$target_dir" ] || [ -z "$(find "$target_dir" -mindepth 1 -print -quit 2>/dev/null)" ]
-}
-
 prepare_project_config_dir() {
   local target_dir="$ROOT_DIR/project-config"
 
@@ -1004,59 +999,6 @@ prepare_project_config_dir() {
     return 1
   fi
   echo "   📁 Directory $target_dir has been created and permissions set to 775."
-}
-
-migrate_legacy_project_config() {
-  local target_dir="$ROOT_DIR/project-config"
-  local staging_dir
-  local relative_path
-  local project_config_files=(
-    "modelengine-logo.png"
-    "modelengine-logo2.png"
-    "locales/zh/custom.json"
-    "locales/en/custom.json"
-  )
-
-  if ! project_config_dir_is_empty "$target_dir"; then
-    echo "   ↺ Project configuration directory already contains data; legacy migration skipped."
-    return 0
-  fi
-
-  if ! docker inspect --type container nexent-web >/dev/null 2>&1; then
-    echo "   ↺ No legacy nexent-web container found; project configuration will use image defaults."
-    return 0
-  fi
-
-  staging_dir=$(mktemp -d "$ROOT_DIR/.project-config-migration.XXXXXX") || {
-    echo "   ❌ ERROR Failed to create a project configuration migration directory." >&2
-    return 1
-  }
-
-  for relative_path in "${project_config_files[@]}"; do
-    mkdir -p "$(dirname "$staging_dir/$relative_path")"
-    if ! docker cp \
-      "nexent-web:/opt/frontend-dist/public/$relative_path" \
-      "$staging_dir/$relative_path"; then
-      echo "   ❌ ERROR Failed to back up $relative_path from the legacy nexent-web container." >&2
-      echo "   Migration files were preserved at $staging_dir." >&2
-      return 1
-    fi
-    if [ ! -s "$staging_dir/$relative_path" ]; then
-      echo "   ❌ ERROR Legacy project configuration file is empty: $relative_path" >&2
-      echo "   Migration files were preserved at $staging_dir." >&2
-      return 1
-    fi
-  done
-
-  if ! rmdir "$target_dir" || ! mv "$staging_dir" "$target_dir"; then
-    echo "   ❌ ERROR Failed to activate migrated project configuration." >&2
-    echo "   Migration files were preserved at $staging_dir." >&2
-    return 1
-  fi
-
-  find "$target_dir" -type d -exec chmod 775 {} +
-  find "$target_dir" -type f -exec chmod 664 {} +
-  echo "   ✅ Legacy project configuration migrated to $target_dir."
 }
 
 sql_files_checksum() {
@@ -1090,7 +1032,7 @@ prepare_agent_workspace() {
   mkdir -p -- "$workspace" || return 1
 
   # The sandbox user needs to traverse the bind root to reach its run directory.
-  [ -n "$(find -H "$workspace" -maxdepth 0 -perm -111 -print)" ] || chmod a+x -- "$workspace"
+  [ -n "$(find -H "$workspace" -maxdepth 0 -perm -111 -print)" ] || chmod -- a+x "$workspace"
 }
 
 prepare_directory_and_data() {
@@ -1105,7 +1047,6 @@ prepare_directory_and_data() {
   create_dir_with_permission "$ROOT_DIR/memory-provider-plugins" 775
   prepare_agent_workspace || return 1
   prepare_project_config_dir || return 1
-  migrate_legacy_project_config || return 1
 
   cp -rn "$DOCKER_ASSETS_DIR/volumes" "$ROOT_DIR"
   chmod -R 775 "$ROOT_DIR/volumes"
@@ -1177,7 +1118,7 @@ prepare_core_service_deployment() {
     fi
     case "$prepared_images" in *" $image "*) continue ;; esac
     if ! docker image inspect "$image" >/dev/null 2>&1; then
-      if [ "${DEPLOYMENT_IMAGE_SOURCE:-}" = "local-latest" ]; then
+      if [ "${DEPLOYMENT_IMAGE_SOURCE:-}" = "local-latest" ] || { [ "${NEXENT_DEPLOYMENT_OFFLINE:-false}" = true ] && [ -z "${DEPLOYMENT_IMAGE_REGISTRY_PREFIX:-}" ]; }; then
         echo "Error: local image $image is missing; build it before deploying." >&2
         return 1
       fi
@@ -1319,31 +1260,22 @@ deploy_core_services() {
     echo "   ❌ ERROR Failed to start core services"
     return 1
   fi
+  if [[ " ${core_services[*]} " == *" nexent-web "* ]]; then
+    verify_web_activation || return 1
+  fi
 }
 
-deploy_https_nginx() {
-  # Start the Nginx HTTPS reverse proxy when HTTPS is enabled.
-  if [ "$DEPLOYMENT_HTTPS_MODE" = "disabled" ] || [ -z "$DEPLOYMENT_HTTPS_MODE" ]; then
-    # Stop and remove the HTTPS profile service when HTTPS is disabled so a
-    # previously enabled deployment does not keep the proxy running.
-    if ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent --profile https -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" ps -q nexent-nginx 2>/dev/null | grep -q .; then
-      echo "Stopping Nginx HTTPS reverse proxy (HTTPS disabled)..."
-      if ! deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent --profile https -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" rm -sf nexent-nginx; then
-        docker rm -f nexent-nginx 2>/dev/null || true
-      fi
+verify_web_activation() {
+  local scheme=http attempt
+  [ "${DEPLOYMENT_HTTPS_MODE:-disabled}" = disabled ] || scheme=https
+  for ((attempt=0; attempt<30; attempt++)); do
+    if docker exec nexent-web curl --noproxy '*' -kfSs --max-time 2 "$scheme://127.0.0.1:3000/healthz" >/dev/null 2>&1; then
+      return 0
     fi
-    export NEXENT_WEB_PORT="${NEXENT_WEB_PORT:-3000}"
-    return 0
-  fi
-
-  deployment_https_prepare || return 1
-
-  deployment_log "Starting Nginx HTTPS reverse proxy..."
-  if ! deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent --profile https -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" up -d nexent-nginx; then
-    echo "   ❌ ERROR Failed to start nexent-nginx"
-    return 1
-  fi
-  echo "   ✅ Nginx HTTPS reverse proxy started"
+    sleep 1
+  done
+  deployment_error "Web failed its $scheme readiness probe on port 3000. Check the Web container logs, correct the cause and run the deployment again."
+  return 1
 }
 
 stop_unselected_data_process_service() {
@@ -1373,6 +1305,19 @@ deploy_infrastructure() {
   fi
 
   if [ -n "$INFRA_SERVICES" ]; then
+    if [ "${NEXENT_DEPLOYMENT_OFFLINE:-false}" = true ] && [ -z "${DEPLOYMENT_IMAGE_REGISTRY_PREFIX:-}" ]; then
+      local service image
+      for service in $INFRA_SERVICES; do
+        case "$service" in
+          nexent-elasticsearch) image="$ELASTICSEARCH_IMAGE" ;;
+          nexent-postgresql) image="$POSTGRESQL_IMAGE" ;;
+          nexent-minio) image="$MINIO_IMAGE" ;;
+          redis) image="$REDIS_IMAGE" ;;
+          nexent-openssh-server) image="$OPENSSH_SERVER_IMAGE" ;;
+        esac
+        docker image inspect "$image" >/dev/null 2>&1 || { deployment_error "Load offline image $image before starting $service"; return 1; }
+      done
+    fi
     if ! deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" up -d $INFRA_SERVICES; then
       echo "   ❌ ERROR Failed to start infrastructure services"
       return 1
@@ -2018,16 +1963,20 @@ main_deploy() {
     deployment_run_logged deployment_upgrade_local_accounts docker || exit 1
   fi
 
-  # Configure HTTPS state before core services start so nexent-web is created
-  # with the right port mapping on the first run (avoids a recreate cycle).
-  deploy_https_nginx || {
-    if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      echo "❌ HTTPS 反向代理部署失败"
-    else
-      echo "HTTPS reverse proxy deployment failed"
+  # Prepare TLS before starting the Web service.
+  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
+    deployment_https_prepare || exit 1
+    export NEXENT_HTTPS_MODE="$DEPLOYMENT_HTTPS_MODE"
+    # Compose recreates Web when its mounted certificate changes.
+    NEXENT_WEB_TLS_CERT_SHA256=""
+    if [ "$NEXENT_HTTPS_MODE" != disabled ]; then
+      NEXENT_WEB_TLS_CERT_SHA256="$(deployment_sha256_file "$DEPLOYMENT_HTTPS_CERT_PATH")" || exit 1
     fi
-    exit 1
-  }
+    export NEXENT_WEB_TLS_CERT_SHA256
+    NEXENT_AUTH_COOKIE_SECURE=true
+    [ "$DEPLOYMENT_HTTPS_MODE" != disabled ] || NEXENT_AUTH_COOKIE_SECURE=false
+    export NEXENT_AUTH_COOKIE_SECURE
+  fi
 
   # Migrate the previous full-stack indexing endpoint before starting the worker.
   migrate_legacy_index_gateway || exit 1
@@ -2075,10 +2024,12 @@ main_deploy() {
   # Pull sandbox image for agent sandbox runs
   pull_sandbox_image
 
+  local web_scheme=http
+  [ "$DEPLOYMENT_HTTPS_MODE" = disabled ] || web_scheme=https
   if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-    deployment_log "部署完成。应用地址：http://localhost:${NEXENT_WEB_PORT:-3000}"
+    deployment_log "部署完成。应用地址：$web_scheme://localhost:3000"
   else
-    deployment_log "Deployment completed. Application URL: http://localhost:${NEXENT_WEB_PORT:-3000}"
+    deployment_log "Deployment completed. Application URL: $web_scheme://localhost:3000"
   fi
 }
 

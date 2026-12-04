@@ -1,0 +1,368 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Exercise the static Web image and install both Compose variants and a real Helm release."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+from uuid import uuid4
+
+import httpx
+import pytest
+import yaml
+
+from shared.asset_registry import AssetDependencyError
+from shared.case_evidence import write_case_evidence
+from shared.config import test_root
+from shared.web_static_deployment import deployment_trial, eventually, tls_context
+
+CASE_ID = "DEPLOY-WEB-STATIC-D5-001"
+pytestmark = [pytest.mark.case_id(CASE_ID), pytest.mark.stage("D5"), pytest.mark.p0, pytest.mark.deploy]
+LOG_TIMESTAMP = re.compile(r"\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}")
+
+
+def run(*args):
+    return subprocess.run(args, check=True, capture_output=True, text=True, timeout=60).stdout
+
+
+def certificate(path, name):
+    base = path / name
+    base.mkdir()
+    run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+        "-keyout", str(base / "server.key"), "-out", str(base / "server.pem"))
+    return base
+
+
+def server_fingerprint(host, port):
+    with socket.create_connection((host, port), timeout=3) as sock:
+        with tls_context().wrap_socket(sock, server_hostname=host) as secure:
+            return hashlib.sha256(secure.getpeercert(binary_form=True)).hexdigest()
+
+
+def assert_redacted_access_paths(client, origin, identifier):
+    samples = {
+        "/zh/share/private-share-value": "/zh/share/{shareId}",
+        "/share/private-share-value/extra": "/share/{shareId}/extra",
+        "/en/%73hare/private-encoded-share-value": "/en/share/{shareId}",
+        "/api/share/private-api-share-value/assets/smoke%20asset/download": "/api/share/{share_token}/assets/smoke%20asset/download",
+        "/api/share/conversation/123": "/api/share/conversation/123",
+        "/api/invitations/private-invitation-value/check": "/api/invitations/{invitation_code}/check",
+        "/api/invitations/list": "/api/invitations/list",
+        "/api/conversation/123/": "/api/conversation/123/",
+        "/api/conversation/list": "/api/conversation/list",
+        "/api/user/tokens/123": "/api/user/tokens/123",
+        "/nb/a2a/smoke-endpoint/.well-known/agent-card.json": "/nb/a2a/smoke-endpoint/.well-known/agent-card.json",
+        "/nb/a2a/smoke-endpoint/tasks/smoke-task": "/nb/a2a/smoke-endpoint/tasks/smoke-task",
+        "/nexent/attachments/smoke%2Freport.txt": "/nexent/attachments/smoke%2Freport.txt",
+        "/assets/missing-build-file.js": "/assets/missing-build-file.js",
+        "/unlisted-page/test%20name/": "/unlisted-page/test%20name/",
+        "/agents": "/agents",
+    }
+    headers = {"Cookie": "session=private-cookie-value", "Authorization": "Bearer private-auth-value"}
+    failures = set()
+    for path, template in samples.items():
+        response = client.get(origin + path, params={"signature": "private-query-value"}, headers=headers)
+        if response.is_error:
+            failures.add((template, str(response.status_code)))
+    remove_invite = client.delete(origin + "/api/invitations/list", headers=headers)
+    assert remove_invite.status_code == 502
+    removed_path = ["/api/invitations/{invitation_code}", "DELETE", "502"]
+
+    cached_paths = {"/favicon.png", "/locales/en/common.json"}
+    for path in sorted(cached_paths):
+        url = origin + path
+        first = client.get(url)
+        assert first.status_code == 200 and first.headers["etag"]
+        cached = client.get(url, params={"signature": "private-query-value"},
+                            headers={**headers, "If-None-Match": first.headers["etag"]})
+        assert cached.status_code == 304
+
+    for logs in (
+        run("docker", "exec", identifier, "cat", "/mnt/nexent-data/logs/web/nexent_web.log"),
+        run("docker", "logs", identifier),
+    ):
+        expected = set(samples.values()) | cached_paths | {"/zh/newchat", "/healthz"}
+        entries = [line.split() for line in logs.splitlines()]
+        entries = [entry for entry in entries if len(entry) >= 3 and entry[2] in expected]
+        assert all(len(entry) == 7 and LOG_TIMESTAMP.fullmatch(" ".join(entry[:2])) for entry in entries)
+        assert {entry[2] for entry in entries if entry[3] == "GET"} == expected
+        assert {entry[2] for entry in entries if entry[3:5] == ["GET", "304"]} == cached_paths
+        assert any(line.split()[2:5] == removed_path for line in logs.splitlines())
+        assert "private-" not in logs
+
+    assert {
+        ("/assets/missing-build-file.js", "404"),
+        ("/unlisted-page/test%20name/", "404"),
+        ("/api/conversation/123/", "502"),
+    } <= failures
+    errors = run("docker", "exec", identifier, "cat", "/mnt/nexent-data/logs/web/nexent_web_error.log")
+    http_entries = [line.split() for line in errors.splitlines()]
+    http_entries = [entry for entry in http_entries if len(entry) >= 3 and entry[2].startswith("/")]
+    assert all(len(entry) == 7 and LOG_TIMESTAMP.fullmatch(" ".join(entry[:2])) for entry in http_entries)
+    assert all(400 <= int(entry[4]) <= 599 for entry in http_entries)
+    assert failures <= {(entry[2], entry[4]) for entry in http_entries if entry[3] == "GET"}
+    assert any(entry[2:5] == removed_path for entry in http_entries)
+    assert all("private-" not in " ".join(entry) for entry in http_entries)
+
+
+@pytest.mark.parametrize("mode", ["disabled", "self-signed", "custom", "missing", "invalid", "mismatch"])
+@pytest.mark.parametrize("prefix", ["", "/team_1/web-v2~x"], ids=["root", "subpath"])
+def test_candidate_image_listener_and_certificate(tmp_path, mode, prefix):
+    """Use an ephemeral host mapping here; the full rollout test checks the published 3000."""
+    image = os.environ.get("NEXENT_WEB_D5_IMAGE", "").strip()
+    if not image or not shutil.which("docker"):
+        raise AssetDependencyError("deployment", "web_static_image", CASE_ID, detail="Set NEXENT_WEB_D5_IMAGE to the loaded candidate Web image")
+    image_id = run("docker", "image", "inspect", image, "--format", "{{.Id}}").strip()
+    name = "nexent-d5-web-" + uuid4().hex
+    args = ["docker", "create", "--name", name, "--label", "nexent.d5=" + name,
+            "-p", "127.0.0.1::3000", "--add-host", "nexent-gateway:127.0.0.1",
+            "--add-host", "nexent-minio:127.0.0.1"]
+    expected = None
+    if mode != "disabled":
+        files = certificate(tmp_path, "cert")
+        expected = hashlib.sha256(ssl.PEM_cert_to_DER_cert((files / "server.pem").read_text())).hexdigest()
+        if mode == "invalid":
+            (files / "server.pem").write_text("invalid certificate")
+        elif mode == "mismatch":
+            shutil.copyfile(certificate(tmp_path, "other") / "server.key", files / "server.key")
+        elif mode == "missing":
+            (files / "server.pem").unlink()
+        args.extend(["-v", f"{files}:/etc/nginx/ssl:ro"])
+    actual_mode = mode if mode in {"disabled", "self-signed", "custom"} else "custom"
+    args.extend(["-e", "NEXENT_HTTPS_MODE=" + actual_mode, "-e", "NEXT_PUBLIC_BASE_PATH=" + prefix, image_id])
+    identifier = run(*args).strip()
+    try:
+        run("docker", "start", identifier)
+        if mode in {"missing", "invalid", "mismatch"}:
+            assert int(run("docker", "wait", identifier).strip()) != 0
+            assert run("docker", "inspect", "-f", "{{.State.Running}}", identifier).strip() == "false"
+            repaired = certificate(tmp_path, "repaired")
+            for name_part in ("server.pem", "server.key"):
+                shutil.copyfile(repaired / name_part, files / name_part)
+            expected = hashlib.sha256(ssl.PEM_cert_to_DER_cert((files / "server.pem").read_text())).hexdigest()
+            run("docker", "start", identifier)
+        mapping = run("docker", "port", identifier, "3000/tcp").strip()
+        host, port = mapping.rsplit(":", 1)
+        assert host == "127.0.0.1"
+        scheme = "http" if mode == "disabled" else "https"
+        with httpx.Client(verify=False, trust_env=False, timeout=1) as client:
+            deadline = time.monotonic() + 30
+            while True:
+                try:
+                    good = client.get(f"{scheme}://{mapping}{prefix}/zh/newchat")
+                    if good.status_code == 200 and "text/html" in good.headers.get("content-type", ""):
+                        break
+                except httpx.RequestError:
+                    pass
+                assert time.monotonic() < deadline, "The selected protocol did not serve the page"
+                time.sleep(0.2)
+            assert f'<base data-nexent-base href="{prefix}/"' in good.text
+            if prefix:
+                assert client.get(f"{scheme}://{mapping}/zh/newchat").status_code == 404
+                assert client.get(f"{scheme}://{mapping}/en/share/private-outside-prefix").status_code == 404
+            other = "https" if mode == "disabled" else "http"
+            try:
+                wrong = client.get(f"{other}://{mapping}{prefix}/zh/newchat")
+            except httpx.RequestError:
+                pass
+            else:
+                assert wrong.status_code >= 400
+            assert client.get(f"{scheme}://{mapping}/healthz").is_success
+            assert_redacted_access_paths(client, f"{scheme}://{mapping}{prefix}", identifier)
+            if prefix:
+                logs = run("docker", "logs", identifier)
+                assert " /en/share/{shareId} GET 404 " in logs
+        ipv6_health = ["docker", "exec", identifier, "curl", "-kfSs", "--noproxy", "*", "--max-time", "3"]
+        version = run("docker", "exec", identifier, "cat", "/etc/nexent-web/version")
+        assert run(*ipv6_health, f"{scheme}://[::1]:3000/healthz") == version
+        wrong_ipv6 = subprocess.run([*ipv6_health, f"{other}://[::1]:3000/healthz"],
+                                    capture_output=True, text=True, timeout=10)
+        assert wrong_ipv6.returncode != 0
+        if expected:
+            assert server_fingerprint(host, int(port)) == expected
+        interpreters = run("docker", "exec", identifier, "sh", "-c",
+                           'for binary in node nodejs python python3; do command -v "$binary" || :; done')
+        assert not interpreters.strip(), f"Unexpected runtime in the Web image: {interpreters.strip()}"
+        assert run("docker", "exec", identifier, "cat", "/proc/1/comm").strip() == "nginx"
+        assert run("docker", "exec", identifier, "pidof", "crond").strip()
+        run("docker", "exec", identifier, "test", "-s", "/mnt/nexent-data/logs/web/nexent_web.log")
+    finally:
+        run("docker", "rm", "-f", identifier)
+        assert not run("docker", "ps", "-aq", "--filter", "label=nexent.d5=" + name).strip()
+    profile = "subpath" if prefix else "root"
+    write_case_evidence(f"web-image-{profile}-{mode}", {
+        "mode": mode, "prefix": prefix, "image_id": image_id, "cleanup_verified": True,
+    })
+
+
+@pytest.mark.parametrize("mode", ["disabled", "custom"], ids=["http", "https"])
+def test_candidate_image_persists_error_log(tmp_path, mode):
+    image = os.environ.get("NEXENT_WEB_D5_IMAGE", "").strip()
+    if not image or not shutil.which("docker"):
+        raise AssetDependencyError("deployment", "web_static_image", CASE_ID, detail="Set NEXENT_WEB_D5_IMAGE to the loaded candidate Web image")
+    image_id = run("docker", "image", "inspect", image, "--format", "{{.Id}}").strip()
+    case_label = "nexent.d5=web-error-" + uuid4().hex
+    containers = []
+    scheme = "http" if mode == "disabled" else "https"
+    log_dir = "/mnt/nexent-data/logs/web"
+    marker = f'write() to "{log_dir}/nexent_web.log" failed'
+
+    with TemporaryDirectory(dir=tmp_path) as directory:
+        work = Path(directory)
+        logs = work / "logs" / "web"
+        logs.mkdir(parents=True)
+        access_log = logs / "nexent_web.log"
+        error_log = logs / "nexent_web_error.log"
+        archive = logs / "nexent_web_error.log.1"
+        state = logs / ".logrotate_error.status"
+        # Fail only access log writes, without consuming disk space.
+        access_log.symlink_to("/dev/full")
+        args = ["docker", "run", "-d", "--network", "none", "--label", case_label,
+                "--add-host", "nexent-gateway:127.0.0.1", "--add-host", "nexent-minio:127.0.0.1",
+                "-v", f"{logs.parent}:/mnt/nexent-data/logs",
+                "-e", "NEXENT_HTTPS_MODE=" + mode, "-e", "LOG_MAX_BYTES=1"]
+        if mode == "custom":
+            args += ["-v", f"{certificate(work, 'cert')}:/etc/nginx/ssl:ro"]
+
+        def start_web():
+            identifier = run(*args, image_id).strip()
+            containers.append(identifier)
+            # Run rotation explicitly at the assertion point.
+            started = subprocess.run(
+                ["docker", "exec", identifier, "sh", "-ec",
+                 'for i in $(seq 1 50); do '
+                 'if [ -s /run/nginx.pid ]; then kill -STOP "$(pidof crond)"; exit 0; fi; '
+                 'sleep 0.1; done; exit 1'],
+                capture_output=True, text=True, timeout=10,
+            )
+            if started.returncode:
+                console = subprocess.run(["docker", "logs", "--tail", "15", identifier],
+                                         check=True, capture_output=True, text=True, timeout=10)
+                pytest.fail(started.stderr + console.stdout + console.stderr)
+            return identifier
+
+        def request_health(identifier):
+            return run("docker", "exec", identifier, "curl", "-kfSs", "--retry", "3", "--retry-connrefused",
+                       f"{scheme}://127.0.0.1:3000/healthz")
+
+        def emit_error(identifier):
+            request_health(identifier)
+            content = error_log.read_text() if error_log.is_file() else ""
+            return content if marker in content else ""
+
+        try:
+            original = start_web()
+            before = eventually(lambda: emit_error(original), seconds=5)
+            console = subprocess.run(["docker", "logs", original], check=True, capture_output=True, text=True, timeout=10)
+            assert marker in console.stderr
+            run("docker", "exec", original, "nexent-web-logrotate", "3", log_dir, "_error")
+            eventually(lambda: archive.is_file() and error_log.is_file(), seconds=5)
+            assert before == archive.read_text()
+            assert state.is_file()
+            assert not (logs / ".logrotate.status").exists()
+            assert access_log.is_symlink()
+            assert not (logs / "nexent_web.log.1").exists()
+
+            current = eventually(lambda: emit_error(original), seconds=5)
+            saved_state = state.read_bytes()
+            run("docker", "exec", original, "sh", "-ec", 'rm "$1"; : > "$1"',
+                "restore-access-log", log_dir + "/nexent_web.log")
+            run("docker", "rm", "-f", original)
+            containers.remove(original)
+
+            replacement = start_web()
+            assert replacement != original
+            request_health(replacement)
+            eventually(lambda: access_log.is_file() and "GET 200 " in access_log.read_text(), seconds=5)
+            assert error_log.read_text().startswith(current)
+            assert before == archive.read_text()
+            assert saved_state == state.read_bytes()
+        finally:
+            for identifier in containers:
+                run("docker", "rm", "-f", identifier)
+            assert not run("docker", "ps", "-aq", "--filter", "label=" + case_label).strip()
+    assert not work.exists()
+    write_case_evidence(f"web-error-log-{scheme}", {
+        "mode": mode, "image_id": image_id, "error_rotated": True, "persisted_across_replacement": True,
+        "cleanup_verified": True,
+    })
+
+
+def test_candidate_image_persists_crond_log(tmp_path):
+    image = os.environ.get("NEXENT_WEB_D5_IMAGE", "").strip()
+    if not image or not shutil.which("docker"):
+        raise AssetDependencyError("deployment", "web_static_image", CASE_ID, detail="Set NEXENT_WEB_D5_IMAGE to the loaded candidate Web image")
+    image_id = run("docker", "image", "inspect", image, "--format", "{{.Id}}").strip()
+    case_label = "nexent.d5=web-crond-" + uuid4().hex
+    containers = []
+    log_dir = "/mnt/nexent-data/logs/web"
+    startup = "crond: crond (busybox"
+    task_error = "cannot stat /run/nexent-web/logrotate.conf"
+
+    with TemporaryDirectory(dir=tmp_path) as directory:
+        logs = Path(directory) / "web"
+        logs.mkdir()
+        current = logs / "nexent_web_crond.log"
+        archive = logs / "nexent_web_crond.log.1"
+        args = ["docker", "run", "-d", "--network", "none", "--label", case_label,
+                "--add-host", "nexent-gateway:127.0.0.1", "--add-host", "nexent-minio:127.0.0.1",
+                "-v", f"{directory}:/mnt/nexent-data/logs", image_id]
+
+        def start_web():
+            identifier = run(*args).strip()
+            containers.append(identifier)
+            return identifier
+
+        def log_contains(marker):
+            return current.is_file() and marker in current.read_text()
+
+        try:
+            original = start_web()
+            eventually(lambda: log_contains(startup), seconds=5)
+            run("docker", "exec", original, "logrotate", "--force", "--wait-for-state-lock",
+                "--state", f"{log_dir}/.logrotate_crond.status", "/run/nexent-web/logrotate_crond.conf")
+            archived = archive.read_text()
+            assert startup in archived
+            assert (logs / ".logrotate_crond.status").is_file()
+            assert not (logs / "nexent_web.log.1").exists()
+            assert not (logs / "nexent_web_error.log.1").exists()
+            run("docker", "exec", original, "rm", "/run/nexent-web/logrotate.conf")
+            eventually(lambda: log_contains(task_error), seconds=65)
+            before = current.read_text()
+            assert any(line.startswith("crond:") and "nexent-web-logrotate" in line for line in before.splitlines())
+            console = subprocess.run(["docker", "logs", original], check=True, capture_output=True, text=True, timeout=10)
+            for stream in (console.stdout, console.stderr):
+                assert "crond:" not in stream and task_error not in stream
+
+            run("docker", "rm", "-f", original)
+            containers.remove(original)
+            assert start_web() != original
+            eventually(lambda: log_contains(startup), seconds=5)
+            assert current.read_text().startswith(before)
+            assert archive.read_text() == archived
+        finally:
+            for identifier in containers:
+                run("docker", "rm", "-f", identifier)
+            assert not run("docker", "ps", "-aq", "--filter", "label=" + case_label).strip()
+    assert not Path(directory).exists()
+    write_case_evidence("web-crond-log", {
+        "image_id": image_id, "crond_rotated": True, "persisted_across_replacement": True,
+        "console_excluded": True, "cleanup_verified": True,
+    })
+
+
+@pytest.mark.parametrize("variant", ["development", "production", "helm"])
+def test_offline_fresh_deployment(variant):
+    profile_file = test_root() / "config/web-static-d5.yaml"
+    if not profile_file.is_file():
+        raise AssetDependencyError("deployment", "web_static_lab", CASE_ID,
+                                   detail="Provide the dedicated offline lab described in this Case's lab.example.yaml")
+    profile = yaml.safe_load(profile_file.read_text())
+    deployment_trial(variant, profile, write_case_evidence)

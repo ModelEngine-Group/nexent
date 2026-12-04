@@ -4,29 +4,25 @@ Nexent 的前端采用现代 React 技术构建，为 AI 智能体交互提供�
 
 ## 技术栈
 
-- **框架**: Next.js 15 (App Router)
+- **构建与路由** — Vite 构建静态应用，React Router 在浏览器中处理页面导航。
 - **语言**: TypeScript
-- **UI库**: React 18 + Ant Design 6 + Assistant UI + Tailwind CSS
+- **UI库**: React 19 + Ant Design 6 + Assistant UI + Tailwind CSS
 - **状态管理**: React Hooks + zustand + TanStack Query
 - **国际化**: react-i18next
-- **HTTP客户端**: Fetch API（服务端经 Node.js http-proxy 转发）
+- **HTTP 客户端** — 浏览器通过 Fetch 调用同源 API，Nginx 将浏览器 API 请求转发给 Gateway。
 
 ## 目录结构
 
 ```
 frontend/
-├── app/                          # Next.js App Router
+├── app/                          # 页面组件
 │   └── [locale]/                 # 国际化路由 (zh/en)
 │       ├── newchat/              # 聊天界面 (assistant-ui)
-│       ├── chat/                 # 聊天界面（旧版）
-│       │   ├── components/       # 聊天界面组件
-│       │   ├── internal/         # 聊天核心逻辑
-│       │   └── streaming/        # 流式响应处理
 │       ├── agents/               # 智能体配置与调试
-│       ├── agent-repository/     # 智能体仓库（发布/审核）
+│       ├── agent-repository/     # 指向 agent-space 的历史路由
 │       ├── agent-space/          # 智能体空间
 │       ├── agent-tasks/          # 智能体自动化任务
-│       ├── aidp-knowledges/      # AIDP 知识库
+│       ├── aidp-knowledges/      # 指向 knowledges 的历史路由
 │       ├── evaluation/           # 智能体评测
 │       ├── knowledges/           # 知识库管理
 │       ├── models/               # 模型配置
@@ -38,9 +34,7 @@ frontend/
 │       ├── owner-manage/         # 平台所有者管理
 │       ├── resource-manage/      # 资源管理
 │       ├── share/                # 分享页
-│       ├── space/                # 空间
 │       ├── users/                # 用户中心
-│       ├── layout.tsx            # 全局布局
 │       └── layout.client.tsx     # 客户端布局
 ├── components/                    # 可复用UI组件
 │   ├── agent/                    # 智能体相关组件
@@ -73,7 +67,9 @@ frontend/
 ├── utils/                        # 工具函数
 ├── public/                       # 静态资源
 │   └── locales/                  # 国际化文件 (zh/en)
-└── middleware.ts                 # Next.js中间件
+├── spa/main.tsx                  # 应用入口和浏览器路由
+├── scripts/static-pages.mjs      # React Router 与 Nginx 共用的页面清单
+└── vite.config.mjs               # 前端构建和本地开发服务器配置
 ```
 
 ## 架构职责
@@ -99,9 +95,8 @@ frontend/
 - 本地化内容和UI元素
 
 ### **路由管理**
-- 基于Next.js App Router
-- 语言感知路由
-- 动态路由生成
+
+React Router 按语言和页面路径匹配路由，并读取 Agent、评估和分享会话的 ID。Nginx 使用同一次构建生成的页面规则，用户直接打开或刷新已匹配的深链接都能进入对应页面。缺失的静态文件和未知页面返回 404。
 
 ## 核心特性
 
@@ -120,30 +115,24 @@ frontend/
 - 自适应布局
 - 触摸友好交互
 
-### 性能优化
-- 服务器端渲染 (SSR)
-- 静态站点生成 (SSG)
-- 代码分割和懒加载
-- 图像优化
+### 静态资源
+
+Vite 按页面拆分代码，浏览器按需加载。Nginx 直接提供镜像内的静态文件，浏览器可缓存带有内容哈希的资源。
 
 ## 开发工作流
 
 ### 设置
 ```bash
 cd frontend
-npm install
+npm ci --legacy-peer-deps
 npm run dev
 ```
 
 ### 生产构建
-```bash
-npm run build
-npm start
-```
 
-- 支持 base url 构建（运行时经 `base-path.mjs` 读取 `NEXT_PUBLIC_BASE_PATH` 适配 BASE_PATH），可部署在反向代理子路径下
-- 应用 logo 与描述支持自定义（管理端配置）
-- 生产端口统一为 3000
+在 `frontend/` 中运行 `npm run build`，构建结果写入 `frontend/dist/`。在同一目录运行 `npm start` 可以本地预览。生产镜像 `nexent-web` 由 Nginx 提供服务，固定使用 3000 端口，HTTP 和内置 HTTPS 二选一。
+
+部署到 `/nexent` 等子路径时，在部署配置中设置 `NEXT_PUBLIC_BASE_PATH=/nexent`。同一个 Web 镜像可用于根路径和子路径。管理员可以在部署后修改应用品牌。
 
 ### 代码质量
 - ESLint 代码检查（`npm run lint`）
