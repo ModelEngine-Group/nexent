@@ -60,6 +60,8 @@ begin_execution = patch.object(ExecutionRepository, "begin", return_value=1).sta
 patch.object(ExecutionRepository, "initialize", side_effect=lambda _: nullcontext()).start()
 patch.object(ExecutionRepository, "expire", return_value=None).start()
 from infrastructure.trace.bootstrap import monitoring_manager
+from infrastructure.trace.trajectory_bodies import inline_chunks
+from infrastructure.trace.trajectory_io import Directory
 from runtime.trajectory import configure_runtime_trajectory
 
 assert monitoring_manager.is_enabled is remote
@@ -102,7 +104,11 @@ try:
     assert local_trajectory_processor.force_flush(5000)
     begin_execution.assert_called_once()
     assert begin_execution.call_args.kwargs["capturing"] is local
-    documents = [json.loads(line) for path in local_trajectory_processor.store.root.rglob("*.otlp.jsonl") for line in path.read_text().splitlines()]
+    documents = []
+    for path in local_trajectory_processor.store.root.rglob("*.otlp.jsonl"):
+        with Directory.root(path.parent) as directory, path.open("rb") as stream:
+            data = b"".join(inline_chunks(directory, stream.fileno(), path.stat().st_size, lambda **_: None))
+        documents.extend(json.loads(line) for line in data.splitlines())
     spans = {span["name"]: span for doc in documents for resource in doc["resourceSpans"] for scope in resource["scopeSpans"] for span in scope["spans"]}
     assert bool(spans) is local
     def attributes(span):

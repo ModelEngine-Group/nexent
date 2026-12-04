@@ -62,6 +62,56 @@ def test_projection_rejects_model_overflow():
 
 
 @pytest.mark.parametrize(
+    ("budget_bytes", "archive_bytes", "within_budget"),
+    [
+        pytest.param(1024**3, 97_829_960, True, id="reported-archive"),
+        pytest.param(1024**3, 1024**3 // 3, True, id="largest-accepted-archive"),
+        pytest.param(1024**3, 1024**3 // 3 + 1, False, id="first-oversized-archive"),
+        pytest.param(256 * 1024**2, 97_829_960, False, id="lower-configured-budget"),
+    ],
+)
+def test_projection_applies_summary_byte_budget(
+    tmp_path, mocker, budget_bytes, archive_bytes, within_budget
+):
+    from ops.services.trajectory.primitives import QueryError
+    from ops.services.trajectory.projection import Projector
+
+    store = TrajectoryFileStore(tmp_path / "traces", authorize=lambda _: None)
+    identity = CaptureIdentity("t", "u", "1", "7")
+    run_id = str(uuid4())
+    with store.start(identity, run_id, str(uuid4()), core_type="jiuwen") as writer:
+        writer.finish("completed")
+    with store._session(identity) as directory:
+        meta = directory.read_json("meta.json")
+        meta["runs"][0]["confirmed_bytes"] = archive_bytes
+        store._save_manifest(directory, meta)
+
+    # Simulate a large file while exercising the real budget checks in Archive and Projector.
+    mocker.patch("contracts.constants.environment.TRAJECTORY_SUMMARY_MAX_BYTES", budget_bytes)
+    mocker.patch("ops.services.trajectory.archive.Archive._verify")
+    model = span("model", "root", "LLM", **{"llm.token_count.total": "5"})
+    mocker.patch(
+        "ops.services.trajectory.projection.JSONReader.requests",
+        return_value=iter(request(span("root"), model)),
+    )
+    repository = Mock()
+    projector = Projector(store, repository)
+
+    if within_budget:
+        projector.sync(identity)
+        repository.sync.assert_called_once()
+        owner, result = repository.sync.call_args.args
+        assert owner == identity
+        assert result["trajectory_id"] == run_id
+        assert result["status"] == "success"
+        assert result["total_tokens"] == 5
+    else:
+        with pytest.raises(QueryError, match="query_budget_exceeded"):
+            projector.sync(identity)
+        repository.sync.assert_not_called()
+
+
+@pytest.mark.parametrize(
     ("capture_gap", "expected_status"), [(False, "success"), (True, "partial")]
 )
 def test_projection_retains_metrics_for_large_jiuwen_archive(

@@ -15,6 +15,7 @@ import zipfile
 import zlib
 from dataclasses import dataclass
 
+from infrastructure.trace.trajectory_bodies import body_locations, file_chunks, inline_chunks
 from infrastructure.trace.trajectory_io import (
     TrajectoryConflict,
     TrajectoryCorrupt,
@@ -89,6 +90,7 @@ def export_conversation(
     snapshot = copy.deepcopy(meta)
     prefix = _prefix(snapshot)
     selected = []
+    original_runs = {run["trajectory_id"]: run for run in meta["runs"]}
     for run in snapshot["runs"]:
         state = service.archive.available(run)
         if state in {"available", "partial"}:
@@ -98,6 +100,7 @@ def export_conversation(
                 capture_state="expired",
                 cleanup_reason=run.get("cleanup_reason") or "retention",
             )
+        run.pop("body_blocks", None)
     if not selected:
         raise QueryError("nothing_to_export", 409)
     _limit(len(selected) + 1, limits.files)
@@ -112,12 +115,14 @@ def export_conversation(
     output = io.BytesIO()
     try:
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr(f"{prefix}/meta.json", encoded)
+            expanded_bytes = 0
             for run in selected:
+                original = original_runs[run["trajectory_id"]]
+                compacted = "body_blocks" in original
                 expected = {
                     "cleanup": meta["cleanup_version"],
                     "publication": meta["publication_no"],
-                    "hash": run["confirmed_sha256"],
+                    "hash": original["confirmed_sha256"],
                 }
                 with (
                     service.archive.opened(
@@ -126,20 +131,34 @@ def export_conversation(
                     archive.open(
                         f"{prefix}/{run['trajectory_id']}.otlp.jsonl", "w"
                     ) as target,
+                    service.archive.body_directory(row, current) as directory,
                 ):
-                    offset = 0
-                    while offset < current["confirmed_bytes"]:
-                        budget.check()
-                        data = os.pread(
-                            fd,
-                            min(CHUNK, current["confirmed_bytes"] - offset),
-                            offset,
-                        )
-                        if not data:
-                            raise QueryError("snapshot_reset", 409)
+                    size = current["confirmed_bytes"]
+                    chunks = (
+                        inline_chunks(directory, fd, size, budget.check, verify=service.archive.verify_file) if compacted
+                        else file_chunks(fd, 0, size, budget.check)
+                    )
+                    digest, written = hashlib.sha256(), 0
+                    for data in chunks:
+                        expanded_bytes += len(data)
+                        _limit(expanded_bytes, limits.unpacked_bytes)
+                        if compacted:
+                            digest.update(data)
+                            written += len(data)
                         target.write(data)
-                        offset += len(data)
                         _limit(output.tell(), limits.compressed_bytes)
+                    if compacted:
+                        run.update(
+                            confirmed_bytes=written, file_bytes=written,
+                            confirmed_sha256=digest.hexdigest(), file_sha256=digest.hexdigest(),
+                            last_batch=None,
+                        )
+            encoded = json.dumps(
+                snapshot, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            ).encode()
+            _limit(len(encoded), limits.meta_bytes)
+            _limit(expanded_bytes + len(encoded), limits.unpacked_bytes)
+            archive.writestr(f"{prefix}/meta.json", encoded)
         _limit(output.tell(), limits.compressed_bytes)
         current = service.archive.manifest(
             service.recheck(actor, row), persist_retention=False
@@ -153,7 +172,7 @@ def export_conversation(
                 {
                     "cleanup": meta["cleanup_version"],
                     "publication": meta["publication_no"],
-                    "hash": run["confirmed_sha256"],
+                    "hash": original_runs[run["trajectory_id"]]["confirmed_sha256"],
                 },
             )
         budget.check()
@@ -162,6 +181,8 @@ def export_conversation(
         if error.code == "content_expired":
             raise QueryError("snapshot_reset", 409) from error
         raise
+    except TrajectoryReadBudgetExceeded as error:
+        raise QueryError("archive_too_large", 413) from error
     finally:
         output.close()
 
@@ -229,6 +250,7 @@ def _manifest(archive, item, prefix, limits, budget):
     for run in meta["runs"]:
         if (
             run["trajectory_id"] in seen
+            or "body_blocks" in run
             or type(run.get("turn_no")) is not int
             or run["turn_no"] < 1
             or run["turn_no"] in turns
@@ -264,6 +286,8 @@ def _requests(reader, meta, run):
         for resource in request["resourceSpans"]:
             for scope in resource["scopeSpans"]:
                 for span in scope["spans"]:
+                    if body_locations(span):
+                        raise ValueError("Portable archive contains a local body reference")
                     attrs = attributes(span.get("attributes", []))
                     for key, expected in (
                         ("tenant.id", meta["tenant_id"]),

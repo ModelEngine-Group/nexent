@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 import os
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 
 from infrastructure.trace.trajectory_io import (
@@ -59,18 +59,25 @@ class Archive:
         self.source_query = source_query
         self._checksums = ByteCache(1024 * 1024, ttl=60)
 
+    def body_directory(self, row, run):
+        if "body_blocks" in run:
+            return self.store._session(identity(row), read_only=True)
+        return nullcontext()
+
     def _verify(self, fd, run):
+        self.verify_file(fd, run["confirmed_bytes"], run["confirmed_sha256"])
+
+    def verify_file(self, fd, size, checksum, *, check=None):
         """Reuse verification only while the pinned regular file is unchanged."""
         info = os.fstat(fd)
-        size = run["confirmed_bytes"]
         if info.st_size != size:
             raise TrajectoryCorrupt("Published trajectory size differs")
         key = (
             info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
-            info.st_ctime_ns, run["confirmed_sha256"],
+            info.st_ctime_ns, checksum,
         )
         if self._checksums.get(key) is None:
-            if prefix_hash(fd, size).hexdigest() != run["confirmed_sha256"]:
+            if prefix_hash(fd, size, check=check).hexdigest() != checksum:
                 raise TrajectoryCorrupt("Published trajectory checksum differs")
             after = os.fstat(fd)
             if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (
@@ -194,6 +201,10 @@ class Archive:
             budget.check(size=size)
             self._verify(fd, run)
         except FileNotFoundError as error:
+            if fd is not None:
+                current = self.manifest(row, persist_retention=False)
+                if current is None or current["cleanup_version"] != meta["cleanup_version"]:
+                    raise QueryError("snapshot_reset", 409) from error
             raise QueryError("trajectory_corrupt", 503) from error
         except (OSError, TrajectoryConflict, TrajectoryCorrupt) as error:
             raise storage_error(error) from error
