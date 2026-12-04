@@ -1,11 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Rebuild pinned MCP tool and connection configuration from authorized records."""
 
+import ast
 import hmac
 import json
 from urllib.parse import quote, urljoin
 
 from contracts.constants import environment
+from contracts.errors.exceptions import UnknownMCPArgumentOverrideError
 from infrastructure.monitoring.contracts import LOCAL_MCP_NAME
 from nexent.core.agents.contracts.config import ToolConfig
 
@@ -34,12 +36,27 @@ def build_mcp_tool(row: dict) -> ToolConfig:
     )
 
 
+def _declared_mcp_inputs(inputs: str | None) -> set[str]:
+    if not inputs:
+        return set()
+    try:
+        parsed = json.loads(inputs)
+    except json.JSONDecodeError:
+        # Existing discovery records may contain a Python dictionary representation.
+        try:
+            parsed = ast.literal_eval(inputs)
+        except (SyntaxError, ValueError):
+            return set()
+    return set(parsed) if isinstance(parsed, dict) else set()
+
+
 def apply_mcp_argument_overrides(tool: ToolConfig, overrides: dict | None) -> ToolConfig:
     """Apply explicit request arguments without changing the persisted binding."""
     if not overrides:
         return tool
-    if overrides.keys() - tool.params.keys():
-        raise ValueError("Unknown MCP argument override")
+    allowed = tool.params.keys() | _declared_mcp_inputs(tool.inputs)
+    if overrides.keys() - allowed:
+        raise UnknownMCPArgumentOverrideError("Unknown MCP argument override")
     return tool.model_copy(update={"params": {**tool.params, **overrides}})
 
 

@@ -11,6 +11,7 @@ case:
   - CMSR-RULE-014
   - CMSR-RULE-015
   - CMSR-RULE-016
+  - CMSR-RULE-020
   title: Agent retry streams success and persists only committed output
   type: AGENT-IT
   priority: P0
@@ -22,14 +23,14 @@ case:
   test_data:
     profile: mock
     sequences:
-    - partial transport failure then success
+    - partial transport failure with a terminal connection error
     - step-one protocol invalid then valid paused repair
   steps:
   - order: 1
     action: Start the Agent and fail its first response after a visible fragment.
-    expected: Step 1 is emitted before begin and remains after rollback.
+    expected: Step 1 is emitted before begin. One attempt rolls back and ends with a connection error without another request, execution, or persisted partial output.
   - order: 2
-    action: Pause the successful response after safe content.
+    action: In a separate run, return a malformed protocol response, then pause the corrected response after safe content.
     expected: The SSE consumer receives it before provider completion.
   - order: 3
     action: Complete execution and load history.
@@ -46,6 +47,7 @@ case:
   - Stored units contain no failed text.
   - History matches committed SSE.
   - Three truncated attempts roll back without executing or persisting the rejected action.
+  - A visible partial stream that disconnects emits one connection error, with no second request or final answer.
   forbidden_side_effects:
   - No failed-fragment persistence.
   - No duplicate tool execution.
@@ -57,10 +59,15 @@ case:
     steps: [1, 2]
     expected_results: [1, 2]
   - id: AC-PERSISTENCE
-    description: Transport and semantic repair commit one action and retain only successful history.
+    description: Semantic repair commits one action and retains only successful history.
     steps: [3, 4]
     expected_results: [3, 4]
     forbidden_side_effects: [1, 2, 3]
+  - id: AC-TRANSPORT
+    description: A disconnect after visible output rolls back and fails explicitly without replay or side effects.
+    steps: [1]
+    expected_results: [3, 6]
+    forbidden_side_effects: [1, 2]
   - id: AC-REJECTION
     description: Exhausted truncated repairs never execute or persist a model action.
     steps: [5]

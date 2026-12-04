@@ -1,0 +1,44 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-RUN-MCP-OVERRIDES-20261204
+  change_type: bugfix
+  bug_id: AGENT-RUN-MCP-OVERRIDES-20261204
+  title: Honor request arguments declared by a bound MCP tool
+  description: Validate explicit arguments against the saved tool declaration and
+    keep the binding and saved defaults unchanged.
+  observed_behavior: Remote MCP discovery stores callable inputs separately from configuration
+    parameters. Debug run rejects declared inputs with an internal error.
+  expected_behavior: Declared inputs override the call for the current run. An unknown
+    argument on a known MCP binding returns HTTP 400.
+  escaped_stage: D3
+  coverage_gap:
+    type: no_gap
+    description: AGT-035 captured the request-level failure; the signed binding unit
+      suite exercises the boundary.
+  feature_contract_changed: false
+  affected_features:
+    existing:
+    - F-063
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+    - AGT-035
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Round-trip a discovered MCP input whose catalog configuration parameter list
+      is empty.
+    - Keep existing configuration parameters and signed revisions stable.
+    - Reject unknown arguments at the public run boundary.
+    reason: The signed binding round trip and boundary error shape require distinct
+      unit assertions.
+    test_selectors:
+    - test/backend/app/test_agentos_prepared_evaluation.py::test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server
+    - test/backend/app/test_agentos_raw_handoff.py::test_unknown_bound_mcp_override_is_a_bad_request
+  notes: Reuses the Management AgentOS service boundary design. AGT-035 proves the
+    effective arguments on the controlled MCP wire.

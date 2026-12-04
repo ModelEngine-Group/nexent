@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -388,6 +389,7 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
     ("remote", None), ("local", None), ("revoked", 404), ("disabled", 404), ("rotated", 409), ("params", 409),
     ("override", None), ("override_rotated", 409), ("override_params", 409), ("unknown_override", None),
     ("wire_unknown_override", 422), ("ssl_verify_off", None),
+    ("override_discovered", None), ("override_discovered_json", None),
 ])
 @pytest.mark.asyncio
 async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mocker, change, status):
@@ -409,6 +411,11 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
         "params": [{"name": "private_param", "default": "default-tool-param"}, {"name": "limit", "default": 3}],
         "instance_params": {"private_param": "stored-tool-param"},
     }
+    discovered = change in {"override_discovered", "override_discovered_json"}
+    if discovered:
+        tool_row["params"] = []
+        inputs = {"limit": {"type": "integer"}}
+        tool_row["inputs"] = json.dumps(inputs) if change.endswith("_json") else str(inputs)
     server = {
         "mcp_id": 29, "mcp_name": "remote", "mcp_server": "https://remote.example/private",
         "authorization_token": "remote-token", "custom_headers": {"X-Key": "remote-key"}, "enabled": True,
@@ -482,7 +489,11 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
         model_reader.assert_not_called()
     else:
         info = prepare_evaluation_run(payload, actor)
-        assert info.agent_config.tools[0].params == {"private_param": "stored-tool-param", "limit": 8 if overrides else 3}
+        expected = {"limit": 8} if discovered else {
+            "private_param": "stored-tool-param", "limit": 8 if overrides else 3,
+        }
+        assert info.agent_config.tools[0].params == expected
+        assert tool_row["instance_params"] == {"private_param": "stored-tool-param"}
         host, = info.mcp_host
         assert host["allowed_tools"] == {"lookup": "lookup"}
         if change == "local":
