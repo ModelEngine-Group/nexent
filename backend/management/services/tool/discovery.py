@@ -500,9 +500,12 @@ async def get_tool_from_remote_mcp_server(
                 ):
                     continue
 
+                # proxies=False resolves $ref/$defs into plain JSON containers:
+                # the default proxy objects make json.dumps below raise
+                # TypeError and fail the whole tool list/refresh with a 503.
                 input_schema = {
                     k: v
-                    for k, v in jsonref.replace_refs(tool.inputSchema).items()
+                    for k, v in jsonref.replace_refs(tool.inputSchema, proxies=False).items()
                     if k != "$defs"
                 }
                 # make sure mandatory `description` and `type` is provided for each argument:

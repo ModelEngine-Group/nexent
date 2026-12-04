@@ -33,10 +33,21 @@ change:
     - Tool objects are built from the DB-cached schema with dual-encoding parsing (JSON and legacy
       Python repr); an unreadable cache fails agent construction with a refresh hint.
     - Close/cancellation contracts cover pending lazy connects and all opened sessions.
+    - Every server's session worker opens and closes its connection in one task (MCP transports use
+      anyio task-bound cancel scopes); teardown failures surface as logged warnings instead of being
+      swallowed, and the smolagents mcpadapt path and the jiuwen native path share this contract.
+    - A single tool removed server-side fails only its own calls with MCPToolNotFoundError while the
+      server's cached session keeps serving its sibling tools without re-handshaking.
+    - MCP discovery resolves $ref/$defs into plain JSON containers, so servers exposing referenced
+      schemas list and refresh successfully instead of failing the whole sync.
+    - The first connect backfills the server's verified read-only hints onto the cached-schema
+      cards, restoring same-server read-only batching from the next turn on.
     reason: >-
       Rewrite the eager-connect lifecycle tests for lazy semantics and add component regressions for
       first-use connect, session reuse, missing-tool attribution and cached-schema parsing. Existing
-      run-flow tests keep their MCP wiring assertions with raw passthrough of mcp_host.
+      run-flow tests keep their MCP wiring assertions with raw passthrough of mcp_host. The 2026-12-04
+      review fixes add regressions for single-task session ownership, sibling-tool resilience behind
+      a removed name, $ref discovery serialization and read-only hint backfill.
     test_selectors:
     - test/sdk/core/agents/test_managed_mcp.py
     - test/sdk/core/agents/test_tool_schemas.py
@@ -48,6 +59,7 @@ change:
     - test/sdk/core/agents/test_run_agent.py
     - test/backend/agents/test_create_agent_info.py
     - test/backend/agents/test_create_agent_info_workbench_coverage.py
+    - test/backend/services/test_mcp_discovery_ref_resolution.py
   notes: >-
     Baseline b7cbdc4c0; rebased onto origin/develop 2a7adc9fb (jiuwen interface fixes #4357 ported
     into the lazy jiuwen collection: connection failure attribution and disconnect hardening).
@@ -60,3 +72,13 @@ change:
     a known issue rather than a pass. test_jiuwen_mcp_transport and the D5 factory reliability test
     were ported to lazy semantics; the D5 model-call counting failures in
     test_agent_core_factory_reliability reproduce on baseline b7cbdc4c0 and are environment-level.
+    2026-12-04 review fixes on c022cbe0d: per-server session workers keep connection enter/exit in
+    one task (both mcpadapt and jiuwen paths, AnyIO task-bound scopes), the eager-era full-set
+    allowed_tools check is removed in favor of per-call MCPToolNotFoundError, discovery uses
+    jsonref proxies=False for $ref schemas, and the first connect backfills verified read-only
+    hints onto cached-schema cards. Reviewer-requested required/annotations persistence stays a
+    separate data-layer delivery per the PR description. Verified per-file like CI on c022cbe0d:
+    test_managed_mcp 23 passed, test_jiuwen_mcp_names 11 passed, test_jiuwen_mcp_transport 13
+    passed, test_mcp_discovery_ref_resolution 1 passed, plus the listed suites all green;
+    multi-file batch interference in test_jiuwen_adapter_wiring/test_mcp_citation reproduces on
+    baseline and stays a known per-file-only constraint.
