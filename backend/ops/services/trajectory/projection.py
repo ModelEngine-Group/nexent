@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Reconcile durable manifests with the small PG execution projection."""
 
+from contracts.constants import environment as config
 from infrastructure.trace.trajectory_io import TrajectoryCorrupt
 from infrastructure.trace.trajectory_reader import JSONReader
 from infrastructure.trace.trajectory_store import parse_time
@@ -96,7 +97,7 @@ class Projector:
             if r.get("cleanup_reason") or r["capture_state"] == "expired"
         ]
         self.repository.expire(identity, expired)
-        budget = Budget(seconds=30, max_bytes=256 * 1024 * 1024)
+        budget = Budget(seconds=30, max_bytes=config.TRAJECTORY_SUMMARY_MAX_BYTES)
         samples = []
         for run in runs:
             check()
