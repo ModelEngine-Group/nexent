@@ -144,6 +144,59 @@ def test_archive_http_round_trips_shared_request_bodies(tmp_path, monkeypatch):
             assert next(node for node in nodes if node["kind"] == "tool")["output"]["text"] == BODY
 
 
+def test_archive_http_round_trips_context_bodies(tmp_path, monkeypatch):
+    system = {"role": "system", "content": "仅供验证的完整系统提示词😀" * 2500}
+    history = {"role": "user", "content": "compression history"}
+    summary = {"role": "assistant", "content": "compressed summary"}
+    before = json.dumps({"system_messages": [system], "tail_messages": [history], "tools": []}, ensure_ascii=False)
+    after = json.dumps([system, summary], ensure_ascii=False)
+    request = json.dumps({"model": "fixture", "messages": [system, summary]}, ensure_ascii=False)
+    bodies = {
+        ("context.assemble", "input"): before,
+        ("context.assemble", "output"): after,
+        ("provider.generate", "input"): request,
+    }
+    source = seed(tmp_path, count=1, extra_spans=(
+        ("context.assemble", {"openinference.span.kind": "CHAIN", "input.value": before, "output.value": after}),
+        ("provider.generate", {
+            "openinference.span.kind": "CHAIN", "model.request_id": "r1", "input.value": request,
+            "input.preview": system["content"][:80],
+        }),
+    ))
+    physical = tmp_path / "source/owner/7/123" / f"{source.runs[0]}.otlp.jsonl"
+    assert system["content"] not in physical.read_text()
+    message = json.dumps(system, ensure_ascii=False).encode()
+    digest = hashlib.sha256(message).hexdigest()
+    assert (physical.parent / ".bodies" / f"{digest}.json").read_bytes() == message
+
+    with http_app(monkeypatch, source) as http:
+        response = http.client.get(
+            "/trajectory/conversations/123/snapshot",
+            params={"trajectory_id": source.runs[0]}, headers={"Authorization": "admin"},
+        )
+        assert response.status_code == 200
+        assert {node["id"] for node in response.json()["data"]["nodes"]} == {"node-1", "node-2", "node-3"}
+        portable = exported(http).content
+
+    with zipfile.ZipFile(io.BytesIO(portable)) as archive:
+        data = archive.read(f"source/owner/7/123/{source.runs[0]}.otlp.jsonl")
+        restored = {}
+        for line in data.splitlines():
+            for resource in json.loads(line)["resourceSpans"]:
+                for scope in resource["scopeSpans"]:
+                    for span in scope["spans"]:
+                        restored[span["name"]] = {item["key"]: item["value"] for item in span["attributes"]}
+        for (name, field), original in bodies.items():
+            assert restored[name][f"{field}.value"]["stringValue"] == original
+        assert restored["provider.generate"]["input.preview"]["stringValue"] == system["content"][:80]
+
+    with http_app(monkeypatch) as target:
+        response = imported(target, portable)
+        assert response.status_code == 200
+        nodes = response.json()["data"]["pages"][0]["snapshot"]["nodes"]
+        assert {node["id"] for node in nodes} == {"node-1", "node-2", "node-3"}
+
+
 def test_archive_http_import_validation(tmp_path, monkeypatch):
     source = seed(tmp_path)
     with http_app(monkeypatch, source) as http:

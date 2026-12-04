@@ -62,7 +62,7 @@ class Catalog:
         return 0
 
 
-def seed(root, count=3, name_prefix="Archive", *, model_inputs=None):
+def seed(root, count=3, name_prefix="Archive", *, model_inputs=None, extra_spans=()):
     catalog = Catalog()
     store = TrajectoryFileStore(
         root,
@@ -132,6 +132,18 @@ def seed(root, count=3, name_prefix="Archive", *, model_inputs=None):
                     ],
                 }
             )
+        owner_keys = {
+            "tenant.id", "nexent.owner_user_id", "conversation.id", "session.id", "nexent.trace_id", "nexent.trajectory_id",
+        }
+        owner_attrs = [item for item in spans[0]["attributes"] if item["key"] in owner_keys]
+        for number, (name, values) in enumerate(extra_spans, 4):
+            attrs = {"nexent.record_id": f"node-{number}", "nexent.parent_record_id": "node-1", **values}
+            spans.append({
+                **spans[0], "spanId": f"{number:016x}", "name": name,
+                "attributes": [*owner_attrs, *[
+                    {"key": key, "value": {"stringValue": value}} for key, value in attrs.items()
+                ]],
+            })
         with store.start(owner, run_id, str(uuid4()), core_type="smolagents") as writer:
             writer.append(
                 [{"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}],

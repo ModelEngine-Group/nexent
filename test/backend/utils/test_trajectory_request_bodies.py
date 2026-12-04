@@ -126,3 +126,38 @@ def test_failed_confirmation_reclaims_only_unconfirmed_blocks(tmp_path, monkeypa
     store.recover(identity, run["trajectory_id"])
     store.reconcile(identity)
     assert {path.stem for path in folder.glob("*.json")} == retained
+
+
+def test_context_and_logical_inputs_reuse_exactly_encoded_items():
+    from infrastructure.trace.trajectory_bodies import PREFIX, compact_request
+
+    system = {"role": "system", "content": "规则😀" * 2000}
+    tool = {"type": "function", "function": {"name": "lookup"}}
+    message = json.dumps(system, ensure_ascii=False).encode()
+    digest = hashlib.sha256(message).hexdigest()
+    before = {"system_messages": [system], "tail_messages": [{"role": "user", "content": "before"}], "tools": [tool]}
+    after = [system, {"role": "assistant", "content": "summary"}]
+    logical = {"model": "demo", "messages": after, "tools": [tool]}
+
+    def span(name, **attrs):
+        return {"name": name, "attributes": [{"key": key, "value": {"stringValue": value}} for key, value in attrs.items()]}
+
+    contexts = span("context.assemble", **{
+        "input.value": json.dumps(before, ensure_ascii=False),
+        "output.value": json.dumps(after, ensure_ascii=False),
+    })
+    wrapper = span("provider.generate", **{
+        "openinference.span.kind": "CHAIN", "model.request_id": "r1",
+        "input.value": json.dumps(logical, ensure_ascii=False),
+    })
+    for record in (contexts, wrapper):
+        blocks, changed = compact_request(record)
+        assert changed and blocks[digest] == message
+        for attr in record["attributes"]:
+            if attr["key"] in {"input.value", "output.value"}:
+                assert attr["value"]["stringValue"].startswith(PREFIX)
+                assert system["content"] not in attr["value"]["stringValue"]
+
+    unsupported = span("context.assemble", **{"input.value": "  {\"messages\":[\"custom\"]}\n"})
+    unrelated = span("tool.run", **{"input.value": json.dumps(logical, ensure_ascii=False)})
+    assert compact_request(unsupported) == compact_request(unrelated) == ({}, False)

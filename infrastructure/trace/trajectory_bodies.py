@@ -15,6 +15,7 @@ from .trajectory_io import TrajectoryCorrupt, prefix_hash, write_all
 from .trajectory_reader import JSONReader, Text
 
 INPUT = "input.value"
+OUTPUT = "output.value"
 RAW = "nexent.raw.value"
 PREFIX = "\0nexent.body.v1:"
 DIRECTORY = ".bodies"
@@ -22,10 +23,14 @@ READ_CHUNK_BYTES = 64 * 1024
 MAX_RECIPE_BYTES = 1024 * 1024
 BLOCK_ID = re.compile(r"[0-9a-f]{64}")
 ITEM_FIELDS = frozenset({"messages", "tools", "input", "contents", "system", "instructions"})
+CONTEXT_FIELDS = ITEM_FIELDS | {"items", "system_messages", "tail_messages"}
 
 
-def _encode(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+def _encode(value, *, spaced=False):
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=not spaced,
+        separators=None if spaced else (",", ":"), allow_nan=False,
+    )
 
 
 def _object(text):
@@ -38,28 +43,37 @@ def _object(text):
         return None
 
 
-def _block_part(value, blocks):
-    payload = _encode(value).encode()
+def _block_part(value, blocks, *, spaced=False):
+    payload = _encode(value, spaced=spaced).encode()
     key = hashlib.sha256(payload).hexdigest()
     blocks.setdefault(key, payload)
     return [key, len(payload)]
 
 
-def _request_parts(body, blocks):
+def _array_parts(items, blocks, *, spaced):
+    parts = ["["]
+    for index, item in enumerate(items):
+        if index:
+            parts.append(", " if spaced else ",")
+        parts.append(_block_part(item, blocks, spaced=spaced))
+    parts.append("]")
+    return parts
+
+
+def _request_parts(body, blocks, *, fields=ITEM_FIELDS, spaced=False):
+    if isinstance(body, list):
+        return _array_parts(body, blocks, spaced=spaced)
+    comma, colon = (", ", ": ") if spaced else (",", ":")
+    entries = body.items() if spaced else sorted(body.items())
     parts = ["{"]
-    for index, (key, value) in enumerate(sorted(body.items())):
-        parts.append(("," if index else "") + _encode(key) + ":")
-        if key in ITEM_FIELDS and isinstance(value, list):
-            parts.append("[")
-            for position, item in enumerate(value):
-                if position:
-                    parts.append(",")
-                parts.append(_block_part(item, blocks))
-            parts.append("]")
-        elif key in ITEM_FIELDS:
-            parts.append(_block_part(value, blocks))
+    for index, (key, value) in enumerate(entries):
+        parts.append((comma if index else "") + _encode(key) + colon)
+        if key in fields and isinstance(value, list):
+            parts.extend(_array_parts(value, blocks, spaced=spaced))
+        elif key in fields:
+            parts.append(_block_part(value, blocks, spaced=spaced))
         else:
-            parts.append(_encode(value))
+            parts.append(_encode(value, spaced=spaced))
     parts.append("}")
     return parts
 
@@ -70,15 +84,41 @@ def _recipe(text, parts):
     return descriptor if len(descriptor.encode()) <= MAX_RECIPE_BYTES else None
 
 
-def compact_request(span):
-    """Encode fresh storage references without mutating incoming Span values."""
-    if span.get("name") != "model.attempt":
-        return {}, False
-    attributes = {item["key"]: item for item in span.get("attributes", []) if item["key"] in {INPUT, RAW}}
-    input_text = attributes.get(INPUT, {}).get("value", {}).get("stringValue")
+def _body_fields(name, attributes):
+    if name == "model.attempt":
+        return (INPUT, RAW)
+    if name == "context.assemble":
+        return (INPUT, OUTPUT)
+    if (
+        attributes.get("openinference.span.kind", {}).get("stringValue") == "CHAIN"
+        and attributes.get("model.request_id", {}).get("stringValue")
+    ):
+        return (INPUT,)
+    return ()
+
+
+def _diagnostic_recipe(text, fields):
+    if not isinstance(text, str) or not text.startswith(("{", "[")):
+        return None, {}
+    try:
+        body = json.loads(text)
+        # These captures use ordinary json.dumps; also accept compact canonical JSON.
+        spaced = _encode(body, spaced=True) == text
+        if not spaced and _encode(body) != text:
+            return None, {}
+        blocks = {}
+        parts = _request_parts(body, blocks, fields=fields, spaced=spaced)
+        recipe = _recipe(text, parts) if blocks else None
+    except (ValueError, RecursionError):
+        return None, {}
+    return (recipe, blocks) if recipe is not None else (None, {})
+
+
+def _attempt_recipes(attributes):
+    input_text = attributes.get(INPUT, {}).get("stringValue")
     body = _object(input_text)
     if body is None:
-        return {}, False
+        return {}, {}
 
     blocks = {}
     input_recipe = _recipe(input_text, _request_parts(body, blocks)) if body else None
@@ -88,7 +128,7 @@ def compact_request(span):
     else:
         blocks.clear()
 
-    raw_text = attributes.get(RAW, {}).get("value", {}).get("stringValue")
+    raw_text = attributes.get(RAW, {}).get("stringValue")
     raw = _object(raw_text)
     if raw is not None and "request" in raw and _encode(raw["request"]) == input_text:
         raw_blocks = {}
@@ -106,6 +146,23 @@ def compact_request(span):
         if raw_recipe is not None:
             updates[RAW] = raw_recipe
             blocks.update(raw_blocks)
+    return updates, blocks
+
+
+def compact_request(span):
+    """Encode fresh storage references without mutating incoming Span values."""
+    attributes = {item["key"]: item["value"] for item in span.get("attributes", [])}
+    name = span.get("name")
+    if name == "model.attempt":
+        updates, blocks = _attempt_recipes(attributes)
+    else:
+        updates, blocks = {}, {}
+        item_fields = CONTEXT_FIELDS if name == "context.assemble" else ITEM_FIELDS
+        for key in _body_fields(name, attributes):
+            recipe, value_blocks = _diagnostic_recipe(attributes.get(key, {}).get("stringValue"), item_fields)
+            if recipe is not None:
+                updates[key] = recipe
+                blocks.update(value_blocks)
 
     if updates:
         span["attributes"] = [
@@ -209,16 +266,16 @@ def body_source(value):
 
 
 def body_locations(span):
-    if span.get("name") != "model.attempt":
-        return {}
+    attributes = {item["key"]: item["value"] for item in span.get("attributes", [])}
     values = {
-        item["key"]: item["value"].get("stringValue")
-        for item in span.get("attributes", []) if item["key"] in {INPUT, RAW}
+        key: attributes.get(key, {}).get("stringValue")
+        for key in _body_fields(span.get("name"), attributes)
     }
-    result = {}
+    result = {
+        key: ArchivedText(value) for key, value in values.items()
+        if key != RAW and isinstance(value, Text) and value.startswith(PREFIX)
+    }
     value = values.get(INPUT)
-    if isinstance(value, Text) and value.startswith(PREFIX):
-        result[INPUT] = ArchivedText(value)
     raw = values.get(RAW)
     if isinstance(raw, Text) and raw.startswith(PREFIX):
         if not isinstance(value, Text):
