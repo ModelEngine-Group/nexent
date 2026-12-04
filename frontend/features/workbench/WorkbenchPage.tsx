@@ -33,7 +33,7 @@ import {
 } from "@/app/newchat/adapter/conversation-thread-list-adapter";
 import { applyComposerRunConfig } from "@/app/newchat/adapter/composer-run-config";
 import { useConversationResume } from "./hooks/useConversationResume";
-import { useConversationScopedState } from "./hooks/useConversationScopedState";
+import { useConversationScopedState } from "@/hooks/chat/useConversationScopedState";
 import { useCreationModeConfirmation } from "./hooks/useCreationModeConfirmation";
 import { CreationModeConfirmationContext } from "@/components/interaction/creation-mode-context";
 import { WorkbenchConversationLayout } from "./components/WorkbenchConversationLayout";
