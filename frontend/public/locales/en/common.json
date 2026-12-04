@@ -6811,7 +6811,7 @@
   "workbench.creation.editDraft": "Edit current draft",
   "workbench.creation.agentDraftSaved": "Draft Saved",
   "workbench.creation.openAgent": "Go to Agent Development",
-  "workbench.creation.invalidSkill": "The generated SKILL.md is missing a valid name or description and cannot be saved yet. Please ask the agent to fix it.",
+  "workbench.creation.invalidSkill": "The generated Skill metadata is missing or invalid. Ask the agent to fix it before saving.",
   "workbench.creation.skillCreated": "Skill Saved",
   "workbench.creation.skillReady": "Skill Draft Generated",
   "workbench.creation.openSkills": "View My Skills",

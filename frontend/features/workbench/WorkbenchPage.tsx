@@ -475,7 +475,7 @@ const HomeContent: FC = () => {
   // Read files at request time without notifying the runtime for every token.
   const getSkillDraftSnapshot = useCallback(
     () => ({
-      ...(buildSkillSavePayload(skillDraftRef.current) ?? {}),
+      ...(skillDraftRef.current.metadata ?? {}),
       files: Object.entries(skillDraftRef.current.files).map(
         ([path, content]) => ({
           path,

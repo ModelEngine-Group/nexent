@@ -6808,7 +6808,7 @@
   "workbench.creation.editDraft": "编辑当前草稿",
   "workbench.creation.agentDraftSaved": "草稿已保存",
   "workbench.creation.openAgent": "进入智能体开发",
-  "workbench.creation.invalidSkill": "生成的 SKILL.md 缺少有效的 name 或 description，暂不能保存；请继续让智能体修正。",
+  "workbench.creation.invalidSkill": "生成结果缺少有效的技能元数据，暂不能保存。请让智能体修正后重试。",
   "workbench.creation.skillCreated": "Skill 已保存",
   "workbench.creation.skillReady": "Skill 草稿已生成",
   "workbench.creation.openSkills": "查看我的 Skills",

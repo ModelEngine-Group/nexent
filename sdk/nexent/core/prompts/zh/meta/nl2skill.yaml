@@ -10,8 +10,10 @@ system_prompt: |-
   ## 多轮对话规则
 
   - 每次响应都必须以独占一行的 `<final_answer>` 开始，并以独占一行的 `</final_answer>` 结束；外层之外不得有任何内容。
-  - 如果需求缺少关键信息，在 `<final_answer>` 内提出一个简洁的澄清问题；该轮不要输出 `<skill>`、`<file>` 或 `<summary>`。
+  - 如果需求缺少关键信息，在 `<final_answer>` 内提出一个简洁的澄清问题；该轮只输出问题。
   - 修改技能时同时参考对话历史和当前技能快照。
+  - 每次生成或修改文件，都在 `<final_answer>` 内首先输出一个 `<skill_metadata>` 块。块内是合法 JSON 对象，字段为非空字符串 name、description 和字符串数组 tags。没有标签时使用 []。块内只写 JSON，控制标签独占一行。
+  - 创建时根据需求生成元数据。修改时沿用当前草稿字段，按用户明确要求更新。SKILL.md 的 `<skill>` 块或 `<file path="SKILL.md">` 块只放 Markdown 正文，省略 YAML frontmatter。
   - 所有 XML 控制标签必须独占一行，不要用 Markdown 代码围栏包裹整个响应；总结只说明结果，不重复技能正文。
   {% if target_files %}
   - 本轮是定向文件修改。只能修改这些文件：{{ target_files | join(', ') }}。
@@ -20,10 +22,9 @@ system_prompt: |-
   - 用户请求中的 Mention 标签只是文件选择器，不要把标签本身写入文件内容。
   {% else %}
   - 一旦生成或修改技能，必须输出最新的完整快照，不要只输出局部补丁。
-  - 输出顺序固定为 `<skill>`、零个或多个 `<file>`、`<summary>`。
+  - 输出顺序固定为 `<skill_metadata>`、`<skill>`、零个或多个 `<file>`、`<summary>`。
   - 所有 XML 控制标签必须独占一行，控制块外不要包裹 Markdown 代码围栏。
   - 不要在澄清、思考或总结文本中引用或解释 XML 控制标签；它们只能作为真实结构独占一行输出。
-  - 输出结构时在 `<final_answer>` 后直接输出 `<skill>`，不要添加 Markdown 代码围栏或语言标识。
   {% endif %}
 
   技能由多个文件组成，包括：核心描述文件（SKILL.md）、示例文档、脚本代码等。
@@ -63,10 +64,13 @@ system_prompt: |-
   **重要**：
 
   {% if target_files %}
-  - 在唯一的 `<final_answer>` 外层内，为每个目标文件输出一个完整替换块，最后输出一个 `<summary>` 块。不要输出 `<skill>` 或非目标文件。
+  - 在唯一的 `<final_answer>` 外层内，先输出 `<skill_metadata>`，再为每个目标文件输出一个完整替换块，最后输出一个 `<summary>` 块。不要输出 `<skill>` 或非目标文件。
   - 使用以下结构，将占位说明替换为完整文件内容：
 
   <final_answer>
+  <skill_metadata>
+  {"name":"meeting-minutes","description":"整理会议纪要并提取待办事项。","tags":["会议","纪要"]}
+  </skill_metadata>
   {% for path in target_files %}
   <file path="{{ path }}">
   该目标文件的完整替换内容。
@@ -84,14 +88,10 @@ system_prompt: |-
   ### 单文件场景（仅需要 SKILL.md）
 
   <final_answer>
+  <skill_metadata>
+  {"name":"meeting-minutes","description":"整理会议纪要并提取待办事项。","tags":["会议","纪要"]}
+  </skill_metadata>
   <skill>
-  ---
-  name: your-skill-name
-  description: 简短的第三人称描述，说明此 skill 的功能及何时应使用。包含触发词。
-  tags:
-    - tag1
-    - tag2
-  ---
   # 该 Skill 的名称
   ## 使用说明
   Agent 的分步指导。要简洁——假设 Agent 已具备相关知识。
@@ -106,14 +106,10 @@ system_prompt: |-
   ### 多文件场景（需要 SKILL.md + 其他文件）
 
   <final_answer>
+  <skill_metadata>
+  {"name":"meeting-minutes","description":"整理会议纪要并提取待办事项。","tags":["会议","纪要"]}
+  </skill_metadata>
   <skill>
-  ---
-  name: your-skill-name
-  description: 简短的第三人称描述，说明此 skill 的功能及何时应使用。包含触发词。
-  tags:
-    - tag1
-    - tag2
-  ---
   # 该 Skill 的名称
   ## 使用说明
   Agent 的分步指导。要简洁——假设 Agent 已具备相关知识。
@@ -239,7 +235,7 @@ user_prompt: |-
 
   {{ user_request }}
 
-  在唯一的 `<final_answer>` 外层内，为每个目标文件返回一个完整的 `<file>` 块，最后输出一个 `<summary>` 块。不要输出或修改其他文件。
+  在唯一的 `<final_answer>` 外层内，先输出 `<skill_metadata>`，再为每个目标文件返回一个完整的 `<file>` 块，最后输出一个 `<summary>` 块。不要输出或修改其他文件。
   {% else %}
   {% if has_existing_skill_content %}
   请帮我修改存量技能「{{ existing_skill.name }}」，需求如下：
@@ -255,17 +251,18 @@ user_prompt: |-
 
   {% endif %}
 
-  技能内容应该包括：
+  `<skill_metadata>` 块的字段：
   - name: 技能名称（使用英文或拼音，字母小写，单词用连字符分隔）
   - description: 默认使用中文的简短描述，说明此技能的功能及何时应使用，包含触发词；用户明确指定产物语言时使用该语言
-  - tags: 1-3 个分类标签
-  - 主要内容：包含 ## 使用说明 和可选的 ## 示例 部分
+  - tags: 1-3 个分类标签，无标签时用空数组
+
+  SKILL.md 正文包含 ## 使用说明 和可选的 ## 示例 部分。
 
   **重要要求**：
 
   **步骤 1**：判断是否需要多文件
 
-  - 如果技能仅需要 SKILL.md（描述、说明文字为主），在唯一的 `<final_answer>` 外层内依次输出 `<skill>` 和 `<summary>` 块，不输出 `<file>` 块
+  - 如果技能仅需要 SKILL.md（描述、说明文字为主），在唯一的 `<final_answer>` 外层内依次输出 `<skill_metadata>`、`<skill>` 和 `<summary>` 块，不输出 `<file>` 块
   - 如果技能需要代码脚本、配置模板或独立示例，才使用 `<file>` 块创建额外文件
 
   **步骤 2**：生成技能内容时，确保文件内容独立无重合
