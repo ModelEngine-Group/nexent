@@ -296,18 +296,11 @@ async def _northbound_queries(api_key: str, valid: bool, owner=None, outsider=No
 
 
 async def _monitoring(identity) -> None:
+    # The legacy /monitoring/models metrics endpoint was retired with the
+    # resource-management statistics UI; only the status contract remains.
     async with client("config", token=identity.access_token) as api:
         status = await api.get("/monitoring/status")
-        windows = [
-            await api.get("/monitoring/models", params={"time_range": value, "page": 1, "page_size": 20})
-            for value in ("24h", "7d", "30d")
-        ]
-        invalid = await api.get("/monitoring/models", params={"page": 0, "page_size": 101})
     assert_status(status, 200)
-    for response in windows:
-        assert_status(response, 200)
-        assert isinstance(response.json().get("data"), list)
-    assert_status(invalid, 422)
     assert {"telemetry_enabled", "provider", "dashboard_url"}.issubset(status.json().get("data") or {})
 
 

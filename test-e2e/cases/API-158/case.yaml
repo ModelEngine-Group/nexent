@@ -6,12 +6,12 @@ case:
   feature_id: F-154
   business_rule_ids:
   - F-154-RULE-01
-  title: 模型 metrics 24h/7d/30d、分页、租户隔离｜核心流程
+  title: 模型监控 status 查询（原 metrics 端点已下架）｜核心流程
   type: INTEGRATION
   priority: P2
   status: active
   automation: automated
-  objective: 模型 metrics 24h/7d/30d、分页、租户隔离｜核心流程
+  objective: 模型监控 status 查询（原 metrics 端点已下架）｜核心流程
   preconditions:
   - Nexent 本地测试全栈已启动，health check 通过。
   - 设置 NEXENT_TEST_HOME，目录不位于 Nexent Git 仓库内。

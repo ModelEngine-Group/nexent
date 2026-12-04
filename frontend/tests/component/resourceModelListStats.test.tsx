@@ -9,10 +9,8 @@ import { useManageTenantModels } from "@/hooks/model/useManageTenantModels";
 import { modelService } from "@/services/modelService";
 import type { ModelOption } from "@/types/modelConfig";
 
-// Keep a fetchModels spy so any reintroduced monitoring-stats request fails
-// the suite even if it goes through the service instead of raw fetch.
-const mocks = vi.hoisted(() => ({ fetchModels: vi.fn() }));
-
+// monitoringService no longer exposes fetchModels; the mock mirrors the
+// real service so any reintroduced stats call fails the suite.
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -34,7 +32,7 @@ vi.mock("@/services/modelService", () => ({
   },
 }));
 vi.mock("@/services/monitoringService", () => ({
-  monitoringService: { fetchStatus: vi.fn(), fetchModels: mocks.fetchModels },
+  monitoringService: { fetchStatus: vi.fn() },
 }));
 vi.mock("../../app/[locale]/models/components/model/ModelAddDialog", () => ({
   ModelAddDialog: () => null,
@@ -135,8 +133,7 @@ describe("ModelList without legacy monitoring stats", () => {
       })
     ).toBeVisible();
 
-    // No monitoring stats request through the service or raw fetch.
-    expect(mocks.fetchModels).not.toHaveBeenCalled();
+    // No monitoring stats request through raw fetch.
     const fetchCalls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
     expect(fetchCalls.filter((url) => url.includes("/monitoring/models"))).toEqual(
       []
@@ -173,6 +170,5 @@ describe("ModelList without legacy monitoring stats", () => {
     ).toBeNull();
     // Only the connectivity check button remains per row.
     expect(getRow().querySelectorAll("button")).toHaveLength(1);
-    expect(mocks.fetchModels).not.toHaveBeenCalled();
   });
 });
