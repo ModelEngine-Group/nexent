@@ -60,6 +60,27 @@ async def test_unknown_bound_mcp_override_is_a_bad_request(public_client, mocker
 
 
 @pytest.mark.asyncio
+async def test_other_snapshot_compilation_error_remains_a_sanitized_server_error(public_client, mocker):
+    client, _ = public_client
+
+    async def fail_preparation(*_args, **_kwargs):
+        # The public mapping classifies causes by type, even if their messages match.
+        cause = ValueError("Unknown MCP argument override")
+        raise SnapshotCompilationError("resource", cause) from cause
+
+    prepare = mocker.patch.object(evaluation_snapshot, "prepare_debug_snapshot", side_effect=fail_preparation)
+    transport = mocker.patch.object(runtime_client, "_agentos_client").return_value
+
+    response = await client.post("/api/agent/run", json={"query": "hello", "agent_id": 7, "is_debug": True})
+
+    assert response.status_code == 500
+    assert response.json() == {"message": "Internal server error, please try again later."}
+    assert "conversation_id" not in response.headers
+    prepare.assert_awaited_once()
+    assert transport.mock_calls == []
+
+
+@pytest.mark.asyncio
 async def test_debug_request_preserves_identity_locale_and_time_zone(public_client, mocker):
     client, identity = public_client
     mocker.patch.object(

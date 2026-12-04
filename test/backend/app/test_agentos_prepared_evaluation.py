@@ -390,6 +390,7 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
     ("override", None), ("override_rotated", 409), ("override_params", 409), ("unknown_override", None),
     ("wire_unknown_override", 422), ("ssl_verify_off", None),
     ("override_discovered", None), ("override_discovered_json", None),
+    ("override_invalid_inputs", None), ("unknown_override_invalid_inputs", None),
 ])
 @pytest.mark.asyncio
 async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mocker, change, status):
@@ -416,6 +417,8 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
         tool_row["params"] = []
         inputs = {"limit": {"type": "integer"}}
         tool_row["inputs"] = json.dumps(inputs) if change.endswith("_json") else str(inputs)
+    if change.endswith("_invalid_inputs"):
+        tool_row["inputs"] = "{'legacy_argument':"
     server = {
         "mcp_id": 29, "mcp_name": "remote", "mcp_server": "https://remote.example/private",
         "authorization_token": "remote-token", "custom_headers": {"X-Key": "remote-key"}, "enabled": True,
@@ -424,14 +427,14 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
     model = create_model_config_from_record(model_row)
     overrides = change.startswith("override")
     compiled = [build_mcp_tool(tool_row)]
-    if overrides or change == "unknown_override":
+    if overrides or change.startswith("unknown_override"):
         definition = {**tool_row, "source": "mcp", "params": [
             {**param, "default": tool_row["instance_params"].get(param["name"], param["default"])}
             for param in tool_row["params"]
         ]}
         mocker.patch.object(tools, "_resolve_runtime_tool_records", return_value=[definition])
         mocker.patch.object(tools, "search_agent_info_by_agent_id", return_value={"name": "agent"})
-        parameters = {"limit": 8} if overrides else {"connection_header": "not-a-tool-argument"}
+        parameters = {"limit": 8} if overrides else {"legacy_argument": "not-a-declared-argument"}
         compiled = await tools.create_tool_config_list(
             7, "tenant-a", "user-a", version_no=2, portable_evaluation=True,
             tool_params={"agents": {"agent": {"tools": {"lookup": parameters}}}},
@@ -449,7 +452,7 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
     })
     snapshot = export_snapshot(config, [model], "hello", None, tenant_id="tenant-a",
                                user_id="user-a", conversation_id=-42, language="en")
-    if change == "unknown_override":
+    if change.startswith("unknown_override"):
         assert snapshot is None
         return
     assert snapshot is not None

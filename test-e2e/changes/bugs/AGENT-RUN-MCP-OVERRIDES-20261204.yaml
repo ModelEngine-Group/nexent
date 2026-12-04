@@ -35,10 +35,13 @@ change:
       is empty.
     - Keep existing configuration parameters and signed revisions stable.
     - Reject unknown arguments at the public run boundary.
+    - Keep unrelated compiler failures on the sanitized server-error path.
+    - Preserve configured parameters and reject undeclared arguments when legacy inputs are malformed.
     reason: The signed binding round trip and boundary error shape require distinct
       unit assertions.
     test_selectors:
     - test/backend/app/test_agentos_prepared_evaluation.py::test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server
     - test/backend/app/test_agentos_raw_handoff.py::test_unknown_bound_mcp_override_is_a_bad_request
+    - test/backend/app/test_agentos_raw_handoff.py::test_other_snapshot_compilation_error_remains_a_sanitized_server_error
   notes: Reuses the Management AgentOS service boundary design. AGT-035 proves the
     effective arguments on the controlled MCP wire.
