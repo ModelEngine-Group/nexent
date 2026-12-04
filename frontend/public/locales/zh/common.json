@@ -5948,6 +5948,8 @@
   "agent.collaborative.version.changed": "协作智能体的版本或绑定已变更，请刷新后重新确认。",
   "agent.collaborative.version.inUse": "该版本仍被其他智能体的草稿或发布版本引用，无法删除。",
   "agent.collaborative.version.inUseBy": "该版本仍被以下协作配置引用，无法删除：{{references}}。",
+  "agent.collaborative.delete.inUse": "删除失败。其他智能体的草稿或发布版本仍将此智能体绑定为协作智能体。请先解除引用。",
+  "agent.collaborative.delete.inUseBy": "删除失败。以下协作配置仍引用此智能体：{{references}}。请先解除引用。",
   "agent.collaborative.selector.title": "选择协作智能体",
   "agent.collaborative.selector.tab.internal": "内部协作智能体",
   "agent.collaborative.selector.tab.external": "外部协作智能体",

@@ -6011,6 +6011,8 @@
   "agent.collaborative.version.changed": "The collaborator version or binding changed. Refresh and confirm again.",
   "agent.collaborative.version.inUse": "An agent draft or published version still references this version, so it cannot be deleted.",
   "agent.collaborative.version.inUseBy": "This version is still referenced by {{references}} and cannot be deleted.",
+  "agent.collaborative.delete.inUse": "Could not delete the agent. Other agent drafts or published versions still reference it as a collaborator. Remove those references first.",
+  "agent.collaborative.delete.inUseBy": "Could not delete the agent. It is still referenced by {{references}}. Remove those references first.",
   "agent.collaborative.selector.title": "Select Collaborative Agent",
   "agent.collaborative.selector.tab.internal": "Internal Collaborative Agents",
   "agent.collaborative.selector.tab.external": "External Collaborative Agents",
