@@ -38,6 +38,7 @@ import {
   getA2AGuideState,
 } from "@/lib/agentUsageGuide";
 import { a2aClientService } from "@/services/a2aService";
+import { withBasePath } from "@/lib/basePath";
 import { configService } from "@/services/configService";
 import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
 
@@ -234,7 +235,10 @@ export function AgentPublication({
                 />
                 <div className="flex flex-wrap items-end gap-3">
                   {copyField(t("agent.publication.agentLink"), shareUrl)}
-                  <Button icon={<Send size={14} />} href={shareUrl}>
+                  <Button
+                    icon={<Send size={14} />}
+                    onClick={() => window.location.assign(shareUrl)}
+                  >
                     {t("agent.publication.preview")}
                   </Button>
                   <Button
@@ -289,7 +293,7 @@ export function AgentPublication({
                       </p>
                       {step === "key" && (
                         <a
-                          href={buildUserApiKeyPath(locale)}
+                          href={withBasePath(buildUserApiKeyPath(locale))}
                           className="inline-block text-xs text-primary"
                         >
                           API Key: {t("agent.publication.getKey")}
