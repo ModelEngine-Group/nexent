@@ -2,6 +2,7 @@
 
 "use client";
 
+import type { SkillDraftMetadata } from "@/lib/skillDraftMetadata";
 import i18next from "i18next";
 import { recordNl2AgentState } from "./nl2agent-state-history";
 import { describeConversationRunError } from "@/lib/conversationRunError";
@@ -86,7 +87,7 @@ function getRetrievalHighlightTerms(scoreDetails: unknown): string[] {
 }
 
 // Backend SSE chunk format
-interface SseChunk {
+interface SseChunk extends Partial<SkillDraftMetadata> {
   type: string;
   content: string;
   error_code?: string;
@@ -2870,6 +2871,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
           if (isNl2Skill) {
             custom?.onNl2SkillEvent?.(chunk);
+            if (chunk.type === "skill_metadata") continue;
             if (chunk.type === "skill_body" || chunk.type === "file_content") {
               flushOpenReasoning();
               upsertNl2SkillFile(chunk);

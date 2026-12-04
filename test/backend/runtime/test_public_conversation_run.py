@@ -10,11 +10,13 @@ from starlette.responses import JSONResponse
 from contracts.agentos import AgentLegacyResume, AgentResume
 from contracts.constants import environment
 from contracts.errors.exceptions import (
-    ForbiddenError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, ValidationError,
+    AgentNotFoundError, ForbiddenError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError,
+    RuntimeUpstreamError, SnapshotCompilationError, UnknownMCPArgumentOverrideError, ValidationError,
 )
 from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_identity import ServicePrincipal
+from runtime.agentos import debug_preparation
 from runtime.api import conversation_run
 
 RUN_ID = "a" * 32
@@ -128,3 +130,27 @@ def test_public_run_sanitizes_service_errors_but_preserves_business_conflict(cli
     assert start.await_args.args[0].timezone is None
     if status == 409:
         assert response.headers["x-stream-status"] == "conflict"
+
+
+def test_runtime_returns_the_public_error_for_a_missing_agent(client, mocker):
+    mocker.patch.object(conversation_run, "open_conversation", side_effect=AgentNotFoundError("absent"))
+
+    response = call(client, {"agent_id": 7, "query": "hello"}, **{"x-request-id": "absent-agent"})
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "code": "NOT_FOUND", "message": "Resource not found", "status": 404, "requestId": "absent-agent",
+    }
+
+
+def test_runtime_debug_rejects_an_unknown_mcp_override_as_a_bad_request(client, mocker):
+    async def fail_snapshot(*args, **kwargs):
+        cause = UnknownMCPArgumentOverrideError("Unknown MCP argument override")
+        raise SnapshotCompilationError("resource", cause) from cause
+
+    mocker.patch.object(debug_preparation, "run_blocking", side_effect=fail_snapshot)
+
+    response = call(client, {"agent_id": 7, "query": "hello", "is_debug": True})
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Unknown MCP argument override"}

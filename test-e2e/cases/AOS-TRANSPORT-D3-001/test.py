@@ -3562,7 +3562,10 @@ async def test_nl2skill_creation_over_signed_agentos(monkeypatch):
         if "failing request" in info.query:
             info.observer.add_message("", ProcessType.FINAL_ANSWER, "private provider details")
             raise RuntimeError("private provider details")
-        output = '<file path="scripts/run.py">\nprint(1)\n</file>\n<summary>Updated</summary>'
+        output = (
+            '<skill_metadata>\n{"name":"example","description":"Example Skill","tags":["sample"]}\n'
+            '</skill_metadata>\n<file path="scripts/run.py">\nprint(1)\n</file>\n<summary>Updated</summary>'
+        )
         info.observer.add_message(info.agent_config.name, ProcessType.FINAL_ANSWER, output)
         if "wait for disconnect" in info.query and info.stop_event.wait(5):
             stopped.set()
@@ -3611,12 +3614,23 @@ async def test_nl2skill_creation_over_signed_agentos(monkeypatch):
                 events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
                 assert events[0]["paths"] == ["scripts/run.py"] and events[-1]["type"] == "done"
                 assert any(item["type"] == "file_content" and item["path"] == "scripts/run.py" for item in events)
+                metadata, = [item for item in events if item["type"] == "skill_metadata"]
+                assert metadata["name"] == "example" and metadata["description"] == "Example Skill"
+                assert metadata["tags"] == ["sample"]
+                assert metadata["sequence"] < next(item["sequence"] for item in events
+                                                   if item["type"] == "file_content")
                 message, scope = starts[0]
                 assert message.conversation_id == 42 and message.role == "assistant"
                 assert scope == {"user_id": actor.user_id, "tenant_id": actor.tenant_id,
                                  "status": "streaming", "streaming_owner": "management"}
                 assert checkpoints[-1][:3] == (43, 42, actor.user_id)
                 assert checkpoints[-1][-1] == "completed"
+                stored_metadata, = [
+                    json.loads(unit["unit_content"]) for checkpoint in checkpoints
+                    for unit in checkpoint[3] if unit["unit_type"] == "skill_metadata"
+                ]
+                assert stored_metadata["type"] == "skill_metadata" and stored_metadata["name"] == "example"
+                assert stored_metadata["description"] == "Example Skill" and stored_metadata["tags"] == ["sample"]
                 failure = await http.post(public + path, json={**body, "query": "failing request"})
                 assert "NL2Skill execution failed." in failure.text and "private provider details" not in failure.text
                 assert '"type": "done"' not in failure.text and checkpoints[-1][-1] == "failed"

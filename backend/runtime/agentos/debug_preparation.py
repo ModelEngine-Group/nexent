@@ -20,6 +20,7 @@ from contracts.conversation import format_annotations_for_llm
 from contracts.errors.exceptions import (
     RunModelControlsError,
     SnapshotCompilationError,
+    UnknownMCPArgumentOverrideError,
     WorkbenchError,
 )
 from contracts.knowledge import ResolvedKnowledgeScope
@@ -152,11 +153,12 @@ async def prepare_debug_conversation(payload: CompatibilityConversationRun, acto
             "runtime-debug-snapshot", compile_debug_snapshot, request, payload, actor, lane="control-io", owner="runtime",
         )
     except RunModelControlsError as exc:
-        status = {"model_not_available": 404, "model_unavailable": 409, "model_type_invalid": 400}.get(exc.code, 422)
-        raise HTTPException(status_code=status, detail=exc.to_detail()) from exc
+        raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
     except WorkbenchError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
     except SnapshotCompilationError as exc:
+        if isinstance(exc.__cause__, UnknownMCPArgumentOverrideError):
+            raise HTTPException(status_code=400, detail=str(exc.__cause__)) from exc
         raise HTTPException(status_code=422, detail="Agent resources could not be prepared for AgentOS") from exc
     snapshot = prepared.payload
     events = debug_preparation_events(prepared)

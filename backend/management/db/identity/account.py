@@ -120,9 +120,14 @@ def delete_account(user_id: str, db_session=None):
         )
 
 
-def change_password(user_id: str, expected_hash: str, password_hash: str):
-    """Compare-and-swap prevents overwriting a concurrent password change."""
-    with get_db_session() as session:
+def change_password(user_id: str, expected_hash: str, password_hash: str, *, db_session=None):
+    """Compare-and-swap prevents overwriting a concurrent password change.
+
+    An optional caller-owned db_session joins the update to a wider
+    transaction (password change plus session rotation); the caller then
+    owns commit and rollback.
+    """
+    with get_db_session(db_session) as session:
         result = session.execute(
             update(UserAccount)
             .where(

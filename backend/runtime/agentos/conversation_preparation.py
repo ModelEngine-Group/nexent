@@ -24,6 +24,7 @@ from contracts.errors.exceptions import (
     RuntimeMetadataValidationError,
     RuntimeMetadataVersionConflict,
     SnapshotCompilationError,
+    UnknownMCPArgumentOverrideError,
     ValidationError,
     WorkbenchConfigVersionConflict,
     WorkbenchError,
@@ -117,6 +118,8 @@ def _preparation_error(exc):
     if isinstance(exc, RunModelControlsError):
         return HTTPException(status_code=exc.status_code, detail=exc.to_detail())
     if isinstance(exc, SnapshotCompilationError):
+        if isinstance(exc.__cause__, UnknownMCPArgumentOverrideError):
+            return HTTPException(status_code=400, detail=str(exc.__cause__))
         return HTTPException(status_code=422, detail="Agent resources could not be prepared for AgentOS")
     if isinstance(exc, ValidationError):
         return HTTPException(status_code=422, detail=str(exc))

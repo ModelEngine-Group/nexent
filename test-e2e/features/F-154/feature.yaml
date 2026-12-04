@@ -4,12 +4,12 @@ module:
   name: Migrated V5 baseline
 feature:
   feature_id: F-154
-  name: 模型 metrics 24h/7d/30d、分页、租户隔离
+  name: 模型监控 status 查询（原 metrics 端点已下架）
   status: active
-  description: '平台运维能力 / 监控: 模型 metrics 24h/7d/30d、分页、租户隔离'
+  description: '平台运维能力 / 监控: 模型监控 status 查询；原模型 metrics 24h/7d/30d、分页、租户隔离端点已随资源管理统计功能下架'
   business_rules:
   - rule_id: F-154-RULE-01
-    description: 模型 metrics 24h/7d/30d、分页、租户隔离
+    description: 模型监控 status 查询返回 telemetry/provider/dashboard 配置；原模型 metrics 端点不再对外暴露
   required_test_stages:
   - D3
   source:

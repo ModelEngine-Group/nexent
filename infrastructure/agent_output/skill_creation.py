@@ -161,6 +161,15 @@ def project_creation_events(
             for event in parser.flush():
                 if is_allowed_write(event):
                     yield serialize(event)
+            if parser.classifier.valid_metadata and not parser.classifier.saw_file:
+                yield serialize({"type": "error", "content": "NL2Skill generated metadata without any files."})
+                return
+            if (parser.classifier.saw_file or parser.classifier.saw_metadata) and not parser.classifier.valid_metadata:
+                yield serialize({
+                    "type": "error", "error_code": "NL2SKILL_INVALID_METADATA",
+                    "content": "NL2SKILL_INVALID_METADATA",
+                })
+                return
             yield serialize({"type": "done", "content": ""})
         except asyncio.CancelledError:
             raise

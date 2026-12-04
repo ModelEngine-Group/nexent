@@ -406,6 +406,7 @@ function updateLocalConfig(oldData, newData) {
 const AUTH_INTERCEPT_ENDPOINTS = new Set([
   "/api/user/signin",
   "/api/user/signup",
+  "/api/user/password",
   "/api/user/refresh_token",
   "/api/user/logout",
   "/api/user/revoke",
@@ -562,6 +563,8 @@ function forwardAuthRequest(req, res, targetUrl) {
 
               const isLogout = req.parsedPathname === "/api/user/logout";
               const isRevoke = req.parsedPathname === "/api/user/revoke";
+              const isPasswordChange =
+                req.parsedPathname === "/api/user/password";
 
               if (isLogout || isRevoke) {
                 clearAuthCookies(res, scope);
@@ -598,8 +601,10 @@ function forwardAuthRequest(req, res, targetUrl) {
                     return;
                   }
                 }
-                if (isRefresh || isCasRenewCallback) {
-                  // A renewal may only write cookies for the scope present on its request.
+                if (isRefresh || isCasRenewCallback || isPasswordChange) {
+                  // A renewal or password change may only write cookies for
+                  // the scope present on its request; the browser keeps its
+                  // session scope while the credentials are replaced.
                   setAuthCookies(res, session, scope);
                 } else {
                   startBrowserSession(res, session, scope, isCasCallback);

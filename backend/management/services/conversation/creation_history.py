@@ -136,7 +136,7 @@ async def persist_creation_stream(
                         else json.dumps(raw_content, ensure_ascii=False)
                     )
                     if kind in {
-                        "skill_body", "file_content", "agent_new_run",
+                        "skill_body", "file_content", "skill_metadata", "agent_new_run",
                         "target_files", "model_attempt_control", "run_terminal", "done",
                     }:
                         content = json.dumps(chunk, ensure_ascii=False)

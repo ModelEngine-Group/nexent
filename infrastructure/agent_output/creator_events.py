@@ -7,7 +7,7 @@ from infrastructure.agent_output.runtime_output import is_runtime_event
 
 
 _ENVELOPE_TYPES = {
-    "model_attempt_control", "agent_new_run", "skill_body", "file_content",
+    "model_attempt_control", "agent_new_run", "skill_body", "file_content", "skill_metadata",
     "target_files", "done",
 }
 _SEMANTIC_FIELDS = {

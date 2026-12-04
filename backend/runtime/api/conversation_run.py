@@ -4,6 +4,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
 from contracts.agent import AgentRequest
@@ -16,13 +17,16 @@ from contracts.agentos import (
     CompatibilityConversationRun,
 )
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
+from contracts.errors.domain import domain_error_body
 from contracts.errors.exceptions import (
+    AgentNotFoundError,
     ForbiddenError,
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
     ValidationError,
 )
+from backend.http.server.request_context import get_request_id
 from gateway.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos.conversation_ingress import (
@@ -79,6 +83,8 @@ async def run_conversation(
         if agent_request.is_debug:
             return await open_debug_conversation(payload, actor, request, conversation_id)
         return await open_conversation(payload, actor)
+    except AgentNotFoundError as exc:
+        return JSONResponse(status_code=404, content=domain_error_body(exc, get_request_id(request)))
     except ForbiddenError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValidationError as exc:

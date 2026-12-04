@@ -7,6 +7,8 @@ import math
 import re
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
+from sqlalchemy.orm import Session
+
 from contracts.constants.constants import (
     EVENT_TYPE_REPOSITORY_REVIEW_PENDING,
     LANGUAGE,
@@ -29,6 +31,7 @@ from contracts.errors.exceptions import (
     SkillException,
 )
 from contracts.roles import has_any_role, roles_from_record
+from infrastructure.rdb.client import get_db_session
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.db.skill.catalog import (
     get_skill_repository_by_id_and_publisher,
@@ -38,7 +41,9 @@ from management.db.skill.catalog import (
     list_skill_repository_by_skill_ids,
     list_skill_repository_summaries,
     list_skill_repository_tag_stats,
+    lock_skill_repository_source,
     reset_skill_repository_status,
+    retire_inactive_skill_listings,
     update_skill_repository_by_id,
     update_skill_repository_status_by_id,
 )
@@ -472,20 +477,16 @@ def _build_repository_data_from_skill(
 def _find_resubmittable_repository_record(
     skill_id: int,
     tenant_id: str,
+    db_session: Session,
 ) -> Optional[Dict[str, Any]]:
     """Find an existing review draft that can be refreshed by a new submission."""
-    pending = get_skill_repository_by_skill_id(
-        skill_id,
-        publisher_tenant_id=tenant_id,
-        statuses=[STATUS_PENDING_REVIEW],
-    )
-    if pending:
-        return pending
-    return get_skill_repository_by_skill_id(
-        skill_id,
-        publisher_tenant_id=tenant_id,
-        statuses=[STATUS_REJECTED],
-    )
+    for status in (STATUS_PENDING_REVIEW, STATUS_REJECTED, STATUS_NOT_SHARED):
+        record = get_skill_repository_by_skill_id(
+            skill_id, publisher_tenant_id=tenant_id, statuses=[status], db_session=db_session
+        )
+        if record:
+            return record
+    return None
 
 
 def _reset_repository_peer_statuses(
@@ -494,6 +495,7 @@ def _reset_repository_peer_statuses(
     skill_id: int,
     status: str,
     publisher_tenant_id: str,
+    db_session: Session,
 ) -> None:
     """Reset peer listings with the same status; also clear rejected when submitting."""
     reset_skill_repository_status(
@@ -501,6 +503,7 @@ def _reset_repository_peer_statuses(
         skill_id=skill_id,
         status=status,
         publisher_tenant_id=publisher_tenant_id,
+        db_session=db_session,
     )
     if status == STATUS_PENDING_REVIEW:
         reset_skill_repository_status(
@@ -508,6 +511,7 @@ def _reset_repository_peer_statuses(
             skill_id=skill_id,
             status=STATUS_REJECTED,
             publisher_tenant_id=publisher_tenant_id,
+            db_session=db_session,
         )
 
 
@@ -551,51 +555,46 @@ def create_skill_repository_listing_impl(
     )
     _validate_create_payload(repository_data)
 
-    existing = _find_resubmittable_repository_record(
-        skill_id,
-        tenant_id,
-    )
-    was_pending_review = bool(
-        existing and existing.get("status") == STATUS_PENDING_REVIEW
-    )
-    if not existing:
-        repository_id = insert_skill_repository_record(
-            repository_data=repository_data,
-            publisher_tenant_id=tenant_id,
-            publisher_user_id=user_id,
-        )
-        is_updated = False
-    else:
-        repository_id = int(existing["skill_repository_id"])
-        updates = {
-            key: repository_data[key]
-            for key in _UPDATE_SNAPSHOT_FIELDS
-            if key in repository_data
-        }
-        affected = update_skill_repository_by_id(
-            repository_id=repository_id,
-            publisher_tenant_id=tenant_id,
-            user_id=user_id,
-            updates=updates,
-        )
-        if affected == 0:
-            raise ValueError("Failed to update repository listing")
-        is_updated = True
+    with get_db_session() as session:
+        if not lock_skill_repository_source(skill_id, db_session=session):
+            raise ValueError("Skill not found")
 
-    _reset_repository_peer_statuses(
-        skill_repository_id=repository_id,
-        skill_id=skill_id,
-        status=STATUS_PENDING_REVIEW,
-        publisher_tenant_id=tenant_id,
-    )
+        existing = _find_resubmittable_repository_record(skill_id, tenant_id, session)
+        existing_status = existing.get("status") if existing else None
+        if existing:
+            repository_id = int(existing["skill_repository_id"])
+            updates = {key: repository_data[key] for key in _UPDATE_SNAPSHOT_FIELDS if key in repository_data}
+            affected = update_skill_repository_by_id(
+                repository_id=repository_id,
+                publisher_tenant_id=tenant_id,
+                user_id=user_id,
+                updates=updates,
+                publisher_user_id=user_id if existing_status == STATUS_NOT_SHARED else None,
+                db_session=session,
+            )
+            if affected == 0:
+                raise ValueError("Failed to update repository listing")
+        else:
+            repository_id = insert_skill_repository_record(
+                repository_data=repository_data,
+                publisher_tenant_id=tenant_id,
+                publisher_user_id=user_id,
+                db_session=session,
+            )
 
-    record = get_skill_repository_by_id_and_publisher(
-        repository_id,
-        tenant_id,
-    )
-    if not record:
-        raise ValueError("Failed to load repository listing after write")
-    if not was_pending_review:
+        _reset_repository_peer_statuses(
+            skill_repository_id=repository_id,
+            skill_id=skill_id,
+            status=STATUS_PENDING_REVIEW,
+            publisher_tenant_id=tenant_id,
+            db_session=session,
+        )
+        retire_inactive_skill_listings(skill_id, tenant_id, user_id=user_id, db_session=session)
+        record = get_skill_repository_by_id_and_publisher(repository_id, tenant_id, db_session=session)
+        if not record:
+            raise ValueError("Failed to load repository listing after write")
+
+    if existing_status != STATUS_PENDING_REVIEW:
         create_repository_pending_review_notification(
             resource_type=RESOURCE_TYPE_SKILL_REPOSITORY,
             tenant_id=tenant_id,
@@ -608,7 +607,7 @@ def create_skill_repository_listing_impl(
             },
             created_by=user_id,
         )
-    return _to_detail_item(record, is_updated=is_updated)
+    return _to_detail_item(record, is_updated=bool(existing))
 
 
 def _validate_su_status_transition(
@@ -723,40 +722,45 @@ def update_skill_repository_status_impl(
         if status == STATUS_PENDING_REVIEW:
             submitted_by = _resolve_submitter_email(user_id)
 
-    rows_affected = update_skill_repository_status_by_id(
-        repository_id=skill_repository_id,
-        status=status,
-        user_id=user_id,
-        filter_publisher_tenant_id=tenant_id,
-        publisher_tenant_id=(
-            publisher_updates["publisher_tenant_id"]
-            if publisher_updates
-            else None
-        ),
-        publisher_user_id=(
-            publisher_updates["publisher_user_id"]
-            if publisher_updates
-            else None
-        ),
-        submitted_by=submitted_by,
-        content=content,
-    )
-    if rows_affected == 0:
-        raise ValueError(_REPOSITORY_LISTING_NOT_FOUND)
+    skill_id = record["skill_id"]
+    with get_db_session() as session:
+        source_active = lock_skill_repository_source(skill_id, db_session=session)
+        reviewing_pending = current_status == STATUS_PENDING_REVIEW and status in (STATUS_SHARED, STATUS_REJECTED)
+        if not source_active and (status == STATUS_PENDING_REVIEW or reviewing_pending):
+            raise ValueError("Skill not found")
 
-    _reset_repository_peer_statuses(
-        skill_repository_id=skill_repository_id,
-        skill_id=record["skill_id"],
-        status=status,
-        publisher_tenant_id=tenant_id,
-    )
+        rows_affected = update_skill_repository_status_by_id(
+            repository_id=skill_repository_id,
+            status=status,
+            user_id=user_id,
+            filter_publisher_tenant_id=tenant_id,
+            publisher_tenant_id=publisher_updates["publisher_tenant_id"] if publisher_updates else None,
+            publisher_user_id=publisher_updates["publisher_user_id"] if publisher_updates else None,
+            submitted_by=submitted_by,
+            content=content,
+            expected_status=current_status,
+            db_session=session,
+        )
+        if rows_affected == 0:
+            raise ValueError(_REPOSITORY_LISTING_NOT_FOUND)
 
-    updated = get_skill_repository_by_id_and_publisher(
-        skill_repository_id,
-        tenant_id,
-    )
-    if not updated:
-        raise ValueError("Failed to load repository listing after update")
+        _reset_repository_peer_statuses(
+            skill_repository_id=skill_repository_id,
+            skill_id=skill_id,
+            status=status,
+            publisher_tenant_id=tenant_id,
+            db_session=session,
+        )
+        updated = get_skill_repository_by_id_and_publisher(skill_repository_id, tenant_id, db_session=session)
+        if not updated:
+            raise ValueError("Failed to load repository listing after update")
+        retire_inactive_skill_listings(
+            skill_id,
+            tenant_id,
+            user_id=user_id,
+            db_session=session,
+            keep_repository_id=skill_repository_id if source_active and status == STATUS_NOT_SHARED else None,
+        )
 
     _handle_review_status_notifications(
         current_status=current_status,
