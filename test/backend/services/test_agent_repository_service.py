@@ -2471,7 +2471,7 @@ async def test_check_repository_import_precheck_loads_official_bundle_from_fallb
                 "build_repository_import_precheck",
                 return_value=precheck,
             ) as build_precheck:
-                result = ars.check_repository_import_precheck_impl(42, "tenant_a")
+                result = ars.check_repository_import_precheck_impl(42, "tenant_a", language="en")
 
     assert result == {"agent_repository_id": 42, "has_abnormal": False}
     assert get_record.call_args_list == [
@@ -2485,6 +2485,7 @@ async def test_check_repository_import_precheck_loads_official_bundle_from_fallb
         snapshot=bundle,
         tenant_id="tenant_a",
         require_kb_embedding_model=True,
+        language="en",
     )
 
 
@@ -2532,6 +2533,7 @@ async def test_import_agent_from_repository_installs_official_bundle_from_fallba
                     model_ids={"language": 1},
                     embedding_model_ids={"embedding": 2},
                     skill_resolutions=[{"skill_name": "skill", "action": "reuse"}],
+                    language="en",
                 )
 
     assert result == {10: 100}
@@ -2548,6 +2550,7 @@ async def test_import_agent_from_repository_installs_official_bundle_from_fallba
         embedding_model_ids={"embedding": 2},
         skill_resolutions=[{"skill_name": "skill", "action": "reuse"}],
         knowledge_base_resolutions=None,
+        language="en",
     )
     increment.assert_called_once_with(42)
 
@@ -2749,7 +2752,7 @@ async def test_import_agent_from_repository_passes_skill_resolutions():
     }
 
     skill_resolutions = [
-        {"skill_name": "test_skill", "action": "rename", "new_name": "test_skill 副本"}
+        {"skill_name": "test_skill", "action": "rename", "new_name": "test_skill Copy"}
     ]
 
     with patch_import_object_context(
@@ -2772,6 +2775,7 @@ async def test_import_agent_from_repository_passes_skill_resolutions():
             authorization="Bearer token",
             skill_resolutions=skill_resolutions,
             user_id="user_a",
+            language="en",
         )
 
     mock_import.assert_called_once()
@@ -2781,6 +2785,7 @@ async def test_import_agent_from_repository_passes_skill_resolutions():
     call_kwargs = mock_import.call_args[1]
     assert call_kwargs["skill_resolutions"] == skill_resolutions
     assert call_kwargs["resolve_name_conflicts"] is True
+    assert call_kwargs["language"] == "en"
 
 
 @pytest.mark.asyncio

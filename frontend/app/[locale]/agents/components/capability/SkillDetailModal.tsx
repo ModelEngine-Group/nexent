@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Drawer, Form, Modal, Spin } from "antd";
 import { useTranslation } from "react-i18next";
 
@@ -35,32 +35,7 @@ interface SkillDetailModalProps {
 }
 
 const OFFICIAL_SOURCES = new Set(["official", "\u5b98\u65b9"]);
-
-async function loadSkillFileTabs(
-  skillName: string
-): Promise<SkillFileContent[]> {
-  const files = await fetchSkillFiles(skillName);
-  const paths = flattenSkillFiles(normalizeSkillFiles(files), skillName);
-  return Promise.all(
-    paths.map(async ({ path, previewStatus }) => {
-      if (previewStatus === "unsupported") {
-        return { path, content: "", status: "unsupported" as const };
-      }
-      try {
-        const result = await fetchSkillFileContent(skillName, path);
-        return {
-          path,
-          content: result.content,
-          status: result.status,
-          encoding: result.encoding,
-        };
-      } catch (error) {
-        log.error("Failed to load skill file content:", error);
-        return { path, content: "", status: "read_error" as const };
-      }
-    })
-  );
-}
+const GUIDE_PATH = "SKILL.md";
 
 export default function SkillDetailModal({
   skill,
@@ -71,71 +46,150 @@ export default function SkillDetailModal({
   repositoryLayout = false,
 }: SkillDetailModalProps) {
   const { t } = useTranslation("common");
+
+  const content =
+    open && skill ? (
+      <SkillDetailContent
+        key={JSON.stringify([skill.tenant_id, skill.skill_id, skill.name])}
+        skill={skill}
+        repositoryLayout={repositoryLayout}
+      />
+    ) : null;
+  if (repositoryLayout) {
+    return (
+      <Drawer
+        open={open}
+        onClose={onClose}
+        placement="right"
+        size={`min(${RESOURCE_REPOSITORY_DETAIL_DRAWER_WIDTH}px, 100vw)`}
+        title={
+          <SkillPanelTitle
+            name={skill?.name || t("skillManagement.detail.title")}
+            tags={skill?.tags}
+          />
+        }
+        closable={{ placement: "end", "aria-label": t("common.close") }}
+        zIndex={zIndex}
+        mask={{ closable: maskClosable }}
+        destroyOnHidden
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button className="min-w-[88px]" onClick={onClose}>
+              {t("common.cancel")}
+            </Button>
+            <Button className="min-w-[88px]" type="primary" onClick={onClose}>
+              {t("common.confirm")}
+            </Button>
+          </div>
+        }
+      >
+        {content}
+      </Drawer>
+    );
+  }
+
+  // Allow the preview to unmount even during the dialog's closing animation.
+  return (
+    <Modal
+      title={t("skillManagement.detail.title")}
+      open={open}
+      forceRender
+      onCancel={onClose}
+      footer={null}
+      width={820}
+      zIndex={zIndex}
+      mask={{ closable: maskClosable }}
+      className="skill-detail-modal"
+      styles={{
+        body: {
+          height: 620,
+          maxHeight: "75vh",
+          overflow: "hidden",
+        },
+      }}
+    >
+      {content}
+    </Modal>
+  );
+}
+
+function SkillDetailContent({
+  skill,
+  repositoryLayout,
+}: {
+  skill: Skill;
+  repositoryLayout: boolean;
+}) {
+  const { t } = useTranslation("common");
   const [form] = Form.useForm<SkillFormData>();
+  const [summary] = useState(skill);
+  const [detail, setDetail] = useState(summary);
   const [skillTabs, setSkillTabs] = useState<SkillFileContent[]>([
-    { path: "SKILL.md", content: "" },
+    { path: GUIDE_PATH, content: summary.content || "", status: "readable" },
   ]);
-  const [activeSkillTab, setActiveSkillTab] = useState("SKILL.md");
-  const [loading, setLoading] = useState(false);
-  const [detailInfo, setDetailInfo] = useState<Pick<
-    Skill,
-    "name" | "source" | "tags" | "description"
-  > | null>(null);
-  const [fileTreeMessage, setFileTreeMessage] = useState<string | null>(null);
+  const [activeSkillTab, setActiveSkillTab] = useState(GUIDE_PATH);
+  const [loading, setLoading] = useState(true);
+  const [fileTreeError, setFileTreeError] = useState<Error | null>(null);
+  const inFlightPaths = useRef(new Set<string>());
+  const skillName = detail.name?.trim() || summary.name;
+  const activeFile = skillTabs.find((tab) => tab.path === activeSkillTab);
+  const pendingPath =
+    activeFile && activeFile.status === undefined ? activeFile.path : undefined;
 
   useEffect(() => {
-    if (!open || !skill) return;
-
-    let cancelled = false;
-    setDetailInfo(skill);
     form.setFieldsValue({
-      name: skill.name,
-      description: skill.description || "",
-      source: formatSource(skill.source, t),
-      tags: Array.isArray(skill.tags) ? skill.tags : [],
-      content: skill.content || "",
+      name: skillName,
+      description: detail.description || "",
+      source: formatSource(detail.source, t),
+      tags: Array.isArray(detail.tags) ? detail.tags : [],
+      content: detail.content || "",
     });
-    setSkillTabs([{ path: "SKILL.md", content: skill.content || "" }]);
-    setActiveSkillTab("SKILL.md");
-    setFileTreeMessage(null);
+  }, [detail, form, skillName, t]);
 
+  useEffect(() => {
+    let cancelled = false;
     const loadFiles = async () => {
-      setLoading(true);
       try {
         const detailResult = await fetchSkillById(
-          skill.skill_id,
-          skill.tenant_id
+          summary.skill_id,
+          summary.tenant_id
         );
-        const detail =
-          detailResult.success && detailResult.data ? detailResult.data : skill;
-        const skillName = detail.name?.trim() || skill.name;
-        if (!cancelled) {
-          setDetailInfo(detail);
-          form.setFieldsValue({
-            name: skillName,
-            description: detail.description || "",
-            source: formatSource(detail.source, t),
-            tags: Array.isArray(detail.tags) ? detail.tags : [],
-            content: detail.content || "",
-          });
-          setSkillTabs([{ path: "SKILL.md", content: detail.content || "" }]);
-        }
+        if (cancelled) return;
+        const current =
+          detailResult.success && detailResult.data
+            ? detailResult.data
+            : summary;
+        const name = current.name?.trim() || summary.name;
+        const guide: SkillFileContent = {
+          path: GUIDE_PATH,
+          content: current.content || "",
+          status: "readable",
+        };
+        setDetail(current);
+        setSkillTabs([guide]);
 
-        const tabs = await loadSkillFileTabs(skillName);
-
-        if (!cancelled && tabs.length > 0) {
-          const sortedTabs = sortSkillTabs(tabs);
-          setSkillTabs(sortedTabs);
-          setActiveSkillTab(sortedTabs[0]?.path || "SKILL.md");
-        }
+        const files = await fetchSkillFiles(name);
+        if (cancelled) return;
+        const tabs = flattenSkillFiles(normalizeSkillFiles(files), name);
+        const guideTab =
+          tabs.find((tab) => tab.path === GUIDE_PATH) ??
+          tabs.find((tab) => tab.path.toLowerCase() === "skill.md") ??
+          guide;
+        setSkillTabs([
+          guideTab,
+          ...tabs
+            .filter((tab) => tab !== guideTab)
+            .sort((a, b) => a.path.localeCompare(b.path)),
+        ]);
+        setActiveSkillTab(guideTab.path);
       } catch (error) {
         if (cancelled) return;
-        if (error instanceof SkillFilesAccessDeniedError) {
-          setFileTreeMessage(error.message);
-        } else {
+        if (!(error instanceof SkillFilesAccessDeniedError)) {
           log.error("Failed to load skill files:", error);
-          setFileTreeMessage(t("skillManagement.detail.noFiles"));
         }
+        setFileTreeError(
+          error instanceof SkillFilesAccessDeniedError ? error : new Error()
+        );
       } finally {
         if (!cancelled) {
           setLoading(false);
@@ -148,38 +202,71 @@ export default function SkillDetailModal({
     return () => {
       cancelled = true;
     };
-  }, [open, skill, form, t]);
+  }, [summary]);
 
-  const handleClose = () => {
-    setSkillTabs([{ path: "SKILL.md", content: "" }]);
-    setActiveSkillTab("SKILL.md");
-    setFileTreeMessage(null);
-    onClose();
+  useEffect(() => {
+    if (!pendingPath || !skillName) return;
+    const inFlight = inFlightPaths.current;
+    if (inFlight.has(pendingPath)) return;
+    inFlight.add(pendingPath);
+
+    const loadFile = async () => {
+      let file: SkillFileContent;
+      try {
+        const result = await fetchSkillFileContent(skillName, pendingPath);
+        file = { path: pendingPath, ...result };
+      } catch (error) {
+        log.error("Failed to load skill file content:", error);
+        file = { path: pendingPath, content: "", status: "read_error" };
+      }
+      inFlight.delete(pendingPath);
+      setSkillTabs((tabs) =>
+        tabs.map((tab) => (tab.path === pendingPath ? file : tab))
+      );
+    };
+
+    void loadFile();
+  }, [pendingPath, skillName]);
+
+  const retryFile = (path: string) => {
+    setSkillTabs((tabs) =>
+      tabs.map((tab) =>
+        tab.path === path ? { ...tab, status: undefined } : tab
+      )
+    );
   };
 
-  const content = (
-    <>
-      {fileTreeMessage ? (
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      {fileTreeError ? (
         <Alert
           type="warning"
           showIcon
-          title={fileTreeMessage}
-          className="mb-3"
+          title={
+            fileTreeError instanceof SkillFilesAccessDeniedError
+              ? fileTreeError.message
+              : t("skillManagement.detail.noFiles")
+          }
         />
       ) : null}
-      <Spin spinning={loading} wrapperClassName="h-full">
+      <Spin
+        spinning={loading}
+        classNames={{ root: "min-h-0 flex-1", container: "h-full" }}
+      >
         <div className="h-full">
           {repositoryLayout ? (
-            <Form form={form} component={false}>
-              <SkillReadOnlyDetail
-                source={formatSource(detailInfo?.source, t)}
-                tags={detailInfo?.tags ?? []}
-                description={detailInfo?.description || ""}
-                files={skillTabs}
-                sourcePreview
-                showFileActions
-              />
-            </Form>
+            <SkillReadOnlyDetail
+              source={formatSource(detail.source, t)}
+              tags={detail.tags ?? []}
+              description={detail.description || ""}
+              files={skillTabs}
+              sourcePreview
+              showFileActions
+              selectedFilePath={activeSkillTab}
+              onSelectFile={setActiveSkillTab}
+              isFileLoading={!!pendingPath}
+              onRetryFile={retryFile}
+            />
           ) : (
             <SkillDraftPanel
               form={form}
@@ -187,85 +274,14 @@ export default function SkillDetailModal({
               setSkillTabs={setSkillTabs}
               activeSkillTab={activeSkillTab}
               setActiveSkillTab={setActiveSkillTab}
+              isActiveFileLoading={!!pendingPath}
+              onRetryFile={retryFile}
               readOnly
-              repositoryLayout={repositoryLayout}
             />
           )}
         </div>
       </Spin>
-      <style jsx global>{`
-        .skill-detail-modal .ant-spin-nested-loading,
-        .skill-detail-modal .ant-spin-container {
-          height: 100%;
-        }
-      `}</style>
-    </>
-  );
-  if (repositoryLayout) {
-    return (
-      <Drawer
-        open={open}
-        onClose={handleClose}
-        placement="right"
-        size={`min(${RESOURCE_REPOSITORY_DETAIL_DRAWER_WIDTH}px, 100vw)`}
-        title={
-          <SkillPanelTitle
-            name={
-              detailInfo?.name ||
-              skill?.name ||
-              t("skillManagement.detail.title")
-            }
-            tags={detailInfo?.tags}
-          />
-        }
-        closable={{ placement: "end", "aria-label": t("common.close") }}
-        zIndex={zIndex}
-        mask={{ closable: maskClosable }}
-        destroyOnHidden
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button className="min-w-[88px]" onClick={handleClose}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              className="min-w-[88px]"
-              type="primary"
-              onClick={handleClose}
-            >
-              {t("common.confirm")}
-            </Button>
-          </div>
-        }
-      >
-        {content}
-      </Drawer>
-    );
-  }
-  return (
-    <Modal
-      title={t("skillManagement.detail.title")}
-      open={open}
-      onCancel={handleClose}
-      footer={repositoryLayout ? undefined : null}
-      onOk={handleClose}
-      okText={t("common.confirm")}
-      cancelText={t("common.cancel")}
-      centered={repositoryLayout}
-      destroyOnHidden={repositoryLayout}
-      width={repositoryLayout ? 860 : 820}
-      zIndex={zIndex}
-      mask={{ closable: maskClosable }}
-      className="skill-detail-modal"
-      styles={{
-        body: {
-          height: repositoryLayout ? "auto" : 620,
-          maxHeight: "75vh",
-          overflow: repositoryLayout ? "auto" : "hidden",
-        },
-      }}
-    >
-      {content}
-    </Modal>
+    </div>
   );
 }
 
@@ -280,10 +296,7 @@ function formatSource(source: string | undefined, t: (key: string) => string) {
 }
 
 function flattenSkillFiles(nodes: SkillFileNode[], skillName: string) {
-  const paths: Array<{
-    path: string;
-    previewStatus: "readable" | "unsupported";
-  }> = [];
+  const tabs: SkillFileContent[] = [];
 
   const walk = (items: SkillFileNode[], parentPath = "") => {
     items.forEach((item) => {
@@ -296,10 +309,11 @@ function flattenSkillFiles(nodes: SkillFileNode[], skillName: string) {
           : item.name;
 
       if (item.type === "file") {
-        paths.push({
+        tabs.push({
           path,
-          previewStatus:
-            item.preview_status === "unsupported" ? "unsupported" : "readable",
+          content: "",
+          status:
+            item.preview_status === "unsupported" ? "unsupported" : undefined,
         });
         return;
       }
@@ -311,13 +325,5 @@ function flattenSkillFiles(nodes: SkillFileNode[], skillName: string) {
   };
 
   walk(nodes);
-  return paths;
-}
-
-function sortSkillTabs(tabs: SkillFileContent[]) {
-  return [...tabs].sort((a, b) => {
-    if (a.path === "SKILL.md") return -1;
-    if (b.path === "SKILL.md") return 1;
-    return a.path.localeCompare(b.path);
-  });
+  return tabs;
 }

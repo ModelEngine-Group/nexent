@@ -168,9 +168,9 @@ def test_cancelled_prepare_does_not_allocate_resources(adapter, mocker):
 
 
 @pytest.mark.parametrize(("configured_name", "enabled"), [(None, True), ("render_skill", True), (None, False)])
-def test_prepare_registers_result_rail_for_configured_skill_script(adapter, mocker, configured_name, enabled):
+def test_prepare_registers_tool_result_rail(adapter, mocker, configured_name, enabled):
     from nexent.core.agents.cores.jiuwen import collaboration
-    from nexent.core.agents.cores.jiuwen.skills import SkillResultRail
+    from nexent.core.agents.cores.jiuwen.tool_results import ToolResultRail
 
     name = configured_name or "run_skill_script"
     config = ToolConfig(name=configured_name, class_name="RunSkillScriptTool", source="builtin")
@@ -195,8 +195,9 @@ def test_prepare_registers_result_rail_for_configured_skill_script(adapter, mock
 
     settings = factory.call_args.kwargs
     assert [entry.card.name for entry in settings["tools"]] == ([name] if enabled else [])
-    rails = [rail for rail in settings["rails"] if isinstance(rail, SkillResultRail)]
-    assert len(rails) == int(enabled)
+    rails = [rail for rail in settings["rails"] if isinstance(rail, ToolResultRail)]
+    assert len(rails) == 1
+    assert adapter._tool_result_rail_enabled
     assert adapter._skill_result_name == (name if enabled else None)
 
 

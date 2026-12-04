@@ -49,9 +49,12 @@ export default function AgentListCard({
 }: AgentListCardProps) {
   const { t } = useTranslation("common");
   const title = agent.display_name || agent.name;
-  const tags = [...new Set(normalizeTags(agent.tags))];
-  const visibleTags = tags.slice(0, MAX_VISIBLE_TAGS);
-  const remainingTags = tags.slice(MAX_VISIBLE_TAGS);
+  const tagLabels = normalizeTags(agent.tags).map((tag) =>
+    getAgentRepositoryTagLabel(tag, t)
+  );
+  const distinctTagLabels = [...new Set(tagLabels)];
+  const visibleTagLabels = distinctTagLabels.slice(0, MAX_VISIBLE_TAGS);
+  const remainingTagLabels = distinctTagLabels.slice(MAX_VISIBLE_TAGS);
   const date = formatAgentListDate(agent);
   const agentId = Number(agent.id);
 
@@ -87,22 +90,17 @@ export default function AgentListCard({
           {agent.description || t("agentRepository.card.noDescription")}
         </p>
         <div className="mt-1 flex h-[22px] w-full min-w-0 items-center gap-1">
-          {visibleTags.map((tag) => {
-            const label = getAgentRepositoryTagLabel(tag, t);
-            return (
-              <Tag key={tag} title={label} className={`${TAG_CLASS_NAME} min-w-0`}>
-                <span className="min-w-0 truncate">{label}</span>
-              </Tag>
-            );
-          })}
-          {remainingTags.length > 0 && (
+          {visibleTagLabels.map((label) => (
+            <Tag key={label} title={label} className={`${TAG_CLASS_NAME} min-w-0`}>
+              <span className="min-w-0 truncate">{label}</span>
+            </Tag>
+          ))}
+          {remainingTagLabels.length > 0 && (
             <Tag
-              title={remainingTags
-                .map((tag) => getAgentRepositoryTagLabel(tag, t))
-                .join(", ")}
+              title={remainingTagLabels.join(", ")}
               className={`${TAG_CLASS_NAME} shrink-0`}
             >
-              +{remainingTags.length}
+              +{remainingTagLabels.length}
             </Tag>
           )}
         </div>

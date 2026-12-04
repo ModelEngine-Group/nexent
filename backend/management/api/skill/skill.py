@@ -760,7 +760,10 @@ async def update_skill(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("/{skill_name}")
+@router.delete(
+    "/{skill_name}",
+    responses={403: {"description": "Not authorized to delete this skill"}},
+)
 async def delete_skill(
     skill_name: str, http_request: Request, authorization: Optional[str] = Header(None)
 ) -> JSONResponse:
@@ -779,6 +782,8 @@ async def delete_skill(
         return JSONResponse(content={"message": f"Skill {skill_name} deleted successfully"})
     except UnauthorizedError as e:
         raise HTTPException(status_code=401, detail=str(e))
+    except ForbiddenError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except SkillException as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

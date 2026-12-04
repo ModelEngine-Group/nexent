@@ -22,7 +22,8 @@ case:
   automation: automated
   objective: Preserve ordered runtime facts and explicit terminal semantics through streaming, persistence and display.
   preconditions:
-  - Installed Jiuwen and existing local controlled model/resource services; isolated PostgreSQL for persistence;
+  - The test Python environment matches the backend's OpenJiuwen requirement and includes its all-a2a extra;
+    local controlled model/resource services and isolated PostgreSQL for persistence;
     frontend fixture server for D4.
   test_data:
     profile: mock
@@ -44,8 +45,10 @@ case:
   - order: 3
     action: Inject model authentication failure, a recoverable local-tool exception, native MCP startup authentication
       failure and a native MCP tool timeout in both protocols and locales, then persist and reload each run.
+      Include a recoverable tool failure that reports multiline stdout and stderr to the caller.
     expected: Failed runs identify model or MCP origins and retain error codes and request identity; recovered local-tool
       errors remain visible without failing the run. Public stream and history contain the same safe localized diagnostics.
+      A tool-authored failure preserves its exact output and error status on the originating tool call in both views.
   - order: 4
     action: Reload the authorized persisted tool source and run a fresh CodeAgent reader through controlled HTTP
       model responses and the real SDK.
@@ -88,7 +91,8 @@ case:
     - 1
   - id: AC-02
     description: Real model and resource failures retain safe localized origin and error codes across stream persistence
-      and history; recovered tool failures do not fail a successful run.
+      and history; recovered tool failures do not fail a successful run. Tool-authored failure output survives unchanged
+      with the original call identity.
     steps:
     - 3
     expected_results:

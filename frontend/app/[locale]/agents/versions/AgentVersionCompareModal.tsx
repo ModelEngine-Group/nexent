@@ -39,6 +39,7 @@ import { Composer, type ChatMode } from "@/app/newchat/assistant-ui/composer";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { deriveModelOptions } from "@/features/model-controls/modelOptions";
 import { useModelList } from "@/hooks/model/useModelList";
+import { formatAgentVersion } from "@/lib/agentVersionLabel";
 import { AgentDebugWelcome } from "../[agentId]/components/debug/agent-debug-welcome";
 import { AgentComparisonLayout } from "../components/agent-comparison-layout";
 import { useVersionCompareRuntime } from "./useVersionCompareRuntime";
@@ -114,7 +115,7 @@ export default function AgentVersionCompareModal({
   });
   const versionOptions =
     versionList?.map((version) => {
-      const baseLabel = version.version_name || `V${version.version_no}`;
+      const baseLabel = formatAgentVersion(version.version_no, version.version_name);
       const isCurrent =
         currentVersionNo !== undefined &&
         version.version_no === currentVersionNo;
@@ -155,8 +156,9 @@ export default function AgentVersionCompareModal({
     const detail = [versionA, versionB].find(
       (version) => version?.version.version_no === versionNo
     );
-    return (
-      matched?.version_name || detail?.version.version_name || `V${versionNo}`
+    return formatAgentVersion(
+      versionNo,
+      matched?.version_name || detail?.version.version_name
     );
   };
 

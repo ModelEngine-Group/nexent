@@ -18,8 +18,7 @@ import log from "@/lib/logger";
 import EmbeddingModelConfigDialog from "@/components/tool-config/EmbeddingModelConfigDialog";
 import {
   getKnowledgeBaseEmbeddingIdentity,
-  isEmbeddingModelCompatible as isEmbeddingModelCompatibleBase,
-  isMultimodalConstraintMismatch as isMultimodalConstraintMismatchBase,
+  isMultimodalConstraintMismatch,
 } from "@/lib/knowledgeBaseCompatibility";
 import { ResourceDrawer } from "./ResourceDrawer";
 import {
@@ -54,12 +53,7 @@ export interface KnowledgeDrawerProps {
   isAidpSearch?: boolean;
   /** Refresh action (wired to the drawer's refresh button). */
   onRefresh?: () => void;
-  // Embedding-model compatibility inputs for nexent-source validation.
   toolMultimodal?: boolean | null;
-  currentEmbeddingModel?: string | null;
-  currentMultiEmbeddingModel?: string | null;
-  currentEmbeddingModelId?: number | null;
-  currentMultiEmbeddingModelId?: number | null;
 }
 
 export function KnowledgeDrawer({
@@ -76,10 +70,6 @@ export function KnowledgeDrawer({
   isAidpSearch = false,
   onRefresh,
   toolMultimodal = null,
-  currentEmbeddingModel = null,
-  currentMultiEmbeddingModel = null,
-  currentEmbeddingModelId = null,
-  currentMultiEmbeddingModelId = null,
 }: KnowledgeDrawerProps) {
   const { t } = useTranslation("common");
   const [previousOpen, setPreviousOpen] = useState(open);
@@ -174,7 +164,6 @@ export function KnowledgeDrawer({
     }
   }
 
-  // ---- Selection validation (parity with KnowledgeSelectorDrawer) ----
   const checkCanSelect = useCallback(
     (kb: KnowledgeBase): boolean => {
       if (isAidpSearch) return true;
@@ -183,29 +172,12 @@ export function KnowledgeDrawer({
         (kb.documentCount || 0) === 0 && (kb.chunkCount || 0) === 0;
       if (isEmpty) return false;
 
-      if (kb.source === "nexent") {
-        if (isMultimodalConstraintMismatchBase(kb, toolMultimodal)) {
-          return false;
-        }
-        return isEmbeddingModelCompatibleBase(
-          kb,
-          currentEmbeddingModel,
-          currentMultiEmbeddingModel,
-          currentEmbeddingModelId,
-          currentMultiEmbeddingModelId
-        );
-      }
-
-      return true;
+      return (
+        kb.source !== "nexent" ||
+        !isMultimodalConstraintMismatch(kb, toolMultimodal)
+      );
     },
-    [
-      isAidpSearch,
-      toolMultimodal,
-      currentEmbeddingModel,
-      currentMultiEmbeddingModel,
-      currentEmbeddingModelId,
-      currentMultiEmbeddingModelId,
-    ]
+    [isAidpSearch, toolMultimodal]
   );
 
   const toggleSelection = useCallback(
@@ -435,9 +407,26 @@ export function KnowledgeDrawer({
     [knowledgeBases, selectedIdsSet]
   );
 
+  const selectable = filteredKbs.filter(checkCanSelect);
+  const bulkModel = isAidpSearch
+    ? null
+    : [
+        ...knowledgeBases.filter((kb) => selectedIdsSet.has(kb.id)),
+        ...selectable,
+      ]
+        .filter((kb) => kb.source === "nexent")
+        .map(getKnowledgeBaseEmbeddingIdentity)
+        .find(Boolean);
+  const bulkSelectable = bulkModel
+    ? selectable.filter((kb) => {
+        if (kb.source !== "nexent") return true;
+        const model = getKnowledgeBaseEmbeddingIdentity(kb);
+        return !model || model === bulkModel;
+      })
+    : selectable;
   const allSelected =
-    filteredKbs.length > 0 &&
-    filteredKbs.every((kb) => selectedIdsSet.has(kb.id));
+    bulkSelectable.length > 0 &&
+    bulkSelectable.every((kb) => selectedIdsSet.has(kb.id));
 
   const handleRefresh = () => {
     if (open && pagedItems.length && !slots?.renderTags)
@@ -453,11 +442,11 @@ export function KnowledgeDrawer({
     }
     const remaining = maxSelect ? maxSelect - selectedIdsSet.size : undefined;
     if (remaining !== undefined && remaining <= 0) return;
-    const selectable = filteredKbs
-      .filter((kb) => checkCanSelect(kb) && !selectedIdsSet.has(kb.id))
+    const unselected = bulkSelectable
+      .filter((kb) => !selectedIdsSet.has(kb.id))
       .map((kb) => kb.id);
     const toAdd =
-      remaining !== undefined ? selectable.slice(0, remaining) : selectable;
+      remaining !== undefined ? unselected.slice(0, remaining) : unselected;
     setSelectedIdsSet((prev) => {
       const next = new Set(prev);
       toAdd.forEach((id) => next.add(id));

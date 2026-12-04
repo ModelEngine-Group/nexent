@@ -186,6 +186,7 @@ export default function AgentConfigActions({
       )
         .map((id: any) => Number(id))
         .filter((id: number) => Number.isFinite(id));
+      const subAgentRelations: Agent["sub_agent_relations"] = detail.sub_agent_relations;
       const modelIdsForCopy = (() => {
         if (detail.model_ids && detail.model_ids.length > 0) {
           return detail.model_ids;
@@ -243,6 +244,15 @@ export default function AgentConfigActions({
         enabled_tool_ids: enabledToolIds,
         skill_instances: skillInstancesFromSource,
         related_agent_ids: subAgentIds,
+        related_agents: subAgentIds.map((id) => {
+          const relation = subAgentRelations?.find(({ agent_id }) => agent_id === id);
+          return {
+            agent_id: id,
+            version_no: relation?.bound_version_no === undefined
+              ? (relation?.version_no ?? null)
+              : relation.bound_version_no,
+          };
+        }),
       });
 
       if (!createResult.success || !createResult.data?.agent_id) {

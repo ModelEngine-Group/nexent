@@ -8,8 +8,11 @@ import re
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from management.db.repository_transactions import repository_transaction
 
+from sqlalchemy.orm import Session
+
 from contracts.constants.constants import (
     EVENT_TYPE_REPOSITORY_REVIEW_PENDING,
+    LANGUAGE,
     OWNERSHIP_ALL,
     OWNERSHIP_CREATED,
     OWNERSHIP_OTHERS,
@@ -29,24 +32,23 @@ from contracts.errors.exceptions import (
     SkillException,
 )
 from contracts.roles import has_any_role, roles_from_record
+from infrastructure.rdb.client import get_db_session
 from management.db.identity.user_tenant import get_user_email_map, get_user_tenant_by_user_id
 from management.db.skill.catalog import (
     count_skill_repository_agent_references,
     get_skill_repository_by_id_and_publisher,
-    get_skill_repository_by_skill_id,
     increment_skill_repository_downloads,
-    insert_skill_repository_record,
     list_skill_repository_by_skill_ids,
     list_skill_repository_summaries,
     list_skill_repository_tag_stats,
+    lock_skill_repository_source,
     reset_skill_repository_status,
-    update_skill_repository_by_id,
+    retire_inactive_skill_listings,
     update_skill_repository_status_by_id,
 )
 from management.db.skill.repository import get_skill_by_name
 from management.db.tag.repository import TagManagementDB
 from management.services.notification.service import (
-    create_repository_pending_review_notification,
     create_repository_review_notification,
     deactivate_notifications,
 )
@@ -95,20 +97,6 @@ _MAX_LISTING_TAGS = 5
 _MAX_LISTING_TAG_LENGTH = 20
 _MAX_LISTING_ICON_LENGTH = 32
 _MAX_COPY_NAME_LENGTH = 100
-_UPDATE_SNAPSHOT_FIELDS = (
-    "name",
-    "description",
-    "source",
-    "submitted_by",
-    "category_id",
-    "tags",
-    "icon",
-    "downloads",
-    "skill_info_json",
-    "skill_zip_base64",
-    "status",
-    "content",
-)
 
 
 def _serialize_created_at(create_time: Any) -> Optional[str]:
@@ -476,31 +464,13 @@ def _build_repository_data_from_skill(
     return repository_data
 
 
-def _find_resubmittable_repository_record(
-    skill_id: int,
-    tenant_id: str,
-) -> Optional[Dict[str, Any]]:
-    """Find an existing review draft that can be refreshed by a new submission."""
-    pending = get_skill_repository_by_skill_id(
-        skill_id,
-        publisher_tenant_id=tenant_id,
-        statuses=[STATUS_PENDING_REVIEW],
-    )
-    if pending:
-        return pending
-    return get_skill_repository_by_skill_id(
-        skill_id,
-        publisher_tenant_id=tenant_id,
-        statuses=[STATUS_REJECTED],
-    )
-
-
 def _reset_repository_peer_statuses(
     *,
     skill_repository_id: int,
     skill_id: int,
     status: str,
     publisher_tenant_id: str,
+    db_session: Session,
 ) -> None:
     """Reset peer listings with the same status; also clear rejected when submitting."""
     reset_skill_repository_status(
@@ -508,6 +478,7 @@ def _reset_repository_peer_statuses(
         skill_id=skill_id,
         status=status,
         publisher_tenant_id=publisher_tenant_id,
+        db_session=db_session,
     )
     if status == STATUS_PENDING_REVIEW:
         reset_skill_repository_status(
@@ -515,6 +486,7 @@ def _reset_repository_peer_statuses(
             skill_id=skill_id,
             status=STATUS_REJECTED,
             publisher_tenant_id=publisher_tenant_id,
+            db_session=db_session,
         )
 
 
@@ -552,7 +524,10 @@ def create_skill_repository_listing_impl(
 ) -> Dict[str, Any]:
     """Create or update a repository listing from the current skill snapshot."""
     from management.db.repository_transactions import current_repository_session, lock_repository_source
-    lock_repository_source(current_repository_session(), "skill", tenant_id, skill_id)
+    session = current_repository_session()
+    lock_repository_source(session, "skill", tenant_id, skill_id)
+    if not lock_skill_repository_source(skill_id, db_session=session):
+        raise ValueError("Skill not found")
     repository_data = _build_repository_data_from_skill(
         skill_id,
         tenant_id,
@@ -668,7 +643,6 @@ def update_skill_repository_status_impl(
 
     current_status = record.get("status")
     publisher_updates: Optional[Dict[str, str]] = None
-    submitted_by: Optional[str] = None
     user_role = _get_user_role(user_id)
     publisher_updates = _validate_repository_status_transition(
         user_role=user_role,
@@ -678,50 +652,51 @@ def update_skill_repository_status_impl(
         user_id=user_id,
         tenant_id=tenant_id,
     )
-    if current_status != status:
-        if status == STATUS_PENDING_REVIEW:
-            submitted_by = _resolve_submitter_email(user_id)
-
     if status in (STATUS_SHARED, STATUS_REJECTED):
+        with get_db_session() as session:
+            if not lock_skill_repository_source(record["skill_id"], db_session=session):
+                raise ValueError("Skill not found")
         from management.services.repository.reviews import decide_legacy_review
         return decide_legacy_review("skill", skill_repository_id, user_id, tenant_id, user_role, status, content)
     if status == STATUS_PENDING_REVIEW:
         return create_skill_repository_listing_impl(record["skill_id"], tenant_id, user_id, card_fields={"content": content})
 
-    rows_affected = update_skill_repository_status_by_id(
-        repository_id=skill_repository_id,
-        status=status,
-        user_id=user_id,
-        filter_publisher_tenant_id=tenant_id,
-        publisher_tenant_id=(
-            publisher_updates["publisher_tenant_id"]
-            if publisher_updates
-            else None
-        ),
-        publisher_user_id=(
-            publisher_updates["publisher_user_id"]
-            if publisher_updates
-            else None
-        ),
-        submitted_by=submitted_by,
-        content=content,
-    )
-    if rows_affected == 0:
-        raise ValueError(_REPOSITORY_LISTING_NOT_FOUND)
 
-    _reset_repository_peer_statuses(
-        skill_repository_id=skill_repository_id,
-        skill_id=record["skill_id"],
-        status=status,
-        publisher_tenant_id=tenant_id,
-    )
+    skill_id = record["skill_id"]
+    with get_db_session() as session:
+        source_active = lock_skill_repository_source(skill_id, db_session=session)
 
-    updated = get_skill_repository_by_id_and_publisher(
-        skill_repository_id,
-        tenant_id,
-    )
-    if not updated:
-        raise ValueError("Failed to load repository listing after update")
+        rows_affected = update_skill_repository_status_by_id(
+            repository_id=skill_repository_id,
+            status=status,
+            user_id=user_id,
+            filter_publisher_tenant_id=tenant_id,
+            publisher_tenant_id=publisher_updates["publisher_tenant_id"] if publisher_updates else None,
+            publisher_user_id=publisher_updates["publisher_user_id"] if publisher_updates else None,
+            content=content,
+            expected_status=current_status,
+            db_session=session,
+        )
+        if rows_affected == 0:
+            raise ValueError(_REPOSITORY_LISTING_NOT_FOUND)
+
+        _reset_repository_peer_statuses(
+            skill_repository_id=skill_repository_id,
+            skill_id=skill_id,
+            status=status,
+            publisher_tenant_id=tenant_id,
+            db_session=session,
+        )
+        updated = get_skill_repository_by_id_and_publisher(skill_repository_id, tenant_id, db_session=session)
+        if not updated:
+            raise ValueError("Failed to load repository listing after update")
+        retire_inactive_skill_listings(
+            skill_id,
+            tenant_id,
+            user_id=user_id,
+            db_session=session,
+            keep_repository_id=skill_repository_id if source_active and status == STATUS_NOT_SHARED else None,
+        )
 
     _handle_review_status_notifications(
         current_status=current_status,
@@ -731,15 +706,6 @@ def update_skill_repository_status_impl(
         user_id=user_id,
         content=content,
     )
-
-    if status == STATUS_PENDING_REVIEW and (updated.get("submission_revision") or 0) > (record.get("submission_revision") or 0):
-        deactivate_notifications(event_type=EVENT_TYPE_REPOSITORY_REVIEW_PENDING,
-            resource_type=RESOURCE_TYPE_SKILL_REPOSITORY, unique_id=skill_repository_id, updated_by=user_id)
-        create_repository_pending_review_notification(resource_type=RESOURCE_TYPE_SKILL_REPOSITORY,
-            tenant_id=tenant_id, unique_id=skill_repository_id, created_by=user_id,
-            details={"name": updated.get("display_name") or updated.get("name"),
-                     "skill_repository_id": skill_repository_id, "skill_id": updated.get("skill_id"),
-                     "content": updated.get("submit_description") or ""})
 
     enrich_repository_identities([updated], "skill")
     return _to_summary_item(updated)
@@ -794,6 +760,7 @@ def _generate_available_copy_skill_name(
     *,
     base_name: str,
     tenant_id: str,
+    language: str = LANGUAGE["ZH"],
 ) -> str:
     """Generate an available skill name for repository copy within the tenant."""
     unavailable_names: set[str] = set()
@@ -801,6 +768,7 @@ def _generate_available_copy_skill_name(
         candidate = generate_available_copy_skill_name(
             base_name,
             unavailable_names,
+            language=language,
         )
         if not get_skill_by_name(candidate, tenant_id):
             return candidate
@@ -813,6 +781,7 @@ def install_skill_from_repository_impl(
     tenant_id: str,
     user_id: str,
     target_name: Optional[str] = None,
+    language: str = LANGUAGE["ZH"],
 ) -> Dict[str, Any]:
     """Install a shared skill repository listing into the current tenant."""
     record = get_skill_repository_by_id_and_publisher(
@@ -838,6 +807,7 @@ def install_skill_from_repository_impl(
         copy_skill_name = _generate_available_copy_skill_name(
             base_name=str(record.get("name") or "").strip(),
             tenant_id=tenant_id,
+            language=language,
         )
     if not copy_skill_name:
         raise ValueError("Skill name is required")

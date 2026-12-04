@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
 import { appPath, configuredFeature, runToken } from "../../infra/automation/d4/runner/runtime-config";
@@ -109,8 +111,45 @@ journey("PW-MEMORY-PROVIDER-01", async (context) => {
         ingestVerified = true;
         return "provider ingest accepted the memory and search returned its stored answer";
       },
-      async () => { await page.getByRole("button", { name: /关闭|Close/ }).click(); await chat.openAgent(agent); const response = await chat.sendAndWait(`请从外部记忆中查询 ${lookup} 对应的 unique answer，原样回复答案。不要猜测；找不到就明确说未找到。`, 420000); await expect(response).toContainText(marker); retrievedAnswer = await response.innerText(); return "chat returned the stored answer that was absent from the user question"; },
-      async () => { await page.goto(appPath("/memory")); const row = page.locator(".external-provider-row").filter({ hasText: name }); await row.getByRole("button", { name: /更多\s*(?:Provider|提供商)\s*操作|More provider actions/i }).click(); await page.getByText(/编辑|Edit/, { exact: true }).click(); await expect(page.getByLabel(/API 密钥|API\s*key/i)).toHaveValue(/^(?:••••••••)?$/); expect((await page.content()).includes(apiKey)).toBe(false); maskedCredentialVerified = true; await page.getByLabel(/提供商名称|Provider\s*(?:名称|name)/i).fill(`${name}-updated`); await page.getByRole("button", { name: /保存|Save/, exact: true }).click(); await page.reload(); await expect(page.locator(".external-provider-row").filter({ hasText: `${name}-updated` })).toBeVisible(); return "edited non-secret metadata persisted after refresh while the saved key was not returned"; },
+      async () => {
+        const drawer = page.getByRole("dialog").filter({ has: page.getByText(`测试 ${name}`, { exact: true })
+          .or(page.getByText(`Test ${name}`, { exact: true })) });
+        await drawer.locator(".external-provider-drawer-footer")
+          .getByRole("button", { name: /^(关闭|Close)$/i }).click();
+        await expect(drawer).toBeHidden();
+        await chat.openAgent(agent);
+        const response = await chat.startMessage(
+          `请从外部记忆中查询 ${lookup} 对应的 unique answer，原样回复答案。不要猜测；找不到就明确说未找到。`,
+        );
+        chat.registerOwnedConversation("PW-MEMORY-PROVIDER-01");
+        await chat.waitForCompletion(420_000, { confirmAbortedRunInHistory: true });
+        await expect(response).toContainText(marker);
+        retrievedAnswer = await response.innerText();
+        return "chat returned the stored answer that was absent from the user question";
+      },
+      async () => {
+        await page.goto(appPath("/memory"));
+        const row = page.locator(".external-provider-row").filter({ hasText: name });
+        await row.getByRole("button", { name: /更多\s*(?:Provider|提供商)\s*操作|More provider actions/i }).click();
+        await page.getByText(/^(编辑|Edit)$/i).click();
+        const drawer = page.getByRole("dialog").filter({
+          has: page.getByLabel(/提供商名称|Provider\s*(?:名称|name)/i),
+        });
+        await expect(drawer.getByLabel(/API 密钥|API\s*key/i)).toHaveValue(/^(?:••••••••)?$/);
+        expect((await page.content()).includes(apiKey)).toBe(false);
+        maskedCredentialVerified = true;
+        await drawer.getByLabel(/提供商名称|Provider\s*(?:名称|name)/i).fill(`${name}-updated`);
+        expect(providerId).not.toBeNull();
+        const saved = page.waitForResponse((response) => response.request().method() === "PUT"
+          && new URL(response.url()).pathname === `/api/memory/providers/${providerId}`);
+        await drawer.locator(".external-provider-drawer-footer")
+          .getByRole("button", { name: /^(保存|Save)$/i }).click();
+        expect((await saved).status()).toBe(200);
+        await expect(drawer).toBeHidden();
+        await page.reload();
+        await expect(page.locator(".external-provider-row").filter({ hasText: `${name}-updated` })).toBeVisible();
+        return "edited non-secret metadata persisted after refresh while the saved key was not returned";
+      },
       async () => {
         const row = page.locator(".external-provider-row").filter({ hasText: `${name}-updated` });
         await row.getByRole("button", { name: /更多\s*(?:Provider|提供商)\s*操作|More provider actions/i }).click();

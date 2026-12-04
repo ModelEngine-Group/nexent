@@ -181,6 +181,9 @@ export const API_ENDPOINTS = {
     list: `${API_BASE_URL}/agent/list`,
     listPage: `${API_BASE_URL}/agent/list/page`,
     publishedList: `${API_BASE_URL}/agent/published_list`,
+    publishedDiscovery: `${API_BASE_URL}/agent/published_list/page`,
+    publishedDetail: (agentId: number) =>
+      `${API_BASE_URL}/agent/${agentId}/published`,
     delete: `${API_BASE_URL}/agent`,
     stop: (runId: string | number) =>
       `${API_BASE_URL}/agent/stop/${encodeURIComponent(String(runId))}`,

@@ -233,6 +233,11 @@ export default function ResourceTagAssignmentModal({
       loadedAssignmentKey === assignmentKey &&
       !assignmentState.loading &&
       !assignmentState.error);
+  const assignmentsUnavailable =
+    assignmentKey !== null &&
+    !assignmentState.loading &&
+    !assignmentsReady &&
+    Boolean(assignmentState.error);
 
   const saveSingle = useCallback(async () => {
     if (!canEdit || !assignmentsReady || definitionsLoading) return;
@@ -454,11 +459,13 @@ export default function ResourceTagAssignmentModal({
       destroyOnHidden
     >
       <div className="flex flex-col gap-3">
-        {assignmentState.error && (
+        {assignmentsUnavailable && (
           <Alert
             type="error"
             showIcon
             title={t("tagManagement.message.assignmentsLoadFailed")}
+            description={assignmentState.error ?? undefined}
+            className="mb-3"
             action={
               <Button
                 size="small"

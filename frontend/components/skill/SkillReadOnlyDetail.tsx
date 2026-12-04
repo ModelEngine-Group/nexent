@@ -3,7 +3,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { App, Button, Empty, Input, Modal, Tree } from "antd";
+import { App, Button, Empty, Input, Modal, Spin, Tree } from "antd";
 import { Copy, Download, Eye, FileText, Maximize2, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MarkdownRenderer } from "@/components/common/markdownRenderer";
@@ -21,6 +21,10 @@ export default function SkillReadOnlyDetail({
   hideMetadata = false,
   sourcePreview = false,
   showFileActions = !sourcePreview,
+  selectedFilePath,
+  onSelectFile,
+  isFileLoading = false,
+  onRetryFile,
 }: {
   source: string;
   tags: string[];
@@ -30,20 +34,27 @@ export default function SkillReadOnlyDetail({
   hideMetadata?: boolean;
   sourcePreview?: boolean;
   showFileActions?: boolean;
+  selectedFilePath?: string;
+  onSelectFile?: (path: string) => void;
+  isFileLoading?: boolean;
+  onRetryFile?: (path: string) => void;
 }) {
   const { t } = useTranslation("common");
   const { message } = App.useApp();
   const [expandedPreview, setExpandedPreview] = useState(false);
   const [markdownPreview, setMarkdownPreview] = useState(false);
   const [search, setSearch] = useState("");
-  const [selectedPath, setSelectedPath] = useState("");
+  const [localSelectedPath, setLocalSelectedPath] = useState("");
+  const selectedPath = selectedFilePath ?? localSelectedPath;
+  const setSelectedPath = onSelectFile ?? setLocalSelectedPath;
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
   useEffect(() => {
+    if (selectedFilePath !== undefined) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset per-archive selection state when the file list changes.
     setSearch("");
     setExpandedPreview(false);
     setMarkdownPreview(false);
-    setSelectedPath(
+    setLocalSelectedPath(
       files.find((file) => /^SKILL\.md$/i.test(file.path))?.path ??
         files.find((file) => /\/SKILL\.md$/i.test(file.path))?.path ??
         files[0]?.path ??
@@ -60,14 +71,17 @@ export default function SkillReadOnlyDetail({
           ]
         : []
     );
-  }, [files, sourcePreview]);
+  }, [files, sourcePreview, selectedFilePath]);
   const tree = useMemo(
     () => buildSkillDetailTree(files, search),
     [files, search]
   );
   const active = files.find((file) => file.path === selectedPath);
   const readable =
-    active && active.status !== "unsupported" && active.status !== "read_error";
+    active &&
+    !isFileLoading &&
+    active.status !== "unsupported" &&
+    active.status !== "read_error";
   const lineCount =
     sourcePreview && readable && active.content
       ? getSkillSourceLines(active.content).length
@@ -95,12 +109,23 @@ export default function SkillReadOnlyDetail({
   const renderPreview = () =>
     !active ? (
       <Empty description={t("skillManagement.detail.selectFile")} />
+    ) : isFileLoading ? (
+      <Spin size="small" />
     ) : !readable ? (
       <p className="text-[#777777]">
         {t(
           active.status === "read_error"
             ? "skillManagement.detail.fileReadFailed"
             : "skillManagement.detail.filePreviewUnsupported"
+        )}
+        {active.status === "read_error" && onRetryFile && (
+          <Button
+            type="link"
+            size="small"
+            onClick={() => onRetryFile(active.path)}
+          >
+            {t("common.retry")}
+          </Button>
         )}
       </p>
     ) : sourcePreview && !markdownPreview ? (

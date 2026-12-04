@@ -4,7 +4,7 @@ from typing import Any, Dict, List, Optional
 
 from contracts.agent import AgentRepositorySnapshot
 from contracts.authentication import AuthenticatedIdentity
-from contracts.constants.constants import STATUS_SHARED, SYSTEM_TENANT_ID
+from contracts.constants.constants import LANGUAGE, STATUS_SHARED, SYSTEM_TENANT_ID
 from contracts.errors.exceptions import UnauthorizedError
 from contracts.knowledge import KnowledgeBaseResolution
 from contracts.skill import SkillResolution
@@ -23,6 +23,8 @@ from management.services.repository.precheck import build_repository_import_prec
 def check_repository_import_precheck_impl(
     agent_repository_id: int,
     tenant_id: str,
+    *,
+    language: str = LANGUAGE["ZH"],
 ) -> Dict[str, Any]:
     """Check whether the current tenant can import a shared repository listing."""
     record = get_agent_repository_by_id(
@@ -61,6 +63,7 @@ def check_repository_import_precheck_impl(
             snapshot=bundle,
             tenant_id=tenant_id,
             require_kb_embedding_model=True,
+            language=language,
         )
         return result.model_dump()
 
@@ -79,6 +82,7 @@ def check_repository_import_precheck_impl(
         display_name=display_name,
         snapshot=snapshot,
         tenant_id=tenant_id,
+        language=language,
     )
     return result.model_dump()
 
@@ -93,6 +97,8 @@ async def import_agent_from_repository_impl(
     knowledge_base_resolutions: Optional[List[KnowledgeBaseResolution]] = None,
     user_id: Optional[str] = None,
     return_root_id: bool = False,
+    *,
+    language: str = LANGUAGE["ZH"],
 ) -> Dict[int, int] | Dict[str, int]:
     """Import an agent tree using the identity resolved by the HTTP boundary."""
     if not user_id:
@@ -138,6 +144,7 @@ async def import_agent_from_repository_impl(
             embedding_model_ids=embedding_model_ids,
             skill_resolutions=skill_resolutions,
             knowledge_base_resolutions=knowledge_base_resolutions,
+            language=language,
         )
         item = results[0] if results else None
         if item is None:
@@ -175,6 +182,7 @@ async def import_agent_from_repository_impl(
             identity,
             skill_resolutions=skill_resolutions,
             resolve_name_conflicts=True,
+            language=language,
         )
     else:
         result = await import_agent_impl(

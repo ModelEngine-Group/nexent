@@ -1,0 +1,61 @@
+schema_version: '1.0'
+stage: D2
+module: SKILL-REPOSITORY
+case:
+  case_id: SKILL-LISTING-D2-001
+  feature_id: F-080
+  business_rule_ids: [F-080-RULE-01]
+  title: Skill listing reuse and retirement
+  type: API-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify Skill listing identity, public visibility and retirement across the marketplace lifecycle.
+  preconditions:
+  - The Management API and a tenant administrator anchor are available.
+  test_data:
+    source: Inline unique temporary Skills owned by the case.
+  steps:
+  - order: 1
+    action: Submit a temporary Skill and withdraw the pending application, or approve it and take it down.
+    expected: The listing is not_shared and the shared list has no match.
+  - order: 2
+    action: Edit the source Skill description, resubmit with a new note, approve, and read the public list.
+    expected: The ID is reused, the updated snapshot and submission note are returned, and exactly one listing is shared.
+  - order: 3
+    action: Either take the listing down before deleting the source, or delete the source before taking the listing down.
+    expected: An inactive listing is inaccessible after source deletion, and a shared snapshot remains accessible until takedown.
+  - order: 4
+    action: Delete a temporary Skill while its application is pending, then try approving the original listing ID.
+    expected: The application disappears from review reads and the stale approval is rejected.
+  expected_results:
+  - Both withdrawal and takedown permit reusing the listing and refreshing its submission fields.
+  - Source deletion and subsequent takedown retire the inactive snapshot from listing and detail APIs.
+  - Deleting a pending source retires its application before approval and leaves the shared list empty.
+  forbidden_side_effects:
+  - No duplicate shared card or accessible inactive snapshot remains after cleanup.
+  - A stored pending listing ID cannot publish a deleted Skill.
+  contract:
+    protocol: HTTP API
+    request_expectations:
+    - Submit via POST /repository/skill/{skill_id} and transition via PATCH /repository/skill/{listing_id}/status.
+    - Delete the case-owned source Skill via DELETE /skills/{skill_name}.
+    response_expectations:
+    - Resubmission returns the original listing ID, the updated Skill description, and the current submission note.
+    - The eventual detail request is rejected and the filtered repository list is empty.
+    - A stale approval on a retired pending listing returns HTTP 400.
+  acceptance:
+  - id: AC-01
+    description: Withdrawal and takedown permit reuse and share one refreshed snapshot.
+    steps: [1, 2]
+    expected_results: [1]
+  - id: AC-02
+    description: Source deletion and takedown retire inactive snapshots while preserving a still-shared snapshot.
+    steps: [3]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: A deleted Skill's pending application disappears and cannot be approved from a stale ID.
+    steps: [4]
+    expected_results: [3]
+    forbidden_side_effects: [2]

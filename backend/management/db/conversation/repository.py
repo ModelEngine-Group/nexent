@@ -508,7 +508,7 @@ def append_conversation_user_message(
 
 def resolve_conversation_retry_user(
     conversation_id: int, user_id: str, message_id: int, message_index: Optional[int],
-    content: str, minio_files,
+    content: str, minio_files, *, db_session: Session | None = None,
 ) -> tuple[int, int]:
     """Authorize a retry boundary without appending another user turn."""
     def file_keys(value):
@@ -517,7 +517,7 @@ def resolve_conversation_retry_user(
         return [item.get("object_name") or item.get("url") or item.get("name")
                 if isinstance(item, dict) else item for item in (value or [])]
 
-    with get_db_session() as session:
+    with (get_db_session() if db_session is None else nullcontext(db_session)) as session:
         _lock_conversation_limit_scope(session, f"conversation-turn-limit:{conversation_id}")
         owned = session.scalar(select(ConversationRecord.conversation_id).where(
             ConversationRecord.conversation_id == conversation_id,

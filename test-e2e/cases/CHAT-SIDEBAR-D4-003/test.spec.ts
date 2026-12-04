@@ -2,7 +2,7 @@
 
 import { expect } from "playwright/test";
 import { journey } from "../../infra/automation/d4/runner/journey";
-import { prepareWorkbench } from "../../infra/automation/d4/fixtures/workbench-controls";
+import { mockAgentChatDiscovery, prepareWorkbench } from "../../infra/automation/d4/fixtures/workbench-controls";
 
 journey("CHAT-SIDEBAR-D4-003", async ({ page, contract }) => {
   const root = process.env.NEXENT_BASE_URL ?? "http://localhost:3031";
@@ -17,11 +17,7 @@ journey("CHAT-SIDEBAR-D4-003", async ({ page, contract }) => {
   let globalConversationListCalls = 0;
   await page.setViewportSize({ width: 1600, height: 1000 });
   await prepareWorkbench(page, 1, { histories: [] });
-  await page.route("**/api/agent/published_list", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify([
+  await mockAgentChatDiscovery(page, [
         {
           agent_id: 7,
           name: agentName,
@@ -42,9 +38,7 @@ journey("CHAT-SIDEBAR-D4-003", async ({ page, contract }) => {
           is_main_agent: true,
           model_ids: [1],
         },
-      ]),
-    }),
-  );
+      ]);
   await page.route("**/api/conversation/list**", async (route) => {
     globalConversationListCalls += 1;
     await route.fallback();

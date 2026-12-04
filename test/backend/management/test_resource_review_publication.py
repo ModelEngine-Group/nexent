@@ -2,7 +2,9 @@
 
 """Frozen publication and legacy mapping regressions with isolated persistence."""
 
+import sys
 from contextlib import nullcontext
+from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -50,21 +52,19 @@ def test_oversized_publication_field_rejected_before_transaction(session):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind,version", [("agent", 1), ("skill", None), ("mcp", None)])
-async def test_submit_dispatches_validated_fields_and_authenticated_identity(session, mocker, kind, version):
-    agent = mocker.patch(
-        "management.services.repository.agent.publishing.create_agent_repository_listing_impl",
-        new_callable=AsyncMock,
-        return_value={"review_id": "1"},
+async def test_submit_dispatches_validated_fields_and_authenticated_identity(session, monkeypatch, kind, version):
+    agent = AsyncMock(return_value={"review_id": "1"})
+    skill = MagicMock(return_value={"review_id": "2"})
+    mcp = AsyncMock(return_value={"review_id": "3"})
+    handlers = (
+        ("management.services.repository.agent.publishing", "create_agent_repository_listing_impl", agent),
+        ("management.services.skill.skill_repository", "create_skill_repository_listing_impl", skill),
+        ("management.services.repository.mcp.service", "publish_community_mcp_service", mcp),
     )
-    skill = mocker.patch(
-        "management.services.skill.skill_repository.create_skill_repository_listing_impl",
-        return_value={"review_id": "2"},
-    )
-    mcp = mocker.patch(
-        "management.services.repository.mcp.service.publish_community_mcp_service",
-        new_callable=AsyncMock,
-        return_value={"review_id": "3"},
-    )
+    for module_name, handler_name, handler in handlers:
+        module = ModuleType(module_name)
+        setattr(module, handler_name, handler)
+        monkeypatch.setitem(sys.modules, module_name, module)
     request = ReviewSubmissionRequest(
         resource_type=kind,
         source_resource_id="3",
@@ -129,9 +129,13 @@ def test_publish_preserves_owner_and_counters_and_uses_frozen_source(session, ki
     assert getattr(published, "download_count" if kind == "mcp" else "downloads") != 999
     assert record.repository_id == 19
     statements = [str(call.args[0].compile(dialect=postgresql.dialect())) for call in session.execute.call_args_list]
-    assert len(statements) == (2 if kind == "mcp" else 1)
+    assert len(statements) == (2 if kind in {"mcp", "skill"} else 1)
     if kind == "mcp":
         assert "market_id" in statements[-1]
+    if kind == "skill":
+        retirement = session.execute.call_args.args[0].compile(dialect=postgresql.dialect())
+        assert retirement.params["delete_flag"] == "Y"
+        assert retirement.params["skill_repository_id_1"] == 19
     if existing:
         session.add.assert_not_called()
 

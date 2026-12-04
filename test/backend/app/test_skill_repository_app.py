@@ -385,13 +385,50 @@ def test_user_is_forbidden_from_skill_repository_api(
     service.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("language", "target_name", "installed_name"),
+    [("en", None, "Skill A Copy"), ("zh", "Custom name", "Custom name")],
+)
+def test_install_api_passes_request_language_and_target_name(
+    mocker, mock_auth_header, language, target_name, installed_name
+):
+    get_user_info = mocker.patch(
+        "management.api.skill.skill_repository.get_current_user_info",
+        side_effect=lambda authorization, request: (
+            "user-1", "tenant-1", request.cookies["NEXT_LOCALE"]
+        ),
+    )
+    install = mocker.patch(
+        "management.api.skill.skill_repository.install_skill_from_repository_impl",
+        return_value={"skill_id": 9, "name": installed_name},
+    )
+    request_body = {"json": {"target_name": target_name}} if target_name else {}
+
+    response = client.post(
+        "/repository/skill/7/install",
+        headers={**mock_auth_header, "Cookie": f"NEXT_LOCALE={language}"},
+        **request_body,
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"skill_id": 9, "name": installed_name}
+    assert get_user_info.call_args.args[0] == mock_auth_header["Authorization"]
+    install.assert_called_once_with(
+        skill_repository_id=7,
+        tenant_id="tenant-1",
+        user_id="user-1",
+        target_name=target_name,
+        language=language,
+    )
+
+
 def test_install_skill_from_repository_api_duplicate_returns_conflict(
     mocker,
     mock_auth_header,
 ):
     mocker.patch(
-        "management.api.skill.skill_repository.get_current_user_id",
-        return_value=("user-1", "tenant-1"),
+        "management.api.skill.skill_repository.get_current_user_info",
+        return_value=("user-1", "tenant-1", "zh"),
     )
     mocker.patch(
         "management.api.skill.skill_repository.install_skill_from_repository_impl",
@@ -578,8 +615,8 @@ def test_install_api_maps_errors(
     expected_status,
 ):
     mocker.patch(
-        "management.api.skill.skill_repository.get_current_user_id",
-        return_value=("user-1", "tenant-1"),
+        "management.api.skill.skill_repository.get_current_user_info",
+        return_value=("user-1", "tenant-1", "zh"),
     )
     mocker.patch(
         "management.api.skill.skill_repository.install_skill_from_repository_impl",
@@ -599,9 +636,8 @@ def test_install_api_rejects_target_name_over_100_characters(
     mocker,
     mock_auth_header,
 ):
-    mocker.patch(
-        "management.api.skill.skill_repository.get_current_user_id",
-        return_value=("user-1", "tenant-1"),
+    get_user_info = mocker.patch(
+        "management.api.skill.skill_repository.get_current_user_info"
     )
     install = mocker.patch(
         "management.api.skill.skill_repository.install_skill_from_repository_impl"
@@ -614,6 +650,7 @@ def test_install_api_rejects_target_name_over_100_characters(
     )
 
     assert response.status_code == 422
+    get_user_info.assert_not_called()
     install.assert_not_called()
 
 

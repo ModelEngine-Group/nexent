@@ -25,6 +25,7 @@ from management.db.repository_transactions import (
     repository_unit_of_work,
 )
 from management.db.resource_review_model import ResourceReview
+from management.db.skill.catalog import retire_inactive_skill_listings
 from management.db.skill.models import SkillInfo
 from management.services.repository.review_notifications import (
     create_repository_pending_review_notification,
@@ -488,6 +489,14 @@ def _publish(session, record, user_id):
         for field, value in values.items():
             setattr(target, field, value)
     record.repository_id = getattr(target, key)
+    if record.resource_type == "skill":
+        retire_inactive_skill_listings(
+            record.source_resource_id,
+            record.tenant_id,
+            user_id=user_id,
+            db_session=session,
+            keep_repository_id=record.repository_id,
+        )
     if record.resource_type == "mcp":
         session.execute(
             update(McpRecord)

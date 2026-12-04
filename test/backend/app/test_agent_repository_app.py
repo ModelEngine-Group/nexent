@@ -1072,15 +1072,15 @@ def test_import_agent_from_repository_api_passes_tenant_id(
     mock_auth_header,
 ):
     """Test import API forwards caller tenant_id to service."""
-    mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+    mocker.patch(
+        "management.api.agent.agent_repository.get_current_user_info",
+        return_value=("test_user_id", "test_tenant_id", "en"),
     )
     mock_import = mocker.patch(
         "management.api.agent.agent_repository.import_agent_from_repository_impl",
         new_callable=AsyncMock,
     )
 
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_import.return_value = {}
 
     response = client.post(
@@ -1099,13 +1099,17 @@ def test_import_agent_from_repository_api_passes_tenant_id(
         knowledge_base_resolutions=None,
         user_id="test_user_id",
         return_root_id=True,
+        language="en",
     )
 
 
 def test_import_tool_parameter_error_returns_400(mocker, mock_auth_header):
     from contracts.errors.exceptions import AgentToolImportError
 
-    mocker.patch("management.api.agent.agent_repository.get_current_user_id", return_value=("user", "test_tenant_id"))
+    mocker.patch(
+        "management.api.agent.agent_repository.get_current_user_info",
+        return_value=("user", "test_tenant_id", "en"),
+    )
     mocker.patch(
         "management.api.agent.agent_repository.import_agent_from_repository_impl",
         new_callable=AsyncMock,
@@ -1121,15 +1125,15 @@ def test_import_agent_from_repository_api_with_skill_resolutions(
     mock_auth_header,
 ):
     """Test import API passes skill_resolutions to service when provided."""
-    mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+    mocker.patch(
+        "management.api.agent.agent_repository.get_current_user_info",
+        return_value=("test_user_id", "test_tenant_id", "zh"),
     )
     mock_import = mocker.patch(
         "management.api.agent.agent_repository.import_agent_from_repository_impl",
         new_callable=AsyncMock,
     )
 
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_import.return_value = {}
 
     skill_resolutions = [
@@ -1157,14 +1161,14 @@ def test_check_repository_import_precheck_api_passes_tenant_id(
     mock_auth_header,
 ):
     """Test import precheck API forwards caller tenant_id to service."""
-    mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+    mocker.patch(
+        "management.api.agent.agent_repository.get_current_user_info",
+        return_value=("test_user_id", "test_tenant_id", "en"),
     )
     mock_precheck = mocker.patch(
         "management.api.agent.agent_repository.check_repository_import_precheck_impl",
     )
 
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
     mock_precheck.return_value = {
         "agent_repository_id": 42,
         "display_name": "Agent One",
@@ -1184,6 +1188,7 @@ def test_check_repository_import_precheck_api_passes_tenant_id(
     mock_precheck.assert_called_once_with(
         agent_repository_id=42,
         tenant_id="test_tenant_id",
+        language="en",
     )
 
 
@@ -1264,8 +1269,8 @@ def test_import_agent_from_repository_api_emits_audit_entry(
     import logging
 
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
-        return_value=("test_user", "test_tenant"),
+        "management.api.agent.agent_repository.get_current_user_info",
+        return_value=("test_user", "test_tenant", "zh"),
     )
     mocker.patch(
         "management.api.agent.agent_repository.import_agent_from_repository_impl",

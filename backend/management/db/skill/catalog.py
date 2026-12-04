@@ -4,8 +4,9 @@ import math
 from typing import Any, Collection, Dict, List, Optional
 
 from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.orm import Session
 
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID, STATUS_NOT_SHARED
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID, STATUS_NOT_SHARED, STATUS_PENDING_REVIEW, SYSTEM_USER_ID
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.client import get_db_session
 from management.db.repository_transactions import current_repository_session, lock_repository_source
@@ -33,9 +34,11 @@ def insert_skill_repository_record(
     repository_data: Dict[str, Any],
     publisher_tenant_id: str,
     publisher_user_id: str,
+    *,
+    db_session: Session | None = None,
 ) -> int:
     """Insert a new skill repository listing record."""
-    with get_db_session() as session:
+    with get_db_session(db_session) as session:
         payload = {
             **repository_data,
             "publisher_tenant_id": publisher_tenant_id,
@@ -57,9 +60,11 @@ def insert_skill_repository_record(
 def get_skill_repository_by_id_and_publisher(
     repository_id: int,
     publisher_tenant_id: str,
+    *,
+    db_session: Session | None = None,
 ) -> Optional[dict]:
     """Fetch a repository listing scoped to the publisher tenant."""
-    with get_db_session() as session:
+    with get_db_session(db_session) as session:
         record = (
             session.query(SkillRepository)
             .filter(
@@ -80,9 +85,10 @@ def get_skill_repository_by_skill_id(
     *,
     publisher_tenant_id: Optional[str] = None,
     statuses: Optional[Collection[str]] = None,
+    db_session: Session | None = None,
 ) -> Optional[dict]:
     """Fetch an active repository listing by source skill_id."""
-    with get_db_session() as session:
+    with get_db_session(db_session) as session:
         lock_repository_source(session, "skill", publisher_tenant_id, skill_id)
         query = session.query(SkillRepository).filter(
             SkillRepository.skill_id == skill_id,
@@ -94,7 +100,9 @@ def get_skill_repository_by_skill_id(
             )
         if statuses is not None:
             query = query.filter(SkillRepository.status.in_(list(statuses)))
-        record = query.order_by(SkillRepository.update_time.desc()).first()
+        record = query.order_by(
+            SkillRepository.update_time.desc().nulls_last(), SkillRepository.skill_repository_id.desc()
+        ).first()
         return as_dict(record) if record else None
 
 
@@ -140,6 +148,40 @@ def count_skill_repository_agent_references(
     )
     with get_db_session() as session:
         return session.execute(statement).scalar_one()
+
+
+def lock_skill_repository_source(skill_id: int, *, db_session: Session) -> bool:
+    """Serialize listing mutations and deletion on the source Skill row."""
+    deleted = db_session.scalar(
+        select(SkillInfo.delete_flag).where(SkillInfo.skill_id == skill_id).with_for_update()
+    )
+    return deleted == "N"
+
+
+def retire_inactive_skill_listings(
+    skill_id: int,
+    publisher_tenant_id: str,
+    *,
+    user_id: str | None,
+    db_session: Session,
+    keep_repository_id: int | None = None,
+    include_pending_review: bool = False,
+) -> None:
+    """Soft-delete obsolete listings while preserving their snapshots for audit."""
+    statuses = (STATUS_NOT_SHARED, STATUS_PENDING_REVIEW) if include_pending_review else (STATUS_NOT_SHARED,)
+    statement = update(SkillRepository).where(
+        SkillRepository.skill_id == skill_id,
+        SkillRepository.publisher_tenant_id == publisher_tenant_id,
+        SkillRepository.status.in_(statuses),
+        SkillRepository.delete_flag != "Y",
+    )
+    if keep_repository_id is not None:
+        statement = statement.where(SkillRepository.skill_repository_id != keep_repository_id)
+    db_session.execute(statement.values(
+        delete_flag="Y",
+        update_time=func.now(),
+        updated_by=user_id or SYSTEM_USER_ID,
+    ))
 
 
 def _apply_skill_repository_filters(
@@ -302,6 +344,8 @@ def update_skill_repository_by_id(
     publisher_tenant_id: str,
     user_id: str,
     updates: Dict[str, Any],
+    publisher_user_id: str | None = None,
+    db_session: Session | None = None,
 ) -> int:
     """Update a repository listing owned by the publisher tenant. Returns affected row count."""
     update_fields = {key: value for key, value in updates.items() if key in _UPDATE_ALLOWED_FIELDS}
@@ -309,8 +353,10 @@ def update_skill_repository_by_id(
         return 0
 
     update_fields["updated_by"] = user_id
+    if publisher_user_id is not None:
+        update_fields["publisher_user_id"] = publisher_user_id
 
-    with get_db_session() as session:
+    with get_db_session(db_session) as session:
         result = session.execute(
             update(SkillRepository)
             .where(
@@ -333,6 +379,8 @@ def update_skill_repository_status_by_id(
     publisher_user_id: Optional[str] = None,
     submitted_by: Optional[str] = None,
     content: Optional[str] = None,
+    expected_status: str | None = None,
+    db_session: Session | None = None,
 ) -> int:
     """Update repository listing status by primary key. Returns affected row count."""
     update_values: Dict[str, Any] = {
@@ -348,14 +396,15 @@ def update_skill_repository_status_by_id(
     if content is not None:
         update_values["content"] = content
 
-
-    with get_db_session() as session:
+    with get_db_session(db_session) as session:
         where_clauses = [
             SkillRepository.skill_repository_id == repository_id,
             SkillRepository.delete_flag != "Y",
         ]
         if filter_publisher_tenant_id is not None:
             where_clauses.append(SkillRepository.publisher_tenant_id == filter_publisher_tenant_id)
+        if expected_status is not None:
+            where_clauses.append(SkillRepository.status == expected_status)
         result = session.execute(update(SkillRepository).where(*where_clauses).values(**update_values))
         return int(result.rowcount or 0)
 
@@ -366,9 +415,10 @@ def reset_skill_repository_status(
     skill_id: int,
     status: str,
     publisher_tenant_id: str,
+    db_session: Session | None = None,
 ) -> int:
     """Set other active listings with the same skill and status to not_shared."""
-    with get_db_session() as session:
+    with get_db_session(db_session) as session:
         result = session.execute(
             update(SkillRepository)
             .where(

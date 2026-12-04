@@ -61,6 +61,13 @@ function jsonBody(body: unknown): { body: string } {
   return { body: JSON.stringify(body) };
 }
 
+function encodeResourcePath(resourceId: string): string {
+  return resourceId
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
 function assignmentEndpoint(
   resourceType: string,
   resourceId: string,
@@ -268,7 +275,7 @@ export const tagManagementApi = {
       knowledge_base_id: options.knowledgeBaseId,
     });
     return requestJson<TagProjectionStatusInfo>(
-      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeURIComponent(resourceId)}/projection-status?${search.toString()}`
+      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeResourcePath(resourceId)}/projection-status?${search.toString()}`
     );
   },
 
@@ -307,7 +314,7 @@ export const tagManagementApi = {
       search.set("knowledge_base_id", options.knowledgeBaseId);
     const query = search.toString();
     return requestJson<TagLegacyFlatTagsProjection>(
-      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeURIComponent(resourceId)}/compatibility/flat-tags${query ? `?${query}` : ""}`
+      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeResourcePath(resourceId)}/compatibility/flat-tags${query ? `?${query}` : ""}`
     );
   },
 

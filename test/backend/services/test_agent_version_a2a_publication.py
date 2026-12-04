@@ -8,6 +8,7 @@ def test_ordinary_publish_preserves_last_a2a_version(mocker):
 
     draft = {"agent_id": 7, "tenant_id": "tenant", "name": "Agent", "is_a2a": True}
     mocker.patch.object(module, "is_system_agent", return_value=False)
+    mocker.patch.object(module, "get_db_session")
     mocker.patch.object(module, "query_agent_draft", return_value=(draft, [], []))
     mocker.patch.object(module, "get_next_version_no", side_effect=[1, 2, 3])
     for name in ("insert_agent_snapshot", "insert_tool_snapshot", "insert_relation_snapshot",

@@ -13,6 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 
 import AgentVersion from "@/app/agents/agent-version";
+import { formatAgentVersion } from "@/lib/agentVersionLabel";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import type { ThreadProps } from "@/app/newchat/assistant-ui/thread";
 import {
@@ -32,6 +33,14 @@ const versions = vi.hoisted(() =>
     update_time: "",
   }))
 );
+
+it("formats published versions with their lowercase number and full optional name", () => {
+  expect(formatAgentVersion(2, "  A long user-defined release name  ")).toBe(
+    "v2 · A long user-defined release name"
+  );
+  expect(formatAgentVersion(12, " ")).toBe("v12");
+  expect(formatAgentVersion(4)).toBe("v4");
+});
 
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),

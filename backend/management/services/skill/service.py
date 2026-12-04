@@ -921,7 +921,7 @@ class SkillService(SkillArchiveOperations):
         tenant_id: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> bool:
-        """Delete a skill for a tenant.
+        """Delete a tenant skill as its creator or a tenant-wide skill manager.
 
         Args:
             skill_name: Name of the skill to delete
@@ -936,6 +936,11 @@ class SkillService(SkillArchiveOperations):
             raise SkillException("tenant_id is required")
         try:
             skill = skill_db.get_skill_by_name(skill_name, effective_tenant_id)
+            if not skill:
+                return False
+            if not _can_manage_skill_access(skill, user_id):
+                raise ForbiddenError("Not authorized to delete this skill")
+
             # Delete local skill files from filesystem
             skill_dir = _resolve_local_skill_path(
                 self._local_skills_dir(effective_tenant_id),
@@ -951,13 +956,15 @@ class SkillService(SkillArchiveOperations):
             deleted = skill_db.delete_skill(
                 skill_name, effective_tenant_id, updated_by=user_id
             )
-            if deleted and skill:
+            if deleted:
                 from management.services.tag.library import TagManagementService
 
                 TagManagementService.cleanup_resource_assignments(
                     effective_tenant_id, "skill", str(skill["skill_id"]), user_id or ""
                 )
             return deleted
+        except ForbiddenError:
+            raise
         except Exception as e:
             logger.error(f"Error deleting skill {skill_name}: {e}")
             raise SkillException(f"Failed to delete skill: {str(e)}") from e

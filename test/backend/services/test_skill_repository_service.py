@@ -5,6 +5,7 @@ from test.common.contract_stubs import install_shared_contract_stub
 import base64
 import sys
 import types
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -78,7 +79,9 @@ _skill_repo_db_mock.increment_skill_repository_downloads = MagicMock(return_valu
 _skill_repo_db_mock.insert_skill_repository_record = MagicMock(return_value=1)
 _skill_repo_db_mock.list_skill_repository_by_skill_ids = MagicMock(return_value=[])
 _skill_repo_db_mock.list_skill_repository_summaries = MagicMock()
+_skill_repo_db_mock.lock_skill_repository_source = MagicMock(return_value=True)
 _skill_repo_db_mock.reset_skill_repository_status = MagicMock(return_value=0)
+_skill_repo_db_mock.retire_inactive_skill_listings = MagicMock()
 _skill_repo_db_mock.update_skill_repository_by_id = MagicMock(return_value=1)
 _skill_repo_db_mock.update_skill_repository_status_by_id = MagicMock(return_value=1)
 sys.modules["management.db.skill.catalog"] = _skill_repo_db_mock
@@ -224,10 +227,14 @@ from contracts.constants.constants import EVENT_TYPE_REPOSITORY_REVIEW_PENDING, 
 def reset_notification_mocks(monkeypatch):
     monkeypatch.setattr(srs, "enrich_cas_usernames", MagicMock())
     _user_tenant_db_mock.get_user_email_map.return_value = {}
+    monkeypatch.setattr(srs, "get_db_session", lambda: nullcontext(_transaction))
+    monkeypatch.setattr(srs, "enrich_repository_identities", MagicMock())
     srs.create_repository_review_notification.reset_mock()
-    srs.create_repository_pending_review_notification.reset_mock()
     srs.deactivate_notifications.reset_mock()
     yield
+
+
+_transaction = object()
 
 
 def teardown_module():
@@ -247,6 +254,7 @@ def setup_function():
     _skill_repo_db_mock.increment_skill_repository_downloads.return_value = 1
     _skill_repo_db_mock.insert_skill_repository_record.return_value = 1
     _skill_repo_db_mock.list_skill_repository_by_skill_ids.return_value = []
+    _skill_repo_db_mock.lock_skill_repository_source.return_value = True
     _skill_repo_db_mock.reset_skill_repository_status.return_value = 0
     _skill_repo_db_mock.update_skill_repository_by_id.return_value = 1
     _skill_repo_db_mock.update_skill_repository_status_by_id.return_value = 1
@@ -348,6 +356,68 @@ def test_create_skill_repository_listing_does_not_repeat_pending_notification():
     assert service.save_submission.call_args.args[:4] == ("skill", 10, "tenant-1", "user-1")
     assert service.save_submission.call_args.args[5]["content"] == "note"
     assert service.save_submission.call_args.args[5]["skill_zip_base64"]
+
+
+def test_resubmission_keeps_inactive_listing_unchanged_until_approval():
+    _skill_repo_db_mock.get_skill_repository_by_skill_id.return_value = _repository_record(status="not_shared")
+    service = types.ModuleType("management.services.repository.reviews")
+    service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})
+
+    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
+        result = srs.create_skill_repository_listing_impl(
+            10, "tenant-1", "user-1", card_fields={"content": "fresh submission"}
+        )
+
+    assert result == {"review_id": "41", "repository_id": None}
+    assert service.save_submission.call_args.args[5]["content"] == "fresh submission"
+    _skill_repo_db_mock.get_skill_repository_by_skill_id.assert_not_called()
+    _skill_repo_db_mock.insert_skill_repository_record.assert_not_called()
+    _skill_repo_db_mock.update_skill_repository_by_id.assert_not_called()
+    _skill_repo_db_mock.retire_inactive_skill_listings.assert_not_called()
+
+
+def test_cannot_submit_after_source_skill_was_deleted():
+    _skill_repo_db_mock.lock_skill_repository_source.return_value = False
+
+    with pytest.raises(ValueError, match="Skill not found"):
+        srs.create_skill_repository_listing_impl(10, "tenant-1", "user-1")
+
+    _skill_repo_db_mock.get_skill_repository_by_skill_id.assert_not_called()
+    _skill_repo_db_mock.insert_skill_repository_record.assert_not_called()
+
+
+def test_cannot_approve_pending_listing_after_source_skill_was_deleted():
+    _user_tenant_db_mock.get_user_tenant_by_user_id.return_value = {"user_role": "ADMIN"}
+    _skill_repo_db_mock.lock_skill_repository_source.return_value = False
+    _skill_repo_db_mock.get_skill_repository_by_id_and_publisher.return_value = _repository_record(
+        status="pending_review"
+    )
+
+    with pytest.raises(ValueError, match="Skill not found"):
+        srs.update_skill_repository_status_impl(
+            skill_repository_id=1, status="shared", user_id="admin-1", tenant_id="tenant-1"
+        )
+
+    _skill_repo_db_mock.update_skill_repository_status_by_id.assert_not_called()
+    srs.create_repository_review_notification.assert_not_called()
+
+
+@pytest.mark.parametrize("source_active, kept_id", [(True, 1), (False, None)])
+def test_takedown_retires_or_keeps_slot_based_on_source(source_active, kept_id):
+    _skill_repo_db_mock.lock_skill_repository_source.return_value = source_active
+    _skill_repo_db_mock.get_skill_repository_by_id_and_publisher.side_effect = [
+        _repository_record(status="shared"), _repository_record(status="not_shared")
+    ]
+
+    result = srs.update_skill_repository_status_impl(
+        skill_repository_id=1, status="not_shared", user_id="user-1", tenant_id="tenant-1"
+    )
+
+    assert result["status"] == "not_shared"
+    assert _skill_repo_db_mock.update_skill_repository_status_by_id.call_args.kwargs["expected_status"] == "shared"
+    _skill_repo_db_mock.retire_inactive_skill_listings.assert_called_once_with(
+        10, "tenant-1", user_id="user-1", db_session=_transaction, keep_repository_id=kept_id
+    )
 
 
 def test_create_skill_repository_listing_does_not_overwrite_shared_record():
@@ -499,11 +569,13 @@ def test_install_skill_from_repository_delegates_atomic_source_and_count():
             tenant_id="tenant-1",
             user_id="user-1",
             target_name="Skill A Copy",
+            language="zh",
         )
 
     assert result["name"] == "Skill A Copy"
     assert result["source"] == "repository"
     assert create_kwargs["ingroup_permission"] == "READ_ONLY"
+    _skill_db_mock.get_skill_by_name.assert_not_called()
     assert create_kwargs["source_repository_id"] == 1
     # The import pipeline owns creation/source/count in one transaction.
     _skill_repo_db_mock.increment_skill_repository_downloads.assert_not_called()
@@ -834,26 +906,40 @@ def test_install_rejects_target_name_over_100_characters():
     _skill_repo_db_mock.increment_skill_repository_downloads.assert_not_called()
 
 
-def test_install_generates_copy_name_and_tolerates_download_count_failure():
+@pytest.mark.parametrize(
+    ("language", "target_name", "occupied_names", "expected_name"),
+    [
+        ("en", None, (), "Skill A"),
+        ("en", None, ("Skill A",), "Skill A Copy"),
+        ("en", "  ", ("Skill A", "Skill A Copy"), "Skill A Copy 2"),
+        ("zh", None, ("Skill A", "Skill A 副本"), "Skill A 副本 2"),
+    ],
+)
+def test_install_generates_copy_name_and_tolerates_download_count_failure(
+    language, target_name, occupied_names, expected_name
+):
     encoded_zip = base64.b64encode(b"zip").decode("ascii")
     _skill_repo_db_mock.get_skill_repository_by_id_and_publisher.return_value = {
         **_repository_record(status="shared"),
         "skill_zip_base64": encoded_zip,
     }
-    _skill_db_mock.get_skill_by_name.side_effect = [
-        {"skill_id": 1},
-        None,
-    ]
+    _skill_db_mock.get_skill_by_name.side_effect = (
+        lambda name, tenant_id: {"skill_id": 1} if name in occupied_names else None
+    )
     _skill_repo_db_mock.increment_skill_repository_downloads.return_value = 0
 
     result = srs.install_skill_from_repository_impl(
         skill_repository_id=1,
         tenant_id="tenant-1",
         user_id="user-1",
+        target_name=target_name,
+        language=language,
     )
 
-    assert result["name"] != "Skill A"
-    assert _skill_db_mock.get_skill_by_name.call_count == 2
+    assert result["name"] == expected_name
+    assert [call.args for call in _skill_db_mock.get_skill_by_name.call_args_list] == [
+        (name, "tenant-1") for name in (*occupied_names, expected_name)
+    ]
 
 
 def test_mine_list_validates_ownership_and_supports_padding():

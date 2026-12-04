@@ -130,6 +130,8 @@ export async function prepareControls(page: Page, histories: Array<Record<string
     if (path === "/api/agent/search_info") return json(state.draft);
     if (path === "/api/agent/update") return json({ status: "success", agent_id: 42 });
     if (path === "/api/agent/published_list") return json([{ ...state.draft, id: "42", current_version_no: 1 }]);
+    if (path === "/api/agent/published_list/page") return json({ items: [{ ...state.draft, agent_id: 42 }], total: 1 });
+    if (path === "/api/agent/42/published") return json({ ...state.draft, agent_id: 42, current_version_no: 1 });
     if (path === "/api/agent/check_name") return json([]);
     if (path === "/api/repository/skill/mine") return json({ items: [{ new_skill_padding: true }], pagination: { page: 1, page_size: 20, total: 1, total_pages: 1 }, counts: { all: 0, created: 0, others: 0 } });
     // Reuse established editor read fixtures without replacing the identity/model boundaries.
