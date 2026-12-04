@@ -31,6 +31,7 @@ def build_mcp_tool(row: dict) -> ToolConfig:
     return ToolConfig(
         class_name=row["class_name"], name=row["name"], description=row["description"],
         inputs=row["inputs"], output_type=row["output_type"], params=parameters, source="mcp", usage=row["usage"],
+        origin_name=row.get("origin_name"),
     )
 
 
