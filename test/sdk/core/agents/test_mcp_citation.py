@@ -211,6 +211,76 @@ def test_returns_none_without_observer():
 
 
 # ---------------------------------------------------------------------------
+# Result carrier unwrapping ({"result": ...} transport wrapper)
+# ---------------------------------------------------------------------------
+
+def test_annotates_json_string_result_carrier():
+    # Regression from the tianzhou-beta datacenter tool: the MCP adapter wraps
+    # the business JSON in a single-key {"result": "<JSON string>"} carrier,
+    # which previously escaped retrieval detection entirely.
+    observer = _RecordingObserver()
+    business = {"code": 200, "results": RAG_RESULTS}
+    carrier = json.dumps({"result": json.dumps(business)})
+    result = annotate_mcp_search_results(carrier, observer, "datacenter_tools__2")
+    assert result is not None
+    assert [item["index"] for item in json.loads(result)] == ["q1", "q2"]
+    assert len(observer.messages) == 1
+    reported = json.loads(observer.messages[0][2])
+    assert reported[0]["tool_sign"] == "q"
+    assert reported[0]["cite_index"] == 1
+    assert reported[0]["title"] == "Deployment guide"
+    # Object-valued carriers are unwrapped the same way.
+    observer = _RecordingObserver()
+    object_carrier = json.dumps({"result": business})
+    result = annotate_mcp_search_results(object_carrier, observer, "datacenter")
+    assert result is not None
+    assert [item["index"] for item in json.loads(result)] == ["q1", "q2"]
+
+
+def test_annotates_nested_result_carrier():
+    # Up to two nested carrier levels are unwrapped before detection.
+    observer = _RecordingObserver()
+    business = json.dumps({"code": 200, "results": RAG_RESULTS})
+    nested = json.dumps({"result": json.dumps({"result": business})})
+    result = annotate_mcp_search_results(nested, observer, "datacenter")
+    assert result is not None
+    assert [item["index"] for item in json.loads(result)] == ["q1", "q2"]
+    reported = json.loads(observer.messages[0][2])
+    assert [item["title"] for item in reported] == [
+        "Deployment guide",
+        "Troubleshooting handbook",
+    ]
+
+
+def test_passes_through_plain_text_result_carrier():
+    # A carrier whose value is not JSON keeps the payload untouched, so plain
+    # transport text is never mistaken for a retrieval result.
+    observer = _RecordingObserver()
+    carrier = json.dumps({"result": "plain text, not json"})
+    assert annotate_mcp_search_results(carrier, observer) is None
+    assert observer.messages == []
+
+
+def test_passes_through_multi_key_result_payload():
+    # Only a sole "result" key marks a carrier; a business payload that merely
+    # carries a "result" field among others is never misinterpreted.
+    observer = _RecordingObserver()
+    payload = {"result": [{"id": 1}], "status": "ok"}
+    assert annotate_mcp_search_results(json.dumps(payload), observer) is None
+    assert observer.messages == []
+
+
+def test_passes_through_non_retrieval_list_inside_carrier():
+    # The carrier is unwrapped, but retrieval shape checks still apply to the
+    # decoded business payload before any annotation happens.
+    observer = _RecordingObserver()
+    business = {"results": [{"name": "stub entry", "content": "short"}]}
+    carrier = json.dumps({"result": json.dumps(business)})
+    assert annotate_mcp_search_results(carrier, observer) is None
+    assert observer.messages == []
+
+
+# ---------------------------------------------------------------------------
 # Field mapping onto the unified search result message
 # ---------------------------------------------------------------------------
 
