@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-662-rows",
+  "revision": "generated-661-rows",
   "routes": [
     {
       "method": "GET",
@@ -3782,17 +3782,6 @@
       "target": "management",
       "source": "backend/management/api/model/model_managment.py",
       "route_id": "route-7d1c4d07cb2b4753",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/monitoring/models",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/monitoring/monitoring.py",
-      "route_id": "route-5263388f2499cb1c",
       "credential_kinds": [
         "session"
       ]
