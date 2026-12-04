@@ -6,7 +6,6 @@ import { useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { conversationService } from "@/services/conversationService";
 import type { ConversationDetailReader } from "@/types/conversation";
-import { withBasePath } from "@/lib/basePath";
 import log from "@/lib/logger";
 
 /** Keep ordinary Agent and Workbench history links on their owning page. */
@@ -33,10 +32,11 @@ export function useConversationRouteGuard(
           : "agent_chat";
         if (actual === expected) return;
         const route = actual === "workbench" ? "workbench" : "newchat";
+        // Pass an app-internal path: the Next.js router prepends the configured
+        // basePath itself, so a manual withBasePath here would double it under
+        // subpath deployments (e.g. /nexent/nexent/zh/workbench -> 404).
         router.replace(
-          withBasePath(
-            `/${locale}/${route}${window.location.search}${window.location.hash}`
-          )
+          `/${locale}/${route}${window.location.search}${window.location.hash}`
         );
       })
       .catch((error) =>
