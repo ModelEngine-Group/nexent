@@ -4634,6 +4634,34 @@ def test_runtime_rejects_unavailable_bound_mcp_server(records):
         mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
 
 
+@pytest.mark.parametrize(("records", "usage", "match"), [
+    (
+        [
+            {"mcp_id": 7, "mcp_name": "fixture", "mcp_server": "https://fixture.invalid/mcp",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+            {"mcp_id": 9, "mcp_name": "fixture-clone", "mcp_server": "https://fixture.invalid/mcp",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+        ],
+        "fixture",
+        r"'fixture-clone' \(id 9\)",
+    ),
+    (
+        [
+            {"mcp_id": 7, "mcp_name": "fixture", "mcp_server": "",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+        ],
+        "fixture",
+        "without a server URL",
+    ),
+])
+def test_runtime_reports_self_describing_mcp_endpoint_ambiguity(records, usage, match):
+    # Regression: the ambiguity guard used to raise a bare "Ambiguous MCP
+    # endpoint" ValueError; each failure mode now names the offending
+    # registration so operators can locate and delete the duplicate record.
+    with pytest.raises(ValueError, match=match):
+        mcp_execution.select_mcp_server(records, usage, "tenant-a")
+
+
 class TestJoinMinioFileDescriptionToQuery:
     """Tests for the join_minio_file_description_to_query function"""
 
