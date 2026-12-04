@@ -261,6 +261,15 @@ def test_passes_through_plain_text_result_carrier():
     assert observer.messages == []
 
 
+def test_passes_through_scalar_result_carrier():
+    # A carrier whose value is neither a JSON string nor a container keeps the
+    # payload untouched, so scalar transport values are never annotated.
+    observer = _RecordingObserver()
+    carrier = json.dumps({"result": 42})
+    assert annotate_mcp_search_results(carrier, observer) is None
+    assert observer.messages == []
+
+
 def test_passes_through_multi_key_result_payload():
     # Only a sole "result" key marks a carrier; a business payload that merely
     # carries a "result" field among others is never misinterpreted.
