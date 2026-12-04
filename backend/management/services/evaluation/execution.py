@@ -4,9 +4,14 @@ from typing import Any
 
 from contracts.agentos import ChatMessage, EvaluationAgentRun
 from contracts.errors.codes import ErrorCode
-from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
+from contracts.constants.constants import DEFAULT_PASS_THRESHOLD, LANGUAGE
 from contracts.evaluation import EvalCaseStatus, EvalPassStatus, EvalRunStatus
-from contracts.errors.exceptions import AppException, RuntimeUpstreamError
+from contracts.errors.exceptions import (
+    AppException,
+    RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError,
+    RuntimeUpstreamError,
+)
 
 import adapters.jiuwen_sdk_adapter as adapter
 import asyncio
@@ -67,6 +72,99 @@ def _runtime_upstream_detail(exc: "RuntimeUpstreamError") -> str:
     else:
         text = str(content or "")
     return f"HTTP {exc.status_code}: {text[:300]}".strip()
+
+
+def _no_set_failure_message(
+    exc: Exception,
+    *,
+    language: str,
+    model_display: str | None = None,
+    stage: str = "generation",
+) -> str:
+    """Render a bilingual, actionable failure message for a no-set run.
+
+    ``stage="generation"`` classifies AI query-generation failures (the model
+    invocation segment); ``stage="setup"`` renders the stage-neutral fallback
+    for later setup failures. Full exception details stay in the server logs
+    via ``logger.exception`` at the call sites; the persisted message keeps
+    only a compact detail excerpt for the fallback shapes.
+    """
+    is_zh = language == LANGUAGE["ZH"]
+    model_note_zh = f"，模型：{model_display}" if model_display else ""
+    model_note_en = f", model: {model_display}" if model_display else ""
+    model_502_zh = f"（模型：{model_display}）" if model_display else ""
+    model_502_en = f" (model: {model_display})" if model_display else ""
+    if stage == "generation":
+        if isinstance(exc, RuntimeServiceTimeoutError):
+            if is_zh:
+                return (
+                    f"AI 生成测试问题失败：等待模型响应超时（上限 180 秒{model_note_zh}）。"
+                    "请检查模型服务负载或更换响应更快的模型后重试。"
+                )
+            return (
+                f"AI query generation failed: timed out waiting for the model "
+                f"(180s limit{model_note_en}). Check the model service load or "
+                "switch to a faster model, then retry."
+            )
+        if isinstance(exc, RuntimeUpstreamError) and exc.status_code == 502:
+            content = getattr(exc, "content", b"")
+            if isinstance(content, (bytes, bytearray)):
+                content = content.decode("utf-8", "replace")
+            if "MODEL_REQUEST_FAILED" in str(content or ""):
+                if is_zh:
+                    return (
+                        f"AI 生成测试问题失败：模型服务调用失败{model_502_zh}。"
+                        "请检查该模型的服务状态、地址与密钥配置后重试，或更换生成模型。"
+                    )
+                return (
+                    f"AI query generation failed: model service call failed"
+                    f"{model_502_en}. Check the model service status, "
+                    "endpoint and API key, or switch the generation model, then retry."
+                )
+        if isinstance(exc, RuntimeServiceUnavailableError):
+            if is_zh:
+                return (
+                    "AI 生成测试问题失败：无法连接运行时服务，"
+                    "请联系管理员检查 Runtime 服务状态。"
+                )
+            return (
+                "AI query generation failed: the runtime service is unreachable. "
+                "Ask an administrator to check the Runtime service."
+            )
+        if isinstance(exc, AppException):
+            code = getattr(exc, "error_code", None)
+            if code == ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_FORMAT:
+                if is_zh:
+                    return "AI 生成测试问题失败：模型返回格式异常，请重试或更换模型。"
+                return (
+                    "AI query generation failed: the model returned an unexpected "
+                    "format. Retry or switch the model."
+                )
+            if code == ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_EMPTY:
+                if is_zh:
+                    return "AI 生成测试问题失败：AI 未生成有效测试问题，请重试或更换模型。"
+                return (
+                    "AI query generation failed: the model produced no valid test "
+                    "queries. Retry or switch the model."
+                )
+        if is_zh:
+            return (
+                "AI 生成测试问题失败："
+                f"{type(exc).__name__}: {str(exc)[:150]}（详情见服务端日志）。"
+            )
+        return (
+            "AI query generation failed: "
+            f"{type(exc).__name__}: {str(exc)[:150]} (see server logs for details)."
+        )
+    if is_zh:
+        return (
+            "无评测集评测启动失败："
+            f"{type(exc).__name__}: {str(exc)[:150]}（详情见服务端日志）。"
+        )
+    return (
+        "No-set evaluation setup failed: "
+        f"{type(exc).__name__}: {str(exc)[:150]} (see server logs for details)."
+    )
 
 
 def _generate_friendly_error_message(
@@ -372,6 +470,7 @@ def _setup_no_set_and_execute(
     try:
         # Resolve a suitable LLM model for query generation
         gen_model_id = judge_model_id
+        gen_model_display = None
         try:
             with get_db_session() as gs:
                 models = (
@@ -392,18 +491,47 @@ def _setup_no_set_and_execute(
                     )
                     if llm_models:
                         gen_model_id = llm_models[0].model_id
+                gen_model_display = next(
+                    (
+                        getattr(m, "display_name", None) or getattr(m, "model_name", None)
+                        for m in models
+                        if m.model_id == gen_model_id
+                    ),
+                    None,
+                )
         except Exception as exc:
             logger.warning("Model fallback check failed: %s", exc)
 
         # AI generates test queries
-        queries = _generate_test_queries(
-            agent_id=agent_id,
-            tenant_id=tenant_id,
-            model_id=gen_model_id,
-            query_count=query_count,
-            language=language,
-            user_id=user_id,
-        )
+        try:
+            queries = _generate_test_queries(
+                agent_id=agent_id,
+                tenant_id=tenant_id,
+                model_id=gen_model_id,
+                query_count=query_count,
+                language=language,
+                user_id=user_id,
+            )
+        except Exception as exc:
+            # Classify the generation failure into a bilingual, actionable
+            # message; the full traceback stays in the server log only.
+            message = _no_set_failure_message(
+                exc, language=language, model_display=gen_model_display
+            )
+            logger.exception(
+                "No-set query generation failed for run %d: %s",
+                agent_evaluation_id,
+                message,
+            )
+            update_agent_evaluation_status(
+                agent_evaluation_id=agent_evaluation_id,
+                tenant_id=tenant_id,
+                status=EvalRunStatus.FAILED,
+                error_message=message[:500],
+                updated_by=user_id,
+                expected_status=EvalRunStatus.PENDING,
+            )
+            return
 
         # Create virtual evaluation set
         timestamp = datetime.now().strftime("%m-%d %H:%M")
@@ -455,11 +583,12 @@ def _setup_no_set_and_execute(
         )
     except Exception as exc:
         logger.exception("No-set setup failed for run %d", agent_evaluation_id)
+        message = _no_set_failure_message(exc, language=language, stage="setup")
         update_agent_evaluation_status(
             agent_evaluation_id=agent_evaluation_id,
             tenant_id=tenant_id,
             status=EvalRunStatus.FAILED,
-            error_message=f"Failed to generate test queries: {type(exc).__name__}: {exc}"[:500],
+            error_message=message[:500],
             updated_by=user_id,
             expected_status=EvalRunStatus.PENDING,
         )
