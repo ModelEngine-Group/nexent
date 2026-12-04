@@ -2305,6 +2305,34 @@ class TestGenerateTestQueries:
             == service_module.ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_FAILED
         )
 
+    @pytest.mark.parametrize("error_name", ["upstream", "timeout", "unavailable"])
+    def test_runtime_transport_errors_propagate_unwrapped(self, service_module, monkeypatch, error_name):
+        # Runtime transport failures must keep their type so the orchestrator
+        # can classify them into a user-facing message; AppException masking
+        # would discard the status/body contract.
+        from contracts.errors.exceptions import (
+            RuntimeServiceTimeoutError,
+            RuntimeServiceUnavailableError,
+            RuntimeUpstreamError,
+        )
+
+        errors = {
+            "upstream": RuntimeUpstreamError(502, b'{"code":"MODEL_REQUEST_FAILED"}', {}),
+            "timeout": RuntimeServiceTimeoutError("AgentOS request timed out"),
+            "unavailable": RuntimeServiceUnavailableError("Runtime service is unavailable"),
+        }
+        exc = errors[error_name]
+        profile_utils = sys.modules["management.services.agent.profile"]
+        set_import_attribute(monkeypatch, profile_utils, "fetch_agent_profile", MagicMock(return_value=self._profile()))
+        set_import_attribute(monkeypatch,
+            service_module,
+            "invoke_chat_prompt_in_worker",
+            MagicMock(side_effect=exc),
+        )
+        with pytest.raises(type(exc)) as excinfo:
+            service_module._generate_test_queries(1, "t1", 99, user_id="u1")
+        assert excinfo.value is exc
+
     def test_no_valid_queries_raises(self, service_module, monkeypatch):
         from contracts.errors.exceptions import AppException
         profile_utils = sys.modules["management.services.agent.profile"]
@@ -2574,11 +2602,15 @@ class _FakeEvalSession:
         return False
 
 
-def _make_eval_model(mid, mtype, window=4096):
+def _make_eval_model(mid, mtype, window=4096, display=None, name=None):
     m = MagicMock()
     m.model_id = mid
     m.model_type = mtype
     m.context_window_tokens = window
+    # Keep model-name resolution deterministic: an auto-created MagicMock
+    # attribute would stringify into failure messages instead of None.
+    m.display_name = display
+    m.model_name = name
     return m
 
 
@@ -2664,11 +2696,110 @@ class TestSetupNoSetAndExecute:
         service_module._setup_no_set_and_execute("t1", "u1", 1, 2, 99, [1], {}, 5, "zh", 10)
         kw = service_module.update_agent_evaluation_status.call_args.kwargs
         assert kw["status"] == service_module.EvalRunStatus.FAILED
-        # The fixed generic string is now suffixed with the actual failure so
-        # the UI can show a real reason instead of "no-error failure".
-        assert kw["error_message"].startswith("Failed to generate test queries")
+        # The generic generation failure keeps a compact exception detail for
+        # support while leading with a readable bilingual sentence.
+        assert kw["error_message"].startswith("AI 生成测试问题失败")
         assert "RuntimeError" in kw["error_message"]
         assert "llm down" in kw["error_message"]
+
+    def test_timeout_failure_persists_bilingual_zh_message(self, service_module):
+        from contracts.errors.exceptions import RuntimeServiceTimeoutError
+
+        self._wire(service_module, models=[_make_eval_model(99, "llm", display="裁判模型A")])
+        bind_import_attribute(service_module, 'update_agent_evaluation_status', MagicMock())
+        service_module._generate_test_queries.side_effect = RuntimeServiceTimeoutError(
+            "AgentOS request timed out"
+        )
+        service_module._setup_no_set_and_execute("t1", "u1", 1, 2, 99, [1], {}, 5, "zh", 10)
+        kw = service_module.update_agent_evaluation_status.call_args.kwargs
+        assert kw["status"] == service_module.EvalRunStatus.FAILED
+        assert kw["expected_status"] == service_module.EvalRunStatus.PENDING
+        assert "等待模型响应超时" in kw["error_message"]
+        assert "180 秒" in kw["error_message"]
+        assert "模型：裁判模型A" in kw["error_message"]
+        # Internal class/transport names stay out of the user-facing message.
+        assert "RuntimeServiceTimeoutError" not in kw["error_message"]
+        assert "AgentOS" not in kw["error_message"]
+
+    def test_timeout_failure_persists_english_message(self, service_module):
+        from contracts.errors.exceptions import RuntimeServiceTimeoutError
+
+        self._wire(service_module, models=[_make_eval_model(99, "llm", display="JudgeLLM")])
+        bind_import_attribute(service_module, 'update_agent_evaluation_status', MagicMock())
+        service_module._generate_test_queries.side_effect = RuntimeServiceTimeoutError(
+            "AgentOS request timed out"
+        )
+        service_module._setup_no_set_and_execute("t1", "u1", 1, 2, 99, [1], {}, 5, "en", 10)
+        kw = service_module.update_agent_evaluation_status.call_args.kwargs
+        assert kw["status"] == service_module.EvalRunStatus.FAILED
+        assert "timed out waiting for the model" in kw["error_message"]
+        assert "180s limit" in kw["error_message"]
+        assert "model: JudgeLLM" in kw["error_message"]
+        assert "超时" not in kw["error_message"]
+
+    def test_provider_502_failure_persists_model_failure_message(self, service_module):
+        from contracts.errors.exceptions import RuntimeUpstreamError
+
+        self._wire(service_module, models=[_make_eval_model(99, "llm", display="裁判模型A")])
+        bind_import_attribute(service_module, 'update_agent_evaluation_status', MagicMock())
+        service_module._generate_test_queries.side_effect = RuntimeUpstreamError(
+            502, b'{"code":"MODEL_REQUEST_FAILED"}', {}
+        )
+        service_module._setup_no_set_and_execute("t1", "u1", 1, 2, 99, [1], {}, 5, "zh", 10)
+        kw = service_module.update_agent_evaluation_status.call_args.kwargs
+        assert kw["status"] == service_module.EvalRunStatus.FAILED
+        assert "模型服务调用失败" in kw["error_message"]
+        assert "模型：裁判模型A" in kw["error_message"]
+        # The masked upstream status/body stays out of the user-facing message.
+        assert "HTTP 502" not in kw["error_message"]
+        assert "MODEL_REQUEST_FAILED" not in kw["error_message"]
+
+    def test_provider_502_message_uses_fallback_generation_model_name(self, service_module):
+        from contracts.errors.exceptions import RuntimeUpstreamError
+
+        models = [
+            _make_eval_model(99, "embedding", display="裁判嵌入"),
+            _make_eval_model(5, "llm", display="最新LLM"),
+        ]
+        self._wire(service_module, models=models)
+        bind_import_attribute(service_module, 'update_agent_evaluation_status', MagicMock())
+        service_module._generate_test_queries.side_effect = RuntimeUpstreamError(
+            502, b'{"code":"MODEL_REQUEST_FAILED"}', {}
+        )
+        service_module._setup_no_set_and_execute("t1", "u1", 1, 2, 99, [1], {}, 5, "zh", 10)
+        kw = service_module.update_agent_evaluation_status.call_args.kwargs
+        # The generation model (newest tenant LLM) is named, not the judge.
+        assert "模型：最新LLM" in kw["error_message"]
+        assert "裁判嵌入" not in kw["error_message"]
+
+    def test_timeout_message_omits_model_name_when_unresolved(self, service_module):
+        from contracts.errors.exceptions import RuntimeServiceTimeoutError
+
+        self._wire(service_module, models=[_make_eval_model(99, "llm", display=None, name=None)])
+        bind_import_attribute(service_module, 'update_agent_evaluation_status', MagicMock())
+        service_module._generate_test_queries.side_effect = RuntimeServiceTimeoutError(
+            "AgentOS request timed out"
+        )
+        service_module._setup_no_set_and_execute("t1", "u1", 1, 2, 99, [1], {}, 5, "zh", 10)
+        kw = service_module.update_agent_evaluation_status.call_args.kwargs
+        assert "等待模型响应超时" in kw["error_message"]
+        # Unresolvable model name degrades gracefully instead of leaking a placeholder.
+        assert "模型：" not in kw["error_message"]
+        assert "None" not in kw["error_message"]
+
+    def test_runtime_unavailable_failure_persists_unreachable_message(self, service_module):
+        from contracts.errors.exceptions import RuntimeServiceUnavailableError
+
+        self._wire(service_module, models=[_make_eval_model(99, "llm")])
+        bind_import_attribute(service_module, 'update_agent_evaluation_status', MagicMock())
+        service_module._generate_test_queries.side_effect = RuntimeServiceUnavailableError(
+            "Runtime service is unavailable"
+        )
+        service_module._setup_no_set_and_execute("t1", "u1", 1, 2, 99, [1], {}, 5, "zh", 10)
+        kw = service_module.update_agent_evaluation_status.call_args.kwargs
+        assert kw["status"] == service_module.EvalRunStatus.FAILED
+        assert "无法连接运行时服务" in kw["error_message"]
+        assert "Runtime service is unavailable" not in kw["error_message"]
 
     def test_submission_failure_keeps_generated_cases_available_for_redispatch(self, service_module):
         from management.services.evaluation.dispatch import EvaluationSubmissionError

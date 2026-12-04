@@ -25,6 +25,7 @@ from contracts.model_administration import (
 )
 from infrastructure.rdb.model_records import deactivate_tenant_models, get_model_by_model_id
 from nexent.core.concurrency import run_blocking
+from nexent.core.model_errors import model_error_diagnostics
 from runtime.model import health, registry
 
 logger = logging.getLogger(__name__)
@@ -99,7 +100,17 @@ def _endpoint(schema, call, *, request_aware=False):
         except ModelProviderError as exc:
             return JSONResponse({"code": "MODEL_PROVIDER_ERROR"}, status_code=exc.upstream_status)
         except Exception as exc:
-            logger.warning("AgentOS model administration failed (%s)", type(exc).__name__)
+            # Provider failures can contain credentials, prompts or connection
+            # details; redact recognizable secrets before logging the detail.
+            diagnostics = model_error_diagnostics(exc)
+            logger.warning(
+                "AgentOS model administration failed operation=%s model_id=%s tenant=%s error_type=%s detail=%s",
+                request.url.path,
+                getattr(payload, "model_id", None),
+                getattr(actor, "tenant_id", None),
+                type(exc).__name__,
+                str(diagnostics.get("error_message", ""))[:500],
+            )
             return JSONResponse({"code": "MODEL_REQUEST_FAILED"}, status_code=502)
         return {"result": jsonable_encoder(_safe_result(result))}
 
