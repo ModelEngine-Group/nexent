@@ -29,13 +29,13 @@ feature:
   - rule_id: F-173-RULE-08
     description: nexent-web 在生产环境以 Nginx 提供静态页面和同源代理。根路径和构建时指定的子路径均保留浏览器路由、会话、流式协议和公开资源的原有行为，直连 Gateway 的调用方沿用原生协议。
   - rule_id: F-173-RULE-09
-    description: 静态 Web 固定使用 TCP 3000。disabled 只公开 HTTP；self-signed 和 custom 由 Web 容器内的 Nginx 加载相应证书，只公开 HTTPS。Docker 只映射 3000 到容器 3000。Kubernetes 的 Pod、Service 及目标端口均为 3000，LoadBalancer 或等效四层转发将所选协议原样送达 Web。切换先释放旧协议，HTTPS 证书无效时启动失败。当前离线包可独立完成全新安装和同版本重复部署。
+    description: 静态 Web 在 IPv4 和 IPv6 上都使用 TCP 3000。disabled 只公开 HTTP；self-signed 和 custom 由 Web 容器内的 Nginx 加载相应证书，只公开 HTTPS。Docker 只映射 3000 到容器 3000。Kubernetes 的 Pod、Service 及目标端口均为 3000，LoadBalancer 或等效四层转发将所选协议原样送达 Web。切换先释放旧协议，HTTPS 证书无效时启动失败。当前离线包可独立完成全新安装和同版本重复部署。
   - rule_id: F-173-RULE-10
     description: Helm 的 Web Pod 在 HTTP 和 HTTPS 模式下均将访问日志、归档和轮转状态写入应用日志卷。使用同一日志卷的新 Pod 可继续读取已有访问日志。
   - rule_id: F-173-RULE-11
     description: Nginx 将 crit 及以上错误同时写入标准错误和 Web 持久日志目录。错误日志沿用既有轮转参数，独立于访问日志轮转。
   - rule_id: F-173-RULE-12
-    description: Nginx 的访问日志和错误日志中的 4xx、5xx 请求记录均显示站点相对路径。已知路由中的动态参数和附件名使用固定占位符，其他路径显示实际值。日志省略查询参数和认证头。
+    description: Nginx 的访问日志和错误日志中的 4xx、5xx 请求记录均显示站点相对路径。路径中的分享令牌和邀请码使用固定占位符，会话 ID、资源 ID 和附件名等普通值保留。日志省略查询参数和认证头。
   - rule_id: F-173-RULE-13
     description: Web 的 crond 诊断及日志轮转任务输出仅写入持久化文件 nexent_web_crond.log。该文件使用 Web 的日志轮转参数独立轮转，替换容器后可继续读取记录和归档。
   required_test_stages: []

@@ -5,7 +5,6 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { nginxAccessMap } from "../scripts/nginx-access-paths.mjs";
 import {
   collectPages,
   nginxMaps,
@@ -112,45 +111,4 @@ test("locale selection prioritizes a complete cookie value and the first languag
   assert.equal(requestLocale("NEXT_LOCALE=invalid", "en-GB,zh"), "en");
   assert.equal(requestLocale("XXXNEXT_LOCALE=en", "ja,en"), "zh");
   assert.equal(requestLocale(undefined, undefined), "zh");
-});
-
-test("access logs redact dynamic route parameters and preserve other paths", () => {
-  const map = nginxAccessMap(pages, [
-    { path: "/api/conversation/{id}" },
-    { path: "/api/conversation/list" },
-    { path: "/api/file/download/{object_name:path}" },
-    { path: "/api/skill/{id:int}" },
-    { path: "/api/configuration/a-very-long-public-operation-name" },
-  ]);
-  assert.ok(map.includes("default $nexent_log_original_path;"));
-  assert.ok(
-    map.includes('"~^(?<log_original_path>[^?]+)" $log_original_path;')
-  );
-  assert.ok(
-    map.includes('"/api/conversation/list" $nexent_log_original_path;')
-  );
-  assert.ok(
-    map.includes('"~^/api/conversation/[^/]+$" "/api/conversation/{id}";')
-  );
-  assert.ok(
-    map.includes(
-      '"~^/api/file/download/.*$" "/api/file/download/{object_name}";'
-    )
-  );
-  assert.ok(map.includes('"~^/api/skill/[0-9]+$" "/api/skill/{id}";'));
-  assert.ok(map.includes('"~^/en/share/[^/]+$" "/en/share/{shareId}";'));
-  assert.ok(
-    map.includes(
-      '"/api/configuration/a-very-long-public-operation-name" $nexent_log_original_path;'
-    )
-  );
-  assert.ok(
-    map.includes('"~^/nexent/attachments/.*$" "/nexent/attachments/{object}";')
-  );
-  assert.ok(!map.includes("/assets/"));
-  assert.ok(!map.includes("$request_uri"));
-  assert.throws(
-    () => nginxAccessMap([], [{ path: "/api/$unsafe" }]),
-    /Invalid access log route/
-  );
 });

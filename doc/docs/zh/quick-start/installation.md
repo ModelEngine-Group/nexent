@@ -244,7 +244,7 @@ Docker 部署将数据库、对象存储和原始轨迹保存到宿主机目录�
 
 Nginx 将访问日志写入标准输出，将 `crit` 及以上错误写入标准错误。Compose 在宿主机的 `${ROOT_DIR}/logs/web/` 中保存 `nexent_web.log`、`nexent_web_error.log` 和 `nexent_web_crond.log`。crond 诊断和轮转任务输出只写入 `nexent_web_crond.log`。各文件独立轮转，容器重建后仍保留日志、归档和轮转状态。
 
-Web 访问日志以本地时间开头（`YYYY/MM/DD HH:MM:SS`），随后是相对于站点根目录的请求路径。已知路由参数和附件名使用占位符，例如 `/api/conversation/{conversation_id}`。其他路径保留实际值，包括返回 304 的静态文件和返回 404 的未知路径。日志省略查询参数。错误日志也以相同格式记录返回 4xx 或 5xx 的请求。
+Web 访问日志以本地时间开头（`YYYY/MM/DD HH:MM:SS`），随后是相对于站点根目录的请求路径。路径中的分享令牌和邀请码使用占位符，例如 `/api/share/{share_token}/assets/123/download`。会话 ID、资产 ID、附件名及其他普通路径值保留原样，包括返回 304 的静态文件和返回 404 的未知路径。日志省略查询参数。错误日志也以相同格式记录返回 4xx 或 5xx 的请求。
 
 Web 和 Gateway 共用 `deploy/env/.env` 中的文件日志轮转参数。修改后重新部署即可生效。
 

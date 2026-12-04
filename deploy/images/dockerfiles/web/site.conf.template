@@ -1,4 +1,3 @@
-map_hash_bucket_size 128;
 include /etc/nexent-web/build/pages.map;
 
 upstream nexent_gateway { server nexent-gateway:5013; }
@@ -18,7 +17,30 @@ map $request_uri $nexent_relative_request {
     ~^${WEB_PREFIX}(?<raw_suffix>/.*)$ $raw_suffix;
     ~^${WEB_PREFIX}(?<raw_query>\?.*)?$ /$raw_query;
 }
-include /etc/nexent-web/build/access-paths.map;
+
+# Keep request path encoding in logs and omit the query string.
+map $nexent_relative_request $nexent_log_original_path {
+    default -;
+    "~^(?<log_original_path>[^?]+)" $log_original_path;
+}
+map $nexent_site_path $nexent_log_normalized_path {
+    default $nexent_site_path;
+    '' $nexent_public_path;
+}
+# Prefer the original path at credential endpoints so adjacent path values keep their encoding.
+map $nexent_log_original_path $nexent_log_match_path {
+    default $nexent_log_normalized_path;
+    ~^/(?:(?:(?:zh|en)/)?share|api/(?:share|invitations))/ $nexent_log_original_path;
+}
+map "$request_method:$nexent_log_match_path" $nexent_log_path {
+    default $nexent_log_original_path;
+    ~^(?:GET|HEAD):/api/invitations/list/?$ $nexent_log_original_path;
+    ~^[^:]+:/api/share/conversation/[^/]+/?$ $nexent_log_original_path;
+    "~^[^:]+:(?<log_page_share>/(?:(?:zh|en)/)?share)/[^/]+(?<log_page_tail>/[^[:space:]]*)?" "$log_page_share/{shareId}$log_page_tail";
+    "~^[^:]+:/api/share/[^/]+(?<log_share_tail>/[^[:space:]]*)?" "/api/share/{share_token}$log_share_tail";
+    "~^[^:]+:/api/invitations/[^/]+(?<log_invite_tail>/[^[:space:]]*)?" "/api/invitations/{invitation_code}$log_invite_tail";
+}
+
 map $http_accept_language $browser_locale {
     default zh;
     ~*^\s*en en;
@@ -63,7 +85,8 @@ error_log /dev/stderr crit;
 error_log /mnt/nexent-data/logs/web/nexent_web_error.log crit;
 
 server {
-    listen 3000${WEB_LISTEN_SSL};
+    listen 0.0.0.0:3000${WEB_LISTEN_SSL};
+    listen [::]:3000${WEB_LISTEN_SSL};
     ${WEB_TLS_CONFIG}
     server_tokens off;
     root /opt/web;

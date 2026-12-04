@@ -106,10 +106,10 @@ def test_protocol_selection_only_changes_tls_on_port_3000(render, mode):
     conf = render(NEXENT_HTTPS_MODE=mode)
     listeners = [line.strip() for line in conf.splitlines() if line.strip().startswith("listen ")]
     if mode == "disabled":
-        assert listeners == ["listen 3000;"]
+        assert listeners == ["listen 0.0.0.0:3000;", "listen [::]:3000;"]
         assert "ssl_certificate " not in conf and "ssl_certificate_key " not in conf
     else:
-        assert listeners == ["listen 3000 ssl;"]
+        assert listeners == ["listen 0.0.0.0:3000 ssl;", "listen [::]:3000 ssl;"]
         assert "ssl_certificate /etc/nginx/ssl/server.pem;" in conf
         assert "ssl_certificate_key /etc/nginx/ssl/server.key;" in conf
         assert "ssl_protocols TLSv1.2 TLSv1.3;" in conf
@@ -169,7 +169,10 @@ def test_file_log_location_cannot_be_overridden(render, tmp_path):
 
 def test_access_log_records_the_sanitized_path_second(render):
     conf = render()
-    assert "include /etc/nexent-web/build/access-paths.map;" in conf
+    assert '"~^(?<log_original_path>[^?]+)" $log_original_path;' in conf
+    assert "default $nexent_log_original_path;" in conf
+    assert "{shareId}" in conf and "{share_token}" in conf and "{invitation_code}" in conf
+    assert "{conversation_id}" not in conf and "{asset_id}" not in conf and "{object}" not in conf
     log_format, = (line for line in conf.splitlines() if line.startswith("log_format web "))
     assert log_format == (
         "log_format web '$nexent_log_timestamp $nexent_log_path $request_method $status "

@@ -24,7 +24,7 @@ change:
     - 浏览器登录、刷新、退出、OAuth 待绑定和 CAS 回调的状态与脱敏，Cookie 属性、会话代次及错误结果；原生 SDK 客户端凭据/JSON 和 Gateway 签名鉴权不变。
     - 合并 develop 后，浏览器修改密码沿用当前会话范围并更新 HttpOnly Cookie，响应只包含过期时间。错误响应不替换 Cookie，原生请求继续收到原有的会话 JSON。
     - 双语配置和品牌图片共用公开读取入口，旧图片和配置地址内部转发并保留版本查询。覆盖上传权限和限制、失败不发布、原子版本读取、no-store 与 HEAD。
-    - 两份 Compose 清单只发布 3000 对 3000；Helm 渲染的工作负载、Service 和探针使用 3000 及选定协议。无证书的 HTTP 可启动，无效证书的内置 HTTPS 启动失败。旧端口参数不得再生成次要 Web 入口。
+    - Nginx 在 IPv4 和 IPv6 上监听同一种协议的 3000 端口。两份 Compose 清单只发布 3000 对 3000，Helm 的工作负载、Service 和探针使用 3000 及选定协议。无证书的 HTTP 可启动，无效证书的内置 HTTPS 启动失败。旧端口参数不得再生成次要 Web 入口。
     - Web 将访问日志写入标准输出和固定文件 /mnt/nexent-data/logs/web/nexent_web.log，按 LOG_ROTATION_INTERVAL、LOG_MAX_BYTES 和 LOG_BACKUP_COUNT 生成容器内轮转规则与定时任务，校验默认值、覆盖值及无效输入。
     test_selectors:
     - frontend/tests/staticPages.test.mjs

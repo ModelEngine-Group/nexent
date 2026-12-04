@@ -49,13 +49,18 @@ def server_fingerprint(host, port):
 def assert_redacted_access_paths(client, origin, identifier):
     samples = {
         "/zh/share/private-share-value": "/zh/share/{shareId}",
-        "/share/private-share-value/extra": "/share/{shareId}",
-        "/api/share/private-api-share-value/assets/private-asset-id/download": "/api/share/{share_token}/assets/{asset_id}/download",
-        "/api/conversation/private-conversation-value/": "/api/conversation/{conversation_id}",
+        "/share/private-share-value/extra": "/share/{shareId}/extra",
+        "/en/%73hare/private-encoded-share-value": "/en/share/{shareId}",
+        "/api/share/private-api-share-value/assets/smoke%20asset/download": "/api/share/{share_token}/assets/smoke%20asset/download",
+        "/api/share/conversation/123": "/api/share/conversation/123",
+        "/api/invitations/private-invitation-value/check": "/api/invitations/{invitation_code}/check",
+        "/api/invitations/list": "/api/invitations/list",
+        "/api/conversation/123/": "/api/conversation/123/",
         "/api/conversation/list": "/api/conversation/list",
-        "/nb/a2a/private-endpoint-value/.well-known/agent-card.json": "/nb/a2a/{endpoint_id}/.well-known/agent-card.json",
-        "/nb/a2a/private-endpoint-value/tasks/private-task-value": "/nb/a2a/{endpoint_id}/tasks/{task_id}",
-        "/nexent/attachments/private%2Fobject-value": "/nexent/attachments/{object}",
+        "/api/user/tokens/123": "/api/user/tokens/123",
+        "/nb/a2a/smoke-endpoint/.well-known/agent-card.json": "/nb/a2a/smoke-endpoint/.well-known/agent-card.json",
+        "/nb/a2a/smoke-endpoint/tasks/smoke-task": "/nb/a2a/smoke-endpoint/tasks/smoke-task",
+        "/nexent/attachments/smoke%2Freport.txt": "/nexent/attachments/smoke%2Freport.txt",
         "/assets/missing-build-file.js": "/assets/missing-build-file.js",
         "/unlisted-page/test%20name/": "/unlisted-page/test%20name/",
         "/agents": "/agents",
@@ -66,6 +71,9 @@ def assert_redacted_access_paths(client, origin, identifier):
         response = client.get(origin + path, params={"signature": "private-query-value"}, headers=headers)
         if response.is_error:
             failures.add((template, str(response.status_code)))
+    remove_invite = client.delete(origin + "/api/invitations/list", headers=headers)
+    assert remove_invite.status_code == 502
+    removed_path = ["/api/invitations/{invitation_code}", "DELETE", "502"]
 
     cached_paths = {"/favicon.png", "/locales/en/common.json"}
     for path in sorted(cached_paths):
@@ -86,12 +94,13 @@ def assert_redacted_access_paths(client, origin, identifier):
         assert all(len(entry) == 7 and LOG_TIMESTAMP.fullmatch(" ".join(entry[:2])) for entry in entries)
         assert {entry[2] for entry in entries if entry[3] == "GET"} == expected
         assert {entry[2] for entry in entries if entry[3:5] == ["GET", "304"]} == cached_paths
-        assert "private-" not in logs and "object-value" not in logs
+        assert any(line.split()[2:5] == removed_path for line in logs.splitlines())
+        assert "private-" not in logs
 
     assert {
         ("/assets/missing-build-file.js", "404"),
         ("/unlisted-page/test%20name/", "404"),
-        ("/api/conversation/{conversation_id}", "502"),
+        ("/api/conversation/123/", "502"),
     } <= failures
     errors = run("docker", "exec", identifier, "cat", "/mnt/nexent-data/logs/web/nexent_web_error.log")
     http_entries = [line.split() for line in errors.splitlines()]
@@ -99,7 +108,8 @@ def assert_redacted_access_paths(client, origin, identifier):
     assert all(len(entry) == 7 and LOG_TIMESTAMP.fullmatch(" ".join(entry[:2])) for entry in http_entries)
     assert all(400 <= int(entry[4]) <= 599 for entry in http_entries)
     assert failures <= {(entry[2], entry[4]) for entry in http_entries if entry[3] == "GET"}
-    assert all("private-" not in " ".join(entry) and "object-value" not in " ".join(entry) for entry in http_entries)
+    assert any(entry[2:5] == removed_path for entry in http_entries)
+    assert all("private-" not in " ".join(entry) for entry in http_entries)
 
 
 @pytest.mark.parametrize("mode", ["disabled", "self-signed", "custom", "missing", "invalid", "mismatch"])
@@ -169,6 +179,12 @@ def test_candidate_image_listener_and_certificate(tmp_path, mode, prefix):
             if prefix:
                 logs = run("docker", "logs", identifier)
                 assert " /en/share/{shareId} GET 404 " in logs
+        ipv6_health = ["docker", "exec", identifier, "curl", "-kfSs", "--noproxy", "*", "--max-time", "3"]
+        version = run("docker", "exec", identifier, "cat", "/etc/nexent-web/version")
+        assert run(*ipv6_health, f"{scheme}://[::1]:3000/healthz") == version
+        wrong_ipv6 = subprocess.run([*ipv6_health, f"{other}://[::1]:3000/healthz"],
+                                    capture_output=True, text=True, timeout=10)
+        assert wrong_ipv6.returncode != 0
         if expected:
             assert server_fingerprint(host, int(port)) == expected
         interpreters = run("docker", "exec", identifier, "sh", "-c",

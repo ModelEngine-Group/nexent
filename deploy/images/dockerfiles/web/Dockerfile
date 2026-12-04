@@ -8,9 +8,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN if [ -n "$MIRROR" ]; then npm config set registry "$MIRROR"; fi && \
     npm ci --legacy-peer-deps
 COPY frontend .
-COPY backend/gateway/exposure/registry.json /tmp/gateway-exposure.json
 RUN npm run build && \
-    node scripts/nginx-access-paths.mjs /tmp/gateway-exposure.json > dist/.nginx/access-paths.map && \
     mv dist/.nginx /web-metadata && mv dist /site
 
 FROM nginx:stable-alpine AS runtime-files
