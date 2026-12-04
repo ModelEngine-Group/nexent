@@ -97,6 +97,7 @@ MIGRATED_MODULES = {
     'configuration/tenant/settings.py',
     'configuration/user/memory.py',
     'configuration/user/quotas.py',
+    'configuration/web_branding.py',
     'conversation/agent_history.py',
     'conversation/creation_history.py',
     'conversation/creation_mode.py',

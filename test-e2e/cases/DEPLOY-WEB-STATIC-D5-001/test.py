@@ -20,7 +20,7 @@ import yaml
 from shared.asset_registry import AssetDependencyError
 from shared.case_evidence import write_case_evidence
 from shared.config import test_root
-from shared.web_static_deployment import deployment_trial, eventually
+from shared.web_static_deployment import deployment_trial, eventually, tls_context
 
 CASE_ID = "DEPLOY-WEB-STATIC-D5-001"
 pytestmark = [pytest.mark.case_id(CASE_ID), pytest.mark.stage("D5"), pytest.mark.p0, pytest.mark.deploy]
@@ -39,11 +39,8 @@ def certificate(path, name):
 
 
 def server_fingerprint(host, port):
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
     with socket.create_connection((host, port), timeout=3) as sock:
-        with ctx.wrap_socket(sock, server_hostname=host) as secure:
+        with tls_context().wrap_socket(sock, server_hostname=host) as secure:
             return hashlib.sha256(secure.getpeercert(binary_form=True)).hexdigest()
 
 
