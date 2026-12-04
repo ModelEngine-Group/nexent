@@ -66,6 +66,8 @@ change:
       - Generation-stage failures keep expected_status=PENDING and the dispatch-stage
         RuntimeUpstreamError branch still persists the Runtime dispatch failed detail with the
         HTTP status and body excerpt.
+      - Failures in later setup steps after generation (virtual set materialization and beyond)
+        persist the stage-neutral bilingual fallback, not the generation template.
       - AgentOS model invoke/get and model administration failures return the unchanged masked
         502 MODEL_REQUEST_FAILED body while the log line carries operation, model_id, tenant,
         error_type and a credential-redacted exception detail.
@@ -78,8 +80,11 @@ change:
       - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_provider_502_message_uses_fallback_generation_model_name
       - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_timeout_message_omits_model_name_when_unresolved
       - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_runtime_unavailable_failure_persists_unreachable_message
+      - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_generation_failure_message_classifications
+      - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_setup_stage_failure_persists_stage_neutral_message
       - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_runtime_upstream_failure_reports_dispatch_detail
       - test/backend/app/test_agentos_model_dispatch.py
+      - test/backend/services/test_agentos_profile_probe.py::test_administration_generic_failure_returns_masked_502_and_logs_context
     reason: >-
       The defect is error-classification and log-masking behavior at service boundaries with
       fully controllable failure fixtures; deterministic UT proves every failure class, both

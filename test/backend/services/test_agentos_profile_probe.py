@@ -2,6 +2,7 @@
 """Signed profile probes reach Runtime and retain tenant and cancellation boundaries."""
 
 import asyncio
+import logging
 from unittest.mock import AsyncMock
 
 import httpx
@@ -50,6 +51,32 @@ async def test_signed_profile_probe_checks_actor_tenant_and_returns_safe_result(
         assert await client.model_command(ModelAdministrationOperation.PROFILE_PROBE, payload, "owner", tenant) == {
             "ok": True, "error": None}
         probe.assert_awaited_once_with(profile, "private-probe-key", http_headers={"X-Workspace": "workspace"})
+
+
+@pytest.mark.asyncio
+async def test_administration_generic_failure_returns_masked_502_and_logs_context(monkeypatch, profile, caplog):
+    monkeypatch.setattr(environment, "JWT_SECRET", "isolated-agentos-profile-signing-key")
+    app = FastAPI(root_path="/api")
+    app.add_middleware(AgentOSMiddleware)
+    app.include_router(create_model_administration_router())
+    crash = AsyncMock(side_effect=RuntimeError("probe crashed"))
+    monkeypatch.setattr(profile_probe, "probe_model_profile", crash)
+    client = AgentOSClient("http://runtime", lambda **kwargs: httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), **kwargs,
+    ))
+    payload = ModelProfileProbe(profile=profile.model_dump(mode="json"), api_key="private-probe-key")
+    with caplog.at_level(logging.WARNING, logger="runtime.agentos.model_administration"):
+        with pytest.raises(RuntimeUpstreamError) as error:
+            await client.model_command(ModelAdministrationOperation.PROFILE_PROBE, payload, "owner", "tenant")
+    # The wire contract stays masked while the log carries routing context.
+    assert error.value.status_code == 502
+    assert error.value.content == b'{"code":"MODEL_REQUEST_FAILED"}'
+    combined = "\n".join(record.getMessage() for record in caplog.records)
+    assert "AgentOS model administration failed" in combined
+    assert "operation=" in combined
+    assert "tenant=tenant" in combined
+    assert "error_type=RuntimeError" in combined
+    assert "probe crashed" in combined
 
 
 @pytest.mark.asyncio

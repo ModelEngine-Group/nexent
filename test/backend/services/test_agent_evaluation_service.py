@@ -2801,6 +2801,59 @@ class TestSetupNoSetAndExecute:
         assert "无法连接运行时服务" in kw["error_message"]
         assert "Runtime service is unavailable" not in kw["error_message"]
 
+    @pytest.mark.parametrize(
+        ("spec", "language", "expected_fragment"),
+        [
+            ("upstream_502", "en", "model service call failed"),
+            ("unavailable", "en", "runtime service is unreachable"),
+            ("format", "zh", "模型返回格式异常"),
+            ("format", "en", "unexpected format"),
+            ("empty", "zh", "未生成有效测试问题"),
+            ("empty", "en", "no valid test queries"),
+            ("generic", "en", "AI query generation failed: RuntimeError: generation crashed"),
+        ],
+    )
+    def test_generation_failure_message_classifications(self, service_module, spec, language, expected_fragment):
+        from contracts.errors.codes import ErrorCode
+        from contracts.errors.exceptions import AppException, RuntimeServiceUnavailableError, RuntimeUpstreamError
+
+        errors = {
+            "upstream_502": lambda: RuntimeUpstreamError(502, b'{"code":"MODEL_REQUEST_FAILED"}', {}),
+            "unavailable": lambda: RuntimeServiceUnavailableError("Runtime service is unavailable"),
+            "format": lambda: AppException(ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_FORMAT, "bad fence"),
+            "empty": lambda: AppException(ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_EMPTY, "no valid queries"),
+            "generic": lambda: RuntimeError("generation crashed"),
+        }
+        self._wire(service_module, models=[_make_eval_model(99, "llm")])
+        bind_import_attribute(service_module, 'update_agent_evaluation_status', MagicMock())
+        service_module._generate_test_queries.side_effect = errors[spec]()
+        service_module._setup_no_set_and_execute("t1", "u1", 1, 2, 99, [1], {}, 5, language, 10)
+        kw = service_module.update_agent_evaluation_status.call_args.kwargs
+        assert kw["status"] == service_module.EvalRunStatus.FAILED
+        assert expected_fragment in kw["error_message"]
+
+    @pytest.mark.parametrize(
+        ("language", "expected_prefix"),
+        [
+            ("zh", "无评测集评测启动失败"),
+            ("en", "No-set evaluation setup failed"),
+        ],
+    )
+    def test_setup_stage_failure_persists_stage_neutral_message(self, service_module, language, expected_prefix):
+        self._wire(service_module, models=[_make_eval_model(99, "llm")])
+        bind_import_attribute(service_module, 'update_agent_evaluation_status', MagicMock())
+        # Generation succeeds; a later setup step fails, so the stage-neutral
+        # fallback (not the generation template) must be persisted.
+        service_module.materialize_virtual_evaluation_set_for_run.side_effect = RuntimeError(
+            "materialize failed"
+        )
+        service_module._setup_no_set_and_execute("t1", "u1", 1, 2, 99, [1], {}, 5, language, 10)
+        kw = service_module.update_agent_evaluation_status.call_args.kwargs
+        assert kw["status"] == service_module.EvalRunStatus.FAILED
+        assert kw["error_message"].startswith(expected_prefix)
+        assert "RuntimeError" in kw["error_message"]
+        assert "materialize failed" in kw["error_message"]
+
     def test_submission_failure_keeps_generated_cases_available_for_redispatch(self, service_module):
         from management.services.evaluation.dispatch import EvaluationSubmissionError
 
