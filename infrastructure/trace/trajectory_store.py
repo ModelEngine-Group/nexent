@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID
 
+from .trajectory_bodies import BLOCK_ID, compact_request, prune_blocks, write_blocks
 from .trajectory_io import (
     Directory,
     TrajectoryConflict,
@@ -239,6 +240,11 @@ class TrajectoryFileStore:
                     or run["business_status"] not in {"running", "completed", "failed", "cancelled", "interrupted"}
                 ):
                     raise TrajectoryCorrupt("Trajectory execution confirmation is invalid")
+                blocks = run.get("body_blocks", [])
+                if not isinstance(blocks, list) or any(
+                    not isinstance(key, str) or not BLOCK_ID.fullmatch(key) for key in blocks
+                ):
+                    raise TrajectoryCorrupt("Invalid trajectory body block index")
             except (KeyError, TypeError, ValueError) as error:
                 raise TrajectoryCorrupt("Trajectory execution metadata is invalid") from error
 
@@ -452,6 +458,7 @@ class TrajectoryFileStore:
                     logger.warning("trajectory.orphan_cleanup_deferred", exc_info=False)
             if removed:
                 os.fsync(directory.fd)
+            prune_blocks(directory, meta["runs"], deadline=time.monotonic() + 0.05)
         return removed
 
     @staticmethod
@@ -646,6 +653,7 @@ class TrajectoryFileStore:
                         os.unlink(f"{trajectory_id}.otlp.jsonl", dir_fd=directory.fd)
                         os.fsync(directory.fd)
                         run["file_deleted_at"] = timestamp(now)
+                        run.pop("body_blocks", None)
                         self._save_manifest(directory, meta)
                         result["deleted_runs"] += 1
                         result["deleted_bytes"] += size
@@ -656,7 +664,9 @@ class TrajectoryFileStore:
                 with self._session(identity, blocking=False) as directory:
                     meta = directory.read_json("meta.json")
                     os.fsync(directory.fd)
-                    self._run(meta, trajectory_id)["file_deleted_at"] = timestamp(now)
+                    run = self._run(meta, trajectory_id)
+                    run["file_deleted_at"] = timestamp(now)
+                    run.pop("body_blocks", None)
                     self._save_manifest(directory, meta)
                     unresolved.discard(turn)
             except OSError:
@@ -672,6 +682,7 @@ class TrajectoryFileStore:
             return
         with self._session(identity, blocking=False) as directory:
             meta = directory.read_json("meta.json")
+            result["deleted_bytes"] += prune_blocks(directory, meta["runs"], deadline=deadline)
             retained = [
                 run for run in meta["runs"]
                 if not run["file_deleted_at"] or parse_time(run["file_deleted_at"]) + timedelta(days=7) > now
@@ -816,10 +827,15 @@ class RunWriter:
             os.lseek(self.fd, expected_offset, os.SEEK_SET)
             size = expected_offset
             try:
+                pending_blocks = {}
+                compacted = False
                 for request in selected:
                     for resource in request["resourceSpans"]:
                         for scope in resource["scopeSpans"]:
                             for span in scope["spans"]:
+                                blocks, has_recipe = compact_request(span)
+                                pending_blocks.update(blocks)
+                                compacted |= has_recipe
                                 seq += 1
                                 span["attributes"].append(
                                     {"key": "nexent.export_seq", "value": {"intValue": str(seq)}}
@@ -831,6 +847,9 @@ class RunWriter:
                     write_all(self.fd, b"\n")
                     self._hash.update(b"\n")
                     size += 1
+                if compacted:
+                    write_blocks(directory, pending_blocks)
+                    run["body_blocks"] = sorted(set(run.get("body_blocks", [])) | pending_blocks.keys())
                 os.fsync(self.fd)
                 receipt = {"batch_id": batch_id, "confirmed_bytes": size, "confirmed_sha256": self._hash.hexdigest()}
                 run.update(

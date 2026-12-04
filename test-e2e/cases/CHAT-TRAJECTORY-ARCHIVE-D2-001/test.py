@@ -1,7 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """CHAT-TRAJECTORY-ARCHIVE-D2-001: actual HTTP archive contracts."""
 
+import hashlib
 import io
+import json
 import zipfile
 from dataclasses import replace
 from uuid import uuid4
@@ -9,7 +11,7 @@ from uuid import uuid4
 import pytest
 from ops.api import trajectory as api
 from ops.services.trajectory.exchange import ExchangeLimits
-from trajectory_exchange import change_meta, exported, http_app, imported, rewrite, seed
+from trajectory_exchange import BODY, change_meta, exported, http_app, imported, rewrite, seed
 
 pytestmark = [
     pytest.mark.case_id("CHAT-TRAJECTORY-ARCHIVE-D2-001"),
@@ -70,6 +72,76 @@ def exported_too_large(http):
     return http.client.post(
         "/trajectory/conversations/123/export", headers={"Authorization": "admin"}
     ).status_code
+
+
+def test_archive_http_round_trips_shared_request_bodies(tmp_path, monkeypatch):
+    history = {"role": "user", "content": '之前的消息😀\\\n"' * 7000}
+    tool = {"type": "function", "function": {"name": "lookup", "description": "search " * 200}}
+    bodies = [
+        {"messages": [history, {"role": "user", "content": f"next-{turn}"}], "tools": [tool]}
+        for turn in range(2)
+    ]
+    source = seed(tmp_path, count=2, model_inputs=bodies)
+    runs = source.store.manifest(source.owner)["runs"]
+    hashes = [set(run["body_blocks"]) for run in runs]
+    assert len(hashes[0]) == len(hashes[1]) == 3
+    expected = [json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")) for body in bodies]
+    directory = tmp_path / "source/owner/7/123"
+    blocks = directory / ".bodies"
+    assert len(list(blocks.glob("*.json"))) == 4
+    shared = set()
+    for item in (history, tool):
+        original = json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        digest = hashlib.sha256(original).hexdigest()
+        assert (blocks / f"{digest}.json").read_bytes() == original
+        shared.add(digest)
+    assert hashes[0] & hashes[1] == shared
+    assert max(file.stat().st_size for file in blocks.glob("*.json")) > 64 * 1024
+
+    with http_app(monkeypatch, source) as http:
+        for run_id, text in zip(source.runs, expected, strict=True):
+            url = "/trajectory/conversations/123"
+            headers = {"Authorization": "admin"}
+            snapshot = http.client.get(f"{url}/snapshot", params={"trajectory_id": run_id}, headers=headers)
+            assert snapshot.status_code == 200
+            node = next(node for node in snapshot.json()["data"]["nodes"] if node["kind"] == "model")
+            for slot, original in (("input", text), ("raw", '{"request":' + text + '}')):
+                content = node[slot]
+                assert not content["complete"] and original.startswith(content["preview"])
+                parts, offset = [], 0
+                while offset < content["byte_count"]:
+                    response = http.client.get(
+                        f"{url}/contents/{content['content_id']}",
+                        params={"offset": offset, "limit": 32001}, headers=headers,
+                    )
+                    assert response.status_code == 200
+                    chunk = response.json()["data"]
+                    assert offset < chunk["next_offset"] <= offset + 32001
+                    parts.append(chunk["text"])
+                    offset = chunk["next_offset"]
+                assert "".join(parts) == original
+        raw = exported(http).content
+
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        base = "source/owner/7/123"
+        meta = json.loads(archive.read(f"{base}/meta.json"))
+        assert set(archive.namelist()) == {f"{base}/meta.json", *(f"{base}/{run}.otlp.jsonl" for run in source.runs)}
+        for run in meta["runs"]:
+            data = archive.read(f"{base}/{run['trajectory_id']}.otlp.jsonl")
+            assert run["confirmed_bytes"] == len(data)
+            assert run["confirmed_sha256"] == hashlib.sha256(data).hexdigest()
+            assert "body_blocks" not in run and b"nexent.body.v1" not in data
+
+    with http_app(monkeypatch) as target:
+        response = imported(target, raw)
+        assert response.status_code == 200
+        pages = response.json()["data"]["pages"]
+        for page, expected_input in zip(pages, expected, strict=True):
+            nodes = page["snapshot"]["nodes"]
+            node = next(node for node in nodes if node["kind"] == "model")
+            assert node["input"]["text"] == expected_input
+            assert node["raw"]["text"] == '{"request":' + expected_input + '}'
+            assert next(node for node in nodes if node["kind"] == "tool")["output"]["text"] == BODY
 
 
 def test_archive_http_import_validation(tmp_path, monkeypatch):

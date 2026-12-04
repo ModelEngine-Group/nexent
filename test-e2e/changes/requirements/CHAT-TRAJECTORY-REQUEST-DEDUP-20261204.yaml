@@ -1,0 +1,30 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-REQUEST-DEDUP-20261204
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-REQUEST-DEDUP-20261204
+  title: Reuse model request bodies in conversation trajectories
+  description: Store identical model request content once per conversation and restore the captured request for details and portable export.
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-RECOVERY-D5-001]
+    added: []
+    modified: [CHAT-TRAJECTORY-ARCHIVE-D2-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Reuse identical message and tool blocks without changing the exact captured input and raw request.
+    - Store each message and tool definition in one complete file regardless of its length, while streaming bounded UTF-8 reads.
+    - Save new bodies as JSON files and keep reading, reusing and cleaning up previously stored .block files.
+    - Keep shared blocks across partial cleanup, recover interrupted writes, and reject corrupt content.
+    reason: Focused tests cover partitioning, byte reconstruction, and storage recovery. The archive HTTP case verifies real live body reads and portable export and import across two executions.
+    test_selectors:
+    - test/backend/utils/test_trajectory_request_bodies.py
+    - test/backend/utils/test_trajectory_bootstrap.py::test_backend_bootstrap_routes_agent_model_and_tool_traces
+  notes: >-
+    Fits TRJ-RULE-002 and TRJ-RULE-010. Observability owns the existing self-contained D2 and D5 cases. Add no shared preparation families because the fixture owns every archive and client and cleans these resources locally.

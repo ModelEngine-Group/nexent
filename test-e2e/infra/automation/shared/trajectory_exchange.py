@@ -62,7 +62,7 @@ class Catalog:
         return 0
 
 
-def seed(root, count=3, name_prefix="Archive"):
+def seed(root, count=3, name_prefix="Archive", *, model_inputs=None):
     catalog = Catalog()
     store = TrajectoryFileStore(
         root,
@@ -108,11 +108,17 @@ def seed(root, count=3, name_prefix="Archive"):
                         "nexent.raw.value": '{"original":null}',
                     }
                 )
+                if model_inputs is not None:
+                    body = model_inputs[index]
+                    attrs["input.value"] = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                    attrs["nexent.raw.value"] = '{"request":' + attrs["input.value"] + '}'
             spans.append(
                 {
                     "traceId": "a" * 32,
                     "spanId": f"{number:016x}",
-                    "name": f"{name_prefix} {index}" if number == 1 else kind,
+                    "name": f"{name_prefix} {index}" if number == 1 else (
+                        "model.attempt" if number == 2 and model_inputs is not None else kind
+                    ),
                     "startTimeUnixNano": "1000000000",
                     "endTimeUnixNano": "2000000000",
                     "attributes": [
