@@ -16,6 +16,7 @@ import { useAuthorizationContext } from "@/components/providers/AuthorizationPro
 import { useAgentList } from "@/hooks/agent/useAgentList";
 import { useToolList } from "@/hooks/agent/useToolList";
 import { useSkillList } from "@/hooks/agent/useSkillList";
+import { getAgentDeleteErrorMessage } from "@/lib/agentDeleteError";
 import type { Agent } from "@/types/agentConfig";
 import type { AgentListFilters } from "@/services/agentConfigService";
 import { deleteAgent } from "@/services/agentConfigService";
@@ -343,7 +344,7 @@ export function MyAgent({
         try {
           const result = await deleteAgentMutation.mutateAsync(agent.agent_id);
           if (!result.success) {
-            throw new Error(result.message || "delete failed");
+            throw result.error ?? new Error(result.message);
           }
           message.success(
             t("businessLogic.config.error.agentDeleteSuccess", { name })
@@ -356,7 +357,7 @@ export function MyAgent({
           ]);
         } catch (error) {
           log.error("Failed to delete agent:", error);
-          message.error(t("businessLogic.config.error.agentDeleteFailed"));
+          message.error(getAgentDeleteErrorMessage(error, t));
           throw error;
         }
       },

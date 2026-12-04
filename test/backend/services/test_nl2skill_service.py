@@ -176,16 +176,20 @@ def test_runtime_renders_authorized_attachment_in_prompt(mocker):
     assert info.agent_config.context_manager_config.context_window_tokens == 16000
 
 
+METADATA = {"name": "demo", "description": "Skill demo", "tags": ["demo"]}
+METADATA_BLOCK = "<skill_metadata>\n" + json.dumps(METADATA) + "\n</skill_metadata>\n"
+
+
 @pytest.mark.asyncio
 async def test_stream_preserves_raw_types_and_emits_semantic_events():
     """UT-BE-NCR-016: preserve Skill event semantics."""
     async def fake_agent_run():
         chunks = [
             {"type": "model_thinking_output", "content": "Preparing.\n<final_"},
-            {"type": "model_output_thinking", "content": "answer>\n<sk"},
+            {"type": "model_output_thinking", "content": "answer>\n" + METADATA_BLOCK + "<sk"},
             {
                 "type": "model_output_thinking",
-                "content": "ill>\n---\nname: demo\ndescription: Demo\ntags: [demo]\n---\n# Demo\n</skill>\n",
+                "content": "ill>\n# Demo\n</skill>\n",
             },
             {"type": "model_output_code", "content": '<file path="scripts/run.py">\nprint("ok")\n</file>\n'},
             {"type": "model_output_thinking", "content": "<summary>\nReady.\n</summary>\n</final_answer>"},
@@ -223,7 +227,7 @@ async def test_stream_parses_skill_start_after_reasoning_without_newline():
         yield json.dumps(
             {
                 "type": "model_output_thinking",
-                "content": "<",
+                "content": METADATA_BLOCK + "<",
             }
         )
         yield json.dumps(
@@ -257,7 +261,7 @@ async def test_stream_emits_targets_and_filters_non_target_file_updates():
             {
                 "type": "model_output_code",
                 "content": (
-                    "<skill>\n# Changed unexpectedly\n</skill>\n"
+                    METADATA_BLOCK + "<skill>\n# Changed unexpectedly\n</skill>\n"
                     '<file path="scripts/other.py">\nother\n</file>\n'
                     '<file path="scripts/run.py">\nupdated\n</file>\n'
                     "<summary>\nDone.\n</summary>\n"
@@ -309,7 +313,7 @@ async def test_stream_skips_malformed_chunks_and_emits_error_on_agent_failure():
 @pytest.mark.asyncio
 async def test_stream_classifies_final_answer_deltas_including_later_tail():
     async def fake_agent_run():
-        yield json.dumps({"type": "final_answer", "content": "<skill>\n# Demo", "answer_phase": "delta"})
+        yield json.dumps({"type": "final_answer", "content": METADATA_BLOCK + "<skill>\n# Demo", "answer_phase": "delta"})
         yield json.dumps({"type": "final_answer", "content": "tail\n</skill>", "answer_phase": "delta"})
 
     stream = project_creation_events(fake_agent_run(), [])
@@ -344,3 +348,70 @@ async def test_stream_propagates_cancellation_without_success_terminal():
     stream = project_creation_events(cancelled_agent_run(), [])
     with pytest.raises(asyncio.CancelledError):
         await anext(stream)
+
+
+@pytest.mark.parametrize("chunk_size", [1, 7, 1024])
+@pytest.mark.parametrize("kind", ["model_output", "model_output_thinking"])
+@pytest.mark.asyncio
+async def test_skill_metadata_crosses_chunks_and_saved_file_has_one_header(chunk_size, kind):
+    from nexent.skills.skill_loader import SkillLoader
+
+    body = "    # Keep indentation\n...\n# Details\n"
+    answer = "<final_answer>\n" + METADATA_BLOCK + "<skill>\n" + body + "</skill>\n</final_answer>"
+
+    async def chunks():
+        for offset in range(0, len(answer), chunk_size):
+            yield {"type": kind, "content": answer[offset:offset + chunk_size]}
+
+    events = [json.loads(frame.removeprefix("data: "))
+              async for frame in project_creation_events(chunks(), [])]
+    metadata, = [event for event in events if event["type"] == "skill_metadata"]
+    assert {key: metadata[key] for key in METADATA} == METADATA
+    assert metadata["sequence"] < next(event["sequence"] for event in events if event["type"] == "skill_body")
+    streamed_body = "".join(event["content"] for event in events if event["type"] == "skill_body")
+    assert streamed_body == body
+    assert events[-1]["type"] == "done"
+    assert SkillLoader.to_skill_md({**METADATA, "content": streamed_body}) == (
+        "---\nname: demo\ndescription: Skill demo\ntags:\n- demo\n---\n\n" + body
+    )
+
+
+@pytest.mark.parametrize("metadata_block", [
+    "", METADATA_BLOCK.replace('"demo"]', '123]'),
+    "<skill_metadata>\n{",
+    "<skill_metadata>\n{}\n</skill_metadata>\n",
+    METADATA_BLOCK + METADATA_BLOCK,
+])
+@pytest.mark.asyncio
+async def test_invalid_skill_metadata_returns_error_without_done(metadata_block):
+    async def chunks():
+        yield {"type": "model_output", "content": metadata_block + "<skill>\n# Draft\n</skill>\n"}
+
+    events = [json.loads(frame.removeprefix("data: "))
+              async for frame in project_creation_events(chunks(), [])]
+    assert not any(event["type"] == "done" for event in events)
+    assert events[-1]["error_code"] == "NL2SKILL_INVALID_METADATA"
+
+
+@pytest.mark.asyncio
+async def test_failed_attempt_does_not_supply_metadata_to_the_next_attempt():
+    async def chunks():
+        yield {"type": "model_attempt_control", "phase": "begin", "attempt_id": "first"}
+        yield {"type": "model_output", "content": METADATA_BLOCK}
+        yield {"type": "model_attempt_control", "phase": "rollback", "attempt_id": "first"}
+        yield {"type": "model_output", "content": "<skill>\n# Draft\n</skill>\n"}
+
+    events = [json.loads(frame.removeprefix("data: "))
+              async for frame in project_creation_events(chunks(), [])]
+    assert events[-1]["error_code"] == "NL2SKILL_INVALID_METADATA"
+
+
+@pytest.mark.asyncio
+async def test_skill_metadata_without_files_does_not_complete_draft():
+    async def chunks():
+        yield {"type": "model_output", "content": METADATA_BLOCK}
+
+    events = [json.loads(frame.removeprefix("data: "))
+              async for frame in project_creation_events(chunks(), [])]
+    assert [event["type"] for event in events] == ["skill_metadata", "error"]
+    assert "without any files" in events[-1]["content"]

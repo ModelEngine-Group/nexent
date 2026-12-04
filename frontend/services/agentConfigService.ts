@@ -770,15 +770,11 @@ export const deleteAgent = async (agentId: number, tenantId?: string) => {
     const url = tenantId
       ? `${API_ENDPOINTS.agent.delete}?tenant_id=${encodeURIComponent(tenantId)}`
       : API_ENDPOINTS.agent.delete;
-    const response = await fetch(url, {
+    await fetchWithErrorHandling(url, {
       method: "DELETE",
       headers: getAuthHeaders(),
       body: JSON.stringify({ agent_id: agentId }),
     });
-
-    if (!response.ok) {
-      throw new Error(`Request failed: ${response.status}`);
-    }
 
     return {
       success: true,
@@ -786,9 +782,11 @@ export const deleteAgent = async (agentId: number, tenantId?: string) => {
     };
   } catch (error) {
     log.error("Failed to delete Agent:", error);
+    const apiError = toApiError(error, "Failed to delete Agent");
     return {
       success: false,
-      message: "Failed to delete Agent, please try again later",
+      message: apiError.message,
+      error: apiError,
     };
   }
 };
