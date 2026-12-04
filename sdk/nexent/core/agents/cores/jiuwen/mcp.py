@@ -7,13 +7,13 @@ import logging
 from contextlib import nullcontext
 from contextvars import ContextVar
 from copy import deepcopy
+from typing import Any
 
 from mcp.shared.exceptions import McpError
 from openjiuwen.core.foundation.tool.mcp.base import McpServerConfig, MCPTool, McpToolCard
 from openjiuwen.core.foundation.tool.mcp.client.streamable_http_client import StreamableHttpClient
 
 from nexent.consts.mcp_errors import (
-    MCPConnectionFailure,
     MCPConnectionTimeoutError,
     MCPToolResultError,
     MCPToolTimeoutError,
@@ -45,6 +45,9 @@ class JiuwenMCPCollection(ManagedMCPToolCollection):
         self.emit_result = emit_result
         self.terminal_error = None
         self.user_context = deepcopy(dict(user_context or {}))
+        # Cards built from the DB cache, keyed by (server, wire name); the
+        # session worker backfills live metadata onto them at first connect.
+        self._cards: dict[str, dict[str, Any]] = {}
 
     def _build_tool(self, tool_config, call_fn):
         """Build one observed native tool from its cached ToolConfig."""
@@ -70,13 +73,14 @@ class JiuwenMCPCollection(ManagedMCPToolCollection):
             description=tool_config.description or "",
             input_params=input_params,
         )
+        self._cards.setdefault(server_key, {})[wire_name] = card
         return _ObservedMCPTool(proxy, card, self.observe, self.emit_result)
 
     def wrap_tool(self, tool):
         """Native tools enforce their own deadline inside _ManagedNativeClient."""
         return tool
 
-    async def _connect_server(self, parameters):
+    async def _connect_server(self, server_key, parameters, stack):
         """Connect one server with a native Jiuwen client; return (client, live names)."""
         headers = dict(parameters.get("headers") or {})
         if parameters.get("authorization"):
@@ -88,21 +92,31 @@ class JiuwenMCPCollection(ManagedMCPToolCollection):
             auth_headers=headers,
         )
         client = _ConfiguredNativeClient(config, parameters.get("httpx_client_factory"))
-        # Connect and disconnect in this owner task: MCP uses task-bound cancel scopes.
-        self._stack.push_async_callback(client.disconnect, timeout=self.close_timeout_seconds)
-        try:
-            if not await client.connect(timeout=self.connect_timeout_seconds):
-                raise MCPConnectionTimeoutError("Jiuwen MCP connection failed")
-            cards = await client.list_tools(timeout=self.connect_timeout_seconds)
-        except Exception as exc:
-            failure = MCPConnectionFailure(url=parameters["url"], transport=parameters["transport"])
-            failure.__cause__ = exc
-            # Retain the cause before task-bound MCP cleanup can cancel this owner.
-            with self._lock:
-                if self._startup_error is None:
-                    self._startup_error = failure
-            raise failure from exc
+        # Disconnect on the worker-owned stack: MCP transports use task-bound
+        # cancel scopes, so the client must close in the task that connected.
+        stack.push_async_callback(client.disconnect, timeout=self.close_timeout_seconds)
+        if not await client.connect(timeout=self.connect_timeout_seconds):
+            raise MCPConnectionTimeoutError("Jiuwen MCP connection failed")
+        cards = await client.list_tools(timeout=self.connect_timeout_seconds)
+        # Verified read-only hints for the scheduler; the DB cache does not
+        # persist annotations, so live discovery is the only source.
+        self._live_read_only[server_key] = {
+            card.name: (card.properties or {}).get("mcp_read_only") is True for card in cards
+        }
         return client, {card.name for card in cards}
+
+    def _on_session_ready(self, server_key):
+        """Backfill live verified read-only hints onto the cached-schema cards.
+
+        The eager-era scheduler batched same-server read-only tools using
+        ``mcp_read_only``; cards built from the DB cache lack it until the
+        first connect discovers the live annotations.
+        """
+        read_only = self._live_read_only.get(server_key) or {}
+        for wire_name, card in self._cards.get(server_key, {}).items():
+            properties = card.properties if isinstance(card.properties, dict) else {}
+            properties["mcp_read_only"] = read_only.get(wire_name) is True
+            card.properties = properties
 
 
 class _ManagedNativeClient:

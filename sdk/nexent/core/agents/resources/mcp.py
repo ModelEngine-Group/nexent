@@ -44,6 +44,11 @@ class ManagedMCPToolCollection:
     routes to it (bounded by ``connect_timeout_seconds``), the session is
     reused for the rest of the run, and all opened sessions close together on
     ``close()`` (bounded by ``close_timeout_seconds``).
+
+    Every server gets one long-lived session worker task on the loop: the
+    worker opens the connection and later closes it in the same task, because
+    MCP transports use anyio task-bound cancel scopes and reject sessions
+    opened in one task and closed in another.
     """
 
     def __init__(
@@ -103,11 +108,21 @@ class ManagedMCPToolCollection:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._session_task: asyncio.Task | None = None
         self._async_close_event: asyncio.Event | None = None
-        self._stack: AsyncExitStack | None = None
         self._startup_error: BaseException | None = None
         self._sessions: Dict[str, Any] = {}
         self._session_locks: Dict[str, asyncio.Lock] = {}
         self._live_tool_names: Dict[str, set[str]] = {}
+        # Per-server session workers: each server gets one long-lived task that
+        # opens the connection and later closes it. MCP transports use anyio
+        # task-bound cancel scopes, so a session must never be opened in one
+        # task and exited in another; workers keep enter and exit together.
+        self._workers: Dict[str, asyncio.Task] = {}
+        self._connect_events: Dict[str, asyncio.Event] = {}
+        self._connect_errors: Dict[str, BaseException] = {}
+        self._server_close_events: Dict[str, asyncio.Event] = {}
+        # Live read-only hints discovered at first connect, keyed by wire name;
+        # cores with native tool cards backfill them onto cached-schema cards.
+        self._live_read_only: Dict[str, Dict[str, bool]] = {}
         self.tools: list[Any] = []
 
     def _session_factory(self):
@@ -169,11 +184,16 @@ class ManagedMCPToolCollection:
     # Lazy session ownership
     # ------------------------------------------------------------------
 
-    async def _connect_server(self, parameters: Dict[str, Any]) -> tuple[Any, set[str] | None]:
-        """Connect one server on the session loop; return (session, live names).
+    async def _connect_server(
+        self, server_key: str, parameters: Dict[str, Any], stack: AsyncExitStack
+    ) -> tuple[Any, set[str] | None]:
+        """Connect one server on the worker task; return (session, live names).
 
         The default implementation uses the smolagents-compatible mcpadapt
         session factory; cores with native clients override this method.
+        Session contexts are entered into the worker-owned ``stack`` so their
+        teardown stays in the task that opened them: MCP transports use anyio
+        task-bound cancel scopes and reject cross-task exits.
         """
         session_factory = self._session_factory()
         # allowed_tools and on_tool_result are Nexent authorization and
@@ -184,31 +204,90 @@ class ManagedMCPToolCollection:
             key: value for key, value in parameters.items()
             if key not in ("allowed_tools", "on_tool_result", "name")
         }
-        try:
-            connection = await asyncio.wait_for(
-                self._stack.enter_async_context(
-                    session_factory(
-                        parameters,
-                        client_session_timeout_seconds=None,
-                    )
-                ),
-                timeout=self.connect_timeout_seconds,
+        connection = await stack.enter_async_context(
+            session_factory(
+                parameters,
+                client_session_timeout_seconds=None,
             )
-        except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
-            raise
-        except asyncio.TimeoutError as exc:
-            raise MCPConnectionTimeoutError(
-                f"MCP connection timed out after {self.connect_timeout_seconds:g} seconds"
-            ) from exc
-        except Exception as exc:
-            # Attribute the failure to this server so terminal messages
-            # can name it; the original error stays on __cause__.
-            raise MCPConnectionFailure(
-                url=str(parameters.get("url", "unknown")),
-                transport=str(parameters.get("transport", "unknown")),
-            ) from exc
+        )
         session, mcp_tools = connection
         return session, {mcp_tool.name for mcp_tool in mcp_tools}
+
+    def _on_session_ready(self, server_key: str) -> None:
+        """Notify cores that a server session is live (default: no-op).
+
+        Cores with native tool cards override this to backfill metadata that
+        the DB cache does not persist (e.g. verified read-only hints).
+        """
+
+    async def _close_worker_stack(self, server_key: str, stack: AsyncExitStack) -> None:
+        """Close one worker's session contexts in the task that opened them."""
+        try:
+            await stack.aclose()
+        except BaseException as exc:
+            logger.warning(
+                "event=mcp_session_close_error server=%s error_type=%s",
+                server_key,
+                type(exc).__name__,
+            )
+
+    async def _run_session_worker(self, server_key: str) -> None:
+        """Own one server's connection for the whole run in this single task.
+
+        The connect enter and the disconnect exit both happen here; the run's
+        session loop only signals this worker through events, never unwinds
+        the transport itself. Failures drop the worker so the next tool call
+        starts a fresh attempt (per-call retry semantics).
+        """
+        stack = AsyncExitStack()
+        connect_event = self._connect_events[server_key]
+        cancelled = False
+        try:
+            try:
+                # asyncio.timeout (not wait_for) so the enter stays in this
+                # task; wait_for would wrap the coroutine in a new task and
+                # reintroduce cross-task scope exits.
+                async with asyncio.timeout(self.connect_timeout_seconds):
+                    session, live_names = await self._connect_server(
+                        server_key, self._servers[server_key], stack
+                    )
+            except asyncio.TimeoutError as exc:
+                raise MCPConnectionTimeoutError(
+                    f"MCP connection timed out after {self.connect_timeout_seconds:g} seconds"
+                ) from exc
+            except (MCPConnectionTimeoutError, MCPConnectionFailure):
+                raise
+            except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+                cancelled = True
+                raise
+            except Exception as exc:
+                # Attribute the failure to this server so terminal messages
+                # can name it; the original error stays on __cause__.
+                raise MCPConnectionFailure(
+                    url=str(self._servers[server_key].get("url", "unknown")),
+                    transport=str(self._servers[server_key].get("transport", "unknown")),
+                ) from exc
+            self._sessions[server_key] = session
+            self._live_tool_names[server_key] = live_names
+            # Clear the latest failure only on success: waiters from a failed
+            # attempt keep reading the real error until a session exists.
+            self._connect_errors.pop(server_key, None)
+            self._on_session_ready(server_key)
+        except BaseException as exc:
+            # Drop the failed attempt so the next call starts a fresh worker;
+            # callers waiting on the connect event observe the failure.
+            self._workers.pop(server_key, None)
+            self._connect_errors[server_key] = exc
+            connect_event.set()
+            await self._close_worker_stack(server_key, stack)
+            if cancelled:
+                raise
+            return
+        connect_event.set()
+        try:
+            await self._server_close_events[server_key].wait()
+        finally:
+            await self._close_worker_stack(server_key, stack)
 
     async def _ensure_session_coro(self, server_key: str) -> Any:
         """Connect the server once per run; later calls reuse the session."""
@@ -224,32 +303,35 @@ class ManagedMCPToolCollection:
             existing = self._sessions.get(server_key)
             if existing is not None:
                 return existing
-            parameters = self._servers[server_key]
-            session, live_names = await self._connect_server(parameters)
-            # Keep the eager-era binding guard: every authorized tool the run
-            # declares for this server must exist in live discovery, otherwise
-            # the saved binding no longer matches the server. Lazy tools are
-            # built from the binding itself (no discovery adaptation), so the
-            # per-call name check in _ensure_and_call_coro covers the mapping.
-            allowed_tools = parameters.get("allowed_tools")
-            if live_names is not None and allowed_tools is not None:
-                missing = set(allowed_tools) - live_names
-                if missing:
-                    raise ValueError("Authorized MCP tool is missing from discovery")
-            self._sessions[server_key] = session
-            self._live_tool_names[server_key] = live_names
-            return session
-
-    async def _ensure_and_call_coro(self, server_key: str, wire_name: str, arguments: dict | None) -> Any:
+            worker = self._workers.get(server_key)
+            if worker is None or worker.done():
+                self._connect_events[server_key] = asyncio.Event()
+                self._server_close_events.setdefault(server_key, asyncio.Event())
+                worker = asyncio.create_task(self._run_session_worker(server_key))
+                self._workers[server_key] = worker
+            connect_event = self._connect_events[server_key]
         try:
-            session = await asyncio.wait_for(
-                self._ensure_session_coro(server_key),
-                timeout=self.connect_timeout_seconds,
+            # Wait on the event, never on the worker task: wait_for cancels
+            # the awaited future, and killing the worker here would abandon
+            # an in-flight handshake that later calls could still reuse.
+            await asyncio.wait_for(
+                connect_event.wait(), timeout=self.connect_timeout_seconds
             )
         except asyncio.TimeoutError as exc:
             raise MCPConnectionTimeoutError(
                 f"MCP connection timed out after {self.connect_timeout_seconds:g} seconds"
             ) from exc
+        error = self._connect_errors.get(server_key)
+        if error is not None:
+            raise error
+        session = self._sessions.get(server_key)
+        if session is None:
+            # close() raced the connect; the session loop is shutting down.
+            raise RuntimeError("MCP session is closing")
+        return session
+
+    async def _ensure_and_call_coro(self, server_key: str, wire_name: str, arguments: dict | None) -> Any:
+        session = await self._ensure_session_coro(server_key)
         live_names = self._live_tool_names.get(server_key)
         if live_names is not None and wire_name not in live_names:
             raise MCPToolNotFoundError(
@@ -386,18 +468,35 @@ class ManagedMCPToolCollection:
     # ------------------------------------------------------------------
 
     async def _run_async_session(self) -> None:
-        async with AsyncExitStack() as stack:
-            # Sessions are entered lazily into this stack as tools connect;
-            # the stack owns their teardown when the run closes.
-            with self._lock:
-                self._stack = stack
-            close_event = asyncio.Event()
-            with self._lock:
-                self._async_close_event = close_event
-            if self._close_requested.is_set():
-                close_event.set()
-            self._ready.set()
-            await close_event.wait()
+        close_event = asyncio.Event()
+        with self._lock:
+            self._async_close_event = close_event
+        if self._close_requested.is_set():
+            close_event.set()
+        self._ready.set()
+        await close_event.wait()
+        # Session workers own their transports; this loop only signals them.
+        # Each worker disconnects in the task that connected, which keeps
+        # anyio task-bound cancel scopes entered and exited together.
+        for event in self._server_close_events.values():
+            event.set()
+        workers = [task for task in self._workers.values() if not task.done()]
+        if workers:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*workers, return_exceptions=True),
+                    timeout=self.close_timeout_seconds,
+                )
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "event=mcp_worker_close_timeout timeout_seconds=%.3f workers=%d error_type=%s",
+                    self.close_timeout_seconds,
+                    len(workers),
+                    "TimeoutError",
+                )
+                for task in workers:
+                    task.cancel()
+                await asyncio.gather(*workers, return_exceptions=True)
 
     def _run_session(self, cancel_event: threading.Event) -> None:
         loop = asyncio.new_event_loop()
@@ -428,9 +527,13 @@ class ManagedMCPToolCollection:
                 self._async_close_event = None
                 self._session_task = None
                 self._loop = None
-                self._stack = None
                 self._sessions.clear()
                 self._live_tool_names.clear()
+                self._workers.clear()
+                self._connect_events.clear()
+                self._connect_errors.clear()
+                self._server_close_events.clear()
+                self._live_read_only.clear()
             loop.close()
             self._ready.set()
 
@@ -529,8 +632,14 @@ class ManagedMCPToolCollection:
                     wait_timeout=0,
                     mark_stuck_on_timeout=True,
                 )
-            except BaseException:
-                pass
+            except BaseException as exc:
+                # The session loop died outside close's timeout window; keep
+                # the failure visible instead of silently discarding it.
+                logger.warning(
+                    "event=mcp_session_loop_exit_error execution_id=%s error_type=%s",
+                    execution.execution_id,
+                    type(exc).__name__,
+                )
         if self._scope_token is not None:
             self.cancellation_scope.unregister_closer(self._scope_token)
             self._scope_token = None

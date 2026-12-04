@@ -3,7 +3,7 @@
 
 import asyncio
 from concurrent.futures import Future
-from contextlib import AsyncExitStack, nullcontext
+from contextlib import nullcontext
 from types import SimpleNamespace
 from threading import Event
 from unittest.mock import AsyncMock, MagicMock
@@ -73,21 +73,26 @@ async def test_connection_diagnostic_survives_task_bound_cleanup(monkeypatch, cl
         tool_timeout_seconds=3,
         close_timeout_seconds=1,
     )
-    raised = None
-    # Lazy connect runs inside the owner stack and registers the disconnect
-    # callback itself; a failing disconnect during stack cleanup must not
-    # erase the recorded connection diagnostic.
-    with pytest.raises(type(cleanup_error)):
-        async with AsyncExitStack() as stack:
-            owner._stack = stack
-            try:
-                await owner._connect_server({"url": "http://fixture/mcp", "transport": "streamable-http"})
-            except Exception as exc:
-                raised = exc
-                raise
-    assert isinstance(raised, MCPConnectionFailure)
-    assert owner._startup_error is not None
-    assert classify_mcp_failure(owner._startup_error)[0] == "auth_failed"
+    # The session worker owns the stack: the connect diagnostic reaches the
+    # waiting caller as MCPConnectionFailure, and a failing disconnect during
+    # the worker's own cleanup is logged instead of replacing the diagnostic.
+    with pytest.raises(MCPConnectionFailure):
+        await asyncio.wait_for(owner._ensure_session_coro("http://fixture/mcp"), timeout=2)
+    error = owner._connect_errors["http://fixture/mcp"]
+    assert isinstance(error, MCPConnectionFailure)
+    assert classify_mcp_failure(error)[0] == "auth_failed"
+    # The failed worker dropped itself so the next call retries the handshake.
+    assert owner._workers == {}
+    await _wait_for_disconnect(client)
+
+
+async def _wait_for_disconnect(client):
+    """The worker finishes its own cleanup right after releasing the waiter."""
+    for _ in range(200):
+        if client.disconnect.await_count:
+            return
+        await asyncio.sleep(0.01)
+    assert client.disconnect.await_count >= 1
 
 
 @pytest.mark.asyncio
@@ -146,17 +151,19 @@ async def test_false_connect_result_records_timeout_and_disconnects_owner(monkey
         cancellation_scope=RunCancellationScope(), tool_timeout_seconds=3,
         connect_timeout_seconds=2, close_timeout_seconds=1,
     )
-    with pytest.raises(MCPConnectionFailure) as found:
-        async with AsyncExitStack() as stack:
-            owner._stack = stack
-            await owner._connect_server({"url": "http://fixture/mcp", "transport": "streamable-http"})
-    assert owner._startup_error is found.value
-    assert isinstance(found.value.__cause__, MCPConnectionTimeoutError)
-    assert classify_mcp_failure(found.value)[0] == "timeout"
+    # connect() returning False surfaces as a connection timeout to the
+    # waiting caller, and the worker still disconnects the half-open client.
+    with pytest.raises(MCPConnectionTimeoutError):
+        await asyncio.wait_for(owner._ensure_session_coro("http://fixture/mcp"), timeout=2)
+    error = owner._connect_errors["http://fixture/mcp"]
+    assert isinstance(error, MCPConnectionTimeoutError)
+    assert classify_mcp_failure(error)[0] == "timeout"
     client.connect.assert_awaited_once_with(timeout=2)
     client.list_tools.assert_not_called()
+    await _wait_for_disconnect(client)
     client.disconnect.assert_awaited_once_with(timeout=1)
     assert owner.tools == []
+    assert owner._workers == {}
 
 
 @pytest.mark.asyncio

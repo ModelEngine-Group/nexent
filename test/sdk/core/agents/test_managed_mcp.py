@@ -1,11 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import asyncio
+import logging
 import threading
 import time
 import types
 from concurrent.futures import CancelledError
 from concurrent.futures import TimeoutError as FutureTimeoutError
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -369,7 +370,8 @@ def test_prepared_mcp_discovery_only_exposes_names_authorized_for_each_server(mi
 
     Connections open at first tool call, allowed_tools never reach the
     session factory, and a server whose discovery lost an authorized name
-    fails exactly the tools that route to it — other servers stay usable.
+    fails exactly the tools that route to it — other servers stay usable
+    and the session itself stays cached for the names that are still live.
     """
     from contextlib import asynccontextmanager
 
@@ -418,9 +420,13 @@ def test_prepared_mcp_discovery_only_exposes_names_authorized_for_each_server(mi
             assert first_tool.forward({}) == ("own-first", {})
             if missing:
                 # The second server's discovery lost the authorized name, so
-                # only tools routed to it fail; the first server is unaffected.
-                with pytest.raises(ValueError, match="missing from discovery"):
+                # only calls to that tool fail with a refresh hint; the first
+                # server is unaffected and no session is torn down.
+                with pytest.raises(MCPToolNotFoundError, match="own_second"):
                     second_tool.forward({})
+                assert seen_parameters == ["http://first.invalid/mcp", "http://second.invalid/mcp"]
+                # The healthy server keeps working without a new handshake.
+                assert first_tool.forward({}) == ("own-first", {})
                 assert seen_parameters == ["http://first.invalid/mcp", "http://second.invalid/mcp"]
             else:
                 assert second_tool.forward({}) == ("own_second", {})
@@ -551,6 +557,179 @@ def test_close_cancels_pending_lazy_connect():
     asyncio.run(manager.shutdown(timeout=1))
 
 
+class _TaskGuardContext:
+    """Session context that records its enter/exit tasks and rejects drift.
+
+    MCP transports use anyio task-bound cancel scopes: a session opened in
+    one task and closed in another raises RuntimeError at teardown time.
+    """
+
+    def __init__(self):
+        self.enter_task = None
+        self.exit_task = None
+        self.exited = threading.Event()
+
+    async def __aenter__(self):
+        self.enter_task = asyncio.current_task()
+        tool = mcp.types.Tool(
+            name="task_guard",
+            description="Fails when exited from a foreign task",
+            inputSchema={"type": "object", "properties": {}},
+        )
+        return _CompletedAsyncSession(), [tool]
+
+    async def __aexit__(self, exc_type, exc_value, traceback):
+        self.exit_task = asyncio.current_task()
+        self.exited.set()
+        if self.exit_task is not self.enter_task:
+            raise RuntimeError("session exited in a different task than it was entered in")
+        return False
+
+
+def test_session_worker_opens_and_closes_connection_in_one_task():
+    """The session worker owns the connection end to end (review P1).
+
+    The connect enter and the close exit must run in the same task; the old
+    design entered transports in a per-call wait_for subtask and exited them
+    in the session loop task, which anyio rejects and close() swallowed.
+    """
+    manager = _manager()
+    scope = RunCancellationScope()
+    context = _TaskGuardContext()
+    try:
+        with _blocking_collection(
+            manager, scope, context, tool_timeout_seconds=1, connect_timeout_seconds=1,
+        ) as collection:
+            tool = collection.create_tool(_tool_config(class_name="task_guard", origin_name="task_guard"))
+            assert tool.forward({}) == {"ok": True}
+        assert context.exited.wait(1), "worker did not close the session on close()"
+        assert context.enter_task is context.exit_task
+        assert manager.snapshot().active_count == 0
+    finally:
+        asyncio.run(manager.shutdown(timeout=1))
+
+
+def test_single_tool_removal_keeps_same_server_sibling_usable():
+    """A removed tool must not poison its server's cached session (review P1).
+
+    The eager-era full-set binding check failed every call (and leaked the
+    half-registered session) when any authorized name vanished from live
+    discovery; lazy semantics fail only the missing tool by name.
+    """
+    manager = _manager()
+    handshakes = []
+
+    class _RecordingSession:
+        async def call_tool(self, name, arguments):
+            return (name, arguments)
+
+    @asynccontextmanager
+    async def sessions(_parameters, **_kwargs):
+        handshakes.append(1)
+        discovered = [
+            mcp.types.Tool(name="tool_a", description="", inputSchema={"type": "object", "properties": {}})
+        ]
+        yield _RecordingSession(), discovered
+
+    scope = RunCancellationScope()
+    try:
+        collection = ManagedMCPToolCollection(
+            manager=manager,
+            server_parameters=[{
+                "url": "http://mcp.invalid/mcp",
+                "allowed_tools": {"tool_a": "tool_a", "tool_b": "tool_b"},
+            }],
+            cancellation_scope=scope, tool_timeout_seconds=1, close_timeout_seconds=0.5,
+            session_context_factory=sessions, tool_builder=_fake_builder,
+        )
+        tool_a = collection.create_tool(_tool_config(class_name="tool_a", origin_name="tool_a"))
+        tool_b = collection.create_tool(_tool_config(class_name="tool_b", origin_name="tool_b"))
+        with collection:
+            assert tool_a.forward({}) == ("tool_a", {})
+            with pytest.raises(MCPToolNotFoundError, match="tool_b"):
+                tool_b.forward({})
+            # The cached session survives: tool_a keeps working, no re-handshake.
+            assert tool_a.forward({}) == ("tool_a", {})
+            assert len(handshakes) == 1
+        assert manager.snapshot().active_count == 0
+    finally:
+        asyncio.run(manager.shutdown(timeout=1))
+
+
+def test_failed_connect_is_retried_on_next_tool_call():
+    """A failed handshake drops the worker; the next call starts a fresh one."""
+    manager = _manager()
+    scope = RunCancellationScope()
+    attempts = []
+
+    class _FlakyContext:
+        def __init__(self, fail):
+            self.fail = fail
+
+        async def __aenter__(self):
+            if self.fail:
+                raise ConnectionRefusedError("[Errno 111] Connection refused")
+            tool = mcp.types.Tool(
+                name="blocking_tool", description="",
+                inputSchema={"type": "object", "properties": {}},
+            )
+            return _CompletedAsyncSession(), [tool]
+
+        async def __aexit__(self, exc_type, exc_value, traceback):
+            return False
+
+    def factory(_parameters, **_kwargs):
+        attempts.append(1)
+        return _FlakyContext(fail=len(attempts) == 1)
+
+    try:
+        with _blocking_collection(
+            manager, scope, None, tool_timeout_seconds=1, close_timeout_seconds=0.5,
+            connect_timeout_seconds=1, session_context_factory=factory,
+        ) as collection:
+            tool = collection.create_tool(_tool_config())
+            with pytest.raises(MCPConnectionFailure):
+                tool.forward({})
+            assert tool.forward({}) == {"ok": True}
+            assert len(attempts) == 2
+        assert manager.snapshot().active_count == 0
+    finally:
+        asyncio.run(manager.shutdown(timeout=1))
+
+
+def test_worker_teardown_failure_is_logged_not_swallowed(caplog):
+    """Session teardown errors surface as warnings instead of vanishing."""
+    manager = _manager()
+    scope = RunCancellationScope()
+
+    class _FailingExitContext:
+        async def __aenter__(self):
+            tool = mcp.types.Tool(
+                name="blocking_tool", description="",
+                inputSchema={"type": "object", "properties": {}},
+            )
+            return _CompletedAsyncSession(), [tool]
+
+        async def __aexit__(self, exc_type, exc_value, traceback):
+            raise RuntimeError("transport teardown failed")
+
+    try:
+        with (
+            caplog.at_level(logging.WARNING, logger="managed_mcp"),
+            _blocking_collection(
+                manager, scope, None, tool_timeout_seconds=1, close_timeout_seconds=0.5,
+                connect_timeout_seconds=1,
+                session_context_factory=lambda *_args, **_kwargs: _FailingExitContext(),
+            ) as collection,
+        ):
+            tool = collection.create_tool(_tool_config())
+            assert tool.forward({}) == {"ok": True}
+        assert any("mcp_session_close_error" in record.getMessage() for record in caplog.records)
+        assert manager.snapshot().active_count == 0
+    finally:
+        asyncio.run(manager.shutdown(timeout=1))
+
+
 def test_connection_cancellation_is_not_wrapped():
     """Cancelling a session setup must not be disguised as an MCP failure."""
     manager = _manager()
@@ -562,8 +741,11 @@ def test_connection_cancellation_is_not_wrapped():
 
     async def connect_directly():
         async with AsyncExitStack() as stack:
-            collection._stack = stack
-            await collection._connect_server({"url": "http://mcp.invalid/mcp", "transport": "sse"})
+            await collection._connect_server(
+                "http://mcp.invalid/mcp",
+                {"url": "http://mcp.invalid/mcp", "transport": "sse"},
+                stack,
+            )
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(connect_directly())
@@ -594,14 +776,17 @@ def test_connect_server_strips_backend_routing_keys_before_session_factory():
 
     async def connect_directly():
         async with AsyncExitStack() as stack:
-            collection._stack = stack
-            await collection._connect_server({
-                "url": "http://mcp.invalid/mcp",
-                "transport": "streamable-http",
-                "name": "mcp-mixed-tools",
-                "allowed_tools": {"echo_ok"},
-                "on_tool_result": lambda *_args, **_kwargs: None,
-            })
+            await collection._connect_server(
+                "http://mcp.invalid/mcp",
+                {
+                    "url": "http://mcp.invalid/mcp",
+                    "transport": "streamable-http",
+                    "name": "mcp-mixed-tools",
+                    "allowed_tools": {"echo_ok"},
+                    "on_tool_result": lambda *_args, **_kwargs: None,
+                },
+                stack,
+            )
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(connect_directly())

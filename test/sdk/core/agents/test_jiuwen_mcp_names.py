@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Registered MCP names resolve without changing wire names or guessing collisions."""
 
+import asyncio
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -26,15 +27,7 @@ def _owner(monkeypatch, client, raw, saved):
     owner = mcp.JiuwenMCPCollection(manager=Mock(), cancellation_scope=RunCancellationScope(),
         server_parameters=[{"url": "http://fixture/mcp", "transport": "streamable-http", "name": "fixture"}],
         tool_timeout_seconds=1, close_timeout_seconds=1, observe=Mock())
-    # Direct-coroutine tests bypass _run_async_session, which owns the stack
-    # in production; provide an empty one for the disconnect callback.
-    owner._stack = _FakeStack()
     return owner, proxies
-
-
-class _FakeStack:
-    def push_async_callback(self, *args, **kwargs):
-        return None
 
 
 @pytest.mark.asyncio
@@ -96,3 +89,40 @@ async def test_absent_authorized_name_fails_before_dispatch(monkeypatch):
     with pytest.raises(MCPToolNotFoundError, match="not_authorized"):
         await owner._ensure_and_call_coro("fixture", "not_authorized", {})
     client.call_tool.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_first_connect_backfills_verified_read_only_hint_onto_cached_cards(monkeypatch):
+    """Live discovery restores same-server read-only parallelism (review P2).
+
+    Cards built from the DB cache carry no ``mcp_read_only``; the first
+    connect discovers the server's verified annotations and backfills them,
+    so the scheduler can batch same-server read-only calls again from the
+    next turn on. The disconnect stays in the connecting worker task.
+    """
+    cards = [
+        McpToolCard(name="list_items", server_name="fixture",
+                    input_params={"type": "object", "properties": {}}, properties={"mcp_read_only": True}),
+        McpToolCard(name="put_item", server_name="fixture",
+                    input_params={"type": "object", "properties": {}}, properties={"mcp_read_only": False}),
+    ]
+    client = Mock(connect=AsyncMock(return_value=True), disconnect=AsyncMock(),
+                  list_tools=AsyncMock(return_value=cards))
+    owner, _ = _owner(monkeypatch, client, "list_items", "list_items")
+    reader = owner.create_tool(ToolConfig(name="list_items", class_name="list_items", source="mcp",
+                                          inputs="{}", origin_name="list_items"))
+    writer = owner.create_tool(ToolConfig(name="put_item", class_name="put_item", source="mcp",
+                                          inputs="{}", origin_name="put_item"))
+    # Before the first connect the cache carries no hint: the scheduler
+    # conservatively treats every tool as write.
+    assert reader.parallel_access.write is True
+    assert writer.parallel_access.write is True
+    await owner._ensure_session_coro("fixture")
+    assert owner._live_read_only["fixture"] == {"list_items": True, "put_item": False}
+    assert reader.parallel_access.write is False
+    assert writer.parallel_access.write is True
+    assert reader.parallel_access.key == writer.parallel_access.key
+    # Tear the worker down in its own task: disconnect stays with the owner.
+    owner._server_close_events["fixture"].set()
+    await asyncio.wait_for(owner._workers["fixture"], timeout=1)
+    client.disconnect.assert_awaited_once()
