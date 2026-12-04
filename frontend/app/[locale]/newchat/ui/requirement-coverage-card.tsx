@@ -47,7 +47,7 @@ const SkillBuildModal = dynamic(
   { ssr: false }
 );
 const AddMcpServiceModal = dynamic(
-  () => import("../../mcp-space/components/add/AddMcpServiceModal"),
+  () => import("../../resource-space/mcp/components/add/AddMcpServiceModal"),
   { ssr: false }
 );
 
