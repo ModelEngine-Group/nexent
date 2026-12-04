@@ -10,9 +10,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => navigation,
   useParams: () => ({ locale: "zh" }),
 }));
-// Mirror the real deployment knob instead of an identity stub: with a non-empty
-// basePath the helper prepends it, which is exactly what must NOT reach the
-// Next.js router (the router adds the prefix itself).
+// Real-prefix mock: the router must not receive an already-prefixed path.
 vi.mock("@/lib/basePath", () => ({
   withBasePath: (path: string) =>
     path.startsWith("/nexent") ? path : `/nexent${path}`,
@@ -56,9 +54,7 @@ it("routes ordinary Agent chats out of Workbench", async () => {
 });
 
 it("hands the router an app-internal path under subpath deployments", async () => {
-  // Regression: the Next.js router prepends the configured basePath itself.
-  // A manually prefixed href here produced /nexent/nexent/zh/workbench -> 404
-  // for automation-task detail links on subpath deployments.
+  // Regression: manual prefix + router prefix = /nexent/nexent/... -> 404.
   window.history.replaceState(
     {},
     "",

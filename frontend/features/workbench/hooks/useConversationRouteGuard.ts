@@ -32,9 +32,7 @@ export function useConversationRouteGuard(
           : "agent_chat";
         if (actual === expected) return;
         const route = actual === "workbench" ? "workbench" : "newchat";
-        // Pass an app-internal path: the Next.js router prepends the configured
-        // basePath itself, so a manual withBasePath here would double it under
-        // subpath deployments (e.g. /nexent/nexent/zh/workbench -> 404).
+        // The router adds basePath itself; do not prefix here.
         router.replace(
           `/${locale}/${route}${window.location.search}${window.location.hash}`
         );
