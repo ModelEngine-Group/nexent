@@ -77,10 +77,24 @@ def select_mcp_server(records: list[dict], usage: str, tenant_id: str) -> tuple[
         if isinstance(record["custom_headers"], dict):
             headers.update(record["custom_headers"])
 
-    if not url or (server_id is not None and url == local_url) or any(
-        record["mcp_server"] == url and record["mcp_id"] != server_id for record in records
-    ):
-        raise ValueError("Ambiguous MCP endpoint")
+    # Safety invariant: one pinned MCP execution binding must map to exactly
+    # one endpoint. Each failure mode raises its own self-describing error so
+    # logs can pinpoint the offending registration; the ValueError contract
+    # (snapshot "resource" stage, "contract" category) is unchanged.
+    if not url:
+        raise ValueError(f"MCP server {usage!r} is registered without a server URL")
+    if server_id is not None and url == local_url:
+        raise ValueError(
+            f"MCP server {usage!r} points at the local MCP endpoint {url!r}; "
+            "third-party registrations must use their own URL"
+        )
+    for record in records:
+        if record["mcp_server"] == url and record["mcp_id"] != server_id:
+            raise ValueError(
+                f"Ambiguous MCP endpoint {url!r}: record {record['mcp_name']!r} "
+                f"(id {record['mcp_id']}) duplicates the binding for {usage!r}; "
+                "remove the duplicate registration"
+            )
     host = {"url": url, "transport": "sse" if url.endswith("/sse") else "streamable-http"}
     if headers:
         host["headers"] = headers
