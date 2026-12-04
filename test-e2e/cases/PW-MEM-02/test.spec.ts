@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { journey } from "../../infra/automation/d4/runner/journey";
@@ -71,7 +73,17 @@ journey("PW-MEM-02", async (context) => {
       async () => `fixed two-turn marker ${marker}; Dreaming configuration and conversation have finally cleanup`,
     ],
     steps: [
-      async () => { await loginCurrent(page, "tenant_a_admin"); await chat.openAgent(agent); await chat.sendAndWait(`请记住唯一标记 ${marker}。`); conversationId = chat.currentConversationId(); await chat.sendAndWait("重复你刚才记住的唯一标记。"); return `completed two-turn real conversation ${conversationId} without requiring sidebar rename`; },
+      async () => {
+        await loginCurrent(page, "tenant_a_admin");
+        await chat.openAgent(agent);
+        const completion = { confirmAbortedRunInHistory: true };
+        const first = await chat.startMessage(`请记住唯一标记 ${marker}。`);
+        conversationId = chat.currentConversationId();
+        await chat.waitForCompletion(300_000, completion);
+        await expect(first).not.toHaveText("");
+        await chat.sendAndWait("重复你刚才记住的唯一标记。", 300_000, completion);
+        return `completed two-turn real conversation ${conversationId} without requiring sidebar rename`;
+      },
       async () => { await expect(chat.assistantMessages().last()).toContainText(marker); await expect.poll(async () => (await memoryRows()).some((row: any) => String(row.conversation_id) === String(conversationId) && row.content.includes(marker)), { timeout: 180000, intervals: [2000, 5000] }).toBe(true); return "real asynchronous memory extraction produced this conversation's marker"; },
       async () => { await showRecords(); return "filtered Agent records by the unique marker"; },
       async () => { await expect(page.getByRole("row").filter({ hasText: marker }).first()).toBeVisible(); return "the UI exposes this conversation's memory record"; },

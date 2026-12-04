@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Verify proxy transport separately from deployed Repository business routes."""
 from __future__ import annotations
 
@@ -32,6 +34,20 @@ def _frontend_api_base():
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
 
+def _upstream_api_base() -> str:
+    """The /api-prefixed business routes live at the Gateway root.
+
+    service_url("config") is the helper base for unprefixed Management paths and
+    already carries /api when requests enter through the Gateway; comparing the
+    frontend proxy against that base would double the prefix.
+    """
+    parsed = urlsplit(service_url("config"))
+    path = parsed.path.rstrip("/")
+    if path.endswith("/api"):
+        path = path[: -len("/api")]
+    return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
+
+
 @pytest.mark.case_id(CASE_ID)
 @pytest.mark.stage("D3")
 async def test_market_repository_proxy_topology_and_degradation(tenant_a_admin):
@@ -51,7 +67,7 @@ async def test_market_repository_proxy_topology_and_degradation(tenant_a_admin):
         headers=headers, timeout=DEFAULT_TIMEOUT,
         follow_redirects=False,
     ) as frontend, httpx.AsyncClient(
-        base_url=service_url("config"), headers=headers, timeout=DEFAULT_TIMEOUT,
+        base_url=_upstream_api_base(), headers=headers, timeout=DEFAULT_TIMEOUT,
         follow_redirects=False,
     ) as backend:
         for route, expected in (

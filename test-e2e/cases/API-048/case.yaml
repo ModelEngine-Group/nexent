@@ -18,6 +18,7 @@ case:
   - 当次 run_id 已生成，所有新建资源名称带 run_id；测试基线固定为 develop 当前批次锁定的产品提交；执行时另记录实际被测commit。
   - 所需本地资产存在且校验通过：${NEXENT_TEST_HOME}/config/models.yaml；${NEXENT_TEST_HOME}/config/secrets.env；${NEXENT_TEST_HOME}/assets/images/；${NEXENT_TEST_HOME}/assets/expected/vlm_expected.json
   - models.yaml 中本用例所需真实 Provider 已配置，secrets.env 中凭据有效，预检连通性通过。
+  - 真实 Provider 必须能发现已配置的 LLM 和至少一个不同的 LLM；只有已配置模型时记为依赖阻断。
   test_data:
     legacy_asset_declaration: '- ${NEXENT_TEST_HOME}/config/models.yaml
 

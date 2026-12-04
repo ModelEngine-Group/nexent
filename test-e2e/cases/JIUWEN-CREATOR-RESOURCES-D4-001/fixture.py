@@ -36,6 +36,7 @@ def main():
     mode, filename = sys.argv[1:3]
     path = Path(filename)
     if mode == "setup":
+        requested_skill = sys.argv[4] if len(sys.argv) > 4 else ""
         with get_db_session() as session:
             agent = session.query(AgentInfo).filter_by(agent_id=int(sys.argv[3]), version_no=0, delete_flag="N").one()
             suffix = path.stem[-12:]
@@ -46,7 +47,11 @@ def main():
                                                 .filter_by(created_by=state["actor"])]
             state["original_agents"] = [r.agent_id for r in session.query(AgentInfo).filter_by(created_by=state["actor"])]
             catalog = asyncio.run(_load_installed_resource_catalog(tenant_id=state["tenant"], user_id=state["actor"]))
-            skills = [r for r in catalog if r["resource_type"] == "skill" and r["config"] == []]
+            skills = [
+                row for row in catalog
+                if row["resource_type"] == "skill" and row["config"] == []
+                and (not requested_skill or row["name"] == requested_skill)
+            ]
             assert skills, "No visible no-configuration Skill"
             skill = sorted(skills, key=lambda r: ("docx" not in r["name"].lower(), r["name"]))[0]
             state["skill"] = {"id": int(skill["candidate_ref"].split(":")[-1]), "name": skill["name"],

@@ -2,7 +2,7 @@
 
 import { expect } from "playwright/test";
 import { journey } from "../../infra/automation/d4/runner/journey";
-import { prepareWorkbench } from "../../infra/automation/d4/fixtures/workbench-controls";
+import { mockAgentChatDiscovery, prepareWorkbench } from "../../infra/automation/d4/fixtures/workbench-controls";
 
 journey("CHAT-DETAIL-D4-001", async ({ page, contract }) => {
   const histories = [42, 43].map((id) => ({
@@ -15,9 +15,7 @@ journey("CHAT-DETAIL-D4-001", async ({ page, contract }) => {
     pinned_at: null,
   }));
   const state = await prepareWorkbench(page, 1, { histories });
-  await page.route("**/api/agent/published_list", (route) =>
-    route.fulfill({
-      json: [
+  await mockAgentChatDiscovery(page, [
         {
           id: "7",
           agent_id: 7,
@@ -30,9 +28,7 @@ journey("CHAT-DETAIL-D4-001", async ({ page, contract }) => {
           model_ids: [1],
           allow_chat_metadata: true,
         },
-      ],
-    }),
-  );
+      ]);
   await page.route(/\/api\/conversation\/agent_groups(?:\?|$)/, (route) =>
     route.fulfill({
       json: {

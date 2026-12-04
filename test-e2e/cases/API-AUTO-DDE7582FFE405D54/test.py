@@ -35,7 +35,7 @@ async def test_name_fallback_http_contract(monkeypatch):
     monkeypatch.setattr(service, 'query_all_agent_info_by_tenant_id', lambda tenant_id: agents)
     monkeypatch.setattr(service.tenant_config_manager, 'get_model_config', lambda **kwargs: {'model_id': 1})
     provider = AsyncMock(side_effect=RuntimeError('Controlled provider outage'))
-    monkeypatch.setattr(service, 'run_blocking', provider)
+    monkeypatch.setattr(service, 'regenerate_agent_value', provider)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture.test') as api:
         checked = await api.post('/agent/check_name', json={'items': [{'name': 'occupied', 'agent_id': 1}]})
         assert_status(checked, 200)

@@ -428,9 +428,19 @@ def test_resolve_sub_agent_version_no_fallback_to_draft(monkeypatch):
     assert result == 0
 
 
-@pytest.mark.parametrize("requested_policy,expected_policy", [(None, False), (True, True)])
-def test_create_agent_success(monkeypatch, mock_session, requested_policy, expected_policy):
-    """测试成功创建agent"""
+@pytest.mark.parametrize(
+    "advanced_settings,expected_steps,expected_summary,expected_repair",
+    [
+        ({}, 15, False, False),
+        ({"max_steps": None, "provide_run_summary": None}, 15, False, False),
+        ({"max_steps": 1, "provide_run_summary": True, "enable_protocol_repair_retry": True}, 1, True, True),
+        ({"max_steps": 9, "provide_run_summary": False}, 9, False, False),
+    ],
+)
+def test_create_agent_success(
+    monkeypatch, mock_session, advanced_settings, expected_steps, expected_summary, expected_repair
+):
+    """Persist the ordinary defaults while preserving explicit advanced settings."""
     session, query = mock_session
     session.add = MagicMock()
     session.flush = MagicMock()
@@ -448,19 +458,21 @@ def test_create_agent_success(monkeypatch, mock_session, requested_policy, expec
         assert "constraint_prompt" not in kwargs
         assert "few_shots_prompt" not in kwargs
         assert kwargs["prompt"] == "Complete prompt"
+        mock_agent.max_steps = kwargs["max_steps"]
+        mock_agent.provide_run_summary = kwargs.get("provide_run_summary")
         mock_agent.enable_protocol_repair_retry = kwargs["enable_protocol_repair_retry"]
         return mock_agent
 
     monkeypatch.setattr("management.db.agent.repository.AgentInfo", make_agent)
 
     agent_info = {"name": "new_agent", "description": "test description",
-                  "prompt": "Complete prompt"}
-    if requested_policy is not None:
-        agent_info["enable_protocol_repair_retry"] = requested_policy
+                  "prompt": "Complete prompt", **advanced_settings}
     result = create_agent(agent_info, "tenant1", "user1")
 
     assert result["agent_id"] == 1
-    assert result["enable_protocol_repair_retry"] is expected_policy
+    assert result["max_steps"] == expected_steps
+    assert result["provide_run_summary"] is expected_summary
+    assert result["enable_protocol_repair_retry"] is expected_repair
     session.add.assert_called_once()
     session.flush.assert_called_once()
 
@@ -1455,7 +1467,7 @@ def test_insert_related_agent_with_selected_agent_version_no(monkeypatch, mock_s
 
 
 def test_insert_related_agent_without_selected_agent_version_no(monkeypatch, mock_session):
-    """Test insert_related_agent defaults selected_agent_version_no to None."""
+    """Test insert_related_agent pins the current published version by default."""
     session, query = mock_session
     session.add = MagicMock()
     session.flush = MagicMock()
@@ -1471,11 +1483,12 @@ def test_insert_related_agent_without_selected_agent_version_no(monkeypatch, moc
     monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
     monkeypatch.setattr("management.db.agent.repository.filter_property", lambda data, model: data)
     monkeypatch.setattr("management.db.agent.repository.AgentRelation", mock_agent_relation_init)
+    monkeypatch.setattr("management.db.agent.version.query_current_version_no", lambda *_, **__: 3)
 
     result = insert_related_agent(1, 2, "tenant1", "user1")
 
     assert result is True
-    assert captured_kwargs["selected_agent_version_no"] is None
+    assert captured_kwargs["selected_agent_version_no"] == 3
 
 
 # ===================== update_related_agents version update tests =====================

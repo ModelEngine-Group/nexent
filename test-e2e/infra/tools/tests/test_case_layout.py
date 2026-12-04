@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Static tests for the case-centric execution adapter."""
 
 from __future__ import annotations
@@ -63,15 +65,22 @@ class CaseLayoutTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             for record in active:
                 case_id = record["case_id"]
-                directory = Path(temporary) / case_id
-                directory.mkdir()
-                plan = d4_plan(REPO / "test-e2e/cases" / case_id / "case.yaml", directory)
-                item = json.loads(plan.read_text(encoding="utf-8"))["items"][0]
-                contract = enrich_contract(item)
-                case = yaml.safe_load((REPO / "test-e2e/cases" / case_id / "case.yaml").read_text(encoding="utf-8"))["case"]
-                self.assertEqual(len(contract["precondition_items"]), len(case["preconditions"]), case_id)
-                self.assertEqual(len(contract["step_items"]), len(case["steps"]), case_id)
-                self.assertEqual(len(contract["assertion_items"]), len(case["expected_results"]), case_id)
+                case_path = REPO / "test-e2e/cases" / case_id / "case.yaml"
+                case = yaml.safe_load(case_path.read_text(encoding="utf-8"))["case"]
+                phases = (case.get("test_data") or {}).get("deployment_phases")
+                contracts = phases or {None: {
+                    "preconditions": case["preconditions"],
+                    "steps": case["steps"],
+                    "assertions": case["expected_results"],
+                }}
+                for phase, expected in contracts.items():
+                    directory = Path(temporary) / case_id / (phase or "default")
+                    plan = d4_plan(case_path, directory, phase=phase)
+                    item = json.loads(plan.read_text(encoding="utf-8"))["items"][0]
+                    contract = enrich_contract(item)
+                    self.assertEqual(len(contract["precondition_items"]), len(expected["preconditions"]), case_id)
+                    self.assertEqual(len(contract["step_items"]), len(expected["steps"]), case_id)
+                    self.assertEqual(len(contract["assertion_items"]), len(expected["assertions"]), case_id)
 
 
 if __name__ == "__main__":

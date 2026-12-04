@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: IDATA-KB-METADATA-D2-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: IDATA-KB-METADATA-D2-001
+acceptance_bindings:
+  AC-01: [test_dataset_metadata_from_http_provider]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  The test mounts the repository iData mock router on an ephemeral loopback
+  port with a temporary state directory. Fixture teardown closes the pooled
+  provider connection, stops the worker and releases the port and state.

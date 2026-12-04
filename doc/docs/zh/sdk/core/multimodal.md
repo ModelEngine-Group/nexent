@@ -16,7 +16,7 @@
 
 ```python
 from nexent.multi_modal.load_save_object import LoadSaveObjectManager
-from database.client import minio_client
+from infrastructure.object_storage.client import minio_client
 
 
 # 创建管理器实例
@@ -25,9 +25,7 @@ Multimodal = LoadSaveObjectManager(storage_client=minio_client)
 
 此外还可以传入可选参数 `validate_url_access`：一个接收 URL 列表的回调函数，用于校验 URL 访问权限，校验不通过时应抛出 `PermissionError`。
 
-存储客户端也可以通过`sdk.nexent.storage.storage_client_base`中的`StorageClient`基类，实现自己的存储客户端。存储客户端需要实现以下方法：
-- `get_file_stream(object_name, bucket)`: 从存储中获取文件流（用于下载）
-- `upload_fileobj(file_obj, object_name, bucket)`: 上传文件对象到存储（用于保存）
+存储客户端也可以通过`sdk.nexent.storage.storage_client_base`中的`StorageClient`基类，实现自己的存储客户端。管理器运行时只调用两个方法——`get_file_stream(object_name, bucket)`（下载）和 `upload_fileobj(file_obj, object_name, bucket)`（保存）——但 `StorageClient` 是包含更多抽象成员的 ABC（`storage_type`、`validate`、`upload_file`、`download_file`、`get_file_url`、`get_file_size`、`get_file_size_strict`、`list_files`、`delete_file`、`exists`、`copy_file`、`get_file_range` 等），子类必须实现全部抽象方法，否则实例化会抛出 `TypeError`。最快的路径是复用内置 MinIO 支持：`sdk.nexent.storage` 中的 `MinIOStorageConfig` 与 `create_storage_client_from_config`。
 
 
 ## @load_object装饰器
@@ -61,7 +59,7 @@ Multimodal = LoadSaveObjectManager(storage_client=minio_client)
 系统会自动检测 URL 类型：
 - 以 `http://` 开头 → HTTP URL
 - 以 `https://` 开头 → HTTPS URL
-- 以 `s3://` 开头或符合 `/bucket/object` 格式 → S3 URL
+- 以 `s3://` 开头（也接受单斜杠的 `s3:/bucket/key` 形式）或符合 `/bucket/object` 格式 → S3 URL
 
 ### 使用示例
 
@@ -151,7 +149,7 @@ result = process_image_list(image_urls=["http://example/pic1.PNG", "http://examp
 - **自动上传**: 自动将被装饰函数返回值上传到 MinIO 存储
 - **数据转换**: 支持通过转换器将返回值转换为字节数据（如 PIL Image 转 bytes）
 - **批量处理**: 支持处理单个返回值或多个返回值（tuple）
-- **URL 返回**: 返回 S3 URL 格式（`s3://bucket/object_name`）
+- **URL 返回**: 返回 S3 URL 格式（`s3://bucket/object_name`；该格式基于内置 MinIO 存储客户端，其 `upload_fileobj` 返回 `/{bucket}/{object_name}`，若自定义客户端返回完整 URL 则结果字符串不同）
 
 ### 参数说明
 
@@ -248,7 +246,7 @@ def process_two_images(img1: Image.Image, img2: Image.Image) -> Tuple[Image.Imag
 
 ### 返回值格式
 
-- 单个返回值：返回单个 S3 URL 字符串，格式为 `s3://bucket/object_name`
+- 单个返回值：返回单个 S3 URL 字符串，格式为 `s3://bucket/object_name`（基于内置 MinIO 存储客户端）
 - 多个返回值（tuple）：返回 tuple，每个元素是对应的 S3 URL
 
 ### 注意事项
@@ -265,7 +263,7 @@ def process_two_images(img1: Image.Image, img2: Image.Image) -> Tuple[Image.Imag
 ```python
 from PIL import Image, ImageFilter
 from typing import Union, List
-from database.client import minio_client
+from infrastructure.object_storage.client import minio_client
 from nexent.multi_modal.load_save_object import LoadSaveObjectManager
 
 Multimodal = LoadSaveObjectManager(storage_client=minio_client)

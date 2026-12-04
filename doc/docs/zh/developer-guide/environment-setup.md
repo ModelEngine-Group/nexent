@@ -8,8 +8,8 @@ title: 环境准备
 
 ## 🧱 通用要求
 
-- Python 3.11+
-- Node.js 18.18+ 与 pnpm
+- Python 3.11（>=3.11，<3.12）
+- Node.js 20+ 与 npm
 - Docker 与 Docker Compose
 - uv（Python 包和虚拟环境管理器）
 - Git Bash、WSL 或其他可以执行 Bash 脚本的终端
@@ -31,6 +31,8 @@ bash deploy.sh docker --components infrastructure --port-policy development
 ::: info 重要提示
 基础设施模式会在项目根目录生成 `.env`，其中包含本地开发所需的服务地址和密钥。不要提交该文件，也不要把其中的敏感值复制到文档、日志或聊天 Metadata 中。
 :::
+
+部署输出会同时显示在终端，并写入 `logs/deploy/deploy-<timestamp>.log`，便于排查问题。
 
 系统级运行沙箱默认启用。若需要调试会执行脚本的工具或 Skill，请保持 Docker 服务可用。
 
@@ -94,8 +96,8 @@ uv sync --extra data-process --extra test --index pytorch-cpu --index https://py
 
 ```bash
 cd frontend
-pnpm install
-pnpm dev
+npm install
+npm run dev
 ```
 
 开发服务器默认监听项目配置的端口。终端显示访问地址后，用浏览器打开该地址即可查看页面；修改前端代码后会自动刷新。
@@ -129,6 +131,7 @@ python -m backend.http.data_process_service
 python -m backend.http.config_service
 python -m backend.http.runtime_service
 python -m backend.http.gateway_service
+python -m backend.http.ops_service
 ```
 
 | 服务 | 主要职责 |
@@ -138,8 +141,42 @@ python -m backend.http.gateway_service
 | `config_service.py` | 模型、智能体、知识库和资源配置接口 |
 | `runtime_service.py` | 智能体运行与流式问答 |
 | `gateway_service.py` | 面向外部系统的北向 API |
+| `ops_service.py` | 运维接口：健康检查、系统配置、访问控制和监控（默认端口 5016） |
 
-只调试某一模块时，可以仅启动它依赖的服务；需要完整体验平台功能时，应启动全部核心服务。
+```mermaid
+flowchart LR
+    subgraph S["后端服务（backend/http/）"]
+        GW["gateway_service"]
+        CFG["config_service"]
+        RT["runtime_service"]
+        MCP["mcp_service"]
+        DP["data_process_service"]
+        OPS["ops_service"]
+    end
+    subgraph I["基础设施（deploy.sh docker --components infrastructure）"]
+        PG[("PostgreSQL")]
+        RD[("Redis")]
+        ES[("Elasticsearch")]
+        MO[("MinIO")]
+    end
+
+    GW -.->|"代理"| CFG
+    GW -.->|"代理"| RT
+    CFG --> PG
+    CFG --> ES
+    CFG --> MO
+    RT --> RD
+    RT --> ES
+    RT --> MO
+    DP --> RD
+    DP --> ES
+    DP --> MO
+    OPS --> PG
+    OPS --> ES
+    OPS --> RD
+```
+
+图中展示各服务直接依赖的基础设施组件；`mcp_service` 与 `gateway_service` 不直接连接数据存储。只调试某一模块时，可以仅启动它依赖的服务；需要完整体验平台功能时，应启动全部核心服务。
 
 完成修改后，可在项目根目录运行后端与 SDK 测试：
 
@@ -152,7 +189,7 @@ python test/run_all_test.py
 
 ```bash
 cd frontend
-pnpm run check-all
+npm run check-all
 ```
 
 ## 🧰 仅使用 SDK

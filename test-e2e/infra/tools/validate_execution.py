@@ -18,7 +18,7 @@ from test_asset_lib import (
 
 
 FRAMEWORKS = {"pytest", "vitest", "playwright", "custom"}
-EXECUTION_FIELDS = {"schema_version", "case_id", "implementations", "required_assets", "required_mock_services", "notes", "preparation", "timeout_seconds", "acceptance_bindings"}
+EXECUTION_FIELDS = {"schema_version", "case_id", "implementations", "required_assets", "required_mock_services", "notes", "preparation", "timeout_seconds", "acceptance_bindings", "run_serial"}
 IMPLEMENTATION_FIELDS = {"framework", "file", "selector", "profiles"}
 # Logical mock-service IDs (legacy schema enum). The suite worker resolves
 # the ext-served subset (knowledge-provider / http-fixture / model-provider)
@@ -82,6 +82,9 @@ def inspect(root: Path, phase: str = "implementation", *, require_preparation_ca
         required_acceptance = phase == "implementation" and case.get("automation") == "automated"
         issues.extend(invalid("acceptance_bindings", problem)
                       for problem in binding_issues(case, raw.get("acceptance_bindings"), required=required_acceptance))
+        run_serial = raw.get("run_serial")
+        if "run_serial" in raw and (stage != "D1" or not isinstance(run_serial, bool)):
+            issues.append(invalid("run_serial", "Serial scheduling requires a boolean on a D1 case"))
         timeout_seconds = raw.get("timeout_seconds")
         if timeout_seconds is not None and (type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 7200):
             issues.append(invalid("timeout_seconds", "Case timeout must be an integer from 1 to 7200 seconds"))
@@ -138,6 +141,8 @@ def inspect(root: Path, phase: str = "implementation", *, require_preparation_ca
                 "required_assets": raw.get("required_assets", []),
                 "required_mock_services": raw.get("required_mock_services", []),
             }
+            if stage == "D1" and isinstance(run_serial, bool):
+                record["execution"]["run_serial"] = run_serial
             if "acceptance_bindings" in raw:
                 record["execution"]["acceptance_bindings"] = raw["acceptance_bindings"]
             if isinstance(timeout_seconds, int) and not isinstance(timeout_seconds, bool) and 1 <= timeout_seconds <= 7200:

@@ -66,6 +66,38 @@ _IMAGE_MARKER_PATH = "/__aidp_image__/"
 _MIN_TEXT_LENGTH = 10
 # Minimum share of items that must carry an identity field.
 _IDENTITY_RATIO = 0.5
+# Some MCP tool adapters wrap the tool's compact transport text in a single
+# {"result": ...} carrier field (mirroring the jiuwen adapter's carrier
+# decoding). The carrier value may itself be a JSON string (double-encoded
+# transport) or a plain object.
+_RESULT_CARRIER_KEY = "result"
+_MAX_CARRIER_UNWRAP_DEPTH = 2
+
+
+def _unwrap_result_carrier(payload: Any) -> Any:
+    """Unwrap single-key ``{"result": ...}`` transport carriers.
+
+    Only an object whose sole key is ``result`` is treated as a carrier, so a
+    business payload that merely carries a ``result`` field among others is
+    never misinterpreted (same constraint as the jiuwen adapter: "never
+    arbitrary nested business JSON"). Carrier values are unwrapped whether
+    they are JSON strings or plain objects, up to two nested carrier levels;
+    any other shape is returned unchanged.
+    """
+    for _ in range(_MAX_CARRIER_UNWRAP_DEPTH):
+        if not (isinstance(payload, dict) and set(payload) == {_RESULT_CARRIER_KEY}):
+            break
+        value = payload[_RESULT_CARRIER_KEY]
+        if isinstance(value, str):
+            try:
+                payload = json.loads(value)
+            except (TypeError, ValueError):
+                break
+        elif isinstance(value, (dict, list)):
+            payload = value
+        else:
+            break
+    return payload
 
 
 def _first_str(source: Dict[str, Any], fields: Sequence[str]) -> Optional[str]:
@@ -257,6 +289,10 @@ def annotate_mcp_search_results(
         payload = json.loads(result_text)
     except (TypeError, ValueError):
         return None
+    # MCP tool adapters may deliver the business payload inside a single-key
+    # {"result": ...} transport carrier; unwrap it before detection so the
+    # retrieval heuristics see the real chunks.
+    payload = _unwrap_result_carrier(payload)
 
     items = _extract_retrieval_items(payload)
     if items is None:

@@ -1,0 +1,39 @@
+schema_version: '1.0'
+change:
+  change_id: WB-STANDALONE-NL2AGENT-HISTORY-20261201
+  change_type: bugfix
+  bug_id: WB-STANDALONE-NL2AGENT-HISTORY-20261201
+  title: Keep standalone NL2Agent creation history out of Workbench
+  description: Filter configuration-page NL2Agent conversations from Workbench history and pins.
+  observed_behavior: Standalone NL2Agent history appears in the Workbench list and pinned section.
+  expected_behavior: Standalone NL2Agent history remains available in Agent configuration and is absent from Workbench and ordinary Agent-chat history.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Existing PostgreSQL coverage asserted Workbench visibility for both standalone creator types under the prior requirement.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [SYS-AGENT-LIFECYCLE]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [SYS-AGENT-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/backend/database/test_conversation_activity.py
+      - test/backend/database/test_workbench_pin_db.py
+      - test/backend/services/test_creator_histories.py
+    behaviors:
+      - Only the Workbench history scope adds the standalone NL2Agent exclusion before pagination.
+      - Pin results exclude standalone NL2Agent using the same rule.
+      - Creator history retains its existing owner, executor and resource scope.
+    reason: Existing query units prove routing and predicate placement. The existing D5 case proves record visibility and counts in PostgreSQL.
+  notes: >-
+    SPEC ../nexent-doc/docs/Developing/chat-shared-system-agents/changes/chat-standalone-agent-history/design.md.
+    SYS-AGENT-D5-001 AC-06 reuses its disposable PostgreSQL schema and teardown.
+    No shared test assets or new formal Cases are required.

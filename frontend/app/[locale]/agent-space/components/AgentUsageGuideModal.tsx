@@ -18,6 +18,7 @@ import {
   getA2AGuideState,
 } from "@/lib/agentUsageGuide";
 import { a2aClientService } from "@/services/a2aService";
+import { withBasePath } from "@/lib/basePath";
 import { fetchPublishedAgentList } from "@/services/agentConfigService";
 import { configService } from "@/services/configService";
 import type { Agent } from "@/types/agentConfig";
@@ -171,7 +172,7 @@ export function AgentUsageGuideModal({
                     <li>
                       <a
                         className="text-primary hover:underline"
-                        href={buildUserApiKeyPath(locale)}
+                        href={withBasePath(buildUserApiKeyPath(locale))}
                       >
                         {t("agentUsageGuide.northbound.stepKey")}
                       </a>

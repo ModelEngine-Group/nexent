@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: AGENTOS-RETRY-TURN-20261202
+  change_type: bugfix
+  bug_id: AGENTOS-RETRY-TURN-20261202
+  title: Preserve the original user turn during AgentOS regeneration
+  description: Validate the public retry target and carry its saved identity through prepared-run admission and persistence.
+  observed_behavior: Canceling and regenerating a native Agent or Workbench reply appends a second user at index 2 even when the request identifies the user at index 0.
+  expected_behavior: A retry reuses the authorized original user and creates a sibling answer at the adjacent index. An independent message still appends at the next index. A stale or invalid retry target cannot create an answer.
+  escaped_stage: D3
+  coverage_gap:
+    type: no_gap
+    description: CHAT-MODEL-CONTROLS-D3-002 reproduces the misplaced turn. Its assertions now check the original user ID, both assistant indexes, and the returned identity.
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-MODEL-CONTROLS, F-179]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-MODEL-CONTROLS-D3-001, CHAT-RETRY-HISTORY-D4-001]
+    added: []
+    modified: [CHAT-MODEL-CONTROLS-D3-002]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Resolve the original owned user without disturbing a later identical question.
+    - Confirm exactly one adjacent assistant sibling and preserve admission idempotency.
+    - Reject a foreign, mismatched or deleted target before creating a reply.
+    reason: Transaction tests cover identity, conflict handling and persistence. The D3 case exercises the public Management and AgentOS runtime path.
+    test_selectors:
+    - test/backend/database/test_prepared_saved_user.py
+    - test/backend/database/test_conversation_append_order.py
+    - test/backend/app/test_agentos_saved_user.py
+  notes: Restores AC-004 and AC-005 of the existing chat-retry-branch-resume design. The change uses the current database schema and preserves existing conversation history.

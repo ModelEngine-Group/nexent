@@ -166,16 +166,16 @@ def test_docker_ops_uses_monitoring_configuration_and_same_archive_as_runtime():
         "/opt/nexent/scripts/start-ops.sh", "python", "-m", "backend.http.ops_service",
     ]
     assert ops["env_file"] == ["../../env/.env", "../../env/monitoring.env"]
-    archive_source = "${ROOT_DIR}/trajectory"
-    default_target = "/mnt/nexent-data/trajectory"
-    assert f"{archive_source}:{default_target}" in ops["volumes"]
-    for filename, target in (
-        ("docker-compose.yml", default_target),
-        ("docker-compose.prod.yml", "${TRAJECTORY_ROOT_DIR:-/mnt/nexent-data/trajectory}"),
-    ):
+    archive_target = "/mnt/nexent-data/trajectory"
+    archive_mount = f"${{ROOT_DIR}}/trajectory:{archive_target}"
+    assert archive_mount in ops["volumes"]
+    assert ops["environment"].get("TRAJECTORY_ROOT_DIR") == archive_target
+    for filename in ("docker-compose.yml", "docker-compose.prod.yml"):
         services = yaml.safe_load((directory / filename).read_text())["services"]
         for name in ("nexent-config", "nexent-runtime"):
-            assert f"{archive_source}:{target}" in services[name]["volumes"]
+            service = services[name]
+            assert archive_mount in service["volumes"], (filename, name)
+            assert service["environment"].get("TRAJECTORY_ROOT_DIR") == archive_target, (filename, name)
         assert (
             services["nexent-gateway"]["environment"]["GATEWAY_OPS_URL"]
             == "http://nexent-ops:${OPS_PORT:-5016}"
