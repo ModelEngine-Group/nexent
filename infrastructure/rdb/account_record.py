@@ -4,7 +4,7 @@ from sqlalchemy import TIMESTAMP, Boolean, Column, Index, Integer, Sequence, Str
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import column_property
 
-from infrastructure.rdb.base import SCHEMA, TableBase
+from infrastructure.rdb.base import SCHEMA, SimpleTableBase, TableBase
 
 
 class UserTenant(TableBase):
@@ -87,3 +87,20 @@ UserTenant.user_email = column_property(
     select(UserAccount.user_email).where(UserAccount.user_id == UserTenant.user_id,
                                        UserAccount.delete_flag == "N").correlate_except(UserAccount).scalar_subquery().label("user_email")
 )
+
+
+class RolePermission(SimpleTableBase):
+    """
+    Role permission configuration table
+    Note: This table does not have audit fields (create_time, update_time, etc.)
+    """
+    __tablename__ = "role_permission_t"
+    __table_args__ = {"schema": SCHEMA}
+
+    role_permission_id = Column(Integer, Sequence("role_permission_t_role_permission_id_seq", schema=SCHEMA),
+                                primary_key=True, nullable=False, doc="Role permission ID, primary key")
+    user_role = Column(String(30), nullable=False,
+                       doc="User role: SU, ADMIN, DEV, USER")
+    permission_category = Column(String(30), doc="Permission category")
+    permission_type = Column(String(30), doc="Permission type")
+    permission_subtype = Column(String(30), doc="Permission subtype")

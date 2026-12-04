@@ -8,15 +8,24 @@ from contextlib import asynccontextmanager
 from backend.http.server.app_factory import create_app
 from runtime.agentos.memory import create_memory_store_router
 from runtime.agentos.middleware import AgentOSMiddleware
+from runtime.api.agent_stop import router as agent_stop_router
+from runtime.api.agent_automation import router as agent_automation_router
+from runtime.api.conversation_run import router as conversation_run_router
+from runtime.api.creator_ingress import router as creator_ingress_router
+from runtime.api.evaluation_trial import router as evaluation_trial_router
+from runtime.api.northbound_a2a import router as northbound_a2a_router
+from runtime.api.northbound_chat import router as northbound_chat_router
 from runtime.agentos.model import create_model_router
 from runtime.agentos.model_administration import create_model_administration_router
 from runtime.agentos.prepared_run import create_prepared_run_router
 from runtime.agentos.resume import create_run_lifecycle_router
 from runtime.model.service import ModelService
+from runtime.agentos.conversation_projection import recover_pending_turns
+from runtime.agentos.memory_completion import recover_memory_jobs
 from runtime.recovery import recover_streaming_runs, watch_executions
 from infrastructure.rdb.model_records import fail_detecting_models_on_startup, get_model_by_model_id
 from infrastructure.model_adapter import get_adapter_from_config
-from runtime.agentos.debug import stop_agentos_debug
+from runtime.agentos.debug import stop_agentos_debug as stop_agentos_debug
 from runtime.agentos.ephemeral import create_ephemeral_run_router
 from runtime.agentos.evaluation import create_evaluation_router
 from runtime.api.voice.streaming import voice_runtime_router as voice_router
@@ -107,12 +116,16 @@ async def runtime_lifespan(_app):
             runtime_thread_manager,
             getattr(_app, "state", None),
         )
+        recovery = asyncio.create_task(recover_pending_turns(), name="prepared-public-turn-recovery")
+        memory_recovery = asyncio.create_task(recover_memory_jobs(), name="prepared-memory-recovery")
         reconciler = asyncio.create_task(watch_executions(runtime_thread_manager))
         try:
             yield
         finally:
+            recovery.cancel()
+            memory_recovery.cancel()
             reconciler.cancel()
-            await asyncio.gather(reconciler, return_exceptions=True)
+            await asyncio.gather(recovery, memory_recovery, reconciler, return_exceptions=True)
     finally:
         shutdown_deadline = time.monotonic() + RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
 
@@ -180,6 +193,13 @@ app.include_router(create_memory_store_router())
 app.include_router(create_model_administration_router())
 app.include_router(create_evaluation_router())
 app.include_router(create_run_lifecycle_router())
+app.include_router(agent_stop_router)
+app.include_router(conversation_run_router)
+app.include_router(creator_ingress_router)
+app.include_router(agent_automation_router)
+app.include_router(evaluation_trial_router)
+app.include_router(northbound_chat_router)
+app.include_router(northbound_a2a_router)
 app.include_router(create_prepared_run_router())
 app.include_router(create_ephemeral_run_router())
 app.include_router(voice_router)

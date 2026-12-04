@@ -74,7 +74,7 @@ def test_backend_pods_mount_the_shared_ssh_claim_read_only(mode, claim_name):
     )
     expected_containers = {
         "nexent-config": {"nexent-config"},
-        "nexent-runtime": {"nexent-runtime", "wait-for-management", "sandbox-workspace-permissions"},
+        "nexent-runtime": {"nexent-runtime", "sandbox-workspace-permissions"},
         "nexent-mcp": {"nexent-mcp", "wait-for-management"},
         "storage-test-system-bootstrap-1": {"nexent-config"},
     }

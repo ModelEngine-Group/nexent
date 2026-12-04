@@ -2,8 +2,10 @@
 
 """Apply explicit per-Agent values to an immutable saved model outlet."""
 
-from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
 from nexent.core.model_service.profiles.outlet_controls import ensure_outlet_parameter_rules
+from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
+
+from infrastructure.agent_model_overrides import bind_agent_model_profiles as bind_agent_model_profiles
 
 
 def merge_agent_model_parameters(profile, entry):
@@ -33,35 +35,3 @@ def merge_runtime_model_parameters(profile, entry, preferences):
         return merge_runtime_parameters(profile, entry, preferences)
     except ParameterValidationError as error:
         raise ModelOutletValidationError(error.category, error.path) from None
-
-
-def bind_agent_model_profiles(model_list, root_config, root_info, load_agent_info):
-    """Give each Agent's selected outlet an independent parameter view."""
-    from copy import deepcopy
-    from uuid import uuid4
-
-    from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
-
-    originals = {model.cite_name: model for model in model_list}
-
-    def bind(config, info=None):
-        model = originals.get(config.model_name)
-        profile = getattr(model, "resolved_profile", None)
-        if isinstance(profile, ResolvedModelProfile):
-            if info is None:
-                info = load_agent_info(config.agent_id, config.version_no)
-            entry = ((info or {}).get("model_params_override") or {}).get(str(profile.outlet_id))
-            if entry:
-                resolved = merge_agent_model_parameters(profile, entry)
-                private = deepcopy(model)
-                private.cite_name = "agent_model_" + uuid4().hex
-                private.resolved_profile = resolved
-                for key in ("temperature", "top_p", "enable_thinking", "reasoning_effort", "reasoning_budget_tokens"):
-                    value = resolved.parameter_values.get(key)
-                    setattr(private, key, value is True if key == "enable_thinking" else value)
-                model_list.append(private)
-                config.model_name = private.cite_name
-        for child in getattr(config, "worker_agents", []):
-            bind(child)
-
-    bind(root_config, root_info)

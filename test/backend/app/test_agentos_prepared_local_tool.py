@@ -32,7 +32,8 @@ def stored_tool(mocker):
 @pytest.mark.parametrize("requested", [None, {"top_k": 7}, {"top_k": True}, {"top_k": 101}, {"api_key": "request-key"},
     {"rerank": False}, {"rerank": True, "rerank_model_name": "Alternate"}, {"rerank_model_name": ""}])
 async def test_local_tool_compiles_and_rebinds_without_sending_connection_fields(mocker, stored_tool, requested):
-    from management.services.agent.preparation import local_tool, tools
+    from infrastructure import agent_snapshot_local_tool as local_tool
+    from management.services.agent.preparation import tools
     from runtime.agentos import prepared_local_tool
 
     params = [{**item, "default": 2} if item["name"] == "top_k" else item for item in stored_tool["params"]]
@@ -84,7 +85,7 @@ async def test_local_tool_compiles_and_rebinds_without_sending_connection_fields
 
 @pytest.mark.parametrize(("change", "status"), [("revoked", 404), ("changed", 409), ("covered_default", 409)])
 def test_local_tool_refuses_removed_or_changed_binding(mocker, stored_tool, change, status):
-    from management.services.agent.preparation import local_tool
+    from infrastructure import agent_snapshot_local_tool as local_tool
     from runtime.agentos import prepared_local_tool
 
     tool = ToolConfig(
@@ -112,7 +113,7 @@ def test_local_tool_refuses_removed_or_changed_binding(mocker, stored_tool, chan
 @pytest.mark.parametrize("overrides", [{"api_key": "injected"}, {"max_results": 7}])
 def test_local_tool_rejects_unsupported_signed_search_overrides(mocker, stored_tool, overrides):
     from infrastructure.local_tool_execution import build_local_tool
-    from management.services.agent.preparation import local_tool
+    from infrastructure import agent_snapshot_local_tool as local_tool
     from runtime.agentos import prepared_local_tool
 
     tool = build_local_tool(stored_tool, "zh", None, None)
@@ -156,7 +157,7 @@ def test_search_override_rules_follow_the_tool(name, values, accepted):
 
 
 def test_local_tool_export_rejects_request_overrides(stored_tool):
-    from management.services.agent.preparation import local_tool
+    from infrastructure import agent_snapshot_local_tool as local_tool
 
     params = {item["name"]: item["default"] for item in stored_tool["params"]}
     tool = ToolConfig(
@@ -171,7 +172,8 @@ def test_local_tool_export_rejects_request_overrides(stored_tool):
 @pytest.mark.parametrize("scope_change", [None, "user", "tenant", "agent", "version", "revision", "tampered"])
 async def test_request_connection_overrides_use_an_encrypted_scoped_reference(mocker, stored_tool, scope_change):
     from infrastructure.local_tool_execution import build_local_tool
-    from management.services.agent.preparation import local_tool, tools
+    from infrastructure import agent_snapshot_local_tool as local_tool
+    from management.services.agent.preparation import tools
     from runtime.agentos import prepared_local_tool
 
     overrides = {"server_url": "https://request-private.invalid/v1", "api_key": "request-private-secret"}
@@ -223,7 +225,8 @@ def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_to
     from infrastructure.agent_model_config import create_model_config_from_record
     from infrastructure.local_tool_execution import LOCAL_PARAMETER_OVERRIDES_METADATA, build_local_tool
     from management.services.agent import tool_identity
-    from management.services.agent.preparation import evaluation_snapshot, local_tool
+    from infrastructure import agent_snapshot_local_tool as local_tool
+    from management.services.agent.preparation import evaluation_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
     from runtime.agentos import prepared_local_tool
     from test.backend.app.test_agentos_prepared_evaluation import model_record
@@ -241,8 +244,8 @@ def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_to
         agent_id=7, version_no=3, name="root", description="root", model_name=model.cite_name,
         tools=[], worker_agents=[child],
     )
-    mocker.patch.object(evaluation_snapshot, "read_bound_local_tools", return_value=[stored_tool])
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[record])
+    mocker.patch("infrastructure.agent_snapshot.read_bound_local_tools", return_value=[stored_tool])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch.object(local_tool, "_rerank_bindings", return_value=(None, None))
     mocker.patch.object(tool_identity, "resolve_tool_user_context", return_value={})
@@ -263,7 +266,7 @@ def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_to
 
 def test_local_deepseek_reconstruction_uses_runtime_language(mocker, stored_tool):
     from infrastructure.local_tool_execution import build_local_tool, local_tool_revision
-    from management.services.agent.preparation import local_tool
+    from infrastructure import agent_snapshot_local_tool as local_tool
     from runtime.agentos import prepared_local_tool
 
     row = {
@@ -305,7 +308,7 @@ def test_local_tool_credential_override_is_rejected_before_repository_access(moc
 def test_skill_derived_local_tool_is_pinned_to_authorized_contributors(mocker, stored_tool, change, status):
     from contracts.errors.exceptions import ValidationError
     from infrastructure.local_tool_execution import build_local_tool
-    from management.services.agent.preparation import local_tool
+    from infrastructure import agent_snapshot_local_tool as local_tool
     from runtime.agentos import prepared_local_tool
 
     row = {
@@ -359,7 +362,7 @@ def test_workspace_and_ssh_tools_restore_persisted_parameters_without_exposing_t
     mocker, stored_tool, tmp_path, name, class_name,
 ):
     from infrastructure.local_tool_execution import build_local_tool
-    from management.services.agent.preparation import local_tool
+    from infrastructure import agent_snapshot_local_tool as local_tool
     from runtime.agentos import prepared_local_tool
 
     params = {"init_path": str(tmp_path)}

@@ -6,9 +6,9 @@ import pytest
 
 from contracts.conversation import MessageSource
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
-from management.db.conversation import repository
-from test.backend.database.test_prepared_saved_user import database
-from test.backend.database.test_prepared_turn_resume import add_assistant, add_receipt, receipt_table
+from infrastructure.rdb import conversation_projection as projection_store
+from test.backend.database.test_prepared_saved_user import database as database
+from test.backend.database.test_prepared_turn_resume import add_assistant, add_receipt, receipt_table as receipt_table
 
 RUN_ID = "a" * 32
 SCOPE = {
@@ -22,13 +22,13 @@ def projection(database, receipt_table, mocker):
     with database.sessions() as session:
         add_assistant(session, owner="management")
         add_receipt(session, RUN_ID)
-    mocker.patch.object(repository, "get_db_session", database.sessions)
+    mocker.patch.object(projection_store, "get_db_session", database.sessions)
     membership = mocker.patch(
-        "infrastructure.rdb.conversation_state.tenant_membership_matches",
+        "infrastructure.rdb.conversation_projection.tenant_membership_matches",
         side_effect=lambda session, user_id, tenant_id: (user_id, tenant_id) == ("actor", "tenant"),
     )
-    lock = mocker.patch.object(repository, "_lock_projection_conversation")
-    save = mocker.patch.object(repository, "persist_assistant_run_batch")
+    lock = mocker.patch.object(projection_store, "_lock_projection_conversation")
+    save = mocker.patch.object(projection_store, "persist_assistant_run_batch")
     return database.sessions, membership, lock, save
 
 
@@ -37,7 +37,7 @@ def projection(database, receipt_table, mocker):
     {"message_index": 3}, {"message_source": MessageSource.AUTOMATION},
 ])
 def test_receipt_lookup_requires_the_exact_scoped_assistant(projection, change):
-    assert repository.get_prepared_projection_receipt(**{**SCOPE, **change}) == (
+    assert projection_store.get_prepared_projection_receipt(**{**SCOPE, **change}) == (
         None if change else (61, "completed")
     )
 
@@ -53,13 +53,13 @@ def test_receipt_lookup_requires_the_exact_scoped_assistant(projection, change):
 def test_projection_replay_cannot_replace_the_original_receipt(projection, change, reason):
     _, _, _, save = projection
     with pytest.raises(ValueError, match=reason):
-        repository.persist_prepared_assistant_projection(**{**SCOPE, **change})
+        projection_store.persist_prepared_assistant_projection(**{**SCOPE, **change})
     save.assert_not_called()
 
 
 def test_matching_projection_reuses_the_existing_assistant_transactionally(projection):
     _, _, lock, save = projection
-    result = repository.persist_prepared_assistant_projection(
+    result = projection_store.persist_prepared_assistant_projection(
         **SCOPE, assistant_message_id=61, terminal_status="completed", message_content="answer",
     )
     assert result == 61
@@ -73,4 +73,4 @@ def test_deleted_conversation_cannot_replay_its_retained_receipt(projection):
     with sessions() as session:
         session.get(ConversationRecord, 42).delete_flag = "Y"
         assert session.get(ConversationMessage, 61).delete_flag == "N"
-    assert repository.get_prepared_projection_receipt(**SCOPE) is None
+    assert projection_store.get_prepared_projection_receipt(**SCOPE) is None

@@ -340,24 +340,26 @@ def test_ut_be_dpr_008_final_stage_and_verifier_keep_their_runtime_contract(
     assert "def verify_final_answer(" in verification_source
 
 
-def test_ut_be_dpr_009_management_loader_is_a_thin_template_provider():
-    """UT-BE-DPR-009: Management delegates the prompt contract to the SDK."""
+def test_ut_be_dpr_009_shared_loader_is_a_thin_template_provider():
+    """UT-BE-DPR-009: Both services delegate the prompt contract to the SDK."""
     loader_source = (
         Path(__file__).parents[3]
-        / "backend" / "management" / "services" / "agent"
-        / "prompt.py"
+        / "infrastructure" / "agent_prompt_catalog.py"
     ).read_text(encoding="utf-8")
 
     assert "_REQUIRED_SECTIONS" not in loader_source
     assert "_FIELD_VARIABLES" not in loader_source
     assert "jinja2" not in loader_source
     assert "AgentPromptBundle.from_resource" in loader_source
+    from infrastructure.agent_prompt_catalog import load_agent_prompt_bundle as shared_loader
+
+    assert load_agent_prompt_bundle is shared_loader
 
 
 def test_ut_be_dpr_009_context_adapter_requires_an_explicit_bundle():
     """UT-BE-DPR-009: Backend cannot reload Management templates implicitly."""
     context_source = (
-        Path(__file__).parents[3] / "backend" / "management" / "services" / "agent" / "context.py"
+        Path(__file__).parents[3] / "infrastructure" / "agent_context_inputs.py"
     ).read_text(encoding="utf-8")
 
     assert "management.services.agent.prompt" not in context_source

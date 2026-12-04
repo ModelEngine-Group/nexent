@@ -84,7 +84,7 @@ async def test_saved_turn_projection_uses_the_reserved_message_origin(mocker, so
         close.assert_not_called()
 
     client = SimpleNamespace(resume=AsyncMock(), acknowledge_projection=AsyncMock(side_effect=acknowledge))
-    await service._finish_projection(turn, client)
+    await service.finish_conversation_projection(turn, client)
     assert receipt.call_args.kwargs["message_source"] == source
     assert project.await_args.kwargs["message_source"] == source
     client.acknowledge_projection.assert_awaited_once_with(turn.reference, turn.user_id, turn.tenant_id)

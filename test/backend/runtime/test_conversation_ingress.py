@@ -1,0 +1,353 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, sentinel
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.background import BackgroundTask
+from starlette.responses import JSONResponse, StreamingResponse
+
+from contracts.agent import AgentRequest
+from contracts.agentos import (
+    REPLAY_COUNT_HEADER,
+    AgentLegacyResume,
+    AgentResume,
+    AgentRunReference,
+    CompatibilityConversationRun,
+    CursorlessConversationResume,
+    DebugConversationIngress,
+    PreparedAgentRun,
+    PreparedConversationIngress,
+    PreparedEphemeralRun,
+    WorkbenchDebugSkillLookup,
+)
+from contracts.errors.exceptions import AgentRunConcurrencyExceededError, RuntimeServiceUnavailableError
+from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.rdb.conversation_admission_state import SavedUserTurn
+from runtime.agentos import conversation_ingress, conversation_preparation
+
+ACTOR = ServicePrincipal("owner", "tenant")
+REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
+PAYLOAD = CompatibilityConversationRun(request={"query": "hello", "agent_id": 7}, idempotency_key="once")
+SNAPSHOT = PreparedAgentRun.model_validate({
+    **REFERENCE.model_dump(), "mode": "nexent", "input": {"query": "hello"}, "language": "en",
+    "resource": {"agent_id": 7, "version_no": 2, "name": "agent", "description": "test",
+                 "prompt_templates": {"system_prompt": "Answer"}},
+    "models": {"llm": {"model_id": 11, "alias": "demo", "revision": "revision"}},
+    "workbench_config_version": 3, "runtime_metadata": {}, "runtime_metadata_version": 2,
+})
+
+
+@pytest.fixture
+def services(monkeypatch):
+    manager = SimpleNamespace(
+        prepare_conversation_ingress=AsyncMock(return_value=PreparedConversationIngress(
+            snapshot=SNAPSHOT, created=True, workbench_version=3,
+            opening_events=[{"type": "workbench_config_resolved", "content": {"config_version": 3}}],
+        )),
+        confirm=AsyncMock(return_value=REFERENCE),
+        project=AsyncMock(return_value=True),
+    )
+
+    async def frames():
+        yield f'id: {REFERENCE.run_id}:1\nevent: agentos_observer\ndata: {{"type":"text","content":"answer"}}\n\n'
+        yield f'id: {REFERENCE.run_id}:2\nevent: agentos_terminal\ndata: {{"status":"completed"}}\n\n'
+
+    admission = AsyncMock(return_value=REFERENCE)
+    resume = AsyncMock(return_value=StreamingResponse(frames(), headers={"X-AgentOS-Run-ID": REFERENCE.run_id}))
+    monkeypatch.setattr(conversation_ingress, "prepare_conversation", manager.prepare_conversation_ingress)
+    monkeypatch.setattr(conversation_ingress, "project_conversation", manager.project)
+    monkeypatch.setattr(conversation_ingress, "confirm_conversation", manager.confirm)
+    monkeypatch.setattr(conversation_ingress, "start_prepared_run", admission)
+    monkeypatch.setattr(conversation_ingress, "resume_run", resume)
+    return manager, admission, resume
+
+
+@pytest.mark.asyncio
+async def test_runtime_admits_locally_and_streams_with_existing_public_format(services):
+    manager, admission, resume = services
+
+    response = await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
+
+    manager.prepare_conversation_ingress.assert_awaited_once_with(PAYLOAD, ACTOR)
+    admission.assert_awaited_once_with(SNAPSHOT, ACTOR)
+    manager.confirm.assert_awaited_once_with(REFERENCE, ACTOR)
+    resume.assert_awaited_once_with(AgentResume(**REFERENCE.model_dump()), ACTOR)
+    manager.project.assert_not_awaited()
+    assert response.headers["conversation_id"] == "42"
+    assert response.headers["run_id"] == REFERENCE.run_id
+    assert response.headers["X-Workbench-Config-Version"] == "3"
+    assert response.headers["X-Runtime-Metadata-Version"] == "2"
+    content = b"".join([chunk async for chunk in response.body_iterator]).decode()
+    assert '"type": "conversation_created"' in content
+    assert '"type": "workbench_config_resolved"' in content
+    assert '{"type":"text","content":"answer"}' in content
+    assert "agentos_observer" not in content
+    assert "event: agentos_terminal" in content
+    manager.project.assert_awaited_once_with(REFERENCE, ACTOR)
+
+
+@pytest.mark.asyncio
+async def test_runtime_retry_stages_original_user_and_returns_its_message_headers(services, mocker):
+    request = AgentRequest(query="hello", agent_id=7, conversation_id=42, retry_user_message_id=23, retry_message_index=0)
+    payload = CompatibilityConversationRun(request=request.model_dump(mode="json"), claimed_run_id=REFERENCE.run_id)
+    saved_user = SavedUserTurn(23, 0, "CHAT")
+
+    async def inline(_task, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    preparation = conversation_preparation
+    mocker.patch.object(preparation, "_io", side_effect=inline)
+    mocker.patch.object(preparation.store, "read_conversation_preparation_state", return_value={})
+    read_retry = mocker.patch.object(preparation, "read_retry_user_turn", return_value=saved_user)
+    next_index = mocker.patch.object(preparation.store, "next_message_index")
+    compile_turn = mocker.patch.object(preparation, "_compile_turn", return_value=SimpleNamespace(snapshot=SNAPSHOT))
+    mocker.patch.object(preparation, "prepare_snapshot_memory", return_value=SNAPSHOT)
+    mocker.patch.object(preparation, "find_active", return_value=SimpleNamespace(run_id=None))
+    mocker.patch.object(preparation, "_turn_record", return_value=({"query": "hello"}, []))
+    stage = mocker.patch.object(preparation.store, "stage_turn")
+
+    staged = await preparation._stage_claimed(payload, request, ACTOR)
+    read_retry.assert_called_once_with(42, "owner", "tenant", 23, 0, "hello", None)
+    next_index.assert_not_called()
+    assert compile_turn.call_args.kwargs["saved_user"] is saved_user
+    assert compile_turn.call_args.kwargs["boundary"] == 0
+    assert stage.call_args.args[4] == 0
+    assert stage.call_args.kwargs["saved_user"] is saved_user and stage.call_args.kwargs["retry_user"] is True
+
+    response = await conversation_ingress.open_staged_conversation(staged, ACTOR)
+    assert response.headers["X-User-Message-Id"] == "23"
+    assert response.headers["X-User-Message-Index"] == "0"
+
+
+@pytest.mark.asyncio
+async def test_duplicate_response_returns_without_admitting_or_subscribing(services):
+    manager, admission, resume = services
+    duplicate = JSONResponse({"status": "pending"}, status_code=202, headers={"Retry-After": "1"})
+    manager.prepare_conversation_ingress.return_value = duplicate
+
+    assert await conversation_ingress.open_conversation(PAYLOAD, ACTOR) is duplicate
+
+    admission.assert_not_awaited()
+    resume.assert_not_awaited()
+    manager.confirm.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_wrong_confirmed_reference_does_not_open_another_stream(services):
+    manager, admission, resume = services
+    manager.confirm.return_value = REFERENCE.model_copy(update={"run_id": "b" * 32})
+
+    with pytest.raises(RuntimeServiceUnavailableError, match="different conversation run"):
+        await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
+
+    admission.assert_awaited_once()
+    resume.assert_not_awaited()
+    manager.project.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_rejection_releases_staged_turn_without_subscribing(services, monkeypatch):
+    manager, admission, resume = services
+    cleanup = AsyncMock()
+    monkeypatch.setattr(conversation_ingress, "run_blocking", cleanup)
+    admission.side_effect = HTTPException(409, detail={"code": "AGENTOS_RUN_ALREADY_ACTIVE"})
+
+    with pytest.raises(HTTPException) as caught:
+        await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
+
+    assert caught.value.headers["X-Stream-Status"] == "conflict"
+    assert caught.value.headers["X-AgentOS-Run-ID"] == REFERENCE.run_id
+    cleanup.assert_awaited_once_with(
+        "agentos-reject-prepared-turn", conversation_ingress.reject_unconfirmed_turn,
+        REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="control-io", owner="runtime",
+    )
+    manager.confirm.assert_not_awaited()
+    resume.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("kind", "status"), [("empty", None), ("settled", "completed"), ("pending", "streaming")])
+@pytest.mark.asyncio
+async def test_cursorless_terminal_and_pending_states_do_not_open_a_stream(services, monkeypatch, kind, status):
+    import json
+
+    _, admission, resume = services
+    resolve = AsyncMock(return_value=CursorlessConversationResume(
+        kind=kind, status=status if kind == "settled" else None,
+    ))
+    monkeypatch.setattr(conversation_ingress, "resolve_cursorless_plan", resolve)
+    payload = AgentLegacyResume(conversation_id=42)
+
+    response = await conversation_ingress.resume_cursorless_conversation(payload, ACTOR)
+
+    assert json.loads(response.body)["status"] == status
+    resolve.assert_awaited_once_with(payload.conversation_id, ACTOR)
+    admission.assert_not_awaited()
+    resume.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("status", "image_grant", "release"), [
+    (200, False, True),
+    (200, True, False),
+    (429, True, True),
+])
+@pytest.mark.asyncio
+async def test_debug_is_local_and_releases_mount_grants_after_admission(services, monkeypatch, status, image_grant, release):
+    manager, admission, _ = services
+    snapshot = PreparedEphemeralRun(
+        mode="nexent", run_id=REFERENCE.run_id, resource=SNAPSHOT.resource,
+        models=SNAPSHOT.models, input=SNAPSHOT.input, language="en", debug=True,
+    )
+    grant = WorkbenchDebugSkillLookup(run_id=snapshot.run_id, agent_id=7, agent_version=2)
+    manager.prepare_debug_conversation = AsyncMock(return_value=DebugConversationIngress(
+        snapshot=snapshot, opening_events=[], grant=grant, preserve_image_grant=image_grant,
+    ))
+    monkeypatch.setattr(conversation_ingress, "prepare_debug_conversation", manager.prepare_debug_conversation)
+    release_call = AsyncMock()
+    monkeypatch.setattr(conversation_ingress, "run_blocking", release_call)
+
+    async def frames():
+        yield b'data: {"type":"text","content":"answer"}\n\n'
+
+    upstream = StreamingResponse(frames(), status_code=status) if status == 200 else JSONResponse({}, status_code=status)
+    run = AsyncMock(return_value=upstream)
+    monkeypatch.setattr(conversation_ingress, "open_ephemeral_run", run)
+    request = object()
+
+    public = await conversation_ingress.open_debug_conversation(PAYLOAD, ACTOR, request, 42)
+
+    assert public.status_code == status
+    assert public.headers.get("conversation_id") == ("42" if status == 200 else None)
+    manager.prepare_debug_conversation.assert_awaited_once_with(PAYLOAD, ACTOR)
+    run.assert_awaited_once_with(request, snapshot, ACTOR)
+    admission.assert_not_awaited()
+    if release:
+        release_call.assert_awaited_once_with(
+            "release-workbench-debug-grant", conversation_ingress.release_workbench_debug_grant, grant, ACTOR,
+            lane="control-io", owner="runtime",
+        )
+    else:
+        release_call.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_capacity_rejection_preserves_response_when_local_cleanup_is_deferred(services, monkeypatch):
+    manager, admission, replay = services
+    cleanup = AsyncMock(side_effect=SQLAlchemyError("database offline"))
+    monkeypatch.setattr(conversation_ingress, "run_blocking", cleanup)
+    admission.side_effect = AgentRunConcurrencyExceededError()
+
+    response = await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
+
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "1"
+    assert response.headers["x-agentos-run-id"] == REFERENCE.run_id
+    cleanup.assert_awaited_once_with(
+        "agentos-reject-prepared-turn", conversation_ingress.reject_unconfirmed_turn,
+        REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="control-io", owner="runtime",
+    )
+    manager.confirm.assert_not_awaited()
+    replay.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_foreign_admission_receipt_is_never_confirmed(services):
+    manager, admit, resume = services
+    admit.return_value = REFERENCE.model_copy(update={"conversation_id": 53})
+
+    with pytest.raises(RuntimeServiceUnavailableError, match="Runtime admitted a different"):
+        await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
+
+    manager.confirm.assert_not_awaited()
+    resume.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_jiuwen_cursor_rebuilds_native_state_before_public_replay(services, mocker):
+    _, _, read = services
+    mocker.patch.object(conversation_ingress, "NEXENT_AGENT_CORE", "jiuwen")
+    public = mocker.patch.object(conversation_ingress, "present_public_resume", return_value=sentinel.response)
+    cursor = AgentResume(**REFERENCE.model_dump(), after_event_id=f"{REFERENCE.run_id}:1")
+
+    result = await conversation_ingress.resume_conversation(cursor, ACTOR)
+
+    assert result is sentinel.response
+    assert public.call_args.kwargs["agent_core"] == "jiuwen"
+    read.assert_awaited_once_with(cursor, ACTOR)
+    await public.call_args.kwargs["replay_from_start"]()
+    read.assert_awaited_with(AgentResume(**REFERENCE.model_dump()), ACTOR)
+
+
+@pytest.mark.asyncio
+async def test_prepared_cursorless_resume_preserves_control_headers_when_projection_is_unavailable(services, mocker):
+    manager, _, _ = services
+    mocker.patch.object(conversation_ingress, "resolve_cursorless_plan", return_value=CursorlessConversationResume(
+        kind="prepared", cursor=AgentResume(**REFERENCE.model_dump()),
+    ))
+    manager.project.return_value = False
+    public = mocker.patch.object(conversation_ingress, "present_public_resume", return_value=JSONResponse({}))
+
+    response = await conversation_ingress.resume_cursorless_conversation(AgentLegacyResume(conversation_id=42), ACTOR)
+
+    assert response.headers["X-Stream-Status"] == "resumed"
+    assert response.headers["run_id"] == REFERENCE.run_id
+    assert response.headers["conversation_id"] == "42"
+    assert await public.call_args.kwargs["on_terminal"]() is False
+    manager.project.assert_awaited_once_with(REFERENCE, ACTOR)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("replay_count", "run_id", "status", "use_journal"), [
+    ("4", REFERENCE.run_id, None, True),
+    ("bad", REFERENCE.run_id, None, False),
+    ("4", "b" * 32, None, False),
+    ("4", REFERENCE.run_id, 410, False),
+])
+async def test_cursorless_legacy_replay_validates_journal_before_streaming(services, mocker, replay_count,
+                                                                        run_id, status, use_journal):
+    _, _, read = services
+    cursor = AgentResume(**REFERENCE.model_dump())
+    mocker.patch.object(conversation_ingress, "resolve_cursorless_plan", return_value=CursorlessConversationResume(
+        kind="legacy", cursor=cursor, last_unit=2,
+    ))
+    cleanup = AsyncMock()
+    read.return_value = JSONResponse({}, headers={REPLAY_COUNT_HEADER: replay_count, "X-AgentOS-Run-ID": run_id},
+                                     background=BackgroundTask(cleanup))
+    if status:
+        read.side_effect = HTTPException(status)
+    journal = mocker.patch.object(conversation_ingress, "present_legacy_journal", return_value=sentinel.journal)
+    legacy = mocker.patch.object(conversation_ingress, "resume_legacy_run", return_value=sentinel.legacy)
+    payload = AgentLegacyResume(conversation_id=42)
+
+    response = await conversation_ingress.resume_cursorless_conversation(payload, ACTOR)
+
+    assert response is (sentinel.journal if use_journal else sentinel.legacy)
+    if use_journal:
+        journal.assert_called_once_with(read.return_value, run_id, 2, 4)
+        legacy.assert_not_awaited()
+    else:
+        journal.assert_not_called()
+        legacy.assert_awaited_once_with(payload, ACTOR)
+    assert cleanup.await_count == int(not use_journal and not status)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["fallback", "foreign"])
+async def test_cursorless_plan_does_not_subscribe_to_an_unrelated_conversation(services, mocker, kind):
+    _, _, read = services
+    cursor = AgentResume(conversation_id=53, run_id=REFERENCE.run_id) if kind == "foreign" else None
+    plan = CursorlessConversationResume(kind="prepared" if cursor else "fallback", cursor=cursor)
+    mocker.patch.object(conversation_ingress, "resolve_cursorless_plan", return_value=plan)
+    legacy = mocker.patch.object(conversation_ingress, "resume_legacy_run", return_value=sentinel.legacy)
+    payload = AgentLegacyResume(conversation_id=42)
+
+    if cursor:
+        with pytest.raises(RuntimeServiceUnavailableError, match="Resolved a different"):
+            await conversation_ingress.resume_cursorless_conversation(payload, ACTOR)
+        legacy.assert_not_awaited()
+    else:
+        assert await conversation_ingress.resume_cursorless_conversation(payload, ACTOR) is sentinel.legacy
+        legacy.assert_awaited_once_with(payload, ACTOR)
+    read.assert_not_awaited()

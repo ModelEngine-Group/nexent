@@ -10,7 +10,7 @@ import pytest
 from redis.exceptions import RedisError, WatchError
 
 from contracts.nl2agent_resources import ResourceCardAction
-from services import nl2agent_state_service as service
+from infrastructure.redis import nl2agent_state as service
 
 
 @pytest.fixture
@@ -114,12 +114,12 @@ async def test_async_operations_dispatch_to_control_lane(mocker, scope):
     dispatch = mocker.patch.object(service, "run_blocking", new=AsyncMock(return_value={"version": 1}))
     assert await service.read_resource_state(scope) == {"version": 1}
     dispatch.assert_awaited_once_with("nl2agent-read-resource-state", service._read, scope,
-                                      lane="control-io", owner="services.nl2agent_state_service")
+                                      lane="control-io", owner="infrastructure.redis.nl2agent_state")
     dispatch.reset_mock()
     change = lambda state: {}
     await service.update_resource_state(scope, change)
     dispatch.assert_awaited_once_with("nl2agent-resource-state", service._update, scope, change,
-                                      lane="control-io", owner="services.nl2agent_state_service")
+                                      lane="control-io", owner="infrastructure.redis.nl2agent_state")
 
 
 @pytest.mark.parametrize("state,code", [

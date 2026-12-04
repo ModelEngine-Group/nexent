@@ -228,8 +228,9 @@ journey("PW-A2A-PUBLISH-01", async (context) => {
           marker,
         ]);
         expect(result.marker_verified).toBe(true);
+        expect(result.run_id).toMatch(/^[0-9a-f]{32}$/);
         called = true;
-        return "independent authenticated external call returned the required real-model marker";
+        return `independent authenticated external call ${result.run_id} returned the required real-model marker`;
       },
       async () => {
         const settingsPath = `**/api/a2a/management/agents/${agentId}/settings`;

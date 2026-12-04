@@ -620,8 +620,9 @@ import management.services.agent.preparation.compiler as preparation_compiler
 import management.services.agent.preparation.resources as resource_preparation
 import management.services.agent.preparation.run as run_preparation
 import management.services.agent.preparation.tools as tool_preparation
-import management.services.model.run_budget as model_budget
+from infrastructure import agent_run_budget as model_budget
 import management.services.model.run_bindings as model_bindings
+from infrastructure import agent_model_catalog, model_capacity_catalog
 
 preparation_compiler.get_agent_prompt_template = MagicMock()
 run_preparation.urljoin = MagicMock()
@@ -658,7 +659,11 @@ from management.services.agent.preparation.run import create_agent_run_info
 
 @pytest.fixture(autouse=True)
 def _default_system_configuration(monkeypatch):
-    for module in (preparation_compiler, model_bindings):
+    monkeypatch.setitem(model_capacity_catalog.__dict__, "CATALOG", {})
+    monkeypatch.setattr(model_budget, "read_tenant_capacity_reserve_policy", lambda tenant_id: None)
+    monkeypatch.setattr(preparation_compiler, "read_tenant_context_policy",
+                        lambda tenant_id: preparation_compiler.tenant_config_manager.get_context_policy(tenant_id))
+    for module in (preparation_compiler, agent_model_catalog):
         monkeypatch.setattr(
             module,
             "get_config_snapshot",
@@ -712,7 +717,6 @@ ValidationError = sys.modules["contracts.errors.exceptions"].ValidationError
 ToolParamsRequest = sys.modules["contracts.tool"].ToolParamsRequest
 
 # Import constants for testing
-from contracts.constants.constants import MODEL_CONFIG_MAPPING
 
 
 class TestResolveInputBudget:
@@ -2249,6 +2253,10 @@ class TestCreateToolConfigList:
 class TestCreateAgentConfig:
     """Tests for the create_agent_config function"""
 
+    @pytest.fixture(autouse=True)
+    def stub_context_materialization(self, mocker):
+        mocker.patch.object(preparation_compiler, "build_context_inputs", return_value=[])
+
     async def _run_context_manager_case(
         self,
         *,
@@ -2294,7 +2302,7 @@ class TestCreateAgentConfig:
                     'management.services.memory.runtime_embedding': MagicMock(compute_runtime_embedding=AsyncMock()),
                 }), \
                 patch(
-                    'management.services.agent.preparation.compiler.ContextManagerConfig',
+                    'infrastructure.agent_run_budget.ContextManagerConfig',
                     side_effect=lambda **kwargs: Mock(**kwargs),
                 ):
             mock_search_agent.return_value = {
@@ -4232,9 +4240,9 @@ class TestCreateModelConfigList:
         mock_model_config.reset_mock()
         monkeypatch.setattr("infrastructure.agent_model_config.ModelConfig", mock_model_config)
 
-        with patch('management.services.model.run_bindings.get_model_records') as mock_get_records, \
-                patch('management.services.model.run_bindings.tenant_config_manager') as mock_manager, \
-                patch('management.services.model.run_bindings.get_model_name_from_config') as mock_get_model_name, \
+        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
+                patch('infrastructure.agent_model_catalog.get_model_name_from_config') as mock_get_model_name, \
                 patch('infrastructure.agent_model_config.add_repo_to_name') as mock_add_repo:
 
             # Mock database records
@@ -4256,7 +4264,7 @@ class TestCreateModelConfigList:
             ]
 
             # Mock tenant config for main_model and sub_model
-            mock_manager.get_model_config.return_value = {
+            mock_manager.return_value = {
                 "api_key": "main_key",
                 "model_name": "main_model",
                 "base_url": "http://main.url"
@@ -4275,8 +4283,7 @@ class TestCreateModelConfigList:
             mock_get_records.assert_called_once_with({"model_type": "llm"}, "tenant_1")
 
             # Verify tenant_config_manager was called for default models
-            mock_manager.get_model_config.assert_called_once_with(
-                key=MODEL_CONFIG_MAPPING["llm"], tenant_id="tenant_1")
+            mock_manager.assert_called_once_with("tenant_1", "llm")
 
             # Verify ModelConfig was called 4 times
             assert mock_model_config.call_count == 4
@@ -4314,8 +4321,8 @@ class TestCreateModelConfigList:
         mock_model_config.reset_mock()
         monkeypatch.setattr("infrastructure.agent_model_config.ModelConfig", mock_model_config)
         capability = {"status": "supported", "levels": ["low", "high"], "default": "high"}
-        with patch('management.services.model.run_bindings.get_model_records') as records, \
-                patch('management.services.model.run_bindings.tenant_config_manager') as manager, \
+        with patch('infrastructure.agent_model_catalog.get_model_records') as records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as manager, \
                 patch('infrastructure.agent_model_config.get_model_name_from_config', return_value="default"), \
                 patch('infrastructure.agent_model_config.add_repo_to_name', return_value="openai/o3"), \
                 patch('infrastructure.agent_model_config._resolve_reasoning_capability', return_value=capability):
@@ -4328,7 +4335,7 @@ class TestCreateModelConfigList:
                 "model_factory": "openai",
                 "extra_params": {"enable_thinking": True, "reasoning_effort": "low"},
             }]
-            manager.get_model_config.return_value = {
+            manager.return_value = {
                 "api_key": "key",
                 "model_name": "default",
                 "base_url": "https://api.openai.com/v1",
@@ -4347,15 +4354,15 @@ class TestCreateModelConfigList:
         # Reset mock call count before test
         mock_model_config.reset_mock()
 
-        with patch('management.services.model.run_bindings.get_model_records') as mock_get_records, \
-                patch('management.services.model.run_bindings.tenant_config_manager') as mock_manager, \
+        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
                 patch('infrastructure.agent_model_config.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
 
             # Mock tenant config for main_model and sub_model
-            mock_manager.get_model_config.return_value = {
+            mock_manager.return_value = {
                 "api_key": "main_key",
                 "model_name": "main_model",
                 "base_url": "http://main.url"
@@ -4382,15 +4389,15 @@ class TestCreateModelConfigList:
         # Reset mock call count before test
         mock_model_config.reset_mock()
 
-        with patch('management.services.model.run_bindings.get_model_records') as mock_get_records, \
-                patch('management.services.model.run_bindings.tenant_config_manager') as mock_manager, \
+        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
                 patch('infrastructure.agent_model_config.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
 
             # Mock tenant config without model_name
-            mock_manager.get_model_config.return_value = {
+            mock_manager.return_value = {
                 "api_key": "main_key",
                 "base_url": "http://main.url"
                 # No model_name field
@@ -4933,9 +4940,9 @@ class TestAdditionalAgentInfoCoverage:
 
     def test_resolve_input_budget_rejects_unknown_capacity_without_fixed_fallback(self):
         model_budget._CAPACITY_WARNING_EMITTED.clear()
-        with patch('management.services.model.run_budget.resolve_capacity',
+        with patch('infrastructure.agent_run_budget.resolve_capacity',
                    side_effect=MockProviderCapabilityUnknown("unknown provider")), \
-                patch('management.services.model.run_budget.logger') as mock_logger:
+                patch('infrastructure.agent_run_budget.logger') as mock_logger:
             with pytest.raises(MockProviderCapabilityUnknown):
                 _resolve_input_budget({"model_id": 7, "model_name": "unknown"})
         mock_logger.warning.assert_called_once()
@@ -4945,7 +4952,7 @@ class TestAdditionalAgentInfoCoverage:
         calculator = MagicMock()
         calculator.calculate_context_budget.side_effect = MockUncertaintyReserveBasisUnknown("missing context")
         with patch(
-            'management.services.model.run_budget.ContextBudgetCalculator',
+            'infrastructure.agent_run_budget.ContextBudgetCalculator',
             return_value=calculator,
         ):
             with pytest.raises(MockUncertaintyReserveBasisUnknown, match="missing context"):
@@ -7542,7 +7549,7 @@ def test_saved_outlet_window_and_request_default_control_capacity_without_agent_
              "max_input_tokens": 180000, "max_output_tokens": 32000,
              "default_max_output_tokens": 2048}
     snapshot = MockModelCapacitySnapshot(context_window_tokens=200000, provider_input_limit_tokens=200000)
-    with patch("management.services.model.run_budget.resolve_capacity", return_value=snapshot) as resolver:
+    with patch("infrastructure.agent_run_budget.resolve_capacity", return_value=snapshot) as resolver:
         budget, monitoring, actual = _resolve_input_budget(model)
     assert actual is snapshot and budget == 200000
     assert resolver.call_args.kwargs["operator_overrides"] == {
@@ -7597,7 +7604,7 @@ def recursive_memory_compiler(monkeypatch):
     monkeypatch.setattr(compiler, 'build_context_inputs', lambda **kw: [])
     monkeypatch.setattr(compiler, 'build_agent_context_policy', Mock())
     monkeypatch.setattr(compiler, 'resolve_policy', Mock())
-    monkeypatch.setattr(compiler, 'ContextManagerConfig', Mock())
+    monkeypatch.setattr(compiler, 'build_context_manager_config', Mock())
     monkeypatch.setattr(compiler, 'AgentConfig', lambda **kw: types.SimpleNamespace(**kw))
     monkeypatch.setattr(compiler, '_build_runtime_store_tool', lambda *_, **kw: types.SimpleNamespace(name='store_memory'))
     async def policy(_label, callback, *args, **kw):
