@@ -34,6 +34,10 @@ feature:
     description: Helm 的 Web Pod 在 HTTP 和 HTTPS 模式下均将访问日志、归档和轮转状态写入应用日志卷。使用同一日志卷的新 Pod 可继续读取已有访问日志。
   - rule_id: F-173-RULE-11
     description: Nginx 将 crit 及以上错误同时写入标准错误和 Web 持久日志目录。错误日志沿用既有轮转参数，独立于访问日志轮转。
+  - rule_id: F-173-RULE-12
+    description: Nginx 的访问日志和错误日志中的 4xx、5xx 请求记录均显示站点相对路径。已知路由中的动态参数和附件名使用固定占位符，其他路径显示实际值。日志省略查询参数和认证头。
+  - rule_id: F-173-RULE-13
+    description: Web 的 crond 诊断及日志轮转任务输出仅写入持久化文件 nexent_web_crond.log。该文件使用 Web 的日志轮转参数独立轮转，替换容器后可继续读取记录和归档。
   required_test_stages: []
   source:
     notes: Migrated from V5 01_代码功能清单 without changing the functional description.

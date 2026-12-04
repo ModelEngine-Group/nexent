@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import ssl
@@ -24,6 +25,7 @@ from shared.web_static_deployment import deployment_trial, eventually, tls_conte
 
 CASE_ID = "DEPLOY-WEB-STATIC-D5-001"
 pytestmark = [pytest.mark.case_id(CASE_ID), pytest.mark.stage("D5"), pytest.mark.p0, pytest.mark.deploy]
+LOG_TIMESTAMP = re.compile(r"\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}")
 
 
 def run(*args):
@@ -42,6 +44,62 @@ def server_fingerprint(host, port):
     with socket.create_connection((host, port), timeout=3) as sock:
         with tls_context().wrap_socket(sock, server_hostname=host) as secure:
             return hashlib.sha256(secure.getpeercert(binary_form=True)).hexdigest()
+
+
+def assert_redacted_access_paths(client, origin, identifier):
+    samples = {
+        "/zh/share/private-share-value": "/zh/share/{shareId}",
+        "/share/private-share-value/extra": "/share/{shareId}",
+        "/api/share/private-api-share-value/assets/private-asset-id/download": "/api/share/{share_token}/assets/{asset_id}/download",
+        "/api/conversation/private-conversation-value/": "/api/conversation/{conversation_id}",
+        "/api/conversation/list": "/api/conversation/list",
+        "/nb/a2a/private-endpoint-value/.well-known/agent-card.json": "/nb/a2a/{endpoint_id}/.well-known/agent-card.json",
+        "/nb/a2a/private-endpoint-value/tasks/private-task-value": "/nb/a2a/{endpoint_id}/tasks/{task_id}",
+        "/nexent/attachments/private%2Fobject-value": "/nexent/attachments/{object}",
+        "/assets/missing-build-file.js": "/assets/missing-build-file.js",
+        "/unlisted-page/test%20name/": "/unlisted-page/test%20name/",
+        "/agents": "/agents",
+    }
+    headers = {"Cookie": "session=private-cookie-value", "Authorization": "Bearer private-auth-value"}
+    failures = set()
+    for path, template in samples.items():
+        response = client.get(origin + path, params={"signature": "private-query-value"}, headers=headers)
+        if response.is_error:
+            failures.add((template, str(response.status_code)))
+
+    cached_paths = {"/favicon.png", "/locales/en/common.json"}
+    for path in sorted(cached_paths):
+        url = origin + path
+        first = client.get(url)
+        assert first.status_code == 200 and first.headers["etag"]
+        cached = client.get(url, params={"signature": "private-query-value"},
+                            headers={**headers, "If-None-Match": first.headers["etag"]})
+        assert cached.status_code == 304
+
+    for logs in (
+        run("docker", "exec", identifier, "cat", "/mnt/nexent-data/logs/web/nexent_web.log"),
+        run("docker", "logs", identifier),
+    ):
+        expected = set(samples.values()) | cached_paths | {"/zh/newchat", "/healthz"}
+        entries = [line.split() for line in logs.splitlines()]
+        entries = [entry for entry in entries if len(entry) >= 3 and entry[2] in expected]
+        assert all(len(entry) == 7 and LOG_TIMESTAMP.fullmatch(" ".join(entry[:2])) for entry in entries)
+        assert {entry[2] for entry in entries if entry[3] == "GET"} == expected
+        assert {entry[2] for entry in entries if entry[3:5] == ["GET", "304"]} == cached_paths
+        assert "private-" not in logs and "object-value" not in logs
+
+    assert {
+        ("/assets/missing-build-file.js", "404"),
+        ("/unlisted-page/test%20name/", "404"),
+        ("/api/conversation/{conversation_id}", "502"),
+    } <= failures
+    errors = run("docker", "exec", identifier, "cat", "/mnt/nexent-data/logs/web/nexent_web_error.log")
+    http_entries = [line.split() for line in errors.splitlines()]
+    http_entries = [entry for entry in http_entries if len(entry) >= 3 and entry[2].startswith("/")]
+    assert all(len(entry) == 7 and LOG_TIMESTAMP.fullmatch(" ".join(entry[:2])) for entry in http_entries)
+    assert all(400 <= int(entry[4]) <= 599 for entry in http_entries)
+    assert failures <= {(entry[2], entry[4]) for entry in http_entries if entry[3] == "GET"}
+    assert all("private-" not in " ".join(entry) and "object-value" not in " ".join(entry) for entry in http_entries)
 
 
 @pytest.mark.parametrize("mode", ["disabled", "self-signed", "custom", "missing", "invalid", "mismatch"])
@@ -98,6 +156,7 @@ def test_candidate_image_listener_and_certificate(tmp_path, mode, prefix):
             assert f'<base data-nexent-base href="{prefix}/"' in good.text
             if prefix:
                 assert client.get(f"{scheme}://{mapping}/zh/newchat").status_code == 404
+                assert client.get(f"{scheme}://{mapping}/en/share/private-outside-prefix").status_code == 404
             other = "https" if mode == "disabled" else "http"
             try:
                 wrong = client.get(f"{other}://{mapping}{prefix}/zh/newchat")
@@ -106,6 +165,10 @@ def test_candidate_image_listener_and_certificate(tmp_path, mode, prefix):
             else:
                 assert wrong.status_code >= 400
             assert client.get(f"{scheme}://{mapping}/healthz").is_success
+            assert_redacted_access_paths(client, f"{scheme}://{mapping}{prefix}", identifier)
+            if prefix:
+                logs = run("docker", "logs", identifier)
+                assert " /en/share/{shareId} GET 404 " in logs
         if expected:
             assert server_fingerprint(host, int(port)) == expected
         interpreters = run("docker", "exec", identifier, "sh", "-c",
@@ -213,6 +276,69 @@ def test_candidate_image_persists_error_log(tmp_path, mode):
     write_case_evidence(f"web-error-log-{scheme}", {
         "mode": mode, "image_id": image_id, "error_rotated": True, "persisted_across_replacement": True,
         "cleanup_verified": True,
+    })
+
+
+def test_candidate_image_persists_crond_log(tmp_path):
+    image = os.environ.get("NEXENT_WEB_D5_IMAGE", "").strip()
+    if not image or not shutil.which("docker"):
+        raise AssetDependencyError("deployment", "web_static_image", CASE_ID, detail="Set NEXENT_WEB_D5_IMAGE to the loaded candidate Web image")
+    image_id = run("docker", "image", "inspect", image, "--format", "{{.Id}}").strip()
+    case_label = "nexent.d5=web-crond-" + uuid4().hex
+    containers = []
+    log_dir = "/mnt/nexent-data/logs/web"
+    startup = "crond: crond (busybox"
+    task_error = "cannot stat /run/nexent-web/logrotate.conf"
+
+    with TemporaryDirectory(dir=tmp_path) as directory:
+        logs = Path(directory) / "web"
+        logs.mkdir()
+        current = logs / "nexent_web_crond.log"
+        archive = logs / "nexent_web_crond.log.1"
+        args = ["docker", "run", "-d", "--network", "none", "--label", case_label,
+                "--add-host", "nexent-gateway:127.0.0.1", "--add-host", "nexent-minio:127.0.0.1",
+                "-v", f"{directory}:/mnt/nexent-data/logs", image_id]
+
+        def start_web():
+            identifier = run(*args).strip()
+            containers.append(identifier)
+            return identifier
+
+        def log_contains(marker):
+            return current.is_file() and marker in current.read_text()
+
+        try:
+            original = start_web()
+            eventually(lambda: log_contains(startup), seconds=5)
+            run("docker", "exec", original, "logrotate", "--force", "--wait-for-state-lock",
+                "--state", f"{log_dir}/.logrotate_crond.status", "/run/nexent-web/logrotate_crond.conf")
+            archived = archive.read_text()
+            assert startup in archived
+            assert (logs / ".logrotate_crond.status").is_file()
+            assert not (logs / "nexent_web.log.1").exists()
+            assert not (logs / "nexent_web_error.log.1").exists()
+            run("docker", "exec", original, "rm", "/run/nexent-web/logrotate.conf")
+            eventually(lambda: log_contains(task_error), seconds=65)
+            before = current.read_text()
+            assert any(line.startswith("crond:") and "nexent-web-logrotate" in line for line in before.splitlines())
+            console = subprocess.run(["docker", "logs", original], check=True, capture_output=True, text=True, timeout=10)
+            for stream in (console.stdout, console.stderr):
+                assert "crond:" not in stream and task_error not in stream
+
+            run("docker", "rm", "-f", original)
+            containers.remove(original)
+            assert start_web() != original
+            eventually(lambda: log_contains(startup), seconds=5)
+            assert current.read_text().startswith(before)
+            assert archive.read_text() == archived
+        finally:
+            for identifier in containers:
+                run("docker", "rm", "-f", identifier)
+            assert not run("docker", "ps", "-aq", "--filter", "label=" + case_label).strip()
+    assert not Path(directory).exists()
+    write_case_evidence("web-crond-log", {
+        "image_id": image_id, "crond_rotated": True, "persisted_across_replacement": True,
+        "console_excluded": True, "cleanup_verified": True,
     })
 
 

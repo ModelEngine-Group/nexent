@@ -1,3 +1,4 @@
+map_hash_bucket_size 128;
 include /etc/nexent-web/build/pages.map;
 
 upstream nexent_gateway { server nexent-gateway:5013; }
@@ -17,6 +18,7 @@ map $request_uri $nexent_relative_request {
     ~^${WEB_PREFIX}(?<raw_suffix>/.*)$ $raw_suffix;
     ~^${WEB_PREFIX}(?<raw_query>\?.*)?$ /$raw_query;
 }
+include /etc/nexent-web/build/access-paths.map;
 map $http_accept_language $browser_locale {
     default zh;
     ~*^\s*en en;
@@ -45,8 +47,18 @@ map $uri $legacy_brand_asset {
     /locales/en/custom.json       1;
 }
 
-# Omit request URLs and credentials from access logs.
-log_format web '$time_iso8601 $request_id $request_method $status $body_bytes_sent $request_time';
+map $time_iso8601 $nexent_log_timestamp {
+    default $time_iso8601;
+    "~^(?<log_year>[0-9]{4})-(?<log_month>[0-9]{2})-(?<log_day>[0-9]{2})T(?<log_time>[0-9:]{8})"
+        "$log_year/$log_month/$log_day $log_time";
+}
+
+# Log request paths with sensitive path parameters redacted and queries omitted.
+log_format web '$nexent_log_timestamp $nexent_log_path $request_method $status $body_bytes_sent $request_time';
+map $status $nexent_log_http_error {
+    default 0;
+    ~^[45] 1;
+}
 error_log /dev/stderr crit;
 error_log /mnt/nexent-data/logs/web/nexent_web_error.log crit;
 
@@ -59,6 +71,7 @@ server {
     client_max_body_size 1024m;
     access_log /dev/stdout web;
     access_log /mnt/nexent-data/logs/web/nexent_web.log web;
+    access_log /mnt/nexent-data/logs/web/nexent_web_error.log web if=$nexent_log_http_error;
 
     set $nexent_public_path $uri;
     if ($nexent_site_path = '') { return 404; }

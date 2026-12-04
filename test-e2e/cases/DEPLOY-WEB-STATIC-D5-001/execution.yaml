@@ -10,6 +10,8 @@ acceptance_bindings:
   AC-06: [test_offline_fresh_deployment]
   AC-07: [test_offline_fresh_deployment]
   AC-08: [test_candidate_image_persists_error_log]
+  AC-09: [test_candidate_image_listener_and_certificate]
+  AC-10: [test_candidate_image_persists_crond_log]
 preparation:
   families: []
   anchors: false

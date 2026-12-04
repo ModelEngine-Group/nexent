@@ -536,7 +536,9 @@ kubectl describe pod <pod-name> -n nexent
 
 ### 查看日志
 
-用 `kubectl logs` 查看 Web 访问日志和错误日志。Nginx 同时在 `/mnt/nexent-data/logs/web/` 下写入 `nexent_web.log` 和 `nexent_web_error.log`，两份文件在容器内独立轮转。Web Pod 默认挂载 `nexent-logs` PVC，替换 Pod 后仍可通过同一日志卷读取已有日志和归档。本地存储模式的数据保存在所在节点。
+用 `kubectl logs` 查看 Web 访问日志和错误日志。Web 容器在 `/mnt/nexent-data/logs/web/` 下保存 `nexent_web.log`、`nexent_web_error.log` 和 `nexent_web_crond.log`。crond 诊断和轮转任务输出只写入 `nexent_web_crond.log`。各文件在容器内独立轮转。Web Pod 默认挂载 `nexent-logs` PVC，替换 Pod 后仍可通过同一日志卷读取已有日志和归档。本地存储模式的数据保存在所在节点。
+
+Web 访问日志以本地时间开头（`YYYY/MM/DD HH:MM:SS`），随后是相对于站点根目录的请求路径。已知路由参数和附件名使用占位符，例如 `/api/conversation/{conversation_id}`。其他路径保留实际值，包括返回 304 的静态文件和返回 404 的未知路径。日志省略查询参数。错误日志也以相同格式记录返回 4xx 或 5xx 的请求。
 
 安装命令会在终端显示当前阶段和本次日志文件的路径。Helm 操作、Pod 就绪等待以及可取得的初始化 Job 输出写入部署目录下的 `logs/deploy/deploy-YYYYMMDD-HHMMSS.log`。部署失败时，可根据终端给出的退出码和日志路径定位失败步骤。需要排查服务启动后的问题时，再查看对应 Pod 的日志。
 

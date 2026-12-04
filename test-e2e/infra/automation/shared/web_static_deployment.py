@@ -314,17 +314,17 @@ class Release:
                             "jsonpath={.items[*].metadata.uid}").stdout.split()
         return uid
 
-    def latest_web_head_request(self):
+    def latest_web_health_head_entry(self):
         return self.kubectl("exec", "deployment/nexent-web", "-c", "nexent-web", "--",
-                            "awk", '$3 == "HEAD" && $4 == 200 { id = $2 } END { print id }',
+                            "awk", '$3 == "/healthz" && $4 == "HEAD" && $5 == 200 { entry = $0 } END { print entry }',
                             WEB_ACCESS_LOG).stdout.strip()
 
-    def assert_web_request_retained(self, request_id):
+    def assert_web_request_retained(self, log_entry):
         self.kubectl("exec", "deployment/nexent-web", "-c", "nexent-web", "--", "sh", "-ec",
                      'for file in "$1" "$1".[0-9]*; do '
-                     'if [ -f "$file" ] && grep -Fwq "$2" "$file"; then exit 0; fi; '
+                     'if [ -f "$file" ] && grep -Fxq -- "$2" "$file"; then exit 0; fi; '
                      'done; exit 1',
-                     "sh", WEB_ACCESS_LOG, request_id)
+                     "sh", WEB_ACCESS_LOG, log_entry)
 
     def origin(self, scheme):
         if self.kubernetes:
@@ -560,8 +560,7 @@ def deployment_trial(variant, profile, evidence):
         if release.kubernetes:
             old_web_uid = release.web_pod_uid()
             assert client.head(origin + "/healthz").is_success
-            logged_request_id = eventually(release.latest_web_head_request, seconds=10)
-            assert re.fullmatch(r"[0-9a-f]{32}", logged_request_id)
+            health_log_entry = eventually(release.latest_web_health_head_entry, seconds=10)
         for mode in ("self-signed", "disabled", "custom"):
             scheme = "http" if mode == "disabled" else "https"
             target = release.origin(scheme)
@@ -571,7 +570,7 @@ def deployment_trial(variant, profile, evidence):
             release.inspect_web(scheme, target, mode)
             if release.kubernetes and mode == "self-signed":
                 assert release.web_pod_uid() != old_web_uid
-                release.assert_web_request_retained(logged_request_id)
+                release.assert_web_request_retained(health_log_entry)
                 record("web-access-log-retained", web_pod_replaced=True)
             origin = target
         if release.kubernetes:

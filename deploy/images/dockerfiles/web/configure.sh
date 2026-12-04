@@ -27,7 +27,7 @@ timeout_ms() {
 }
 
 render_logrotate() {
-    local runtime=$1 log_dir=/mnt/nexent-data/logs/web suffix
+    local runtime=$1 log_dir=/mnt/nexent-data/logs/web suffix rotation_end
     local interval=${LOG_ROTATION_INTERVAL:-1} size=${LOG_MAX_BYTES:-52428800} keep=${LOG_BACKUP_COUNT:-30}
     valid_uint "$interval" 9007199254740991 && [[ $interval != 0 ]] ||
         fail 'LOG_ROTATION_INTERVAL must be a positive integer'
@@ -39,23 +39,28 @@ render_logrotate() {
     [[ $keep != 0 ]] || keep=-1
     mkdir -p "$runtime/cron"
     : > "$runtime/cron/root"
-    for suffix in '' _error; do
+    for suffix in '' _error _crond; do
+        if [[ $suffix == _crond ]]; then
+            rotation_end='    create'
+        else
+            rotation_end='    nocreate
+    postrotate
+        kill -USR1 "$(cat /run/nginx.pid)"
+    endscript'
+        fi
         cat > "$runtime/logrotate$suffix.conf" <<EOF
 "$log_dir/nexent_web$suffix.log" {
     size $size
     rotate $keep
     missingok
     notifempty
-    nocreate
     su root root
-    postrotate
-        kill -USR1 "\$(cat /run/nginx.pid)"
-    endscript
+$rotation_end
 }
 EOF
-        # Wait for the entrypoint to exec Nginx before touching the active log.
-        printf '* * * * * [ "$(cat /proc/1/comm)" = nginx ] && nexent-web-logrotate %s %s%s 2>/proc/1/fd/2\n' \
-            "$interval" "$log_dir" "${suffix:+ $suffix}" >> "$runtime/cron/root"
+        # Nginx must be running before rotation can signal it to reopen its logs.
+        printf '* * * * * { [ "$(cat /proc/1/comm)" = nginx ] && nexent-web-logrotate %s %s%s; } >>%s/nexent_web_crond.log 2>&1\n' \
+            "$interval" "$log_dir" "${suffix:+ $suffix}" "$log_dir" >> "$runtime/cron/root"
     done
 }
 
@@ -98,12 +103,14 @@ render_config() {
 }
 
 main() {
+    local log_dir=/mnt/nexent-data/logs/web
     render_config /etc/nexent-web /run/nexent-web /opt/web
     if [[ ${NEXENT_HTTPS_MODE:-disabled} != disabled ]]; then
         openssl x509 -in /etc/nginx/ssl/server.pem -noout -checkend 0
     fi
-    mkdir -p /mnt/nexent-data/logs/web
-    crond -f -c /run/nexent-web/cron -L /dev/stderr &
+    mkdir -p "$log_dir"
+    : >> "$log_dir/nexent_web_crond.log"
+    crond -f -c /run/nexent-web/cron -L "$log_dir/nexent_web_crond.log" &
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

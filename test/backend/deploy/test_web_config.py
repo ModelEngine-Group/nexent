@@ -140,16 +140,19 @@ def test_file_logging_schedules_rotation_inside_web(render, tmp_path, overrides,
     assert "error_log /dev/stderr crit;" in conf
     assert f"error_log {log_dir}/nexent_web_error.log crit;" in conf
     cron = (runtime / "cron/root").read_text().splitlines()
-    assert len(cron) == 2
-    for job, suffix in zip(cron, ("", "_error")):
+    assert len(cron) == 3
+    for job, suffix in zip(cron, ("", "_error", "_crond")):
         config = runtime / f"logrotate{suffix}.conf"
         directives = [line.strip() for line in config.read_text().splitlines()]
         assert directives[0] == f'"{log_dir}/nexent_web{suffix}.log" {{'
-        assert {f"size {size}", f"rotate {count}", "notifempty", "nocreate", "postrotate"} <= set(directives)
-        assert 'kill -USR1 "$(cat /run/nginx.pid)"' in directives
+        assert {f"size {size}", f"rotate {count}", "missingok", "notifempty"} <= set(directives)
+        if suffix == "_crond":
+            assert "create" in directives and "postrotate" not in directives
+        else:
+            assert {"nocreate", "postrotate", 'kill -USR1 "$(cat /run/nginx.pid)"'} <= set(directives)
         assert job.startswith("* * * * * ")
         args = f"{interval} {log_dir} {suffix}".rstrip()
-        assert job.endswith(f"nexent-web-logrotate {args} 2>/proc/1/fd/2")
+        assert job.endswith(f"nexent-web-logrotate {args}; }} >>{log_dir}/nexent_web_crond.log 2>&1")
 
 
 def test_file_log_location_cannot_be_overridden(render, tmp_path):
@@ -160,7 +163,25 @@ def test_file_log_location_cannot_be_overridden(render, tmp_path):
     assert "/tmp/legacy-log-dir" not in conf
     assert "/tmp/legacy-log-dir" not in (tmp_path / "run/logrotate.conf").read_text()
     assert "/tmp/legacy-log-dir" not in (tmp_path / "run/logrotate_error.conf").read_text()
+    assert "/tmp/legacy-log-dir" not in (tmp_path / "run/logrotate_crond.conf").read_text()
     assert "/tmp/legacy-log-dir" not in (tmp_path / "run/cron/root").read_text()
+
+
+def test_access_log_records_the_sanitized_path_second(render):
+    conf = render()
+    assert "include /etc/nexent-web/build/access-paths.map;" in conf
+    log_format, = (line for line in conf.splitlines() if line.startswith("log_format web "))
+    assert log_format == (
+        "log_format web '$nexent_log_timestamp $nexent_log_path $request_method $status "
+        "$body_bytes_sent $request_time';"
+    )
+    assert '"$log_year/$log_month/$log_day $log_time";' in conf
+
+
+def test_error_log_records_failed_http_requests(render):
+    conf = render()
+    assert "map $status $nexent_log_http_error {\n    default 0;\n    ~^[45] 1;\n}" in conf
+    assert "access_log /mnt/nexent-data/logs/web/nexent_web_error.log web if=$nexent_log_http_error;" in conf
 
 
 @pytest.mark.parametrize("overrides", [
@@ -175,6 +196,7 @@ def test_invalid_rotation_settings_prevent_file_logging_startup(render, tmp_path
     assert "Invalid LOG_MAX_BYTES or LOG_BACKUP_COUNT" in failure.value.stderr
     assert not (tmp_path / "run/logrotate.conf").exists()
     assert not (tmp_path / "run/logrotate_error.conf").exists()
+    assert not (tmp_path / "run/logrotate_crond.conf").exists()
     assert not (tmp_path / "run/cron").exists()
 
 

@@ -4,8 +4,8 @@ module: V5-BASELINE
 case:
   case_id: DEPLOY-WEB-STATIC-D5-001
   feature_id: F-173
-  business_rule_ids: [F-173-RULE-09, F-173-RULE-10, F-173-RULE-11]
-  requirement_ids: [WEB-NGINX-STATIC-20261202, WEB-HELM-LOG-PERSISTENCE-20261203, WEB-ERROR-LOG-PERSISTENCE-20261203]
+  business_rule_ids: [F-173-RULE-09, F-173-RULE-10, F-173-RULE-11, F-173-RULE-12, F-173-RULE-13]
+  requirement_ids: [WEB-NGINX-STATIC-20261202, WEB-HELM-LOG-PERSISTENCE-20261203, WEB-ERROR-LOG-PERSISTENCE-20261203, WEB-ACCESS-LOG-PATH-20261204, WEB-CROND-LOG-20261204]
   title: 使用当前离线包部署 Web，在 3000 端口验证单一协议
   type: DEPLOYMENT
   priority: P0
@@ -36,15 +36,29 @@ case:
   - order: 5
     action: 分别用 HTTP 和 HTTPS 启动临时 Web 容器，将临时卷内的访问日志写入目标设为 /dev/full，用健康请求触发 Nginx 错误。轮转错误日志后恢复访问日志正常写入，再用同一测试目录创建新容器。
     expected: Nginx 将错误写入标准错误和持久化文件，轮转时正常重开文件。新容器可读取旧错误记录和归档，并继续写入访问日志。
+  - order: 6
+    action: 在根路径和子路径的候选容器请求静态页面、分享页、API、附件、构建资源和未知路径。发送带 ETag 的条件请求验证图标和语言文件返回 304。传入测试专用的动态值、查询参数和认证头，读取文件日志和标准输出。
+    expected: 两种日志均按本地时间、站点相对路径、方法、状态码、响应体字节数和耗时排列。时间采用 YYYY/MM/DD HH:MM:SS。已知路由参数和附件名使用占位符，未知路径与图标、语言文件的 304 记录保留具体路径。
+  - order: 7
+    action: 检查同一批请求中的静态资源 404 和代理 502 等失败请求，读取错误日志中的 HTTP 记录。
+    expected: 错误日志中的 HTTP 记录包含脱敏路径和对应的 4xx 或 5xx 状态码。成功和重定向请求仅出现在访问日志。
+  - order: 8
+    action: 启动挂载临时日志目录的候选镜像，轮转 crond 日志，使临时容器内一个轮转配置不可用，等待真实定时任务执行，再用同一日志目录创建新容器。
+    expected: crond 启动记录进入归档，轮转后的文件写入 crond 调度记录及任务错误。容器控制台没有这些记录，新容器可以读取旧记录和归档。
   expected_results:
   - 当前离线包可在无 Nexent 实例的环境下完成安装和重复部署。Docker 安装与协议切换期间未发生公共镜像拉取。
   - 一个 Nginx Web 服务在容器和公开地址的 3000 端口提供所选协议，探针协议匹配，独立 Gateway 可用。
   - 两种证书来源均由 Web Nginx 处理，切换先释放原协议，错误证书拒绝启动，更正后可正常提供 HTTPS。
   - Helm 的 Web Pod 替换后可在访问日志或轮转归档中找到替换前记录的请求。
   - HTTP 和 HTTPS 均保存独立的错误日志和归档，替换容器后仍可读取。
+  - 根路径和子路径产生一致的脱敏路径字段。
+  - HTTP 错误记录保留对应的脱敏路径及状态码。
+  - 持久目录中的 nexent_web_crond.log 独立轮转并在替换容器后保留。
   forbidden_side_effects:
   - 删除或修改测试以外的实例、命名空间、证书或数据卷，或留下属于本次测试的运行实例。
   - 同时对外提供 HTTP 和 HTTPS，另开备用 Web 端口，证书故障时返回有效的明文页面或自动重定向。
+  - 将请求 ID、测试请求中已知路由的动态参数和附件名、查询参数或认证头写入访问日志或错误日志中的 HTTP 记录。
+  - 将 crond 诊断或轮转任务输出写入容器标准输出或标准错误。
   acceptance:
   - id: AC-01
     description: 验证单 Nginx 服务、固定 3000 的协议互斥、WebSocket、探针、协议切换和证书处理。
@@ -66,6 +80,16 @@ case:
     steps: [5]
     expected_results: [5]
     forbidden_side_effects: [1]
+  - id: AC-09
+    description: 验证 Web 访问日志及错误日志中的 HTTP 记录均使用脱敏路径。
+    steps: [6, 7]
+    expected_results: [6, 7]
+    forbidden_side_effects: [1, 3]
+  - id: AC-10
+    description: 验证 crond 日志和轮转任务输出仅落盘，确认日志独立轮转且可在替换容器后读取。
+    steps: [8]
+    expected_results: [8]
+    forbidden_side_effects: [1, 4]
   risk_type: DEPLOYMENT
   risk: 离线交付缺少镜像、端口或探针配置错误、证书未生效。
   condition: [环境只属于本次测试且无法访问公共镜像仓库。]

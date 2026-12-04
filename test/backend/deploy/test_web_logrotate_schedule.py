@@ -19,7 +19,7 @@ SCHEDULE = Path(__file__).resolve().parents[3] / "deploy/images/dockerfiles/web/
     ("2026-3-6-23:59:59", True),
     ("2026-3-5-23:59:59", True),
 ])
-@pytest.mark.parametrize("suffix", ["", "_error"], ids=["access", "error"])
+@pytest.mark.parametrize("suffix", ["", "_error", "_crond"], ids=["access", "error", "crond"])
 def test_rotation_becomes_due_on_the_configured_local_midnight(tmp_path, monkeypatch, last_rotation, force, suffix):
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
