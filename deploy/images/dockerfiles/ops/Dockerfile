@@ -107,9 +107,7 @@ COPY \
 COPY \
     infrastructure/__init__.py \
     infrastructure/nl2agent_binding_facts.py \
-    infrastructure/nl2agent_catalog.py \
     infrastructure/nl2agent_installable_catalog.py \
-    infrastructure/nl2agent_tool_config.py \
     infrastructure/resource_denylist.py \
     infrastructure/skill_execution.py \
     /opt/infrastructure/

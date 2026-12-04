@@ -33,6 +33,34 @@ def _collapse_whitespace(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
+def _normalize_labels(value: Any) -> list[str]:
+    """Return a safe list of display labels."""
+
+    if not isinstance(value, list):
+        return []
+    return [str(label) for label in value if label is not None]
+
+
+def _flatten_resource_text(value: Any, *, limit: int = 4000) -> list[str]:
+    values: list[str] = []
+
+    def visit(item: Any) -> None:
+        if sum(len(value) for value in values) >= limit:
+            return
+        if isinstance(item, dict):
+            for key, child in item.items():
+                values.append(str(key))
+                visit(child)
+        elif isinstance(item, (list, tuple, set)):
+            for child in item:
+                visit(child)
+        elif item is not None:
+            values.append(str(item))
+
+    visit(value)
+    return values
+
+
 def _normalize_input_strings(value: Any) -> Any:
     if isinstance(value, str):
         return _collapse_whitespace(value)

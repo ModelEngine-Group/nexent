@@ -31,6 +31,9 @@ sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / "sdk"))
 
 import backend.http.ops_service
+
+assert "nexent.core.agents.contracts.config" not in sys.modules, "Ops must not load Agent SDK configuration"
+
 import backend.http.server.northbound
 import management.services.permission.identity.northbound
 import ops.api.monitoring

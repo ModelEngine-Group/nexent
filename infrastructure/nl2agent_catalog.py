@@ -8,6 +8,8 @@ from contracts.tool import ToolSourceEnum
 
 from infrastructure.nl2agent_binding_facts import (
     _collapse_whitespace,
+    _flatten_resource_text,
+    _normalize_labels,
     _normalize_skill_config,
     _normalize_tool_config,
     _parse_tool_inputs,
@@ -30,35 +32,6 @@ def is_recommendable_tool(name: str, *, enable_aidp: bool) -> bool:
     if enable_aidp:
         return name not in _LOCAL_KNOWLEDGE_TOOL_NAMES
     return name != _AIDP_KNOWLEDGE_TOOL_NAME
-
-
-def _normalize_labels(value: Any) -> list[str]:
-    """Return a safe list of display labels."""
-
-    if not isinstance(value, list):
-        return []
-    return [str(label) for label in value if label is not None]
-
-
-def _flatten_resource_text(value: Any, *, limit: int = 4000) -> list[str]:
-    values: list[str] = []
-
-    def visit(item: Any) -> None:
-        if sum(len(value) for value in values) >= limit:
-            return
-        if isinstance(item, dict):
-            for key, child in item.items():
-                values.append(str(key))
-                visit(child)
-        elif isinstance(item, (list, tuple, set)):
-            for child in item:
-                visit(child)
-        elif item is not None:
-            values.append(str(item))
-
-    visit(value)
-    return values
-
 
 
 def build_creator_catalog(tools, skills, visible_mcp_names, *, policy, enable_aidp: bool) -> list[dict]:
