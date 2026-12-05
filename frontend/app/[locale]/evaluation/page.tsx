@@ -3072,6 +3072,11 @@ function SetsTab() {
                   <Select
                     allowClear
                     showSearch
+                    filterOption={(input, option) =>
+                      String(option?.label || "")
+                        .toLowerCase()
+                        .includes(input.toLowerCase())
+                    }
                     placeholder={t("agentEvaluation.genSelectExistingSet")}
                     value={genTargetSetId}
                     onChange={(v) => {
