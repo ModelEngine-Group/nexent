@@ -87,6 +87,7 @@ def create_app(
         allow_credentials=True,
         allow_methods=cors_methods or ["*"],
         allow_headers=["*"],
+        expose_headers=["conversation_id"],
     )
     if gateway_identity_audience:
         from gateway.identity.middleware import GatewayIdentityMiddleware
