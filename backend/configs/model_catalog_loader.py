@@ -839,6 +839,7 @@ _PROVIDER_URL_HINTS: Iterable[tuple[str, str]] = (
     ("dashscope", "aliyuncs"),
     ("dashscope", "dashscope"),
     ("tokenpony", "tokenpony"),
+    ("assetfeed", "assetfeed"),
     ("volcengine", "volces"),
     ("volcengine", "volcengine"),
     ("deepseek", "api.deepseek.com"),
