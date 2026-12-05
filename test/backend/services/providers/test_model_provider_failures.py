@@ -168,3 +168,15 @@ async def test_optional_key_model_discovery_does_not_send_empty_bearer(provider_
         {"base_url": "https://fixture.test/v1", "api_key": key})
     assert result == [{"id": "model", "model_tag": "chat"}]
     assert requests[0].headers.get("Authorization") == header
+
+
+@pytest.mark.asyncio
+async def test_assetfeed_catalog_list_uses_models_endpoint(provider_http):
+    """AssetFeed serves its model list at {base_url}/models (mocked HTTP, no live call)."""
+    payload = {"data": [{"id": "assetfeed/assetfeed-embed-v1"}, {"id": "assetfeed/assetfeed-rerank-v1"}]}
+    requests = provider_http(openai_provider, lambda request: httpx.Response(200, json=payload))
+    result = await openai_provider.OpenAICompatibleProvider().get_models(
+        {"base_url": "https://api.assetfeed.com/api/v1/models/", "api_key": "fixture"})
+    assert [m["id"] for m in result] == ["assetfeed/assetfeed-embed-v1", "assetfeed/assetfeed-rerank-v1"]
+    assert str(requests[0].url) == "https://api.assetfeed.com/api/v1/models/models"
+    assert requests[0].headers.get("Authorization") == "Bearer fixture"

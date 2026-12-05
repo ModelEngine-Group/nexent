@@ -161,6 +161,15 @@ const getSourceMeta = (source: ModelSource) => {
           <img src={publicAsset("/tokenpony.png")} alt="" className="w-5 h-5" />
         ),
       };
+    case MODEL_SOURCES.ASSETFEED:
+      return {
+        label: "AssetFeed",
+        bg: "bg-emerald-50",
+        text: "text-emerald-600",
+        icon: (
+          <img src={publicAsset("/assetfeed.png")} alt="" className="w-5 h-5" />
+        ),
+      };
     case MODEL_SOURCES.VOLCENGINE:
       return {
         label: "VolcEngine",
