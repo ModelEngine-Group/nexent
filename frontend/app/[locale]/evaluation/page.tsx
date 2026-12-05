@@ -587,6 +587,11 @@ function RunsTab() {
                   </Text>
                   <Select
                     showSearch
+                    filterOption={(input, option) =>
+                      String(option?.label || "")
+                        .toLowerCase()
+                        .includes(input.toLowerCase())
+                    }
                     status={errors.a ? "error" : undefined}
                     value={sA}
                     onChange={(v) => {
