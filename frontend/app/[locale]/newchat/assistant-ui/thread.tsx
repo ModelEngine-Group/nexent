@@ -2061,7 +2061,7 @@ const AssistantActionBar: FC = () => {
       aui.message.getState().parentId
     );
     if (!target) {
-      message.error(t("chat.thread.refresh"));
+      message.error(t("chat.thread.retryTargetMissing"));
       return;
     }
     aui.message.reload({

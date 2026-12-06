@@ -430,7 +430,13 @@ def test_full_local_payload_cannot_leak_to_remote_export():
     provider.shutdown()
 
 
-def test_remote_private_filter_preserves_otel_dropped_counts():
+@pytest.mark.parametrize("public_order", [("discard", "count"), ("count", "discard")])
+def test_remote_private_filter_preserves_otel_dropped_counts(public_order):
+    def attributes(private_key):
+        public = {"discard": "x", "count": 7}
+        first, last = public_order
+        return {first: public[first], private_key: "private", last: public[last]}
+
     provider = TracerProvider(
         shutdown_on_exit=False,
         span_limits=SpanLimits(
@@ -448,22 +454,25 @@ def test_remote_private_filter_preserves_otel_dropped_counts():
         "model",
         links=[
             Link(link_context),
-            Link(link_context, {"discard": "x", "nexent.local.input.value": "private", "count": 7}),
+            Link(link_context, attributes("nexent.local.input.value")),
         ],
     ) as span:
-        span.set_attributes({"discard": "x", "nexent.local.input.value": "private", "count": 7})
+        span.set_attributes(attributes("nexent.local.input.value"))
         span.add_event("discard")
-        span.add_event("visible", {"discard": "x", "nexent.local.output.value": "private", "count": 7})
+        span.add_event("visible", attributes("nexent.local.output.value"))
+        # Assert against what the SDK retained, regardless of its overflow policy.
+        expected_public = tuple(
+            {key: value for key, value in (values or {}).items() if not key.startswith("nexent.local.")}
+            for values in (span.attributes, span.events[0].attributes, span.links[0].attributes)
+        )
     exported = remote.get_finished_spans()[0]
     assert exported.dropped_attributes == 1
     assert exported.dropped_events == exported.dropped_links == 1
     assert exported.events[0].dropped_attributes == exported.links[0].dropped_attributes == 1
-    assert (
-        dict(exported.attributes)
-        == dict(exported.events[0].attributes)
-        == dict(exported.links[0].attributes)
-        == {"count": 7}
-    )
+    assert all(expected_public)
+    assert tuple(dict(values) for values in (
+        exported.attributes, exported.events[0].attributes, exported.links[0].attributes,
+    )) == expected_public
     provider.shutdown()
 
 

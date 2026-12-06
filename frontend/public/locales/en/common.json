@@ -510,6 +510,7 @@
   "chat.thread.stopReadAloud": "Stop reading aloud",
   "chat.thread.readAloudFailed": "Unable to read aloud. Check the text-to-speech model and try again.",
   "chat.thread.refresh": "Refresh",
+  "chat.thread.retryTargetMissing": "Unable to locate the original question. Reopen the conversation and try again.",
   "chat.thread.more": "More",
   "chat.thread.exportMarkdown": "Export as Markdown",
   "chat.thread.branchToNewChat": "Branch to new chat",
