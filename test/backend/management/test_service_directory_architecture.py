@@ -92,6 +92,7 @@ MIGRATED_MODULES = {
     'automation/service.py',
     'configuration/platform/capacity.py',
     'configuration/resource_denylist.py',
+    'configuration/tenant/public_models.py',
     'configuration/tenant/quotas.py',
     'configuration/tenant/service.py',
     'configuration/tenant/settings.py',
