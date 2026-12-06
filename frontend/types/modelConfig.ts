@@ -135,11 +135,13 @@ export interface AppConfig {
 // Model API configuration interface
 export interface ModelApiConfig {
   apiKey: string;
+  hasApiKey?: boolean;
   modelUrl: string;
 }
 
 // STT model specific configuration interface
 export interface STTModelConfig extends SingleModelConfig {
+  hasAccessToken?: boolean;
   modelFactory?: string; // Model factory (e.g., "volcengine", "dashscope")
   modelAppid?: string; // App ID for Volcano STT
   accessToken?: string; // Access token for Volcano STT
@@ -147,6 +149,7 @@ export interface STTModelConfig extends SingleModelConfig {
 
 // TTS model specific configuration interface
 export interface TTSModelConfig extends SingleModelConfig {
+  hasAccessToken?: boolean;
   modelFactory?: string; // Model factory (e.g., "volcengine", "dashscope")
   modelAppid?: string; // App ID for Volcano TTS
   accessToken?: string; // Access token for Volcano TTS
