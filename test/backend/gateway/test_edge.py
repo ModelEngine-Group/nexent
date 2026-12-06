@@ -11,7 +11,7 @@ from gateway.routing import select_upstream, filtered_headers
 @pytest.mark.asyncio
 async def test_chat_retry_identity_headers_are_readable_across_origins():
     async def upstream(request):
-        return httpx.Response(200, content=b"data: answer\n\n", headers={
+        return httpx.Response(200, stream=httpx.ByteStream(b"data: answer\n\n"), headers={
             "X-User-Message-Id": "60", "X-User-Message-Index": "8",
         })
 
@@ -21,6 +21,8 @@ async def test_chat_retry_identity_headers_are_readable_across_origins():
             response = await client.post("/api/agent/run", headers={"Origin": "http://frontend"})
     exposed = {value.strip().lower() for value in response.headers["access-control-expose-headers"].split(",")}
     assert {"x-user-message-id", "x-user-message-index"} <= exposed
+    assert response.status_code == 200
+    assert response.content == b"data: answer\n\n"
     assert response.headers["X-User-Message-Id"] == "60"
     assert response.headers["X-User-Message-Index"] == "8"
 
