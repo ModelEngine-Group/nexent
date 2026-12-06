@@ -7233,6 +7233,7 @@
   "trajectory.meanDuration": "智能体平均耗时",
   "trajectory.ttft": "首 Token 耗时（TTFT）",
   "trajectory.runDuration": "单次执行耗时",
+  "trajectory.runDurationHint": "以每次根智能体执行的耗时为样本，计算 P50、P90、P99，单位为秒；不按会话累计多轮耗时。缺失耗时不纳入样本。",
   "trajectory.samples": "有效样本 {{count}} 条",
   "trajectory.partial": "部分采集 / 存在缺口",
   "trajectory.executionDetail": "执行详情",

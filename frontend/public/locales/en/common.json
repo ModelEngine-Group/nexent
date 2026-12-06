@@ -7236,6 +7236,7 @@
   "trajectory.meanDuration": "Mean agent duration",
   "trajectory.ttft": "Time to first token (TTFT)",
   "trajectory.runDuration": "Execution duration",
+  "trajectory.runDurationHint": "P50, P90 and P99 of individual root Agent execution durations, in seconds. Turns are not summed by conversation; missing durations are excluded.",
   "trajectory.samples": "{{count}} valid samples",
   "trajectory.partial": "Partial capture / gaps",
   "trajectory.executionDetail": "Execution details",
