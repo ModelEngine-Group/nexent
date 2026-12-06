@@ -288,6 +288,9 @@ export const modelService = {
           // The key is only needed when creating or explicitly changing a
           // model, so keep the client-side field empty for edit forms.
           apiKey: "",
+          hasApiKey:
+            model.has_api_key ?? model.has_credential ?? Boolean(model.api_key),
+          hasAccessToken: model.has_access_token ?? Boolean(model.access_token),
           apiUrl: model.base_url,
           displayName: model.display_name || model.model_name,
           connect_status:
@@ -303,7 +306,7 @@ export const modelService = {
             model.support_tool_calls ?? model.supportToolCalls ?? undefined,
           // STT specific fields
           modelAppid: model.model_appid,
-          accessToken: model.access_token,
+          accessToken: "",
           timeoutSeconds: model.timeout_seconds,
           concurrencyLimit: model.concurrency_limit,
         }));
@@ -1189,6 +1192,9 @@ export const modelService = {
           maxTokens: model.max_tokens || 0,
           source: model.model_factory || MODEL_SOURCES.OPENAI_API_COMPATIBLE,
           apiKey: "",
+          hasApiKey:
+            model.has_api_key ?? model.has_credential ?? Boolean(model.api_key),
+          hasAccessToken: model.has_access_token ?? Boolean(model.access_token),
           apiUrl: model.base_url || "",
           displayName: model.display_name || model.model_name || model.name,
           connect_status: model.connect_status as ModelConnectStatus,
@@ -1244,6 +1250,12 @@ export const modelService = {
             maxTokens: model.max_tokens || 0,
             source: model.model_factory as ModelSource,
             apiKey: "",
+            hasApiKey:
+              model.has_api_key ??
+              model.has_credential ??
+              Boolean(model.api_key),
+            hasAccessToken:
+              model.has_access_token ?? Boolean(model.access_token),
             apiUrl: model.base_url || "",
             displayName: model.display_name || model.model_name,
             connect_status: model.connect_status as ModelConnectStatus,
@@ -1256,7 +1268,7 @@ export const modelService = {
             reasoningCapability: model.reasoning_capability ?? undefined,
             // STT specific fields
             modelAppid: model.model_appid,
-            accessToken: model.access_token,
+            accessToken: "",
             timeoutSeconds: model.timeout_seconds,
             concurrencyLimit: model.concurrency_limit,
           })),
