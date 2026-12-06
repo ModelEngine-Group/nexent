@@ -8,11 +8,12 @@ from sqlalchemy import String, bindparam, text
 # isort: split
 from contracts.errors.trajectory import QueryError
 from management.db.agent.models import AgentInfo
+from infrastructure.rdb.trajectory.models import TrajectoryExecution
 from ops.db.trajectory.catalog import _session
 
 READABLE = "('success','error','cancelled','partial')"
 METRIC_STATUSES = "('success','error','cancelled','partial','expired')"
-EXECUTIONS = "nexent.trajectory_execution_t"
+EXECUTIONS = TrajectoryExecution.__table__.fullname
 CONVERSATION_SCOPE = """
 SELECT c.conversation_id, c.created_by AS user_id, c.conversation_title,
        u.user_email AS user_name, ut.tenant_id

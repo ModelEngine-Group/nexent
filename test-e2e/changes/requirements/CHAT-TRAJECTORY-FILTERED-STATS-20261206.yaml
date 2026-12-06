@@ -26,12 +26,18 @@ change:
     - Project finite per-model TTFT samples preserving zero and missing.
     - Forward all filters and view without pagination to summary aggregation.
     - Preserve authorization, empty results and query errors.
+    - Register the real trajectory table on standalone query imports and validate
+      the persisted JSONB TTFT schema.
     reason: UT covers projection and service contracts separately from actual PG integration.
     test_selectors:
     - test/backend/services/trajectory/test_pg_pages.py
     - test/backend/services/trajectory/test_summary_projection.py
     - frontend/tests/component/trajectorySummaryDuration.test.tsx
+    - test/backend/services/trajectory/test_pg_facets.py
   notes: 'Design: nexent-doc/docs/Developing/chat-trajectory-filtered-statistics/.
     Responsibility: observability. D3 uses configured PG with an owned rollback-only
     schema; preparation families empty; no shared product records or external models.
-    Existing D2/D4 historical obligations remain distinct.'
+    Existing D2/D4 historical obligations remain distinct. CI follow-up verifies each
+    failed file in a fresh interpreter and applies the entire migration chain to an
+    owned empty PostgreSQL database. The post-baseline TTFT migration must follow
+    the same-version merged table creation.'

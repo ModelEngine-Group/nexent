@@ -242,11 +242,14 @@ def test_projection_schema_only_has_approved_business_fields():
         "started_at",
         "finished_at",
         "duration_ms",
+        "ttft_samples",
         "input_tokens",
         "output_tokens",
         "total_tokens",
     }
     assert len(TrajectoryExecution.__table__.primary_key.columns) == 1
+    assert str(TrajectoryExecution.__table__.columns.ttft_samples.type) == "JSONB"
+    assert TrajectoryExecution.__table__.columns.ttft_samples.nullable
     assert "ttft_sample_count" in TrajectoryStatistics.__table__.columns
     assert not any(index.unique for index in TrajectoryExecution.__table__.indexes)
 
