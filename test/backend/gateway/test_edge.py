@@ -9,6 +9,23 @@ from gateway.routing import select_upstream, filtered_headers
 
 
 @pytest.mark.asyncio
+async def test_chat_retry_identity_headers_are_readable_across_origins():
+    async def upstream(request):
+        return httpx.Response(200, content=b"data: answer\n\n", headers={
+            "X-User-Message-Id": "60", "X-User-Message-Index": "8",
+        })
+
+    app = create_gateway_app(authentication=False, transport=httpx.MockTransport(upstream))
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://edge") as client:
+            response = await client.post("/api/agent/run", headers={"Origin": "http://frontend"})
+    exposed = {value.strip().lower() for value in response.headers["access-control-expose-headers"].split(",")}
+    assert {"x-user-message-id", "x-user-message-index"} <= exposed
+    assert response.headers["X-User-Message-Id"] == "60"
+    assert response.headers["X-User-Message-Index"] == "8"
+
+
+@pytest.mark.asyncio
 async def test_partial_upstream_failure_closes_stream_without_retry():
     closed = []
     requests = []
