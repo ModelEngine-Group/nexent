@@ -45,9 +45,11 @@ export function TrajectorySummary({
         {summary?.scope_type && (
           <span>
             {t(
-              summary.scope_type === "global"
-                ? "trajectory.statisticsGlobal"
-                : "trajectory.statisticsTenant"
+              summary.scope_type === "filtered"
+                ? "trajectory.statisticsFiltered"
+                : summary.scope_type === "global"
+                  ? "trajectory.statisticsGlobal"
+                  : "trajectory.statisticsTenant"
             )}
           </span>
         )}
@@ -59,6 +61,9 @@ export function TrajectorySummary({
                 })
               : t("trajectory.statisticsPreparing")}
           </span>
+        )}
+        {summary?.coverage?.reasons?.includes("ttft_projection_pending") && (
+          <span>{t("trajectory.statisticsTtftPreparing")}</span>
         )}
       </div>
       <div className="trajectory-summary">

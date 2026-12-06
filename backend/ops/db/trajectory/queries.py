@@ -3,13 +3,11 @@
 
 from datetime import UTC
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import String, bindparam, text
 
 # isort: split
 from contracts.errors.trajectory import QueryError
 from management.db.agent.models import AgentInfo
-from infrastructure.rdb.trajectory.models import TrajectoryStatistics
-from infrastructure.rdb.trajectory.repository import scope_uuid
 from ops.db.trajectory.catalog import _session
 
 READABLE = "('success','error','cancelled','partial')"
@@ -35,7 +33,7 @@ def strict_sum(column):
 
 
 def _statement(sql):
-    return text(sql).bindparams(bindparam("tenants", expanding=True))
+    return text(sql).bindparams(bindparam("tenants", expanding=True, type_=String()))
 
 
 def _iso(value):
@@ -103,54 +101,61 @@ def _conversation_page(match, status, sort_by):
     return candidates, fields, enrichment
 
 
+def _selection(tenants, filters, view):
+    """Share authorized conversation and historical execution predicates across reads."""
+    where, params = [], {"tenants": tenants}
+    for name, column in (
+        ("target_user_id", "user_id"),
+        ("conversation_id", "conversation_id"),
+    ):
+        if filters.get(name):
+            where.append(f"b.{column} = :{name}")
+            params[name] = (
+                int(filters[name]) if name == "conversation_id" else filters[name]
+            )
+    query = filters.get("id_query", "").strip()
+    if query:
+        where.append(
+            "CAST(b.conversation_id AS varchar) LIKE :id_query ESCAPE '\\'"
+        )
+        params["id_query"] = (
+            "%"
+            + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            + "%"
+        )
+    predicates = []
+    for name, expression in (
+        ("agent_id", "b.agent_id = :agent_id"),
+        ("model", "b.models @> ARRAY[:model]::varchar(100)[]"),
+        ("started_from", "b.started_at >= :started_from"),
+        ("started_to", "b.started_at <= :started_to"),
+    ):
+        if filters.get(name) is not None:
+            predicates.append(expression)
+            params[name] = (
+                int(filters[name]) if name == "agent_id" else filters[name]
+            )
+    match = " AND ".join(predicates) or "TRUE"
+    conditions = " AND ".join(where) or "TRUE"
+    scope = f"""
+        SELECT b.conversation_id, b.user_id, b.tenant_id
+        FROM ({CONVERSATION_SCOPE}) b WHERE {conditions}
+    """
+    status = ""
+    if filters.get("status"):
+        status = (
+            " AND l.status = :status"
+            if view == "conversation"
+            else " AND b.status = :status"
+        )
+        params["status"] = filters["status"]
+    return scope, match, status, params
+
+
 class ExecutionCatalog:
     def list_records(self, tenants, filters, *, view, limit, offset=0, sort_by, sort_order):
-        where, params = [], {"tenants": tenants, "limit": limit, "offset": offset}
-        for name, column in (
-            ("target_user_id", "user_id"),
-            ("conversation_id", "conversation_id"),
-        ):
-            if filters.get(name):
-                where.append(f"b.{column} = :{name}")
-                params[name] = (
-                    int(filters[name]) if name == "conversation_id" else filters[name]
-                )
-        query = filters.get("id_query", "").strip()
-        if query:
-            where.append(
-                "CAST(b.conversation_id AS varchar) LIKE :id_query ESCAPE '\\'"
-            )
-            params["id_query"] = (
-                "%"
-                + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-                + "%"
-            )
-        predicates = []
-        for name, expression in (
-            ("agent_id", "b.agent_id = :agent_id"),
-            ("model", "b.models @> ARRAY[:model]::varchar(100)[]"),
-            ("started_from", "b.started_at >= :started_from"),
-            ("started_to", "b.started_at <= :started_to"),
-        ):
-            if filters.get(name) is not None:
-                predicates.append(expression)
-                params[name] = (
-                    int(filters[name]) if name == "agent_id" else filters[name]
-                )
-        match = " AND ".join(predicates) or "TRUE"
-        conditions = " AND ".join(where) or "TRUE"
-        scope = f"""
-            SELECT b.conversation_id, b.user_id, b.tenant_id
-            FROM ({CONVERSATION_SCOPE}) b WHERE {conditions}
-        """
-        status = ""
-        if filters.get("status"):
-            status = (
-                " AND l.status = :status"
-                if view == "conversation"
-                else " AND b.status = :status"
-            )
-            params["status"] = filters["status"]
+        scope, match, status, params = _selection(tenants, filters, view)
+        params.update(limit=limit, offset=offset)
         if view == "conversation":
             candidates, fields, enrichment = _conversation_page(match, status, sort_by)
             if len(tenants) > 1:
@@ -266,42 +271,85 @@ class ExecutionCatalog:
         ):
             raise QueryError("snapshot_reset", 409)
 
-    def statistics(self, tenants, *, global_scope=False):
-        kind, identity = (
-            ("global", "global") if global_scope else ("tenant", tenants[0])
-        )
-        with _session() as session:
-            row = session.get(TrajectoryStatistics, scope_uuid(kind, identity))
-            data = (
-                {
-                    c.name: getattr(row, c.name)
-                    for c in TrajectoryStatistics.__table__.columns
-                }
-                if row
-                else {}
+    def statistics(self, tenants, filters=None, *, view="execution", global_scope=False):
+        """Aggregate every authorized matching execution, independently of list pagination."""
+        filters = filters or {}
+        scope, match, status, params = _selection(tenants, filters, view)
+        # One owner may have overlapping legacy memberships across selected tenants.
+        scope = f"SELECT DISTINCT ON (s.conversation_id) s.* FROM ({scope}) s ORDER BY s.conversation_id, s.tenant_id"
+        if view == "conversation":
+            candidates, _, _ = _conversation_page(match, status, "started_at")
+            join = "b.conversation_id=c.conversation_id"
+        else:
+            candidates = f"""
+                SELECT s.*, b.trajectory_id FROM scope s
+                JOIN {EXECUTIONS} b USING (conversation_id)
+                WHERE b.delete_flag='N' AND ({match}) {status}
+            """
+            join = "b.trajectory_id=c.trajectory_id"
+        model_filter = "AND sample->>'model' = :model" if filters.get("model") is not None else ""
+        sql = f"""
+            WITH scope AS ({scope}), candidates AS MATERIALIZED ({candidates}),
+            selected AS MATERIALIZED (
+                SELECT DISTINCT ON (b.trajectory_id) b.*
+                FROM {EXECUTIONS} b JOIN candidates c ON {join}
+                WHERE b.delete_flag='N' AND ({match})
+                ORDER BY b.trajectory_id
+            ), measured AS (
+                SELECT * FROM selected WHERE turn_no>0 AND status IN {METRIC_STATUSES}
+            ), conversations AS (
+                SELECT conversation_id,
+                    CASE WHEN count(*)=count(duration_ms) THEN sum(duration_ms) END AS duration_ms
+                FROM measured GROUP BY conversation_id
+            ), ttfts AS (
+                SELECT (sample->>'ms')::double precision AS ms
+                FROM selected b CROSS JOIN LATERAL jsonb_array_elements(
+                    CASE WHEN jsonb_typeof(b.ttft_samples)='array' THEN b.ttft_samples ELSE '[]'::jsonb END
+                ) sample
+                WHERE b.turn_no>0 AND b.status IN {READABLE} {model_filter}
             )
+            SELECT (SELECT count(DISTINCT conversation_id) FROM candidates) AS conversation_count,
+                count(*) AS execution_count, count(duration_ms) AS duration_sample_count,
+                avg(duration_ms) AS duration_mean_ms,
+                percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) AS duration_p50_ms,
+                percentile_cont(0.9) WITHIN GROUP (ORDER BY duration_ms) AS duration_p90_ms,
+                percentile_cont(0.99) WITHIN GROUP (ORDER BY duration_ms) AS duration_p99_ms,
+                (SELECT count(duration_ms) FROM conversations) AS conversation_duration_sample_count,
+                (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) FROM conversations) AS conversation_duration_p50_ms,
+                (SELECT percentile_cont(0.9) WITHIN GROUP (ORDER BY duration_ms) FROM conversations) AS conversation_duration_p90_ms,
+                (SELECT percentile_cont(0.99) WITHIN GROUP (ORDER BY duration_ms) FROM conversations) AS conversation_duration_p99_ms,
+                (SELECT count(ms) FROM ttfts) AS ttft_sample_count,
+                (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY ms) FROM ttfts) AS ttft_p50_ms,
+                (SELECT percentile_cont(0.9) WITHIN GROUP (ORDER BY ms) FROM ttfts) AS ttft_p90_ms,
+                (SELECT percentile_cont(0.99) WITHIN GROUP (ORDER BY ms) FROM ttfts) AS ttft_p99_ms,
+                (SELECT count(*) FROM selected WHERE turn_no>0 AND status IN {READABLE}
+                    AND (ttft_samples IS NULL OR jsonb_typeof(ttft_samples) <> 'array')) AS ttft_pending_count,
+                CURRENT_TIMESTAMP AS computed_at
+            FROM measured
+        """
+        with _session() as session:
+            session.execute(text("SET LOCAL statement_timeout = '30000ms'"))
+            data = dict(session.execute(_statement(sql), params).mappings().one())
 
         def metric(prefix):
             return {
                 **{f"p{p}_ms": data.get(f"{prefix}_p{p}_ms") for p in (50, 90, 99)},
-                "sample_count": data.get(prefix + "_sample_count", 0),
+                "sample_count": data[prefix + "_sample_count"],
             }
 
         return {
-            "scope_type": kind,
-            "scope_id": identity,
-            "computed_at": _iso(data.get("computed_at")),
-            "source_revision": data.get("source_revision", 0),
-            "computed_revision": data.get("computed_revision", 0),
-            "complete": data.get("complete", False),
-            "conversation_count": data.get("conversation_count"),
-            "execution_count": data.get("execution_count"),
-            "duration": {**metric("duration"), "mean_ms": data.get("duration_mean_ms")},
+            "scope_type": "filtered",
+            "scope_id": "global" if global_scope else (tenants[0] if tenants else ""),
+            "computed_at": _iso(data["computed_at"]),
+            "complete": True,
+            "conversation_count": data["conversation_count"],
+            "execution_count": data["execution_count"],
+            "duration": {**metric("duration"), "mean_ms": data["duration_mean_ms"]},
             "conversation_duration": metric("conversation_duration"),
             "ttft": metric("ttft"),
             "coverage": {
-                "complete": data.get("complete", False),
-                "execution_count": data.get("execution_count", 0),
+                "complete": not data["ttft_pending_count"],
+                "reasons": ["ttft_projection_pending"] if data["ttft_pending_count"] else [],
             },
         }
 

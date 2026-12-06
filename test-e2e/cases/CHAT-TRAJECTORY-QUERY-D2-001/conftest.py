@@ -92,6 +92,9 @@ class Catalog:
     def builtin_agent_ids(self, tenants, ids):
         return {(tenant, agent) for tenant in tenants for agent in ids if agent in self.builtin_ids}
 
+    def agent_deleted(self, tenants, ids):
+        return set()
+
     def agent_names(self, tenants, ids):
         return {
             (tenant, agent): "Agent " + agent for tenant in tenants for agent in ids

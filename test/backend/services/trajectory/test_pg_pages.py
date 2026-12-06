@@ -109,6 +109,20 @@ def test_page_beyond_results_keeps_total_without_row_enrichment(service):
     catalog.validate.assert_not_called()
 
 
+def test_all_summary_filters_and_view_are_forwarded_without_pagination(service):
+    filters = {"target_user_id": "u", "agent_id": "8", "model": "m", "id_query": "12"}
+    records(service, ACTOR, filters, view="conversation", page=3, page_size=1)
+    service.execution_catalog.statistics.assert_called_once_with(
+        ["t", "v"], filters, view="conversation", global_scope=False,
+    )
+
+
+def test_summary_failure_does_not_fall_back_to_a_tenant_or_page_total(service):
+    service.execution_catalog.statistics.side_effect = RuntimeError("query failed")
+    with pytest.raises(RuntimeError, match="query failed"):
+        records(service, ACTOR, {"model": "absent"})
+
+
 @pytest.mark.parametrize(
     "params",
     [
@@ -160,7 +174,7 @@ def test_global_statistics_scope_is_rechecked_before_return(service):
     with pytest.raises(QueryError, match="snapshot_reset"):
         records(service, actor, {})
     service.execution_catalog.statistics.assert_called_once_with(
-        ["t"], global_scope=True
+        ["t"], {}, view="execution", global_scope=True
     )
 
 

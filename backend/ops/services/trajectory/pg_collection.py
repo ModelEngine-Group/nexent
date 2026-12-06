@@ -59,7 +59,8 @@ def records(
         apply_builtin_versions(service.catalog, page_tenants, items)
         service.execution_catalog.validate(page_tenants, items)
     summary = service.execution_catalog.statistics(
-        tenants, global_scope=actor.role == "SU" and not filters.get("tenant_id")
+        tenants, filters, view=view,
+        global_scope=actor.role == "SU" and not filters.get("tenant_id")
     )
     if authorize(service.catalog, actor, filters.get("tenant_id")) != tenants:
         raise QueryError("snapshot_reset", 409)

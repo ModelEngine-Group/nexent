@@ -7406,6 +7406,8 @@
   "trajectory.loadedModelCalls": "Model calls: {{count}}",
   "trajectory.statisticsGlobal": "Global statistics",
   "trajectory.statisticsTenant": "Current tenant statistics",
+  "trajectory.statisticsFiltered": "Current filters (all matching data, independent of pagination)",
+  "trajectory.statisticsTtftPreparing": "Some historical TTFT samples are being indexed; only available measured samples are included",
   "trajectory.statisticsComputedAt": "Computed at: {{time}}",
   "trajectory.statisticsPreparing": "Preparing statistics",
   "trajectory.scheduledCleanup": "Scheduled cleanup",

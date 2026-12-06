@@ -330,6 +330,8 @@ def records(
     known.sort(key=value, reverse=sort_order == "desc")
     result = known + unknown
     summary = {
+        "scope_type": "filtered",
+        "computed_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "conversation_count": len(
             {(r["tenant_id"], r["user_id"], r["conversation_id"]) for r in result}
         ),

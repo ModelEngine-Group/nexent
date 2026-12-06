@@ -1,0 +1,50 @@
+schema_version: '1.0'
+stage: D3
+module: CHAT-MESSAGE
+case:
+  case_id: CHAT-TRAJECTORY-FILTERED-STATS-D3-001
+  feature_id: CHAT-TRAJECTORY
+  requirement_ids:
+  - CHAT-TRAJECTORY-FILTERED-STATS-20261206
+  business_rule_ids:
+  - TRJ-RULE-002
+  - TRJ-RULE-003
+  title: 四卡统计全部授权匹配执行并保持分页无关
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: 实际 PostgreSQL 与轨迹查询服务集成验证过滤集合、精确统计和清理。
+  preconditions:
+  - 产品配置的 PostgreSQL 可连接；测试仅拥有独占随机 schema，在外层事务内准备并回滚。
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: 准备两个租户、两个用户、多轮会话、不同 Agent/模型及零和缺失指标；查询全量和组合筛选。
+    expected: 去重对话数、平均耗时、执行分位数、模型 TTFT 均与匹配集合一致，零有效，缺失排除。
+  - order: 2
+    action: 更改页码/页大小，查询无匹配和越权租户，最后回滚测试事务。
+    expected: 全部匹配统计保持分页无关，无匹配返回零样本和 null 指标，其他租户不泄漏，schema 无残留。
+  expected_results:
+  - 所有统计均遵循同一授权筛选集合且不受分页影响。
+  - 空值、零值、模型样本、过期事实和会话最新状态口径保持。
+  forbidden_side_effects:
+  - 不得修改真实产品用户或会话，不得向全量租户快照回退或使用当前页数据聚合。
+  integration_boundary:
+  - Ops 筛选查询服务 → 实际 PostgreSQL 聚合
+  observations:
+  - 响应值与独立手算的样本集合逐项比较，检查非当前页数据仍参与统计。
+  cleanup:
+  - finally 回滚所有私有 schema 数据和 DDL，关闭连接。
+  acceptance:
+  - id: AC-01
+    description: 全部匹配集合的四卡与分页、授权、零缺失和清理断言。
+    steps:
+    - 1
+    - 2
+    expected_results:
+    - 1
+    - 2
+    forbidden_side_effects:
+    - 1

@@ -75,6 +75,15 @@ def execution_values(conversation_id, run, nodes=(), root=None):
         if run.get("finished_at")
         else None,
         "duration_ms": root_node.get("duration_ms"),
+        "ttft_samples": (
+            [
+                {"model": node.get("model"), "ms": value}
+                for node in models
+                if (value := finite_number(node.get("ttft_ms"))) is not None
+            ]
+            if status in {"success", "error", "cancelled", "partial"}
+            else None
+        ),
         **tokens,
     }
 

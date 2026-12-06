@@ -1307,6 +1307,8 @@ def test_trj_query_pg_list_reads_each_page_without_opening_archives(harness, mon
         get(harness, "/trajectory/records", view="conversation", model="absent")
     )
     assert filtered["summary"] == summary
+    assert catalog.statistics.call_args.args[1]["model"] == "absent"
+    assert catalog.statistics.call_args.kwargs["view"] == "conversation"
     assert (
         data(get(harness, "/trajectory/records", facet="models"))["items"][0]["id"]
         == "m"

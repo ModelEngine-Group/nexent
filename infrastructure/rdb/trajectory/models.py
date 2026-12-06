@@ -14,7 +14,7 @@ from sqlalchemy import (
     String,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 
 # isort: split
 from infrastructure.rdb.base import SCHEMA, TableBase
@@ -75,6 +75,10 @@ class TrajectoryExecution(TableBase):
     )
     duration_ms = Column(
         Double, comment="Root elapsed milliseconds, never a sum of child spans"
+    )
+    ttft_samples = Column(
+        JSONB(none_as_null=True),
+        comment="Measured model TTFT samples as model/ms objects; NULL before projection, empty array when none are known",
     )
     input_tokens = Column(
         BigInteger,
