@@ -89,6 +89,8 @@ export interface ModelOption {
   capabilityProfileVersion?: string;
   source: ModelSource;
   apiKey: string;
+  hasApiKey?: boolean;
+  hasAccessToken?: boolean;
   apiUrl: string;
   displayName: string;
   connect_status?: ModelConnectStatus;

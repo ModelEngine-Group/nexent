@@ -3,6 +3,7 @@
 import type { DictationAdapter } from "@assistant-ui/react";
 
 import type { STTModelConfig } from "@/types/modelConfig";
+import { buildDictationConfig } from "@/lib/dictationConfig";
 import { conversationService } from "@/services/conversationService";
 
 export type DictationConfigProvider = () => STTModelConfig | undefined;
@@ -181,7 +182,7 @@ export class ServerDictationAdapter implements DictationAdapter {
           this.closeSocket(socket);
           return;
         }
-        socket.send(JSON.stringify(this.buildConfig(args.config)));
+        socket.send(JSON.stringify(buildDictationConfig(args.config)));
         args.session.status = { type: "running" };
         args.onSpeechStarted();
       };
@@ -227,31 +228,6 @@ export class ServerDictationAdapter implements DictationAdapter {
     } catch {
       args.fail();
     }
-  }
-
-  private buildConfig(
-    config: STTModelConfig | undefined
-  ): Record<string, string> {
-    const isVolcSTT = config?.modelFactory === "volcengine";
-    if (isVolcSTT) {
-      return {
-        language: "zh",
-        model: config?.modelName || "",
-        model_factory: "volcengine",
-        model_appid: config?.modelAppid || "",
-        access_token: config?.accessToken || "",
-        base_url:
-          config?.apiConfig?.modelUrl ||
-          "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel",
-      };
-    }
-
-    return {
-      language: "zh",
-      api_key: config?.apiConfig?.apiKey || "sk-no-api-key",
-      model: config?.modelName || "qwen3-asr-flash-realtime",
-      base_url: config?.apiConfig?.modelUrl || "",
-    };
   }
 
   private stopAudioCapture(
