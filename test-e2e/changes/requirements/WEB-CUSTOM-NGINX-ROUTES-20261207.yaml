@@ -22,7 +22,9 @@ change:
     behaviors:
     - Nginx 站点读取固定目录下的配置片段，根路径和子路径使用同一个入口。
     - 开发和生产 Compose 挂载同一宿主机目录，Helm 挂载同命名空间内的可选 ConfigMap，挂载均为只读。
+    - 部署包含 Web 的应用组件时准备转发目录。目录创建失败时停止启动，已有片段保留，HTTPS 准备和证书哈希错误仍终止启动。
     test_selectors:
     - test/backend/deploy/test_web_config.py::test_custom_routes_are_included_in_the_web_server
     - test/backend/deploy/test_web_config.py::test_compose_mounts_custom_routes_read_only
+    - test/backend/deploy/test_docker_workspace.py::test_docker_prepares_custom_web_routes_before_tls
   notes: SPEC deploy-nginx-static-web AC-11。另运行 test/deploy/test_k8s_helm.py 的 test_web_exposes_one_port_and_matching_probes 核对 Helm 挂载。候选镜像用例自建临时目录、网络和两个容器，结束后验证清理。

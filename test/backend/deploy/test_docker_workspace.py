@@ -11,6 +11,79 @@ import pytest
 from .test_workbench_publication import BASH, run_shell, shell_function
 
 
+@pytest.mark.parametrize(
+    "components,mode,directory,tls_status,hash_status,expected_calls,expected_result",
+    [
+        ("infrastructure", "disabled", "conflict", 0, 0, [], ("", "", "")),
+        ("infrastructure,application", "disabled", "missing", 0, 0, ["tls"], ("disabled", "false", "")),
+        ("application", "custom", "existing", 0, 0, ["tls", "hash:fixture.pem"], ("custom", "true", "fixture-hash")),
+        ("application", "disabled", "conflict", 0, 0, [], None),
+        ("application", "disabled", "missing", 7, 0, ["tls"], None),
+        ("application", "custom", "existing", 0, 9, ["tls", "hash:fixture.pem"], None),
+    ],
+    ids=["without-web", "create-http", "preserve-https", "route-directory-conflict", "tls-fails", "hash-fails"],
+)
+def test_docker_prepares_custom_web_routes_before_tls(
+    tmp_path, monkeypatch, components, mode, directory, tls_status, hash_status, expected_calls, expected_result,
+):
+    root = tmp_path / "nexent data"
+    routes = root / "nginx/routes.d"
+    fragment = routes / "reports.conf"
+    config = "location /reports/ { proxy_pass http://reports:8080/; }\n"
+    if directory == "existing":
+        routes.mkdir(parents=True)
+        fragment.write_text(config, encoding="utf-8")
+    elif directory == "conflict":
+        routes.parent.mkdir(parents=True)
+        routes.write_text("keep existing file", encoding="utf-8")
+
+    calls = tmp_path / "prepare-calls"
+    monkeypatch.setenv("ROOT_DIR", root.as_posix())
+    monkeypatch.setenv("WEB_TEST_COMPONENTS", components)
+    monkeypatch.setenv("DEPLOYMENT_HTTPS_MODE", mode)
+    monkeypatch.setenv("WEB_TEST_CALLS", calls.as_posix())
+    monkeypatch.setenv("WEB_TEST_TLS_STATUS", str(tls_status))
+    monkeypatch.setenv("WEB_TEST_HASH_STATUS", str(hash_status))
+
+    main = shell_function("docker", "main_deploy")
+    end = main.index("\n  migrate_legacy_index_gateway || exit 1")
+    start = main.rindex('  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then', 0, end)
+    result = run_shell(r'''
+DEPLOYMENT_COMPONENTS="$WEB_TEST_COMPONENTS"
+unset NEXENT_HTTPS_MODE NEXENT_AUTH_COOKIE_SECURE NEXENT_WEB_TLS_CERT_SHA256
+deployment_https_prepare() {
+  printf '%s\n' tls >> "$WEB_TEST_CALLS"
+  [ -d "$ROOT_DIR/nginx/routes.d" ] || return 1
+  DEPLOYMENT_HTTPS_CERT_PATH=fixture.pem
+  return "$WEB_TEST_TLS_STATUS"
+}
+deployment_sha256_file() {
+  printf 'hash:%s\n' "$1" >> "$WEB_TEST_CALLS"
+  printf '%s\n' fixture-hash
+  return "$WEB_TEST_HASH_STATUS"
+}
+''' + main[start:end] + r'''
+printf '%s\n' "${NEXENT_HTTPS_MODE:-}|${NEXENT_AUTH_COOKIE_SECURE:-}|${NEXENT_WEB_TLS_CERT_SHA256:-}"
+''')
+
+    assert (calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []) == expected_calls
+    if expected_result is None:
+        assert result.returncode == 1
+        assert not result.stdout
+    else:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "|".join(expected_result)
+
+    if directory == "conflict":
+        assert routes.read_text(encoding="utf-8") == "keep existing file"
+        if expected_result is None:
+            assert "routes.d" in result.stderr
+    else:
+        assert routes.is_dir()
+    if directory == "existing":
+        assert fragment.read_text(encoding="utf-8") == config
+
+
 @pytest.fixture
 def root_dir_config(tmp_path, monkeypatch):
     caller = tmp_path / "caller"
