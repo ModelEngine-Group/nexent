@@ -7424,6 +7424,7 @@
   "trajectory.scheduleTime": "Runs daily at 00:00",
   "trajectory.kinds.phase": "Phase",
   "trajectory.phases.agent.prepare": "Execution preparation",
+  "trajectory.phases.agent.runtime.prepare": "Runtime preparation",
   "trajectory.phases.memory.prepare": "Memory preparation",
   "trajectory.phases.code.execute": "Python call",
   "trajectory.tools.code": "Python call",

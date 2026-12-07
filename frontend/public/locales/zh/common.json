@@ -7421,6 +7421,7 @@
   "trajectory.scheduleTime": "每天 00:00 执行",
   "trajectory.kinds.phase": "阶段",
   "trajectory.phases.agent.prepare": "执行准备",
+  "trajectory.phases.agent.runtime.prepare": "运行准备",
   "trajectory.phases.memory.prepare": "记忆准备",
   "trajectory.phases.code.execute": "Python 调用",
   "trajectory.tools.code": "Python 调用",
