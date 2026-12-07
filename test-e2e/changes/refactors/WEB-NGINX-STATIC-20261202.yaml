@@ -23,12 +23,14 @@ change:
     - 普通 API、Agent 和 Skill 的 SSE、语音 WebSocket 共用 Gateway 和浏览器代理超时。北向接口使用同一个 Gateway，保留单独的读取超时。WebSocket 升级头只转发给语音路径。
     - 浏览器登录、刷新、退出、OAuth 待绑定和 CAS 回调的状态与脱敏，Cookie 属性、会话代次及错误结果；原生 SDK 客户端凭据/JSON 和 Gateway 签名鉴权不变。
     - 合并 develop 后，浏览器修改密码沿用当前会话范围并更新 HttpOnly Cookie，响应只包含过期时间。错误响应不替换 Cookie，原生请求继续收到原有的会话 JSON。
+    - Gateway 对 HTTP 和 WebSocket 访问日志使用匹配路由，未匹配日志及请求 ID 回退均不得记录原始查询参数。
     - 双语配置和品牌图片共用公开读取入口，旧图片和配置地址内部转发并保留版本查询。覆盖上传权限和限制、失败不发布、原子版本读取、no-store 与 HEAD。
     - Nginx 在 IPv4 和 IPv6 上监听同一种协议的 3000 端口。两份 Compose 清单只发布 3000 对 3000，Helm 的工作负载、Service 和探针使用 3000 及选定协议。无证书的 HTTP 可启动，无效证书的内置 HTTPS 启动失败。旧端口参数不得再生成次要 Web 入口。
     - Web 将访问日志写入标准输出和固定文件 /mnt/nexent-data/logs/web/nexent_web.log，按 LOG_ROTATION_INTERVAL、LOG_MAX_BYTES 和 LOG_BACKUP_COUNT 生成容器内轮转规则与定时任务，校验默认值、覆盖值及无效输入。
     test_selectors:
     - frontend/tests/staticPages.test.mjs
     - frontend/tests/workbench/AgentHistoryList.test.tsx
+    - test/backend/gateway/test_browser_auth.py
     - test/backend/gateway/test_browser_session.py
     - test/backend/app/test_web_branding.py
     - test/backend/services/test_web_branding.py
@@ -39,6 +41,8 @@ change:
     - test/backend/gateway/test_logging.py
   notes: |
     SPEC deploy-nginx-static-web。已实现静态入口、浏览器会话与版本化品牌接口。传统 UT 与正式部署验证分别记录于 task.md。
+    PR #4553 的覆盖率补测保留现有部署日志子进程断言，增加进程内日志过滤断言；在现有浏览器会话成功路径之外，补测认证上游异常、响应校验和浏览器配置边界。正式用例继续覆盖实际部署与浏览器会话，本次仅补充传统 UT。
+    本地运行 test/backend/gateway、test/backend/app/test_web_branding.py 和 test/backend/services/test_web_branding.py 的 420 个 UT，全部通过。按变更的 Python 可执行行统计，部分覆盖的行计为未覆盖，本地结果为 540/581（92.94%）。
     部署渲染回归位于 test/deploy/test_k8s_helm.py 的 test_web_exposes_one_port_and_matching_probes，验证选定协议、Service 和探针端口。
     DEP-01、DEP-02 在本次仅修订历史用例说明，移除旧 Web 配置搬迁条目，保留通用部署、数据库与重启检查。两份既有脚本未在本次运行。本次特性的部署执行证据由 DEPLOY-WEB-STATIC-D5-001 提供。
     AC-01 由 DEPLOY-WEB-STATIC-D5-001 核对运行镜像中的解释器、PID 1 和服务进程，检查固定 3000 的 HTTP 和 Nginx 内置 HTTPS，后者分别验证自签证书和自带证书。在同一地址用两种协议请求页面和 WebSocket，核对协议与探针、服务暴露方式、错误证书拒绝启动及协议切换顺序。DEPLOY-APP-LOG-PERSISTENCE-D5-001 核对两套 Compose 的日志挂载、控制台策略及环境变量，Web 和 Gateway 收到相同的轮转天数、大小阈值和归档份数。真实镜像的文件轮转由 deploy/tests/test_static_web.sh 验证。
