@@ -622,6 +622,16 @@ class TestListCommunityMcpTagStats(unittest.TestCase):
         self.assertEqual(len(result), 1)
         mock_get.assert_called_once_with(tenant_id="tid")
 
+    @patch('management.services.repository.mcp.service.ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY', True)
+    @patch('management.db.mcp.market.get_mcp_market_tag_stats')
+    def test_list_tag_stats_uses_global_market_in_cross_tenant_mode(self, mock_get):
+        mock_get.return_value = [{"tag": "python", "count": 8}]
+
+        result = list_community_mcp_tag_stats(tenant_id="tid")
+
+        self.assertEqual(result, [{"tag": "python", "count": 8}])
+        mock_get.assert_called_once_with()
+
 
 # ============================================================================
 # list_community_mcp_review_services

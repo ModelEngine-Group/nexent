@@ -6187,6 +6187,25 @@ class TestSkillServiceUpdateById:
         assert kept_file.exists()
         assert not deleted_file.exists()
 
+    def test_delete_explicitly_removed_skill_files_ignores_invalid_and_protected_paths(
+        self, tmp_path
+    ):
+        service = SkillService(tenant_id="tenant-1")
+        skill_dir = tmp_path / "Skill A"
+        skill_dir.mkdir()
+        protected_file = skill_dir / "SKILL.md"
+        missing_file = skill_dir / "missing.txt"
+        protected_file.write_text("metadata", encoding="utf-8")
+
+        service._delete_explicitly_removed_skill_files(
+            "Skill A",
+            str(tmp_path),
+            [None, "", "  ", "SKILL.md", "missing.txt"],
+        )
+
+        assert protected_file.exists()
+        assert not missing_file.exists()
+
     def test_successful_update_with_config_values_and_local_dir(self, mocker, tmp_path):
         service = SkillService(tenant_id="tenant-1")
         service.skill_manager = MagicMock()
