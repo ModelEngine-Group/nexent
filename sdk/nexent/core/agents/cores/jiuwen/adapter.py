@@ -1111,8 +1111,13 @@ class JiuwenAdapter(AgentCoreAdapter):
                 tool = collection.create_tool(tool_config)
                 tool.card.parallel_safe = self.native_parallel and tool.parallel_access is not None
                 if tool.card.parallel_safe:
+                    # Bind the tool object, not its parallel_access value: the
+                    # scheduler calls this resolver per batch, and the lazy
+                    # collection backfills mcp_read_only onto the card at the
+                    # first connect — a registration-time snapshot would keep
+                    # serializing read-only tools even after the backfill.
                     self.native_agent.ability_manager.resource_accesses[tool.card.name] = (
-                        lambda _, access=tool.parallel_access: (access,)
+                        lambda _, tool=tool: (tool.parallel_access,)
                     )
                     self.native_agent.ability_manager.dispatch_tools.add(tool.card.name)
                 self._set_tool_timeout(tool.card)

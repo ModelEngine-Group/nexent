@@ -324,3 +324,37 @@ async def test_message_preparation_never_retries_a_terminal_mcp_error(adapter, p
             await adapter._prepare_model_messages([], [])
         assert caught.value is error
         assert adapter.context_bridge.prepare_messages.await_count == (phase == "during")
+
+
+def test_resource_access_resolver_reads_parallel_access_lazily(adapter, mocker):
+    """The scheduler resolver re-reads parallel_access at each batch.
+
+    Registration used to capture ``tool.parallel_access`` once through a
+    default argument, so the first-connect read-only backfill never reached
+    the scheduler: two read-only tools on one endpoint stayed serialized.
+    Bind the tool object and read the property at call time — unknown
+    annotations still serialize, backfilled hints restore batching.
+    """
+    allowed = ToolConfig(name="lookup", class_name="Lookup", source="mcp",
+                         inputs='{"provider": {"type": "string"}}', usage="fixture-server")
+    adapter.tool_configs, adapter.visible_tool_names = [allowed], {"lookup"}
+    adapter.text_protocol = False
+    abilities = adapter.native_agent.ability_manager
+    abilities.resource_accesses = {}
+    adapter.run_info.mcp_host = ["http://fixture.invalid/mcp"]
+    collection = MagicMock()
+    entered = collection.__enter__.return_value
+    from openjiuwen.core.foundation.tool import ToolCard
+    card = ToolCard(name="lookup", description="Remote lookup", properties={"provider": "fixture"})
+    lazy_tool = SimpleNamespace(card=card, parallel_access=ResourceAccess("remote", "fixture", write=True))
+    entered.create_tool.return_value = lazy_tool
+    mocker.patch("nexent.core.agents.cores.jiuwen.mcp.JiuwenMCPCollection", return_value=collection)
+    adapter.run_info.tool_call_timeout_seconds = 900
+    adapter._connect_mcp()
+    resolver = abilities.resource_accesses["lookup"]
+    # Before the first connect the cache carries no hint: write access.
+    assert resolver({}) == (ResourceAccess("remote", "fixture", write=True),)
+    # The lazy collection backfills mcp_read_only at first connect; the
+    # property re-evaluates and the resolver must observe the new value.
+    lazy_tool.parallel_access = ResourceAccess("remote", "fixture", write=False)
+    assert resolver({}) == (ResourceAccess("remote", "fixture", write=False),)
