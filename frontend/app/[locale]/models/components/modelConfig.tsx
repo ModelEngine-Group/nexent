@@ -909,9 +909,11 @@ export const ModelConfigSection = forwardRef<
     } else if (category === "voice" && option === "stt") {
       configKey = MODEL_TYPES.STT;
     }
-    const apiConfig = modelInfo?.apiKey
-      ? { apiKey: modelInfo.apiKey, modelUrl: modelInfo.apiUrl || "" }
-      : { apiKey: "", modelUrl: "" };
+    const apiConfig = {
+      apiKey: "",
+      hasApiKey: modelInfo?.hasApiKey ?? Boolean(modelInfo?.apiKey),
+      modelUrl: modelInfo?.apiUrl || "",
+    };
     let configUpdate: any;
     if (!displayName) {
       if (configKey === "embedding" || configKey === "multiEmbedding") {
@@ -951,7 +953,9 @@ export const ModelConfigSection = forwardRef<
       if (configKey === MODEL_TYPES.STT || configKey === MODEL_TYPES.TTS) {
         configUpdate[configKey].modelFactory = modelInfo?.source || "";
         configUpdate[configKey].modelAppid = modelInfo?.modelAppid || "";
-        configUpdate[configKey].accessToken = modelInfo?.accessToken || "";
+        configUpdate[configKey].accessToken = "";
+        configUpdate[configKey].hasAccessToken =
+          modelInfo?.hasAccessToken ?? Boolean(modelInfo?.accessToken);
       }
     }
     if (configKey === "embedding" || configKey === "multiEmbedding") {

@@ -397,6 +397,7 @@ def build_workbench_capability_preview(
     return {
         "agent_id": int(agent_id),
         "version_no": locked_version,
+        "display_name": str(snapshot.get("display_name") or snapshot.get("name") or ""),
         "default_skill_mounts": [
             {
                 "skill_id": int(skill["skill_id"]),
