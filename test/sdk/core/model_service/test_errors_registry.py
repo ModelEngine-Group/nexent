@@ -126,6 +126,27 @@ def test_unknown_or_malformed_provider_body_keeps_safe_status_classification(bod
     assert public.safe_message.startswith("(500) ")
 
 
+@pytest.mark.parametrize(
+    "status,code,message,category",
+    [
+        (400, "InvalidParameter", "Input exceeds the context limit (1048568 tokens). Please shorten the input.",
+         "MODEL_CONTEXT_EXCEEDED"),
+        (400, "InvalidParameter", "Invalid temperature. Please shorten the input.", "MODEL_REQUEST_INVALID"),
+        (400, "other", "Input exceeds the context limit (1048568 tokens). Please shorten the input.",
+         "MODEL_REQUEST_INVALID"),
+        (401, "InvalidParameter", "Input exceeds the context limit (1048568 tokens). Please shorten the input.",
+         "MODEL_AUTHENTICATION_ERROR"),
+    ],
+)
+def test_context_overflow_alias_requires_exact_provider_response_shape(status, code, message, category):
+    response = RawHttpResponse(status, {}, json.dumps({"error": {"code": code, "message": message}}).encode())
+
+    error = normalize_model_error(ModelTransportError("HTTP_STATUS_ERROR", response=response), request_id="r1")
+
+    assert error.category == category
+    assert not error.retryable
+
+
 def test_retryable_is_distinct_from_remaining_attempts_and_visible_output_decision():
     error = ModelTransportError("HTTP_TIMEOUT")
     exhausted = normalize_model_error(

@@ -2731,8 +2731,13 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       } catch {
         return false;
       }
+      if (payload.display_in_next_turn === true) return false;
       const existingIndex = contentParts.findIndex(
-        (part) => part.type === "data" && part.name === "history-summary"
+        (part) =>
+          part.type === "data" &&
+          part.name === "history-summary" &&
+          (part.data as Record<string, unknown>).display_id ===
+            payload.display_id
       );
       if (payload.status === "idle") {
         if (existingIndex >= 0) contentParts.splice(existingIndex, 1);
@@ -2743,6 +2748,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       }
       const part = { type: "data", name: "history-summary", data: payload };
       if (existingIndex >= 0) contentParts[existingIndex] = part;
+      else if (payload.display_scope === "turn_start")
+        contentParts.unshift(part);
       else contentParts.push(part);
       return true;
     };

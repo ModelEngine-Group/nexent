@@ -24,6 +24,7 @@ from nexent.core.agents.context.maintenance import complete_agent_context as com
 from nexent.core.agents.context.maintenance import finish_agent_context
 from nexent.core.agents.context.manager import ContextManager
 from nexent.core.agents.context.models import ContextItem, ContextItemInput, ContextItemType
+from nexent.core.agents.context.request_recovery import AgentRequestRecovery
 from nexent.core.agents.context.run_context import ManagedRunContext
 from nexent.core.agents.context.usage import ContextUsageBaseline
 from nexent.core.agents.contracts.context import ContextEvidence, ContextMessage, ContextToolView, FinalContext
@@ -117,8 +118,7 @@ class ManagedContextRuntime:
             request_system_messages=self._request_system_messages,
             request_tail_messages=self._request_tail_messages,
         )
-        if hasattr(model, "_agent_context"):
-            model._agent_context = self.context_manager.agent_history_boundary()
+        self._bind_recovery(model)
         self.capture_request(final_context.messages, final_context.tools, model)
         final_context = self._with_usage_evidence(final_context, model)
         self._evidence.record_call(final_context.evidence)
@@ -143,12 +143,23 @@ class ManagedContextRuntime:
             final_answer_templates=final_answer_templates,
             run_context=self._ensure_run_context(memory),
         )
-        if hasattr(model, "_agent_context"):
-            model._agent_context = self.context_manager.agent_history_boundary()
+        self._bind_recovery(model)
         self.capture_request(final_context.messages, final_context.tools, model)
         final_context = self._with_usage_evidence(final_context, model)
         self._evidence.record_call(final_context.evidence)
         return final_context
+
+    def _bind_recovery(self, model):
+        if hasattr(model, "_agent_context"):
+            previous = getattr(model, "_agent_recovery", None)
+            if isinstance(previous, AgentRequestRecovery):
+                previous.clear()
+            model._agent_context = self.context_manager.agent_history_boundary()
+            stop_event = getattr(model, "stop_event", None)
+            model._agent_recovery = AgentRequestRecovery(
+                self.context_manager, model._agent_context, adapt_context_model(model),
+                cancelled=lambda: stop_event is not None and stop_event.is_set() is True,
+            )
 
     def _with_usage_evidence(self, final, model, phase="prepare"):
         evidence = replace(final.evidence, maintenance_phase=phase,
@@ -192,11 +203,16 @@ class ManagedContextRuntime:
         def cancelled():
             return stop_event is not None and stop_event.is_set() is True
         manager = self.context_manager
+        recovery = getattr(model, "_agent_recovery", None)
+        if isinstance(recovery, AgentRequestRecovery):
+            recovery.accept(canonical)
         prior_view = (manager._agent_epoch, manager._agent_history, set(manager._agent_covered),
                       manager._selected_agent_history)
         try:
             self.last_run_local_summary = complete_context(manager=self.context_manager, response=canonical,
-                model=adapt_context_model(model), cancelled=cancelled)
+                model=adapt_context_model(model), cancelled=cancelled,
+                display=bool(memory.steps and getattr(memory.steps[-1], "tool_calls", None)
+                             and not getattr(memory.steps[-1], "is_final_answer", False)))
             try:
                 self._complete_sent_execution_views(canonical, adapt_context_model(model), cancelled)
             except Exception:

@@ -13,8 +13,27 @@ from contracts.agentos import AgentRunReference
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from management.services.agent import prepared_projection
+from management.services.agent.stream import AssistantMessageProjection
 
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
+
+
+def test_only_accepted_summary_cards_persist_once_in_conversation_projection():
+    projection = AssistantMessageProjection(persist_units=True)
+    events = [
+        {"status": "accepted", "display_scope": "turn_start", "display_id": "checkpoint:123"},
+        {"status": "compacting", "display_scope": "run", "display_id": "recovery:a"},
+        {"status": "accepted", "display_scope": "run", "display_id": "recovery:a"},
+        {"status": "accepted", "display_scope": "run", "display_id": "recovery:a"},
+        {"status": "accepted", "display_in_next_turn": True, "coverage_scope": "current_completed_turn"},
+    ]
+    for summary in events:
+        projection.project(json.dumps({"type": "history_summary", "content": json.dumps(summary)}))
+
+    assert [unit["type"] for unit in projection.units] == ["history_summary_display", "history_summary_display"]
+    assert [json.loads(unit["content"])["display_id"] for unit in projection.units] == [
+        "checkpoint:123", "recovery:a",
+    ]
 
 
 def event(index, kind, value):

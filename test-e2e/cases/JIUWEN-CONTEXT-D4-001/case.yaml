@@ -41,6 +41,8 @@ case:
     loading alone creates no run request.
   - Both replies appear, both requests retain conversation_id 101 and only their respective
     new query, and old records and unrelated configuration remain intact.
+  - A saved summary first appears at the beginning of the next response. An in-turn
+    summary retains its own position. Both cards appear once in the same order after reopening.
   forbidden_side_effects:
   - No historical tool replay, second authoritative memory, checkpoint corruption,
     cross-owner history or duplicate current input.
@@ -65,3 +67,8 @@ case:
     - 2
     forbidden_side_effects:
     - 1
+  - id: AC-SUMMARY-PLACEMENT
+    description: Live and reopened chat preserve distinct turn-start and in-turn summary cards.
+    steps: [1, 2]
+    expected_results: [3]
+    forbidden_side_effects: [1]

@@ -83,6 +83,8 @@ class ContextManager:
         self._agent_history = None
         self._agent_covered = set()
         self._selected_agent_history = ()
+        self._selected_recovery_items = ()
+        self._agent_continuation_used = False
         self._selected_agent_executions = ()
         self._agent_completions = set()
         self._agent_triggered = False
@@ -131,6 +133,8 @@ class ContextManager:
         self._agent_history = None
         self._agent_covered = set()
         self._selected_agent_history = ()
+        self._selected_recovery_items = ()
+        self._agent_continuation_used = False
         self._selected_agent_executions = ()
         self._agent_completions = set()
         self._agent_triggered = False
@@ -372,8 +376,10 @@ class ContextManager:
                 if original is not None and item is not original:
                     self._representation_overrides[item.id] = (self._fingerprint(original.content), item)
         final_items.sort(key=lambda item: item.layout_key)
-        self._selected_agent_history = tuple((item.id, self._fingerprint(item.content)) for item in final_items
+        self._selected_recovery_items = tuple(item for item in final_items
             if item.type in {ContextItemType.HISTORY_SUMMARY, ContextItemType.CONVERSATION_TURN})
+        self._selected_agent_history = tuple((item.id, self._fingerprint(item.content))
+                                             for item in self._selected_recovery_items)
         self._selected_agent_current = tuple((item.id, self._fingerprint(item.content)) for item in final_items
             if item.type not in {ContextItemType.SYSTEM, ContextItemType.HISTORY_SUMMARY,
                                  ContextItemType.CONVERSATION_TURN})
@@ -476,12 +482,12 @@ class ContextManager:
         self._pending_history_summary_event = None
         return deepcopy(event) if event is not None else None
 
-    def _emit_history_summary_status(self, status: str) -> None:
+    def _emit_history_summary_status(self, status: str, **presentation) -> None:
         sink = self.config.history_summary_status_sink
         if sink is None:
             return
         try:
-            sink({"status": status})
+            sink({"status": status, **presentation})
         except Exception:
             logger.exception("History summary status sink failed")
 

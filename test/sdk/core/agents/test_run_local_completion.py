@@ -120,6 +120,86 @@ def setup_core(core, profile, counts, *, retry=False, history=True):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
+async def test_explicit_overflow_rebuilds_the_same_step_with_current_task_intact(saved_profile, core, monkeypatch):
+    sender, runtime, model, state = setup_core(core, saved_profile, (1, 1))
+    original = sender.invoke
+
+    def invoke(request, **kwargs):
+        if not sender.bodies:
+            sender.bodies.append(json.loads(request.body_bytes))
+            raise ModelTransportError("HTTP_STATUS_ERROR", response=RawHttpResponse(
+                400, {}, b'{"error":{"code":"context_length_exceeded"}}',
+            ))
+        return original(request, **kwargs)
+
+    monkeypatch.setattr(sender, "invoke", invoke)
+    if core == "jiuwen":
+        model.context_recovery = runtime
+        await model.invoke([{"role": "system", "content": "FIXED_POLICY"},
+                            {"role": "user", "content": state.query}])
+    else:
+        prepared = runtime.prepare_step(model=model, memory=state, current_run_start_idx=0)
+        response = model(prepared.messages)
+        response.nexent_context_accepted = True
+        runtime.complete_step(model=model, memory=state, current_run_start_idx=0, response=response)
+
+    assert len(sender.bodies) == 3
+    assert sender.summary_count == 1
+    final = json.dumps(sender.bodies[-1], ensure_ascii=False)
+    assert all(text in final for text in ("LOCAL_COMPACT_VIEW", "CURRENT_TASK", "FIXED_POLICY"))
+    assert "OLD_HISTORY_TASK" not in final
+    assert runtime.context_manager._agent_history.content["summary"]["markdown"] == "LOCAL_COMPACT_VIEW"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
+@pytest.mark.parametrize("overflow", ["none", "continuation", "explicit_window"])
+async def test_truncated_plain_text_continues_without_resending_tools(saved_profile, core, overflow, monkeypatch):
+    sender, runtime, model, state = setup_core(core, saved_profile, (1, 1))
+    original = sender.invoke
+
+    def invoke(request, **kwargs):
+        body = json.loads(request.body_bytes)
+        if len(sender.bodies) == 1 and overflow == "continuation":
+            sender.bodies.append(body)
+            raise ModelTransportError("HTTP_STATUS_ERROR", response=RawHttpResponse(
+                400, {}, b'{"error":{"code":"context_length_exceeded"}}',
+            ))
+        if sender.bodies:
+            return original(request, **kwargs)
+        sender.bodies.append(body)
+        finish = {"finish_reason": "length"}
+        if overflow == "explicit_window":
+            finish["finish_details"] = {"code": "context_length_exceeded"}
+        if body.get("stream"):
+            return [
+                SSEEvent(json.dumps({"choices": [{"index": 0, "delta": {"content": "The first sentence. "},
+                                                  "finish_reason": None}]})),
+                SSEEvent(json.dumps({"choices": [{"index": 0, "delta": {}, **finish}]})),
+                SSEEvent("[DONE]"),
+            ]
+        return RawHttpResponse(200, {}, json.dumps({"choices": [{
+            "index": 0, "message": {"role": "assistant", "content": "The first sentence. "},
+            **finish,
+        }]}).encode())
+
+    monkeypatch.setattr(sender, "invoke", invoke)
+    if core == "jiuwen":
+        model.context_recovery = runtime
+        response = await model.invoke([{"role": "user", "content": state.query}])
+    else:
+        prepared = runtime.prepare_step(model=model, memory=state, current_run_start_idx=0)
+        response = model(prepared.messages)
+
+    assert response.content == "The first sentence. VISIBLE_ACCEPTED_OUTPUT"
+    assert len(sender.bodies) == {"none": 2, "continuation": 4, "explicit_window": 3}[overflow]
+    assert "tools" not in sender.bodies[-1]
+    assert "The first sentence. " in json.dumps(sender.bodies[-1]["messages"])
+    assert runtime.context_manager._agent_continuation_used is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
 @pytest.mark.parametrize("retry", [False, True])
 async def test_actual_attempt_material_and_next_send_keep_uncovered_tail(saved_profile, core, retry):
     sender, runtime, model, state = setup_core(core, saved_profile, (70, 30), retry=retry)

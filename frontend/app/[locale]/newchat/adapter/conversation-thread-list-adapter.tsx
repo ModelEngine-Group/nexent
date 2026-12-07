@@ -1225,17 +1225,26 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
             continue;
           }
 
-          if (part.type === "history_summary") {
+          if (
+            part.type === "history_summary" ||
+            part.type === "history_summary_display"
+          ) {
             flushReasoning();
             try {
               const payload = JSON.parse(part.content || "{}");
-              if (payload && typeof payload === "object") {
-                content.push({
-                  type: "data",
-                  name: "history-summary",
-                  data: { ...payload, status: "accepted" },
-                });
-              }
+              if (
+                !payload ||
+                typeof payload !== "object" ||
+                payload.display_in_next_turn === true
+              )
+                continue;
+              const card = {
+                type: "data",
+                name: "history-summary",
+                data: { ...payload, status: "accepted" },
+              };
+              if (payload.display_scope === "turn_start") content.unshift(card);
+              else content.push(card);
             } catch {
               log.warn("[history-adapter] Failed to parse history summary");
             }
@@ -1309,7 +1318,16 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
 
         if (content.length === 0) {
           const fallbackText = messageParts
-            .filter((part) => !["skill_file_uploads", "nl2a_state", "nl2a"].includes(part.type))
+            .filter(
+              (part) =>
+                ![
+                  "skill_file_uploads",
+                  "nl2a_state",
+                  "nl2a",
+                  "history_summary",
+                  "history_summary_display",
+                ].includes(part.type)
+            )
             .map((part) => part.content)
             .join("\n");
           if (fallbackText) content.push({ type: "text", text: fallbackText });

@@ -144,3 +144,65 @@ def test_usage_calibrates_post_response_maintenance(old_input, old_reserve, entr
         server.server_close()
         thread.join(timeout=3)
         assert not thread.is_alive()
+
+
+def test_provider_overflow_splits_the_summary_and_resends_once():
+    bodies = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            bodies.append(body)
+            count = len(bodies)
+            if count < 3:
+                response = json.dumps({"error": {"code": "InvalidParameter",
+                    "message": "Input exceeds the context limit (1048568 tokens). Please shorten the input."}})
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+            else:
+                text = {3: "first", 4: "second", 5: "MERGED_SUMMARY", 6: "FINAL_ANSWER"}[count]
+                chunk = {"id": "controlled", "choices": [{"index": 0, "delta": {"content": text},
+                                                           "finish_reason": "stop"}]}
+                response = "data: " + json.dumps(chunk) + "\n\ndata: [DONE]\n\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+            payload = response.encode()
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        profile = resolved_profile_for_test(f"http://127.0.0.1:{server.server_port}/v1")
+        model = LegacyChatModel.from_profile(profile, "controlled-key")
+        manager = ContextManager(ContextManagerConfig(policy_layers={"platform": {"processing_mode": "adaptive_compact"}}))
+        runtime = ManagedContextRuntime(manager, items=[ContextItemInput(
+            id="old-turn", type="conversation_turn", content={
+                "user_message": "OLD_USER " * 500, "assistant_final_answer": "OLD_ANSWER",
+                "user_message_id": 1, "assistant_message_id": 2,
+            },
+        )])
+        memory = SimpleNamespace(steps=[TaskStep(task="CURRENT_TASK")])
+        runtime.prepare_run(memory=memory, fallback_system_prompt="FIXED_POLICY")
+        prepared = runtime.prepare_step(model=model, memory=memory, current_run_start_idx=0)
+        response = model.generate(prepared.messages)
+
+        assert response.content == "FINAL_ANSWER" and len(bodies) == 6
+        assert "OLD_USER" in json.dumps(bodies[2]) and "OLD_ANSWER" in json.dumps(bodies[3])
+        assert "ordered_partial_summaries" in json.dumps(bodies[4])
+        final = json.dumps(bodies[-1])
+        assert all(value in final for value in ("MERGED_SUMMARY", "CURRENT_TASK", "FIXED_POLICY"))
+        assert "OLD_USER" not in final and manager._agent_history is None
+        response.nexent_context_accepted = True
+        runtime.complete_step(model=model, memory=memory, current_run_start_idx=0, response=response)
+        assert manager._agent_history.content["summary"]["markdown"] == "MERGED_SUMMARY"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        assert not thread.is_alive()

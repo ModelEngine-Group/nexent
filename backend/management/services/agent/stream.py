@@ -336,13 +336,25 @@ class AssistantMessageProjection:
             self.next_unit_index += 1
             return
         if kind == "history_summary":
-            # A checkpoint sink persists this event separately.
             self.current_unit = None
-            return
+            try:
+                summary = json.loads(content)
+            except (TypeError, ValueError):
+                return
+            if (not isinstance(summary, dict) or summary.get("status") != "accepted"
+                    or summary.get("display_scope") not in {"run", "turn_start"}
+                    or not isinstance(summary.get("display_id"), str)):
+                # Checkpoints persist separately and progress is transient.
+                return
+            if any(unit["type"] == "history_summary_display" and
+                   json.loads(unit["content"]).get("display_id") == summary["display_id"]
+                   for unit in self.units):
+                return
+            kind = "history_summary_display"
         if kind == "search_content_placeholder":
             return
 
-        persisted_content = serialize_stream_unit_content(data, content)
+        persisted_content = content if kind == "history_summary_display" else serialize_stream_unit_content(data, content)
         unit = {
             "type": kind,
             "content": persisted_content,

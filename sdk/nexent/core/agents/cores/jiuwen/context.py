@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from nexent.core.agents.context import ContextItem, ContextManager, ContextManagerConfig
 from nexent.core.agents.context.maintenance import complete_agent_context as complete_context
 from nexent.core.agents.context.maintenance import finish_agent_context
+from nexent.core.agents.context.request_recovery import AgentRequestRecovery
 from nexent.core.agents.context.models import CurrentActionContextItem
 from nexent.core.agents.context.usage import ContextUsageBaseline
 from nexent.core.agents.contracts.context import ContextItemInput
@@ -105,6 +106,8 @@ class JiuwenContextBridge:
         self._finalization_blocked = False
         self._current_items = []
         self._tools = []
+        self._active_recovery = None
+        self.recoverable_tool_results = {}
         base = list(items)
         # Direct SDK callers have no database snapshot; preserve their completed turns.
         if info.context_input is None:
@@ -200,10 +203,61 @@ class JiuwenContextBridge:
         body = OpenAIChatAdapter().prepare_http_request(request, model.profile).json_body
         return self.context_manager._message_tokens(body["messages"]) + self.context_manager._tools_tokens(body.get("tools"))
 
+    def bind_request_recovery(self, request, *, continuation=False):
+        model = self.summary_model.model
+        if not continuation and self._active_recovery is not None:
+            self._active_recovery.clear()
+        if not continuation:
+            self._active_recovery = AgentRequestRecovery(
+                self.context_manager, model._agent_context, self.summary_model,
+                cancelled=lambda: self.scope.cancelled, deadline=model.deadline,
+                native_results=self.recoverable_tool_results,
+            )
+        recovery = self._active_recovery
+        if recovery is None or recovery.request_id is not None:
+            return None
+
+        def convert_history(messages):
+            view = resource_view(messages, [], text_protocol=model.text_protocol)
+            return model.converter.convert(view, model.profile, run_id=model.run_id).request.messages
+
+        async def rebuild(error):
+            execution = self.manager.submit(
+                "model-tool-io", ManagedTaskSpec(task_name="jiuwen-context-recovery", owner=__name__,
+                    run_id=model.run_id, deadline_monotonic=model.deadline),
+                recovery.rebuild, request, error, convert_history,
+            )
+            self.executions.append(execution)
+            try:
+                candidate = await asyncio.wrap_future(execution.future)
+            except asyncio.CancelledError:
+                self.manager.cancel(execution.execution_id, reason="Context recovery cancelled", wait_timeout=0,
+                                    mark_stuck_on_timeout=False)
+                raise
+            rebuild.recovery_deadline = recovery.cutoff
+            return candidate
+
+        rebuild.bounded_agent_recovery = True
+        return rebuild
+
+    def clear_request_recovery(self):
+        if self._active_recovery is not None:
+            self._active_recovery.clear()
+            self._active_recovery = None
+
+    def continuation_prefix(self, message):
+        return self._active_recovery.continuation_prefix(message) if self._active_recovery is not None else None
+
+    def continuation_base(self, request):
+        recovery = self._active_recovery
+        return (recovery.rebuilt_request, recovery.cutoff) if recovery and recovery.rebuilt_request else (request, None)
+
     def accepted_response(self, message, native_message):
         """Remember accepted usage; wait for every matching native tool result."""
         if self.scope.cancelled:
             return
+        if self._active_recovery is not None:
+            self._active_recovery.accept(message)
         self._pending_usage = message.usage.input_tokens if message.usage.origin == "provider" else None
         self._accepted_context_response = message
         self._pending_calls = list(native_message.tool_calls or ())
@@ -247,7 +301,8 @@ class JiuwenContextBridge:
                     return
                 self.usage_baseline.accept(usage)
                 self.last_run_local_summary = complete_context(manager=self.context_manager, response=response,
-                    model=self.summary_model, cancelled=lambda: self.scope.cancelled)
+                    model=self.summary_model, cancelled=lambda: self.scope.cancelled,
+                    display=bool(response.tool_calls))
                 if self.last_run_local_summary is not None:
                     self.usage_baseline.invalidate()
             finally:

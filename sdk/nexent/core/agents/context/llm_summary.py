@@ -69,6 +69,7 @@ class SummaryResult:
     """Result from an LLM summary generation call."""
     summary_text: Optional[str] = None
     records: List[CompressionCallRecord] = field(default_factory=list)
+    failure_category: str | None = None
 
 
 class LLMSummary:
@@ -124,7 +125,11 @@ class LLMSummary:
                     return SummaryResult(records=[record])
             record = self._record_failed_compression(call_type + "_failed", str(e))
             logger.exception("Summary generation exception")
-            return SummaryResult(records=[record])
+            from nexent.core.model_service.service import ModelServiceError
+
+            failure = e if isinstance(e, ModelServiceError) else e.__cause__
+            category = failure.error.category if isinstance(failure, ModelServiceError) else None
+            return SummaryResult(records=[record], failure_category=category)
 
     def _do_generate_summary(
         self,
@@ -198,6 +203,16 @@ class LLMSummary:
             model, has_output_override=bool(call_kwargs)
         ):
             response = model(messages, stop_sequences=[], **call_kwargs)
+
+        if call_type.startswith("history_summary"):
+            from nexent.core.model_service.contracts import AssistantMessage
+
+            canonical = getattr(response, "raw", None)
+            if isinstance(canonical, AssistantMessage) and (
+                canonical.finish_reason != "stop" or canonical.tool_calls or canonical.refusal is not None
+                or any(part.get("type") != "text" for part in canonical.content_parts)
+            ):
+                raise ValueError("Invalid history summary completion")
 
         raw_output = response.content
         if isinstance(raw_output, list):

@@ -225,8 +225,11 @@ class OpenAIChatAdapter:
             rules = compile_parameter_rules(profile.parameter_rules)
             validate_saved_parameter_values(rules, profile.parameter_values)
             bindings = validate_parameter_bindings(rules, parameter_transform_references())
+            omitted = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
+            if request.purpose == "text_continuation":
+                omitted.update({"tools", "tool_choice", "parallel_tool_calls", "response_format", "stop"})
             for key, binding in bindings.items():
-                if key in {"max_tokens", "max_completion_tokens", "max_output_tokens"}:
+                if key in omitted or binding["path"].split("/")[1] in omitted:
                     continue
                 if key in {"temperature", "top_p"} and (
                     getattr(profile.capabilities.sampling, key).status == "unsupported"
@@ -237,12 +240,11 @@ class OpenAIChatAdapter:
                     _set(body, _tokens(binding["path"]), transform_parameter(binding, profile.parameter_values[key]),
                          binding["path"])
             body = apply_extra_api_parameters(
-                body, [entry for entry in profile.extra_api_parameters
-                       if entry["path"].split("/")[1] not in
-                       {"max_tokens", "max_completion_tokens", "max_output_tokens"}], parameter_paths=[binding["path"] for binding in bindings.values()]
+                body, [entry for entry in profile.extra_api_parameters if entry["path"].split("/")[1] not in omitted],
+                parameter_paths=[binding["path"] for binding in bindings.values()],
             )
-            for retired_limit in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
-                body.pop(retired_limit, None)
+            for parameter in omitted:
+                body.pop(parameter, None)
             try:
                 validate_sampling_parameters(body)
             except ParameterValidationError as error:
@@ -307,6 +309,9 @@ class OpenAIChatAdapter:
                 usage=usage,
                 provider_metadata={
                     **usage_diagnostic,
+                    **({"length_reason": "context_length_exceeded"}
+                       if finish == "length" and isinstance(choice.get("finish_details"), dict)
+                       and choice["finish_details"].get("code") == "context_length_exceeded" else {}),
                     "response_id": body.get("id"),
                     "model": body.get("model"),
                     "request_id": request.request_id,
