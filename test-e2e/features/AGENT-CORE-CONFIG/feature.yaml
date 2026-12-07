@@ -27,10 +27,15 @@ feature:
     description: Under either Core, creator result cards require a matching agent_generation_completed
       event in live and saved history. Clarification and answers never infer completion;
       editable drafts have a separate Workbench action disabled during generation.
+  - rule_id: AGENT-CORE-CONFIG-RULE-006
+    description: A Runtime process configured for Jiuwen loads the required native
+      dependencies before accepting traffic. A failed load prevents startup.
+      The default smolagents deployment skips this preload.
   required_test_stages:
   - D4
   source:
     requirement_ids:
     - AGENT-CORE-UI-20261013
     - AGENT-CORE-GLOBAL-20261105
+    - JIUWEN-RUNTIME-WARMUP-20261207
     spec_path: ../nexent-doc/docs/Developing/runtime-agent-core-factory/design.md

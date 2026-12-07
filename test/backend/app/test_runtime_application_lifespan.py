@@ -50,12 +50,14 @@ class RuntimeThreadManager:
         self.state = "created"
         self.started = False
         self.shutdown = AsyncMock()
+        self.tasks = []
 
     def start(self):
         self.started = True
         self.state = "running"
 
-    async def run(self, _lane, _spec, function, *args, **kwargs):
+    async def run(self, lane, spec, function, *args, **kwargs):
+        self.tasks.append((lane, spec.task_name))
         return function(*args, **kwargs)
 
     def snapshot(self):
@@ -64,7 +66,9 @@ class RuntimeThreadManager:
 
 @pytest.mark.parametrize("distributed", [False, True])
 @pytest.mark.parametrize("recovery_mode", ["startup", "fixed_replicas"])
-def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, recovery_mode, distributed):
+@pytest.mark.parametrize("core, warmup_fails", [("smolagents", False), ("jiuwen", False), ("jiuwen", True)])
+def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, recovery_mode, distributed,
+                                                                   core, warmup_fails):
     monkeypatch.setitem(sys.modules, "runtime.identity",
                         _module("runtime.identity", uses_distributed_runtime=lambda: distributed))
     start_configuration = AsyncMock()
@@ -83,7 +87,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         "contracts.constants.environment",
         _module(
             "contracts.constants.environment", RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS=1,
-            NEXENT_RECOVERY_MODE=recovery_mode,
+            NEXENT_RECOVERY_MODE=recovery_mode, NEXENT_AGENT_CORE=core,
         ),
     )
     manager = RuntimeThreadManager()
@@ -149,7 +153,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         "nexent.core.concurrency",
         _module(
             "nexent.core.concurrency",
-            ManagedTaskSpec=lambda *args, **kwargs: SimpleNamespace(**kwargs),
+            ManagedTaskSpec=lambda task_name, owner, **kwargs: SimpleNamespace(task_name=task_name, owner=owner, **kwargs),
             ManagedThreadSpec=lambda **kwargs: SimpleNamespace(**kwargs),
             ManagerState=manager_state,
             set_default_thread_manager=set_default,
@@ -199,6 +203,8 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     spec = importlib.util.spec_from_file_location("isolated_runtime_application", module_path)
     application = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(application)
+    warmup = MagicMock(side_effect=ImportError("missing native dependency") if warmup_fails else None)
+    monkeypatch.setattr(application, "_load_jiuwen_dependencies", warmup)
 
     shutdown_order = MagicMock()
     shutdown_order.attach_mock(shutdown_streams, "agents")
@@ -208,9 +214,22 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
 
     async def exercise():
         async with application.runtime_lifespan(application.app):
-            pass
+            if core == "jiuwen":
+                warmup.assert_called_once_with()
+                assert manager.tasks[-2:] == [
+                    ("control-io", "sandbox-owner-startup"),
+                    ("control-io", "jiuwen-runtime-warmup"),
+                ]
+            else:
+                warmup.assert_not_called()
 
-    asyncio.run(exercise())
+    if warmup_fails:
+        with pytest.raises(ImportError, match="missing native dependency"):
+            asyncio.run(exercise())
+        warmup.assert_called_once_with()
+        watch.assert_not_called()
+    else:
+        asyncio.run(exercise())
 
     assert manager.started
     set_default.assert_called_once_with(manager)

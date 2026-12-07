@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 from contextlib import asynccontextmanager
+from importlib import import_module
 
 from backend.http.server.app_factory import create_app
 from runtime.agentos.memory import create_memory_store_router
@@ -21,7 +22,7 @@ from runtime.agentos.ephemeral import create_ephemeral_run_router
 from runtime.agentos.evaluation import create_evaluation_router
 from runtime.api.voice.streaming import voice_runtime_router as voice_router
 from contracts.constants.environment import (
-    NEXENT_RECOVERY_MODE, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+    NEXENT_AGENT_CORE, NEXENT_RECOVERY_MODE, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
 )
 from runtime.api.exception_handler import ExceptionHandlerMiddleware
 from runtime.api.sandbox import router as sandbox_router
@@ -43,6 +44,28 @@ from runtime.sandbox_runtime import configure_runtime_coordination
 from infrastructure.redis.run_state import runtime_state_service
 
 logger = logging.getLogger("runtime_app")
+
+
+def _load_jiuwen_dependencies() -> None:
+    import_module("nexent.core.agents.cores.jiuwen.adapter")
+    import_module("nexent.core.agents.cores.jiuwen.native_dependencies")
+
+
+async def _warm_jiuwen() -> None:
+    started = time.monotonic()
+    try:
+        await runtime_thread_manager.run(
+            "control-io",
+            ManagedTaskSpec(task_name="jiuwen-runtime-warmup", owner=__name__),
+            _load_jiuwen_dependencies,
+        )
+    except Exception as error:
+        logger.error(
+            "event=agent_core_warmup_failed core=jiuwen elapsed_ms=%.1f exception_type=%s",
+            (time.monotonic() - started) * 1000, type(error).__name__,
+        )
+        raise
+    logger.info("event=agent_core_warmup_completed core=jiuwen elapsed_ms=%.1f", (time.monotonic() - started) * 1000)
 
 
 async def recover_runtime_state():
@@ -107,6 +130,8 @@ async def runtime_lifespan(_app):
             runtime_thread_manager,
             getattr(_app, "state", None),
         )
+        if NEXENT_AGENT_CORE == "jiuwen":
+            await _warm_jiuwen()
         reconciler = asyncio.create_task(watch_executions(runtime_thread_manager))
         try:
             yield

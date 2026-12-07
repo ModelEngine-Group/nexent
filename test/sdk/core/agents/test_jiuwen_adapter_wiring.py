@@ -35,12 +35,15 @@ def adapter():
 
 
 def capture_registration(adapter, mocker):
+    from nexent.core.agents.cores.jiuwen import native_dependencies
+
     def local_function(card, fn):
         wrapper = Mock(wraps=fn)
         wrapper.card = card
         return wrapper
 
     mocker.patch("openjiuwen.core.foundation.tool.LocalFunction", side_effect=local_function)
+    mocker.patch.object(native_dependencies, "LocalFunction", side_effect=local_function)
     handler = mocker.patch.object(adapter, "_business_handler", side_effect=lambda name, fn, **kwargs: fn)
     return handler
 
@@ -50,7 +53,7 @@ def capture_registration(adapter, mocker):
 def test_prepare_registers_agent_cards_separately_from_tools(adapter, mocker, text_protocol, retriever):
     from openjiuwen.core.single_agent import AgentCard
 
-    from nexent.core.agents.cores.jiuwen import collaboration
+    from nexent.core.agents.cores.jiuwen import native_dependencies
 
     child = AgentConfig(name="child", description="Child", model_name="child-model", tools=[])
     tools = [ToolConfig(name="lookup", class_name="Lookup", source="local"),
@@ -84,7 +87,7 @@ def test_prepare_registers_agent_cards_separately_from_tools(adapter, mocker, te
     resource_type = mocker.patch("nexent.core.agents.cores.jiuwen.adapter.AgentResources", return_value=resources)
     capture_registration(adapter, mocker)
     native = adapter.native_agent
-    factory = mocker.patch.object(collaboration, "create_collaboration_host", return_value=native)
+    factory = mocker.patch.object(native_dependencies, "create_collaboration_host", return_value=native)
     context_type = mocker.patch("nexent.core.agents.cores.jiuwen.context.JiuwenContextBridge")
     model = SimpleNamespace()
     mocker.patch.object(adapter, "_create_model", return_value=model)
@@ -169,7 +172,7 @@ def test_cancelled_prepare_does_not_allocate_resources(adapter, mocker):
 
 @pytest.mark.parametrize(("configured_name", "enabled"), [(None, True), ("render_skill", True), (None, False)])
 def test_prepare_registers_tool_result_rail(adapter, mocker, configured_name, enabled):
-    from nexent.core.agents.cores.jiuwen import collaboration
+    from nexent.core.agents.cores.jiuwen import native_dependencies
     from nexent.core.agents.cores.jiuwen.tool_results import ToolResultRail
 
     name = configured_name or "run_skill_script"
@@ -183,7 +186,7 @@ def test_prepare_registers_tool_result_rail(adapter, mocker, configured_name, en
     resources.create_tool.return_value = tool
     resources._prepare_file_workspace.return_value = "Latest task"
     capture_registration(adapter, mocker)
-    factory = mocker.patch.object(collaboration, "create_collaboration_host", return_value=adapter.native_agent)
+    factory = mocker.patch.object(native_dependencies, "create_collaboration_host", return_value=adapter.native_agent)
     mocker.patch("nexent.core.agents.cores.jiuwen.context.JiuwenContextBridge")
     mocker.patch.object(adapter, "_create_model", return_value=SimpleNamespace())
     mocker.patch.object(adapter, "_compile_context", return_value="Instructions")
