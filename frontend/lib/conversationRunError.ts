@@ -9,6 +9,7 @@ interface RunErrorEvent {
 }
 
 const reasons = new Map([
+  ["NL2SKILL_INVALID_METADATA", "workbench.creation.invalidSkill"],
   ["NEXENT_TERMINAL_MISSING", "chat.runError.terminalMissing"],
   ["JIUWEN_INVALID_CLARIFICATION", "chat.runError.invalidClarification"],
   ["INVALID_TOOL_ARGUMENTS", "chat.runError.invalidToolArguments"],

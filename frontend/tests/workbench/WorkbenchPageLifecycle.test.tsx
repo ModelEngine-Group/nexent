@@ -236,6 +236,14 @@ vi.mock("@/features/workbench/conversationRestore", async (importOriginal) => {
         : {
             config: conversation.workbench_config,
             version: conversation.workbench_config_version,
+            agentNames: Object.fromEntries(
+              conversation.workbench_config.agent_mounts.map(
+                ({ agent_id, version_no }) => [
+                  `${agent_id}:${version_no}`,
+                  `Published v${version_no}`,
+                ]
+              )
+            ),
             skillNames: {},
           },
   };
@@ -294,6 +302,39 @@ function detail(id: number): ApiConversationDetail {
 function runConfig() {
   return view.setRunConfig.mock.calls.at(-1)![0].custom;
 }
+
+it("keeps the mounted Agent version's name when an earlier history response arrives late", async () => {
+  const pendingA = deferred<ApiConversationDetail>();
+  const savedMount = (
+    id: number,
+    version_no: number
+  ): ApiConversationDetail => ({
+    ...detail(id),
+    workbench_config: {
+      ...config,
+      mode: "single_agent_chat",
+      agent_mounts: [{ agent_id: 7, version_no }],
+    },
+  });
+  vi.mocked(conversationService.getById).mockImplementation(async (id) =>
+    Number(id) === 101 ? pendingA.promise : savedMount(202, 4)
+  );
+  const page = render(<WorkbenchPage />);
+  await waitFor(() => expect(conversationService.getById).toHaveBeenCalled());
+  view.threadId = "b";
+  page.rerender(<WorkbenchPage />);
+  await waitFor(() =>
+    expect(view.props?.workbenchResources?.agents).toEqual([
+      { id: 7, name: "Published v4" },
+    ])
+  );
+  await act(async () => pendingA.resolve(savedMount(101, 3)));
+  expect(view.props?.workbenchResources?.agents).toEqual([
+    { id: 7, name: "Published v4" },
+  ]);
+  expect(conversationService.updateWorkbenchConfig).not.toHaveBeenCalled();
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   view.threadId = "a";

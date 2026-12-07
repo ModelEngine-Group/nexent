@@ -112,6 +112,9 @@ it("saves only successful streamed files after rollback without mutating the pri
     [
       { type: "agent_new_run", content: "" },
       { type: "model_attempt_control", phase: "begin", attempt_id: "a1" },
+      {
+        type: "skill_metadata", name: "rejected", description: "Rejected draft", tags: [], attempt_id: "a1",
+      },
       { type: "skill_body", content: "FAILED", attempt_id: "a1" },
       {
         type: "file_content",
@@ -122,10 +125,12 @@ it("saves only successful streamed files after rollback without mutating the pri
       { type: "summary", content: "Wrong summary", attempt_id: "a1" },
       { type: "model_attempt_control", phase: "rollback", attempt_id: "a1" },
       { type: "model_attempt_control", phase: "begin", attempt_id: "a2" },
-      { type: "skill_body", content: "---\nname: demo\n", attempt_id: "a2" },
+      {
+        type: "skill_metadata", name: "demo", description: "Demo skill", tags: ["demo"], attempt_id: "a2",
+      },
       {
         type: "skill_body",
-        content: "description: Demo skill\ntags: [demo]\n---\n# Demo",
+        content: "# Demo",
         attempt_id: "a2",
       },
       {
@@ -150,7 +155,7 @@ it("saves only successful streamed files after rollback without mutating the pri
     content: "# Demo",
     files: [{ path: "run.py", content: "print('ok')" }],
   });
-  expect(JSON.stringify(content)).not.toMatch(/FAILED|BAD|Wrong summary/);
+  expect(JSON.stringify(content)).not.toMatch(/FAILED|BAD|Wrong summary|Demo skill|Rejected draft/);
   expect(content).toEqual(
     expect.arrayContaining([
       expect.objectContaining({

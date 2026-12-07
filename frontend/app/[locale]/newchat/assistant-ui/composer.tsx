@@ -28,6 +28,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { useComposerKnowledgeBases } from "@/hooks/chat/useComposerResources";
 import { conversationService } from "@/services/conversationService";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -63,10 +64,11 @@ import {
   planRegistry,
   type PlanData,
 } from "../adapter/remote-chat-model-adapter";
-import type {
-  ConversationKnowledgeScope,
-  KnowledgeCapabilities,
-  KnowledgeScopeEffectivePreview,
+import {
+  DEFAULT_CONVERSATION_KNOWLEDGE_SCOPE,
+  type ConversationKnowledgeScope,
+  type KnowledgeCapabilities,
+  type KnowledgeScopeEffectivePreview,
 } from "@/types/knowledgeScope";
 import { ConversationKnowledgeScopeModal } from "./conversation-knowledge-scope-modal";
 import { useDeployment } from "@/components/providers/deploymentProvider";
@@ -476,12 +478,16 @@ export const Composer: FC<ComposerProps> = ({
       : null;
   const { enableAidpKnowledge, isDeploymentReady } = useDeployment();
   const knowledgeSource = enableAidpKnowledge ? "aidp" : "local";
+  const scope = knowledgeScope ?? DEFAULT_CONVERSATION_KNOWLEDGE_SCOPE;
+  const sourceMode = scope[knowledgeSource].mode;
   const allowsSessionKnowledge =
     workbenchPresentation?.allowsSessionKnowledge === true;
   const hasKnowledgeControl = Boolean(
     isDeploymentReady && !creationMode && onKnowledgeScopeChange
   );
-  const loadKnowledgeOnOpen = !allowsSessionKnowledge && !!knowledgeAgent;
+  const usesAgentKnowledge = !allowsSessionKnowledge && !!knowledgeAgent;
+  const inheritsAgentKnowledge =
+    usesAgentKnowledge && sourceMode === "inherit";
   const configuredKnowledgeSource =
     knowledgeAgent?.sources?.[knowledgeSource] === true;
   const { user } = useAuthorizationContext();
@@ -490,10 +496,10 @@ export const Composer: FC<ComposerProps> = ({
   const knowledgeEntryEnabled =
     hasKnowledgeControl &&
     (allowsSessionKnowledge ||
-      (loadKnowledgeOnOpen
+      (usesAgentKnowledge
         ? configuredKnowledgeSource
         : suppliedSourceEnabled === true));
-  const knowledgeAccessKey = loadKnowledgeOnOpen
+  const knowledgeAccessKey = usesAgentKnowledge
     ? JSON.stringify([
         user?.tenantId,
         user?.id,
@@ -534,9 +540,12 @@ export const Composer: FC<ComposerProps> = ({
       versionNo,
       knowledgeSource,
     ],
-    enabled: loadKnowledgeOnOpen && knowledgeModalOpen,
+    enabled:
+      usesAgentKnowledge &&
+      knowledgeEntryEnabled &&
+      (inheritsAgentKnowledge || knowledgeModalOpen),
     queryFn:
-      loadKnowledgeOnOpen && agentId !== undefined
+      usesAgentKnowledge && agentId !== undefined
         ? async () => {
             const capabilities =
               await conversationService.getKnowledgeCapabilities(
@@ -559,10 +568,11 @@ export const Composer: FC<ComposerProps> = ({
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const knowledgeCapabilities = loadKnowledgeOnOpen
+  const knowledgeCapabilities = usesAgentKnowledge
     ? (capabilityQuery.data ?? null)
     : suppliedKnowledgeCapabilities;
-  const sourceEnabled = knowledgeCapabilities?.sources[knowledgeSource].enabled;
+  const sourceCapabilities = knowledgeCapabilities?.sources[knowledgeSource];
+  const sourceEnabled = sourceCapabilities?.enabled;
   const canSelectKnowledge =
     knowledgeEntryEnabled && (allowsSessionKnowledge || sourceEnabled === true);
   const toolbar = {
@@ -585,52 +595,87 @@ export const Composer: FC<ComposerProps> = ({
   const agentCount = workbenchResources?.agents.length ?? 0;
   const skillCount = workbenchResources?.skills.length ?? 0;
   const knowledgeIds =
-    knowledgeSource === "local"
-      ? knowledgeScope?.local.mode === "override"
-        ? knowledgeScope.local.knowledge_ids
-        : []
-      : knowledgeScope?.aidp.mode === "override"
-        ? knowledgeScope.aidp.kds_ids
-        : [];
-  const knowledgeCount = knowledgeIds.length;
+    inheritsAgentKnowledge && sourceEnabled
+      ? sourceCapabilities.default_knowledge_ids
+      : sourceMode === "override"
+        ? knowledgeSource === "local"
+          ? scope.local.knowledge_ids
+          : scope.aidp.kds_ids
+        : undefined;
   const knowledgePreviewIds =
     knowledgeSource === "local"
       ? knowledgePreview?.local.knowledge_ids
       : knowledgePreview?.aidp.kds_ids;
   const knowledgePreviewNames =
     knowledgePreview?.[knowledgeSource].display_names;
-  const knowledgeNamesById = new Map(
-    knowledgePreviewIds?.map((id, index) => [
-      id,
-      knowledgePreviewNames?.[index],
-    ])
+  const knowledgeNamesById = useMemo(
+    () =>
+      new Map(
+        knowledgePreviewIds?.flatMap((id, index) => {
+          const name = knowledgePreviewNames?.[index];
+          return name && name !== id && name !== `#${id}`
+            ? [[id, name] as const]
+            : [];
+        })
+      ),
+    [knowledgePreviewIds, knowledgePreviewNames]
   );
-  const knowledgeResources = knowledgeIds.map((id) => ({
-    id,
-    name: knowledgeNamesById.get(id) || `#${id}`,
-  }));
+  const { data: knowledgeCatalog } = useComposerKnowledgeBases(
+    knowledgeEntryEnabled &&
+      (knowledgeIds?.some(
+        (id) => inheritsAgentKnowledge || !knowledgeNamesById.has(id)
+      ) ?? false),
+    enableAidpKnowledge
+  );
+  const knowledgeResources = useMemo(() => {
+    const catalogNames = new Map(
+      knowledgeCatalog?.map(({ id, name }) => [id, name])
+    );
+    return (knowledgeIds ?? []).flatMap((id) => {
+      const catalogName = catalogNames.get(id);
+      const name = inheritsAgentKnowledge
+        ? catalogName
+        : knowledgeNamesById.get(id) || catalogName || `#${id}`;
+      return name ? [{ id, name }] : [];
+    });
+  }, [
+    inheritsAgentKnowledge,
+    knowledgeCatalog,
+    knowledgeIds,
+    knowledgeNamesById,
+  ]);
+  const knowledgeCount = knowledgeResources.length;
   const removeKnowledge = (id: string) => {
-    if (!knowledgeScope || !onKnowledgeScopeChange) return;
+    if (!onKnowledgeScopeChange) return;
     const remaining = knowledgeResources.filter((item) => item.id !== id);
     const ids = remaining.map((item) => item.id);
     const display_names = remaining.map((item) => item.name);
     const mode = ids.length > 0 ? "override" : "disabled";
     const local = knowledgeSource === "local";
     const nextScope: ConversationKnowledgeScope = {
-      ...knowledgeScope,
-      local: local ? { mode, knowledge_ids: ids } : knowledgeScope.local,
-      aidp: local ? knowledgeScope.aidp : { mode, kds_ids: ids },
+      ...scope,
+      local: local
+        ? { mode, knowledge_ids: ids }
+        : inheritsAgentKnowledge
+          ? { mode: "disabled", knowledge_ids: [] }
+          : scope.local,
+      aidp: !local
+        ? { mode, kds_ids: ids }
+        : inheritsAgentKnowledge
+          ? { mode: "disabled", kds_ids: [] }
+          : scope.aidp,
     };
+    const previousPreview = inheritsAgentKnowledge ? null : knowledgePreview;
     return onKnowledgeScopeChange(nextScope, {
       local: local
         ? { disabled: !ids.length, knowledge_ids: ids, display_names }
-        : (knowledgePreview?.local ?? {
+        : (previousPreview?.local ?? {
             disabled: nextScope.local.mode === "disabled",
             knowledge_ids: [],
             display_names: [],
           }),
       aidp: local
-        ? (knowledgePreview?.aidp ?? {
+        ? (previousPreview?.aidp ?? {
             disabled: nextScope.aidp.mode === "disabled",
             kds_ids: [],
             display_names: [],
@@ -690,6 +735,18 @@ export const Composer: FC<ComposerProps> = ({
   );
 
   const knowledgeSummary = useMemo(() => {
+    if (inheritsAgentKnowledge && knowledgeResources.length > 0) {
+      const [{ name }] = knowledgeResources;
+      return t("chat.knowledgeScope.summary", {
+        value:
+          knowledgeResources.length === 1
+            ? name
+            : t("chat.knowledgeScope.summaryMultiple", {
+                name,
+                count: knowledgeResources.length,
+              }),
+      });
+    }
     if (!knowledgeScope) return t("chat.knowledgeScope.summaryDefault");
     const selectedCount =
       (knowledgeScope.local.mode === "override"
@@ -700,10 +757,14 @@ export const Composer: FC<ComposerProps> = ({
         : 0);
     const selectedNames = [
       ...(knowledgeScope.local.mode === "override"
-        ? (knowledgePreview?.local.display_names ?? [])
+        ? knowledgeSource === "local"
+          ? knowledgeResources.map(({ name }) => name)
+          : (knowledgePreview?.local.display_names ?? [])
         : []),
       ...(knowledgeScope.aidp.mode === "override"
-        ? (knowledgePreview?.aidp.display_names ?? [])
+        ? knowledgeSource === "aidp"
+          ? knowledgeResources.map(({ name }) => name)
+          : (knowledgePreview?.aidp.display_names ?? [])
         : []),
     ];
     const buildSummary = (value: string) => {
@@ -762,8 +823,11 @@ export const Composer: FC<ComposerProps> = ({
       parts.join(" · ") || t("chat.knowledgeScope.unavailable")
     );
   }, [
+    inheritsAgentKnowledge,
     knowledgeScope,
     knowledgePreview,
+    knowledgeResources,
+    knowledgeSource,
     knowledgeCapabilities,
     hasIncompatibleScope,
     t,
@@ -997,20 +1061,20 @@ export const Composer: FC<ComposerProps> = ({
           </ComposerPrimitive.Root>
           {knowledgeModalOpen && (
             <ConversationKnowledgeScopeModal
-              key={loadKnowledgeOnOpen ? knowledgeAccessKey : undefined}
+              key={usesAgentKnowledge ? knowledgeAccessKey : undefined}
               presentation="drawer"
               disabled={isRunning || disabled}
               open={knowledgeModalOpen}
               value={knowledgeScope}
               capabilities={knowledgeCapabilities}
-              requireEnabledSource={loadKnowledgeOnOpen}
+              requireEnabledSource={usesAgentKnowledge}
               onRetryCapabilities={
-                loadKnowledgeOnOpen
+                usesAgentKnowledge
                   ? () => void capabilityQuery.refetch()
                   : workbenchPresentation?.onKnowledgeRetry
               }
               capabilitiesPending={
-                loadKnowledgeOnOpen
+                usesAgentKnowledge
                   ? !knowledgeCapabilities &&
                     (!capabilityQuery.isError || capabilityQuery.isFetching)
                   : Boolean(
@@ -1020,7 +1084,7 @@ export const Composer: FC<ComposerProps> = ({
                     ) || workbenchPresentation?.knowledgePending
               }
               capabilitiesUnavailable={
-                loadKnowledgeOnOpen
+                usesAgentKnowledge
                   ? !knowledgeCapabilities &&
                     capabilityQuery.isError &&
                     !capabilityQuery.isFetching
