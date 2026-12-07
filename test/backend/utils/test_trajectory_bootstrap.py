@@ -5,10 +5,36 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
-from infrastructure.trace.trajectory_store import TrajectoryFileStore
+from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+
+
+@pytest.mark.parametrize("redis_url", [None, "redis://trajectory-test"], ids=["disabled", "configured"])
+def test_runtime_binds_trajectory_publication_to_redis_only_when_configured(mocker, redis_url):
+    from runtime import trajectory
+
+    store = SimpleNamespace(on_publish=None)
+    processor = SimpleNamespace(store=store)
+    mocker.patch.object(trajectory.environment, "REDIS_BACKEND_URL", redis_url)
+    mocker.patch.object(trajectory, "create_local_processor", return_value=processor)
+    publish = mocker.patch.object(trajectory, "publish")
+    observer = mocker.patch("infrastructure.trace.trajectory_execution.execution_observer")
+    attach = mocker.patch("infrastructure.trace.bootstrap.configure_trajectory")
+
+    assert trajectory.configure_runtime_trajectory() is processor
+    attach.assert_called_once_with(processor, observer.return_value)
+    publish.assert_not_called()
+    if redis_url is None:
+        assert store.on_publish is None
+    else:
+        owner = CaptureIdentity("tenant", "user", "1", "7")
+        run_id = str(uuid4())
+        store.on_publish(owner, run_id)
+        publish.assert_called_once_with(redis_url, owner, run_id)
 
 
 @pytest.mark.parametrize(

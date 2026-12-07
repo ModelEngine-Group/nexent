@@ -215,16 +215,18 @@ def test_summary_scan_continues_after_bad_owner_and_waits_before_rescan(mocker, 
     assert worker._iterator is None and worker._next_scan == 160
 
 
-def test_summary_shutdown_closes_scan_and_checks_stop(caplog):
-    subscriber = Mock()
+@pytest.mark.parametrize("active", [False, True], ids=["idle", "subscribed-with-scan"])
+def test_summary_shutdown_closes_scan_and_checks_stop(caplog, active):
+    subscriber = Mock() if active else None
     worker = SummaryWorker(Mock(), Mock(), subscriber=subscriber)
-    iterator = worker._iterator = Mock()
+    iterator = worker._iterator = Mock() if active else None
     worker.tick = Mock(side_effect=RuntimeError("retry"))
     event = Mock()
     event.is_set.side_effect = [False, True]
     worker.run(event)
-    iterator.close.assert_called_once()
-    subscriber.close.assert_called_once()
+    if active:
+        iterator.close.assert_called_once()
+        subscriber.close.assert_called_once()
     event.wait.assert_called_once_with(0.2)
     assert "trajectory.summary_refresh_deferred" in caplog.text
     worker.request_stop()
