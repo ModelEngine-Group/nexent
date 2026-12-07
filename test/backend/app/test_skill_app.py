@@ -3339,6 +3339,23 @@ class TestSkillAppRemainingExceptionMappings:
 
 
 
+def test_export_visible_skill_returns_an_attachment(mocker):
+    mocker.patch.object(skill_app, "get_current_user_id", return_value=("owner", "tenant"))
+    service = mocker.patch.object(skill_app, "SkillService").return_value
+    service.export_visible_skill.return_value = b"zip payload"
+    app = FastAPI()
+    app.include_router(skill_app.router)
+
+    response = TestClient(app).get("/skills/7/export")
+
+    assert response.status_code == 200
+    assert response.content == b"zip payload"
+    assert response.headers["content-type"] == "application/zip"
+    assert response.headers["content-disposition"] == 'attachment; filename="skill-7.zip"'
+    assert response.headers["cache-control"] == "no-store"
+    service.export_visible_skill.assert_called_once_with(7, "owner", "tenant")
+
+
 # ===== Security Audit Entries =====
 class TestSkillAuditEntries:
     """Security audit entries emitted by skill management endpoints."""

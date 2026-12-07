@@ -54,7 +54,7 @@ def access_contract(fixture):
     assert ordinary.json()["pagination"]["total"] == 3
     assert all(row["submitted_user_id"] == roles["USER"] and not row["allowed_actions"]
                for row in ordinary.json()["items"])
-    skill_read = fixture.client.get("/repository/skill", headers=fixture.headers(roles["USER"]))
+    skill_read = fixture.request("GET", "/repository/skill", user=roles["USER"])
     assert skill_read.status_code == 200, skill_read.text
     for role in ("SU",):
         response = fixture.get(user=roles[role], params={"page_size":100}).json()
@@ -75,14 +75,14 @@ def access_contract(fixture):
     # Repeating a status must not bypass the original ownership/role gate.
     for kind in ("agent", "skill"):
         before = fixture.get(f"/reviews/{kind}/1").json()
-        response = fixture.client.patch(f"/repository/{kind}/1/status", headers=fixture.headers(fixture.other),
+        response = fixture.request("PATCH", f"/repository/{kind}/1/status", user=fixture.other,
             json={"status":"pending_review", "content":"Unauthorized replacement"})
         assert response.status_code in {401,403}, response.text
         after = fixture.get(f"/reviews/{kind}/1").json()
         assert (after["review_id"],after["submit_description"]) == (before["review_id"],before["submit_description"])
 
     before = fixture.get("/reviews/mcp/1").json()
-    response = fixture.client.put("/mcp-tools/community/1", headers=fixture.headers(fixture.other),
+    response = fixture.request("PUT", "/mcp-tools/community/1", user=fixture.other,
         json={"market_id":1, "description":"Unauthorized snapshot", "content":"Unauthorized submission"})
     assert response.status_code in {401, 403}, response.text
     after = fixture.get("/reviews/mcp/1").json()

@@ -22,7 +22,8 @@ export class SkillPage {
   }
 
   async upload(name: string, marker: string, onCreated?: () => void): Promise<void> {
-    await this.page.getByRole("button", { name: "添加Skill服务", exact: true }).click();
+    await this.page.getByRole("button", { name: "创建技能", exact: true }).click();
+    await this.page.getByRole("menuitem", { name: "导入创建", exact: true }).click();
     const dialog = this.page.getByRole("dialog").filter({ hasText: "构建技能" });
     await dialog.getByRole("tab", { name: "安装", exact: true }).click();
     const source = `---\nname: ${name}\ndescription: deterministic D4 skill ${marker}\n---\n\n# ${name}\n\nWhen asked for the D4 marker, answer exactly ${marker}.\n`;

@@ -5,7 +5,7 @@ from http import HTTPStatus
 from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Request, UploadFile
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from contracts.constants.constants import ASSET_OWNER_SKILL_VIEW_DENIED, _NOT_FOUND_TEXT
 from contracts.errors.exceptions import AppException, ForbiddenError, SkillException, UnauthorizedError
@@ -370,6 +370,28 @@ async def get_skill_file_content(
     except Exception as e:
         logger.error(f"Error getting skill file content: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.get("/{skill_id:int}/export")
+def export_visible_skill(skill_id: int, authorization: Optional[str] = Header(None)) -> Response:
+    """Return an importable ZIP for a local skill visible to the caller."""
+    try:
+        user_id, tenant_id = get_current_user_id(authorization)
+        archive = SkillService(tenant_id=tenant_id).export_visible_skill(skill_id, user_id, tenant_id)
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
+    except UnauthorizedError as exc:
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc)) from exc
+    return Response(
+        content=archive,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="skill-{skill_id}.zip"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.put(

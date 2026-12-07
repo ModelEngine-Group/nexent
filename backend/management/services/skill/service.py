@@ -1364,6 +1364,32 @@ class SkillService(SkillArchiveOperations):
             rewrite_name=True,
         )
 
+    def export_visible_skill(self, skill_id: int, user_id: str, tenant_id: str) -> bytes:
+        """Export the saved file package for a skill visible to the caller."""
+        import base64
+
+        skill = skill_db.get_skill_by_id(skill_id, tenant_id)
+        if not skill:
+            raise FileNotFoundError("Skill not found")
+        if not can_view_skill(
+            skill=skill,
+            user_id=user_id,
+            user_role=_get_user_role(user_id),
+            user_group_ids=set(query_group_ids_by_user(user_id) or []),
+        ):
+            raise ForbiddenError("You are not authorized to view this skill")
+
+        name = skill["name"]
+        archives = self.export_skills_by_names([name], tenant_id=tenant_id)
+        if not archives:
+            raise FileNotFoundError("Skill archive not found")
+        archive = base64.b64decode(archives[0]["skill_zip_base64"], validate=True)
+        with zipfile.ZipFile(io.BytesIO(archive)) as files:
+            guide_path = f"{name}/skill.md".casefold()
+            if not any(path.casefold() == guide_path for path in files.namelist()):
+                raise FileNotFoundError("Skill archive has no SKILL.md")
+        return archive
+
     def export_skills_by_names(
         self, skill_names: List[str], tenant_id: Optional[str] = None
     ) -> List[Dict[str, str]]:
@@ -1421,6 +1447,8 @@ class SkillService(SkillArchiveOperations):
                 for root, dirs, files in os.walk(skill_dir):
                     for file in files:
                         file_path = os.path.join(root, file)
+                        if os.path.islink(file_path):
+                            continue
                         rel_path = os.path.relpath(file_path, skill_dir)
                         arcname = os.path.join(skill_name, rel_path)
                         zf.write(file_path, arcname)

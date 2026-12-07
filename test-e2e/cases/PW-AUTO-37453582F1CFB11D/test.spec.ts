@@ -118,7 +118,7 @@ journey(ID, async (context) => {
       return "prepared two owned shared listings, one uniquely controlled tag and a proven existing local conflict name; all IDs registered for cleanup";
     }],
     steps: [
-      async () => { await expect(page.getByRole("radio", { name: "仓库", exact: true })).toBeChecked(); return "fresh route selected Repository by default"; },
+      async () => { await expect(page.getByRole("tab", { name: "仓库", exact: true })).toHaveAttribute("aria-selected", "true"); return "fresh route selected Repository by default"; },
       async () => {
         await expect(page.getByText(`共 ${total} 条`, { exact: true })).toBeVisible();
         await expect(card(source)).toBeVisible(); await expect(card(second)).toBeVisible();

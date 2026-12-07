@@ -22,7 +22,7 @@ def run_backend_scenario(scenario: str) -> None:
     assert copied.returncode == 0, copied.stderr
     try:
         result = subprocess.run([
-            "docker", "exec", "-e", f"PYTHONPATH={configuration['backend_directory']}", "-w", configuration["backend_directory"],
+            "docker", "exec", "-w", configuration["backend_directory"],
             container, configuration["python"], remote + "/backend_scenarios.py", scenario,
         ], capture_output=True, text=True, encoding="utf-8", timeout=240)
         assert result.returncode == 0, f"Isolated backend scenario failed:\n{result.stdout}\n{result.stderr}"

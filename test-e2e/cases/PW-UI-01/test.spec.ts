@@ -18,11 +18,11 @@ async function accessibleRoutes(page: import("playwright/test").Page): Promise<s
   const permissionNodes = (body?.data?.user?.accessiblePages || []).map(String);
   // SideNavigation contains permission-only parent nodes with no page and a
   // legacy `/chat` key whose actual navigationPath is `/newchat`.
-  const parentNodes = new Set(["/agent-dev", "/resource-space", "/space"]);
+  const parentNodes = new Set(["/agent-dev", "/space"]);
   // The personal agent view and the legacy mcp/skill space routes were retired
   // together with their routes; stale authorization entries for them must not
   // join the navigation smoke.
-  const retiredRoutes = new Set(["/agent-space", "/skill-space", "/mcp-space"]);
+  const retiredRoutes = new Set(["/agent-repository", "/agent-space", "/skill-space", "/mcp-space"]);
   return [...new Set(permissionNodes
     .filter((route: string) => !parentNodes.has(route) && !retiredRoutes.has(route))
     .map((route: string) => route === "/chat" ? "/newchat" : route))];

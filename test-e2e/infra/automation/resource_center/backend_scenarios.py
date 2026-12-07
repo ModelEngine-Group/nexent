@@ -20,7 +20,8 @@ from sqlalchemy import event, func, select, text, update
 from sqlalchemy.orm import sessionmaker
 
 from contracts.review import ReviewDecisionRequest
-from gateway.authentication.auth import generate_session_jwt
+from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
+from gateway.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.rdb.client import db_client
 from management.api.repository.reviews import router
 from management.db.models import (
@@ -30,6 +31,7 @@ from management.db.models import (
     TenantGroupInfo, TenantGroupUser, ToolInfo, UserAccount, UserOAuthAccount, UserTenant,
 )
 from management.db.repository_reviews import REVIEW_MODELS
+from management.services.permission.identity.gateway_lookup import resolve_gateway_identity
 
 
 from management.db.resource_review_model import ResourceReview
@@ -80,6 +82,7 @@ class Fixture:
         from management.api.skill.skill_repository import skill_repository_router
         from management.api.mcp.mcp_management import router as mcp_router
         app = FastAPI()
+        app.add_middleware(GatewayIdentityMiddleware, audience="management", required=True)
         for route in (agent_repository_router, skill_repository_router, mcp_router, router):
             app.include_router(route)
         self.client = TestClient(app)
@@ -89,7 +92,7 @@ class Fixture:
         session.add(UserTenant(user_id=user, tenant_id=self.tenant))
 
     def add(self, session, kind, identifier, *, status="pending_review", tenant_id=None,
-            submitted_user_id=None, submitted_at=None, published=True):
+            submitted_user_id=None, submitted_at=None, published=True, review_id=None):
         tenant = tenant_id or self.tenant
         source_id = identifier % 1000000
         model, key, tenant_key, state_key, source_key = REVIEW_MODELS[kind]
@@ -123,7 +126,7 @@ class Fixture:
         if status == "not_shared":
             return row
         timestamp = submitted_at or datetime.now(timezone.utc)
-        review = ResourceReview(tenant_id=tenant, resource_type=kind, source_resource_id=source_id,
+        review = ResourceReview(review_id=review_id, tenant_id=tenant, resource_type=kind, source_resource_id=source_id,
             version_no=1 if kind == "agent" else None, repository_id=identifier if published else None,
             submitted_user_id=submitted_user_id or self.admin, submitted_at=timestamp,
             resource_snapshot={"schema_version": 1, "payload": {column.name: values.get(column.name) for column in model.__table__.columns}},
@@ -140,15 +143,22 @@ class Fixture:
                 "name": values.get("name") or values.get("mcp_name")})
         return review
 
-    def headers(self, user=None):
-        return {"Authorization": "Bearer " + generate_session_jwt(user or self.admin)}
+    def request(self, method, path, *, user=None, **kwargs):
+        request = self.client.build_request(method, path, **kwargs)
+        identity = resolve_gateway_identity({
+            "kind": "session", "user_id": user or self.admin, "token_version": 0,
+        })
+        request.headers[IDENTITY_HEADER] = sign_identity(
+            identity, "management", method, request.url.path, request.url.query
+        )
+        return self.client.send(request)
 
     def get(self, path="/reviews", *, user=None, params=None):
-        return self.client.get(path, headers=self.headers(user), params=params)
+        return self.request("GET", path, user=user, params=params)
 
     def decision(self, kind, identifier, *, reason=None, decision="approve", user=None):
         review_id = self.review_ids[(kind, identifier)]
-        return self.client.post(f"/reviews/{review_id}/decision", headers=self.headers(user),
+        return self.request("POST", f"/reviews/{review_id}/decision", user=user,
             json={"decision": decision, "reason": reason})
 
     def close(self):
@@ -213,6 +223,31 @@ def detail_contract(fixture):
         response = fixture.decision("agent", 300 + index, reason=reason)
         assert response.status_code == (400 if len((reason or "").strip()) > 1000 else 200), response.text
 
+    review_ids = (9007199254740992, 9007199254740993)
+    repository_ids = (810, 811)
+    with fixture.factory.begin() as session:
+        for repository_id, review_id in zip(repository_ids, review_ids):
+            fixture.add(session, "agent", repository_id, review_id=review_id)
+
+    expected = {str(review_id): str(repository_id)
+                for repository_id, review_id in zip(repository_ids, review_ids)}
+    response = fixture.get(params={"type": "agent", "status": "pending_review", "page_size": 100})
+    assert response.status_code == 200, response.text
+    rows = [row for row in response.json()["items"] if row["repository_id"] in expected.values()]
+    assert len(rows) == 2
+    assert {row["review_id"]: row["repository_id"] for row in rows} == expected
+    for repository_id, review_id, decision in zip(repository_ids, review_ids, ("approve", "reject")):
+        response = fixture.get(f"/reviews/{review_id}")
+        assert response.status_code == 200, response.text
+        assert response.json()["review_id"] == str(review_id)
+        assert response.json()["repository_id"] == str(repository_id)
+        response = fixture.decision("agent", repository_id, decision=decision)
+        assert response.status_code == 200, response.text
+        assert response.json()["review_id"] == str(review_id)
+        assert response.json()["repository_id"] == str(repository_id)
+    assert fixture.get(f"/reviews/{review_ids[0]}").json()["status"] == "approved"
+    assert fixture.get(f"/reviews/{review_ids[1]}").json()["status"] == "rejected"
+
 
 def lifecycle_contract(fixture):
     from management.services.repository.reviews import save_submission
@@ -241,7 +276,7 @@ def lifecycle_contract(fixture):
             repository_id=repository_id)
         assert submitted["review_id"] != str(review_id)
         assert fixture.get(f"/reviews/{review_id}").json()["status"] == "approved"
-        response = fixture.client.post(f"/reviews/{submitted['review_id']}/decision", headers=fixture.headers(),
+        response = fixture.request("POST", f"/reviews/{submitted['review_id']}/decision",
             json={"decision": "reject", "reason": "New opinion"})
         assert response.status_code == 200 and response.json()["status"] == "rejected"
         with fixture.factory() as session:
