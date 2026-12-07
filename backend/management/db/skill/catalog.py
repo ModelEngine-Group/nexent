@@ -142,10 +142,9 @@ def _apply_skill_repository_filters(
     search: Optional[str],
     tag: Optional[str],
 ):
-    query = query.filter(
-        SkillRepository.delete_flag != "Y",
-        SkillRepository.publisher_tenant_id == publisher_tenant_id,
-    )
+    query = query.filter(SkillRepository.delete_flag != "Y")
+    if publisher_tenant_id is not None:
+        query = query.filter(SkillRepository.publisher_tenant_id == publisher_tenant_id)
     if status:
         query = query.filter(SkillRepository.status == status)
     if skill_id is not None:

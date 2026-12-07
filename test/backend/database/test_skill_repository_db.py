@@ -287,6 +287,29 @@ def test_list_repository_summaries_with_filters(monkeypatch, mock_session):
     }
 
 
+def test_apply_repository_filters_skips_tenant_filter_for_cross_tenant_listing():
+    query = MagicMock()
+    query.filter.return_value = query
+
+    repo_db._apply_skill_repository_filters(
+        query,
+        publisher_tenant_id=None,
+        status="pending_review",
+        skill_id=None,
+        category_id=None,
+        skill_ids=None,
+        search=None,
+        tag=None,
+    )
+
+    query.filter.assert_any_call(repo_db.SkillRepository.delete_flag != "Y")
+    assert all(
+        "publisher_tenant_id" not in str(argument)
+        for call in query.filter.call_args_list
+        for argument in call.args
+    )
+
+
 def test_update_repository_returns_zero_without_allowed_fields():
     assert repo_db.update_skill_repository_by_id(
         repository_id=1,
