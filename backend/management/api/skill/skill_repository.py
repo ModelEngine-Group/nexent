@@ -7,7 +7,7 @@ from typing import Annotated, Optional
 from contracts.errors.exceptions import ForbiddenError, SkillDuplicateError, UnauthorizedError
 from contracts.skill import SkillRepositoryInstallRequest, SkillRepositoryListingCreateRequest
 from contracts.tag import TagAssignmentFilter
-from fastapi import APIRouter, Body, Header, HTTPException, Query
+from fastapi import APIRouter, Body, Header, HTTPException, Query, Request
 from management.services.skill.skill_repository import (
     count_my_editable_skills_impl,
     create_skill_repository_listing_impl,
@@ -20,7 +20,7 @@ from management.services.skill.skill_repository import (
     update_skill_repository_status_impl,
 )
 from starlette.responses import JSONResponse
-from management.services.permission.identity.session import get_current_user_id
+from management.services.permission.identity.session import get_current_user_id, get_current_user_info
 
 logger = logging.getLogger(__name__)
 skill_repository_router = APIRouter(prefix="/repository/skill")
@@ -280,17 +280,19 @@ async def create_skill_repository_listing_api(
 @skill_repository_router.post("/{skill_repository_id}/install")
 async def install_skill_from_repository_api(
     skill_repository_id: int,
+    http_request: Request,
     payload: Optional[SkillRepositoryInstallRequest] = Body(None),
     authorization: Optional[str] = Header(None),
 ):
     """Install a skill from a shared marketplace repository listing."""
     try:
-        user_id, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id, language = get_current_user_info(authorization, http_request)
         result = install_skill_from_repository_impl(
             skill_repository_id=skill_repository_id,
             tenant_id=tenant_id,
             user_id=user_id,
             target_name=payload.target_name if payload else None,
+            language=language,
         )
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
     except UnauthorizedError as e:

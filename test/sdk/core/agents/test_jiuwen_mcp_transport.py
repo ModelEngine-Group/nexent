@@ -2,15 +2,21 @@
 """Unit regressions for native MCP transport configuration."""
 
 import asyncio
+from concurrent.futures import Future
+from contextlib import nullcontext
+from types import SimpleNamespace
 from threading import Event
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
+from mcp.shared.exceptions import McpError
+from mcp.types import ErrorData
 from openjiuwen.core.foundation.tool.mcp.base import McpServerConfig
 
-from nexent.consts.mcp_errors import MCPConnectionFailure, MCPConnectionTimeoutError, classify_mcp_failure
-from nexent.core.agents.cores.jiuwen.mcp import JiuwenMCPCollection, _ConfiguredNativeClient
+from nexent.consts.mcp_errors import MCPConnectionFailure, MCPConnectionTimeoutError, MCPToolResultError, classify_mcp_failure
+from nexent.core.agents.cores.jiuwen.mcp import JiuwenMCPCollection, _ConfiguredNativeClient, _ManagedNativeClient
+from nexent.core.agents.cores.jiuwen.errors import failure_error
 from nexent.core.concurrency import RunCancellationScope
 
 
@@ -155,3 +161,42 @@ async def test_successful_disconnect_closes_stack_and_clears_all_transport_refer
     client._exit_stack.aclose.assert_awaited_once()
     assert (client._session, client._client, client._read, client._write) == (None, None, None, None)
     assert client._is_disconnected is True
+
+
+@pytest.mark.parametrize("lang,expected", [("zh", "执行失败"), ("en", "execution failed")])
+def test_mcp_server_internal_error_is_execution_failure_without_payload_leak(lang, expected):
+    inner = McpError(ErrorData(code=-32603, message="Cannot read secret-private texture", data=None))
+    tool_error = MCPToolResultError()
+    tool_error.__cause__ = inner
+    outer = RuntimeError("native wrapper")
+    outer.__cause__ = tool_error
+    result = failure_error(outer, request_id="run", lang=lang, source="mcp", name="chart")
+    assert result.category == "mcp_tool_error"
+    assert expected in result.safe_message
+    assert "secret-private" not in result.safe_message
+    assert not result.retryable
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code,category", [(-32603, "tool_error"), (-32601, "protocol_error"),
+                                         (-32602, "protocol_error")])
+async def test_internal_error_is_marked_only_after_dispatch(monkeypatch, code, category):
+    original = McpError(ErrorData(code=code, message="private server response", data=None))
+    pending = Future()
+    pending.set_exception(original)
+    manager = MagicMock()
+    manager.submit.return_value = SimpleNamespace(future=pending)
+    owner = SimpleNamespace(cancellation_scope=RunCancellationScope(), manager=manager,
+                            tool_timeout_seconds=1, user_context={}, _call_tool=MagicMock(), request_close=MagicMock())
+    monkeypatch.setattr("nexent.core.agents.cores.jiuwen.mcp.observe_mcp_tool_call",
+                        lambda *args: nullcontext(MagicMock()))
+    client = _ManagedNativeClient(owner, MagicMock(), "remote", server_url="http://fixture/mcp")
+    expected = MCPToolResultError if code == -32603 else McpError
+    with pytest.raises(expected) as failure:
+        await client.call_tool("remote", {})
+    assert classify_mcp_failure(failure.value)[0] == category
+    assert classify_mcp_failure(original)[0] == "protocol_error"
+    if code == -32603:
+        assert failure.value.__cause__ is original
+    else:
+        assert failure.value is original

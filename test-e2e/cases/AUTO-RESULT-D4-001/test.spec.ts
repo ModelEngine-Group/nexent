@@ -2,13 +2,14 @@
 
 import { expect } from "playwright/test";
 import { journey } from "../../infra/automation/d4/runner/journey";
-import { prepareWorkbench } from "../../infra/automation/d4/fixtures/workbench-controls";
 
 journey("AUTO-RESULT-D4-001", async ({ page, contract }) => {
   let runRequests = 0;
   let detailRequests = 0;
   let failNext = false;
-  let state!: Awaited<ReturnType<typeof prepareWorkbench>>;
+  const writes: string[] = [];
+  const base = process.env.NEXENT_BASE_URL || "http://localhost:3031";
+  const identity = { id: "task-fixture-user", tenantId: "task-fixture-tenant", email: "fixture@nexent.test", role: "SPEED" };
   const title = "Result expansion fixture";
   const output = "RESULT_EXPANSION_BROWSER_OK";
   const task = {
@@ -21,13 +22,25 @@ journey("AUTO-RESULT-D4-001", async ({ page, contract }) => {
   const eye = () => row().getByRole("button", { name: /查看结果|折叠结果/ });
   const result = () => page.getByText(output, { exact: true });
   await contract.precondition(contract.expectedIds("preconditions")[0], async () => {
-    state = await prepareWorkbench(page);
+    await page.context().addCookies([{
+      name: "nexent_token_expires_at", value: String(Math.floor(Date.now() / 1000) + 3600), url: base,
+    }]);
+    await page.addInitScript((user) => localStorage.setItem("user_info", JSON.stringify(user)), identity);
+    page.on("request", (request) => {
+      const pathname = new URL(request.url()).pathname;
+      const method = request.method();
+      if (pathname.startsWith("/api/") && !["GET", "HEAD", "OPTIONS"].includes(method)) writes.push(pathname);
+    });
+    await page.route("**/api/**", async (route) => route.fulfill({ json: {} }));
+    await page.route("**/api/groups/list", async (route) => route.fulfill({ json: { data: [], total: 0 } }));
+    await page.route("**/api/tenant_config/deployment_version", async (route) => route.fulfill({
+      json: { deployment_version: "speed", app_version: "test", status: "success" },
+    }));
     await page.route("**/api/user/current_user_info", async (route) => {
       await route.fulfill({ json: { data: { user: {
-        user_id: state.authorization.userId, tenant_id: state.authorization.tenantId,
-        user_email: "fixture@nexent.test", user_role: "SPEED", auth_provider: "local",
-        groupIds: [], permissions: state.authorization.permissions,
-        accessibleRoutes: ["/", "/workbench", "/agent-tasks"],
+        user_id: identity.id, tenant_id: identity.tenantId,
+        user_email: identity.email, user_role: identity.role, auth_provider: "local",
+        group_ids: [], permissions: [], accessiblePages: ["/", "/agent-tasks"],
       } } } });
     });
     await page.route("**/api/agent/automations**", async (route) => {
@@ -51,7 +64,7 @@ journey("AUTO-RESULT-D4-001", async ({ page, contract }) => {
       await route.fulfill({ json: { code: 0, data: [{ conversation_id: 41,
         message: [{ message_id: 61, role: "assistant", message: output }] }] } });
     });
-    await page.goto(new URL("/zh/agent-tasks", page.url()).href);
+    await page.goto(new URL("/zh/agent-tasks", base).href, { waitUntil: "domcontentloaded" });
     await expect(row()).toBeVisible();
     await page.getByRole("heading", { name: "自动任务", exact: true }).click();
   });
@@ -88,7 +101,7 @@ journey("AUTO-RESULT-D4-001", async ({ page, contract }) => {
       await expect(result()).toBeVisible();
       expect(runRequests).toBe(3);
       expect(detailRequests).toBe(3);
-      expect(state.writes.filter((path) => path.includes("automations") || path.includes("/delete"))).toEqual([]);
+      expect(writes.filter((path) => path.includes("automations") || path.includes("/delete"))).toEqual([]);
     });
   }
 });

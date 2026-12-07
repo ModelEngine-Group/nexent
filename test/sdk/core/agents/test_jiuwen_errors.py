@@ -10,11 +10,16 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from jsonschema import ValidationError
+from openjiuwen.core.foundation.llm.schema.message import ToolMessage
+from openjiuwen.core.single_agent.ability_manager import AbilityManager
+from openjiuwen.core.single_agent.rail.base import ToolCallInputs
 
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 from nexent.core.agents.cores.jiuwen.errors import JiuwenExecutionError, failure_error, public_error
+from nexent.core.agents.cores.jiuwen.tool_results import ToolResultRail
+from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.model_service.contracts import ModelError, ToolCall
@@ -62,9 +67,108 @@ def test_resource_completion_forwards_matched_provider_identity(adapter, mocker,
     callback = adapter.context_bridge.completed_tool.call_args
     assert callback.kwargs == {"provider_call_id": "provider-second", "parent_call_id": None}
     assert callback.args[0] == "local"
-    assert callback.args[1] == ("Resource failed" if failed else "actual result")
+    result = next(json.loads(event) for event in adapter.run_info.observer.get_cached_message()
+                  if json.loads(event)["type"] == "tool_result")
+    assert callback.args[1] == result["result"]
+    assert result["is_error"] is failed
+    assert "actual failure" not in result["result"]
     assert callback.args[2]
     adapter.context_bridge.completed_tool.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_skill_results_match_core_message_by_call_id(adapter, mocker):
+    name = "run_skill_script"
+    adapter._skill_result_name = name
+    adapter._tool_result_rail_enabled = True
+    adapter.context_bridge = mocker.Mock()
+    rail = ToolResultRail(adapter._complete_native_tool_result)
+    first_call = SimpleNamespace(name=name, id="first")
+    second_call = SimpleNamespace(name=name, id="second")
+
+    with adapter._observe_tool(name, {}, provider_call_id=first_call.id):
+        adapter._resource_result("unrendered")
+    detail = "certificate verify failed\n\nstdout:\nbefore error\n"
+    with pytest.raises(SandboxCallbackPublicError, match="certificate verify failed"):
+        with adapter._observe_tool(name, {}, provider_call_id=second_call.id):
+            raise SandboxCallbackPublicError(detail)
+
+    assert not adapter.context_bridge.completed_tool.called
+    for inputs in (object(), ToolCallInputs(), ToolCallInputs(tool_call=SimpleNamespace(name="local", id="first")),
+                   ToolCallInputs(tool_call=SimpleNamespace(name=name, id="unmatched"))):
+        await rail.after_tool_call(SimpleNamespace(inputs=inputs, exception=None))
+    assert not adapter.context_bridge.completed_tool.called
+    message = f"Tool execution error: {detail}"
+    error = AbilityManager._build_execution_error(second_call, message)
+    await rail.after_tool_call(SimpleNamespace(inputs=ToolCallInputs(tool_call=second_call), exception=error))
+    assert error.tool_message.content == detail
+    await rail.after_tool_call(SimpleNamespace(
+        inputs=ToolCallInputs(tool_call=first_call, tool_msg=ToolMessage(content="", tool_call_id=first_call.id)),
+        exception=None,
+    ))
+    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
+    results = [event for event in events if event["type"] == "tool_result"]
+    assert not any(event["type"] == "execution_logs" for event in events)
+    assert [(event["provider_call_id"], event["result"], event["is_error"]) for event in results] == [
+        ("second", detail, True), ("first", "", False),
+    ]
+    assert [call.args[1] for call in adapter.context_bridge.completed_tool.call_args_list] == [detail, ""]
+    assert not adapter._pending_tool_results
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rendered", [True, False])
+async def test_skill_workflow_publishes_one_native_result(adapter, rendered):
+    name = "run_skill_script"
+    adapter._skill_result_name = name
+    adapter._tool_result_rail_enabled = True
+    adapter.run_info.agent_config.response_mode = "python_workflow"
+    rail = ToolResultRail(adapter._complete_native_tool_result)
+
+    result = "workflow stdout\n" if rendered else '{"logs":"workflow output"}'
+    with adapter._observe_tool(name, {}, provider_call_id="workflow"):
+        adapter._resource_result(result)
+    call = SimpleNamespace(name=name, id="workflow")
+    message = ToolMessage(content=result, tool_call_id=call.id) if rendered else None
+    await rail.after_tool_call(SimpleNamespace(inputs=ToolCallInputs(tool_call=call, tool_msg=message), exception=None))
+
+    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
+    assert not any(event["type"] == "execution_logs" for event in events)
+    assert [event["result"] for event in events if event["type"] == "tool_result"] == [result]
+    assert not adapter._pending_tool_results
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_skill_result_without_its_own_native_call_completes_immediately(adapter, nested):
+    name = "run_skill_script"
+    adapter._skill_result_name = name
+    adapter._tool_result_rail_enabled = True
+    if nested:
+        with adapter._observe_tool("local", {}, provider_call_id="parent"):
+            with adapter._observe_tool(name, {}, provider_call_id="nested"):
+                adapter._resource_result("script output")
+    else:
+        with adapter._observe_tool(name, {}):
+            adapter._resource_result("script output")
+
+    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
+    result = next(event for event in events if event["type"] == "tool_result")
+    assert result["result"] == "script output"
+    assert bool(result.get("parent_call_id")) == nested
+    assert not adapter._pending_tool_results
+
+
+def test_cancelled_skill_does_not_wait_for_model_result(adapter):
+    adapter._skill_result_name = "run_skill_script"
+    with pytest.raises(asyncio.CancelledError):
+        with adapter._observe_tool("run_skill_script", {}, provider_call_id="cancelled"):
+            raise asyncio.CancelledError()
+    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
+    results = [event for event in events if event["type"] == "tool_result"]
+    assert [(event["provider_call_id"], event["result"], event["is_error"]) for event in results] == [
+        ("cancelled", "Cancelled", False),
+    ]
+    assert not adapter._pending_tool_results
 
 
 @pytest.mark.parametrize("lang", ["zh", "en"])

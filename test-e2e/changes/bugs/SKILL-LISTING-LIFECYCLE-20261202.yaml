@@ -1,0 +1,80 @@
+schema_version: '1.0'
+change:
+  change_id: SKILL-LISTING-LIFECYCLE-20261202
+  change_type: bugfix
+  bug_id: SKILL-LISTING-LIFECYCLE-20261202
+  title: Reuse inactive Skill listings and retire obsolete snapshots
+  description: Repair listing lifecycle after withdrawal, takedown, and source Skill deletion.
+  observed_behavior: Resubmission inserts another listing after every withdrawal or takedown. Deleting the source leaves inactive snapshots and pending listings that can still be approved.
+  expected_behavior: Resubmission refreshes a reusable listing. Deletion hides inactive and pending listings while retaining their status and frozen payloads for audit. Stale approvals are blocked, and independently shared snapshots remain available until takedown.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: API-084 asserts withdrawal success but omits resubmission, pending source deletion, and approval attempts using stale listing IDs.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-080]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: [SKILL-LISTING-D2-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/services/test_skill_repository_service.py
+    - test/backend/database/test_skill_repository_db.py
+    - test/backend/database/test_skill_db.py::TestDeleteSkill
+    - test/backend/services/test_skill_service.py::TestSkillServiceDeleteSkill
+    behaviors:
+    - Reuse an inactive listing after pending and rejected candidates are exhausted and refresh its snapshot.
+    - Retire inactive and pending snapshots when deleting the source, while preserving shared snapshots and other tenants.
+    - Reject a pending-to-shared transition if the source no longer exists.
+    - Handle a failed refresh, stale source and subsequent takedown without exposing retired snapshots.
+    - Lock the source row and distinguish active, deleted, and missing skills.
+    - Soft-delete superseded and orphan listings without overwriting business fields, recording the acting user or the system identity with the update timestamp.
+    - Preserve the selected snapshot, restore the new publisher on resubmission, and compare the expected status before approving.
+    reason: Repository and service tests verify the mutation rules and failures. The API case checks observable identity, visibility and cleanup.
+  notes: >-
+    Design in nexent-doc/docs/Developing/skill-listing-lifecycle/design.md.
+    Existing API-084 and API-085 contracts are preserved. The new D2 case owns its temporary
+    Skills and uses the tenant administrator anchor. No additional D1 coverage is needed.
+    The inactive-listing regression failed before the fix. On 4a536632c plus this patch,
+    79 focused UT passed. The optional standalone route test suite stalled and was stopped.
+    SKILL-LISTING-D2-001 passed both variants through the formal runner against local
+    Management routes, an isolated PostgreSQL container and a controlled identity. Readback
+    confirmed retirement of both sources and their two listing payloads. An isolated SQL
+    probe verified both initial application and idempotent replay of the migration.
+    Rechecked the 79 UTs against a1bb9be53 plus this patch before submission. The rebuilt
+    local Management containers applied the migration and cleared three legacy snapshots.
+    A process using the deployed Management routes and a controlled identity verified
+    both workflows with local PostgreSQL. Each resubmission reused the original ID and
+    refreshed the description, and cleanup removed the listing from API reads and cleared its payload.
+    The pending-source deletion scenario failed on 895bb46ab before the follow-up.
+    On that revision plus the follow-up, all three D2 scenarios passed. PostgreSQL replay
+    of migration 021 retired pending rows with deleted or missing sources while preserving
+    live pending and previously shared fixtures. The rebuilt local Management image applied
+    migration 021. A deployed-route check found one pending application before source deletion,
+    zero afterward, HTTP 400 on stale approval and zero shared listings. Database readback
+    confirmed the listing was retired and its snapshot payload was cleared.
+    Codecov reported seven missing or partial patch lines in the catalog. The service UT
+    stubs the catalog, and the existing D2 cases already verify API behavior. Catalog UT
+    now assert the lock and update SQL, both cleanup scopes, the optional publisher, and
+    the zero-row result of a stale transition. Local branch coverage found all 25
+    measured changed catalog lines fully covered. The D2 contract and bindings are unchanged.
+    In the audit-preservation revision, the previous implementation failed both audit-field
+    regressions. After the correction and merge of develop 3a42a8b06, 93 focused Python UT
+    and all three D2 scenarios passed. The isolated PostgreSQL probe found that both revised
+    migrations preserved status and payloads, recorded system and the update time on five
+    eligible rows, and left five ineligible rows unchanged. A second execution made no changes.
+    An additional real-route check used separate submitting and deleting identities. The
+    retired row kept the pending status and byte-identical snapshot, recorded the deleting
+    user and a newer timestamp, disappeared from review reads, and returned HTTP 400 on
+    stale approval. The previously recorded payload-clearing behavior predates this revision.
+    Consolidation kept both SQL statements in their original order in a single versioned
+    migration. On isolated PostgreSQL the combined file matched the previous pair on fresh
+    fixtures, skipped already retired rows when applied again, and left rows unchanged after
+    execution of either earlier migration pair.

@@ -2,7 +2,7 @@
 
 import { useCallback, useState, type SetStateAction } from "react";
 
-/** Reset local UI state before children observe a different conversation. */
+/** Scope UI state and asynchronous updates to the active conversation. */
 export function useConversationScopedState<T>(key: string, initialValue: T) {
   const [state, setState] = useState({ key, value: initialValue });
   if (state.key !== key) {

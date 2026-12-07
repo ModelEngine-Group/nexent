@@ -51,6 +51,7 @@ from infrastructure.rdb.client import db_client, get_db_session
 from management.db.conversation.branch_titles import build_branch_title as _build_branch_title
 from management.db.conversation.classification import (
     executor_system_key,
+    is_standalone_nl2agent_history,
     is_workbench_history,
 )
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
@@ -507,7 +508,7 @@ def append_conversation_user_message(
 
 def resolve_conversation_retry_user(
     conversation_id: int, user_id: str, message_id: int, message_index: Optional[int],
-    content: str, minio_files,
+    content: str, minio_files, *, db_session: Session | None = None,
 ) -> tuple[int, int]:
     """Authorize a retry boundary without appending another user turn."""
     def file_keys(value):
@@ -516,7 +517,7 @@ def resolve_conversation_retry_user(
         return [item.get("object_name") or item.get("url") or item.get("name")
                 if isinstance(item, dict) else item for item in (value or [])]
 
-    with get_db_session() as session:
+    with (get_db_session() if db_session is None else nullcontext(db_session)) as session:
         _lock_conversation_limit_scope(session, f"conversation-turn-limit:{conversation_id}")
         owned = session.scalar(select(ConversationRecord.conversation_id).where(
             ConversationRecord.conversation_id == conversation_id,
@@ -1967,7 +1968,7 @@ def get_conversation_list_page(
             ConversationRecord.created_by == user_id,
         )
         if conversation_type == "workbench":
-            scope = scope.where(is_workbench_history())
+            scope = scope.where(is_workbench_history(), ~is_standalone_nl2agent_history())
         elif conversation_type == "agent_chat":
             scope = scope.where(~is_workbench_history())
         if creator_agent_id is not None:

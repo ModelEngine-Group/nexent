@@ -2,17 +2,20 @@
 
 """Isolated mapping, completion, stream and lifecycle contracts for Jiuwen's model bridge."""
 
+import json
 import uuid
 from contextlib import asynccontextmanager
 from copy import deepcopy
+from functools import cache
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from nexent.core.agents.cores.jiuwen.messages import resource_view
 from nexent.core.agents.cores.jiuwen.model import JiuwenServiceModel
-from nexent.core.agents.cores.jiuwen.protocol import JiuwenProtocolError
+from nexent.core.agents.cores.jiuwen.protocol import PROTOCOL_INSTRUCTION, JiuwenProtocolError
 from nexent.core.concurrency.cancellation import RunCancellationScope, RunTerminated
+from nexent.core.model_service.adapters.openai_chat import OpenAIChatAdapter
 from nexent.core.model_service.contracts import (
     AssistantMessage,
     ModelError,
@@ -36,8 +39,8 @@ from nexent.core.model_service.service import ModelServiceError
 from nexent.core.utils.observer import MessageObserver
 
 
-@pytest.fixture
-def saved_profile():
+@cache
+def _saved_profile_template():
     registry = dict(model_service_references())
     catalog = load_profile_catalog()
     policy = compose_provider_model_policy(
@@ -61,6 +64,11 @@ def saved_profile():
     data["outlet_id"] = 7
     data["connection"]["credential_ref"]["model_id"] = 7
     return type(profile).model_validate(data)
+
+
+@pytest.fixture
+def saved_profile():
+    return _saved_profile_template().model_copy(deep=True)
 
 
 MESSAGES = [{"role": "system", "content": "Instructions"}, {"role": "user", "content": "Latest request"}]
@@ -229,18 +237,27 @@ def test_mixed_text_media_input_keeps_parts_and_order():
     assert view.current_user_input.message.content_parts[1]["image_url"]["url"] != "changed"
 
 
-async def test_text_mode_builds_internal_call_without_provider_tools(saved_profile):
+@pytest.mark.parametrize("tools", [None, TOOLS], ids=["chat", "tool-chat"])
+async def test_text_mode_has_one_system_message_and_no_provider_tools(saved_profile, tools):
     data = saved_profile.model_dump()
     data["capabilities"]["tools"]["status"] = "unknown"
     profile = type(saved_profile).model_validate(data)
-    service = SimpleNamespace(ainvoke=AsyncMock(return_value=message("<code>add(a=2,b=3)</code>")))
+    content = "<code>add(a=2,b=3)</code>" if tools else "Answer"
+    service = SimpleNamespace(ainvoke=AsyncMock(return_value=message(content)))
     model = JiuwenServiceModel(service, profile, RunCancellationScope())
-    response = await model.invoke(MESSAGES, tools=TOOLS)
-    assert response.tool_calls[0].name == "nexent_execute_block"
+    response = await model.invoke(MESSAGES, tools=tools)
+    if tools:
+        assert response.tool_calls[0].name == "nexent_execute_block"
+    else:
+        assert response.content == "Answer"
+        assert not response.tool_calls
     request = service.ainvoke.await_args.args[0]
     assert request.tools == []
-    assert "available_tools" in str(request.model_dump())
-    assert "controlled text execution protocol" in str(request.model_dump())
+    assert ("available_tools" in str(request.model_dump())) == bool(tools)
+    body = json.loads(OpenAIChatAdapter().prepare_http_request(request, profile).body_bytes)
+    assert body["messages"][0] == {"role": "system", "content": PROTOCOL_INSTRUCTION + "\n\nInstructions"}
+    assert [item["role"] for item in body["messages"]] == ["system"] + ["user"] * (2 if tools else 1)
+    assert "tools" not in body
 
 
 async def test_tool_deltas_cannot_be_executed(saved_profile):
@@ -455,6 +472,10 @@ async def test_logical_recovery_preserves_request_and_separates_counters(saved_p
     else:
         assert (await model.invoke(MESSAGES, tools=TOOLS)).content == "Recovered"
     assert MESSAGES == original and len(requests) == 2
+    body = json.loads(OpenAIChatAdapter().prepare_http_request(requests[1], saved_profile).body_bytes)
+    assert [item["role"] for item in body["messages"]] == ["system", "user"]
+    assert body["messages"][0]["content"].startswith("The previous model response was rejected")
+    assert body["messages"][0]["content"].endswith("\n\nInstructions")
     assert requests[0].request_id != requests[1].request_id
     assert model.logical_requests == 2 and len(corrections) == len(errors) == 1
     assert model.argument_corrections == (kind == "arguments")

@@ -10,6 +10,8 @@ feature:
   business_rules:
   - rule_id: F-073-RULE-01
     description: 安装 official ZIP、JSON create、SKILL.md/ZIP upload
+  - rule_id: F-073-RULE-02
+    description: 技能仅可由本租户内的创建者或有全租户技能管理权限的用户删除，组内编辑权限不授予删除权限。
   required_test_stages:
   - D2
   source:

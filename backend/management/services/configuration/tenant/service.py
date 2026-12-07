@@ -7,6 +7,7 @@ from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from contracts.constants.environment import MODEL_ENGINE_ENABLED
 from management.db.model.repository import get_model_id_by_display_name, get_model_records
 from management.services.configuration.tenant.settings import get_env_key, safe_value, tenant_config_manager
+from management.services.configuration.tenant.public_models import build_public_model_config
 from management.services.model.names import get_model_name_from_config
 
 logger = logging.getLogger("config_sync_service")
@@ -177,35 +178,7 @@ def build_models_config(tenant_id: str) -> dict:
 
 
 def build_model_config(model_config: dict) -> dict:
-    if not model_config:
-        return {
-            "id": None,
-            "name": "",
-            "displayName": "",
-            "apiConfig": {
-                "apiKey": "",
-                "modelUrl": ""
-            }
-        }
-
-    config = {
-        "id": model_config.get("model_id"),
-        "name": get_model_name_from_config(model_config) if model_config else "",
-        "displayName": model_config.get("display_name", ""),
-        "apiConfig": {
-            "apiKey": model_config.get("api_key", ""),
-            "modelUrl": model_config.get("base_url", "")
-        }
-    }
-
-    if "embedding" in model_config.get("model_type", ""):
-        config["dimension"] = model_config.get("max_tokens", 0)
-
-    # Add voice model specific fields (STT and TTS)
-    model_type = model_config.get("model_type", "")
-    if model_type == "stt" or model_type == "tts":
-        config["modelFactory"] = model_config.get("model_factory", "")
-        config["modelAppid"] = model_config.get("model_appid", "")
-        config["accessToken"] = model_config.get("access_token", "")
-
-    return config
+    """Build a public display configuration without modifying internal credentials."""
+    record = model_config or {}
+    name = get_model_name_from_config(record) if record else ""
+    return build_public_model_config(record, name)

@@ -124,6 +124,13 @@ async def start_turn(
     initial_title = None
     try:
         conversation_id = request.conversation_id
+        retry_user = saved_user is None and request.retry_user_message_id is not None
+        if retry_user:
+            saved_user = await _io(
+                "prepared-turn-retry-source", store.read_retry_user_turn,
+                conversation_id, user_id, tenant_id, request.retry_user_message_id, request.retry_message_index,
+                strip_current_time_prefix(request.query), request.minio_files,
+            )
         if conversation_id is None and request.clarification_response is not None and not omitted_user:
             raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Clarification requires an existing conversation")
         workbench = None
@@ -224,6 +231,8 @@ async def start_turn(
             creation["omitted_user"] = True
         if saved_user is not None:
             creation["saved_user"] = saved_user
+        if retry_user:
+            creation["retry_user"] = True
         user_turn = {
             "query": strip_current_time_prefix(request.query), "minio_files": request.minio_files,
             "chat_mode": "planning" if request.enable_plan else "execution",
@@ -270,8 +279,7 @@ async def start_turn(
         if isinstance(exc, WorkbenchError):
             raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
         if isinstance(exc, RunModelControlsError):
-            status = {"model_not_available": 404, "model_unavailable": 409, "model_type_invalid": 400}.get(exc.code, 422)
-            raise HTTPException(status_code=status, detail=exc.to_detail()) from exc
+            raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
         if isinstance(exc, ValidationError):
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         raise
@@ -355,6 +363,10 @@ async def _stream_turn(
     if workbench is not None:
         response.headers["X-Workbench-Config-Version"] = str(workbench.version)
     response.headers["conversation_id"] = str(reference.conversation_id)
+    source_user_message_id = getattr(turn, "source_user_message_id", None)
+    if source_user_message_id is not None:
+        response.headers["X-User-Message-Id"] = str(source_user_message_id)
+        response.headers["X-User-Message-Index"] = str(turn.message_index - 1)
     if include_journal_controls:
         response.headers["run_id"] = reference.run_id
     if metadata_version is not None:

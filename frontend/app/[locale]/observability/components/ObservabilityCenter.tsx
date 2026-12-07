@@ -172,6 +172,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
             {(row.root_agent_name && row.root_agent_name !== row.root_agent_id
               ? row.root_agent_name
               : null) || t("trajectory.unknownAgent")}
+            {row.root_agent_deleted ? t("common.deletedAgentSuffix") : ""}
             <ChevronRight size={13} />
           </button>
           <span
@@ -634,7 +635,6 @@ export function ObservabilityCenter({ user }: { user: User }) {
         <TrajectoryDrawer
           key={recordKey(selected)}
           row={selected}
-          queryId={records.data?.query_id}
           onReset={refresh}
           onClose={() => setSelected(null)}
         />

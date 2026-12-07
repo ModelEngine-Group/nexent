@@ -4653,6 +4653,51 @@ def test_runtime_rejects_unavailable_bound_mcp_server(records):
         mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
 
 
+@pytest.mark.parametrize(("records", "usage", "match"), [
+    (
+        [
+            {"mcp_id": 7, "mcp_name": "fixture", "mcp_server": "https://fixture.invalid/mcp",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+            {"mcp_id": 9, "mcp_name": "fixture-clone", "mcp_server": "https://fixture.invalid/mcp",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+        ],
+        "fixture",
+        r"'fixture-clone' \(id 9\)",
+    ),
+    (
+        [
+            {"mcp_id": 7, "mcp_name": "fixture", "mcp_server": "",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+        ],
+        "fixture",
+        "without a server URL",
+    ),
+])
+def test_runtime_reports_self_describing_mcp_endpoint_ambiguity(records, usage, match):
+    # Regression: the ambiguity guard used to raise a bare "Ambiguous MCP
+    # endpoint" ValueError; each failure mode now names the offending
+    # registration so operators can locate and delete the duplicate record.
+    with pytest.raises(ValueError, match=match) as excinfo:
+        mcp_execution.select_mcp_server(records, usage, "tenant-a")
+    # The guard re-runs when the Runtime re-resolves prepared runs, so the
+    # message lands verbatim in run-failure logs: it must not carry server
+    # URLs, whose query parameters may embed credentials.
+    assert "fixture.invalid" not in str(excinfo.value)
+
+
+def test_runtime_rejects_third_party_registration_pointing_at_local_endpoint(monkeypatch):
+    monkeypatch.setattr(mcp_execution.environment, "LOCAL_MCP_SERVER", "http://local-mcp.invalid")
+    records = [{
+        "mcp_id": 7, "mcp_name": "fixture",
+        "mcp_server": mcp_execution.get_tenant_local_mcp_server("tenant-a"),
+        "enabled": True, "authorization_token": None, "custom_headers": None,
+    }]
+
+    with pytest.raises(ValueError, match="points at the local MCP endpoint") as excinfo:
+        mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
+    assert "local-mcp.invalid" not in str(excinfo.value)
+
+
 class TestJoinMinioFileDescriptionToQuery:
     """Tests for the join_minio_file_description_to_query function"""
 
@@ -4811,29 +4856,31 @@ class TestJoinMinioFileDescriptionToQuery:
             assert f"file_{i}.pdf" not in result
 
     @pytest.mark.asyncio
-    async def test_join_minio_file_description_to_query_max_chars(self):
-        """Test that file descriptions are truncated when exceeding max_chars limit"""
-        # Each file description is roughly 72 chars
-        # With prefix (~56) and suffix (~100), fixed overhead is ~156 chars
-        # Setting max_chars=100 should prevent ANY file from being included
-        # (since even one file needs ~72 + 156 = 228 chars)
+    @pytest.mark.parametrize("query", ["Describe the images.", "q" * 11000], ids=["short-query", "long-query"])
+    async def test_join_minio_file_description_to_query_preserves_long_input(self, query):
+        names = [f"image-{index}.png" for index in range(16)] + ["image-9070.png"]
         minio_files = [
-            {"url": f"/nexent/file_{i}.pdf", "name": f"file_{i}.pdf"}
-            for i in range(10)
+            {"name": name, "object_name": f"attachments/actor/{name}",
+             "presigned_url": f"https://gateway.invalid/nb/v1/file/fetch?file={name}&signature={'x' * 800}"}
+            for name in names
         ]
-        query = "test query"
 
-        # Very small limit - should result in no files being included
-        result = await join_minio_file_description_to_query(minio_files, query, max_chars=100)
-        assert result == "test query"
+        result = await join_minio_file_description_to_query(minio_files, query)
 
-        # Reasonable limit - should include some files
-        # With 500 chars, we can fit: 500 - 156 = 344 available chars
-        # Each file is ~72 chars, so we can fit ~4 files
-        result = await join_minio_file_description_to_query(minio_files, query, max_chars=500)
-        # Should include at least some files but not all 10
-        assert "file_0.pdf" in result
-        assert result.count("File name:") < 10
+        assert result.endswith(query)
+        assert result.count("File name:") == 17
+        assert all(f"File name: {file['name']}" in result and file["presigned_url"] in result for file in minio_files)
+
+    @pytest.mark.asyncio
+    async def test_join_minio_file_description_to_query_keeps_default_file_limit(self):
+        minio_files = [
+            {"name": f"image-{index:03}.png", "object_name": f"attachments/actor/{index:03}.png"}
+            for index in range(51)
+        ]
+        result = await join_minio_file_description_to_query(minio_files, "Describe the images.")
+        assert result.count("File name:") == 50
+        assert "File name: image-049.png" in result
+        assert "File name: image-050.png" not in result
 
     @pytest.mark.asyncio
     async def test_join_minio_file_description_to_query_current_files_priority(self):

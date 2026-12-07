@@ -13,13 +13,74 @@ from starlette.responses import Response
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.agentos import AgentStop, ToolBinding
 from contracts.conversation import MessageSource
+from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
-    ForbiddenError, RunModelControlsError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
+    AppException, ForbiddenError, RunModelControlsError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
     ValidationError, WorkbenchConfigVersionConflict, WorkbenchError,
 )
 from management.services.agent import prepared_turn
 from management.services.automation import confirmation
 from test.backend.services.test_prepared_public_turn import ACTOR, PAYLOAD, REFERENCE, flow
+
+
+@pytest.mark.parametrize("prevalidated", [False, True])
+async def test_public_retry_reuses_the_saved_user_and_returns_its_identity(flow, mocker, prevalidated):
+    operations, compile_snapshot, runtime, staged = flow
+    source = prepared_turn.store.SavedUserTurn(23, 4, MessageSource.CHAT)
+    resolve_source = mocker.patch.object(prepared_turn.store, "read_retry_user_turn", return_value=source)
+    confirmed = prepared_turn.store.confirm_turn
+    confirmed.side_effect = None
+    confirmed.return_value = SimpleNamespace(
+        **{**vars(staged), "message_index": 5, "assistant_message_id": 61},
+        source_user_message_id=source.message_id,
+    )
+    attachments = [{"name": "report.txt"}]
+    request = AgentRequest.model_validate({
+        **PAYLOAD.request, "retry_user_message_id": 23, "retry_message_index": 4, "minio_files": attachments,
+    })
+
+    response = await prepared_turn.start_turn(
+        PAYLOAD, request, *ACTOR, runtime, saved_user=source if prevalidated else None,
+    )
+
+    if prevalidated:
+        resolve_source.assert_not_called()
+    else:
+        resolve_source.assert_called_once_with(42, *ACTOR, 23, 4, "question", attachments)
+    prepared_turn.store.next_message_index.assert_not_called()
+    assert compile_snapshot.await_args.kwargs["current_user_message_id"] == 23
+    stage = prepared_turn.store.stage_turn.call_args
+    assert stage.args[4] == 4
+    assert stage.kwargs == ({"saved_user": source} if prevalidated else {"saved_user": source, "retry_user": True})
+    assert operations == ["stage", "start"]
+    confirmed.assert_called_once_with(staged)
+    assert response.headers["X-User-Message-Id"] == "23"
+    assert response.headers["X-User-Message-Index"] == "4"
+    await response.body_iterator.aclose()
+
+
+@pytest.mark.parametrize("error", [
+    prepared_turn.AdmissionScopeError(),
+    AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Invalid retry target"),
+])
+async def test_public_retry_never_dispatches_an_unusable_source(flow, mocker, error):
+    operations, compile_snapshot, runtime, _ = flow
+    mocker.patch.object(prepared_turn.store, "read_retry_user_turn", side_effect=error)
+    reject = mocker.patch.object(prepared_turn, "reject_unstaged_turn")
+    request = AgentRequest.model_validate({**PAYLOAD.request, "retry_user_message_id": 23, "retry_message_index": 4})
+
+    with pytest.raises(HTTPException if isinstance(error, prepared_turn.AdmissionScopeError) else AppException) as exc:
+        await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, runtime)
+
+    if isinstance(error, prepared_turn.AdmissionScopeError):
+        assert exc.value.status_code == 404
+        assert exc.value.detail["code"] == "AGENTOS_RUN_NOT_FOUND"
+    else:
+        assert exc.value is error
+    reject.assert_awaited_once_with(PAYLOAD, *ACTOR)
+    compile_snapshot.assert_not_awaited()
+    runtime.start_prepared_run.assert_not_awaited()
+    assert operations == []
 
 
 @pytest.mark.parametrize("overrides", [

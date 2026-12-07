@@ -68,8 +68,7 @@ export const record: TrajectoryRecord = {
   usage: { input: 2, output: 0, total: 2, complete: true },
   coverage: { complete: true },
 };
-export const recordsPage = (query_id = "signed-query"): RecordsPage => ({
-  query_id,
+export const recordsPage = (): RecordsPage => ({
   as_of: "2026-11-10T01:00:00Z",
   items: [record],
   total: 42,

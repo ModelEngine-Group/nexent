@@ -59,6 +59,11 @@ class ErrorMessage:
         ErrorCode.AGENTSPACE_AGENT_RUN_FAILED: "Failed to run agent. Please try again later.",
         ErrorCode.AGENTSPACE_AGENT_NAME_DUPLICATE: "Agent name already exists.",
         ErrorCode.AGENTSPACE_VERSION_NOT_FOUND: "Agent version not found.",
+        ErrorCode.AGENTSPACE_AGENT_SNAPSHOT_CONFLICT: (
+            "The agent's saved configuration conflicts with the current tool or MCP server "
+            "registration. Check the agent's tools and MCP servers (for example remove duplicate "
+            "server registrations), then run the agent again."
+        ),
         # ==================== 04 AgentMarket / 智能体市场 ====================
         ErrorCode.AGENTMARKET_AGENT_NOT_FOUND: "Agent not found in market.",
         # ==================== 05 AgentDev / 智能体开发 ====================

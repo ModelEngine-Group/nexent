@@ -6,6 +6,7 @@ from contracts.nl2agent_resources import KnowledgeRecommendationsRequest
 from management.services.agent import nl2agent as legacy
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.knowledge_base.recommendation import load_visible_knowledge, rank_knowledge, selection_values
+from management.services.model.resolver import resolve_model_record
 from nexent.core.concurrency import run_blocking
 from services import nl2agent_semantic_retrieval as semantic
 from services.nl2agent_state_service import ResourceStateError, read_resource_state, require_current_card
@@ -39,28 +40,32 @@ def _catalog(name, scope):
         return rows
     from management.services.knowledge_base.common import get_vector_db_core
     stats = get_vector_db_core().get_indices_detail([row["binding_value"] for row in rows])
-    return [{**row, "document_count": max(
-        stats.get(row["binding_value"], {}).get("base_info", {}).get("doc_count", 0) or 0,
-        stats.get(row["binding_value"], {}).get("base_info", {}).get("chunk_count", 0) or 0,
-    )} for row in rows]
+    catalog = []
+    model_cache = {}
+    for row in rows:
+        counts = stats.get(row["binding_value"], {}).get("base_info", {})
+        model_id = row.get("embedding_model_id")
+        model = resolve_model_record(model_id, scope.tenant_id, model_cache) if model_id else None
+        model_type = model.get("model_type") if model else None
+        catalog.append({
+            **row,
+            "embedding_model_id": model_id if model_type in {"embedding", "multi_embedding"} else None,
+            "is_multimodal": model_type == "multi_embedding",
+            "document_count": max(counts.get("doc_count") or 0, counts.get("chunk_count") or 0),
+        })
+    return catalog
 
 
-def _selectable(rows, name, models, multimodal):
+def _selectable(rows, name, multimodal):
     if name == "aidp_search":
         return rows
     selected = []
     for row in rows:
-        if not row.get("document_count"):
+        if not row.get("document_count") or not row.get("embedding_model_id"):
             continue
-        model_id = row.get("embedding_model_id")
-        is_multi = bool(row.get("is_multimodal")) or (
-            model_id is not None and model_id == models["multi_embedding"].get("model_id"))
-        current = models["multi_embedding" if is_multi else "embedding"]
-        if multimodal is not None and bool(multimodal) != is_multi:
+        if multimodal is not None and bool(multimodal) != bool(row.get("is_multimodal")):
             continue
-        if not model_id or not current.get("model_id") or model_id != current["model_id"]:
-            continue
-        selected.append({**row, "is_multimodal": is_multi})
+        selected.append(row)
     return selected
 
 
@@ -114,7 +119,7 @@ async def recommend(scope, request: KnowledgeRecommendationsRequest):
         multimodal = values.get("multimodal", defaults.get("multimodal", False))
         if name not in catalogs:
             catalogs[name] = await _read_catalog(name, scope)
-        candidates = _selectable(catalogs[name], name, models, multimodal)
+        candidates = _selectable(catalogs[name], name, multimodal)
         by_ref = {_projection(row, name)["candidate_ref"]: row for row in candidates}
         lexical = rank_knowledge(candidates, list(queries.values()), [], tool_name=name, multimodal=multimodal)
         ranked = {f"knowledge:{name}:{row['id']}": row["score"] for row in lexical}
@@ -135,13 +140,20 @@ async def recommend(scope, request: KnowledgeRecommendationsRequest):
             except Exception:
                 # Catalog/authentication failures are handled outside semantic fallback.
                 mode = "fallback"
-        fresh = _selectable(await _read_catalog(name, scope), name, models, multimodal)
+        fresh = _selectable(await _read_catalog(name, scope), name, multimodal)
         fresh_by_ref = {_projection(row, name)["candidate_ref"]: row for row in fresh}
         suggestions = [{**{key: by_ref[key_ref][key] for key in ("id", "binding_value", "name")}, "score": round(score, 4)}
             for key_ref, score in sorted(ranked.items(), key=lambda pair: (-pair[1], pair[0]))
             if key_ref in fresh_by_ref and _revision(fresh_by_ref[key_ref]) == _revision(by_ref[key_ref])][:5]
         field = "kds_list" if name == "aidp_search" else "index_names"
-        selected = selection_values(values.get(field)) if ref in saved else [row["binding_value"] for row in suggestions]
+        if ref in saved:
+            selected = selection_values(values.get(field))
+        else:
+            selected = [row["binding_value"] for row in suggestions]
+            if name == "knowledge_base_search" and selected:
+                model_by_value = {row["binding_value"]: row["embedding_model_id"] for row in fresh}
+                first_model = model_by_value[selected[0]]
+                selected = [value for value in selected if model_by_value[value] == first_model]
         allowed = {row["binding_value"] for row in fresh}
         selected = [value for value in selected if value in allowed]
         result.append({"candidate_ref": ref, "tool_name": name, "recommendations": suggestions,

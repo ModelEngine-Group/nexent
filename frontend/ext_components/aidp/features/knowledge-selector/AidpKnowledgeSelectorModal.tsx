@@ -1,32 +1,24 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import {
-  Button,
-  Checkbox,
-  Empty,
-  Input,
-  Modal,
-  Pagination,
-  Space,
-  Spin,
-  Tag,
-  Typography,
-  message,
-} from "antd";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Empty, Spin, message } from "antd";
 import { useTranslation } from "react-i18next";
 
+import {
+  ResourceDrawer,
+  ResourcePagination,
+} from "@/components/resource-picker/ResourceDrawer";
+import {
+  ResourceCollection,
+  ResourceItem,
+} from "@/components/resource-picker/ResourceItem";
+import styles from "@/components/resource-picker/ResourcePickerDrawer.module.css";
+import { cn } from "@/lib/utils";
 import log from "@/lib/logger";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import type { AidpKnowledgeBaseItem } from "@/types/agentConfig";
-
-const { Text } = Typography;
 
 interface AidpKnowledgeSelectorModalProps {
   readonly isOpen: boolean;
@@ -76,7 +68,6 @@ export default function AidpKnowledgeSelectorModal({
   const [tempSelectedIds, setTempSelectedIds] = useState<string[]>([]);
 
   const nameMap = useRef<Map<string, string>>(new Map());
-  const prevKeyword = useRef("");
   // Track if modal is being intentionally closed to prevent prop-change resets
   const isClosingRef = useRef(false);
   // Track initial selected IDs to avoid resetting on prop change after confirm
@@ -97,7 +88,6 @@ export default function AidpKnowledgeSelectorModal({
     setTempSelectedIds(selectedDatasetIds);
     initialSelectedIdsRef.current = selectedDatasetIds;
     nameMap.current = new Map();
-    prevKeyword.current = "";
     isClosingRef.current = false;
   }, [isOpen]);
 
@@ -229,141 +219,83 @@ export default function AidpKnowledgeSelectorModal({
     }
   };
 
-  const handleTagClose = (id: string) => {
-    nameMap.current.delete(id);
-    setTempSelectedIds((prev) => prev.filter((sid) => sid !== id));
-  };
-
-  const displayNames = tempSelectedIds.map(
-    (id) => nameMap.current.get(id) || id
-  );
-
-  const renderRow = (item: AidpKnowledgeBaseItem) => {
-    const id = String(item.kds_id);
-    const checked = tempSelectedIds.includes(id);
-    const disableUnchecked = !checked && tempSelectedIds.length >= maxSelect;
-    return (
-      <div key={id} className="px-4 py-3">
-        <div className="flex w-full items-start justify-between gap-4 flex-wrap">
-          <div className="min-w-0 flex-1">
-            <div className="mb-1 flex items-start gap-2">
-              <Checkbox
-                id={`aidp-kb-${id}`}
-                checked={checked}
-                disabled={disableUnchecked}
-                onChange={(e) => handleToggle(item, e.target.checked)}
-                className="shrink-0 mt-0.5"
-              />
-              <Tag className="shrink-0">{id}</Tag>
-              <label
-                htmlFor={`aidp-kb-${id}`}
-                className="cursor-pointer break-all leading-5 min-w-0"
-              >
-                {item.kds_name || id}
-              </label>
-            </div>
-            {item.description && (
-              <Text type="secondary" className="break-words">
-                {item.description}
-              </Text>
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  };
-
-  const renderListContent = () => {
-    if (loading && pageItems.length === 0) {
-      return (
-        <div className="flex justify-center py-12">
-          <Spin />
-        </div>
-      );
-    }
-    if (filteredItems.length === 0) {
-      return <Empty description={t("toolConfig.aidp.selector.empty")} />;
-    }
-    return (
-      <div className="divide-y divide-gray-100 rounded-md border border-gray-200 bg-white">
-        {filteredItems.map(renderRow)}
-      </div>
-    );
-  };
+  const selectedIds = new Set(tempSelectedIds);
+  const selected = tempSelectedIds.map((id) => ({
+    id,
+    label: nameMap.current.get(id) || id,
+  }));
 
   return (
-    <Modal
+    <ResourceDrawer
       title={title || t("toolConfig.aidp.selector.title")}
       open={isOpen}
-      onCancel={() => {
+      onClose={() => {
         isClosingRef.current = true;
         onClose();
       }}
-      onOk={() => {
+      onConfirm={() => {
         isClosingRef.current = true;
         onConfirm({
           datasetIds: tempSelectedIds,
-          displayNames,
+          displayNames: selected.map(({ label }) => label),
         });
       }}
-      width={920}
-      okText={t("common.confirm")}
-      cancelText={t("common.cancel")}
-      okButtonProps={{ disabled: tempSelectedIds.length === 0 }}
-    >
-      <Space orientation="vertical" size={12} style={{ width: "100%" }}>
-        <Input
-          value={keyword}
-          onChange={(e) => {
-            setKeyword(e.target.value);
-          }}
-          placeholder={t("toolConfig.aidp.selector.searchPlaceholder")}
+      width="min(768px, 100vw)"
+      bodyClassName={cn(styles.drawer, styles.knowledge)}
+      confirmDisabled={tempSelectedIds.length === 0}
+      searchPlaceholder={t("toolConfig.aidp.selector.searchPlaceholder")}
+      keyword={keyword}
+      onSearch={setKeyword}
+      tagFilter={null}
+      selected={selected}
+      onRemoveSelected={(id) => {
+        nameMap.current.delete(id);
+        setTempSelectedIds((ids) =>
+          ids.filter((selectedId) => selectedId !== id)
+        );
+      }}
+      listTitle={t("resourcePicker.list.knowledge")}
+      onRefresh={() => void handleSync()}
+      refreshLoading={loading}
+      paginationContent={
+        <ResourcePagination
+          total={totalCount}
+          current={currentPage}
+          pageSize={DEFAULT_PAGE_SIZE}
+          disabled={loading}
+          onPageChange={(page) => void loadPage(page)}
         />
-
-        <div className="flex items-center justify-between">
-          <Text type="secondary">
-            {t("toolConfig.aidp.selector.selectedCount", {
-              count: tempSelectedIds.length,
-              max: maxSelect,
-            })}
-          </Text>
-          <Button onClick={handleSync}>{t("knowledgeBase.button.sync")}</Button>
+      }
+    >
+      {loading && pageItems.length === 0 ? (
+        <div className="flex justify-center py-12">
+          <Spin />
         </div>
-
-        {tempSelectedIds.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {tempSelectedIds.map((id) => (
-              <Tag
+      ) : filteredItems.length === 0 ? (
+        <Empty description={t("toolConfig.aidp.selector.empty")} />
+      ) : (
+        <ResourceCollection>
+          {filteredItems.map((item) => {
+            const id = String(item.kds_id);
+            const checked = selectedIds.has(id);
+            return (
+              <ResourceItem
                 key={id}
-                closable
-                onClose={(e) => {
-                  e.preventDefault();
-                  handleTagClose(id);
+                item={{
+                  key: id,
+                  name: item.kds_name || id,
+                  description: item.description || undefined,
+                  badges: [id],
+                  raw: item,
                 }}
-              >
-                {nameMap.current.get(id) || id}
-              </Tag>
-            ))}
-          </div>
-        )}
-
-        <div style={{ minHeight: 420 }}>{renderListContent()}</div>
-
-        <div className="flex items-center justify-center">
-          <Pagination
-            current={currentPage}
-            pageSize={DEFAULT_PAGE_SIZE}
-            total={Math.max(totalCount, 1)}
-            onChange={(p) => loadPage(p)}
-            showSizeChanger={false}
-            showTotal={(total) =>
-              t("toolConfig.aidp.selector.showTotal", { count: total })
-            }
-            size="small"
-            disabled={loading}
-          />
-        </div>
-      </Space>
-    </Modal>
+                selected={checked}
+                disabled={!checked && selectedIds.size >= maxSelect}
+                onToggle={() => handleToggle(item, !checked)}
+              />
+            );
+          })}
+        </ResourceCollection>
+      )}
+    </ResourceDrawer>
   );
 }

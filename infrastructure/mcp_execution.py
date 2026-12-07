@@ -1,11 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Rebuild pinned MCP tool and connection configuration from authorized records."""
 
+import ast
 import hmac
 import json
 from urllib.parse import quote, urljoin
 
 from contracts.constants import environment
+from contracts.errors.exceptions import UnknownMCPArgumentOverrideError
 from infrastructure.monitoring.contracts import LOCAL_MCP_NAME
 from nexent.core.agents.contracts.config import ToolConfig
 
@@ -34,12 +36,27 @@ def build_mcp_tool(row: dict) -> ToolConfig:
     )
 
 
+def _declared_mcp_inputs(inputs: str | None) -> set[str]:
+    if not inputs:
+        return set()
+    try:
+        parsed = json.loads(inputs)
+    except json.JSONDecodeError:
+        # Existing discovery records may contain a Python dictionary representation.
+        try:
+            parsed = ast.literal_eval(inputs)
+        except (SyntaxError, ValueError):
+            return set()
+    return set(parsed) if isinstance(parsed, dict) else set()
+
+
 def apply_mcp_argument_overrides(tool: ToolConfig, overrides: dict | None) -> ToolConfig:
     """Apply explicit request arguments without changing the persisted binding."""
     if not overrides:
         return tool
-    if overrides.keys() - tool.params.keys():
-        raise ValueError("Unknown MCP argument override")
+    allowed = tool.params.keys() | _declared_mcp_inputs(tool.inputs)
+    if overrides.keys() - allowed:
+        raise UnknownMCPArgumentOverrideError("Unknown MCP argument override")
     return tool.model_copy(update={"params": {**tool.params, **overrides}})
 
 
@@ -60,10 +77,28 @@ def select_mcp_server(records: list[dict], usage: str, tenant_id: str) -> tuple[
         if isinstance(record["custom_headers"], dict):
             headers.update(record["custom_headers"])
 
-    if not url or (server_id is not None and url == local_url) or any(
-        record["mcp_server"] == url and record["mcp_id"] != server_id for record in records
-    ):
-        raise ValueError("Ambiguous MCP endpoint")
+    # Safety invariant: one pinned MCP execution binding must map to exactly
+    # one endpoint. Each failure mode raises its own self-describing error so
+    # logs can pinpoint the offending registration; the ValueError contract
+    # (snapshot "resource" stage, "contract" category) is unchanged. Server
+    # URLs (and their query parameters) are deliberately kept out of the
+    # messages: name and id are enough to locate the registration, and the
+    # Runtime re-resolves prepared runs through this same guard, so messages
+    # end up verbatim in run-failure logs.
+    if not url:
+        raise ValueError(f"MCP server {usage!r} is registered without a server URL")
+    if server_id is not None and url == local_url:
+        raise ValueError(
+            f"MCP server {usage!r} points at the local MCP endpoint; "
+            "third-party registrations must use their own URL"
+        )
+    for record in records:
+        if record["mcp_server"] == url and record["mcp_id"] != server_id:
+            raise ValueError(
+                f"Ambiguous MCP endpoint: record {record['mcp_name']!r} "
+                f"(id {record['mcp_id']}) duplicates the binding for {usage!r}; "
+                "remove the duplicate registration"
+            )
     host = {"url": url, "transport": "sse" if url.endswith("/sse") else "streamable-http"}
     if headers:
         host["headers"] = headers

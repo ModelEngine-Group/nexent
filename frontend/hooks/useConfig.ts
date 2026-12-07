@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,6 +15,10 @@ import {
 import { ICON_TYPES } from "@/const/modelConfig";
 import { getAvatarUrl } from "@/lib/avatar";
 import log from "@/lib/logger";
+import {
+  readModelConfigCache,
+  sanitizeModelConfigs,
+} from "@/lib/configCredentials";
 
 const APP_CONFIG_KEY = "app";
 const MODEL_CONFIG_KEY = "model";
@@ -139,7 +145,8 @@ function transformModelEntry(
     modelName: raw?.name || "",
     displayName: raw?.displayName || "",
     apiConfig: {
-      apiKey: raw?.apiConfig?.apiKey || "",
+      apiKey: "",
+      hasApiKey: raw?.apiConfig?.hasApiKey ?? Boolean(raw?.apiConfig?.apiKey),
       modelUrl: raw?.apiConfig?.modelUrl || "",
     },
     ...(withDimension ? { dimension: raw?.dimension || 0 } : {}),
@@ -155,12 +162,14 @@ function transformVoiceModelEntry(raw: Record<string, any> | undefined): STTMode
     modelName: raw?.name || "",
     displayName: raw?.displayName || "",
     apiConfig: {
-      apiKey: raw?.apiConfig?.apiKey || "",
+      apiKey: "",
+      hasApiKey: raw?.apiConfig?.hasApiKey ?? Boolean(raw?.apiConfig?.apiKey),
       modelUrl: raw?.apiConfig?.modelUrl || "",
     },
     modelFactory: raw?.modelFactory || "",
     modelAppid: raw?.modelAppid || "",
-    accessToken: raw?.accessToken || "",
+    accessToken: "",
+    hasAccessToken: raw?.hasAccessToken ?? Boolean(raw?.accessToken),
   };
 }
 
@@ -214,11 +223,8 @@ function loadConfigFromStorage(): GlobalConfig | null {
 
   try {
     const storedAppConfig = localStorage.getItem(APP_CONFIG_KEY);
-    const storedModelConfig = localStorage.getItem(MODEL_CONFIG_KEY);
 
-    let mergedConfig: GlobalConfig = JSON.parse(
-      JSON.stringify(defaultConfig)
-    );
+    let mergedConfig: GlobalConfig = JSON.parse(JSON.stringify(defaultConfig));
 
     if (storedAppConfig) {
       try {
@@ -231,15 +237,13 @@ function loadConfigFromStorage(): GlobalConfig | null {
       }
     }
 
-    if (storedModelConfig) {
-      try {
-        mergedConfig.models = deepMerge(
-          mergedConfig.models,
-          JSON.parse(storedModelConfig)
-        );
-      } catch (error) {
-        log.error("Failed to parse model config:", error);
+    try {
+      const storedModelConfig = readModelConfigCache(localStorage);
+      if (storedModelConfig) {
+        mergedConfig.models = deepMerge(mergedConfig.models, storedModelConfig);
       }
+    } catch {
+      log.error("Failed to restore model config");
     }
 
     return mergedConfig;
@@ -265,7 +269,10 @@ function saveConfigToStorage(config: GlobalConfig): void {
       localStorage.setItem(APP_CONFIG_KEY, JSON.stringify(app));
     }
     if (config.models) {
-      localStorage.setItem(MODEL_CONFIG_KEY, JSON.stringify(config.models));
+      localStorage.setItem(
+        MODEL_CONFIG_KEY,
+        JSON.stringify(sanitizeModelConfigs(config.models))
+      );
     }
   } catch (error) {
     log.error("Failed to save config to storage:", error);
@@ -383,7 +390,7 @@ export function useConfig() {
       if (!config) return;
       const updated: GlobalConfig = {
         ...config,
-        models: deepMerge(config.models, partial),
+        models: sanitizeModelConfigs(deepMerge(config.models, partial)),
       };
       queryClient.setQueryData(CONFIG_QUERY_KEY, updated);
       saveConfigToStorage(updated);
@@ -394,7 +401,11 @@ export function useConfig() {
   const updateConfig = useCallback(
     (newConfig: GlobalConfig | Partial<GlobalConfig>) => {
       if (!config) return;
-      const updated: GlobalConfig = deepMerge(config, newConfig);
+      const merged = deepMerge(config, newConfig);
+      const updated: GlobalConfig = {
+        ...merged,
+        models: sanitizeModelConfigs(merged.models),
+      };
       queryClient.setQueryData(CONFIG_QUERY_KEY, updated);
       saveConfigToStorage(updated);
     },
@@ -416,7 +427,12 @@ export function useConfig() {
    */
   const saveConfig = useCallback(
     async (configToSave?: GlobalConfig): Promise<boolean> => {
-      const target = configToSave ?? (queryClient.getQueryData(CONFIG_QUERY_KEY) as GlobalConfig | undefined) ?? config;
+      const target =
+        configToSave ??
+        (queryClient.getQueryData(CONFIG_QUERY_KEY) as
+          | GlobalConfig
+          | undefined) ??
+        config;
       if (!target) return false;
       try {
         await configService.saveConfig(target);

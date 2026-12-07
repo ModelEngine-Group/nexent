@@ -18,6 +18,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "backend"), str(REPO / "sdk")]
 
 from management.api.skill import skill as skill_api
+from management.services.configuration import resource_denylist
 from management.services.skill import service as skill_service
 
 
@@ -58,6 +59,10 @@ def test_skill_mount_summary_http_contract(monkeypatch):
         calls["mount"] += 1
         return [{key: deepcopy(value) for key, value in row.items() if key not in {"content", "tool_ids"}} for row in rows]
 
+    def load_policy(tenant_id):
+        assert tenant_id == "tenant-a"
+        return resource_denylist.ToolDenylist(frozenset(), frozenset({"skill:1"}))
+
     monkeypatch.setattr(skill_api, "get_current_user_id", authorize)
     monkeypatch.setattr(skill_api, "resource_read_tenant", lambda request, shared: None)
     monkeypatch.setattr(skill_service.skill_db, "list_skills", full_list)
@@ -67,6 +72,7 @@ def test_skill_mount_summary_http_contract(monkeypatch):
     monkeypatch.setattr(skill_service, "query_group_ids_by_user", lambda user_id: [])
     monkeypatch.setattr(skill_service, "get_skill_manager", lambda: object())
     monkeypatch.setattr(skill_service.SkillService, "_resolve_local_skills_dir_for_overlay", lambda self: None)
+    monkeypatch.setattr(resource_denylist, "load_tool_denylist", load_policy)
 
     app = FastAPI()
     app.include_router(skill_api.router)
@@ -96,7 +102,11 @@ def test_skill_mount_summary_http_contract(monkeypatch):
             assert default.json()["skills"] == [{key: value for key, value in row.items() if key != "content"} for row in full_rows]
             assert summary_with_content.json()["skills"] == mount_rows
             assert [row["skill_id"] for row in mount_rows] == [1]
-            assert mount_rows == [{key: value for key, value in row.items() if key not in {"content", "tool_ids"}} for row in full_rows]
+            assert mount_rows == [
+                {**{key: value for key, value in row.items() if key not in {"content", "tool_ids"}},
+                 "blocked_by_denylist": True}
+                for row in full_rows
+            ]
             assert mount_rows[0]["config_values"] == {"region": "west"}
             assert mount_rows[0]["permission"] == "EDIT"
             assert len(summary.content) < len(full.content) / 10

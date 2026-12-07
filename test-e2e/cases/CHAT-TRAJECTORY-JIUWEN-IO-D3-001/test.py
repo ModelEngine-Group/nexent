@@ -90,6 +90,11 @@ async def run(archive, url, *, tool=None, delegate=False, cancel_at=None):
                 while not cancel_at():
                     assert not pending.done(), "Execution stopped before first model fragment"
                     await asyncio.sleep(0.01)
+                assert archive.writer.force_flush(5000)
+                reader = TrajectoryFileStore(archive.root, authorize=lambda _: None)
+                active, = reader.manifest(IDENTITY)["runs"]
+                assert active["publication_no"] is None and active["business_status"] == "running"
+                assert_ended_spans(archive, active["trajectory_id"])
                 info.cancellation_scope.cancel()
             try:
                 await pending
@@ -111,6 +116,19 @@ def data(response):
     return response.json()["data"]
 
 
+def assert_ended_spans(archive, trajectory_id):
+    path, = archive.root.rglob(trajectory_id + ".otlp.jsonl")
+    spans = [
+        span
+        for line in path.read_bytes().splitlines()
+        for resource in json.loads(line)["resourceSpans"]
+        for scope in resource["scopeSpans"]
+        for span in scope["spans"]
+    ]
+    assert all(span["name"] != "nexent.trajectory.fragment" and int(span["endTimeUnixNano"]) > 0 for span in spans)
+    return spans
+
+
 @contextmanager
 def snapshot(archive, expected_status):
     assert archive.writer.force_flush(5000)
@@ -118,6 +136,7 @@ def snapshot(archive, expected_status):
     execution, = reader.manifest(IDENTITY)["runs"]
     assert execution["capture_state"] == "ready"
     assert execution["business_status"] == expected_status
+    assert assert_ended_spans(archive, execution["trajectory_id"])
     service = TrajectoryService(reader, Catalog(), ReferenceStore())
     with http_app(archive.monkeypatch, SimpleNamespace(service=service)) as http:
         client = http.client

@@ -5,7 +5,6 @@ import type { McpServiceFilter } from "@/types/mcpMonitoring";
 import { listGroups } from "@/services/groupService";
 import {
   checkOperationsScope,
-  listOperationsMcpTools,
   listOperationsResources,
 } from "@/services/operationsService";
 import { fetchSkillsList } from "@/services/skillService";
@@ -114,26 +113,16 @@ export function useMonitoringDirectories({
       ? drilledMcpService.service
       : undefined;
   const service = catalogService ?? historicalService;
-  const serviceId = catalogService?.service_id;
-  // The tool directory requires a registered service in the session tenant.
-  const canReadTools =
-    catalogService !== undefined &&
-    catalogService.service_id !== null &&
-    Boolean(userTenant) &&
-    mcpServiceTenant(catalogService) === userTenant;
-  const tools = useQuery({
-    queryKey: [...queryKey, "tools", serviceId],
-    enabled: canReadTools,
-    queryFn: ({ signal }) => listOperationsMcpTools(serviceId!, signal),
-  });
+  // Tool choices come from the catalog's DB-derived directory, so a stopped
+  // MCP server never breaks the monitoring filter dropdown.
+  const mcpTools = catalogService?.tool_names?.map((name) => ({ name }));
 
   const fetching =
     scope.isFetching ||
     tenants.isFetching ||
     (tab !== "overview" && tab !== "model" && groups.isFetching) ||
     (tab === "skill" ? skills.isFetching : inventory.isFetching) ||
-    mcpCatalog.isFetching ||
-    (canReadTools && tools.isFetching);
+    mcpCatalog.isFetching;
 
   return {
     tenant,
@@ -155,8 +144,7 @@ export function useMonitoringDirectories({
           ),
     mcpService: service,
     mcpServiceTenant,
-    tools,
-    canReadTools,
+    mcpTools,
     fetching,
     refresh: () => queryClient.refetchQueries({ queryKey, type: "active" }),
   };

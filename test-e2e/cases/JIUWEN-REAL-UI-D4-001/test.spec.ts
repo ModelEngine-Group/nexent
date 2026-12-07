@@ -1,21 +1,34 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import { ChatPage } from "../../infra/automation/d4/pages/chat.page";
-import { journey, observeAgentRunBodies, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
+import { FixtureUnavailableError, journey, observeAgentRunBodies, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
 import { deploymentCoreSwitch } from "../../infra/automation/d4/runner/deployment-core";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
+import type { Request } from "playwright/test";
 
 journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
   const input = readFixtureConfig("NEXENT_REAL_UI_CONFIG");
   const base = process.env.NEXENT_BASE_URL || "http://127.0.0.1:3000";
   const deployment = deploymentCoreSwitch(page, base);
+  const campaign = process.env.NEXENT_CORE_CAMPAIGN;
+  const phase = process.env.NEXENT_CORE_PHASE;
+  if (!campaign || !deployment.core || !phase) {
+    throw new FixtureUnavailableError("Run this case through the managed dual Core campaign.");
+  }
+  const checkpointDir = join(campaign, "core-state");
+  const checkpoint = join(checkpointDir, "JIUWEN-REAL-UI-D4-001.json");
+  const prior = phase === "local" || !existsSync(checkpoint) ? null : JSON.parse(readFileSync(checkpoint, "utf8"));
+  const requiredPrevious = phase === "jiuwen" ? "local" : "jiuwen";
+  if (phase !== "local" && (prior?.phase !== requiredPrevious || !Number.isInteger(prior.conversation) || prior.conversation <= 0)) {
+    throw new FixtureUnavailableError("The preceding deployment phase did not provide an owned conversation checkpoint.");
+  }
   const readRunBody = await observeAgentRunBodies(page);
   const container = deployment.fixtureContainer;
-  contract.deferCleanup(deployment.restore);
-  const unique = randomUUID().replaceAll("-", "").slice(0, 12);
-  const target = `${deployment.fixtureDirectory}/nexent_real_ui_${unique}`;
+  const unique = createHash("sha256").update(campaign).digest("hex").slice(0, 24);
+  const remoteDirectory = `/mnt/nexent/.nexent-e2e-core-${unique}`;
+  const target = `${remoteDirectory}/nexent_real_ui`;
   const localState = join(contract.caseDir, "private-state.json");
   const localImage = join(contract.caseDir, "reference.jpg");
   const docker = (...args: string[]) => {
@@ -31,30 +44,50 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
     return JSON.parse(output.trim().split(/\r?\n/).at(-1)!);
   };
   const source = join(process.env.NEXENT_REPO!, "test-e2e/cases/JIUWEN-REAL-UI-D4-001/fixture.py");
+  docker("exec", container, "install", "-d", "-m", "700", remoteDirectory);
   docker("cp", source, container + ":" + target + ".py");
-  const outcomes: Record<string, unknown>[] = [];
+  const outcomes: Record<string, unknown>[] = prior?.outcomes ?? [];
   let state: any;
-  let conversation = 0;
-  let runCount = 0;
-  let cmEnabled = false;
-  let referenceCapacity: any;
-  let previous: any[] = [];
-  const imageViews: any[] = [];
+  let conversation = prior?.conversation ?? 0;
+  let runCount = prior?.runCount ?? 0;
+  let historyAfterSwitch = Boolean(prior);
+  let cmEnabled = prior?.cmEnabled ?? false;
+  let referenceCapacity: any = prior?.referenceCapacity;
+  let previous: any[] = prior?.previous ?? [];
+  const imageViews: any[] = prior?.imageViews ?? [];
+  let carry = false;
   const marker = "FILE_UI_" + unique;
   const save = () => writeFileSync(join(contract.caseDir, "real-outcomes.json"), JSON.stringify({ profile: "real_smoke", marker, outcomes }, null, 2));
   page.on("request", request => { if (request.method() === "POST" && new URL(request.url()).pathname === "/api/agent/run") runCount++; });
   contract.deferCleanup(async () => {
     try {
-      const cleaned = fixture("cleanup");
-      outcomes.push(cleaned); save();
-      expect(cleaned.cleanup).toBe(true); expect(cleaned.source_unchanged).toBe(true);
+      if (carry) {
+        mkdirSync(checkpointDir, { recursive: true, mode: 0o700 });
+        writeFileSync(checkpoint + ".tmp", JSON.stringify({
+          phase, conversation, runCount, cmEnabled, referenceCapacity, previous, imageViews, outcomes,
+        }), { mode: 0o600 });
+        renameSync(checkpoint + ".tmp", checkpoint);
+      } else {
+        const cleaned = fixture("cleanup");
+        outcomes.push(cleaned); save();
+        expect(cleaned.cleanup).toBe(true); expect(cleaned.source_unchanged).toBe(true);
+        docker("exec", container, "rm", "--", target + ".py");
+        docker("exec", container, "rmdir", "--", remoteDirectory);
+        if (existsSync(checkpoint)) unlinkSync(checkpoint);
+      }
     } finally {
       for (const path of [localState, localImage]) if (existsSync(path)) unlinkSync(path);
-      docker("exec", container, "/opt/backend/.venv/bin/python", "-c", `from pathlib import Path; Path('${target}.py').unlink(missing_ok=True)`);
     }
   });
-  await contract.precondition(contract.expectedIds("preconditions")[0], async () => {
-    const setup = fixture("setup", String(input.source_agent_id), input.user_id, String(input.source_message_id));
+  const preconditions = contract.expectedIds("preconditions");
+  await contract.precondition(preconditions[0], async () => {
+    if (!prior) {
+      const setup = fixture("setup-with-child", String(input.source_agent_id), input.user_id,
+        String(input.source_message_id), "10");
+      outcomes.push(setup); save();
+    } else {
+      fixture("refresh-session");
+    }
     docker("cp", container + ":" + target + ".json", localState);
     state = JSON.parse(readFileSync(localState, "utf8"));
     docker("cp", container + ":" + state.image_path, localImage);
@@ -62,16 +95,38 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
       { name: "nexent_access_token", value: state.access_token, url: base, httpOnly: true, sameSite: "Lax", expires: state.expires_at },
       { name: "nexent_token_expires_at", value: String(state.expires_at), url: base, sameSite: "Lax", expires: state.expires_at },
     ]);
-    outcomes.push(setup); save();
-    return "Authorized equivalent file-assistant clone and owned image are ready; no provider substitution.";
+    await deployment.select(deployment.core!);
+    expect(state.copied_fields.enable_context_manager).toBe(cmEnabled);
+    return "Authenticated Core, owned assistant, context settings and reference image are verified.";
   });
   const roots = () => page.locator('[data-slot="aui_assistant-message-root"]');
   const openHistory = async (count: number) => {
     const before = runCount;
-    await page.goto(`${base}/zh/newchat?${conversation ? "thread_id=" + conversation : "agent_id=" + state.agent_id}`);
-    await expect(page.getByRole("textbox").last()).toBeVisible();
+    const query = conversation ? "thread_id=" + conversation : "agent_id=" + state.agent_id;
+    const loadHistory = async () => {
+      await page.goto(`${base}/zh/newchat?${query}`);
+      await expect(page.getByRole("textbox").last()).toBeVisible();
+      if (count) await expect(roots()).toHaveCount(count);
+    };
+    const allowNetworkRecovery = historyAfterSwitch && count > 0;
+    historyAfterSwitch = false;
+    let networkChanged = false;
+    const recordNetworkChange = (request: Request) => {
+      if (request.method() === "GET" && new URL(request.url()).pathname === `/api/conversation/${conversation}` &&
+          request.failure()?.errorText === "net::ERR_NETWORK_CHANGED") networkChanged = true;
+    };
+    if (allowNetworkRecovery) page.on("requestfailed", recordNetworkChange);
+    try {
+      await loadHistory();
+    } catch (error) {
+      if (!networkChanged) throw error;
+      outcomes.push({ kind: "history_retry", reason: "net::ERR_NETWORK_CHANGED" });
+      save();
+      await loadHistory();
+    } finally {
+      page.off("requestfailed", recordNetworkChange);
+    }
     if (count) {
-      await expect(roots()).toHaveCount(count);
       for (const card of await roots().locator(".aui-reasoning-root").all())
         await expect(card).not.toContainText(/"type"\s*:\s*"step_count"/);
     }
@@ -118,7 +173,9 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
     const events = (await readRunBody()).split(/\r?\n/)
       .filter(line => line.startsWith("data:") && line.slice(5).trim() !== "[DONE]").map(line => JSON.parse(line.slice(5).trim()));
     expect(events.filter(e => e.type === "error")).toEqual([]);
-    const capacityEvents = events.filter(e => e.type === "token_count").map(e => JSON.parse(e.content));
+    const capacityEvents = events
+      .filter(e => e.type === "token_count" && !e.invocation_id && (e.depth ?? 0) === 0)
+      .map(e => JSON.parse(e.content));
     expect(capacityEvents.length).toBeGreaterThan(0);
     for (const capacity of capacityEvents) {
       expect(capacity.context_window_tokens).toBeGreaterThan(0);
@@ -160,7 +217,7 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
     const texts = await renderedFinal(row);
     expect(texts).toHaveLength(1); expect(texts[0]).toContain(marker); expect(texts[0]).toContain(input.expected_fact);
     await expect(row.locator('[data-token-usage="summary"]')).toHaveCount(0);
-    const usageButton=row.getByRole("button",{name:/\d+%.*本轮/});
+    const usageButton = row.getByRole("button", { name: /^\d+%\s*上下文已用$/ });
     await expect(usageButton).toBeVisible(); await usageButton.click();
     await expect(row).toContainText(referenceCapacity.window.toLocaleString("en-US"));
     await usageButton.click();
@@ -184,57 +241,78 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
       cm_enabled:cmEnabled,capacity:referenceCapacity,usage_percentage:true });
     save();
   };
-  const configure = deployment.select;
-  const enableCM = async () => {
+  const setCM = async (enabled: boolean) => {
     await page.goto(`${base}/zh/agents/${state.agent_id}`);
     const toggle=page.getByRole("switch",{name:"上下文自动压缩",exact:true});
     if (!await toggle.isVisible()) await page.getByText("高级设置",{exact:true}).click();
-    await expect(toggle).not.toBeChecked();
-    const saved=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname==="/api/agent/update"&&r.request().postDataJSON()?.enable_context_manager===true);
+    await expect(toggle).toBeChecked({ checked: !enabled });
+    const saved=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname==="/api/agent/update"&&r.request().postDataJSON()?.enable_context_manager===enabled);
     await toggle.click();expect((await saved).status()).toBe(200);
-    fixture("expect-cm","true");cmEnabled=true;
-    const published=await page.request.post(`${base}/api/agent/${state.agent_id}/publish`,{data:{version_name:"Real-UI-CM-on-"+Date.now(),release_note:"Owned CM validation"}});
+    fixture("expect-cm",String(enabled));cmEnabled=enabled;
+    const published=await page.request.post(`${base}/api/agent/${state.agent_id}/publish`,{data:{version_name:"Real-UI-CM-"+Date.now(),release_note:"Owned CM validation"}});
     expect(published.status()).toBe(200);
   };
   const follow = "只根据本会话之前已经完成的图片分析，衣服主要是什么颜色？同时原样回复先前的验收编号。只用已有历史结果，不要调用任何工具，也不要重新分析图片。";
   const steps = contract.expectedIds("steps");
+  const [assertion] = contract.expectedIds("assertions");
+  if (phase === "local") {
+    await contract.step(steps[0], async () => {
+      await openHistory(0);
+      await send("smolagents", true, `请调用图片分析工具分析上传图片，说明人物衣服的主要颜色和画面内容。本会话验收编号是${marker}，请记住并在回答末尾原样带上编号。`);
+      await openHistory(1); await send("smolagents", false, follow);
+    });
+    await contract.assertion(assertion, async () => {
+      expect(runCount).toBe(2);
+      expect(imageViews.map(view => view.core)).toEqual(["smolagents"]);
+      expect(previous).toHaveLength(4);
+    });
+    carry = true;
+    return;
+  }
+  if (phase === "jiuwen") {
+    await contract.step(steps[0], async () => {
+      await openHistory(2); await send("jiuwen", false, follow);
+      await send("jiuwen", true, `这是新的图片分析任务，请调用图片分析工具分析本次新上传图片，说明人物衣服主要颜色和画面内容，回答末尾仍带上验收编号${marker}。`);
+      await openHistory(4); await send("jiuwen", false, follow);
+    });
+    await contract.step(steps[1], async () => {
+      await setCM(true); await openHistory(5); await send("jiuwen", false, follow);
+      await openHistory(6);
+      await send("jiuwen", false, `请调用文件生成子智能体，实际生成并上传 protocol_ui.docx，包含标题及一段正文，正文必须包含验收编号${marker}。最终回答提供文件链接、该验收编号和之前图片的衣服颜色，不要重新分析图片。`, true);
+      await openHistory(7);
+      await send("jiuwen", false, `只根据之前已完成的任务，回复生成的文档名称、图片衣服颜色和验收编号${marker}。不要调用任何工具或重新生成文件。`);
+      await openHistory(8);
+      await expect(roots().last()).toContainText("protocol_ui.docx");
+      outcomes.push({kind:"document",actual_docx_verified:true,clean_history:true,no_followup_replay:true}); save();
+    });
+    await contract.assertion(assertion, async () => {
+      expect(outcomes.filter(e => e.kind === "turn" && e.upload)).toHaveLength(2);
+      expect(outcomes.some(e=>e.kind==="document"&&e.actual_docx_verified===true&&e.clean_history===true)).toBe(true);
+      expect(runCount).toBe(8);
+    });
+    carry = true;
+    return;
+  }
   await contract.step(steps[0], async () => {
-    await configure("smolagents");
-    await openHistory(0);
-    await send("smolagents", true, `请调用图片分析工具分析上传图片，说明人物衣服的主要颜色和画面内容。本会话验收编号是${marker}，请记住并在回答末尾原样带上编号。`);
-    await openHistory(1); await send("smolagents", false, follow);
-  });
-  await contract.step(steps[1], async () => {
-    await configure("jiuwen"); await openHistory(2); await send("jiuwen", false, follow);
-    await send("jiuwen", true, `这是新的图片分析任务，请调用图片分析工具分析本次新上传图片，说明人物衣服主要颜色和画面内容，回答末尾仍带上验收编号${marker}。`);
-    await openHistory(4); await send("jiuwen", false, follow);
-  });
-  await contract.step(steps[2], async () => {
-    await configure("smolagents"); await openHistory(5); await send("smolagents", false, follow); await openHistory(6);
-    await configure("jiuwen");await enableCM();await openHistory(6);await send("jiuwen",false,follow);
-    await configure("smolagents");await openHistory(7);await send("smolagents",false,follow);await openHistory(8);
-    for (let index = 0; index < 8; index++) {
+    await openHistory(8); await send("smolagents", false, follow);
+    await setCM(false); await openHistory(9); await send("smolagents", false, follow);
+    await openHistory(10);
+    for (let index = 0; index < 10; index++) {
       const text = await renderedFinal(roots().nth(index));
       expect(text).toHaveLength(1); expect(text[0]).toContain(marker); expect(text[0]).toContain(input.expected_fact);
       const row=roots().nth(index);await expect(row.locator('[data-token-usage="summary"]')).toHaveCount(0);
-      const usage=row.getByRole("button",{name:/\d+%.*本轮/});await expect(usage).toBeVisible();await usage.click();
+      const usage = row.getByRole("button", { name: /^\d+%\s*上下文已用$/ });
+      await expect(usage).toBeVisible();
+      await usage.click();
       await expect(row).toContainText(referenceCapacity.window.toLocaleString("en-US"));await usage.click();
     }
     const signatures = imageViews.map(({ reasoning, tool, finals }) => ({ process: reasoning > 0, tool, finals }));
     expect(signatures).toHaveLength(2); expect(signatures[0]).toEqual(signatures[1]);
     outcomes.push({ kind: "ui", common_components: true, image_views: imageViews, history_reload: true, run_count: runCount }); save();
   });
-  await contract.step(steps[3], async () => {
-    await configure("jiuwen"); await openHistory(8);
-    await send("jiuwen", false, `请调用文件生成子智能体，实际生成并上传 protocol_ui.docx，包含标题及一段正文，正文必须包含验收编号${marker}。最终回答提供文件链接、该验收编号和之前图片的衣服颜色，不要重新分析图片。`, true);
-    await openHistory(9);
-    await send("jiuwen", false, `只根据之前已完成的任务，回复生成的文档名称、图片衣服颜色和验收编号${marker}。不要调用任何工具或重新生成文件。`);
-    await openHistory(10);
-    for (let index = 0; index < 10; index++) await renderedFinal(roots().nth(index));
-    outcomes.push({kind:"document",actual_docx_verified:true,clean_history:true,no_followup_replay:true}); save();
+  await contract.assertion(assertion, async () => {
+    expect(runCount).toBe(10);
+    expect(previous).toHaveLength(20);
+    await expect(page.locator("[data-runtime-output]")).toHaveCount(0);
   });
-  const assertions = contract.expectedIds("assertions");
-  await contract.assertion(assertions[0], async () => { expect(outcomes.filter(e => e.kind === "turn" && e.upload)).toHaveLength(2); });
-  await contract.assertion(assertions[1], async () => { expect(runCount).toBe(10); expect(previous).toHaveLength(20); await expect(page.locator("[data-runtime-output]")).toHaveCount(0); });
-  await contract.assertion(assertions[2], async () => { expect(outcomes.some(e=>e.kind==="document"&&e.actual_docx_verified===true&&e.clean_history===true)).toBe(true); });
 });

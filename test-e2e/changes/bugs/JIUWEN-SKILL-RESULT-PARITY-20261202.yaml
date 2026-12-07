@@ -1,0 +1,39 @@
+schema_version: '1.0'
+change:
+  change_id: JIUWEN-SKILL-RESULT-PARITY-20261202
+  change_type: bugfix
+  bug_id: JIUWEN-SKILL-RESULT-PARITY-20261202
+  title: Show the Jiuwen Skill result received by the model
+  description: Publish the model-facing Skill result through the existing conversation event contract.
+  observed_behavior: A Skill script exception shows a generic tool failure in the conversation. Jiuwen passes a different message to the model.
+  expected_behavior: Skill result cards use Jiuwen's model-facing message for each call. Failed script output includes stderr and any available stdout.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The Docker case checked which call failed without comparing the event body to the model-facing message.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [JIUWEN-RESOURCES]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [JIUWEN-RESOURCES-D3-002]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Associate each rendered result with the matching provider call ID and preserve the original error status.
+    - Preserve failure stdout alongside stderr and project the same text in live and restored conversation results.
+    - Register the result callback for the configured Skill script and publish one result in chat and Python workflows, including when rendering is unavailable.
+    reason: Cover exact content, call identity and replay separately from real Docker execution.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_adapter_wiring.py
+    - test/sdk/core/agents/test_jiuwen_errors.py
+    - test/sdk/core/tools/test_run_skill_script_tool.py
+    - test/backend/utils/test_nexent_output.py
+  notes: >-
+    The existing Runtime D3 Case owns a loopback model endpoint, workspace, Docker sandbox and managed workers.
+    Its parallel script variants compare returned messages by provider call ID, with no shared preparation.
