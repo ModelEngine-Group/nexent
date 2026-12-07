@@ -27,7 +27,6 @@ import {
 } from "antd";
 import { Upload as UploadIcon, Trash2, MessageCircle, Box } from "lucide-react";
 import { extractSkillInfo } from "@/lib/skillFileUtils";
-import yaml from "js-yaml";
 import { conversationService } from "@/services/conversationService";
 import { type SkillFormData, type SkillFileContent } from "@/types/skill";
 import {
@@ -63,6 +62,7 @@ import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManageme
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import { Nl2SkillChatPanel } from "@/app/newchat/assistant-ui/nl2skill-chat-panel";
 import type { Nl2SkillStreamEvent } from "@/app/newchat/adapter/remote-chat-model-adapter";
+import { readSkillDraftMetadata } from "@/lib/skillDraftMetadata";
 
 const { TextArea } = Input;
 
@@ -82,31 +82,6 @@ interface SkillBuildModalProps {
   onBeforeEditSave?: (skill: MyEditableSkillItem) => Promise<boolean>;
   zIndex?: number;
   initialTab?: "interactive" | "upload";
-}
-
-interface StreamedFrontmatter {
-  name: string;
-  description: string;
-  tags: string[];
-}
-
-function parseStreamedFrontmatter(content: string): StreamedFrontmatter | null {
-  try {
-    const parsed = yaml.load(content) as Record<string, unknown> | null;
-    if (!parsed || typeof parsed !== "object") {
-      return null;
-    }
-    return {
-      name: typeof parsed.name === "string" ? parsed.name.trim() : "",
-      description:
-        typeof parsed.description === "string" ? parsed.description.trim() : "",
-      tags: Array.isArray(parsed.tags)
-        ? parsed.tags.filter((tag): tag is string => typeof tag === "string")
-        : [],
-    };
-  } catch {
-    return null;
-  }
 }
 
 function stripLeadingSkillFrontmatter(content: string): string {
@@ -254,7 +229,6 @@ export default function SkillBuildModal({
   const [isStreaming, setIsStreaming] = useState(false);
 
   const skillBodyBufferRef = useRef("");
-  const streamedBodyLengthRef = useRef(0);
   const streamHasDraftRef = useRef(false);
   const previousTabsRef = useRef<SkillFileContent[] | null>(null);
   const previousDraftFieldsRef = useRef<Partial<SkillFormData> | null>(null);
@@ -338,7 +312,6 @@ export default function SkillBuildModal({
       setActiveSkillTab("SKILL.md");
       setIsStreaming(false);
       skillBodyBufferRef.current = "";
-      streamedBodyLengthRef.current = 0;
       streamHasDraftRef.current = false;
       previousTabsRef.current = null;
       previousDraftFieldsRef.current = null;
@@ -600,19 +573,6 @@ export default function SkillBuildModal({
     streamingTabsRef.current = skillTabs;
   }, [skillTabs]);
 
-  const parseAndApplyStreamedFrontmatter = (frontmatterYaml: string) => {
-    const parsed = parseStreamedFrontmatter(frontmatterYaml);
-    if (!parsed) return;
-    const updates: Partial<SkillFormData> = {};
-    if (parsed.name && !isEditMode) {
-      updates.name = parsed.name;
-      setInteractiveSkillName(parsed.name);
-    }
-    if (parsed.description) updates.description = parsed.description;
-    if (parsed.tags.length > 0) updates.tags = parsed.tags;
-    if (Object.keys(updates).length > 0) form.setFieldsValue(updates);
-  };
-
   const getDraftSnapshot = useCallback((): Record<string, unknown> => {
     const values = form.getFieldsValue();
     return {
@@ -648,7 +608,6 @@ export default function SkillBuildModal({
       : [{ path: "SKILL.md", content: "" }];
     streamHasDraftRef.current = true;
     skillBodyBufferRef.current = "";
-    streamedBodyLengthRef.current = 0;
     shouldAutoScrollRef.current = { "SKILL.md": true };
     streamingTabsRef.current = initialTabs;
     setSkillTabs(initialTabs);
@@ -665,36 +624,6 @@ export default function SkillBuildModal({
       streamingTabsRef.current = next;
       return next;
     });
-  };
-
-  const appendSkillBodyDelta = (content: string) => {
-    skillBodyBufferRef.current += content;
-    const normalized = skillBodyBufferRef.current.replace(/^\r?\n/, "");
-    if (!normalized.startsWith("---")) {
-      const delta = normalized.slice(streamedBodyLengthRef.current);
-      streamedBodyLengthRef.current = normalized.length;
-      if (delta) appendFileDelta("SKILL.md", delta);
-      return;
-    }
-
-    const frontmatterEnd = normalized.search(/\r?\n---(?:\r?\n|$)/);
-    if (frontmatterEnd < 0) {
-      parseAndApplyStreamedFrontmatter(
-        normalized.slice(3).replace(/^\r?\n/, "")
-      );
-      return;
-    }
-
-    const frontmatter = normalized
-      .slice(3, frontmatterEnd)
-      .replace(/^\r?\n/, "");
-    parseAndApplyStreamedFrontmatter(frontmatter);
-    const delimiter =
-      normalized.slice(frontmatterEnd).match(/^\r?\n---(?:\r?\n|$)/)?.[0] || "";
-    const body = normalized.slice(frontmatterEnd + delimiter.length);
-    const delta = body.slice(streamedBodyLengthRef.current);
-    streamedBodyLengthRef.current = body.length;
-    if (delta) appendFileDelta("SKILL.md", delta);
   };
 
   const rollbackDraftStream = () => {
@@ -733,12 +662,20 @@ export default function SkillBuildModal({
       }
       if (handleAttemptRollback(event)) return;
 
-      if (event.type === "skill_body" || event.type === "file_content") {
+      if (event.type === "skill_metadata" || event.type === "skill_body" || event.type === "file_content") {
         beginDraftStream();
         setIsStreaming(true);
       }
-      if (event.type === "skill_body") {
-        appendSkillBodyDelta(event.content || "");
+      if (event.type === "skill_metadata") {
+        const metadata = readSkillDraftMetadata(event);
+        if (metadata) {
+          const { name, description, tags } = metadata;
+          if (!isEditMode) setInteractiveSkillName(name);
+          form.setFieldsValue({ ...(!isEditMode ? { name } : {}), description, tags });
+        }
+      } else if (event.type === "skill_body") {
+        skillBodyBufferRef.current += event.content || "";
+        appendFileDelta("SKILL.md", event.content || "");
       } else if (event.type === "file_content") {
         appendFileDelta(event.path || "file.txt", event.content || "");
       } else if (event.type === "done") {

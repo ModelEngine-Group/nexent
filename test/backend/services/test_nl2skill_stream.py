@@ -11,8 +11,10 @@ from nexent.core.utils.observer import MessageObserver
 from management.services.skill.nl2skill import project_creation_events
 
 
-SKILL = "---\nname: demo\ndescription: Demo skill\ntags: [demo]\n---\n# Demo\n"
+METADATA = {"name": "demo", "description": "Demo skill", "tags": ["demo"]}
+SKILL = "# Demo\n"
 WIRE = (
+    f"<skill_metadata>\n{json.dumps(METADATA)}\n</skill_metadata>\n"
     f"<skill>\n{SKILL}</skill>\n"
     '<file path="scripts/run.py">\nprint("ok")\n</file>\n'
     "<summary>\nReady.\n</summary>\n"
@@ -52,12 +54,19 @@ def content(events, kind):
     return "".join(event.get("content", "") for event in events if event["type"] == kind)
 
 
+def assert_skill_metadata(events):
+    metadata, = [event for event in events if event["type"] == "skill_metadata"]
+    assert {key: metadata[key] for key in METADATA} == METADATA
+    assert metadata["sequence"] < next(event["sequence"] for event in events if event["type"] == "skill_body")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [1, 2, 3, 7, 64, len(WIRE)])
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
 async def test_delta_reassembles_fragmented_tags_and_files(collect, size, newline):
     wire = WIRE.replace("\n", newline)
     events = await collect([answer(wire[pos:pos + size]) for pos in range(0, len(wire), size)])
+    assert_skill_metadata(events)
     assert content(events, "skill_body") == SKILL.replace("\n", newline)
     assert content(events, "file_content") == 'print("ok")' + newline
     assert content(events, "summary").strip() == "Ready."
@@ -72,9 +81,11 @@ async def test_complete_confirms_deltas_without_duplicate_files(collect, complet
         control("begin"), answer("<sk", attempt_id="a1"),
         answer(WIRE[3:], attempt_id="a1"), control("commit"), answer(completion, "complete"),
     ])
+    assert_skill_metadata(events)
     assert content(events, "skill_body") == SKILL
     assert content(events, "file_content") == 'print("ok")\n'
     assert content(events, "summary").strip() == "Ready."
+    assert events[-1]["type"] == "done"
 
 
 @pytest.mark.asyncio
@@ -84,8 +95,10 @@ async def test_complete_only_and_legacy_final_answer_remain_supported(collect, p
     if phase is None:
         del chunk["answer_phase"]
     events = await collect([chunk])
+    assert_skill_metadata(events)
     assert content(events, "skill_body") == SKILL
     assert content(events, "file_content") == 'print("ok")\n'
+    assert events[-1]["type"] == "done"
 
 
 @pytest.mark.asyncio
@@ -108,6 +121,7 @@ async def test_rollback_discards_failed_partial_tags_before_retry(collect, faile
     ])
     rollback = next(i for i, item in enumerate(events) if item.get("phase") == "rollback")
     accepted = events[rollback + 1:]
+    assert_skill_metadata(accepted)
     assert content(accepted, "skill_body") == SKILL
     assert content(accepted, "file_content") == 'print("ok")\n'
     assert "FAILED" not in content(accepted, "skill_body")
@@ -151,8 +165,11 @@ async def test_real_observer_envelope_deltas_and_retry_reach_skill_files(collect
     assert any(item.get("answer_phase") == "complete" and not item["content"] for item in chunks)
     events = await collect(chunks)
     rollback = next(i for i, item in enumerate(events) if item.get("phase") == "rollback")
-    assert content(events[rollback + 1:], "skill_body") == SKILL
-    assert content(events[rollback + 1:], "file_content") == 'print("ok")\n'
+    accepted = events[rollback + 1:]
+    assert_skill_metadata(accepted)
+    assert content(accepted, "skill_body") == SKILL
+    assert content(accepted, "file_content") == 'print("ok")\n'
+    assert accepted[-1]["type"] == "done"
 
 
 @pytest.mark.asyncio
@@ -169,6 +186,7 @@ async def test_explicit_reasoning_tag_examples_never_write_skill_files(collect, 
         control("commit"), answer("", "complete"),
     ])
     assert content(events, "model_output_deep_thinking") == reasoning
+    assert_skill_metadata(events)
     assert content(events, "skill_body") == SKILL
     assert content(events, "file_content") == 'print("ok")\n'
     assert content(events, "summary").strip() == "Ready."

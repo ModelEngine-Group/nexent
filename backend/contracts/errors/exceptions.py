@@ -710,6 +710,10 @@ class ReviewConflictError(Exception):
     """The submitted review state or revision is no longer current."""
 
 
+class UnknownMCPArgumentOverrideError(ValueError):
+    """Raised for an override outside a bound MCP tool argument declaration."""
+
+
 class SnapshotCompilationError(Exception):
     """Keep safe compiler diagnostics separate from the original failure cause."""
 

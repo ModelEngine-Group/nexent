@@ -27,6 +27,7 @@ import A2AServerSettingsPanel from "@/components/agent/A2AServerSettingsPanel";
 import AgentCallRelationshipModal from "@/components/agent/AgentCallRelationshipModal";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { useAgentInfo } from "@/hooks/agent/useAgentInfo";
+import { getAgentDeleteErrorMessage } from "@/lib/agentDeleteError";
 import log from "@/lib/logger";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import { a2aClientService } from "@/services/a2aService";
@@ -312,7 +313,11 @@ export default function AgentConfigActions({
     if (agentId === null) return;
 
     deleteAgentMutation.mutate(agentId, {
-      onSuccess: () => {
+      onSuccess: (result) => {
+        if (!result.success) {
+          message.error(getAgentDeleteErrorMessage(result.error, t));
+          return;
+        }
         message.success(
           t("businessLogic.config.error.agentDeleteSuccess", {
             name: agentName,

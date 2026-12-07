@@ -6,22 +6,82 @@ import pytest
 from starlette.responses import StreamingResponse
 
 from backend.http.server.app_factory import create_app
-from contracts.errors.exceptions import ForbiddenError, RunModelControlsError, UnauthorizedError, ValidationError
+from contracts.errors.exceptions import (
+    AgentNotFoundError, ForbiddenError, RunModelControlsError, SnapshotCompilationError, UnauthorizedError,
+    UnknownMCPArgumentOverrideError, ValidationError,
+)
 from management.api.agent import conversation_run
 from management.services.agent import runtime_client
 from management.services.agent.preparation import evaluation_snapshot
 
 
 @pytest.fixture
-async def public_client(mocker):
+async def public_client(mocker, request):
     identity = mocker.patch.object(conversation_run, "get_current_user_id", return_value=("actor", "tenant"))
     app = create_app(enable_monitoring=False)
     app.include_router(conversation_run.router)
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=getattr(request, "param", False)),
         base_url="http://management",
     ) as client:
         yield client, identity
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("public_client", [True], indirect=True)
+async def test_missing_agent_is_handled_without_an_asgi_server_error(public_client, mocker):
+    client, _ = public_client
+    mocker.patch.object(conversation_run, "forward_conversation_run", side_effect=AgentNotFoundError("absent"))
+
+    for _ in range(2):
+        response = await client.post(
+            "/api/agent/run", json={"query": "hello", "agent_id": 7, "is_debug": True},
+            headers={"x-request-id": "absent-agent"},
+        )
+        assert response.status_code == 404
+        assert response.json() == {
+            "code": "NOT_FOUND", "message": "Resource not found", "status": 404, "requestId": "absent-agent",
+        }
+        assert "conversation_id" not in response.headers
+
+
+@pytest.mark.asyncio
+async def test_unknown_bound_mcp_override_is_a_bad_request(public_client, mocker):
+    client, _ = public_client
+    cause = UnknownMCPArgumentOverrideError("Unknown MCP argument override")
+
+    async def compile_bad_binding(*_args, **_kwargs):
+        raise SnapshotCompilationError("resource", cause) from cause
+
+    mocker.patch.object(conversation_run, "forward_conversation_run", side_effect=compile_bad_binding)
+    response = await client.post("/api/agent/run", json={"query": "hello", "agent_id": 7, "is_debug": True})
+    assert response.status_code == 400
+    assert response.json() == {"message": "Unknown MCP argument override"}
+
+
+@pytest.mark.asyncio
+async def test_plain_value_error_cause_surfaces_as_snapshot_conflict(public_client, mocker):
+    client, _ = public_client
+
+    async def fail_preparation(*_args, **_kwargs):
+        # The public mapping classifies causes by type, even if their messages
+        # match: a plain ValueError never hits the override branch (400) but,
+        # as a configuration-class cause, surfaces as the actionable 409.
+        cause = ValueError("Unknown MCP argument override")
+        raise SnapshotCompilationError("resource", cause) from cause
+
+    prepare = mocker.patch.object(evaluation_snapshot, "prepare_debug_snapshot", side_effect=fail_preparation)
+    transport = mocker.patch.object(runtime_client, "_agentos_client").return_value
+
+    response = await client.post("/api/agent/run", json={"query": "hello", "agent_id": 7, "is_debug": True})
+
+    assert response.status_code == 409
+    body = response.json()
+    assert body["code"] == "030106"
+    assert body["details"] == {"stage": "resource", "category": "contract", "cause": "ValueError"}
+    assert "conversation_id" not in response.headers
+    prepare.assert_awaited_once()
+    assert transport.mock_calls == []
 
 
 @pytest.mark.asyncio

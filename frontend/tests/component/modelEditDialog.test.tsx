@@ -172,3 +172,28 @@ it("ME-04 migration failures use the existing edit dialog with an inline warning
     screen.queryByText("modelMigration.reviewTitle")
   ).not.toBeInTheDocument();
 });
+
+it("shows a safe placeholder and preserves the saved key when untouched", async () => {
+  const user = userEvent.setup();
+  renderDialog({ model: { ...llmModel, hasApiKey: true } });
+  const input = screen.getByPlaceholderText("********");
+  expect(input).toHaveValue("");
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(updateSingleModel).toHaveBeenCalledOnce());
+  expect(updateSingleModel.mock.calls[0][0]).not.toHaveProperty("apiKey");
+});
+
+it("submits an explicitly entered replacement key", async () => {
+  const user = userEvent.setup();
+  renderDialog({ model: { ...llmModel, hasApiKey: true } });
+  await user.type(
+    screen.getByPlaceholderText("********"),
+    "replacement-fixture"
+  );
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(updateSingleModel).toHaveBeenCalledOnce());
+  expect(updateSingleModel.mock.calls[0][0]).toHaveProperty(
+    "apiKey",
+    "replacement-fixture"
+  );
+});

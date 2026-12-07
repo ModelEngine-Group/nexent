@@ -470,9 +470,13 @@ export const ModelEditDialog = ({
                   setApiKey(e.target.value);
                   setProbe("idle");
                 }}
-                placeholder={t("modelConfig.editDialog.apiKeyKeepHint", {
-                  defaultValue: "留空保持原有 Key",
-                })}
+                placeholder={
+                  model.hasApiKey
+                    ? "********"
+                    : t("modelConfig.editDialog.apiKeyKeepHint", {
+                        defaultValue: "留空保持原有 Key",
+                      })
+                }
               />
             </div>
             <div className="space-y-2">

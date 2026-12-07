@@ -167,7 +167,7 @@ export function SkillCreationResultCard({
       <p className="my-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
         {t(
           "workbench.creation.invalidSkill",
-          "生成的 SKILL.md 缺少有效的 name 或 description，暂不能保存；请继续让智能体修正。"
+          "生成结果缺少有效的技能元数据，暂不能保存。请让智能体修正后重试。"
         )}
       </p>
     );

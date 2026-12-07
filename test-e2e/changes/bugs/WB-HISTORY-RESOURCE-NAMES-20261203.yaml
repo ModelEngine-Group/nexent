@@ -1,0 +1,42 @@
+schema_version: '1.0'
+change:
+  change_id: WB-HISTORY-RESOURCE-NAMES-20261203
+  change_type: bugfix
+  bug_id: WB-HISTORY-RESOURCE-NAMES-20261203
+  title: Restore mounted Workbench Agent names when reopening history
+  description: Reuse the authorized version preview to display names for saved Agent mounts before opening the Agent drawer.
+  observed_behavior: After the Agent catalog became lazy, saved Agent chips fall back to IDs on a fresh history entry.
+  expected_behavior: History entry, switching and reload display the authorized names of the mounted Agent versions without opening a drawer or writing the restored configuration.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: The history route journey checks the selected session and request counts without asserting saved Agent chip names. The lazy resource journey tests an empty session.
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-SIDEBAR, WB-CONTROLS]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [WB-RESOURCE-LAZY-D4-001]
+    added: []
+    modified: [CHAT-ROUTE-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Read the authorized name from the exact mounted Agent version and retain compatibility with a preview that lacks a name.
+    - Keep names scoped to the active conversation and ignore a preview from a departed conversation.
+    test_selectors:
+    - frontend/tests/workbench/ConversationRestore.test.ts
+    - frontend/tests/workbench/WorkbenchPageLifecycle.test.tsx
+    - test/backend/services/test_workbench_service_coverage.py
+    reason: Existing frontend restore and page lifecycle tests cover unit behavior and async isolation. Existing Python tests cover the authorized preview service. The browser route case proves chips appear without user interaction. No duplicate formal D1 is needed.
+  notes: >-
+    Baseline f603a55e8. See the Workbench history restoration sections in
+    nexent-doc/docs/Developing/chat-workbench-session-state/design.md.
+    Reuse the already authorized Agent preview. Knowledge names are covered
+    by the merged #4556 change. The separate unopened-catalog case
+    continues to verify empty sessions and on-demand candidate browsing.
+    The browser fixture supplies owned histories, authorized resource responses
+    and a per-case browser context. No model invocation or persisted writes.

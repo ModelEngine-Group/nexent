@@ -939,7 +939,6 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/invitations/${invitationCode}/check`,
   },
   monitoring: {
-    models: `${API_BASE_URL}/monitoring/models`,
     status: `${API_BASE_URL}/monitoring/status`,
   },
   notifications: {

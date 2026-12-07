@@ -33,7 +33,7 @@ import {
 } from "@/app/newchat/adapter/conversation-thread-list-adapter";
 import { applyComposerRunConfig } from "@/app/newchat/adapter/composer-run-config";
 import { useConversationResume } from "./hooks/useConversationResume";
-import { useConversationScopedState } from "./hooks/useConversationScopedState";
+import { useConversationScopedState } from "@/hooks/chat/useConversationScopedState";
 import { useCreationModeConfirmation } from "./hooks/useCreationModeConfirmation";
 import { CreationModeConfirmationContext } from "@/components/interaction/creation-mode-context";
 import { WorkbenchConversationLayout } from "./components/WorkbenchConversationLayout";
@@ -393,6 +393,8 @@ const HomeContent: FC = () => {
     : undefined;
   // A live thread keeps its UI state when the backend first assigns its ID.
   const scopeKey = activeThreadId ?? "";
+  const [restoredAgentNames, setRestoredAgentNames] =
+    useConversationScopedState<Record<string, string>>(scopeKey, {});
   const [knowledgeScope, setKnowledgeScope] =
     useConversationScopedState<ConversationKnowledgeScope | null>(
       scopeKey,
@@ -475,7 +477,7 @@ const HomeContent: FC = () => {
   // Read files at request time without notifying the runtime for every token.
   const getSkillDraftSnapshot = useCallback(
     () => ({
-      ...(buildSkillSavePayload(skillDraftRef.current) ?? {}),
+      ...(skillDraftRef.current.metadata ?? {}),
       files: Object.entries(skillDraftRef.current.files).map(
         ([path, content]) => ({
           path,
@@ -603,6 +605,7 @@ const HomeContent: FC = () => {
         if (conversation.workbench_config == null)
           standaloneCreatorIds.current.add(numericConversationId);
         else standaloneCreatorIds.current.delete(numericConversationId);
+        setRestoredAgentNames(restored.agentNames);
         dispatchWorkbench({
           type: "set-skill-names",
           names: restored.skillNames,
@@ -700,6 +703,7 @@ const HomeContent: FC = () => {
     resetNl2AgentFlow,
     onRestoreAgent,
     cacheKnowledge,
+    setRestoredAgentNames,
     setKnowledgeScope,
     setKnowledgePreview,
     t,
@@ -1560,15 +1564,23 @@ const HomeContent: FC = () => {
                 isCreating
                   ? undefined
                   : {
-                      agents: workbenchState.config.agent_mounts.map(({ agent_id }) => {
-                        const agent =
-                          agents.find(({ id }) => Number(id) === agent_id) ??
-                          (Number(selectedAgent?.id) === agent_id ? selectedAgent : null);
-                        return {
-                          id: agent_id,
-                          name: agent?.display_name || agent?.name || `#${agent_id}`,
-                        };
-                      }),
+                      agents: workbenchState.config.agent_mounts.map(
+                        ({ agent_id, version_no }) => {
+                          const agent =
+                            agents.find(({ id }) => Number(id) === agent_id) ??
+                            (Number(selectedAgent?.id) === agent_id
+                              ? selectedAgent
+                              : null);
+                          return {
+                            id: agent_id,
+                            name:
+                              restoredAgentNames[`${agent_id}:${version_no}`] ||
+                              agent?.display_name ||
+                              agent?.name ||
+                              `#${agent_id}`,
+                          };
+                        }
+                      ),
                       skills: workbenchState.config.skill_mounts.map(
                         ({ skill_id }) => ({
                           id: skill_id,
