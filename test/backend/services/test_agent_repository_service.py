@@ -258,6 +258,39 @@ def test_list_repository_listings_passes_agent_id_to_db():
     }
 
 
+def test_cross_tenant_mode_scopes_agent_review_listings_to_publisher_tenant(monkeypatch):
+    monkeypatch.setattr(ars, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    with patch_import_object_context(
+        ars, "list_agent_repository_summaries", return_value=[]
+    ) as mock_list:
+        ars.list_agent_repository_listings_impl(
+            "tenant_a", status="pending_review"
+        )
+        assert mock_list.call_args.kwargs["publisher_tenant_id"] == "tenant_a"
+
+        mock_list.reset_mock()
+        ars.list_agent_repository_listings_impl("tenant_a", status="shared")
+        assert mock_list.call_args.kwargs["publisher_tenant_id"] is None
+
+
+def test_cross_tenant_mode_hides_other_tenant_agent_review_detail(monkeypatch):
+    monkeypatch.setattr(ars, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    record = _listing_record(
+        42,
+        10,
+        datetime(2024, 1, 1),
+        status="pending_review",
+        publisher_tenant_id="tenant_b",
+    )
+    with patch_import_object_context(
+        ars, "get_agent_repository_by_id", return_value=record
+    ) as mock_get:
+        with pytest.raises(ValueError, match="Repository listing not found"):
+            ars.get_agent_repository_listing_detail_impl(42, "tenant_a")
+
+    mock_get.assert_called_once_with(42, None)
+
+
 def test_list_repository_listings_filters_by_search_before_pagination():
     records = [
         {

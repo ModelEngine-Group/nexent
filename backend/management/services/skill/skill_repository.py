@@ -1107,6 +1107,23 @@ def count_my_editable_skills_impl(
     return {"counts": _count_skills_by_ownership(skills, user_id)}
 
 
+_TENANT_SCOPED_REPOSITORY_STATUSES = frozenset(
+    {STATUS_NOT_SHARED, STATUS_PENDING_REVIEW, STATUS_REJECTED}
+)
+
+
+def _repository_publisher_scope(tenant_id: str, status: Optional[str]) -> str | None:
+    """Return the tenant scope for a repository query.
+
+    Cross-tenant repository mode only broadens visibility for approved
+    listings. Draft and review records remain private to their publisher
+    tenant, including when the caller omits a status filter.
+    """
+    if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY and status == STATUS_SHARED:
+        return None
+    return tenant_id
+
+
 def list_skill_repository_listings_impl(
     tenant_id: str,
     *,
@@ -1148,7 +1165,7 @@ def list_skill_repository_listings_impl(
         skill_ids = [int(skill_id) for skill_id in matched_ids]
 
     result = list_skill_repository_summaries(
-        publisher_tenant_id=(None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id),
+        publisher_tenant_id=_repository_publisher_scope(tenant_id, status),
         status=status,
         skill_id=skill_id,
         skill_ids=skill_ids,
@@ -1199,6 +1216,12 @@ def get_skill_repository_listing_detail_impl(
         None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id,
     )
     if not record:
+        raise ValueError(_REPOSITORY_LISTING_NOT_FOUND)
+    if (
+        ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
+        and record.get("status") in _TENANT_SCOPED_REPOSITORY_STATUSES
+        and str(record.get("publisher_tenant_id")) != str(tenant_id)
+    ):
         raise ValueError(_REPOSITORY_LISTING_NOT_FOUND)
 
     return _to_detail_item(record)

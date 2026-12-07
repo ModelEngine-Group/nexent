@@ -1106,6 +1106,40 @@ def test_repository_list_and_detail_success():
     _user_tenant_db_mock.get_user_tenant_by_user_id.assert_not_called()
 
 
+def test_cross_tenant_mode_scopes_skill_review_listings_to_publisher_tenant(monkeypatch):
+    monkeypatch.setattr(srs, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    _skill_repo_db_mock.list_skill_repository_summaries.return_value = {
+        "items": [],
+        "pagination": {"total": 0},
+    }
+
+    srs.list_skill_repository_listings_impl(
+        "tenant-1", user_id="user-1", status="pending_review"
+    )
+    assert _skill_repo_db_mock.list_skill_repository_summaries.call_args.kwargs[
+        "publisher_tenant_id"
+    ] == "tenant-1"
+
+    _skill_repo_db_mock.list_skill_repository_summaries.reset_mock()
+    srs.list_skill_repository_listings_impl(
+        "tenant-1", user_id="user-1", status="shared"
+    )
+    assert _skill_repo_db_mock.list_skill_repository_summaries.call_args.kwargs[
+        "publisher_tenant_id"
+    ] is None
+
+
+def test_cross_tenant_mode_hides_other_tenant_skill_review_detail(monkeypatch):
+    monkeypatch.setattr(srs, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    _skill_repo_db_mock.get_skill_repository_by_id_and_publisher.return_value = {
+        **_repository_record(status="pending_review"),
+        "publisher_tenant_id": "tenant-2",
+    }
+
+    with pytest.raises(ValueError, match="Repository listing not found"):
+        srs.get_skill_repository_listing_detail_impl(1, "tenant-1")
+
+
 def test_repository_list_does_not_grant_take_down_to_regular_user():
     _skill_repo_db_mock.list_skill_repository_summaries.return_value = {
         "items": [_repository_record(status="shared")],

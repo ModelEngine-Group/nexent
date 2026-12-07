@@ -110,6 +110,18 @@ def _filter_agent_ids_by_tag_predicates(
     )
 
 
+_TENANT_SCOPED_REPOSITORY_STATUSES = frozenset(
+    {STATUS_NOT_SHARED, STATUS_PENDING_REVIEW, STATUS_REJECTED}
+)
+
+
+def _repository_publisher_scope(tenant_id: str, status: Optional[str]) -> str | None:
+    """Return the tenant scope for an agent repository query."""
+    if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY and status == STATUS_SHARED:
+        return None
+    return tenant_id
+
+
 def list_agent_repository_listings_impl(
     tenant_id: str,
     *,
@@ -130,7 +142,7 @@ def list_agent_repository_listings_impl(
             f"{', '.join(sorted(VALID_REPOSITORY_STATUSES))}"
         )
     records = list_agent_repository_summaries(
-        publisher_tenant_id=(None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id),
+        publisher_tenant_id=_repository_publisher_scope(tenant_id, status),
         status=status,
         agent_id=agent_id,
     )
@@ -230,7 +242,9 @@ def list_agent_repository_tag_stats_impl(tenant_id: str) -> List[Dict[str, Any]]
     """Return shared repository tags and their listing counts for one tenant."""
     counts: Dict[str, int] = {}
     for record in list_agent_repository_summaries(
-        publisher_tenant_id=(None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id),
+        publisher_tenant_id=(
+            None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id
+        ),
         status=STATUS_SHARED,
     ):
         for raw_tag in record.get("tags") or []:
@@ -593,6 +607,12 @@ def get_agent_repository_listing_detail_impl(
             SYSTEM_TENANT_ID,
         )
     if not record:
+        raise ValueError("Repository listing not found")
+    if (
+        ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
+        and record.get("status") in _TENANT_SCOPED_REPOSITORY_STATUSES
+        and str(record.get("publisher_tenant_id")) != str(tenant_id)
+    ):
         raise ValueError("Repository listing not found")
     enrich_repository_identities([record], "agent")
     root_agent = _extract_root_agent_from_snapshot(record.get("agent_info_json"))
