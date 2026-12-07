@@ -4,6 +4,7 @@
 
 import json
 import logging
+from bisect import insort
 from typing import Any, Dict, Optional
 
 from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
@@ -269,6 +270,8 @@ class AssistantMessageProjection:
         self.search_records: list[dict[str, Any]] = []
         self.image_urls: list[str] = []
         self._seen_images: set[str] = set()
+        self._summary_display_slots: dict[str, int] = {}
+        self._accepted_summary_displays: set[str] = set()
         self.automation_proposals: list[dict[str, int]] = []
         self.final_answer_content = ""
 
@@ -284,6 +287,11 @@ class AssistantMessageProjection:
                     self.current_unit = None
                 if not has_body:
                     return chunk, data
+
+            if self.persist_units and kind == "history_summary":
+                unit_index = self._buffer_history_summary(content, data)
+                data["unit_index"] = self.next_unit_index if unit_index is None else unit_index
+                return json.dumps(data), data
 
             mergeable = kind in self._MERGEABLE_TYPES
             continuation = is_stream_unit_continuation(self.current_unit, mergeable, kind, data)
@@ -325,7 +333,35 @@ class AssistantMessageProjection:
         self._buffer_unit("execution_result", json.dumps(content, ensure_ascii=False), payload, False)
         return self.units[-1]
 
-    def _buffer_unit(self, kind, content, data, mergeable):
+    def _buffer_history_summary(self, content, data):
+        self.current_unit = None
+        try:
+            summary = json.loads(content)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(summary, dict) or summary.get("display_scope") not in {"run", "turn_start"}:
+            return None
+        display_id = summary.get("display_id")
+        if not isinstance(display_id, str) or display_id in self._accepted_summary_displays:
+            return None
+
+        status = summary.get("status")
+        if status == "compacting":
+            if display_id not in self._summary_display_slots:
+                self._summary_display_slots[display_id] = self.next_unit_index
+                self.next_unit_index += 1
+            return self._summary_display_slots[display_id]
+        if status == "idle":
+            return self._summary_display_slots.pop(display_id, None)
+        if status == "accepted":
+            self._accepted_summary_displays.add(display_id)
+            # The live card replaces its progress indicator even when answer text arrived first.
+            unit_index = self._summary_display_slots.pop(display_id, None)
+            self._buffer_unit("history_summary_display", content, data, False, unit_index=unit_index)
+            return self.current_unit["unit_index"]
+        return None
+
+    def _buffer_unit(self, kind, content, data, mergeable, *, unit_index=None):
         if kind == "final_answer":
             self.final_answer_content = content
         if kind == "picture_web":
@@ -335,22 +371,6 @@ class AssistantMessageProjection:
             self.current_unit = None
             self.next_unit_index += 1
             return
-        if kind == "history_summary":
-            self.current_unit = None
-            try:
-                summary = json.loads(content)
-            except (TypeError, ValueError):
-                return
-            if (not isinstance(summary, dict) or summary.get("status") != "accepted"
-                    or summary.get("display_scope") not in {"run", "turn_start"}
-                    or not isinstance(summary.get("display_id"), str)):
-                # Checkpoints persist separately and progress is transient.
-                return
-            if any(unit["type"] == "history_summary_display" and
-                   json.loads(unit["content"]).get("display_id") == summary["display_id"]
-                   for unit in self.units):
-                return
-            kind = "history_summary_display"
         if kind == "search_content_placeholder":
             return
 
@@ -358,7 +378,7 @@ class AssistantMessageProjection:
         unit = {
             "type": kind,
             "content": persisted_content,
-            "unit_index": self.next_unit_index,
+            "unit_index": self.next_unit_index if unit_index is None else unit_index,
             "unit_type": kind,
             "unit_content": persisted_content,
             "tool_call_id": data.get("tool_call_id"),
@@ -369,15 +389,18 @@ class AssistantMessageProjection:
         }
         if mergeable:
             unit.update(_content_fragments=[persisted_content], content="", unit_content="")
-        self.units.append(unit)
+        if unit_index is None:
+            self.units.append(unit)
+            self.next_unit_index += 1
+        else:
+            insort(self.units, unit, key=lambda item: item["unit_index"])
         self.current_unit = unit
         if kind == "automation_proposal":
             try:
                 proposal_id = int(json.loads(persisted_content)["proposal_id"])
-                self.automation_proposals.append({"unit_index": self.next_unit_index, "proposal_id": proposal_id})
+                self.automation_proposals.append({"unit_index": unit["unit_index"], "proposal_id": proposal_id})
             except (KeyError, TypeError, ValueError):
                 logger.warning("Invalid persisted automation proposal event payload")
-        self.next_unit_index += 1
 
     def _buffer_images(self, content):
         try:

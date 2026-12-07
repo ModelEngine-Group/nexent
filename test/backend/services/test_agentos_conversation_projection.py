@@ -36,6 +36,26 @@ def test_only_accepted_summary_cards_persist_once_in_conversation_projection():
     ]
 
 
+@pytest.mark.parametrize("status", ["accepted", "idle"])
+def test_summary_keeps_progress_position_in_persisted_assistant_units(status):
+    projection = AssistantMessageProjection(persist_units=True, next_unit_index=4)
+
+    def summary(phase):
+        return projection.project(json.dumps({
+            "type": "history_summary",
+            "content": json.dumps({"status": phase, "display_scope": "run", "display_id": "recovery:a"}),
+        }))[1]["unit_index"]
+
+    progress_index = summary("compacting")
+    projection.project(json.dumps({"type": "final_answer", "content": "Text already streamed"}))
+    assert summary(status) == progress_index
+
+    expected = [("final_answer", 5)]
+    if status == "accepted":
+        expected.insert(0, ("history_summary_display", 4))
+    assert [(unit["type"], unit["unit_index"]) for unit in projection.units] == expected
+
+
 def event(index, kind, value):
     return f"id: {REFERENCE.run_id}:{index}\nevent: {kind}\ndata: {value}\n\n".encode()
 

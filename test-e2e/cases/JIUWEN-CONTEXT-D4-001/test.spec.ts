@@ -55,9 +55,17 @@ journey("JIUWEN-CONTEXT-D4-001", async ({ page, contract, expect }) => {
         message:[...cards.map((card,unit_index)=>({
           type:"history_summary_display",content:JSON.stringify(card),unit_index,
         })),{type:"final_answer",content:answer,unit_index:cards.length}]});
-      const events=[{type:"agent_new_run",content:request.query},...cards.map(card=>({
-        type:"history_summary",content:JSON.stringify(card),
-      })),{type:"final_answer",content:answer},{type:"agent_finish",content:""}];
+      const summaryEvent = (payload: object) => ({ type: "history_summary", content: JSON.stringify(payload) });
+      const events = [
+        { type: "agent_new_run", content: request.query },
+        ...(cards.length ? [
+          summaryEvent(previousSummary),
+          summaryEvent({ ...currentSummary, status: "compacting", summary: undefined }),
+        ] : []),
+        { type: "final_answer", content: answer },
+        ...(cards.length ? [summaryEvent(currentSummary)] : []),
+        { type: "agent_finish", content: "" },
+      ];
       return route.fulfill({status:200,contentType:"text/event-stream",headers:{conversation_id:"101"},
         body:events.map(value=>`data: ${JSON.stringify(value)}\n\n`).join("")});
     }
