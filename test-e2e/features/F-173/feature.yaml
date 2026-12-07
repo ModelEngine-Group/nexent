@@ -38,6 +38,8 @@ feature:
     description: Nginx 的访问日志和错误日志中的 4xx、5xx 请求记录均显示站点相对路径。路径中的分享令牌和邀请码使用固定占位符，会话 ID、资源 ID 和附件名等普通值保留。日志省略查询参数和认证头。
   - rule_id: F-173-RULE-13
     description: Web 的 crond 诊断及日志轮转任务输出仅写入持久化文件 nexent_web_crond.log。该文件使用 Web 的日志轮转参数独立轮转，替换容器后可继续读取记录和归档。
+  - rule_id: F-173-RULE-14
+    description: Web 使用固定的内置 Nginx 配置，并从只读目录加载可选的站点转发片段。Compose 使用宿主机目录，Helm 使用同命名空间的 nexent-web-routes ConfigMap。自定义 location 使用站点相对路径及 Nginx 原生匹配顺序，可通过配置校验后重载。
   required_test_stages: []
   source:
     notes: Migrated from V5 01_代码功能清单 without changing the functional description.

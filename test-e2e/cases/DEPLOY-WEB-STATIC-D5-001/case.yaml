@@ -4,8 +4,8 @@ module: V5-BASELINE
 case:
   case_id: DEPLOY-WEB-STATIC-D5-001
   feature_id: F-173
-  business_rule_ids: [F-173-RULE-09, F-173-RULE-10, F-173-RULE-11, F-173-RULE-12, F-173-RULE-13]
-  requirement_ids: [WEB-NGINX-STATIC-20261202, WEB-HELM-LOG-PERSISTENCE-20261203, WEB-ERROR-LOG-PERSISTENCE-20261203, WEB-ACCESS-LOG-PATH-20261204, WEB-CROND-LOG-20261204]
+  business_rule_ids: [F-173-RULE-09, F-173-RULE-10, F-173-RULE-11, F-173-RULE-12, F-173-RULE-13, F-173-RULE-14]
+  requirement_ids: [WEB-NGINX-STATIC-20261202, WEB-HELM-LOG-PERSISTENCE-20261203, WEB-ERROR-LOG-PERSISTENCE-20261203, WEB-ACCESS-LOG-PATH-20261204, WEB-CROND-LOG-20261204, WEB-CUSTOM-NGINX-ROUTES-20261207]
   title: 使用当前离线包部署 Web，在 3000 端口验证单一协议
   type: DEPLOYMENT
   priority: P0
@@ -45,6 +45,9 @@ case:
   - order: 8
     action: 启动挂载临时日志目录的候选镜像，轮转 crond 日志，使临时容器内一个轮转配置不可用，等待真实定时任务执行，再用同一日志目录创建新容器。
     expected: crond 启动记录进入归档，轮转后的文件写入 crond 调度记录及任务错误。容器控制台没有这些记录，新容器可以读取旧记录和归档。
+  - order: 9
+    action: 在根路径和子路径启动挂载空路由目录的候选镜像，配置隔离上游并校验重载。请求新增路径和与内置 API 重叠的路径，再写入重复 location 并校验。
+    expected: 空目录时内置路径可用。新增路径可代理到上游并保留查询参数，重叠规则按 Nginx 优先级命中。重复 location 校验失败，已加载规则继续提供服务。
   expected_results:
   - 当前离线包可在无 Nexent 实例的环境下完成安装和重复部署。Docker 安装与协议切换期间未发生公共镜像拉取。
   - 一个 Nginx Web 服务在容器和公开地址的 3000 端口提供所选协议，探针协议匹配，独立 Gateway 可用。
@@ -54,11 +57,13 @@ case:
   - 根路径和子路径产生一致的脱敏路径字段。
   - HTTP 错误记录保留对应的脱敏路径及状态码。
   - 持久目录中的 nexent_web_crond.log 独立轮转并在替换容器后保留。
+  - 站点转发配置可通过只读挂载添加，支持预检和重载，重载不需要重建容器。
   forbidden_side_effects:
   - 删除或修改测试以外的实例、命名空间、证书或数据卷，或留下属于本次测试的运行实例。
   - 同时对外提供 HTTP 和 HTTPS，另开备用 Web 端口，证书故障时返回有效的明文页面或自动重定向。
   - 将请求 ID、测试请求中的分享令牌、邀请码、查询参数或认证头写入访问日志或错误日志中的 HTTP 记录。
   - 将 crond 诊断或轮转任务输出写入容器标准输出或标准错误。
+  - 校验失败后替换运行中的转发规则。
   acceptance:
   - id: AC-01
     description: 验证单 Nginx 服务、固定 3000 的协议互斥、WebSocket、探针、协议切换和证书处理。
@@ -90,6 +95,11 @@ case:
     steps: [8]
     expected_results: [8]
     forbidden_side_effects: [1, 4]
+  - id: AC-11
+    description: 验证可选转发片段的挂载、站点相对路径、匹配顺序及校验后重载。
+    steps: [9]
+    expected_results: [9]
+    forbidden_side_effects: [1, 5]
   risk_type: DEPLOYMENT
   risk: 离线交付缺少镜像、端口或探针配置错误、证书未生效。
   condition: [环境只属于本次测试且无法访问公共镜像仓库。]

@@ -66,6 +66,9 @@ spec:
           volumeMounts:
             - name: nexent-logs
               mountPath: /mnt/nexent-data/logs
+            - name: nexent-web-routes
+              mountPath: /etc/nexent-web/routes.d
+              readOnly: true
 {{- if $tls }}
             - name: tls
               mountPath: /etc/nginx/ssl
@@ -105,6 +108,10 @@ spec:
         - name: nexent-logs
           persistentVolumeClaim:
             claimName: {{ default "nexent-logs" $logsStorage.existingClaim }}
+        - name: nexent-web-routes
+          configMap:
+            name: nexent-web-routes
+            optional: true
 {{- if $tls }}
         - name: tls
           secret:

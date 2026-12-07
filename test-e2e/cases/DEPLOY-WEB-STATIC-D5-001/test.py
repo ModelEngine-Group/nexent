@@ -295,6 +295,94 @@ def test_candidate_image_persists_error_log(tmp_path, mode):
     })
 
 
+@pytest.mark.parametrize("prefix", ["", "/team/web"], ids=["root", "subpath"])
+def test_candidate_image_custom_routes(tmp_path, prefix):
+    image = os.environ.get("NEXENT_WEB_D5_IMAGE", "").strip()
+    if not image or not shutil.which("docker"):
+        raise AssetDependencyError("deployment", "web_static_image", CASE_ID,
+                                   detail="Set NEXENT_WEB_D5_IMAGE to the loaded candidate Web image")
+    image_id = run("docker", "image", "inspect", image, "--format", "{{.Id}}").strip()
+    network_name = "nexent-d5-routes-" + uuid4().hex
+    label = "nexent.d5=" + network_name
+    fixture = tmp_path / "upstream.conf"
+    fixture.write_text('events {}\nhttp { server { listen 8080;\n'
+                       'location / { return 200 "$request_uri|$http_cookie|$http_authorization"; }\n'
+                       '} }\n')
+    routes = tmp_path / "routes.d"
+    routes.mkdir()
+    fragment = routes / "reports.conf"
+
+    network = run("docker", "network", "create", "--label", label, network_name).strip()
+    containers = []
+    try:
+        containers.append(run("docker", "run", "-d", "--network", network, "--network-alias", "reports",
+                              "--label", label, "-v", f"{fixture}:/tmp/upstream.conf:ro", "--entrypoint", "nginx",
+                              image_id, "-c", "/tmp/upstream.conf", "-g", "daemon off;").strip())
+        web = run("docker", "run", "-d", "--network", network, "--label", label, "-p", "127.0.0.1::3000",
+                  "--add-host", "nexent-gateway:127.0.0.1", "--add-host", "nexent-minio:127.0.0.1",
+                  "-e", "NEXT_PUBLIC_BASE_PATH=" + prefix, "-v", f"{routes}:/etc/nexent-web/routes.d:ro",
+                  image_id).strip()
+        containers.append(web)
+        origin = "http://" + run("docker", "port", web, "3000/tcp").strip()
+        route_url = origin + prefix + "/reports/summary?year=2026"
+        overlapping_url = origin + prefix + "/api/conversation/list"
+        headers = {"Cookie": "session=fixture-cookie", "Authorization": "Bearer fixture-authorization"}
+
+        def reload_nginx():
+            return subprocess.run(["docker", "exec", web, "sh", "-c", "nginx -t && nginx -s reload"],
+                                  capture_output=True, text=True, timeout=10)
+
+        with httpx.Client(trust_env=False, timeout=1) as client:
+            def ready():
+                try:
+                    return client.get(origin + "/healthz").status_code == 200
+                except httpx.RequestError:
+                    return False
+
+            eventually(ready, seconds=10)
+            page = client.get(origin + prefix + "/zh/newchat")
+            assert page.status_code == 200 and "text/html" in page.headers["content-type"]
+            assert client.get(origin + prefix + "/api/frontend-config").status_code == 200
+            assert client.get(overlapping_url).status_code == 502
+            assert client.get(route_url).status_code == 404
+
+            fragment.write_text('location /reports/ {\n'
+                                '    proxy_pass http://reports:8080/;\n'
+                                '    proxy_set_header Host $proxy_host;\n'
+                                '    proxy_set_header Cookie "";\n'
+                                '    proxy_set_header Authorization "";\n'
+                                '}\n'
+                                'location = /api/conversation/list { return 204; }\n')
+            reloaded = reload_nginx()
+            assert reloaded.returncode == 0, reloaded.stderr
+            eventually(lambda: client.get(overlapping_url).status_code == 204, seconds=5)
+            routed = client.get(route_url, headers=headers)
+            assert routed.status_code == 200 and routed.text == "/summary?year=2026||"
+            if prefix:
+                assert client.get(origin + "/reports/summary").status_code == 404
+
+            fragment.write_text('location /reports/ { proxy_pass http://reports:8080/v2/; }\n')
+            reloaded = reload_nginx()
+            assert reloaded.returncode == 0, reloaded.stderr
+            eventually(lambda: client.get(route_url).text == "/v2/summary?year=2026||", seconds=5)
+            assert client.get(overlapping_url).status_code == 502
+
+            (routes / "duplicate.conf").write_text('location /reports/ { return 500; }\n')
+            failed = reload_nginx()
+            assert failed.returncode != 0 and "duplicate location" in failed.stderr
+            assert client.get(route_url).text == "/v2/summary?year=2026||"
+            assert client.get(origin + "/healthz").status_code == 200
+    finally:
+        if containers:
+            run("docker", "rm", "-f", *containers)
+        run("docker", "network", "rm", network)
+        assert not run("docker", "ps", "-aq", "--filter", "label=" + label).strip()
+        assert not run("docker", "network", "ls", "-q", "--filter", "label=" + label).strip()
+    write_case_evidence(f"web-custom-routes-{'subpath' if prefix else 'root'}", {
+        "image_id": image_id, "prefix": prefix, "reload_verified": True, "cleanup_verified": True,
+    })
+
+
 def test_candidate_image_persists_crond_log(tmp_path):
     image = os.environ.get("NEXENT_WEB_D5_IMAGE", "").strip()
     if not image or not shutil.which("docker"):

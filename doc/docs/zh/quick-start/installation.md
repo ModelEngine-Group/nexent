@@ -114,6 +114,28 @@ bash deploy.sh docker --defaults --https-mode custom --https-cert-file /path/to/
 
 部署成功后，非敏感部署选项会保存到 `deploy/docker/deploy.options`。`--defaults` 会优先复用该文件；文件不存在时使用内置默认值。下次交互部署时可选择复用本地配置或重新全量配置。
 
+#### 自定义 Web 转发
+
+使用支持自定义路由的 Web 镜像和 Compose 文件部署后，将 Nginx 片段放到宿主机的 `${ROOT_DIR}/nginx/routes.d/`，文件名以 `.conf` 结尾。Web 容器以只读方式挂载整个目录，并在已有 `server` 块内加载这些文件。部署脚本会创建这个目录。直接使用 Compose 时，可先手动创建目录。
+
+例如，将下面的配置保存为 `reports.conf`：
+
+```nginx
+location /reports/ {
+    proxy_pass http://reports:8080/;
+    proxy_set_header Host $proxy_host;
+    proxy_set_header Cookie "";
+    proxy_set_header Authorization "";
+}
+```
+
+`reports` 必须能从 Web 容器解析并访问。请求 `/reports/summary?year=2026` 会转发为 `/summary?year=2026`。部署前缀为 `/team/web` 时，访问 `/team/web/reports/`，片段里依然写 `/reports/`。路由重叠时遵循 Nginx 的 `location` 匹配顺序。
+
+保存片段后，先校验再重载。校验失败时，Nginx 继续使用已加载的配置。
+
+```bash
+docker exec nexent-web nginx -t && docker exec nexent-web nginx -s reload
+```
 
 #### 首次安装的管理员密码
 

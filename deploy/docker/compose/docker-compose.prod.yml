@@ -258,6 +258,7 @@ services:
       - "3000:3000"
     volumes:
       - ${ROOT_DIR}/nginx/ssl:/etc/nginx/ssl:ro
+      - ${ROOT_DIR}/nginx/routes.d:/etc/nexent-web/routes.d:ro
       - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
     environment:
       TZ: "${TZ:-Asia/Shanghai}"

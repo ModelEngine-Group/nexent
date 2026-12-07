@@ -115,6 +115,29 @@ bash deploy.sh docker --defaults --https-mode custom --https-cert-file /path/to/
 
 After a successful deployment, non-sensitive choices are saved to `deploy/docker/deploy.options`. `--defaults` reuses that file when it exists, otherwise it uses built-in defaults. The next interactive deployment can reuse the local config or run a full reconfiguration.
 
+#### Custom Web routes
+
+Deploy with a Web image and Compose file that support custom routes. Place Nginx `.conf` fragments in `${ROOT_DIR}/nginx/routes.d/` on the host. The Web container mounts the directory read-only and includes the files in its existing `server` block. The deployment script creates the directory. Create it on the host when using Compose directly.
+
+Save this example as `reports.conf`.
+
+```nginx
+location /reports/ {
+    proxy_pass http://reports:8080/;
+    proxy_set_header Host $proxy_host;
+    proxy_set_header Cookie "";
+    proxy_set_header Authorization "";
+}
+```
+
+The Web container must be able to resolve and reach `reports`. Nginx forwards `/reports/summary?year=2026` as `/summary?year=2026`. With a deployment prefix of `/team/web`, clients use `/team/web/reports/` and the fragment still uses `/reports/`. Nginx applies its standard `location` precedence to overlapping routes.
+
+Validate the configuration before reloading it. A failed validation leaves the loaded rules active.
+
+```bash
+docker exec nexent-web nginx -t && docker exec nexent-web nginx -s reload
+```
+
 #### Administrator password for a fresh installation
 
 Installing the full application creates the super administrator account `suadmin@nexent.com`. To set its password before the first installation, set `NEXENT_SUPER_ADMIN_PASSWORD` in `deploy/env/.env`. The default is `Nexent@123`. The installer displays the password in the terminal after it creates the account automatically. When you run an offline package with `--config`, it prompts you to enter and confirm the password and hides your input.

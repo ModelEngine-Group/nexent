@@ -16,6 +16,7 @@ ARG APK_MIRROR
 ENV TZ=Asia/Shanghai
 RUN if [ "$APK_MIRROR" = tsinghua ]; then sed -i 's|dl-cdn.alpinelinux.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apk/repositories; fi && \
     apk add --no-cache bash curl jq tzdata openssl logrotate vim && \
+    mkdir -p /etc/nexent-web/routes.d && \
     ln -sf /run/nexent-web/site.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder /site /opt/web
 COPY --from=builder /web-metadata /etc/nexent-web/build

@@ -169,6 +169,25 @@ bash deploy.sh k8s --defaults --https-mode custom \
 
 使用 `suadmin@nexent.com` 和首次部署时设置的密码登录，在 **租户资源** 中创建租户和租户管理员。再使用租户管理员账号登录并配置模型或智能体，详见[用户指南](../user-guide/home-page)。
 
+### 自定义 Web 转发
+
+部署支持自定义路由的 Web 镜像和 Helm Chart 后，在 Web 所在命名空间创建 `nexent-web-routes` ConfigMap。每份 `.conf` 文件对应一个键，并只读挂载到 Web Pod 中的 `/etc/nexent-web/routes.d/`。片段使用和 [Docker 安装](installation.md#自定义-web-转发) 相同的语法。`proxy_pass` 的上游可以填写 Web Pod 能访问的 Kubernetes Service 地址。
+
+把所有片段放在本地 `routes.d/`，将示例中的 `nexent` 替换为实际命名空间。
+
+```bash
+kubectl -n nexent create configmap nexent-web-routes \
+  --from-file=./routes.d --dry-run=client -o yaml | kubectl -n nexent apply -f -
+```
+
+等配置同步到各 Web Pod 后，逐个校验并重载。可以先用 `kubectl exec` 查看 Pod 中的文件，确认内容与 ConfigMap 一致。某个 Pod 校验失败时，该 Pod 继续使用已加载的配置。
+
+```bash
+for pod in $(kubectl -n nexent get pods -l app=nexent-web -o name); do
+  kubectl -n nexent exec "$pod" -- sh -ec 'nginx -t && nginx -s reload' || break
+done
+```
+
 ## 🏗️ 服务架构
 
 Nexent 采用微服务架构，通过 Helm Chart 进行部署：

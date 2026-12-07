@@ -868,6 +868,13 @@ def test_web_exposes_one_port_and_matching_probes(chart_dirs, mode, scheme):
     assert deployment["strategy"] == {"type": "Recreate"}
     web = deployment["template"]["spec"]["containers"][0]
     assert [entry["containerPort"] for entry in web["ports"]] == [3000]
+    assert {
+        "name": "nexent-web-routes", "mountPath": "/etc/nexent-web/routes.d", "readOnly": True,
+    } in web["volumeMounts"]
+    assert {
+        "name": "nexent-web-routes", "configMap": {"name": "nexent-web-routes", "optional": True},
+    } in deployment["template"]["spec"]["volumes"]
+    assert ("ConfigMap", "nexent-web-routes") not in resources
     for probe in ("startupProbe", "livenessProbe", "readinessProbe"):
         assert web[probe]["httpGet"] == {"path": "/healthz", "port": 3000, "scheme": scheme}
     assert (("Secret", "nexent-web-tls") in resources) == (scheme == "HTTPS")

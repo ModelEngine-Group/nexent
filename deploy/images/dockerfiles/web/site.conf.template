@@ -163,4 +163,6 @@ server {
         if ($nexent_localized_page) { rewrite ^ /index.html last; }
         try_files $uri =404;
     }
+
+    include /etc/nexent-web/routes.d/*.conf;
 }

@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 
 WEB = Path(__file__).resolve().parents[3] / "deploy/images/dockerfiles/web"
@@ -76,6 +77,19 @@ def test_unsafe_runtime_prefix_is_rejected_before_rendering(render, tmp_path, pr
         render(NEXT_PUBLIC_BASE_PATH=prefix)
     assert "Invalid NEXT_PUBLIC_BASE_PATH" in failure.value.stderr
     assert not (tmp_path / "run/site.conf").exists()
+
+
+@pytest.mark.parametrize("prefix", ["", "/team/web"])
+def test_custom_routes_are_included_in_the_web_server(render, prefix):
+    conf = render(NEXT_PUBLIC_BASE_PATH=prefix)
+    assert conf.endswith("    include /etc/nexent-web/routes.d/*.conf;\n}\n")
+
+
+@pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
+def test_compose_mounts_custom_routes_read_only(filename):
+    compose = WEB.parents[2] / "docker/compose" / filename
+    services = yaml.safe_load(compose.read_text())["services"]
+    assert "${ROOT_DIR}/nginx/routes.d:/etc/nexent-web/routes.d:ro" in services["nexent-web"]["volumes"]
 
 
 def test_northbound_routes_use_fixed_gateway(render):

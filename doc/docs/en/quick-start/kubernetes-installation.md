@@ -169,6 +169,25 @@ bash deploy.sh k8s --defaults --https-mode custom \
 
 Sign in as `suadmin@nexent.com` with the password set during the first deployment. Under **Tenant Resources**, create a tenant and its administrator. Sign in as the tenant administrator to configure models or agents. See the [User Guide](../user-guide/home-page).
 
+### Custom Web routes
+
+Deploy with a Web image and Helm chart that support custom routes. Create a ConfigMap named `nexent-web-routes` in the Web namespace. Each `.conf` file is a ConfigMap key, mounted read-only under `/etc/nexent-web/routes.d/` in the Web Pod. Use the [same fragment syntax as Docker](installation.md#custom-web-routes) and point `proxy_pass` at a Kubernetes Service reachable from the Web Pod.
+
+Put all fragments in a local `routes.d/` directory. Replace `nexent` with the Web namespace.
+
+```bash
+kubectl -n nexent create configmap nexent-web-routes \
+  --from-file=./routes.d --dry-run=client -o yaml | kubectl -n nexent apply -f -
+```
+
+Wait for the mounted files to match the ConfigMap in each Web Pod. Use `kubectl exec` to inspect the files, then validate and reload each Pod. A Pod that fails validation keeps its loaded configuration.
+
+```bash
+for pod in $(kubectl -n nexent get pods -l app=nexent-web -o name); do
+  kubectl -n nexent exec "$pod" -- sh -ec 'nginx -t && nginx -s reload' || break
+done
+```
+
 ## 🏗️ Service Architecture
 
 Helm charts deploy the following Nexent services.

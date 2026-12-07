@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-CUSTOM-NGINX-ROUTES-20261207
+  change_type: requirement
+  requirement_id: WEB-CUSTOM-NGINX-ROUTES-20261207
+  title: 通过部署挂载扩展 Web Nginx 路由
+  description: Compose 和 Helm 将自定义站点转发片段只读挂载，由 Nginx 按原生匹配顺序加载，支持校验后重载。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-173]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [DEPLOY-WEB-STATIC-D5-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    reason: 配置测试验证 Compose 和 Helm 的挂载契约，D5 验证实际路由匹配与重载。
+    behaviors:
+    - Nginx 站点读取固定目录下的配置片段，根路径和子路径使用同一个入口。
+    - 开发和生产 Compose 挂载同一宿主机目录，Helm 挂载同命名空间内的可选 ConfigMap，挂载均为只读。
+    test_selectors:
+    - test/backend/deploy/test_web_config.py::test_custom_routes_are_included_in_the_web_server
+    - test/backend/deploy/test_web_config.py::test_compose_mounts_custom_routes_read_only
+  notes: SPEC deploy-nginx-static-web AC-11。另运行 test/deploy/test_k8s_helm.py 的 test_web_exposes_one_port_and_matching_probes 核对 Helm 挂载。候选镜像用例自建临时目录、网络和两个容器，结束后验证清理。

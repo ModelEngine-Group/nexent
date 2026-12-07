@@ -1963,8 +1963,9 @@ main_deploy() {
     deployment_run_logged deployment_upgrade_local_accounts docker || exit 1
   fi
 
-  # Prepare TLS before starting the Web service.
+  # Prepare optional route fragments and TLS before starting the Web service.
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
+    mkdir -p "$ROOT_DIR/nginx/routes.d" || exit 1
     deployment_https_prepare || exit 1
     export NEXENT_HTTPS_MODE="$DEPLOYMENT_HTTPS_MODE"
     # Compose recreates Web when its mounted certificate changes.
