@@ -1745,6 +1745,7 @@ export const updateSkill = async (
     group_ids?: number[];
     ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
     files?: Array<{ path: string; content: string }>;
+    deleted_files?: string[];
   },
   tenantId?: string | null
 ) => {
@@ -1764,6 +1765,8 @@ export const updateSkill = async (
     if (skillData.ingroup_permission !== undefined)
       requestBody.ingroup_permission = skillData.ingroup_permission;
     if (skillData.files !== undefined) requestBody.files = skillData.files;
+    if (skillData.deleted_files !== undefined)
+      requestBody.deleted_files = skillData.deleted_files;
 
     const url = tenantId
       ? `${API_ENDPOINTS.skills.update(skillName)}?tenant_id=${encodeURIComponent(tenantId)}`
@@ -1812,6 +1815,7 @@ export const updateSkillById = async (
     group_ids?: number[];
     ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
     files?: Array<{ path: string; content: string }>;
+    deleted_files?: string[];
   },
   tenantId?: string | null
 ) => {
@@ -1832,6 +1836,8 @@ export const updateSkillById = async (
     if (skillData.ingroup_permission !== undefined)
       requestBody.ingroup_permission = skillData.ingroup_permission;
     if (skillData.files !== undefined) requestBody.files = skillData.files;
+    if (skillData.deleted_files !== undefined)
+      requestBody.deleted_files = skillData.deleted_files;
 
     const url = tenantId
       ? `${API_ENDPOINTS.skills.updateById(skillId)}?tenant_id=${encodeURIComponent(tenantId)}`

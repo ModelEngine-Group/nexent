@@ -196,6 +196,7 @@ class MockSkillUpdateRequest(BaseModel):
     config_schemas: Optional[Dict[str, Any]] = None
     config_values: Optional[Dict[str, Any]] = None
     files: Optional[List[MockSkillFileData]] = None
+    deleted_files: Optional[List[str]] = None
     group_ids: Optional[List[int]] = None
     ingroup_permission: Optional[str] = None
 
@@ -3224,6 +3225,13 @@ class TestSkillAppCoverageGaps:
             "description": "description",
             "tags": ["tag"],
             "files": [{"path": "README.md", "content": "content"}],
+        }
+
+    def test_build_skill_update_data_includes_deleted_files(self):
+        request = skill_app.SkillUpdateRequest(deleted_files=["remove.txt"])
+
+        assert skill_app._build_skill_update_data(request) == {
+            "deleted_files": ["remove.txt"],
         }
 
     def test_build_skill_update_data_includes_all_supported_fields(self):

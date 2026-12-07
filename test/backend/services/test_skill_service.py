@@ -6134,6 +6134,59 @@ class TestSkillServiceUpdateById:
         )
         assert result["description"] == "updated desc"
 
+    def test_update_skill_by_id_removes_explicitly_deleted_local_file(
+        self, mocker, tmp_path
+    ):
+        service = SkillService(tenant_id="tenant-1")
+        service.skill_manager = MagicMock()
+        service._resolve_local_skills_dir_for_overlay = lambda: str(tmp_path)
+        mocker.patch(
+            "management.services.skill.files.CONTAINER_SKILLS_PATH",
+            str(tmp_path),
+        )
+        skill_dir = tmp_path / "Skill A"
+        skill_dir.mkdir()
+        kept_file = skill_dir / "keep.txt"
+        deleted_file = skill_dir / "remove.txt"
+        kept_file.write_text("keep", encoding="utf-8")
+        deleted_file.write_text("remove", encoding="utf-8")
+        mocker.patch.object(
+            database_skill_db_mock,
+            "get_skill_by_id",
+            return_value={
+                "skill_id": 1,
+                "name": "Skill A",
+                "description": "desc",
+                "content": "content",
+                "tags": [],
+                "created_by": "user-1",
+            },
+        )
+        mocker.patch.object(
+            database_skill_db_mock,
+            "update_skill_by_id",
+            return_value={"skill_id": 1, "name": "Skill A", "description": "desc"},
+        )
+        mocker.patch.object(
+            database_skill_db_mock,
+            "get_tool_names_by_skill_name",
+            return_value=[],
+        )
+        service._enrich_configs_from_yaml = lambda result: result
+
+        service.update_skill_by_id(
+            1,
+            {
+                "description": "desc",
+                "files": [{"path": "keep.txt", "content": "keep"}],
+                "deleted_files": ["remove.txt"],
+            },
+            user_id="user-1",
+        )
+
+        assert kept_file.exists()
+        assert not deleted_file.exists()
+
     def test_successful_update_with_config_values_and_local_dir(self, mocker, tmp_path):
         service = SkillService(tenant_id="tenant-1")
         service.skill_manager = MagicMock()
