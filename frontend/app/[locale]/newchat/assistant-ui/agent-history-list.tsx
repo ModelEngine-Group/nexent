@@ -34,11 +34,13 @@ import {
 import { useTranslation } from "react-i18next";
 import { useAui, useAuiEvent, useAuiState } from "@assistant-ui/react";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { recentAgentDiscoveryQueryKey } from "@/hooks/agent/useAgentDiscovery";
 import { conversationService } from "@/services/conversationService";
 import type {
   AgentConversationGroup,
   ConversationListItem,
 } from "@/types/conversation";
+import type { HistoryAgentSelectionMeta } from "../deletedAgentHistory";
 import { cn } from "@/lib/utils";
 import log from "@/lib/logger";
 import { ConversationRunIndicator } from "@/components/common/ConversationRunIndicator";
@@ -91,7 +93,10 @@ export interface AgentHistoryListProps {
   serverConversationIds?: ReadonlyMap<string, string>;
   selectedAgentId?: number;
   generatedTitles?: ReadonlyMap<string, string>;
-  onHistoryAgentSelected?: (agentId: number) => void;
+  onHistoryAgentSelected?: (
+    agentId: number,
+    meta?: HistoryAgentSelectionMeta
+  ) => void;
   onRenameSuccess?: (
     threadId: string,
     remoteId: string | undefined,
@@ -113,6 +118,7 @@ const invalidateAgentHistory = (queryClient: QueryClient) => {
   ]) {
     void queryClient.invalidateQueries({ queryKey: [key] });
   }
+  void queryClient.invalidateQueries({ queryKey: recentAgentDiscoveryQueryKey });
 };
 
 const toGroupKey = (agentId: number | null): string =>
@@ -328,7 +334,7 @@ export function AgentHistoryList({
       queryKey: ["agentConversationGroupConversations"],
     });
     void queryClient.invalidateQueries({
-      queryKey: ["conversationAgentHistory"],
+      queryKey: recentAgentDiscoveryQueryKey,
     });
   });
 
@@ -764,7 +770,10 @@ interface AgentHistoryGroupSectionProps {
   generatedTitles?: ReadonlyMap<string, string>;
   batch?: AgentHistoryBatchControls | null;
   onToggleGroup: () => void;
-  onHistoryAgentSelected?: (agentId: number) => void;
+  onHistoryAgentSelected?: (
+    agentId: number,
+    meta?: HistoryAgentSelectionMeta
+  ) => void;
   onRenameSuccess?: AgentHistoryListProps["onRenameSuccess"];
   onNewConversation?: AgentHistoryListProps["onNewConversation"];
   onVisibleIdsChange: (groupKey: string, ids: readonly string[]) => void;
@@ -1218,7 +1227,12 @@ function AgentHistoryGroupSection({
       >
         <LayoutGrid className="size-5 shrink-0 text-[#191919]" aria-hidden />
         <span className="min-w-0 flex-1 truncate">{title}</span>
-        {group.agent_id !== null && !group.agent_available && (
+        {group.agent_id !== null && group.agent_deleted && (
+          <span className="shrink-0 text-xs text-[#8c8c8c]">
+            {t("common.deletedAgentSuffix")}
+          </span>
+        )}
+        {group.agent_id !== null && !group.agent_available && !group.agent_deleted && (
           <span className="shrink-0 text-xs text-[#8c8c8c]">
             {t("chat.threadList.agentUnavailable")}
           </span>
@@ -1355,7 +1369,15 @@ function AgentHistoryGroupSection({
                     pinDisabled={!pinned?.canPin(pinKey)}
                     batch={batch}
                     onSelect={() => aui.threads.switchToThread(id)}
-                    onHistoryAgentSelected={onHistoryAgentSelected}
+                    onHistoryAgentSelected={
+                      onHistoryAgentSelected
+                        ? (agentId) =>
+                            onHistoryAgentSelected(agentId, {
+                              agentName: group.agent_name,
+                              agentDeleted: group.agent_deleted,
+                            })
+                        : undefined
+                    }
                     onRenameSuccess={onRenameSuccess}
                     onNewConversation={onNewConversation}
                     onInvalidate={() => {
@@ -1441,7 +1463,10 @@ interface AgentHistoryRowProps {
   pinDisabled: boolean;
   batch?: AgentHistoryBatchControls | null;
   onSelect: () => void | Promise<void>;
-  onHistoryAgentSelected?: (agentId: number) => void;
+  onHistoryAgentSelected?: (
+    agentId: number,
+    meta?: HistoryAgentSelectionMeta
+  ) => void;
   onRenameSuccess?: AgentHistoryListProps["onRenameSuccess"];
   onNewConversation?: AgentHistoryListProps["onNewConversation"];
   onInvalidate: () => void;
@@ -1610,13 +1635,14 @@ function AgentHistoryRow({
               type="button"
               className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 pr-2 text-left text-[14px] text-[#595959] group-hover/item:text-[#191919]"
               onClick={() => {
+                // Select the Agent (or a deleted-Agent placeholder) synchronously
+                // so the chat area leaves the landing page immediately, instead of
+                // waiting for the async thread switch to finish loading history.
+                if (item.agent_id !== null && item.agent_id !== undefined) {
+                  onHistoryAgentSelected?.(item.agent_id);
+                }
                 void Promise.resolve()
                   .then(onSelect)
-                  .then(() => {
-                    if (item.agent_id !== null && item.agent_id !== undefined) {
-                      onHistoryAgentSelected?.(item.agent_id);
-                    }
-                  })
                   .catch((error) => {
                     log.error(
                       "[AgentHistoryList] Failed to open conversation:",

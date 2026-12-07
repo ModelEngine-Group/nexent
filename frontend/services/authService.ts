@@ -20,6 +20,7 @@ import {
   removeSessionFromStorage,
   getSessionScope,
   getSessionFromStorage,
+  saveSessionToStorage,
   saveUserToStorage,
   removeUserFromStorage,
   checkSessionValid,
@@ -90,20 +91,32 @@ export const authService = {
     }
   },
 
-  revoke: async (): Promise<{ error: null }> => {
+  revoke: async (): Promise<{
+    error: { message: string; code?: string | number } | null;
+  }> => {
     const scope = getSessionScope();
     try {
       await withLocalSessionLock(async () => {
         if (getSessionScope() !== scope) return;
-        const response = await fetch(API_ENDPOINTS.user.revoke, { method: "POST" });
-        if (!response.ok) throw new Error("Account revocation failed");
+        // fetchWithAuth routes a 401 through the unified session-expiry flow
+        // so a rejected deletion can never be reported as success.
+        await fetchWithAuth(API_ENDPOINTS.user.revoke, { method: "POST" });
       });
     } catch (error) {
       log.error("Account revoke failed:", error);
-    } finally {
-      if (getSessionScope() === scope) removeSessionFromStorage();
+      return {
+        error: {
+          message:
+            error instanceof Error
+              ? error.message
+              : "Account revocation failed",
+          code: (error as { code?: string | number })?.code,
+        },
+      };
     }
 
+    // Only a confirmed deletion clears the local session.
+    if (getSessionScope() === scope) removeSessionFromStorage();
     return { error: null };
   },
 
@@ -390,9 +403,13 @@ export const authService = {
   updatePassword: async (
     oldPassword: string,
     newPassword: string
-  ): Promise<{ error: string | null; errorCode?: string }> => {
+  ): Promise<{
+    error: string | null;
+    errorCode?: string;
+    session?: Session;
+  }> => {
     try {
-      await fetchWithAuth(API_ENDPOINTS.user.updatePassword, {
+      const response = await fetchWithAuth(API_ENDPOINTS.user.updatePassword, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -402,7 +419,17 @@ export const authService = {
           new_password: newPassword,
         }),
       });
-      return { error: null };
+      const data = await response.json();
+      // The backend revokes other sessions and reissues this one; server.js
+      // already replaced the HttpOnly cookies and the readable expires_at
+      // cookie. Mirror signIn by persisting the returned session locally.
+      const session: Session | undefined = data?.data?.session?.expires_at
+        ? { expires_at: data.data.session.expires_at }
+        : undefined;
+      if (session) {
+        saveSessionToStorage(session);
+      }
+      return { error: null, session };
     } catch (error: any) {
       log.error("Update password failed:", error);
 

@@ -4,6 +4,35 @@ Strict `validate_test_assets.py --phase implementation` remains the developer ga
 It fails on every finding. Daily uses `--daily-report <outside-checkout>/asset-validation.json`
 instead of `--generate`; it never rewrites repository assets or silently shrinks the plan.
 
+## D1 case-level parallelism
+
+The optional `d1_case_workers` setting in the test home's `config/pipeline.yaml`
+defaults to `1` when omitted and accepts at most `4`. The example uses
+`4`, the recommended D1 setting after host validation.
+
+In the Local deployment, active offline D1 Cases using pytest, Vitest or a
+case-local Node runner can run concurrently. Cases requiring declared shared
+assets, a controlled Mock service, preparation actions or a live profile stay
+serial. Set `run_serial: true` in a D1 Case's `execution.yaml` to give that Case
+exclusive execution and record the reason beside the setting. Keep fixed ports,
+scratch files and mutable fixtures Case-local in all
+offline D1 tests. Each parallel worker owns its temporary files and cache, and
+parallel Vitest invocations use one internal worker.
+The runner executes adjacent eligible Cases in waves and joins all workers
+before an exclusive Case, stage boundary, or deployment change. Per-Case
+timeouts include preparation, execution, and cleanup, but exclude time waiting
+for a preceding wave. The controller journals finished results in plan order.
+
+For a rollout, compare the same selected Cases with two and four workers using
+separate test homes and the same source. Compare Case verdicts, cleanup receipts,
+elapsed time and minimum available host memory. Run targeted comparisons with
+notifications disabled and without publishing Daily latest. Idle the target
+before editing the live setting. Revert to `1` for the next batch if the
+comparison or normal runner behavior regresses. Existing automatic resume still
+requires a contiguous clean journal prefix; if a parallel wave was interrupted
+and left receipts outside that prefix, inspect the retained evidence before
+retrying.
+
 ## Decisions
 
 - Unknown findings, malformed shared contracts/configuration, duplicate IDs and unsafe
@@ -75,6 +104,21 @@ Source/configuration fingerprints remain checked before every Case and finalizat
 Dependency/cache directories are pruned before walking the tree, not filtered after
 traversing their contents. This reduces repeated scanning without weakening byte
 change detection. Clean-source and environment-recovery checks remain required.
+
+## Shared Docker and Core deployment groups
+
+Use the test machine's existing Docker service for Daily and targeted Core
+validation. Starting another `dockerd` in the host network namespace can remove
+the main daemon's default bridge even when the two daemon sockets and data
+directories differ. D0 checks that the local default bridge exists before the
+build. A running application container is insufficient evidence that Docker can
+attach a new build container to that bridge.
+
+Run Local and Jiuwen in separate, consecutive deployment groups against the same
+Compose deployment. The campaign verifies the active Core after each switch and
+restores Local before releasing the deployment lock. Cases marked `both` require
+both Core executions. Cases marked `roundtrip` also verify behavior after the
+return to Local. Count one result per Case and retain each group's receipt.
 
 ## Retrying a failed deployment
 

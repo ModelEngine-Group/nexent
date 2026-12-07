@@ -4,9 +4,25 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ServerDictationAdapter } from "@/app/newchat/adapter/server-dictation-adapter";
 import { conversationService } from "@/services/conversationService";
 
-test.each(["speech_istreaming", "volc.seedasr.sauc.duration"])(
-  "sends the selected Volcano STT model %s when chat connects",
-  async (modelName) => {
+vi.mock("@/services/conversationService", () => ({
+  conversationService: {
+    stt: {
+      createWebSocket: vi.fn(),
+      getAudioConstraints: vi.fn(() => ({ audio: true })),
+      getAudioContextOptions: vi.fn(() => ({ sampleRate: 16000 })),
+      processAudioData: vi.fn(),
+    },
+  },
+}));
+
+test.each([
+  ["speech_istreaming", false],
+  ["volc.seedasr.sauc.duration", false],
+  ["speech_istreaming", true],
+  ["volc.seedasr.sauc.duration", true],
+] as const)(
+  "connects Volcano STT %s with server-managed credentials: %s",
+  async (modelName, serverManaged) => {
     const socket = {
       readyState: WebSocket.OPEN,
       onopen: null as (() => void) | null,
@@ -35,20 +51,25 @@ test.each(["speech_istreaming", "volc.seedasr.sauc.duration"])(
       displayName: modelName,
       modelFactory: "volcengine",
       modelAppid: "test-app",
-      accessToken: "test-token",
+      accessToken: serverManaged ? "" : "test-token",
+      ...(serverManaged ? { hasAccessToken: true } : {}),
       apiConfig: { apiKey: "", modelUrl: "wss://example.test/stt" },
     })).listen();
 
     try {
       await vi.waitFor(() => expect(socket.onopen).toBeTypeOf("function"));
       socket.onopen?.();
-      expect(JSON.parse(socket.send.mock.calls[0][0])).toMatchObject({
-        model: modelName,
-        model_factory: "volcengine",
-        model_appid: "test-app",
-        access_token: "test-token",
-        base_url: "wss://example.test/stt",
-      });
+      const sentConfig = JSON.parse(socket.send.mock.calls[0][0]);
+      if (serverManaged) {
+        expect(sentConfig).toEqual({ language: "zh" });
+      } else
+        expect(sentConfig).toMatchObject({
+          model: modelName,
+          model_factory: "volcengine",
+          model_appid: "test-app",
+          access_token: "test-token",
+          base_url: "wss://example.test/stt",
+        });
       vi.useFakeTimers();
       const stopped = session.stop();
       if (modelName === "volc.seedasr.sauc.duration") {

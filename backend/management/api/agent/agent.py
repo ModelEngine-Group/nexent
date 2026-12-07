@@ -9,8 +9,8 @@ from contracts.authentication import AuthenticatedIdentity
 import logging
 from http import HTTPStatus
 from urllib.parse import quote
-from typing import Optional
-from fastapi import APIRouter, Body, File, Header, HTTPException, Query, Request, UploadFile
+from typing import Literal, Optional
+from fastapi import APIRouter, Body, File, Header, HTTPException, Path, Query, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
 from nexent.core.concurrency import run_blocking
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
@@ -69,7 +69,9 @@ from management.services.agent.versions import (
     delete_version_impl,
     get_current_version_impl,
     compare_versions_impl,
+    get_published_agent_for_chat,
     list_published_agents_impl,
+    list_published_discovery_page,
 )
 from management.services.permission.identity.session import get_current_user_info, get_current_user_id, verify_internal_runtime_jwt
 from permissions.resource_access import resource_read_tenant
@@ -522,12 +524,14 @@ async def import_agent_api(
     try:
         prepare_import_retrieval_params(request.agent_info)
         if request.skills:
+            import_user_id, import_tenant_id, language = get_current_user_info(authorization, http_request)
             agent_id_mapping = await import_agent_with_skills_impl(
                 request.agent_info,
                 request.skills,
-                AuthenticatedIdentity(*get_current_user_id(authorization)),
+                AuthenticatedIdentity(import_user_id, import_tenant_id),
                 force_import=request.force_import,
                 skill_resolutions=request.skill_resolutions,
+                language=language,
             )
         else:
             agent_id_mapping = await import_agent_impl(
@@ -563,14 +567,17 @@ async def import_agent_api(
 @agent_config_router.post("/check_skills")
 async def check_skills_api(
     request: SkillConflictCheckRequest,
+    http_request: Request,
     authorization: Optional[str] = Header(None),
 ):
     """Check bundled skill names before agent import without creating data."""
     try:
+        user_id, tenant_id, language = get_current_user_info(authorization, http_request)
         return {
             "skill_conflicts": check_skill_conflicts_impl(
                 request.skill_names,
-                AuthenticatedIdentity(*get_current_user_id(authorization)),
+                AuthenticatedIdentity(user_id, tenant_id),
+                language=language,
             )
         }
     except Exception as exc:
@@ -1059,3 +1066,38 @@ async def list_published_agents_api(
     except Exception as e:
         logger.error(f"Published agents list error: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Published agents list error.")
+
+
+@agent_config_router.get("/published_list/page")
+async def list_published_discovery_page_api(
+    request: Request,
+    tab: Literal["all", "recent", "favorites"] = Query("all"),
+    search: str = Query("", max_length=256),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(12, ge=1, le=50),
+    agent_id: list[int] = Query(default=[], max_length=500),
+    authorization: Optional[str] = Header(None),
+):
+    """List a page of available main Agents for chat discovery."""
+    user_id, tenant_id, _ = await run_management_read(
+        "agent-list-identity", get_current_user_info, authorization, request,
+    )
+    tenant_ids = list(dict.fromkeys([tenant_id, ASSET_OWNER_TENANT_ID]))
+    return await list_published_discovery_page(tenant_ids, user_id, tab, search, page, page_size, agent_id)
+
+
+@agent_config_router.get("/{agent_id}/published")
+async def get_published_agent_for_chat_api(
+    request: Request,
+    agent_id: int = Path(ge=1),
+    authorization: Optional[str] = Header(None),
+):
+    """Resolve one visible published Agent for chat selection or restoration."""
+    user_id, tenant_id, _ = await run_management_read(
+        "agent-list-identity", get_current_user_info, authorization, request,
+    )
+    tenant_ids = list(dict.fromkeys([tenant_id, ASSET_OWNER_TENANT_ID]))
+    agent = await get_published_agent_for_chat(tenant_ids, user_id, agent_id)
+    if agent is None:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Published Agent not found.")
+    return agent

@@ -219,7 +219,7 @@ async def completions(request: Request):
         )}))
     text_mode = not body.get("tools")
     if "BLOCK_MCP_MARKER" in json.dumps(messages):
-        chain = [("multiply", {"a": 999, "b": 4})]
+        chain = [("multiply", {"a": 999, "b": 4, "mode": "a"})]
     if "PARALLEL_MARKER" in json.dumps(messages):
         chain = [("parallel_executor", {"tasks": [{"tool_name": "add", "arguments": {"a": 2, "b": 3}},
                    {"tool_name": "multiply", "arguments": {"a": 5, "b": 99, "payload": payload, "mode": "a"}}]})]

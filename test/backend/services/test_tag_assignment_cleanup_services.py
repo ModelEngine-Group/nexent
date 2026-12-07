@@ -94,7 +94,7 @@ def test_skill_delete_cleans_up_the_tenant_scoped_stable_skill_id(monkeypatch):
     monkeypatch.setattr("management.services.skill.service.os.path.exists", lambda path: False)
     monkeypatch.setattr(
         "management.services.skill.service.skill_db.get_skill_by_name",
-        lambda skill_name, tenant_id: {"skill_id": 11, "tenant_id": tenant_id},
+        lambda skill_name, tenant_id: {"skill_id": 11, "tenant_id": tenant_id, "created_by": "user-a"},
     )
     monkeypatch.setattr(
         "management.services.skill.service.skill_db.delete_skill", lambda *args, **kwargs: True
@@ -113,15 +113,11 @@ def test_skill_delete_cleans_up_the_tenant_scoped_stable_skill_id(monkeypatch):
 def test_skill_delete_without_a_same_tenant_record_does_not_clean_up(monkeypatch):
     service = object.__new__(SkillService)
     service.tenant_id = "tenant-a"
-    monkeypatch.setattr(SkillService, "_local_skills_dir", lambda *args: "/tmp/skills")
-    monkeypatch.setattr(
-        "management.services.skill.service._resolve_local_skill_path",
-        lambda *_args: "/tmp/skills/summarize",
-    )
-    monkeypatch.setattr("management.services.skill.service.os.path.exists", lambda path: False)
+    side_effects = []
+    monkeypatch.setattr(SkillService, "_local_skills_dir", lambda *args: side_effects.append("filesystem"))
     monkeypatch.setattr("management.services.skill.service.skill_db.get_skill_by_name", lambda *args: None)
     monkeypatch.setattr(
-        "management.services.skill.service.skill_db.delete_skill", lambda *args, **kwargs: False
+        "management.services.skill.service.skill_db.delete_skill", lambda *args, **kwargs: side_effects.append("database")
     )
     cleanup_calls = []
     monkeypatch.setattr(
@@ -131,6 +127,7 @@ def test_skill_delete_without_a_same_tenant_record_does_not_clean_up(monkeypatch
     )
 
     assert service.delete_skill("summarize", tenant_id="tenant-a", user_id="user-a") is False
+    assert side_effects == []
     assert cleanup_calls == []
 
 

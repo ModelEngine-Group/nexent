@@ -48,6 +48,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, TypeVar, cast
 
+from ..core.model_errors import model_error_diagnostics
 from .agent_version import agent_version_attributes
 from .first_token import stream_token_basis, valid_ttft
 from .local_content import local_capture_configured, local_capture_enabled
@@ -1269,13 +1270,15 @@ class MonitoringManager:
 
         with self._tracer.start_as_current_span(
             operation_name,
-            attributes=openinference_attrs
+            attributes=openinference_attrs,
+            record_exception=False,
+            set_status_on_exception=False,
         ) as span:
             start_time = time.time()
             try:
                 yield span
             except Exception as e:
-                span.set_status(Status(StatusCode.ERROR, str(e)))
+                span.set_status(Status(StatusCode.ERROR, model_error_diagnostics(e)["error_message"]))
                 if self._llm_error_count:
                     self._llm_error_count.add(
                         1, {"llm.model_name": model_name, "llm.operation.name": operation_name}
@@ -2695,8 +2698,9 @@ def _enqueue_client_monitoring_record(
         }
 
         if error is not None:
-            record["error_type"] = type(error).__name__
-            record["error_message"] = str(error)[:2000]
+            diagnostics = model_error_diagnostics(error)
+            record["error_type"] = diagnostics["error_type"]
+            record["error_message"] = diagnostics["error_message"]
 
         record["tenant_id"] = tenant_id
         user_id = ctx.get("user_id")

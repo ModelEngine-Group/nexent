@@ -2,6 +2,7 @@
 "use client";
 
 import { hasRole } from "@/lib/roles";
+import { withBasePath } from "@/lib/basePath";
 
 import React, { useState, useEffect } from "react";
 import {
@@ -162,9 +163,11 @@ export default function UserProfileComp() {
 
     try {
       await revoke();
-      antdMessage.success(t("auth.revokeSuccess"));
-      window.location.href = "/";
+      // revoke() only resolves after the backend confirmed the deletion and
+      // the success message was shown; navigate away just in that case.
+      window.location.href = withBasePath("/");
     } catch (error) {
+      log.error("Delete account failed:", error);
       antdMessage.error(t("auth.revokeFailed"));
     }
   };

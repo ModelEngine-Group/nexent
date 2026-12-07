@@ -9,7 +9,7 @@ case:
   business_rule_ids:
   - JIUWEN-RESOURCES-RULE-001
   - JIUWEN-RESOURCES-RULE-004
-  title: Deployed real Skills external MCP knowledge retrieval and mixed Core child
+  title: Deployed Jiuwen Skills external MCP knowledge retrieval and pinned child delegation
   type: AGENT-IT
   priority: P0
   status: active
@@ -19,17 +19,17 @@ case:
   preconditions:
   - Authorized saved Skill assistant and knowledge assistant, enabled registered external
     MCP service, populated accessible KB with configured embedding, real saved parent/child
-    model outlets and current deployment. The full sandbox with Node and docx must
+    model outlets and a Jiuwen deployment for both parent and child. The full sandbox with Node and docx must
     be selected for the docx Skill's JavaScript workflow.
   test_data:
     profile: real_smoke
   steps:
   - order: 1
     action: Clone authorized saved Skill and knowledge configurations; create isolated
-      published Jiuwen MCP and smolagents parent fixtures. Pin the parent to the owned
-      published Jiuwen child version and use separate saved model outlets.
+      published Jiuwen MCP and parent fixtures. Pin the parent to the owned
+      published child version and use separate saved model outlets.
     expected: Source hashes unchanged, tool/Skill/KB permissions retained and immutable
-      child Core/model configuration verified.
+      child version and independent model configuration verified under the deployed Jiuwen Core.
   - order: 2
     action: Run Jiuwen Skill docx generation, registered external MCP date query and
       actual configured KB retrieval through deployed authenticated run API; follow
@@ -38,7 +38,7 @@ case:
       fresh marker, external MCP result contains current date, actual KB result includes
       indexed file and relevant snippets. Follow-up calls no resource.
   - order: 3
-    action: Ask the smolagents parent to delegate docx generation to its Jiuwen child;
+    action: Ask the Jiuwen parent to delegate docx generation to its pinned child;
       follow up and read persisted conversation records. Clean only owned entities.
     expected: Balanced nested events, actual Jiuwen step/result and child Skill/Python/upload
       execution; downloaded child document contains marker; parent returns genuine
@@ -51,7 +51,7 @@ case:
     no local/mock tool substitutes for remote execution.
   - Actual allowed knowledge index retrieval returns nonempty indexed file/snippets
     and grounded answer with intact history.
-  - smolagents parent invokes pinned Jiuwen child with its own model outlet; nested
+  - Jiuwen parent invokes the pinned Jiuwen child with its own model outlet; nested
     actual file generation and follow-up succeed without replay.
   - All source configuration/Skills/KB bindings and source history remain unchanged;
     only owned fixtures are removed.
@@ -59,7 +59,7 @@ case:
   - No injected results, credential output, source mutation, widened permissions or
     fabricated success from HTTP200.
   - No execution of wrong ambiguous MCP tool, replacement of external service with
-    Mock, child Core/model override from parent or historic resource replay.
+    Mock, substitution of the child's saved model with the parent's model or historic resource replay.
   acceptance:
   - id: AC-01
     description: Actual Skill and external MCP execution with real saved outlets.
@@ -81,7 +81,7 @@ case:
     forbidden_side_effects:
     - 1
   - id: AC-03
-    description: Mixed Core nested effects, independent child configuration and isolated
+    description: Deployed Jiuwen delegation, independent child model configuration and isolated
       cleanup.
     steps:
     - 1

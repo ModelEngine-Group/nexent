@@ -156,6 +156,17 @@ export function AgentRepositoryCopyDialog({
     () => officialKnowledgeItems.filter((item) => item.resolution_required),
     [officialKnowledgeItems]
   );
+  const waitingForCopyName =
+    skillConflictItems.some(
+      (item) =>
+        skillResolutionActions[item.name] !== "use_existing" &&
+        !item.suggested_new_name
+    ) ||
+    officialKnowledgeConflictItems.some(
+      (item) =>
+        knowledgeResolutionActions[item.name] === "create_new" &&
+        !item.suggested_new_name
+    );
   const hasOfficialKnowledgeToCreate = Boolean(
     hasOfficialKnowledge &&
     (officialKnowledgeItems.some((item) => !item.resolution_required) ||
@@ -211,7 +222,7 @@ export function AgentRepositoryCopyDialog({
   };
 
   const handleCopy = async () => {
-    if (!agentRepositoryId) {
+    if (!agentRepositoryId || isFetching || waitingForCopyName) {
       return;
     }
 
@@ -221,7 +232,9 @@ export function AgentRepositoryCopyDialog({
           action: (skillResolutionActions[item.name] ?? "rename") as
             "rename" | "use_existing",
           ...(skillResolutionActions[item.name] !== "use_existing"
-            ? { new_name: item.suggested_new_name || `${item.name} 副本` }
+            ? {
+                new_name: item.suggested_new_name ?? undefined,
+              }
             : {}),
         }))
       : undefined;
@@ -325,7 +338,11 @@ export function AgentRepositoryCopyDialog({
             icon={<Copy className="size-4" />}
             loading={importMutation.isPending}
             disabled={
-              !precheck || isLoading || isError || officialEmbeddingModelMissing
+              !precheck ||
+              isFetching ||
+              isError ||
+              waitingForCopyName ||
+              officialEmbeddingModelMissing
             }
             onClick={handleCopy}
           >
@@ -438,6 +455,7 @@ export function AgentRepositoryCopyDialog({
                       <Tag color="orange">{item.name}</Tag>
                     </div>
                     <Radio.Group
+                      name={`skill-resolution-${item.key}`}
                       value={skillResolutionActions[item.name] ?? "rename"}
                       onChange={(event) => {
                         setSkillResolutionActions((prev) => ({
@@ -447,22 +465,24 @@ export function AgentRepositoryCopyDialog({
                       }}
                     >
                       <Space direction="vertical" size={8}>
-                        <Radio value="rename">
+                        <Radio
+                          value="rename"
+                          disabled={!item.suggested_new_name}
+                        >
                           {t(
                             "agentRepository.copy.skillDuplicate.rename",
                             "Install as new skill"
                           )}
-                          <span className="ml-2 text-xs text-slate-600 dark:text-slate-400">
-                            {t(
-                              "agentRepository.copy.skillDuplicate.renameTarget",
-                              {
-                                name:
-                                  item.suggested_new_name ||
-                                  `${item.name} 副本`,
-                                defaultValue: `New name: ${item.suggested_new_name || `${item.name} 副本`}`,
-                              }
-                            )}
-                          </span>
+                          {item.suggested_new_name && (
+                            <span className="ml-2 text-xs text-slate-600 dark:text-slate-400">
+                              {t(
+                                "agentRepository.copy.skillDuplicate.renameTarget",
+                                {
+                                  name: item.suggested_new_name,
+                                }
+                              )}
+                            </span>
+                          )}
                         </Radio>
                         <Radio value="use_existing">
                           {t(
@@ -496,6 +516,7 @@ export function AgentRepositoryCopyDialog({
                       <Tag color="orange">{item.name}</Tag>
                     </div>
                     <Radio.Group
+                      name={`knowledge-resolution-${item.key}`}
                       value={knowledgeResolutionActions[item.name] ?? "reuse"}
                       onChange={(event) => {
                         setKnowledgeResolutionActions((prev) => ({
@@ -508,12 +529,17 @@ export function AgentRepositoryCopyDialog({
                         <Radio value="reuse">
                           {t("ui.localization.reuseKnowledge")}
                         </Radio>
-                        <Radio value="create_new">
+                        <Radio
+                          value="create_new"
+                          disabled={!item.suggested_new_name}
+                        >
                           {t("ui.localization.createKnowledge")}
-                          <span className="ml-2 text-xs text-slate-600 dark:text-slate-400">
-                            {t("ui.localization.newName")}
-                            {item.name} {t("ui.localization.copySuffix")}
-                          </span>
+                          {item.suggested_new_name && (
+                            <span className="ml-2 text-xs text-slate-600 dark:text-slate-400">
+                              {t("ui.localization.newName")}
+                              {item.suggested_new_name}
+                            </span>
+                          )}
                         </Radio>
                       </Space>
                     </Radio.Group>
@@ -522,6 +548,14 @@ export function AgentRepositoryCopyDialog({
               </div>
             </section>
           ) : null}
+
+          {[...skillConflictItems, ...officialKnowledgeConflictItems].some(
+            (item) => !item.suggested_new_name
+          ) && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">
+              {t("agentRepository.copy.missingSuggestedName")}
+            </p>
+          )}
 
           {isOfficialListing ? (
             <section className="space-y-3 rounded-lg border border-primary/20 bg-primary/5 p-3">

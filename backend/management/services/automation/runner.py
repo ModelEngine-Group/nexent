@@ -7,17 +7,21 @@ from typing import Any, Dict, Optional
 from uuid import uuid4
 
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop
 from contracts.automation import AutomationRunStatus, ScheduleTrigger
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
     RunModelControlsError, WorkbenchError,
 )
+from infrastructure.rdb.client import get_db_session
+from management.db.agent.models import AgentInfo
 from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation, get_prepared_projection_receipt
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot
@@ -45,6 +49,19 @@ def _parse_dt(value: Any) -> datetime:
     if isinstance(value, str):
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
     return _utcnow()
+
+
+def _bound_agent_deleted(agent_id: int, tenant_id: str) -> bool:
+    """Return True when the bound Agent draft row has been soft-deleted."""
+    with get_db_session() as session:
+        flags = session.execute(
+            select(AgentInfo.delete_flag).where(
+                AgentInfo.agent_id == agent_id,
+                AgentInfo.version_no == 0,
+                AgentInfo.tenant_id.in_([tenant_id, ASSET_OWNER_TENANT_ID]),
+            )
+        ).scalars().all()
+    return "Y" in flags
 
 
 class AgentAutomationRunner:
@@ -180,6 +197,11 @@ class AgentAutomationRunner:
             "automation-model", validate_selected_model, model_id, run["tenant_id"],
             lane="control-io", owner="management",
         )
+        # A soft-deleted Agent fails compilation with a generic not-found error;
+        # surface the dedicated deletion code before capability validation.
+        if _bound_agent_deleted(task["agent_id"], task["tenant_id"]):
+            return self._fail_run(run, task, "AUTOMATION_AGENT_DELETED",
+                                  "The agent bound to this task has been deleted.")
         capability_status = await validate_bindings_available(
             agent_id=task["agent_id"],
             tenant_id=task["tenant_id"],
@@ -267,6 +289,10 @@ class AgentAutomationRunner:
                 raise
             return self._fail_run(run, task, "WORKBENCH_CONFIG_INVALID",
                                   "The configuration saved for this Workbench task is invalid.")
+        if snapshot is None and _bound_agent_deleted(task["agent_id"], task["tenant_id"]):
+            # The Agent may have been deleted after this run started.
+            return self._fail_run(run, task, "AUTOMATION_AGENT_DELETED",
+                                  "The agent bound to this task has been deleted.")
         if snapshot is None and execution is not None:
             return self._fail_run(run, task, "WORKBENCH_CONFIG_UNAVAILABLE",
                                   "The Workbench configuration could not be prepared for this run.")

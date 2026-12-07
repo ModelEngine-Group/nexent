@@ -61,7 +61,7 @@ journey("PW-CHAT-01", async (context) => {
         await expect.poll(async () => (await streamText(message)).length, { timeout: 120_000 }).toBeGreaterThan(0);
         const initial = await streamText(message);
         await expect.poll(async () => (await streamText(message)).length, { timeout: 120_000 }).toBeGreaterThan(initial.length);
-        await expect(page.locator("button:has(svg.lucide-square)")).toBeVisible();
+        await expect(chat.stopControl()).toBeVisible();
         return "assistant message appeared and grew through the real streaming channel";
       },
       async () => {
@@ -119,7 +119,7 @@ journey("PW-CHAT-01", async (context) => {
           : String(parts || "").trim();
         await expect.poll(() => chat.messageText(chat.assistantMessages().first()), { timeout: 30000 }).toBe(final);
         await expect.poll(() => chat.messageText(chat.assistantMessages().last()), { timeout: 30000 }).toContain(`CONTINUE-${token}`);
-        await expect(page.locator("button:has(svg.lucide-square)")).toHaveCount(0);
+        await expect(chat.stopControl()).toHaveCount(0);
         return "refresh restored both committed messages, exact persisted stopped output/status, and completed continuation without reviving the cancelled stream";
       },
       async () => {

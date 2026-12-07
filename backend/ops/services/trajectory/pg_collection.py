@@ -47,11 +47,15 @@ def records(
         names = service.catalog.names(page_tenants)
         ids = {item["root_agent_id"] for item in items if item.get("root_agent_id")}
         agents = service.catalog.agent_names(page_tenants, ids)
+        deleted_agents = service.catalog.agent_deleted(page_tenants, ids)
+        if not isinstance(deleted_agents, (set, frozenset)):
+            deleted_agents = set()
         for item in items:
             item["tenant_name"] = names.get(item["tenant_id"])
             agent_id = item.get("root_agent_id")
             name = agents.get((item["tenant_id"], agent_id))
             item["root_agent_name"] = name if name != agent_id else None
+            item["root_agent_deleted"] = (item["tenant_id"], agent_id) in deleted_agents
         apply_builtin_versions(service.catalog, page_tenants, items)
         service.execution_catalog.validate(page_tenants, items)
     summary = service.execution_catalog.statistics(

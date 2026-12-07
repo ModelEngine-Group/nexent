@@ -12,6 +12,7 @@ import pytest
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from nexent.core.agents.contracts.run import AgentHistory, AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter, _prepend_context_messages
+from nexent.core.agents.cores.jiuwen.tool_results import ToolResultRail
 from nexent.core.concurrency.cancellation import RunCancellationScope
 from nexent.core.model_service.contracts import AssistantMessage as ServiceMessage
 from nexent.core.model_service.contracts import ModelEvent
@@ -151,7 +152,7 @@ def test_native_prompt_and_retry_configuration(monkeypatch, saved_profile):
     assert options["enable_model_anomaly_detection_rail"] is False
     assert options["enable_tool_resilience_rail"] is False
     assert options["enable_skill_discovery"] is False
-    assert options["rails"] == []
+    assert [type(rail) for rail in options["rails"]] == [ToolResultRail]
     assert options["parallel_tool_calls"] is True
     assert "Run direct Python in its own step" in options["system_prompt"]
     retry_factory.assert_not_called()

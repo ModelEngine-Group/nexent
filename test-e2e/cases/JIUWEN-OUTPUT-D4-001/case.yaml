@@ -52,7 +52,8 @@ case:
     instead of native model_output/tool_result/step_observation/run_terminal; exact
     identities and terminal validation are retained.
   - Saved and live projections agree; partial/error remains visible with failed/stopped
-    status, unknown usage is not zero and legacy messages still render.
+    status, unknown usage is not zero and legacy messages still render. A failed tool
+    shows its error once in both the live and restored view.
   - The four failure messages keep their distinct causes and correlation IDs across reload.
   forbidden_side_effects:
   - No inferred success from EOF or text; no duplicate final, lost partial, cross-invocation

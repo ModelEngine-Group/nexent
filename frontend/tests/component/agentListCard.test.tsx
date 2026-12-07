@@ -191,7 +191,10 @@ describe("AgentListCard", () => {
   it("shows up to three distinct tags and identifies the remaining tags", () => {
     const { rerender } = render(
       <AgentListCard
-        agent={{ ...agent, tags: ["marketing", "marketing", "customer_service", "研发", "金融", "教育"] }}
+        agent={{
+          ...agent,
+          tags: ["marketing", "营销", "customer_service", "研发", "金融", "教育", "金融"],
+        }}
         onOpen={vi.fn()}
         onManageVersions={vi.fn()}
       />
@@ -205,12 +208,12 @@ describe("AgentListCard", () => {
 
     rerender(
       <AgentListCard
-        agent={{ ...agent, tags: ["marketing", "customer_service", "研发"] }}
+        agent={{ ...agent, tags: ["marketing", "营销", "customer_service", "研发"] }}
         onOpen={vi.fn()}
         onManageVersions={vi.fn()}
       />
     );
-    expect(screen.queryByText("+2")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^\+\d+$/)).not.toBeInTheDocument();
   });
 
   it("omits publication shortcuts for a read-only Agent", () => {

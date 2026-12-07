@@ -749,6 +749,7 @@ export default function AgentTasksPage() {
               t("agentAutomation.page.agentFallback", {
                 agentId: task.agent_id,
               })}
+            {task.agent_deleted ? t("common.deletedAgentSuffix") : ""}
           </div>
           <div className="truncate text-xs text-gray-500">
             Agent #{task.agent_id}

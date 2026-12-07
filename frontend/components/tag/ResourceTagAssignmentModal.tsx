@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  Alert,
   App,
   Badge,
   Button,
@@ -216,6 +217,11 @@ export default function ResourceTagAssignmentModal({
     assignmentKey !== null &&
     loadedAssignmentKey === assignmentKey &&
     !assignmentState.loading;
+  const assignmentsUnavailable =
+    assignmentKey !== null &&
+    !assignmentState.loading &&
+    !assignmentsReady &&
+    Boolean(assignmentState.error);
 
   const saveSingle = useCallback(async () => {
     if (!assignmentsReady || definitionsLoading) return;
@@ -427,6 +433,23 @@ export default function ResourceTagAssignmentModal({
       destroyOnHidden
     >
       <div className="flex flex-col gap-3">
+        {assignmentsUnavailable && (
+          <Alert
+            type="error"
+            showIcon
+            title={t("tagManagement.error.assignmentsLoadFailed")}
+            description={assignmentState.error ?? undefined}
+            className="mb-3"
+            action={
+              <Button
+                size="small"
+                onClick={() => void assignmentState.refresh()}
+              >
+                {t("common.retry")}
+              </Button>
+            }
+          />
+        )}
         <Progress
           percent={capacityPercent}
           size="small"

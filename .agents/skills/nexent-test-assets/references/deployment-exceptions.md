@@ -13,3 +13,13 @@ Backups live outside config and Git. Keep raw environment backups private. Each 
 Individual tests must not silently redeploy a developer's stack. Without opt-in, selecting an exception stops with an actionable prerequisite message. Ubuntu uses the same repository assets with its own local opt-in and existing data paths. Do not claim that structural validation certifies all semantic deployment requirements; compare actual product runtime configuration and run the affected tests.
 
 The existing `run_cases.py <Case-ID> --test-home <home>` entry routes exception selections through `infra/scripts/run-suite.py run --case <Case-ID> --test-home <home> --execute`, preserving the same opt-in and recovery policy. A dry-run `run-suite.py plan` prints the derived deployment groups without changing the environment.
+
+## Jiuwen and Core-switch acceptance
+
+Use the `jiuwen` profile for a real deployed Jiuwen requirement. The runner redeploys with `NEXENT_AGENT_CORE=jiuwen`, verifies the Core from the authenticated Gateway and both Config/Runtime containers, and checks the restored Core and `PW-KB-LOCAL-01` before completing recovery. Each Case still requires its declared local fixtures. Unit cases and simulated responses stay in Local.
+
+`dual_core_cases` schedules participating Cases once in Local and once in Jiuwen on the same existing Docker service and Compose deployment. `roundtrip` Cases also assert history continuity after the runner restores Local. Cases receive the actual phase instead of executing deployment commands. Keep any intermediate state private and bound to the campaign. Publish one result per Case with the required phase receipts. A single variant cannot complete a two-Core contract.
+
+The shared Linux deployment guard spans all participating checkouts. Daily checks that the active local Docker daemon's default bridge exists before the build. Preserve the recovery marker until mode, health, and cleanup checks finish. Archived scripts intended to launch an additional Docker daemon are incident evidence.
+
+For a project-prefixed, sandbox-enabled Docker lab, give Runtime the `nexent-runtime` alias on its internal sandbox control network. Verify the alias from a sandbox container after each Core switch so tools such as image analysis can call Runtime.

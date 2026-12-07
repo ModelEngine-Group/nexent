@@ -2,11 +2,14 @@
 
 """Content classification utilities for streaming LLM output parsing."""
 
+import json
 import re
 from typing import Any, Dict, List, Optional
 
 FINAL_ANSWER_OPEN_TAG = "<final_answer>"
 FINAL_ANSWER_CLOSE_TAG = "</final_answer>"
+_METADATA_OPEN = "<skill_metadata>"
+_METADATA_CLOSE = "\n</skill_metadata>"
 
 
 class ContentClassifier:
@@ -14,7 +17,8 @@ class ContentClassifier:
 
     Uses tag pool matching with state machine for elegant streaming XML parsing.
     Classifies content into:
-    - skill_body: SKILL.md content (including frontmatter - detected by frontend)
+    - skill_metadata: Validated metadata for the Skill draft
+    - skill_body: SKILL.md Markdown body
     - file_content: Additional file content with path information
     - summary: Summary text after </skill>
     - others: Content outside all tags (LLM reasoning process)
@@ -28,7 +32,11 @@ class ContentClassifier:
     MAX_TAG_COUNT = 100  # Max tags before stopping
 
     def __init__(self):
-        self.state = "others"  # others | skill_body | file | summary
+        self.state = "others"  # others | skill_body | file | summary | metadata
+        self.saw_file = False
+        self.saw_metadata = False
+        self.valid_metadata = False
+        self._discard_metadata = False
         self.current_file_path: Optional[str] = None
         self.buffer = ""
         self.tag_count = 0
@@ -38,6 +46,7 @@ class ContentClassifier:
         self._known_tags = {
             FINAL_ANSWER_OPEN_TAG,
             FINAL_ANSWER_CLOSE_TAG,
+            _METADATA_OPEN,
             "<skill>",
             "</skill>",
             "<summary>",
@@ -61,7 +70,7 @@ class ContentClassifier:
         self._origin_type = origin_type
         self.buffer += chunk
 
-        if len(self.buffer) > self.MAX_BUFFER_SIZE:
+        if self.state != "metadata" and len(self.buffer) > self.MAX_BUFFER_SIZE:
             overflow = self.buffer[: -self.MAX_BUFFER_SIZE]
             self.buffer = self.buffer[-self.MAX_BUFFER_SIZE :]
             event = self._create_event(overflow)
@@ -69,7 +78,10 @@ class ContentClassifier:
                 results.append(event)
 
         while self.buffer:
-            if self.buffer.startswith("<"):
+            if self.state == "metadata":
+                if not self._consume_metadata(results):
+                    break
+            elif self.buffer.startswith("<"):
                 if ">" not in self.buffer:
                     break
                 events = self._process_tag_start()
@@ -87,6 +99,12 @@ class ContentClassifier:
             self._origin_type = origin_type
         results = []
         while self.buffer:
+            if self.state == "metadata":
+                self._consume_metadata(results, final=True)
+                if self.state == "metadata":
+                    self.buffer = ""
+                    break
+                continue
             if self.buffer.startswith("<") and ">" in self.buffer:
                 events = self._process_tag_start(final=True)
                 if events is not None:
@@ -98,6 +116,41 @@ class ContentClassifier:
             if event:
                 results.append(event)
         return results
+
+    def _consume_metadata(self, events: list[dict[str, Any]], *, final: bool = False) -> bool:
+        end = self.buffer.find(_METADATA_CLOSE)
+        if end < 0:
+            if len(self.buffer) > self.MAX_BUFFER_SIZE:
+                self.buffer = self.buffer[-len(_METADATA_CLOSE):]
+                self.valid_metadata = False
+                self._discard_metadata = True
+            return False
+        remainder = self.buffer[end + len(_METADATA_CLOSE):]
+        if not final and remainder in ("", "\r"):
+            return False
+        raw = self.buffer[:end]
+        self.buffer = remainder.removeprefix("\r\n").removeprefix("\n")
+        self.state = "others"
+        if (self._discard_metadata or len(raw) > self.MAX_BUFFER_SIZE
+                or (remainder and not remainder.startswith(("\n", "\r\n")))):
+            return True
+        try:
+            metadata = json.loads(raw)
+        except (ValueError, RecursionError):
+            return True
+        if not isinstance(metadata, dict) or metadata.keys() != {"name", "description", "tags"}:
+            return True
+        name, description, tags = metadata["name"], metadata["description"], metadata["tags"]
+        if (not isinstance(name, str) or not name.strip()
+                or not isinstance(description, str) or not description.strip()
+                or not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags)):
+            return True
+        self.valid_metadata = True
+        events.append({
+            "type": "skill_metadata", "content": "",
+            "name": name.strip(), "description": description.strip(), "tags": tags,
+        })
+        return True
 
     def _process_tag_start(self, final: bool = False) -> Optional[List[Dict[str, Any]]]:
         """Process buffer when it starts with '<' - extracts and handles tags."""
@@ -153,7 +206,9 @@ class ContentClassifier:
         if event:
             results.append(event)
 
-        if content_after_tag:
+        if self.state == "metadata":
+            self.buffer = content_after_tag
+        elif content_after_tag:
             results.extend(self._process_content_after_tag(content_after_tag))
 
         return results
@@ -214,6 +269,8 @@ class ContentClassifier:
     def _match_known_tag_with_buffer(self, buffer_content: str) -> Optional[str]:
         """Check if buffer content matches a known complete tag."""
         # Check exact match for simple tags
+        if buffer_content == _METADATA_OPEN and self.state != "others":
+            return None
         if buffer_content in self._known_tags:
             return buffer_content
 
@@ -279,7 +336,16 @@ class ContentClassifier:
             self.saw_control_tag = True
             return None
 
+        if tag == _METADATA_OPEN:
+            self.saw_control_tag = True
+            self._discard_metadata = self.saw_metadata or self.saw_file
+            self.saw_metadata = True
+            self.valid_metadata = False
+            self.state = "metadata"
+            return None
+
         if tag == "<skill>":
+            self.saw_file = True
             self.saw_control_tag = True
             self.state = "skill_body"
             return None
@@ -297,6 +363,7 @@ class ContentClassifier:
             return None
 
         elif tag == "<file>":
+            self.saw_file = True
             self.saw_control_tag = True
             self._state_before_file = self.state
             self.state = "file"

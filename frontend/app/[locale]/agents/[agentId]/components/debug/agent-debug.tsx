@@ -15,9 +15,9 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useConfig } from "@/hooks/useConfig";
-import { isDictationConfigured } from "@/lib/dictationConfig";
 import { useAgentStore, type AgentDraft } from "@/stores/agentStore";
 import type { Agent } from "@/types/agentConfig";
+import { isDictationConfigured } from "@/lib/dictationConfig";
 import { compositeAttachmentAdapter } from "../../../../newchat/adapter/attachment-adapter";
 import { ServerDictationAdapter } from "../../../../newchat/adapter/server-dictation-adapter";
 import { remoteChatModelAdapter } from "../../../../newchat/adapter/remote-chat-model-adapter";

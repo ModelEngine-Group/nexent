@@ -105,10 +105,10 @@ const AidpKnowledgeDetailPage: React.FC = () => {
     (target: AidpKnowledgeBaseItem) => {
       setDeleteConfirmOpen(true);
       Modal.confirm({
-        title: t("aidpKnowledge.confirmDeleteTitle"),
-        content: t("aidpKnowledge.confirmDeleteContent", {
+        title: t("aidpKnowledge.confirmDeleteTitle", {
           name: target.kds_name,
         }),
+        content: t("aidpKnowledge.confirmDeleteContent"),
         okText: t("common.confirm"),
         cancelText: t("common.cancel"),
         centered: true,

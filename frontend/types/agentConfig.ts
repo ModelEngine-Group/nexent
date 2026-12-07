@@ -143,6 +143,21 @@ export interface PublishedAgent {
   tags?: string[];
 }
 
+export type AgentDiscoveryTab = "all" | "recent" | "favorites";
+
+export interface AgentDiscoveryRequest {
+  tab: AgentDiscoveryTab;
+  page: number;
+  pageSize: number;
+  search?: string;
+  agentIds?: readonly number[];
+}
+
+export interface AgentDiscoveryPage {
+  items: PublishedAgent[];
+  total: number;
+}
+
 export interface ModelParamsOverrideEntry {
   parameter_values?: Record<string, unknown>;
   context_window_tokens?: number;
@@ -197,6 +212,11 @@ export interface Agent {
   business_logic_model_name?: string;
   business_logic_model_id?: number;
   is_available?: boolean;
+  /**
+   * Frontend-only marker for a soft-deleted Agent placeholder used to open its
+   * history read-only. Never set on Agents from the selectable list.
+   */
+  is_deleted?: boolean;
   is_new?: boolean;
   sub_agent_id_list?: number[];
   sub_agent_relations?: Array<{

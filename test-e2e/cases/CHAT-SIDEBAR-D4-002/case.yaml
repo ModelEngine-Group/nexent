@@ -22,10 +22,10 @@ case:
     - /zh/newchat
   steps:
   - order: 1
-    action: On both routes, collapse the expanded conversation list, including Agent chat discovery and an existing conversation.
+    action: On both routes, collapse the expanded conversation list, including Agent chat discovery and an existing conversation. Observe Agent discovery requests on entry.
     expected: The entire conversation rail disappears; content starts beside the primary navigation. Workbench has no conversation
       header and exposes floating expand and compose controls. Agent discovery exposes one expand action. Selected-Agent chat
-      uses floating responsive controls without adding a header; narrow mode preserves symmetric conversation gutters.
+      uses floating responsive controls without adding a header; narrow mode preserves symmetric conversation gutters. Ordinary discovery requests the first page of 12 and does not request the full published Agent list.
   - order: 2
     action: Expand via the available button and inspect search, history and Agent selection; collapse again.
     expected: Existing list operations return, duplicate header actions disappear, and the active conversation/composer remain

@@ -143,3 +143,106 @@ def test_list_errors_remain_visible_and_preserve_service_mapping(mocker, sources
     mocker.patch.object(management, "get_user_tenant_by_user_id", side_effect=RuntimeError("database down"))
     with pytest.raises(ValueError, match="Failed to query all agent info: database down"):
         management._list_all_agent_info_sync("a", "reader")
+
+
+@pytest.fixture
+def discovery_catalog(mocker, sources):
+    mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={"user_role": "USER"})
+    mocker.patch.object(versions, "query_published_discovery_candidates", side_effect=lambda tenant: deepcopy(sources[0]))
+    mocker.patch.object(versions, "query_published_discovery_snapshots", side_effect=lambda selected, tenant, **kwargs: {
+        agent_id: deepcopy(next(row for row in sources[0] if row["agent_id"] == agent_id))
+        for agent_id in selected
+    })
+    return mocker.patch.object(versions, "query_published_discovery_cards", side_effect=lambda keys: {
+        (tenant_id, agent_id): {"agent_id": agent_id, "tenant_id": tenant_id, "name": f"agent{agent_id}"}
+        for tenant_id, agent_id, _ in keys
+    })
+
+
+def test_published_discovery_pages_only_eligible_cards(mocker, discovery_catalog):
+    recent = mocker.patch.object(versions, "list_recent_conversation_agent_ids", return_value=[6, 3, 2, 1])
+    knowledge_sources = mocker.patch.object(versions, "_published_knowledge_sources")
+
+    page = versions._list_published_discovery_page_sync(["a"], "reader", "recent", "", 2, 1, [1])
+
+    assert page["total"] == 2
+    assert [row["agent_id"] for row in page["items"]] == [3]
+    discovery_catalog.assert_called_once_with([("a", 3, 1)])
+    versions.project_authorized_resource_tags.assert_called_once()
+    assert [row["agent_id"] for row in versions.project_authorized_resource_tags.call_args.args[0]] == [3]
+    recent.assert_called_once_with("reader")
+    knowledge_sources.assert_not_called()
+
+
+async def test_discovery_search_excludes_duplicates_and_sub_agents_before_enrichment(
+    mocker, sources, discovery_catalog,
+):
+    sources[0][1]["description"] = "Department finance duplicate"
+    sources[0][2]["author"] = "Finance owner"
+    sources[0][5].update(group_ids="7", is_main_agent=False, description="Finance assistant")
+    tag_projection = mocker.patch.object(
+        versions, "project_authorized_resource_tags", side_effect=RuntimeError("tags unavailable"),
+    )
+    page = await versions.list_published_discovery_page(["a"], "reader", "all", " Finance ", 1, 12, [])
+
+    assert page == {
+        "items": [{"agent_id": 3, "name": "agent3", "display_name": "agent3", "tags": []}],
+        "total": 1,
+    }
+    discovery_catalog.assert_called_once_with([("a", 3, 1)])
+    tag_projection.assert_called_once()
+
+
+@pytest.mark.parametrize("tab", ["favorites", "recent"])
+def test_discovery_with_no_saved_ids_does_not_read_the_catalog(mocker, tab):
+    recent = mocker.patch.object(versions, "list_recent_conversation_agent_ids", return_value=[])
+    candidates = mocker.patch.object(versions, "query_published_discovery_candidates")
+
+    assert versions._list_published_discovery_page_sync(["a"], "reader", tab, "", 1, 12, []) == {
+        "items": [], "total": 0,
+    }
+    candidates.assert_not_called()
+    if tab == "recent":
+        recent.assert_called_once_with("reader")
+    else:
+        recent.assert_not_called()
+
+
+def test_discovery_favorites_keep_pagination_totals_after_the_last_page(discovery_catalog):
+    page = versions._list_published_discovery_page_sync(["a"], "reader", "favorites", "", 2, 1, [3, 6])
+
+    assert page == {"items": [], "total": 1}
+    discovery_catalog.assert_called_once_with([])
+
+
+@pytest.mark.parametrize("scopes_found", [("a",), ("assets",), ()])
+async def test_chat_published_lookup_is_targeted_and_prefers_the_callers_tenant(mocker, scopes_found):
+    fetch_one = mocker.patch.object(versions, "_list_published_agents_sync", side_effect=lambda tenant, _, agent_id: (
+        [{"agent_id": agent_id, "name": tenant}] if tenant in scopes_found else []
+    ))
+    agent = await versions.get_published_agent_for_chat(["a", "assets"], "reader", 3)
+
+    assert agent == ({"agent_id": 3, "name": scopes_found[0]} if scopes_found else None)
+    checked = ["a"] if scopes_found == ("a",) else ["a", "assets"]
+    assert [call.args for call in fetch_one.call_args_list] == [(tenant, "reader", 3) for tenant in checked]
+
+
+async def test_chat_published_lookup_checks_visibility_and_resolves_only_the_target(mocker, sources):
+    agents, batch_versions, batch_snapshots, *_ = sources
+    mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={"user_role": "USER"})
+    mocker.patch.object(versions, "_published_knowledge_sources", return_value={"local": True, "aidp": False})
+    by_ids = mocker.patch.object(versions, "query_agent_info_by_ids", side_effect=lambda tenant, ids: [
+        deepcopy(row) for row in agents if row["tenant_id"] == tenant and row["agent_id"] in ids
+    ])
+
+    visible = await versions.get_published_agent_for_chat(["a"], "reader", 1)
+    hidden = await versions.get_published_agent_for_chat(["a"], "reader", 6)
+
+    assert visible is not None
+    assert visible["current_version_no"] == 3
+    assert visible["knowledge_sources"] == {"local": True, "aidp": False}
+    assert hidden is None
+    assert [call.args for call in by_ids.call_args_list] == [("a", [1]), ("a", [6])]
+    assert [call.args for call in batch_versions.call_args_list] == [([1], "a"), ([], "a")]
+    assert [call.args for call in batch_snapshots.call_args_list] == [({1: 3}, "a"), ({}, "a")]
+    versions.query_all_agent_info_by_tenant_id.assert_not_called()

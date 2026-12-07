@@ -1029,7 +1029,9 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
     );
     await expect(chart(modelTrend)).toHaveCount(0);
     expect(inventoryReads().at(-1)).toBe("resources:b");
-    await expect(mcpTrend.locator(".ant-empty-description")).toHaveText("—");
+    await expect(mcpTrend.locator(".ant-empty-description")).toHaveText(
+      "暂无数据",
+    );
     expect(mcpReads.catalog.at(-1)).toEqual({ tenant_id: "b" });
     expect(mcpReads.overview.at(-1)).toEqual({
       tenant_id: "b", start_date: "2026-10-25", end_date: "2026-11-23",
