@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: SKILL-FILE-TREE-PERFORMANCE-20261204
+  change_type: bugfix
+  bug_id: SKILL-FILE-TREE-PERFORMANCE-20261204
+  title: Reduce work in Skill file tree requests
+  description: Use a visibility projection, build the directory tree in one pass, and reuse resolved roots for file preview probes.
+  observed_behavior: Listing files loads full Skill metadata, scans sibling nodes repeatedly, and resolves the same roots for each file with an unknown extension.
+  expected_behavior: The file tree request avoids full Skill metadata and repeated root resolution while preserving the same tree, preview states, and access rules.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Existing tree and content round trips check the API payload without observing the repeated lookup and path resolution work.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-074]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [API-079, API-080]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/app/test_skill_app.py::TestGetSkillFileTreeEndpoint
+    - test/backend/database/test_skill_db.py::test_get_skill_visibility_metadata_selects_only_tenant
+    - test/backend/services/test_skill_service.py::TestSkillServiceReportedCoverageGaps::test_file_tree_returns_empty_and_annotates_nested_files
+    - test/sdk/skills/test_skill_manager.py::TestSkillManagerGetSkillFileTree
+    behaviors:
+    - List nested files and empty directories in traversal order, keeping the missing Skill behavior.
+    - Resolve common roots once and independently check each file that needs a preview probe.
+    - Preserve text, unsupported, unreadable, and unsafe file outcomes.
+    - Use only tenant-scoped visibility metadata before granting file tree access.
+    reason: Route, service, repository, and SDK tests cover the changed work and its boundaries. A repeatable local benchmark measures file tree work independently of database and network latency.
+  notes: >-
+    The read-only file list is covered by nexent-doc/docs/Developing/skill-file-preview/design.md.
+    API-079 and API-080 retain
+    the existing D2 tree, file content, and failure contracts. No new formal contract is introduced.
