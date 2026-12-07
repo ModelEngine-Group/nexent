@@ -27,19 +27,30 @@ class AgentCoreFactory:
             cls._adapters[name] = adapter
 
     @classmethod
-    def create(cls, run_info, *, smolagents_executor=None) -> AgentCoreAdapter:
-        name = getattr(run_info.agent_config, "agent_core", "smolagents")
+    def _resolve_adapter(cls, name: str) -> type[AgentCoreAdapter]:
         if name == "smolagents":
             from nexent.core.agents.cores.smolagents.adapter import SmolagentsAdapter
 
-            return SmolagentsAdapter(run_info, executor=smolagents_executor)
-        elif name == "jiuwen":
+            return SmolagentsAdapter
+        if name == "jiuwen":
             from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 
-            adapter = JiuwenAdapter
-        else:
-            with cls._lock:
-                adapter = cls._adapters.get(name)
-            if adapter is None:
-                raise UnsupportedAgentCoreConfig(f"Unknown agent core: {name}")
+            return JiuwenAdapter
+        with cls._lock:
+            adapter = cls._adapters.get(name)
+        if adapter is None:
+            raise UnsupportedAgentCoreConfig(f"Unknown agent core: {name}")
+        return adapter
+
+    @classmethod
+    def warmup(cls, name: str) -> None:
+        """Load the selected Core's dependencies before creating any run."""
+        cls._resolve_adapter(name).warmup()
+
+    @classmethod
+    def create(cls, run_info, *, smolagents_executor=None) -> AgentCoreAdapter:
+        name = getattr(run_info.agent_config, "agent_core", "smolagents")
+        adapter = cls._resolve_adapter(name)
+        if name == "smolagents":
+            return adapter(run_info, executor=smolagents_executor)
         return adapter(run_info)

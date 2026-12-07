@@ -4,7 +4,6 @@ import asyncio
 import logging
 import time
 from contextlib import asynccontextmanager
-from importlib import import_module
 
 from backend.http.server.app_factory import create_app
 from runtime.agentos.memory import create_memory_store_router
@@ -30,6 +29,7 @@ from infrastructure.system_configuration.runtime import (
     start_system_configuration,
     stop_system_configuration,
 )
+from nexent.core.agents.factory import AgentCoreFactory
 from nexent.core.concurrency import (
     ManagedTaskSpec,
     ManagedThreadSpec,
@@ -46,26 +46,22 @@ from infrastructure.redis.run_state import runtime_state_service
 logger = logging.getLogger("runtime_app")
 
 
-def _load_jiuwen_dependencies() -> None:
-    import_module("nexent.core.agents.cores.jiuwen.adapter")
-    import_module("nexent.core.agents.cores.jiuwen.native_dependencies")
-
-
-async def _warm_jiuwen() -> None:
+async def _warm_agent_core(core: str) -> None:
     started = time.monotonic()
     try:
         await runtime_thread_manager.run(
             "control-io",
-            ManagedTaskSpec(task_name="jiuwen-runtime-warmup", owner=__name__),
-            _load_jiuwen_dependencies,
+            ManagedTaskSpec(task_name="agent-core-warmup", owner=__name__),
+            AgentCoreFactory.warmup,
+            core,
         )
     except Exception as error:
         logger.error(
-            "event=agent_core_warmup_failed core=jiuwen elapsed_ms=%.1f exception_type=%s",
-            (time.monotonic() - started) * 1000, type(error).__name__,
+            "event=agent_core_warmup_failed core=%s elapsed_ms=%.1f exception_type=%s",
+            core, (time.monotonic() - started) * 1000, type(error).__name__,
         )
         raise
-    logger.info("event=agent_core_warmup_completed core=jiuwen elapsed_ms=%.1f", (time.monotonic() - started) * 1000)
+    logger.info("event=agent_core_warmup_completed core=%s elapsed_ms=%.1f", core, (time.monotonic() - started) * 1000)
 
 
 async def recover_runtime_state():
@@ -130,8 +126,7 @@ async def runtime_lifespan(_app):
             runtime_thread_manager,
             getattr(_app, "state", None),
         )
-        if NEXENT_AGENT_CORE == "jiuwen":
-            await _warm_jiuwen()
+        await _warm_agent_core(NEXENT_AGENT_CORE)
         reconciler = asyncio.create_task(watch_executions(runtime_thread_manager))
         try:
             yield

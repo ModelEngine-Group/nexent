@@ -17,6 +17,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 ADAPTER = "nexent.core.agents.cores.jiuwen.adapter"
+SMOL_ADAPTER = "nexent.core.agents.cores.smolagents.adapter"
 HARNESS = "openjiuwen.harness.factory"
 NATIVE_DEPS = "nexent.core.agents.cores.jiuwen.native_dependencies"
 pytestmark = [pytest.mark.case_id("AGENT-CORE-WARMUP-D3-001"), pytest.mark.stage("D3")]
@@ -73,9 +74,10 @@ def _serve(evidence_path):
             Path(evidence_path).write_text(json.dumps({
                 "port": listener.getsockname()[1],
                 "adapter_loaded": ADAPTER in sys.modules,
+                "smol_adapter_loaded": SMOL_ADAPTER in sys.modules,
                 "harness_loaded": HARNESS in sys.modules,
                 "native_dependencies_loaded": NATIVE_DEPS in sys.modules,
-                "warmup_tasks": submitted_tasks.count("jiuwen-runtime-warmup"),
+                "warmup_tasks": submitted_tasks.count("agent-core-warmup"),
                 "connections": connections,
                 "agent_tasks": [
                     name for name in (*submitted_tasks, *active_tasks)
@@ -146,8 +148,9 @@ def test_runtime_warmup_jiuwen_loads_before_readiness(tmp_path):
 
 def test_runtime_warmup_smolagents_does_not_load_jiuwen(tmp_path):
     evidence = _start_runtime("smolagents", tmp_path)
+    assert evidence["smol_adapter_loaded"]
     assert not evidence["adapter_loaded"] and not evidence["harness_loaded"]
-    assert not evidence["native_dependencies_loaded"] and evidence["warmup_tasks"] == 0
+    assert not evidence["native_dependencies_loaded"] and evidence["warmup_tasks"] == 1
 
 
 if __name__ == "__main__":

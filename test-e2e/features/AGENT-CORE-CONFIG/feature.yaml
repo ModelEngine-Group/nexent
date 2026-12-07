@@ -28,9 +28,9 @@ feature:
       event in live and saved history. Clarification and answers never infer completion;
       editable drafts have a separate Workbench action disabled during generation.
   - rule_id: AGENT-CORE-CONFIG-RULE-006
-    description: A Runtime process configured for Jiuwen loads the required native
-      dependencies before accepting traffic. A failed load prevents startup.
-      The default smolagents deployment skips this preload.
+    description: Runtime runs the selected Core's optional warmup before accepting
+      traffic. A warmup failure prevents startup. Jiuwen preloads its required native
+      dependencies and smolagents uses the default no-op.
   required_test_stages:
   - D4
   source:

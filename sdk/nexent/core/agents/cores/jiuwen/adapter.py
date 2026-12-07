@@ -149,6 +149,10 @@ class JiuwenAdapter(AgentCoreAdapter):
         ) else None
 
     @classmethod
+    def warmup(cls) -> None:
+        import_module("nexent.core.agents.cores.jiuwen.native_dependencies")
+
+    @classmethod
     def capabilities(cls):
         return frozenset({"tools", "mcp", "skills", "streaming", "history", "cancellation", "workers", "a2a",
                           "human_interaction"})

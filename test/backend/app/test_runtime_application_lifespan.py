@@ -204,7 +204,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     application = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(application)
     warmup = MagicMock(side_effect=ImportError("missing native dependency") if warmup_fails else None)
-    monkeypatch.setattr(application, "_load_jiuwen_dependencies", warmup)
+    monkeypatch.setattr(application.AgentCoreFactory, "warmup", warmup)
 
     shutdown_order = MagicMock()
     shutdown_order.attach_mock(shutdown_streams, "agents")
@@ -214,19 +214,16 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
 
     async def exercise():
         async with application.runtime_lifespan(application.app):
-            if core == "jiuwen":
-                warmup.assert_called_once_with()
-                assert manager.tasks[-2:] == [
-                    ("control-io", "sandbox-owner-startup"),
-                    ("control-io", "jiuwen-runtime-warmup"),
-                ]
-            else:
-                warmup.assert_not_called()
+            warmup.assert_called_once_with(core)
+            assert manager.tasks[-2:] == [
+                ("control-io", "sandbox-owner-startup"),
+                ("control-io", "agent-core-warmup"),
+            ]
 
     if warmup_fails:
         with pytest.raises(ImportError, match="missing native dependency"):
             asyncio.run(exercise())
-        warmup.assert_called_once_with()
+        warmup.assert_called_once_with(core)
         watch.assert_not_called()
     else:
         asyncio.run(exercise())

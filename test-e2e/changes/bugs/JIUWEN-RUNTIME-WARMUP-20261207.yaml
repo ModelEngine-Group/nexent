@@ -4,9 +4,9 @@ change:
   change_type: bugfix
   bug_id: JIUWEN-RUNTIME-WARMUP-20261207
   title: Warm Jiuwen dependencies before Runtime readiness
-  description: Load the mandatory Jiuwen execution imports during startup when the deployment selects Jiuwen.
+  description: Run the optional warmup of the selected adapter before startup completes.
   observed_behavior: A fresh Runtime process spends about 3.2 seconds importing the Jiuwen Harness dependency graph during the first Jiuwen run.
-  expected_behavior: A Jiuwen Runtime process finishes its required native imports before it serves traffic, and startup fails if the imports fail. The smolagents path skips Jiuwen warmup.
+  expected_behavior: Runtime waits for the selected adapter's warmup. Jiuwen loads its native dependencies and smolagents uses the default no-op. A warmup failure prevents startup.
   escaped_stage: D3
   coverage_gap:
     type: missing_boundary
@@ -25,13 +25,14 @@ change:
   traditional_ut:
     decision: strengthen
     behaviors:
-    - Await managed warmup before successful Jiuwen lifespan entry.
-    - Skip the Jiuwen loader in smolagents and preserve the existing startup sequence.
+    - Await the selected Core's managed warmup before lifespan entry.
+    - Dispatch built-in and registered adapters through the same resolver and keep default warmup optional.
     - Propagate a dependency-load failure through startup and verify managed shutdown.
     reason: Isolated lifespan tests deterministically prove ordering, core selection and the error path. The D3 Case uses actual native imports in fresh Runtime processes.
     test_selectors:
     - test/backend/app/test_runtime_application_lifespan.py
     - test/backend/utils/test_trajectory_lifespan.py
+    - test/sdk/core/agents/test_canonical_agent_imports.py
     - test/sdk/core/agents/test_jiuwen_adapter_wiring.py
     - test/sdk/core/agents/test_jiuwen_history.py
   notes: >-
