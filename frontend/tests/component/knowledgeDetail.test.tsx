@@ -305,7 +305,7 @@ describe("knowledge base detail", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("Edit knowledge base");
     await screen.findByDisplayValue("Existing summary");
   });
-  it("automatically saves removal of the last user group without changing the copy setting", async () => {
+  it("keeps the menu open for multiple group changes and saves once on close", async () => {
     const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
     update.mockClear().mockResolvedValueOnce(undefined);
     renderDetail();
@@ -318,14 +318,26 @@ describe("knowledge base detail", () => {
     expect(screen.queryByText("Engineering")).not.toBeInTheDocument();
     fireEvent.mouseDown(groups);
     fireEvent.click(
+      await screen.findByText("Engineering", {
+        selector: ".ant-select-item-option-content",
+      })
+    );
+    expect(selection.getByText("Engineering")).toBeVisible();
+    expect(groups).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(
       await screen.findByText("Default Group", {
         selector: ".ant-select-item-option-content",
       })
     );
     expect(selection.queryByText("Default Group")).not.toBeInTheDocument();
-    expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
-      group_ids: [],
-    });
+    expect(groups).toHaveAttribute("aria-expanded", "true");
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.mouseDown(document.body);
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
+        group_ids: [2],
+      })
+    );
     expect(
       screen.queryByRole("button", { name: "common.save" })
     ).not.toBeInTheDocument();
@@ -391,11 +403,12 @@ describe("knowledge base detail", () => {
         selector: ".ant-select-item-option-content",
       })
     );
-    expect(groups).toBeDisabled();
+    expect(groups).toBeEnabled();
     expect(selection.queryByText("Default Group")).not.toBeInTheDocument();
-    fireEvent.mouseDown(groups);
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.keyDown(groups, { key: "Escape", keyCode: 27, which: 27 });
+    await waitFor(() => expect(update).toHaveBeenCalledOnce());
     expect(groups).toHaveAttribute("aria-expanded", "false");
-    expect(update).toHaveBeenCalledOnce();
 
     expect(
       await screen.findByText("Access update rejected")

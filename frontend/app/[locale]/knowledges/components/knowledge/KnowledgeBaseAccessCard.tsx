@@ -36,6 +36,10 @@ export default function KnowledgeBaseAccessCard({
   const { message } = App.useApp();
   const { can } = usePermission();
   const [pending, setPending] = useState<AccessSettings | null>(null);
+  const [groupDraft, setGroupDraft] = useState<{
+    knowledgeBaseId: KnowledgeBase["id"];
+    ids: number[];
+  } | null>(null);
   const current = useRef<{
     knowledgeBase: KnowledgeBase;
     onChange: typeof onChange;
@@ -55,11 +59,16 @@ export default function KnowledgeBaseAccessCard({
   const canViewGroups = can("group:read");
   const savedPermission = knowledgeBase.ingroup_permission || "READ_ONLY";
   const savedGroups = knowledgeBase.group_ids ?? [];
-  const { permission, groupIds } = (canEdit ? pending : null) ?? {
+  const { permission, groupIds: persistedGroupIds } = (canEdit ? pending : null) ?? {
     permission: savedPermission,
     groupIds: savedPermission === "PRIVATE" ? [] : savedGroups,
   };
   const isPrivate = permission === "PRIVATE";
+  const activeDraft =
+    canEdit && !isPrivate && groupDraft?.knowledgeBaseId === knowledgeBase.id
+      ? groupDraft
+      : null;
+  const groupIds = activeDraft?.ids ?? persistedGroupIds;
   const groupOptions = buildGroupSelectOptions({
     groups: canEdit
       ? groups
@@ -166,15 +175,25 @@ export default function KnowledgeBaseAccessCard({
                 options={groupOptions}
                 value={selectedGroups}
                 disabled={saving}
-                onChange={(values) =>
-                  void save({
-                    permission,
-                    groupIds: [
-                      ...groupIds.filter((id) => !selectableIds.has(id)),
-                      ...values,
-                    ],
-                  })
-                }
+                onOpenChange={(open) => {
+                  if (open) {
+                    setGroupDraft({ knowledgeBaseId: knowledgeBase.id, ids: groupIds });
+                  } else if (activeDraft) {
+                    setGroupDraft(null);
+                    void save({ permission, groupIds: activeDraft.ids });
+                  }
+                }}
+                onChange={(values) => {
+                  const ids = [
+                    ...groupIds.filter((id) => !selectableIds.has(id)),
+                    ...values,
+                  ];
+                  if (activeDraft) {
+                    setGroupDraft({ ...activeDraft, ids });
+                  } else {
+                    void save({ permission, groupIds: ids });
+                  }
+                }}
               />
             ) : (
               <div className="flex flex-wrap gap-1.5">
