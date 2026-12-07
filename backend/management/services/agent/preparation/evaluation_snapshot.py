@@ -584,9 +584,12 @@ def _export_mcp_binding(tool, candidates, servers, agent, tenant_id, tool_server
     target = (server_id, origin_name)
     if tool_servers.setdefault(tool.class_name, target) != target:
         raise ValueError("Ambiguous MCP callable")
+    # Freeze-point stamp: published bindings always sign under the latest
+    # projection; the version is a signing rule, deliberately not persisted
+    # in the binding JSON (the run-time gate verifies rules by trying both).
     revision = mcp_execution_revision(
         tenant_id, agent.agent_id, agent.version_no, mcp_binding_identity(row), persisted,
-        origin_name, server_id, host,
+        origin_name, server_id, host, projection="v2",
     )
     common = {"tool_name": tool.name, "server_id": server_id, "revision": revision}
     if overrides:
