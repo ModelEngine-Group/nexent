@@ -78,7 +78,7 @@ from nexent.core.agents.orchestration.delegation import DelegationError
 from nexent.core.agents.output.answer import contains_provider_tool_markup
 from nexent.core.agents.prompt import AgentPromptComposer
 from nexent.core.agents.prompt.clarification import clarification_policy
-from nexent.core.agents.prompt.user_context import has_current_time_marker, render_user_context
+from nexent.core.agents.prompt.user_context import has_current_time_marker, render_runtime_metadata, render_user_context
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.model_errors import ModelErrorCode, ModelInvocationTerminalError
 from nexent.core.utils.model_output_diagnostics import bounded_rejected_output_preview, rejected_output_preview_enabled
@@ -104,27 +104,6 @@ def _extract_final_answer_body(output: Any) -> str | None:
     text = str(output)
     opening = re.search(r"<final_answer>", text, re.IGNORECASE)
     return re.sub(r"</?final_answer>", "", text[opening.end():], flags=re.IGNORECASE) if opening else None
-
-
-def _strip_reserved_metadata_keys(node: Any) -> Any:
-    """Recursively remove every top-level and nested dict entry whose key
-    starts with an underscore.  This keeps Phase-1 reserved fields like
-    ``_mcp_headers`` / ``_mcp_headers_by_server`` out of the LLM prompt
-    while leaving the rest of the metadata intact.
-
-    The filter runs on a shallow copy of every dict so the caller-owned
-    runtime metadata is never mutated in place.
-    """
-    if isinstance(node, dict):
-        cleaned: Dict[str, Any] = {}
-        for key, value in node.items():
-            if isinstance(key, str) and key.startswith("_"):
-                continue
-            cleaned[key] = _strip_reserved_metadata_keys(value)
-        return cleaned
-    if isinstance(node, list):
-        return [_strip_reserved_metadata_keys(item) for item in node]
-    return node
 
 
 class NonterminalThoughtTurn(Exception):
@@ -2016,15 +1995,7 @@ Additional Args:
             if other_args:
                 self.task += render_user_context(getattr(self, "lang", "en"), "additional_arguments", {"arguments": str(other_args)})
             if runtime_metadata is not None:
-                runtime_metadata_for_prompt = _strip_reserved_metadata_keys(runtime_metadata)
-                serialized_metadata = json.dumps(
-                    runtime_metadata_for_prompt,
-                    ensure_ascii=False,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                    allow_nan=False,
-                )
-                self.task += render_user_context(getattr(self, "lang", "en"), "runtime_metadata", {"metadata": serialized_metadata})
+                self.task += render_runtime_metadata(getattr(self, "lang", "en"), runtime_metadata)
 
         if reset:
             self.memory.reset()
