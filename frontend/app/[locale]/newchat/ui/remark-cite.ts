@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { visit } from "unist-util-visit";
@@ -11,6 +13,19 @@ import type { Node } from "unist";
  */
 const CITE_REGEX = /\[\[([^\]]+)\]\]/g;
 const CITE_SEQUENCE_REGEX = /^(?:\[\[[^\]]+\]\])+$/;
+
+// Accept the model's comma-grouped citation typo without treating numeric
+// arrays as citations. Source resolution still decides which markers render.
+function normalizeCitationGroups(text: string): string {
+  return text.replace(
+    /\[\[([a-z]+\d+(?:\]\s*,\s*\[[a-z]+\d+)+)\]\]/gi,
+    (_, keys: string) =>
+      keys
+        .split(/\]\s*,\s*\[/)
+        .map((key) => `[[${key}]]`)
+        .join("")
+  );
+}
 
 function createCiteNode(citekey: string): PhrasingContent {
   return {
@@ -45,7 +60,7 @@ export const remarkCite: Plugin<[], Root> = () => {
       (node: Text, index: number | undefined, parent: Node | undefined) => {
         if (index === undefined || !parent) return;
 
-        const text = node.value;
+        const text = normalizeCitationGroups(node.value);
         if (!text.includes("[[")) return;
 
         const newNodes: PhrasingContent[] = [];
@@ -81,20 +96,24 @@ export const remarkCite: Plugin<[], Root> = () => {
           (parent as { children?: PhrasingContent[] }).children?.splice(
             index,
             1,
-            ...newNodes,
+            ...newNodes
           );
           return [undefined, index + newNodes.length] as const;
         }
-      },
+      }
     );
 
     visit(
       tree,
       "inlineCode",
-      (node: InlineCode, index: number | undefined, parent: Node | undefined) => {
+      (
+        node: InlineCode,
+        index: number | undefined,
+        parent: Node | undefined
+      ) => {
         if (index === undefined || !parent) return;
 
-        const value = node.value.trim();
+        const value = normalizeCitationGroups(node.value.trim());
         if (!CITE_SEQUENCE_REGEX.test(value)) return;
 
         const citeNodes: PhrasingContent[] = [];
@@ -107,9 +126,9 @@ export const remarkCite: Plugin<[], Root> = () => {
         (parent as { children?: PhrasingContent[] }).children?.splice(
           index,
           1,
-          ...citeNodes,
+          ...citeNodes
         );
-      },
+      }
     );
   };
 };

@@ -9,6 +9,12 @@ import { Reasoning } from "@/app/newchat/ui/reasoning";
 
 const fixture = vi.hoisted(() => ({
   part: { type: "text", text: "", status: { type: "complete" } },
+  sources: [] as Array<{
+    type: string;
+    citeIndex: number;
+    toolSign: string;
+    title: string;
+  }>,
   listeners: new Set<() => void>(),
 }));
 
@@ -32,7 +38,13 @@ vi.mock("@assistant-ui/react", async () => {
     );
   return {
     useAuiState: (selector: (state: unknown) => unknown) =>
-      selector({ part: usePart(), message: { id: "math-test", content: [] } }),
+      selector({
+        part: usePart(),
+        message: {
+          id: "math-test",
+          content: [fixture.part, ...fixture.sources],
+        },
+      }),
     useMessagePartText: usePart,
     INTERNAL: {
       useSmooth: (part: unknown) => part,
@@ -44,16 +56,6 @@ vi.mock("@assistant-ui/react", async () => {
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
   useTranslation: () => ({ t: (key: string) => key }),
-}));
-vi.mock("@/app/newchat/ui/message-sources", () => ({
-  useMessageSources: () => ({
-    messageId: "math-test",
-    content: [],
-    sources: [],
-    images: [],
-    displayIndices: new Map(),
-  }),
-  findMessageSource: () => undefined,
 }));
 vi.mock("@/app/newchat/ui/sources-panel-context", () => ({
   useSourcesPanelActions: () => ({ open: vi.fn() }),
@@ -69,6 +71,8 @@ vi.mock("@/app/newchat/ui/cite-marker", () => ({
 }));
 vi.mock("@/app/newchat/adapter/remote-chat-model-adapter", () => ({
   searchImagesRegistry: new Map(),
+  searchSourcesRegistry: new Map(),
+  conversationSourcesRegistry: new Map(),
 }));
 vi.mock("@/services/storageService", () => ({
   getLocalFileDownloadUrl: (url: string) => url,
@@ -88,6 +92,66 @@ vi.mock("@/app/newchat/ui/mermaid-diagram", () => ({
 
 beforeEach(() => {
   fixture.part = { type: "text", text: "", status: { type: "complete" } };
+  fixture.sources = [];
+});
+
+it("hides unresolved citations without hiding the surrounding answer", () => {
+  fixture.part.text = "Answer [[a1]] and another fact [[b2]].";
+  const { container } = render(<MarkdownText />);
+  expect(screen.queryByTestId("citation")).not.toBeInTheDocument();
+  expect(container.textContent).toContain("Answer  and another fact .");
+  expect(container.textContent).not.toContain("[[");
+});
+
+it("renders only matching sources, including numeric legacy aliases", () => {
+  fixture.part.text = "[[a1]][[b1]][[missing8]][[1]]";
+  fixture.sources = [
+    { type: "source", citeIndex: 1, toolSign: "a", title: "Source A" },
+  ];
+  render(<MarkdownText />);
+  expect(
+    screen.getAllByTestId("citation").map((node) => node.textContent)
+  ).toEqual(["a1", "1"]);
+});
+
+it.each(["running", "complete"])(
+  "reveals a late source for a %s answer",
+  (status) => {
+    fixture.part = {
+      type: "text",
+      text: "Answer [[a1]]",
+      status: { type: status },
+    };
+    render(<MarkdownText />);
+    expect(screen.queryByTestId("citation")).not.toBeInTheDocument();
+    act(() => {
+      fixture.sources = [
+        { type: "source", citeIndex: 1, toolSign: "a", title: "Late source" },
+      ];
+      fixture.part = { ...fixture.part };
+      fixture.listeners.forEach((listener) => listener());
+    });
+    expect(screen.getByTestId("citation")).toHaveTextContent("a1");
+  }
+);
+
+it("preserves ordinary text and numeric arrays", () => {
+  fixture.part.text = "A matrix [[1],[2]] and ordinary text [a1, a2].";
+  const { container } = render(<MarkdownText />);
+  expect(container.textContent).toContain(fixture.part.text);
+  expect(screen.queryByTestId("citation")).not.toBeInTheDocument();
+});
+
+it("handles comma-grouped markers without changing fenced code", () => {
+  fixture.part.text =
+    "Answer [[a1],[a2],[a3]]\n\n```text\n[[a1],[a2],[a3]]\n```";
+  fixture.sources = [
+    { type: "source", citeIndex: 2, toolSign: "a", title: "Source A2" },
+  ];
+  const { container } = render(<MarkdownText />);
+  expect(screen.getAllByTestId("citation")).toHaveLength(1);
+  expect(screen.getByTestId("citation")).toHaveTextContent("a2");
+  expect(container.querySelector("code")).toHaveTextContent("[[a1],[a2],[a3]]");
 });
 
 it.each([
@@ -187,6 +251,9 @@ it("preserves literal formulas inside code and ordinary currency", () => {
 });
 
 it("preserves common Markdown, citations, images and Mermaid dispatch", () => {
+  fixture.sources = [
+    { type: "source", citeIndex: 1, toolSign: "a", title: "Source A" },
+  ];
   fixture.part.text = [
     "# Heading",
     "",
