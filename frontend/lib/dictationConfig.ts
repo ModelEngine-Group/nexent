@@ -41,3 +41,10 @@ export function buildDictationConfig(
     base_url: config?.apiConfig?.modelUrl || "",
   };
 }
+
+/**
+ * Whether the configured TTS model allows reply read-aloud playback.
+ */
+export function isReadAloudConfigured(config?: STTModelConfig): boolean {
+  return Boolean(config?.modelName?.trim());
+}

@@ -90,7 +90,11 @@ beforeEachI18n(async () => {
 const runtime = vi.hoisted(() => ({
   thread: { isRunning: false, messages: [] },
   threads: { mainThreadId: "fixture-thread" },
-  composer: { text: "question", dictation: false, attachments: [] as { id: string }[] },
+  composer: {
+    text: "question",
+    dictation: false,
+    attachments: [] as { id: string }[],
+  },
   cancel: vi.fn(),
 }));
 beforeEach(() => {
@@ -98,6 +102,7 @@ beforeEach(() => {
   deployment.isDeploymentReady = true;
   runtime.thread.isRunning = false;
   runtime.composer.text = "question";
+  runtime.composer.dictation = false;
   runtime.composer.attachments = [];
   runtime.cancel.mockReset();
   vi.mocked(conversationService.getKnowledgeCapabilities).mockReset();
@@ -312,26 +317,44 @@ it("shows the ordinary Agent chat's selected knowledge without loading its catal
   const { container } = render(
     <Composer
       {...base}
-      knowledgeAgent={{ id: 41, versionNo: 1, sources: { local: true, aidp: false } }}
+      knowledgeAgent={{
+        id: 41,
+        versionNo: 1,
+        sources: { local: true, aidp: false },
+      }}
       knowledgeScope={{
         schema_version: 1,
         local: { mode: "override", knowledge_ids: ["2", "3"] },
         aidp: { mode: "disabled", kds_ids: [] },
       }}
       knowledgePreview={{
-        local: { disabled: false, knowledge_ids: ["3", "2"], display_names: ["Sales", "Support"] },
+        local: {
+          disabled: false,
+          knowledge_ids: ["3", "2"],
+          display_names: ["Sales", "Support"],
+        },
         aidp: { disabled: true, kds_ids: [], display_names: [] },
       }}
       onKnowledgeScopeChange={onKnowledgeScopeChange}
     />
   );
-  const chips = container.querySelector<HTMLElement>('[data-slot="composer-resources"]')!;
+  const chips = container.querySelector<HTMLElement>(
+    '[data-slot="composer-resources"]'
+  )!;
   expect(chips).toHaveTextContent("SupportSales");
   const support = within(chips).getByText("Support").parentElement!;
   await userEvent.click(within(support).getByRole("button"));
   expect(onKnowledgeScopeChange).toHaveBeenCalledWith(
-    expect.objectContaining({ local: { mode: "override", knowledge_ids: ["3"] } }),
-    expect.objectContaining({ local: { disabled: false, knowledge_ids: ["3"], display_names: ["Sales"] } })
+    expect.objectContaining({
+      local: { mode: "override", knowledge_ids: ["3"] },
+    }),
+    expect.objectContaining({
+      local: {
+        disabled: false,
+        knowledge_ids: ["3"],
+        display_names: ["Sales"],
+      },
+    })
   );
   expect(conversationService.getKnowledgeCapabilities).not.toHaveBeenCalled();
   expect(resourceQueries.knowledge).not.toHaveBeenCalledWith(true, false);
@@ -388,7 +411,9 @@ it.each(["local", "aidp"] as const)(
     const restored = (
       <Composer {...props} knowledgeScope={scope} knowledgePreview={preview} />
     );
-    const empty = <Composer {...props} knowledgeScope={disabledKnowledgeScope} />;
+    const empty = (
+      <Composer {...props} knowledgeScope={disabledKnowledgeScope} />
+    );
     const { rerender } = render(empty);
     expect(resourceQueries.knowledge).not.toHaveBeenCalledWith(true, aidp);
 
@@ -480,14 +505,23 @@ it.each(["local", "aidp"] as const)(
     expect(screen.queryByText("Alpha Handbook")).not.toBeInTheDocument();
     expect(resourceQueries.knowledge).toHaveBeenLastCalledWith(false, aidp);
     rerender(
-      <Composer {...props} knowledgeScope={DEFAULT_CONVERSATION_KNOWLEDGE_SCOPE} />
+      <Composer
+        {...props}
+        knowledgeScope={DEFAULT_CONVERSATION_KNOWLEDGE_SCOPE}
+      />
     );
 
     const chip = screen.getByText("Alpha Handbook").parentElement!;
     await userEvent.click(within(chip).getByRole("button"));
     const override: ConversationKnowledgeScope = aidp
-      ? { ...disabledKnowledgeScope, aidp: { mode: "override", kds_ids: [beta] } }
-      : { ...disabledKnowledgeScope, local: { mode: "override", knowledge_ids: [beta] } };
+      ? {
+          ...disabledKnowledgeScope,
+          aidp: { mode: "override", kds_ids: [beta] },
+        }
+      : {
+          ...disabledKnowledgeScope,
+          local: { mode: "override", knowledge_ids: [beta] },
+        };
     expect(save).toHaveBeenCalledWith(override, expect.any(Object));
     rerender(<Composer {...props} knowledgeScope={override} />);
     expect(screen.queryByText("Alpha Handbook")).not.toBeInTheDocument();
@@ -530,7 +564,10 @@ it("shows the conversation knowledge button and defers capabilities for an expli
       expect.objectContaining({ capabilities, capabilitiesPending: false })
     )
   );
-  expect(resourceQueries.knowledge).not.toHaveBeenCalledWith(true, expect.any(Boolean));
+  expect(resourceQueries.knowledge).not.toHaveBeenCalledWith(
+    true,
+    expect.any(Boolean)
+  );
   expect(button).toBeVisible();
 });
 
@@ -549,7 +586,10 @@ it.each([
     screen.queryByRole("button", { name: "chat.composer.knowledgeBase" })
   ).not.toBeInTheDocument();
   expect(conversationService.getKnowledgeCapabilities).not.toHaveBeenCalled();
-  expect(resourceQueries.knowledge).not.toHaveBeenCalledWith(true, expect.any(Boolean));
+  expect(resourceQueries.knowledge).not.toHaveBeenCalledWith(
+    true,
+    expect.any(Boolean)
+  );
 });
 
 it("shows configured AIDP knowledge without loading until opened", async () => {
@@ -1048,7 +1088,10 @@ it("omitting optional controls skips resource queries and retain model changes a
   const view = render(
     <Composer {...base} onChatModeChange={undefined} onModelChange={changed} />
   );
-  expect(resourceQueries.knowledge).not.toHaveBeenCalledWith(true, expect.any(Boolean));
+  expect(resourceQueries.knowledge).not.toHaveBeenCalledWith(
+    true,
+    expect.any(Boolean)
+  );
   expect(resourceQueries.skills).not.toHaveBeenCalled();
   expect(screen.getAllByRole("button")).toHaveLength(2);
   expect(
@@ -1090,14 +1133,36 @@ it("composes attachment and voice controls independently without enabling mode o
       name: "workbench.controls.uploadAttachment",
     })
   ).toBeNull();
-  expect(
-    view.container.querySelector(".lucide-mic")!.closest("button")
-  ).toBeDisabled();
-  expect(resourceQueries.knowledge).not.toHaveBeenCalledWith(true, expect.any(Boolean));
+  expect(view.container.querySelector(".lucide-mic")).toBeNull();
+  expect(resourceQueries.knowledge).not.toHaveBeenCalledWith(
+    true,
+    expect.any(Boolean)
+  );
   expect(resourceQueries.skills).not.toHaveBeenCalled();
   expect(
     screen.queryByRole("button", { name: "chat.composer.executionMode" })
   ).toBeNull();
+});
+
+it("dictation entry stays hidden without a configured STT model but remains stoppable mid-dictation", () => {
+  const view = render(<ComposerDictation configured={false} />);
+  expect(view.container.querySelector(".lucide-mic")).toBeNull();
+  expect(view.container.querySelector(".lucide-mic-off")).toBeNull();
+
+  // An in-progress dictation must keep its stop control even if the model
+  // configuration is removed while recording.
+  runtime.composer.dictation = true;
+  view.rerender(<ComposerDictation configured={false} />);
+  expect(view.container.querySelector(".lucide-mic")).toBeNull();
+  expect(view.container.querySelector(".lucide-mic-off")).not.toBeNull();
+});
+
+it("dictation entry renders enabled when an STT model is configured", () => {
+  const view = render(<ComposerDictation configured={true} />);
+  expect(
+    view.container.querySelector(".lucide-mic")!.closest("button")
+  ).toBeEnabled();
+  expect(view.container.querySelector(".lucide-mic-off")).toBeNull();
 });
 
 it("conversation controls retain lazy resource queries and mode changes without an agent picker", async () => {
@@ -1109,7 +1174,10 @@ it("conversation controls retain lazy resource queries and mode changes without 
       onKnowledgeScopeChange={vi.fn()}
     />
   );
-  expect(resourceQueries.knowledge).not.toHaveBeenCalledWith(true, expect.any(Boolean));
+  expect(resourceQueries.knowledge).not.toHaveBeenCalledWith(
+    true,
+    expect.any(Boolean)
+  );
   expect(resourceQueries.skills).not.toHaveBeenCalled();
   expect(
     screen.queryByRole("button", { name: "workbench.controls.agents" })
@@ -1196,8 +1264,14 @@ it("UT-FE-WB-014 composer shows named resources above attachments and preserves 
         actions: <button>Skill 创建</button>,
       }}
       workbenchResources={{
-        agents: Array.from({ length: 8 }, (_, id) => ({ id, name: `Agent ${id}` })),
-        skills: [{ id: 1, name: "Skill One" }, { id: 2, name: "Skill Two" }],
+        agents: Array.from({ length: 8 }, (_, id) => ({
+          id,
+          name: `Agent ${id}`,
+        })),
+        skills: [
+          { id: 1, name: "Skill One" },
+          { id: 2, name: "Skill Two" },
+        ],
         onSelectAgent,
         onRemoveAgent,
         onRemoveSkill,
@@ -1208,12 +1282,16 @@ it("UT-FE-WB-014 composer shows named resources above attachments and preserves 
         aidp: { mode: "disabled", kds_ids: [] },
       }}
       knowledgePreview={{
-        local: { disabled: false, knowledge_ids: ["3"], display_names: ["Sales Handbook"] },
+        local: {
+          disabled: false,
+          knowledge_ids: ["3"],
+          display_names: ["Sales Handbook"],
+        },
         aidp: { disabled: true, kds_ids: [], display_names: [] },
       }}
     >
       <ComposerAttachment />
-      <ComposerDictation configured={false} />
+      <ComposerDictation configured={true} />
     </Composer>
   );
   const before = (left: Element, right: Element) =>
@@ -1223,7 +1301,9 @@ it("UT-FE-WB-014 composer shows named resources above attachments and preserves 
   const mode = screen.getByRole("button", {
     name: "chat.composer.executionMode",
   });
-  const chips = container.querySelector<HTMLElement>('[data-slot="composer-resources"]')!;
+  const chips = container.querySelector<HTMLElement>(
+    '[data-slot="composer-resources"]'
+  )!;
   const attachmentPreview = screen.getByTestId("attachment-preview");
   before(chips, attachmentPreview);
   before(attachmentPreview, screen.getByRole("textbox"));
