@@ -1,16 +1,56 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import type { Page, Response } from "playwright/test";
 import { writeFileSync } from "node:fs";
 
-// Inspect completed generation streams, not arbitrary reasoning text in the UI.
-// Persist only classifications: generated text/headers/credentials are excluded.
-export function generationFailure(status: number, body: string): string | null {
-  if (status !== 200) return `generation HTTP ${status}`;
+interface RunEvent {
+  type: string;
+  content?: unknown;
+  tool_name?: unknown;
+  tool_arguments?: unknown;
+}
+
+export function readRunEvents(body: string): RunEvent[] {
+  const events: RunEvent[] = [];
   for (const frame of body.split(/\r?\n\r?\n/)) {
     const data = frame.split(/\r?\n/).filter((line) => line.startsWith("data:"))
       .map((line) => line.slice(5).trimStart()).join("\n");
     if (!data || data === "[DONE]") continue;
-    let event: any;
-    try { event = JSON.parse(data); } catch { continue; }
+    try {
+      let event = JSON.parse(data);
+      if (typeof event === "string") event = JSON.parse(event);
+      if (typeof event?.type === "string") events.push(event);
+    } catch {
+      // Skip frames without a decodable product event.
+    }
+  }
+  return events;
+}
+
+function runStreamError(events: RunEvent[]): string | null {
+  const errors = events.filter((event) => event.type === "error");
+  if (errors.some((event) => event.content === "模型服务 TLS 连接或证书校验失败。"
+    || event.content === "The model service TLS connection failed.")) {
+    return "model service TLS connection or certificate verification failed";
+  }
+  return errors.length ? "the run stream returned an error event" : null;
+}
+
+export function assertSuccessfulRunStream(body: string, step: string): RunEvent[] {
+  const events = readRunEvents(body);
+  const failure = runStreamError(events);
+  if (failure) {
+    const error = new Error(`${step}: ${failure}`);
+    error.name = "ProductFailure";
+    throw error;
+  }
+  return events;
+}
+
+// Persist only classifications; generated text, headers and credentials are excluded.
+export function generationFailure(status: number, body: string): string | null {
+  if (status !== 200) return `generation HTTP ${status}`;
+  for (const event of readRunEvents(body)) {
     if (event.type === "error") return "generation SSE error event";
     if (event.type === "final_answer" && /^\*?模型返回了空内容。\*?$/.test(String(event.content || "").trim())) {
       return "generation completed with empty model output; provider/adaptation root cause requires review";

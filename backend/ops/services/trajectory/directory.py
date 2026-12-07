@@ -48,7 +48,11 @@ def directory(
         binding["search"],
     )
     has_more = len(rows) > limit
-    agents = service.catalog.agent_names([tenant_id], {r["agent_id"] for r in rows if r["agent_id"]})
+    agent_ids = {r["agent_id"] for r in rows if r["agent_id"]}
+    agents = service.catalog.agent_names([tenant_id], agent_ids)
+    deleted_agents = service.catalog.agent_deleted([tenant_id], agent_ids)
+    if not isinstance(deleted_agents, (set, frozenset)):
+        deleted_agents = set()
     options = {}
     checked_after = state.get("after", -1)
     budget = service.budget()
@@ -68,7 +72,12 @@ def directory(
         else:
             sort_key = int(row["agent_id"]) if row["agent_id"] else 0
             label = agents.get((tenant_id, row["agent_id"]), row["agent_id"] or "Other")
-            item = {"group_key": key, "agent_id": row["agent_id"], "agent_name": label}
+            item = {
+                "group_key": key,
+                "agent_id": row["agent_id"],
+                "agent_name": label,
+                "agent_deleted": (tenant_id, row["agent_id"]) in deleted_agents,
+            }
         if sort_key <= state.get("after", -1):
             continue
         # Check only bounded PG candidates. No OTLP body is scanned to fill a directory page.

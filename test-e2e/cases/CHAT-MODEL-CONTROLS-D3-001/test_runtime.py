@@ -8,12 +8,26 @@ import pytest
 from model_controls.runtime import runtime_fixture
 
 pytestmark = [pytest.mark.case_id("CHAT-MODEL-CONTROLS-D3-001"), pytest.mark.stage("D3")]
+RETIRED_OUTPUT_FIELDS = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
 
 
 @pytest.fixture
 def runtime(monkeypatch):
     with runtime_fixture(monkeypatch) as fixture:
         yield fixture
+
+
+def assert_independent_worker(run, path, workbench):
+    # Only native ordinary runs resolve the saved Agent's child binding.
+    # A prepared Workbench or Creator turn must not carry unused outlet records.
+    child_models = [model for model in run.model_config_list if model.cite_name == "business-C"]
+    if path == "/api/agent/run" and not workbench:
+        child, = child_models
+        assert child.model_name == "fixture-business-C" and child.reasoning_effort == "high"
+        assert (child.temperature, child.top_p) == (0.43, 0.78)
+        assert child.explicit_sampling == []
+    else:
+        assert not child_models
 
 
 @pytest.mark.parametrize("path,workbench", [
@@ -32,7 +46,7 @@ def test_selected_creator_runtime_wire(runtime, path, workbench):
     assert wire["path"].endswith("/selected-B/chat/completions")
     assert wire["temperature"] == (0.56 if path == "/api/agent/run" and not workbench else 0.43)
     assert wire["top_p"] == 0.78
-    assert wire["max_tokens"] == 1000
+    assert not RETIRED_OUTPUT_FIELDS.intersection(wire)
     assert wire["reasoning_effort"] == "xhigh"
     assert "fixture_custom" in str(wire)
     events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
@@ -40,7 +54,7 @@ def test_selected_creator_runtime_wire(runtime, path, workbench):
     assert any(event.get("type") in {"done", "complete", "run_complete", "final_answer"} for event in events), response.text
     metrics = [json.loads(event["content"]) for event in events if event.get("type") == "token_count"]
     assert metrics and metrics[-1]["context_window_tokens"] == 8000
-    assert metrics[-1]["effective_input_limit_tokens"] == 7000
+    assert metrics[-1]["effective_input_limit_tokens"] == 8000
     assert runtime.draft()["model_ids"] == before["model_ids"]
     assert runtime.draft()["model_params_override"] == before["model_params_override"]
     assert runtime.draft()["business_logic_model_id"] == before["business_logic_model_id"]
@@ -81,7 +95,7 @@ def test_selected_creator_runtime_wire(runtime, path, workbench):
         assert rejected.status_code == 422 and rejected.json()["detail"]["code"] == "FIXED_PARAMETER"
         resumed = runtime.post(path, conversation_id=conversation_id, version_no=0)
         assert resumed.status_code == 200, resumed.text
-        assert runtime.provider.wire[-1]["max_tokens"] == 1000
+        assert not RETIRED_OUTPUT_FIELDS.intersection(runtime.provider.wire[-1])
         assert runtime.provider.wire[-1]["temperature"] == 0
         with runtime.storage["sessions"]() as session:
             assert session.scalar(select(ConversationRecord.model_parameter_preferences).where(
@@ -125,9 +139,7 @@ def test_reasoning_variants_preserve_independent_configuration(runtime):
                 assert all(row.get("thinking_budget") == budget for row in wire)
             else:
                 assert all("thinking_budget" not in row for row in wire)
-            independent = next(m for m in runtime.runs[-1].model_config_list if m.cite_name == "business-C")
-            assert independent.model_name == "fixture-business-C" and independent.reasoning_effort == "high"
-            assert independent.temperature == 0.43 and independent.top_p == 0.78
+            assert_independent_worker(runtime.runs[-1], path, workbench)
     assert runtime.draft()["model_ids"] == original["model_ids"]
     assert runtime.draft()["model_params_override"] == original["model_params_override"]
     assert runtime.model_records() == original_models
@@ -159,9 +171,7 @@ def test_sampling_runtime_wire_and_persisted_intent(runtime, path, workbench):
     run = runtime.runs[-1]
     root = next(m for m in run.model_config_list if m.cite_name == run.agent_config.model_name)
     assert {key: root.resolved_profile.parameter_values[key] for key in ("temperature", "top_p")} == {"temperature": 0, "top_p": 0.6}
-    independent = next(m for m in run.model_config_list if m.cite_name == "business-C")
-    assert (independent.temperature, independent.top_p) == (0.43, 0.78)
-    assert independent.explicit_sampling == []
+    assert_independent_worker(run, path, workbench)
     assert runtime.model_records() == before_models
     assert runtime.draft()["model_params_override"] == before_draft["model_params_override"]
     if workbench:
@@ -208,8 +218,7 @@ def test_null_sampling_inherits_shared_defaults_and_matches_display_metadata(run
         assert wire and all((row["temperature"], row["top_p"]) == expected for row in wire), wire
         assert all(row.get("reasoning_effort") == "xhigh" and "fixture_custom" in str(row) for row in wire)
         run = runtime.runs[-1]
-        independent = next(model for model in run.model_config_list if model.cite_name == "business-C")
-        assert (independent.temperature, independent.top_p) == (0.43, 0.78)
+        assert_independent_worker(run, path, workbench)
         assert runtime.model_records() == records_before
         assert runtime.draft()["model_params_override"] == draft_before["model_params_override"]
 
@@ -337,8 +346,10 @@ def test_legacy_agent_reasoning_reaches_provider_and_history_controls(runtime, m
     from sqlalchemy import update
     from management.db.models import AgentInfo
     from management.services.agent import core_policy
+    from runtime.agentos import prepared_evaluation
 
     monkeypatch.setattr(core_policy, "NEXENT_AGENT_CORE", core)
+    monkeypatch.setattr(prepared_evaluation, "NEXENT_AGENT_CORE", core)
     if core == "jiuwen":
         runtime.provider.responder = lambda _body: "Reasoning controls completed."
     identifier = runtime.models["selected-B"]

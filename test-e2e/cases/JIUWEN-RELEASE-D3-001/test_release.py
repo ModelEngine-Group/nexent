@@ -3,6 +3,7 @@
 """Drive owned D3 release phases across a disposable, data-preserving Core switch."""
 
 import asyncio
+import hashlib
 import json
 import os
 import subprocess
@@ -53,9 +54,27 @@ def test_deployed_real_smoke():
     missing = [key for key, value in zip(keys, values) if not value]
     if missing:
         pytest.skip("Missing authorized release fixture bindings: " + ", ".join(missing))
-    argv, container, directory = private_driver()
+    if not all(value.isascii() and value.isdecimal() and int(value) > 0 for value in values[:2]):
+        pytest.skip("Configure positive saved model IDs for the native and text release outlets")
     actor, original_core = asyncio.run(deployment_identity())
     assert actor.tenant_id == values[2], "Configured model outlets and test actor must share the test tenant"
+    campaign = os.environ.get("NEXENT_CORE_CAMPAIGN")
+    managed_phase = os.environ.get("NEXENT_CORE_PHASE")
+    if campaign:
+        assert managed_phase in {"local", "jiuwen", "restore-local"}
+        assert original_core == ("jiuwen" if managed_phase == "jiuwen" else "smolagents")
+        argv, container = None, "nexent-config"
+        directory = PurePosixPath("/mnt/nexent")
+        campaign_id = hashlib.sha256(campaign.encode()).hexdigest()[:24]
+        target = directory / f".nexent-e2e-jiuwen-release-{campaign_id}"
+        recovery = Path(campaign) / "core-state" / "JIUWEN-RELEASE-D3-001-cleanup.json"
+        recovery.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with recovery.open("w", encoding="utf-8") as output:
+            json.dump({"actor": str(actor.user_id), "values": values}, output)
+        recovery.chmod(0o600)
+    else:
+        argv, container, directory = private_driver()
+        target = directory / ("m6-" + uuid4().hex)
 
     def select(core):
         _, current = asyncio.run(deployment_identity())
@@ -66,15 +85,15 @@ def test_deployed_real_smoke():
             assert current == core, "Running Core differs from the requested deployment mode"
 
     here = Path(__file__).resolve().parent
-    target = directory / ("m6-" + uuid4().hex)
     script = target.with_suffix(".py").as_posix()
     provider = (directory / (target.name + "-provider.py")).as_posix()
     checkpoint = target.with_suffix(".json").as_posix()
     progress = target.with_suffix(".progress.json").as_posix()
     def phase(name):
         result = subprocess.run(
-            ["docker", "exec", "-e", "PYTHONPATH=/opt:/opt/backend", "-w", "/opt/backend",
-             container, "python", script, *values, name, actor.user_id, checkpoint, provider],
+            ["docker", "exec", "-e", "PYTHONPATH=/opt:/opt/backend", "-e", "PYTHONDONTWRITEBYTECODE=1",
+             "-w", "/opt/backend",
+             container, "/opt/backend/.venv/bin/python", script, *values, name, actor.user_id, checkpoint, provider],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1150,
         )
         safe = [line for line in result.stdout.splitlines()
@@ -86,6 +105,7 @@ def test_deployed_real_smoke():
     outcomes = []
     copied_paths = []
     cleanup_pending = False
+    managed_finished = False
     try:
         for source, destination in (
             (here / "deployed_smoke.py", script),
@@ -94,6 +114,20 @@ def test_deployed_real_smoke():
             copied_paths.append(destination)
             subprocess.run(["docker", "cp", str(source), f"{container}:{destination}"],
                            check=True, capture_output=True)
+        if campaign:
+            cleanup_pending = True
+            if managed_phase == "local":
+                phase("prepare")
+                assert phase("0")["deployed_http_history"]["core"] == "smolagents"
+            elif managed_phase == "jiuwen":
+                assert phase("1")["deployed_http_history"]["core"] == "jiuwen"
+                assert_sdk(phase("sdk"))
+            else:
+                assert phase("2")["deployed_http_history"]["core"] == "smolagents"
+                phase("cleanup")
+                cleanup_pending = False
+            managed_finished = True
+            return
         select(CORES[0])
         cleanup_pending = True
         phase("prepare")
@@ -104,19 +138,26 @@ def test_deployed_real_smoke():
         phase("cleanup")
         cleanup_pending = False
         select("jiuwen")
-        payload = phase("sdk")
-        for name in ("native_resources", "text_resources", "collaboration_jiuwen",
-                     "collaboration_smolagents", "collaboration_a2a"):
-            assert payload[name]["completed"]
+        assert_sdk(phase("sdk"))
     finally:
-        try:
-            if cleanup_pending:
-                phase("cleanup")
-                cleanup_pending = False
-        finally:
+        if not (campaign and managed_finished and managed_phase != "restore-local"):
             try:
-                select(original_core)
+                if cleanup_pending:
+                    phase("cleanup")
+                    cleanup_pending = False
             finally:
-                if copied_paths and not cleanup_pending:
-                    subprocess.run(["docker", "exec", container, "rm", "-f", "--",
-                                    *copied_paths, checkpoint, progress], check=True, capture_output=True)
+                try:
+                    if not campaign:
+                        select(original_core)
+                finally:
+                    if copied_paths and not cleanup_pending:
+                        subprocess.run(["docker", "exec", container, "rm", "-f", "--",
+                                        *copied_paths, checkpoint, progress], check=True, capture_output=True)
+                    if campaign and not cleanup_pending:
+                        recovery.unlink(missing_ok=True)
+
+
+def assert_sdk(payload):
+    for name in ("native_resources", "text_resources", "collaboration_jiuwen",
+                 "collaboration_smolagents", "collaboration_a2a"):
+        assert payload[name]["completed"]

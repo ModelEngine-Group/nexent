@@ -8,6 +8,7 @@ from unittest.mock import ANY, MagicMock, patch
 
 import httpx
 import pytest
+from pydantic import Field
 
 # ---------------------------------------------------------------------------
 # Prepare mocks for external dependencies BEFORE any SDK imports.
@@ -82,6 +83,7 @@ _MODULE_MOCKS = {
 # The tool module retains these imported dependencies after the context exits.
 # Restoring sys.modules prevents the collection-time stubs from affecting
 # unrelated tool tests.
+# Field is imported before the snapshot so the helper and test share its class.
 with patch.dict(sys.modules, _MODULE_MOCKS):
     from sdk.nexent.core.tools.ragflow_search_tool import RAGFlowSearchTool  # noqa: E402
     from sdk.nexent.core.utils.pydantic_utils import unwrap_field_info  # noqa: E402
@@ -170,7 +172,6 @@ class TestUnwrapFieldInfo:
         assert unwrap_field_info(True) is True
 
     def test_unwrap_field_info_returns_fieldinfo_default(self):
-        from pydantic import Field
         field_info = Field(default="my_default", description="test")
         assert unwrap_field_info(field_info) == "my_default"
 

@@ -4,6 +4,8 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { render, changePageSize } from "./resourceDrawerTestUtils";
 import { KnowledgeDrawer } from "@/components/resource-picker/KnowledgeDrawer";
+import { Nl2AgentKnowledgePicker } from "@/app/newchat/ui/nl2agent-knowledge-picker";
+import knowledgeBaseService from "@/services/knowledgeBaseService";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type { KnowledgeBase } from "@/types/knowledgeBase";
 
@@ -42,6 +44,24 @@ vi.mock("@/hooks/knowledge/useKnowledgeList", () => ({
 vi.mock("@/hooks/group/useGroupList", () => ({
   useGroupList: () => ({ data: { groups: [] } }),
 }));
+vi.mock("@/hooks/useConfig", () => ({
+  useConfig: () => ({ data: { models: { embedding: { id: 11 } } } }),
+}));
+vi.mock("@/hooks/useKnowledgeBaseSelector", () => ({
+  useKnowledgeBasesForToolConfig: () => ({
+    data: [
+      {
+        id: "alternate",
+        index_name: "alternate",
+        name: "Alternate model knowledge",
+        source: "nexent",
+        embeddingModelId: 99,
+        documentCount: 1,
+      },
+    ],
+    isLoading: false,
+  }),
+}));
 vi.mock("@/components/tool-config/KnowledgeModelMismatchModal", () => ({
   KnowledgeModelMismatchModal: () => null,
 }));
@@ -61,6 +81,94 @@ const knowledgeBases = [
     updatedAt: "2026-10-15T12:00:00Z",
   },
 ] as KnowledgeBase[];
+
+it("lets NL2Agent select a nonempty knowledge base using a nondefault model", () => {
+  render(
+    <Nl2AgentKnowledgePicker
+      toolName="knowledge_base_search"
+      params={[]}
+      open
+      disabled={false}
+      onOpen={vi.fn()}
+      onClose={vi.fn()}
+      onChange={vi.fn()}
+    />
+  );
+  const option = screen.getByRole("option", {
+    name: "Alternate model knowledge",
+  });
+  expect(option).toBeEnabled();
+  fireEvent.click(option);
+  expect(option).toHaveAttribute("aria-selected", "true");
+});
+
+it.each([
+  { selectedIds: [], modelId: 99 },
+  { selectedIds: ["kb:11:1"], modelId: 11 },
+])(
+  "bulk-selects only model $modelId and confirms that group",
+  async ({ selectedIds, modelId }) => {
+    const items = [99, 11, 99, 11].map((embeddingModelId, index) => ({
+      ...knowledgeBases[0],
+      id: `kb:${embeddingModelId}:${index}`,
+      name: `Knowledge ${index}`,
+      source: "nexent" as const,
+      embeddingModelId,
+    }));
+    const confirm = vi.fn();
+    const getModelStatus = vi
+      .spyOn(knowledgeBaseService, "getEmbeddingModelStatus")
+      .mockResolvedValue({
+        status: "configured",
+        needs_config: false,
+        index_name: "",
+        knowledge_name: "",
+        model_id: String(modelId),
+        embedding_model_name: null,
+        model_info: null,
+        message: "",
+      });
+
+    try {
+      render(
+        <KnowledgeDrawer
+          open
+          onClose={vi.fn()}
+          onConfirm={confirm}
+          knowledgeBases={items}
+          selectedIds={selectedIds}
+        />
+      );
+      const selectAll = screen.getByRole("checkbox", { name: "全选" });
+      fireEvent.click(selectAll);
+      for (const item of items) {
+        expect(screen.getByRole("option", { name: item.name })).toHaveAttribute(
+          "aria-selected",
+          String(item.embeddingModelId === modelId)
+        );
+      }
+      expect(selectAll).toBeChecked();
+      fireEvent.click(selectAll);
+      expect(selectAll).not.toBeChecked();
+      expect(screen.queryAllByRole("option", { selected: true })).toHaveLength(
+        0
+      );
+
+      if (selectedIds.length) {
+        fireEvent.click(screen.getByRole("option", { name: "Knowledge 1" }));
+      }
+      fireEvent.click(selectAll);
+      fireEvent.click(screen.getByRole("button", { name: "确认" }));
+      await waitFor(() =>
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(
+          items.filter((item) => item.embeddingModelId === modelId)
+        )
+      );
+    } finally {
+      getModelStatus.mockRestore();
+    }
+  }
+);
 
 it("changes the actual page size, returns to page one and retains off-page selection", async () => {
   const items = Array.from({ length: 21 }, (_, index) => ({
@@ -118,7 +226,7 @@ it("renders knowledge as an icon-free list by default with descriptive metadata"
 });
 
 it.each(["list", "card"] as const)(
-  "hides AIDP count metadata in %s view and retains local counts",
+  "hides AIDP counts and embedding models in %s view and retains local metadata",
   (viewMode) => {
     const props = {
       open: true,
@@ -126,18 +234,25 @@ it.each(["list", "card"] as const)(
       viewMode,
       knowledgeBases,
     };
-    const view = render(<KnowledgeDrawer {...props} isAidpSearch />);
+    const view = render(
+      <KnowledgeDrawer
+        {...props}
+        isAidpSearch
+        knowledgeBases={knowledgeBases.map((kb) => ({ ...kb, source: "aidp" }))}
+      />
+    );
     const row = () =>
       screen
         .getByRole("option", { name: "Handbook" })
         .closest("[data-resource-view]");
     expect(row()).toHaveTextContent("Policies");
-    expect(row()).toHaveTextContent("bge-m3");
+    expect(row()).not.toHaveTextContent("bge-m3");
     expect(row()).not.toHaveTextContent("128 documents");
     expect(row()).not.toHaveTextContent("3420 chunks");
     expect(knowledgeBases[0].documentCount).toBe(128);
     expect(knowledgeBases[0].chunkCount).toBe(3420);
     view.rerender(<KnowledgeDrawer {...props} isAidpSearch={false} />);
+    expect(row()).toHaveTextContent("bge-m3");
     expect(row()).toHaveTextContent("128 documents");
     expect(row()).toHaveTextContent("3420 chunks");
   }

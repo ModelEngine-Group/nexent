@@ -8,6 +8,7 @@ import { registerReadyAsset, resolveReadyAsset } from "../runner/assets";
 
 /** A path or a full setFiles payload (name/mimeType/buffer). */
 type AttachmentPayload = string | Parameters<FileChooser["setFiles"]>[0];
+type CompletionOptions = { confirmAbortedRunInHistory?: boolean };
 
 class ChatCompletionTimeoutError extends Error {
   constructor(phase: string, timeout: number) {
@@ -19,6 +20,9 @@ class ChatCompletionTimeoutError extends Error {
 export class ChatPage {
   private lastServerConversationId?: number;
   private stoppedConversationId?: number;
+  private lastRunResponse?: Response;
+  private lastRunConversationId?: number;
+  private lastRunUserCount = 0;
 
   constructor(readonly page: Page) {}
 
@@ -140,6 +144,9 @@ export class ChatPage {
 
   async startMessage(prompt: string): Promise<Locator> {
     const before = await this.assistantMessages().count();
+    const expectedUserCount = (await this.userMessages().count()) + 1;
+    this.lastRunResponse = undefined;
+    this.lastRunConversationId = undefined;
     const composer = this.composerInput();
     const started = Date.now();
     let response: Response;
@@ -182,6 +189,8 @@ export class ChatPage {
       error.name = "ProductFailure";
       throw error;
     }
+    this.lastRunResponse = response;
+    this.lastRunUserCount = expectedUserCount;
     const headers = await response.allHeaders();
     let rawConversationId = headers["conversation_id"];
     if (!rawConversationId) {
@@ -189,7 +198,9 @@ export class ChatPage {
       rawConversationId = requestBody?.conversation_id === undefined ? undefined : String(requestBody.conversation_id);
     }
     const conversationId = Number(rawConversationId);
+    this.lastRunConversationId = undefined;
     if (Number.isInteger(conversationId) && conversationId > 0) {
+      this.lastRunConversationId = conversationId;
       this.lastServerConversationId = conversationId;
     }
     await expect(this.assistantMessages()).toHaveCount(before + 1, { timeout: 120_000 });
@@ -248,7 +259,7 @@ export class ChatPage {
     }
   }
 
-  async waitForCompletion(timeout = 300_000): Promise<void> {
+  async waitForCompletion(timeout = 300_000, options: CompletionOptions = {}): Promise<void> {
     // Completion is proven by the rendered terminal state plus the persisted
     // assistant status. The browser-visible SSE body can stay open behind the
     // frontend proxy after the terminal event, so transport EOF is not a
@@ -263,7 +274,7 @@ export class ChatPage {
     const uiTimeout = () => remaining("UI completion");
     const last = this.assistantMessages().last();
     await expect(last).toContainText(/已完成|Completed|失败|Error/i, { timeout: uiTimeout() });
-    await expect(this.page.locator("button:has(svg.lucide-square)")).toHaveCount(0, { timeout: uiTimeout() });
+    await expect(this.stopControl()).toHaveCount(0, { timeout: uiTimeout() });
     await expect.poll(async () => (await last.innerText()).trim(), { timeout: uiTimeout() })
       .not.toMatch(/Thinking\.\.\.|思考中/);
     await expect.poll(async () => {
@@ -274,18 +285,53 @@ export class ChatPage {
       const assistant = history?.message?.filter((item: any) => item.role === "assistant").at(-1);
       return assistant?.status || "missing";
     }, { timeout: uiTimeout(), intervals: [500, 1000, 2000] }).toMatch(/^(stopped|completed|failed)$/);
+    const run = this.lastRunResponse;
+    if (options.confirmAbortedRunInHistory && run?.request().failure()?.errorText === "net::ERR_ABORTED") {
+      await this.confirmAbortedTurn(run, Math.min(30_000, remaining("persisted completion")));
+    }
   }
 
-  async sendAndWait(prompt: string, timeout = 300_000): Promise<Locator> {
+  private async confirmAbortedTurn(run: Response, timeout: number): Promise<void> {
+    const conversationId = this.lastRunConversationId;
+    if (conversationId === undefined) throw new Error("Cancelled SSE response did not identify its server conversation");
+    const prompt: unknown = run.request().postDataJSON()?.query;
+    let outcome: string | undefined;
+    await expect.poll(async () => {
+      const { ok, payload } = await this.readConversation(conversationId);
+      const history = payload.data?.[0];
+      if (!ok || payload.code !== 0 || String(history?.conversation_id) !== String(conversationId)
+          || history.streaming_message?.status === "streaming" || !Array.isArray(history.message)) return "pending";
+      const messages = history.message as Array<{ role: string; status?: string; message: unknown }>;
+      if (messages.filter(message => message.role === "user").length !== this.lastRunUserCount) return "pending";
+      const [user, assistant] = messages.slice(-2);
+      if (user?.role !== "user" || user.message !== prompt || assistant?.role !== "assistant") return "pending";
+      outcome = assistant.status;
+      if (outcome === "completed") {
+        const parts: unknown = typeof assistant.message === "string"
+          ? JSON.parse(assistant.message) : assistant.message;
+        if (!Array.isArray(parts) || !parts.some(part => part?.type === "final_answer"
+            && typeof part.content === "string" && part.content.trim())) return "pending";
+      }
+      return outcome ?? "pending";
+    }, { timeout, message: "Verify the exact persisted turn after the browser cancelled its SSE subscription" })
+      .toMatch(/^(completed|failed|stopped)$/);
+    expect(outcome, "The cancelled browser subscription must have a completed server-side turn").toBe("completed");
+  }
+
+  async sendAndWait(prompt: string, timeout = 300_000, options: CompletionOptions = {}): Promise<Locator> {
     const message = await this.startMessage(prompt);
-    await this.waitForCompletion(timeout);
+    await this.waitForCompletion(timeout, options);
     await expect(message).not.toHaveText("");
     return message;
   }
 
+  private completionIndicator(message = this.assistantMessages().last()): Locator {
+    return message.locator('[data-slot="aui_assistant-message-completion-indicator"]')
+      .getByText(/^(已完成|Completed?)$/);
+  }
+
   async waitForDisplayedCompletion(message = this.assistantMessages().last()): Promise<void> {
-    await expect(message.locator('[data-slot="aui_assistant-message-completion-indicator"]')
-      .getByText(/^(已完成|Completed?)$/)).toBeVisible({ timeout: 90_000 });
+    await expect(this.completionIndicator(message)).toBeVisible({ timeout: 90_000 });
   }
 
   async sendAndWaitForDisplayedCompletion(prompt: string): Promise<Locator> {
@@ -294,8 +340,12 @@ export class ChatPage {
     return message;
   }
 
+  stopControl() {
+    return this.page.getByRole("button", { name: /^(停止生成|Stop generating)$/i });
+  }
+
   async stopGeneration(): Promise<void> {
-    const stop = this.page.locator("button:has(svg.lucide-square)").first();
+    const stop = this.stopControl();
     await expect(stop).toBeVisible({ timeout: 120_000 });
     const stopped = this.page.waitForResponse(
       (response) => response.request().method() === "GET" && response.url().includes("/api/agent/stop/"),
@@ -309,7 +359,7 @@ export class ChatPage {
     }
     this.stoppedConversationId = this.currentConversationId();
     // A cancelled message is incomplete, so it has no Completed badge.
-    await expect(this.page.locator("button:has(svg.lucide-square)")).toHaveCount(0, { timeout: 120_000 });
+    await expect(this.stopControl()).toHaveCount(0, { timeout: 120_000 });
     await expect(this.page.locator("[data-workbench-composer], .aui-lexical-input")).toBeEditable();
     // Stop acknowledgement precedes persistence/worker finalization. Wait for
     // the owned stream's terminal history before continuing or reconnecting.

@@ -10,6 +10,7 @@ The current SDK includes the following tool types:
 - **ExaSearchTool**: Web search tool based on EXA API
 - **TavilySearchTool**: Web search tool based on Tavily API  
 - **LinkupSearchTool**: Search tool based on Linkup API
+- **DeepSeekSearchTool**: Web search tool based on the DeepSeek API
 - **KnowledgeBaseSearchTool**: Local knowledge base search tool
 - **RAGFlowSearchTool**: RAGFlow knowledge retrieval
 - **HaotianSearchTool / IndependentAidpSearchTool / AidpSearchTool / DifySearchTool / DataMateSearchTool / IdataSearchTool**: Enterprise-grade retrieval source integrations
@@ -52,6 +53,7 @@ The current SDK includes the following tool types:
 - **ReadSkillConfigTool / ReadSkillMdTool**: Read config.yaml and SKILL.md under the skill directory
 - **RunSkillScriptTool**: Execute skill scripts
 - **CreateScheduledTaskProposalTool**: Create scheduled task proposals pending user confirmation (only saves the proposal, does not execute business tasks)
+- **ReadExecutionOutputTool**: Reads a step's execution output from the execution history; auto-injected into every agent by `CoreAgent` and not user-registered
 
 > Note: The tools above are managed internally by the system and are not exported uniformly in the `__init__.py` of `nexent.core.tools`.
 
@@ -126,6 +128,8 @@ class ToolExample(Tool):
   - `e`: DataMate search (DATAMATE_SEARCH)
   - `f`: File operations (FILE_OPERATION)
   - `g` / `h` / `i` / `j` / `k` / `l`: Dify / iData / Haotian / AIDP / RAGFlow / IndependentAIDP search
+  - `o`: DeepSeek search (DEEPSEEK_SEARCH, DeepSeekSearchTool)
+  - `q`: MCP search (MCP_SEARCH)
   - `m` / `n` / `p` / `s` / `t` / `z`: Multimodal / memory / planning / skills / terminal / database operations
 
 ## 🏗️ Code Structure Templates

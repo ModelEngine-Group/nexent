@@ -20,6 +20,10 @@ export interface AgentListCardProps {
   onManageVersions: (agentId: number) => void;
 }
 
+const MAX_VISIBLE_TAGS = 3;
+const TAG_CLASS_NAME =
+  "!m-0 !inline-flex !h-[22px] items-center !rounded-base !border-0 !bg-[var(--color-select)] !px-2.5 !text-[12px] font-normal !leading-5 !text-[var(--color-brand)]";
+
 export function formatAgentListDate(agent: Agent): {
   date: string;
   isUpdate: boolean;
@@ -45,10 +49,12 @@ export default function AgentListCard({
 }: AgentListCardProps) {
   const { t } = useTranslation("common");
   const title = agent.display_name || agent.name;
-  const rawCategory = normalizeTags(agent.tags)[0];
-  const category = rawCategory
-    ? getAgentRepositoryTagLabel(rawCategory, t)
-    : undefined;
+  const tagLabels = normalizeTags(agent.tags).map((tag) =>
+    getAgentRepositoryTagLabel(tag, t)
+  );
+  const distinctTagLabels = [...new Set(tagLabels)];
+  const visibleTagLabels = distinctTagLabels.slice(0, MAX_VISIBLE_TAGS);
+  const remainingTagLabels = distinctTagLabels.slice(MAX_VISIBLE_TAGS);
   const date = formatAgentListDate(agent);
   const agentId = Number(agent.id);
 
@@ -83,15 +89,20 @@ export default function AgentListCard({
         <p className="mt-1 h-[42px] line-clamp-2 w-full text-[12px] font-normal leading-5 ![letter-spacing:0px] text-[#777777]">
           {agent.description || t("agentRepository.card.noDescription")}
         </p>
-        <div className="mt-1 flex h-[22px] w-full min-w-0 items-center">
-          {category ? (
-            <Tag
-              title={category}
-              className="!m-0 !inline-flex !h-[22px] max-w-full items-center !rounded-base !border-0 !bg-[var(--color-select)] !px-2.5 !text-[12px] font-normal !leading-5 !text-[var(--color-brand)]"
-            >
-              <span className="min-w-0 truncate">{category}</span>
+        <div className="mt-1 flex h-[22px] w-full min-w-0 items-center gap-1">
+          {visibleTagLabels.map((label) => (
+            <Tag key={label} title={label} className={`${TAG_CLASS_NAME} min-w-0`}>
+              <span className="min-w-0 truncate">{label}</span>
             </Tag>
-          ) : null}
+          ))}
+          {remainingTagLabels.length > 0 && (
+            <Tag
+              title={remainingTagLabels.join(", ")}
+              className={`${TAG_CLASS_NAME} shrink-0`}
+            >
+              +{remainingTagLabels.length}
+            </Tag>
+          )}
         </div>
       </button>
 

@@ -2,88 +2,115 @@
 
 "use client";
 
-import { createElement, type FC } from "react";
-import { useMemo } from "react";
-import { Dropdown, Tooltip } from "antd";
+import { createElement, useState, type FC } from "react";
+import { Dropdown, Pagination, Tooltip, message } from "antd";
 import type { MenuProps } from "antd";
 import { ChevronDown } from "lucide-react";
-import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
+import {
+  publishedAgentForChatOptions,
+  useAgentDiscovery,
+} from "@/hooks/agent/useAgentDiscovery";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { getAgentIcon } from "@/lib/chat/agentIconUtils";
-import type { Agent, PublishedAgent } from "@/types/agentConfig";
-import { useRecentAgentIds } from "./use-recent-agent-ids";
+import type { Agent } from "@/types/agentConfig";
+import { readSessionRecentAgentIds } from "./recent-agent-ids";
 
 export interface AgentSelectorDropdownProps {
   selectedAgent?: Agent | null;
   onAgentSelected: (agent: Agent) => void;
 }
 
-/**
- * Top-bar agent selector for the conversation area: shows the most recently
- * used agent and expands to every agent that has had a conversation.
- * Renders nothing until there is conversation history.
- */
 export const AgentSelectorDropdown: FC<AgentSelectorDropdownProps> = ({
   selectedAgent,
   onAgentSelected,
 }) => {
-  const { availableMainAgents, isLoading } = usePublishedAgentList();
-  const usedAgentIds = useRecentAgentIds();
-
-  const lastUsedAgent = useMemo(() => {
-    for (const id of usedAgentIds) {
-      const match = availableMainAgents.find(
-        (agent) => (agent as unknown as PublishedAgent).agent_id === id
-      );
-      if (match) return match as unknown as PublishedAgent;
-    }
-    return null;
-  }, [usedAgentIds, availableMainAgents]);
-
-  const menuItems: MenuProps["items"] = useMemo(
-    () =>
-      usedAgentIds
-        .map((id) => {
-          const agent = availableMainAgents.find(
-            (candidate) =>
-              (candidate as unknown as PublishedAgent).agent_id === id
-          ) as unknown as PublishedAgent | undefined;
-          if (!agent) return null;
-          const Icon = getAgentIcon(agent);
-          return {
-            key: String(agent.agent_id),
-            icon: <Icon className="size-4 text-primary" aria-hidden />,
-            label: agent.display_name || agent.name,
-          };
-        })
-        .filter((item): item is NonNullable<typeof item> => item !== null),
-    [usedAgentIds, availableMainAgents]
+  const { t } = useTranslation();
+  const { user } = useAuthorizationContext();
+  const identity = JSON.stringify([user?.tenantId, user?.id]);
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const [recentIds, setRecentIds] = useState<number[]>([]);
+  const pageSize = 12;
+  const { data, isError, isLoading, refetch } = useAgentDiscovery(
+    { tab: "recent", page, pageSize, agentIds: recentIds },
+    open && Boolean(selectedAgent)
   );
 
-  if (isLoading || !lastUsedAgent) {
-    return null;
-  }
+  if (!selectedAgent) return null;
 
-  const handleMenuClick: MenuProps["onClick"] = ({ key }) => {
-    const agent = availableMainAgents.find(
-      (candidate) =>
-        String((candidate as unknown as PublishedAgent).agent_id) === key
-    ) as unknown as Agent | undefined;
-    if (agent) {
-      onAgentSelected(agent);
+  const menuItems: MenuProps["items"] = data?.items.map((agent) => {
+    const Icon = getAgentIcon(agent);
+    return {
+      key: String(agent.agent_id),
+      icon: <Icon className="size-4 text-primary" aria-hidden />,
+      label: agent.display_name || agent.name,
+    };
+  });
+
+  const handleMenuClick: MenuProps["onClick"] = async ({ key }) => {
+    setOpen(false);
+    try {
+      const agent = await queryClient.fetchQuery(
+        publishedAgentForChatOptions(identity, Number(key))
+      );
+      if (agent) {
+        onAgentSelected(agent);
+        return;
+      }
+    } catch {
+      // The same message covers an Agent removed since the menu was opened.
     }
+    message.error(t("chatInterface.errorFetchingConversationDetailsError"));
   };
 
-  const agentName =
-    selectedAgent?.display_name ||
-    selectedAgent?.name ||
-    lastUsedAgent.display_name ||
-    lastUsedAgent.name;
-  const AgentIcon = getAgentIcon(selectedAgent ?? lastUsedAgent);
+  const agentName = selectedAgent.display_name || selectedAgent.name;
+  const AgentIcon = getAgentIcon(selectedAgent);
 
   return (
     <Dropdown
       menu={{ items: menuItems, onClick: handleMenuClick }}
       trigger={["click"]}
+      open={open}
+      onOpenChange={(next) => {
+        if (next) {
+          setPage(1);
+          setRecentIds(readSessionRecentAgentIds());
+        }
+        setOpen(next);
+      }}
+      popupRender={(menu) => (
+        <div className="rounded-md bg-background shadow-md">
+          {isLoading && (
+            <p className="p-2" role="status">
+              {t("chat.chat.loadingAgents")}
+            </p>
+          )}
+          {isError && (
+            <button
+              className="p-2"
+              type="button"
+              onClick={() => void refetch()}
+            >
+              {t("chat.threadList.retry")}
+            </button>
+          )}
+          {menu}
+          {data && data.total > pageSize && (
+            <Pagination
+              className="p-2"
+              simple
+              size="small"
+              current={page}
+              pageSize={pageSize}
+              total={data.total}
+              onChange={setPage}
+            />
+          )}
+        </div>
+      )}
     >
       <button
         type="button"

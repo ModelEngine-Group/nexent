@@ -147,6 +147,7 @@ def selected_files(batch, rows):
     """Select evidence, not entire runtime/config/data directories."""
     selected, excluded = [], []
     outcomes = {row["case_id"]: row["result"] for row in rows}
+    variants = {row["case_id"]: row.get("deployment_variants", {}) for row in rows}
     deployment_profiles = set()
     if (batch / "deployment-plan.json").is_file():
         plan = json.loads((batch / "deployment-plan.json").read_text(encoding="utf-8"))
@@ -161,19 +162,24 @@ def selected_files(batch, rows):
             continue
         parts = relative.parts
         allowed = parts[0] == "logs" and path.suffix == ".log" and path.name != "notification.log"
-        allowed |= relative.as_posix() == "d0/static-assets.json"
+        allowed |= relative.as_posix() in {"d0/static-assets.json", "d0/docker-bridge.json"}
         allowed |= relative.as_posix() in {"deployment-plan.json", "restoration.json", "asset-validation.json"}
         if parts[0] in deployment_profiles:
             allowed |= len(parts) == 2 and parts[1] == "mode-verification.json"
             allowed |= len(parts) == 3 and parts[1] == "logs" and path.suffix == ".log" and path.name != "notification.log"
-        if len(parts) >= 3 and parts[0] == "cases" and parts[1] in outcomes:
-            outcome = outcomes[parts[1]]
+        case_files = parts if len(parts) >= 3 and parts[0] == "cases" else ()
+        outcome = outcomes.get(parts[1]) if case_files else None
+        if (len(parts) >= 5 and parts[0] == "profiles" and parts[1] in deployment_profiles and parts[2] == "cases"
+                and parts[1] in variants.get(parts[3], {})):
+            case_files = parts[2:]
+            outcome = variants[parts[3]][parts[1]]["result"]
+        if outcome is not None:
             if path.suffix in {".png", ".jpg", ".jpeg", ".webp", ".zip", ".webm", ".mp4"}:
                 if outcome not in {"PASS", "RETIRED", "SKIPPED_BY_POLICY"}:
                     excluded.append({"path": relative.as_posix(), "reason": "Binary evidence has no privacy review; retained on execution host"})
                 continue
             allowed = path.suffix == ".log" or path.name in CASE_FILES
-            if any(part in {"agent-input", ".playwright-internal", "config", "assets"} for part in parts):
+            if any(part in {"agent-input", ".playwright-internal", "config", "assets"} for part in case_files):
                 allowed = False
                 if path.name == "error-context.md" and outcome not in {"PASS", "RETIRED", "SKIPPED_BY_POLICY"}:
                     allowed = True

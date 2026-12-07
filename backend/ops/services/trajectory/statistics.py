@@ -93,6 +93,7 @@ class StatisticsRefresher:
                                 conversation_id=ident.conversation_id,
                                 complete=confirmed["capture_state"] == "ready",
                                 check=checked,
+                                defer_previews=True,
                             )
                         samples = tuple(
                             n["ttft_ms"]

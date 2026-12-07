@@ -7,9 +7,14 @@ implementations:
 - framework: pytest
   file: test-e2e/infra/automation/d3/scenarios/scenario_model_multimodal_scenarios.py
   selector: API-048
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: >-
+  The test creates its own tenant, administrator and provider models using the
+  configured super administrator and real LLM provider. The provider must
+  expose a second distinct LLM; a single-model catalog blocks the case as a
+  dependency failure before any provider models are saved. The isolation fixture
+  deletes the tenant before checking that the temporary administrator is gone.
 preparation:
   families: []
-  anchors: true
+  anchors: false
   special_assets: false
   d4_groups: []

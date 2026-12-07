@@ -1,4 +1,4 @@
-// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import type {
   JsonObject,
@@ -67,6 +67,12 @@ export function getSourceAttributes(
         : undefined,
     sourceReference,
   };
+}
+
+export function getAidpImageMarkerKey(
+  url: string | undefined
+): string | undefined {
+  return url?.match(/\/__aidp_image__\/([a-z]+\d+)(?:[?#].*)?$/i)?.[1];
 }
 
 export function isAidpSource(source: SourceAttributes): boolean {

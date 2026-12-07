@@ -16,13 +16,21 @@ const fs = require('node:fs');
 const ts = require(TYPESCRIPT);
 const {chromium} = require(PLAYWRIGHT);
 const {expect} = require(PLAYWRIGHT + '/test');
-const mod = {exports:{}};
-const compiled = ts.transpileModule(fs.readFileSync(ROOT + '/test-e2e/infra/automation/d4/pages/agent.page.ts','utf8'), {
-  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
-}).outputText;
-new Function('require','module','exports',compiled)(
-  name => name === 'playwright/test' ? require(PLAYWRIGHT + '/test') :
-    name.includes('runtime-config') ? {appPath:x=>x} : require(name), mod, mod.exports);
+function load(file) {
+  const mod = {exports:{}};
+  const compiled = ts.transpileModule(fs.readFileSync(ROOT + '/test-e2e/infra/automation/d4/' + file, 'utf8'), {
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+  }).outputText;
+  const resolve = (name) => {
+    if (name === 'playwright/test') return require(PLAYWRIGHT + '/test');
+    if (name === '../runner/runtime-config') return {appPath:x=>x};
+    if (name === '../runner/generation-progress') return load('runner/generation-progress.ts');
+    return require(name);
+  };
+  new Function('require','module','exports',compiled)(resolve, mod, mod.exports);
+  return mod.exports;
+}
+const {AgentPage} = load('pages/agent.page.ts');
 (async()=>{
  const browser=await chromium.launch({headless:true, ...(process.platform==='win32'?{channel:'msedge'}:{})});
  try {
@@ -67,7 +75,7 @@ new Function('require','module','exports',compiled)(
       };
     </script>`);
   assert.equal(await page.getByRole('textbox',{name:'智能体描述',exact:true}).inputValue(),'persisted description');
-  const agent=new mod.exports.AgentPage(page);
+  const agent=new AgentPage(page);
   await agent.openDebugCompare();
   assert.deepEqual(await agent.sendDebugCompare('old-marker','old-marker'),['old-marker-left','old-marker-right']);
   assert.deepEqual(await agent.sendDebugCompare('new-marker','new-marker'),['new-marker-left','new-marker-right']);
@@ -77,11 +85,8 @@ new Function('require','module','exports',compiled)(
   await page.getByRole('textbox',{name:'对话输入',exact:true}).fill('normal input');
   await page.route('http://fixture/agents', route=>route.fulfill({contentType:'text/html; charset=utf-8',body:`
     <button>新建智能体</button><input placeholder="按名称、描述或标签搜索">
-    <article><button aria-label="Owned Agent Neighbor">Neighbor</button>
-      <button aria-label="更多操作" onclick="document.querySelector('#configure').onclick=()=>location.href='/agents/12';document.querySelector('#menu').hidden=false">More</button></article>
-    <article><button aria-label="Owned Agent">Owned Agent</button>
-      <button aria-label="更多操作" onclick="document.querySelector('#configure').onclick=()=>location.href='/agents/77';document.querySelector('#menu').hidden=false">More</button></article>
-    <div id="menu" role="menu" hidden><button id="configure" role="menuitem">配置</button></div>`}));
+    <button data-testid="agent-card-body" aria-label="Owned Agent Neighbor" onclick="location.href='/agents/12'">Neighbor</button>
+    <button data-testid="agent-card-body" aria-label="Owned Agent" onclick="location.href='/agents/77'">Owned Agent</button>`}));
   await page.route('http://fixture/agents/77', route=>route.fulfill({contentType:'text/html; charset=utf-8',body:`
     <input placeholder="请输入智能体名称" value="Owned Agent"><h2>模型与提示词</h2>`}));
   await agent.select('Owned Agent');

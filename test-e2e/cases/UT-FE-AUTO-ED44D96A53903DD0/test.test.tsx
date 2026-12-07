@@ -151,7 +151,7 @@ function renderThread(agent: any, extra: Record<string, unknown> = {}) {
 }
 
 describe('explicit model invalidation contract', () => {
-  it('UT-FE-AUTO-ED44D96A53903DD0 keeps an available selection and blocks sending when it becomes unavailable', () => {
+  it('UT-FE-AUTO-ED44D96A53903DD0 keeps the selected outlet until the catalog removes it', () => {
     const agent = baseAgent({
       model_ids: [1, 2, 3],
       model_names: ['模型A', '模型B', '模型C'],
@@ -164,10 +164,17 @@ describe('explicit model invalidation contract', () => {
 
     modelList.models = [m1, mUnavailable(2, 'm2'), m3];
     rerender(<Thread agent={agent} chatMode='planning' onChatModeChange={noop} />);
+    expect(composerProps.props.models.map((model: any) => model.id)).toEqual(['1', '2', '3']);
+    expect(composerProps.props.models.find((model: any) => model.id === '2').connectStatus).toBe('unavailable');
+    expect(composerProps.props.selectedModelId).toBe('2');
+    expect(composerProps.props.disabled).toBe(false);
+
+    modelList.models = [m1, m3];
+    rerender(<Thread agent={agent} chatMode='planning' onChatModeChange={noop} />);
     expect(composerProps.props.models.map((model: any) => model.id)).toEqual(['1', '3']);
     expect(composerProps.props.selectedModelId).toBe('');
     expect(composerProps.props.disabled).toBe(true);
-    modelList.models = [mUnavailable(1, 'm1'), mUnavailable(2, 'm2'), mUnavailable(3, 'm3')];
+    modelList.models = [];
     rerender(<Thread agent={agent} chatMode='planning' onChatModeChange={noop} />);
     expect(composerProps.props.models).toEqual([]);
     expect(composerProps.props.selectedModelId).toBe('');

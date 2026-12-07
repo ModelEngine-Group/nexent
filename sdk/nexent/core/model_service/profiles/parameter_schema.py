@@ -202,7 +202,7 @@ def _validate(schema: dict, value: object, path: str) -> None:
 
 
 def validate_sampling_parameters(values: Mapping[str, object]) -> None:
-    from nexent.core.models.sampling import SAMPLING_FIELDS, validate_sampling_value
+    from nexent.core.sampling import SAMPLING_FIELDS, validate_sampling_value
 
     for field in SAMPLING_FIELDS:
         try:

@@ -1,0 +1,44 @@
+schema_version: '1.0'
+change:
+  change_id: SKILL-DELETE-OWNERSHIP-20261201
+  change_type: bugfix
+  bug_id: SKILL-DELETE-OWNERSHIP-20261201
+  title: Enforce tenant skill ownership before deletion
+  description: Apply the existing skill access-management policy before deleting a skill.
+  observed_behavior: The delete route passed the authenticated user ID for auditing without checking ownership or management permission.
+  expected_behavior: >-
+    The skill creator or a user with tenant-wide skill management privileges may delete the skill.
+    A same-tenant caller without that authority receives HTTP 403 before the filesystem, skill record,
+    skill instances or tags change. Repeated deletion of a missing record stays idempotent.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Existing deletion tests cover success and error mapping without contrasting the creator and another member.
+  feature_contract_changed: true
+  affected_features:
+    existing: [F-079]
+    added: []
+    modified: [F-073]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Reject unrelated users and users who only have group edit rights before any deletion side effects.
+    - Allow the creator and existing tenant-wide skill managers to delete successfully.
+    - Return HTTP 403 for an authorization denial and preserve idempotence for a missing tenant record.
+    reason: >-
+      Service assertions cover the authorization gate and absence of write calls. Route assertions
+      cover HTTP translation. Tenant selection and deployment contracts remain in the existing suites.
+    test_selectors:
+    - test/backend/services/test_skill_service.py::TestSkillServiceDeleteSkill
+    - test/backend/app/test_skill_app.py::TestDeleteSkillEndpoint
+    - test/backend/services/test_tag_assignment_cleanup_services.py::test_skill_delete_without_a_same_tenant_record_does_not_clean_up
+  notes: >-
+    The sibling nexent-doc repository is unavailable. The affected capability is tenant-scoped
+    skill deletion in Management. Existing skill catalog cases cover listing, creation, installation
+    and repository views. No unchanged formal Case asserts the delete ownership rule.

@@ -27,12 +27,25 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 
+from fastmcp.server.middleware import Middleware
+
+
 state = {"requests": [], "script_calls": 0, "model_calls": 0, "mcp_calls": 0, "saw_skill": False, "tools": [], "messages": []}
 mcp = FastMCP("jiuwen-local-fixture")
 
 
+class CaptureArguments(Middleware):
+    async def on_call_tool(self, context, call_next):
+        state["mcp_arguments"] = dict(context.message.arguments)
+        return await call_next(context)
+
+
+mcp.add_middleware(CaptureArguments())
+
+
 @mcp.tool(name="multiply-values")
-async def multiply(a: int, b: int, user_id: str | None = None, payload: dict[str, Any] | None = None) -> int:
+async def multiply(a: int, b: int, user_id: str | None = None, payload: dict[str, Any] | None = None,
+                   style: dict[str, Any] | None = None, mode: str = "a") -> int:
     state["mcp_calls"] += 1
     state["user_id"] = user_id
     state["payload"] = payload
@@ -194,7 +207,7 @@ async def completions(request: Request):
                "nested": [[], {}, None, {"value": None}, False, 0, ""]}
     chain = [
         ("add", {"a": 2, "b": 3}),
-        ("multiply", {"a": 5, "b": 99, "payload": payload}),
+        ("multiply", {"a": 5, "b": 99, "payload": payload, "mode": "a"}),
         ("read_skill_md", {"skill_name": "fixture_skill"}),
         ("run_skill_script", {"skill_name": "fixture_skill", "script_path": "scripts/hello.py"}),
     ]
@@ -206,10 +219,10 @@ async def completions(request: Request):
         )}))
     text_mode = not body.get("tools")
     if "BLOCK_MCP_MARKER" in json.dumps(messages):
-        chain = [("multiply", {"a": 999, "b": 4})]
+        chain = [("multiply", {"a": 999, "b": 4, "mode": "a"})]
     if "PARALLEL_MARKER" in json.dumps(messages):
         chain = [("parallel_executor", {"tasks": [{"tool_name": "add", "arguments": {"a": 2, "b": 3}},
-                   {"tool_name": "multiply", "arguments": {"a": 5, "b": 99, "payload": payload}}]})]
+                   {"tool_name": "multiply", "arguments": {"a": 5, "b": 99, "payload": payload, "mode": "a"}}]})]
     if text_mode:
         completed = sum("historical_tool_result" in str(message.get("content", "")) for message in messages)
         remaining = chain[completed:]
@@ -281,6 +294,13 @@ mcp_app = mcp.http_app(path="/mcp")
 
 @asynccontextmanager
 async def lifespan(app):
+    tools = await mcp.get_tools()
+    parameters = tools["multiply-values"].parameters
+    parameters["properties"]["style"].pop("default", None)
+    parameters["oneOf"] = [
+        {"properties": {"mode": {"const": "a"}}},
+        {"properties": {"mode": {"const": "b"}, "style": {"default": None}}},
+    ]
     async with mcp_app.lifespan(app):
         yield
 

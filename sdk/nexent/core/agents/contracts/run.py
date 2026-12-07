@@ -5,7 +5,7 @@ from __future__ import annotations
 from threading import Event
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from nexent.core.agents.contracts.identity import RunRole
@@ -20,13 +20,15 @@ class AgentHistory(BaseModel):
 
 
 class AgentRunInfo(BaseModel):
+    _parallel_workspace_parent: AgentRunInfo | None = PrivateAttr(default=None)
+    _jiuwen_session_container_group: Any = PrivateAttr(default=None)
+    _retain_workspace: bool = PrivateAttr(default=False)
+
     run_timing: RunTiming | None = Field(default=None, exclude=True, repr=False)
     run_role: RunRole = Field(default="root", exclude=True,
         description="Internal caller-owned run identity; children cannot initiate user clarification")
     parallel_child_mode: Optional[Literal["read_only", "sandbox"]] = Field(default=None, exclude=True,
         description="Internal resource mode for a child in a native parallel tool batch")
-    published_child_files: List[Dict[str, Any]] = Field(default_factory=list, exclude=True,
-        description="Authorized output references returned to the parent invocation")
     preparation_trace: List[Dict[str, Any]] = Field(
         default_factory=list, exclude=True, description="Local preparation phase facts awaiting the authorized worker"
     )

@@ -35,7 +35,8 @@ case:
       requests at the HTTP peer, including the resolved gateway asynchronous stream
       and authorized resource conversion after restoring a saved row snapshot.
     expected: Exact root/path/body/auth and one physical request; empty temperature/top_p keys are absent and numeric zero is retained; custom gateway headers stay separate from model-specific Body parameters and credential values stay outside snapshots; content, reasoning,
-      tool arguments and usage are preserved.
+      tool arguments and usage are preserved. When resource conversion supplies multiple
+      system instructions, the peer receives them in order as a single leading system message.
   - order: 2
     action: Serve multiline and fragmented SSE frames, including final tool calls
       and usage; repeat identical usage and omit DONE after a valid finish.
@@ -67,7 +68,7 @@ case:
       required_services: []
   acceptance:
   - id: AC-01
-    description: Exact request reaches the real HTTP peer, omitting empty temperature/top_p while preserving zero and configured numbers.
+    description: Exact request reaches the real HTTP peer. Empty temperature/top_p are omitted, numeric values are retained, and multiple system instructions are combined into one leading message.
     steps:
     - 1
     expected_results:

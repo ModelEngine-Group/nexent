@@ -513,7 +513,6 @@ export default function SkillConfigModal({
         toolType={skillToolType}
         knowledgeBases={knowledgeBases}
         isLoading={kbLoading}
-        showCheckbox={true}
         onSync={async () => {
           try {
             await syncKnowledgeBases(skillToolType);

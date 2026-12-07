@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-RETRY-IDENTITY-20261204
+  change_type: bugfix
+  bug_id: CHAT-RETRY-IDENTITY-20261204
+  title: Expose conversation retry identities and clarify missing-target errors
+  description: Allow browser clients to read the existing user-message response headers and show an actionable retry error.
+  observed_behavior: Cross-origin clients cannot read the persisted retry identity headers, and a missing retry target displays only the button label.
+  expected_behavior: Browsers can read both user-message identity headers; missing targets show a localized instruction to reopen the conversation.
+  escaped_stage: production
+  coverage_gap:
+    type: unknown_baseline
+    description: Formal assets were searched but no Case proving this exact cross-origin retry contract was confirmed. The added regression remains traditional UT.
+  feature_contract_changed: false
+  affected_features:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Verify that a proxied stream preserves both user-message identity headers and exposes them to cross-origin browser clients.
+    - Reuse acknowledgement tests to preserve rejection of unconfirmed temporary identities.
+    reason: The existing Gateway suite owns HTTP header forwarding; browser and live-runtime integration remain unverified.
+    test_selectors:
+    - test/backend/gateway/test_edge.py
+    - frontend/tests/workbench/ConversationRetryIdentity.test.ts
+  notes: Based on develop 9143dbd0c. PR 4527 already provides persisted user IDs and explicit retry admission, so those earlier local changes are excluded. No formal runtime PASS claimed. Local Python execution is blocked by Windows Application Control and Vitest is unavailable.

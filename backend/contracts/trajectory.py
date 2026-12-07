@@ -31,7 +31,6 @@ class RecordsQuery(BaseModel):
     sort_order: Literal["asc", "desc"] = "desc"
     page: int = Field(1, ge=1, le=1_000_000)
     page_size: int = Field(10, ge=1, le=100)
-    query_id: str | None = Field(None, max_length=8192)
     facet: Literal["tenants", "users", "agents", "conversations", "models"] | None = None
     search: str = Field("", max_length=200)
     cursor: str | None = Field(None, max_length=8192)

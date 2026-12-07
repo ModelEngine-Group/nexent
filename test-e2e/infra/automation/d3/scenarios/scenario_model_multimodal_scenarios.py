@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from d3.assets import asset_path, model_request, get_test_asset
+from shared.asset_registry import AssetDependencyError
 from shared.cases import case_params
 from shared.audio import stt_transport_audio
 from shared.config import load_secret_env, load_yaml, service_url
@@ -76,20 +77,52 @@ async def _provider_core(identity) -> None:
     async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
         discovered = await api.post("/model/provider/create", json=provider_request)
         assert_status(discovered, 200)
+        discovered_ids = {model["id"] for model in discovered.json()["data"] if model.get("id")}
+        retained_id = payload["model_name"]
+        assert retained_id in discovered_ids, "The provider did not discover the configured LLM"
+        other_ids = discovered_ids - {retained_id}
+        if not other_ids:
+            raise AssetDependencyError(
+                "models", "llm", consumer_case_id="API-048",
+                detail="The configured provider must expose a second LLM to verify authoritative removal",
+            )
+        omitted_id = min(other_ids)
+
+        initial = await api.post("/model/provider/list", json=provider_request)
+        assert_status(initial, 200)
+        assert initial.json()["data"] == [], "The temporary tenant must start with no provider models"
+
+        # Discovery returns candidates. Single-model creation saves the records
+        # that this scenario reconciles through the authoritative batch API.
+        for model_id in (retained_id, omitted_id):
+            created = await api.post("/model/create", json={
+                **payload,
+                "model_name": model_id,
+                "display_name": f"api048-{uuid.uuid4().hex}",
+            })
+            assert_status(created, 200)
+
         persisted = await api.post("/model/provider/list", json=provider_request)
         assert_status(persisted, 200)
-        current = persisted.json().get("data") or []
-        if current:
-            authoritative = await api.post("/model/provider/batch_create", json={
-                "api_key": payload["api_key"],
-                "provider": payload["model_factory"],
-                "type": "llm",
-                "models": current,
-            })
-            assert_status(authoritative, 200)
+        models = persisted.json()["data"]
+        assert sorted(model["id"] for model in models) == sorted((retained_id, omitted_id))
+        retained = next(model for model in models if model["id"] == retained_id)
+
+        authoritative = await api.post("/model/provider/batch_create", json={
+            "api_key": payload["api_key"],
+            "provider": payload["model_factory"],
+            "type": "llm",
+            "models": [retained],
+        })
+        assert_status(authoritative, 200)
+        reconciled = await api.post("/model/provider/list", json=provider_request)
+        assert_status(reconciled, 200)
+        assert [(model["id"], model["model_id"]) for model in reconciled.json()["data"]] == [
+            (retained_id, retained["model_id"]),
+        ]
 
 
-async def _provider_core_isolated() -> None:
+async def provider_core_isolated() -> None:
     async with isolated_accounts(["tenant_a_admin"]) as accounts:
         await _provider_core(accounts["tenant_a_admin"])
 
@@ -260,11 +293,16 @@ def _ws_exchange(
     config: dict,
     binary: bytes | None = None,
     expected_text_markers: list[str] | None = None,
+    *,
+    access_token: str,
+    end_stt_audio: bool = False,
 ) -> list[object]:
     import websocket
 
     deadline = time.monotonic() + 60
-    ws = websocket.create_connection(_voice_ws_url(kind), timeout=10)
+    ws = websocket.create_connection(
+        _voice_ws_url(kind), header={"Authorization": f"Bearer {access_token}"}, timeout=10
+    )
     events: list[object] = []
     try:
         ws.send(json.dumps(config))
@@ -285,7 +323,10 @@ def _ws_exchange(
                 # time so provider VAD does not truncate the deterministic
                 # utterance before its final numeric marker.
                 time.sleep(0.10)
-            if kind == "stt":
+            if end_stt_audio:
+                # Volcano STT uses an empty binary frame to finalize the audio.
+                ws.send_binary(b"")
+            elif kind == "stt":
                 # The Qwen-Audio realtime model uses server VAD. A finite PCM
                 # fixture must include trailing silence so it can close the
                 # utterance and emit the final transcription event.
@@ -317,12 +358,16 @@ def _ws_exchange(
                     f"{kind} websocket closed before a terminal transcription; "
                     f"received={events!r}"
                 ) from exc
+            if kind == "stt" and value == "":
+                break
             events.append(value)
             lowered = str(value).lower()
-            if isinstance(value, str) and (
-                "completed" in lowered or "error" in lowered or '"is_final": true' in lowered
-            ):
+            if isinstance(value, str) and ("completed" in lowered or "error" in lowered):
                 break
+            if kind == "stt" and isinstance(value, str):
+                frame = json.loads(value)
+                if isinstance(frame, dict) and frame.get("is_final") is True:
+                    break
             # Interim hypotheses can already contain every keyword before the
             # provider emits its final transcript. Keep reading through the
             # terminal frame so the oracle cannot pass on provisional text.
@@ -331,18 +376,26 @@ def _ws_exchange(
     return events
 
 
-async def _stt_core() -> None:
+async def _stt_core(identity) -> None:
     audio_path = asset_path("audio", "stt_wav")
+    if audio_path.name == "stt-16k-mono.pcm":
+        # Existing test homes may still have the example's unrelated recording.
+        audio_path = audio_path.with_name("stt_zh_number_16k.pcm")
+        assert audio_path.is_file(), "Install the STT number recording in the test home's audio assets"
     oracle = json.loads(asset_path("audio", "stt_expected").read_text(encoding="utf-8"))
     keywords = [str(value) for value in oracle.get("required_keywords") or []]
     assert keywords, "STT oracle must define required_keywords"
     config = model_request("stt")
+    end_stt_audio = str(config.get("model_factory") or "").lower() in {
+        "volc", "volcano", "volcengine", "火山引擎",
+    }
     events = await asyncio.to_thread(
-        _ws_exchange, "stt", config, stt_transport_audio(audio_path), keywords
+        _ws_exchange, "stt", config, stt_transport_audio(audio_path), keywords,
+        access_token=identity.access_token, end_stt_audio=end_stt_audio,
     )
     assert events and not any("error" in str(item).lower() for item in events)
     final_texts = [
-        str(event.get("text") or "")
+        str(event.get("text") or (event.get("result") or {}).get("text") or "")
         for raw in events
         if isinstance(raw, str)
         for event in [json.loads(raw)]
@@ -356,30 +409,34 @@ async def _stt_core() -> None:
     )
 
 
-async def _stt_error() -> None:
-    events = await asyncio.to_thread(_ws_exchange, "stt", {"model_name": "missing"}, b"invalid-audio")
+async def _stt_error(identity) -> None:
+    events = await asyncio.to_thread(
+        _ws_exchange, "stt", {"model_name": "missing"}, b"invalid-audio", access_token=identity.access_token
+    )
     assert any("error" in str(item).lower() for item in events)
 
 
-async def _tts_core() -> None:
+async def _tts_core(identity) -> None:
     config = model_request("tts")
     config["text"] = "D3 text to speech connectivity check."
-    events = await asyncio.to_thread(_ws_exchange, "tts", config)
+    events = await asyncio.to_thread(_ws_exchange, "tts", config, access_token=identity.access_token)
     assert any(isinstance(item, bytes) and item for item in events)
     assert any("completed" in str(item) for item in events)
 
 
-async def _tts_error() -> None:
-    events = await asyncio.to_thread(_ws_exchange, "tts", {"text": "test", "model_name": "missing"})
+async def _tts_error(identity) -> None:
+    events = await asyncio.to_thread(
+        _ws_exchange, "tts", {"text": "test", "model_name": "missing"}, access_token=identity.access_token
+    )
     assert any("error" in str(item).lower() for item in events)
 
 
-async def _image_proxy(valid: bool) -> None:
+async def _image_proxy(identity, valid: bool) -> None:
     # The product's image proxy fetches the upstream URL, so the seeded
     # /assets/image.png (real PNG bytes) must be addressed on the
     # product-reachable side; the failure branch stays an unreachable host.
     url = f"{ext_product_url()}/assets/image.png" if valid else "http://127.0.0.1:9/unavailable.png"
-    async with client("config", timeout=MODEL_TIMEOUT) as api:
+    async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
         response = await api.get("/image", params={"url": url, "format": "json"})
         streamed = await api.get("/image", params={"url": url, "format": "stream"})
     if valid:
@@ -397,7 +454,7 @@ async def _image_proxy(valid: bool) -> None:
 async def execute_model_and_multimodal_scenario(case: dict, tenant_a_admin, tenant_a_user) -> None:
     case_id = case["id"]
     handlers = {
-        "API-048": _provider_core_isolated,
+        "API-048": provider_core_isolated,
         "API-049": lambda: _provider_negative(tenant_a_admin),
         "API-050": lambda: _model_crud(tenant_a_admin),
         "API-051": lambda: _model_negative(tenant_a_admin),
@@ -409,11 +466,11 @@ async def execute_model_and_multimodal_scenario(case: dict, tenant_a_admin, tena
         "CTR-009": lambda: _temporary_health(tenant_a_user, valid=True),
         "CTR-010": lambda: _temporary_health(tenant_a_user, valid=False),
         "CTR-011": lambda: _temporary_health(tenant_a_user, valid=False, timeout_case=True),
-        "CTR-012": _stt_core,
-        "CTR-013": _stt_error,
-        "CTR-014": _tts_core,
-        "CTR-015": _tts_error,
-        "CTR-016": lambda: _image_proxy(True),
-        "CTR-017": lambda: _image_proxy(False),
+        "CTR-012": lambda: _stt_core(tenant_a_user),
+        "CTR-013": lambda: _stt_error(tenant_a_user),
+        "CTR-014": lambda: _tts_core(tenant_a_user),
+        "CTR-015": lambda: _tts_error(tenant_a_user),
+        "CTR-016": lambda: _image_proxy(tenant_a_user, True),
+        "CTR-017": lambda: _image_proxy(tenant_a_user, False),
     }
     await handlers[case_id]()

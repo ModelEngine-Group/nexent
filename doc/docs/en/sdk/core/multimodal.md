@@ -15,7 +15,7 @@ Before using the decorators, you need to initialize a `LoadSaveObjectManager` in
 
 ```python
 from nexent.multi_modal.load_save_object import LoadSaveObjectManager
-from database.client import minio_client
+from infrastructure.object_storage.client import minio_client
 
 
 # Create manager instance
@@ -25,10 +25,7 @@ Multimodal = LoadSaveObjectManager(storage_client=minio_client)
 You can also pass the optional parameter `validate_url_access`: a callback that receives a list of URLs and is used to validate URL access permissions; it should raise a `PermissionError` when validation fails.
 
 You can also implement your own storage client based on the `StorageClient` base class in `sdk.nexent.storage.storage_client_base`.  
-The storage client must implement:
-
-- `get_file_stream(object_name, bucket)`: get a file stream from storage (for download)
-- `upload_fileobj(file_obj, object_name, bucket)`: upload a file-like object to storage (for save)
+At runtime the manager only calls two methods — `get_file_stream(object_name, bucket)` (download) and `upload_fileobj(file_obj, object_name, bucket)` (save) — but `StorageClient` is an ABC with more abstract members (`storage_type`, `validate`, `upload_file`, `download_file`, `get_file_url`, `get_file_size`, `get_file_size_strict`, `list_files`, `delete_file`, `exists`, `copy_file`, `get_file_range`, ...). A subclass must implement all abstract methods or instantiation raises `TypeError`. The quickest route is to reuse the bundled MinIO support: `MinIOStorageConfig` plus `create_storage_client_from_config` in `sdk.nexent.storage`.
 
 ## @load_object Decorator
 
@@ -60,7 +57,7 @@ URL type detection:
 
 - Starts with `http://` → HTTP URL  
 - Starts with `https://` → HTTPS URL  
-- Starts with `s3://` or looks like `/bucket/object` → S3 URL
+- Starts with `s3://` (the single-slash `s3:/bucket/key` form is accepted too) or looks like `/bucket/object` → S3 URL
 
 ### Examples
 
@@ -166,7 +163,7 @@ The `@save_object` decorator uploads return values to storage (MinIO) **after** 
 - **Automatic upload**: Automatically upload function return values to MinIO.
 - **Data transformation**: Use transformers to convert return values into `bytes` (for example, `PIL.Image` → `bytes`).
 - **Batch processing**: Support a single return value or multiple values (tuple).
-- **URL return**: Return S3 URLs of the form `s3://bucket/object_name`.
+- **URL return**: Return S3 URLs of the form `s3://bucket/object_name` (this holds when paired with the bundled MinIO storage client, whose `upload_fileobj` returns `/{bucket}/{object_name}`; a custom client returning a full URL yields a different string).
 
 ### Parameters
 
@@ -262,7 +259,7 @@ def process_two_images(
 
 ### Return Format
 
-- **Single return value**: a single S3 URL string, `s3://bucket/object_name`.
+- **Single return value**: a single S3 URL string, `s3://bucket/object_name` (with the bundled MinIO storage client).
 - **Multiple return values (tuple)**: a tuple where each element is the corresponding S3 URL.
 
 ### Notes
@@ -279,7 +276,7 @@ In practice, `@load_object` and `@save_object` are often used together to build 
 from typing import Union, List
 from PIL import Image, ImageFilter
 
-from database.client import minio_client
+from infrastructure.object_storage.client import minio_client
 from nexent.multi_modal.load_save_object import LoadSaveObjectManager
 
 

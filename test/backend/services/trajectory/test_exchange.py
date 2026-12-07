@@ -106,6 +106,34 @@ def test_export_preserves_every_native_run_and_full_unicode(source):
     assert result["row"]["conversation_id"] == owner.conversation_id
 
 
+@pytest.mark.parametrize("interrupted", [True, False])
+def test_empty_archive_round_trips_only_when_partially_captured(source, interrupted):
+    service, owner = source
+    store = service.archive.store
+    run_id = str(uuid4())
+    with store.start(owner, run_id, str(uuid4()), core_type="jiuwen") as writer:
+        if not interrupted:
+            writer.finish("completed")
+    if interrupted:
+        store.recover(owner, run_id)
+
+    raw = export_conversation(service, ACTOR, "1")
+    if not interrupted:
+        with pytest.raises(QueryError) as error:
+            import_archive(io.BytesIO(raw))
+        assert error.value.status == 422
+        return
+
+    pages = import_archive(io.BytesIO(raw))["pages"]
+    assert len(pages) == 4
+    assert pages[0]["snapshot"]["nodes"][0]["output"]["text"] == BODY
+    assert pages[-1]["run"]["trajectory_id"] == run_id
+    assert pages[-1]["run"]["availability"] == "partial"
+    assert pages[-1]["snapshot"]["nodes"] == []
+    assert pages[-1]["snapshot"]["root_node_id"] is None
+    assert not pages[-1]["snapshot"]["coverage"]["complete"]
+
+
 @pytest.mark.parametrize(
     "kind",
     ["traversal", "extra", "missing", "hash", "version", "ownership", "duplicate"],

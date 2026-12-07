@@ -11,6 +11,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 
 def main():
@@ -23,13 +24,22 @@ def main():
     root = Path(__file__).resolve().parents[3]
     for source in (root, root / 'backend', root / 'sdk'):
         sys.path.insert(0, str(source))
+    os.environ.setdefault('NEXENT_RECOVERY_MODE', 'startup')
 
     import uvicorn
+    from contracts.constants.constants import CONFIG_SERVICE_NAME
+    import contracts.constants.environment as env_constants
     import management.api.application as config_app
+    import management.api.northbound_application as northbound_app
     import management.recovery as recovery
+    import management.services.agent.prepared_turn as prepared_turn
+    import management.services.automation.scheduler as automation_scheduler
+    import management.services.conversation.creator_runtime as creator_runtime
     import management.services.evaluation.maintenance as maintenance
     import management.services.memory.dreaming.scheduler as memory
     from nexent.core.concurrency.context import get_default_thread_manager
+
+    env_constants.NEXENT_RECOVERY_MODE = 'startup'
 
     def emit(event, **fields):
         record = {'event': event, 'pid': os.getpid(), 'time': time.time(), **fields}
@@ -42,10 +52,9 @@ def main():
             raise RuntimeError('controlled recovery failure')
         return {}
 
-    async def upload_cleanup(service_name):
-        assert service_name == config_app.CONFIG_SERVICE_NAME
-        emit('upload_cleanup')
-        if not args.healthy and args.fault == 'upload':
+    async def upload_cleanup(owner, thread_manager=None):
+        emit('upload_cleanup', owner=owner)
+        if not args.healthy and args.fault == 'upload' and owner == CONFIG_SERVICE_NAME:
             raise RuntimeError('controlled upload failure')
 
     async def dreaming_start():
@@ -54,10 +63,44 @@ def main():
     async def dreaming_stop():
         emit('dreaming_stop')
 
-    recovery.recover_config_tasks = recover
+    async def start_configuration(run_io):
+        return SimpleNamespace(is_ready=True)
+
+    async def stop_configuration():
+        return None
+
+    async def recover_northbound():
+        return {}
+
+    async def automation_start(*_args, **_kwargs):
+        return None
+
+    async def automation_stop(*_args, **_kwargs):
+        return None
+
+    async def recover_automation():
+        return None
+
+    @asynccontextmanager
+    async def controlled_prepared_turn():
+        yield
+
+    async def shutdown_streams(timeout=None):
+        return None
+
+    # Application binds recover_config_tasks directly; northbound recovery and
+    # upload cleanup resolve through management.recovery at call time.
+    config_app.recover_config_tasks = recover
+    recovery.recover_northbound_tasks = recover_northbound
     recovery.schedule_interrupted_upload_cleanup = upload_cleanup
-    recovery.schedule_workbench_main_backfill = lambda: None
-    config_app.ENABLE_AGENT_WORKBENCH = False
+    config_app.migrate_legacy_outlets = lambda: {'migrated': 0, 'failed': 0}
+    northbound_app.start_system_configuration = start_configuration
+    northbound_app.stop_system_configuration = stop_configuration
+    automation_scheduler.agent_automation_scheduler.start = automation_start
+    automation_scheduler.agent_automation_scheduler.stop = automation_stop
+    automation_scheduler.recover_automation_runs = recover_automation
+    prepared_turn.prepared_turn_lifespan = controlled_prepared_turn
+    creator_runtime.shutdown_creator_streams = shutdown_streams
     config_app.ENABLE_AIDP_KNOWLEDGE = not args.healthy and args.fault == 'configuration'
     config_app.AIDP_SERVER_URL = ''
     config_app.AIDP_API_KEY = ''
