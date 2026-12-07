@@ -78,3 +78,34 @@ def test_tenant_model_cleanup_uses_one_scoped_update(monkeypatch):
     assert "tenant_id" in where and "delete_flag" in where
     assert statement.params["tenant_id_1"] == "tenant"
     assert statement.params["updated_by"] == "actor"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url,model_type,factory,token,expected",
+    [
+        ("https://voice.example/v1", "stt", "volcengine", "", "stored-token"),
+        ("https://voice.example/v1", "tts", "volcengine", "", "stored-token"),
+        ("https://other.example/v1", "stt", "volcengine", "", ""),
+        ("https://voice.example/v1", "stt", "other", "", ""),
+        ("https://voice.example/v1", "llm", "volcengine", "", ""),
+        ("https://voice.example/v1", "stt", "volcengine", "replacement", "replacement"),
+    ],
+)
+async def test_probe_reuses_voice_token_only_for_the_saved_endpoint(
+    monkeypatch, url, model_type, factory, token, expected
+):
+    lookup = Mock(return_value={
+        "access_token": "stored-token", "base_url": "https://voice.example/v1/",
+        "model_type": "tts" if model_type == "tts" else "stt", "model_factory": "volcengine",
+    })
+    probe = AsyncMock(return_value={"connectivity": True})
+    monkeypatch.setattr(model_administration, "get_model_by_model_id", lookup)
+    monkeypatch.setattr(model_administration.health, "verify_model_config_connectivity", probe)
+    await model_administration._probe(
+        ModelProbe(model_name="voice", model_type=model_type, base_url=url,
+                   model_factory=factory, access_token=token, probe_model_id=17),
+        ServicePrincipal("actor", "tenant"),
+    )
+    lookup.assert_called_once_with(17, tenant_id="tenant")
+    assert probe.await_args.args[0]["access_token"] == expected

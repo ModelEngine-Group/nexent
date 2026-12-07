@@ -815,6 +815,29 @@ class TestStartSTTStreamingSessionWithConfig:
     """Tests for start_stt_streaming_session with various config scenarios."""
 
     @pytest.mark.asyncio
+    async def test_language_only_config_uses_tenant_credentials(self):
+        _reset_singleton()
+        patches, _, _ = _mock_all_models()
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            model = Mock(start_streaming_session=AsyncMock())
+            websocket = Mock()
+            with patch.object(service, "_get_stt_model_from_tenant_config", return_value=model) as resolve, \
+                    patch.object(service, "_get_stt_model_from_config") as explicit:
+                await service.start_stt_streaming_session(
+                    websocket, stt_config={"language": "zh"}, tenant_id="tenant-fixture"
+                )
+                resolve.assert_called_once_with("tenant-fixture", "zh")
+                explicit.assert_not_called()
+                model.start_streaming_session.assert_awaited_once_with(websocket)
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+
+    @pytest.mark.asyncio
     async def test_with_explicit_config(self):
         _reset_singleton()
         patches, _, _ = _mock_all_models()

@@ -257,6 +257,7 @@ export function AgentMonitoringPanels({
       title: t("ops.monitoring.agent.execution"),
       Icon: Activity,
       value: renderValue(metrics?.execution_count ?? null, "execution_count"),
+      note: t("ops.monitoring.agent.executionHint"),
       unit:
         metrics?.execution_count != null
           ? t("ops.monitoring.agent.executionUnit")
