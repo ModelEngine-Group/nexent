@@ -1063,6 +1063,40 @@ class TestSkillServiceGetSkillById:
         assert result is None
 
 
+class TestSkillServiceGetSkillVisibilityMetadata:
+    @pytest.mark.parametrize(
+        "metadata", [{"tenant_id": "tenant-1"}, None], ids=["found", "missing"]
+    )
+    def test_returns_metadata_for_the_bound_tenant(self, mocker, metadata):
+        lookup = mocker.patch.object(
+            skill_service.skill_db,
+            "get_skill_visibility_metadata",
+            return_value=metadata,
+            create=True,
+        )
+        service = create_test_service(tenant_id="tenant-1")
+
+        assert service.get_skill_visibility_metadata("demo") == metadata
+
+        lookup.assert_called_once_with("demo", "tenant-1")
+
+    def test_wraps_repository_errors(self, mocker):
+        cause = RuntimeError("database unavailable")
+        lookup = mocker.patch.object(
+            skill_service.skill_db,
+            "get_skill_visibility_metadata",
+            side_effect=cause,
+            create=True,
+        )
+        service = create_test_service(tenant_id="tenant-1")
+
+        with pytest.raises(SkillException, match="Failed to get skill: database unavailable") as error:
+            service.get_skill_visibility_metadata("demo")
+
+        lookup.assert_called_once_with("demo", "tenant-1")
+        assert error.value.__cause__ is cause
+
+
 class TestSkillServiceCreateSkill:
     """Test SkillService.create_skill method."""
 
@@ -6901,6 +6935,19 @@ class TestLocalSkillPathSecurity:
                 "safe-skill",
                 "payload.custom",
             )
+
+    def test_file_tree_preview_probe_rejects_unconfigured_root(self, mocker, tmp_path):
+        allowed_root = tmp_path / "configured"
+        unconfigured_root = tmp_path / "other"
+        mocker.patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(allowed_root))
+        probe = mocker.patch.object(skill_support, "_probe_file_preview_status")
+
+        with pytest.raises(SkillException, match="Unsafe local skills directory"):
+            skill_support._probe_skill_file_preview_statuses(
+                str(unconfigured_root), "demo", ["payload.custom"]
+            )
+
+        probe.assert_not_called()
 
     def test_file_tree_preview_probe_rejects_resolved_path_outside_skill(self, mocker, tmp_path):
         mocker.patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(tmp_path))

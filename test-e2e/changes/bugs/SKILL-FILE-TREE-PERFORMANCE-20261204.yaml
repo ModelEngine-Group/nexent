@@ -27,6 +27,8 @@ change:
     test_selectors:
     - test/backend/app/test_skill_app.py::TestGetSkillFileTreeEndpoint
     - test/backend/database/test_skill_db.py::test_get_skill_visibility_metadata_selects_only_tenant
+    - test/backend/services/test_skill_service.py::TestSkillServiceGetSkillVisibilityMetadata
+    - test/backend/services/test_skill_service.py::TestLocalSkillPathSecurity::test_file_tree_preview_probe_rejects_unconfigured_root
     - test/backend/services/test_skill_service.py::TestSkillServiceReportedCoverageGaps::test_file_tree_returns_empty_and_annotates_nested_files
     - test/sdk/skills/test_skill_manager.py::TestSkillManagerGetSkillFileTree
     behaviors:
@@ -34,6 +36,7 @@ change:
     - Resolve common roots once and independently check each file that needs a preview probe.
     - Preserve text, unsupported, unreadable, and unsafe file outcomes.
     - Use only tenant-scoped visibility metadata before granting file tree access.
+    - Return missing visibility metadata unchanged, wrap repository failures, and reject unconfigured preview roots before probing files.
     reason: Route, service, repository, and SDK tests cover the changed work and its boundaries. A repeatable local benchmark measures file tree work independently of database and network latency.
   notes: >-
     The read-only file list is covered by nexent-doc/docs/Developing/skill-file-preview/design.md.
