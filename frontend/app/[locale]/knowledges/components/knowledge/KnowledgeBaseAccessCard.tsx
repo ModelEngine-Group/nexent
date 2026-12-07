@@ -1,8 +1,8 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { App, Button, Card, Select, Tag } from "antd";
-import { Check } from "lucide-react";
+import { DownOutlined } from "@ant-design/icons";
+import { App, Card, Select, Tag } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { buildGroupSelectOptions } from "@/hooks/group/buildGroupSelectOptions";
@@ -68,9 +68,8 @@ export default function KnowledgeBaseAccessCard({
     selectedGroupIds: groupIds,
     deletedGroupLabel: t("group.deleted"),
   });
-  const selectedCount = groupOptions.filter(({ value }) =>
-    groupIds.includes(value)
-  ).length;
+  const selectableIds = new Set(groupOptions.map(({ value }) => value));
+  const selectedGroups = groupIds.filter((id) => selectableIds.has(id));
 
   const save = async (next: AccessSettings) => {
     if (!canEdit || saving) return;
@@ -146,48 +145,44 @@ export default function KnowledgeBaseAccessCard({
               {canEdit && !isPrivate && groupOptions.length > 0 && (
                 <span>
                   {t("knowledgeBase.detail.groupsSelected", {
-                    selected: selectedCount,
+                    selected: selectedGroups.length,
                     total: groupOptions.length,
                   })}
                 </span>
               )}
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {isPrivate || groupOptions.length === 0 ? (
-                <span className="text-sm text-[var(--color-text-secondary)]">
-                  {t("knowledgeBase.create.permission.groupPlaceholder")}
-                </span>
-              ) : (
-                groupOptions.map(({ value, label }) => {
-                  const selected = groupIds.includes(value);
-                  return canEdit ? (
-                    <Button
-                      key={value}
-                      size="small"
-                      type={selected ? "primary" : "default"}
-                      ghost={selected}
-                      icon={
-                        selected ? <Check size={14} aria-hidden /> : undefined
-                      }
-                      aria-pressed={selected}
-                      disabled={saving}
-                      onClick={() =>
-                        void save({
-                          permission,
-                          groupIds: selected
-                            ? groupIds.filter((id) => id !== value)
-                            : [...groupIds, value],
-                        })
-                      }
-                    >
-                      {label}
-                    </Button>
-                  ) : (
-                    <Tag key={value}>{label}</Tag>
-                  );
-                })
-              )}
-            </div>
+            {isPrivate || groupOptions.length === 0 ? (
+              <span className="text-sm text-[var(--color-text-secondary)]">
+                {t("knowledgeBase.create.permission.groupPlaceholder")}
+              </span>
+            ) : canEdit ? (
+              <Select<number[]>
+                aria-label={t("knowledgeBase.create.field.groups")}
+                className="w-full"
+                mode="multiple"
+                showSearch={{ optionFilterProp: "label" }}
+                suffixIcon={<DownOutlined />}
+                placeholder={t("knowledgeBase.create.field.groups")}
+                options={groupOptions}
+                value={selectedGroups}
+                disabled={saving}
+                onChange={(values) =>
+                  void save({
+                    permission,
+                    groupIds: [
+                      ...groupIds.filter((id) => !selectableIds.has(id)),
+                      ...values,
+                    ],
+                  })
+                }
+              />
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {groupOptions.map(({ value, label }) => (
+                  <Tag key={value}>{label}</Tag>
+                ))}
+              </div>
+            )}
           </div>
         )}
         <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border-separator)] pt-3">

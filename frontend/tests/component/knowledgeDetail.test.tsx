@@ -1,7 +1,13 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { App } from "antd";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -304,10 +310,19 @@ describe("knowledge base detail", () => {
     update.mockClear().mockResolvedValueOnce(undefined);
     renderDetail();
     await screen.findByDisplayValue("Existing summary");
-    const group = screen.getByRole("button", { name: "Default Group" });
-    expect(group).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(group);
-    expect(group).toHaveAttribute("aria-pressed", "false");
+    const groups = screen.getByRole("combobox", {
+      name: "knowledgeBase.create.field.groups",
+    });
+    const selection = within(groups.closest(".ant-select") as HTMLElement);
+    expect(selection.getByText("Default Group")).toBeVisible();
+    expect(screen.queryByText("Engineering")).not.toBeInTheDocument();
+    fireEvent.mouseDown(groups);
+    fireEvent.click(
+      await screen.findByText("Default Group", {
+        selector: ".ant-select-item-option-content",
+      })
+    );
+    expect(selection.queryByText("Default Group")).not.toBeInTheDocument();
     expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
       group_ids: [],
     });
@@ -317,8 +332,8 @@ describe("knowledge base detail", () => {
     expect(
       screen.queryByRole("button", { name: "common.cancel" })
     ).not.toBeInTheDocument();
-    await waitFor(() => expect(group).toBeEnabled());
-    expect(group).toHaveAttribute("aria-pressed", "false");
+    await waitFor(() => expect(groups).toBeEnabled());
+    expect(selection.queryByText("Default Group")).not.toBeInTheDocument();
     expect(screen.getByText("common.disabled")).toBeVisible();
   });
 
@@ -335,7 +350,11 @@ describe("knowledge base detail", () => {
     fireEvent.click(
       await screen.findByText("knowledgeBase.ingroup.permission.PRIVATE")
     );
-    expect(screen.queryByRole("button", { name: "Default Group" })).toBeNull();
+    expect(
+      screen.queryByRole("combobox", {
+        name: "knowledgeBase.create.field.groups",
+      })
+    ).not.toBeInTheDocument();
     expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
       ingroup_permission: "PRIVATE",
       group_ids: [],
@@ -347,7 +366,9 @@ describe("knowledge base detail", () => {
         })
       ).toBeEnabled();
       expect(
-        screen.queryByRole("button", { name: "Default Group" })
+        screen.queryByRole("combobox", {
+          name: "knowledgeBase.create.field.groups",
+        })
       ).not.toBeInTheDocument();
     });
   });
@@ -360,18 +381,27 @@ describe("knowledge base detail", () => {
     renderDetail();
     await screen.findByDisplayValue("Existing summary");
 
-    const group = screen.getByRole("button", { name: "Default Group" });
-    fireEvent.click(group);
-    expect(group).toBeDisabled();
-    expect(group).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(screen.getByRole("button", { name: "Engineering" }));
+    const groups = screen.getByRole("combobox", {
+      name: "knowledgeBase.create.field.groups",
+    });
+    const selection = within(groups.closest(".ant-select") as HTMLElement);
+    fireEvent.mouseDown(groups);
+    fireEvent.click(
+      await screen.findByText("Default Group", {
+        selector: ".ant-select-item-option-content",
+      })
+    );
+    expect(groups).toBeDisabled();
+    expect(selection.queryByText("Default Group")).not.toBeInTheDocument();
+    fireEvent.mouseDown(groups);
+    expect(groups).toHaveAttribute("aria-expanded", "false");
     expect(update).toHaveBeenCalledOnce();
 
     expect(
       await screen.findByText("Access update rejected")
     ).toBeInTheDocument();
-    expect(group).toBeEnabled();
-    expect(group).toHaveAttribute("aria-pressed", "true");
+    expect(groups).toBeEnabled();
+    expect(selection.getByText("Default Group")).toBeVisible();
   });
   it("saves a generated summary automatically and refreshes the catalog", async () => {
     const refreshCatalog = vi.fn();
@@ -500,7 +530,7 @@ describe("knowledge base detail", () => {
     expect(screen.getByDisplayValue("Existing summary")).toBeVisible();
   });
 
-  it("uploads from the header and keeps the formats arrow separate", async () => {
+  it("uploads from the header and opens format help separately", async () => {
     const onUpload = vi
       .fn<(files: File[]) => Promise<void>>()
       .mockResolvedValue(undefined);
@@ -579,7 +609,11 @@ describe("knowledge base detail", () => {
         name: "knowledgeBase.create.field.permission",
       })
     ).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Default Group" })).toBeNull();
+    expect(
+      screen.queryByRole("combobox", {
+        name: "knowledgeBase.create.field.groups",
+      })
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "knowledgeBase.detail.upload" })
     ).not.toBeInTheDocument();

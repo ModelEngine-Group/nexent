@@ -34,7 +34,6 @@
 
 .tree:global(.ant-tree) {
   background: transparent;
-  font-size: var(--font-body-2);
 }
 
 .tree :global(.ant-tree-node-content-wrapper) {

@@ -51,7 +51,6 @@ export function RouteLoadingSkeleton({ pathname }: RouteLoadingSkeletonProps) {
     memory: { title: "sidebar.memoryConfig", layout: "configuration" },
     evaluation: { title: "sidebar.agentEvaluation", layout: "table" },
     "agent-tasks": { title: "sidebar.agentTasks", layout: "table" },
-    "agent-repository": { title: "sidebar.agentSpace", layout: "cards" },
     "resource-manage": { title: "sidebar.resourceManage", layout: "table" },
     "owner-manage": { title: "sidebar.ownerManage", layout: "table" },
   };

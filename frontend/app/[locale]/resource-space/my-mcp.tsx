@@ -3,6 +3,7 @@
 "use client";
 
 import { useRepositoryTagPredicates } from "@/hooks/useRepositoryTagPredicates";
+import { REPOSITORY_DEPLOYMENT_FILTERS } from "@/const/resourceRepository";
 
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 import {
@@ -13,7 +14,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Spin } from "antd";
 import { useTranslation } from "react-i18next";
-import { ChevronUp } from "lucide-react";
 import { MCP_SERVERS_QUERY_KEY } from "@/hooks/mcp/useMcpServerList";
 import { useMcpServicesList } from "@/hooks/mcpTools/useMcpServicesList";
 import { useMyCommunityMcp } from "@/hooks/mcpTools/useMyCommunityMcp";
@@ -48,15 +48,15 @@ import {
 } from "@/const/mcpTools";
 import TagFilterPopover from "@/components/tag/TagFilterPopover";
 import ResourceCardGrid from "@/components/resource/ResourceCardGrid";
-import { ResourceReviewLink } from "@/app/resource-space/components/ResourceReviewCenter";
-import AddMcpServiceCard from "./components/AddMcpServiceCard";
-import McpToolsSearchFilterBar from "./components/McpToolsSearchFilterBar";
+import { ResourceReviewLink } from "./components/ResourceReviewCenter";
+import AddMcpServiceCard from "./mcp/components/AddMcpServiceCard";
+import McpToolsSearchFilterBar from "./mcp/components/McpToolsSearchFilterBar";
 import MineMcpServiceCard, {
   type MineMcpCardItem,
   type McpConnectionStatus,
-} from "./components/MineMcpServiceCard";
-import MineApplyListingModal from "./components/MineApplyListingModal";
-import MineMcpReviewStatusModal from "./components/MineMcpReviewStatusModal";
+} from "./mcp/components/MineMcpServiceCard";
+import MineApplyListingModal from "./mcp/components/MineApplyListingModal";
+import MineMcpReviewStatusModal from "./mcp/components/MineMcpReviewStatusModal";
 
 export function MyMcp({
   localList,
@@ -89,6 +89,9 @@ export function MyMcp({
   const cardLayout = presentation?.layout === "cards";
   const [batchMode, setBatchMode] = useState(false);
   const [search, setSearch] = useRepositoryQueryState("search", "");
+  const [deployment] = useRepositoryQueryState(
+    "deployment", "all", REPOSITORY_DEPLOYMENT_FILTERS
+  );
   const { data: mineTagLibraries } = useTagLibraries();
   const mineDefaultLibrary =
     mineTagLibraries?.find((lib) => lib.bucket_key === "default_resource") ??
@@ -295,6 +298,14 @@ export function MyMcp({
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
       const service = item.service;
+      if (deployment !== "all") {
+        const kind = resolveDeploymentType(service);
+        const isLocalContainer =
+          deployment === "container" && kind === McpDeploymentType.LOCAL_IMAGE;
+        if (kind !== deployment && !isLocalContainer) {
+          return false;
+        }
+      }
       const matchesStructuredTag =
         item.kind === "local" &&
         matchedSearchTagIds?.has(String(item.service.mcpId));
@@ -306,7 +317,7 @@ export function MyMcp({
       }
       return true;
     });
-  }, [items, search, matchedTagIds, matchedSearchTagIds]);
+  }, [items, search, matchedTagIds, matchedSearchTagIds, deployment]);
 
   useEffect(() => {
     /* eslint-disable react-hooks/set-state-in-effect -- Filter changes restart pagination. */
@@ -634,12 +645,10 @@ export function MyMcp({
               <Button onClick={() => setBatchMode(!batchMode)}>
                 {t(batchMode ? "mcpTools.mine.exitBatch" : "mcpTools.mine.batchActions")}
               </Button>
-              {!batchMode && (
+              {!batchMode && !cardLayout && (
                 <Button
                   type="primary"
-                  className="!gap-1 !px-3"
-                  icon={<ChevronUp size={16} aria-hidden />}
-                  iconPlacement="end"
+                  className="!px-3"
                   onClick={onAdd}
                 >
                   {t("mcpTools.mine.addMcp")}
@@ -765,6 +774,7 @@ export function MyMcp({
             selectionKey={JSON.stringify([
               search,
               tagPredicates,
+              deployment,
             ])}
             canBatchDelete={(item) =>
               item.kind === "local"
@@ -796,7 +806,9 @@ export function MyMcp({
             pageSize={pageSize}
             onPageSizeChange={presentation ? setPageSize : undefined}
             createCard={
-              presentation ? undefined : <AddMcpServiceCard onClick={onAdd} />
+              !batchMode && (!presentation || cardLayout) ? (
+                <AddMcpServiceCard onClick={onAdd} />
+              ) : undefined
             }
             paginateItems
             showToolbar={false}

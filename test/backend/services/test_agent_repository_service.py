@@ -44,6 +44,10 @@ sys.modules["management.db.agent.catalog"] = _agent_repo_db_mock
 _user_tenant_db_mock = MagicMock()
 _user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock()
 sys.modules["management.db.identity.user_tenant"] = _user_tenant_db_mock
+sys.modules.setdefault(
+    "management.db.identity.user_identity",
+    MagicMock(get_repository_agent_identity_ids=MagicMock(return_value={})),
+)
 
 _agent_db_mock = MagicMock()
 _agent_db_mock.search_agent_info_by_agent_id = MagicMock()
@@ -393,6 +397,30 @@ def test_tag_predicate_helpers_delegate_to_authorized_resource_filter(monkeypatc
         ("tenant_a", "agent", ["1", "2"], ["second"]),
         ("tenant_a", "agent", ["1", "2"], ["all"]),
     ]
+
+
+@pytest.mark.parametrize(("ownership", "expected"), [("created", [3]), ("others", [1])])
+def test_list_repository_listings_filters_by_creator_before_pagination(ownership, expected):
+    records = [
+        _repository_record(agent_repository_id=index, agent_id=index, status="shared")
+        for index in range(4, 0, -1)
+    ]
+    identities = {
+        index: {"author_id": "viewer" if index >= 3 else "another-user"}
+        for index in range(1, 5)
+    }
+    with (
+        patch_import_object_context(ars, "list_agent_repository_summaries", side_effect=[records, []]),
+        patch_import_object_context(ars, "get_repository_agent_identity_ids", return_value=identities),
+        patch_import_object_context(ars, "_get_user_role", return_value="ADMIN"),
+    ):
+        result = ars.list_agent_repository_listings_impl(
+            "tenant_a", status="shared", page=2, page_size=1,
+            user_id="viewer", ownership=ownership,
+        )
+
+    assert result["pagination"]["total"] == 2
+    assert [item["agent_repository_id"] for item in result["items"]] == expected
 
 
 def test_list_repository_listings_paginates_filtered_records():

@@ -252,6 +252,7 @@ async def list_community_mcp_services(
     limit: int = 30,
     strict_permissions: bool = False,
     sort_by_published_time: bool = False,
+    deployment_type: str | None = None,
 ) -> Dict[str, Any]:
     """List shared (approved) community MCP services scoped to a tenant with permission filtering."""
     user_role = _get_user_role(user_id)
@@ -278,6 +279,8 @@ async def list_community_mcp_services(
         list_kwargs["sort_by_published_time"] = True
     if page is not None:
         list_kwargs["page"] = page
+    if deployment_type is not None:
+        list_kwargs["deployment_type"] = deployment_type
     db_result = get_mcp_market_records(**list_kwargs)
     enrich_cas_usernames(db_result.get("items", []), {"author_cas_username": "user_id"})
     return {

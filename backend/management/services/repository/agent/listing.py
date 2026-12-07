@@ -16,6 +16,7 @@ from management.db.agent.repository import delete_agent_by_id, search_agent_info
 from management.db.agent.catalog import fetch_draft_agent_mine_metadata, get_agent_repository_by_agent_id, get_agent_repository_by_id, increment_agent_repository_downloads, insert_agent_repository_record, list_agent_repository_by_agent_ids, list_agent_repository_summaries, reset_agent_repository_status, soft_delete_agent_repository_record, sum_agent_repository_downloads_by_agent_ids, update_agent_repository_by_id, update_agent_repository_status_by_id
 from management.db.agent.version import search_version_by_version_no
 from management.db.tag.repository import TagManagementDB
+from management.db.identity.user_identity import get_repository_agent_identity_ids
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.services.agent.icon import read_icon_image, upload_icon_image
 from management.services.agent.service import (
@@ -125,6 +126,7 @@ def list_agent_repository_listings_impl(
     sort_by_published_time: bool = False,
     sort_by_downloads: bool = False,
     user_id: Optional[str] = None,
+    ownership: Optional[str] = None,
 ) -> Dict[str, Any]:
     """List repository listings for the caller tenant with optional status filter."""
     if status is not None and status not in VALID_REPOSITORY_STATUSES:
@@ -208,6 +210,15 @@ def list_agent_repository_listings_impl(
         records = [row for row in records if row.get("status") == STATUS_SHARED
                    or row.get("submitted_user_id") == user_id
                    or (row.get("status") == STATUS_NOT_SHARED and row.get("publisher_user_id") == user_id)]
+    if ownership and user_id is not None:
+        identities = get_repository_agent_identity_ids(
+            row["agent_repository_id"] for row in records
+        )
+        records = [
+            row for row in records
+            if (identities.get(row["agent_repository_id"], {}).get("author_id") == user_id)
+            == (ownership == "created")
+        ]
     download_totals = None
     if sort_by_downloads:
         download_totals = _get_agent_download_totals(

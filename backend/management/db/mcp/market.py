@@ -3,7 +3,8 @@
 import logging
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import func, or_, text as sa_text
+from sqlalchemy import case, cast, func, or_, text as sa_text
+from sqlalchemy.dialects.postgresql import JSONB
 
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.client import get_db_session
@@ -44,6 +45,7 @@ def get_mcp_market_records(
     user_id: str | None = None,
     sort_by_published_time: bool = False,
     user_group_ids: Optional[List[int]] = None,
+    deployment_type: str | None = None,
 ) -> Dict[str, Any]:
     """List shared market records using cursor or offset pagination."""
     with get_db_session() as session:
@@ -57,6 +59,17 @@ def get_mcp_market_records(
 
         if transport_type:
             query = query.filter(McpMarketRecord.transport_type == transport_type)
+
+        if deployment_type is not None:
+            config = cast(McpMarketRecord.config_json, JSONB)
+            is_object = func.jsonb_typeof(config) == "object"
+            is_configured = is_object & (config != cast({}, JSONB))
+            kind = case(
+                (is_object & config.has_key("openapi"), "api"),
+                (or_(McpMarketRecord.transport_type == "container", is_configured), "container"),
+                else_="remote_link",
+            )
+            query = query.filter(kind == deployment_type)
 
         if tag:
             query = query.filter(McpMarketRecord.tags.any(tag))

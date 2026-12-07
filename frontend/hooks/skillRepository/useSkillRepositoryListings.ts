@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import {
-  keepPreviousData,
   useMutation,
   useQuery,
   useQueryClient,
@@ -44,7 +43,11 @@ export function useSkillRepositoryListings(
   return useQuery({
     queryKey: [SKILL_REPOSITORY_LISTINGS_QUERY_KEY, params],
     queryFn: () => skillRepositoryService.fetchSkillRepositoryListings(params),
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) =>
+      (query?.queryKey[1] as SkillRepositoryListingListParams | undefined)
+        ?.ownership === params?.ownership
+        ? previous
+        : undefined,
     staleTime: 60_000,
     refetchOnMount: "always",
     enabled,
@@ -67,7 +70,11 @@ export function useMyEditableSkills(
   return useQuery({
     queryKey: [MY_EDITABLE_SKILLS_QUERY_KEY, params],
     queryFn: () => skillRepositoryService.fetchMyEditableSkills(params),
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) =>
+      (query?.queryKey[1] as MyEditableSkillListParams | undefined)
+        ?.ownership === params?.ownership
+        ? previous
+        : undefined,
     staleTime: 60_000,
     refetchOnMount: "always",
     enabled,

@@ -311,7 +311,7 @@ def test_list_agent_repository_listings_api_passes_pagination_and_search(
     }
 
     response = client.get(
-        "/repository/agent?page=2&page_size=6&search=alpha",
+        "/repository/agent?page=2&page_size=6&search=alpha&ownership=created",
         headers=mock_auth_header,
     )
 
@@ -323,6 +323,7 @@ def test_list_agent_repository_listings_api_passes_pagination_and_search(
         page=2,
         page_size=6,
         search="alpha",
+        ownership="created",
         sort_by_update_time=False,
         user_id="test_user_id",
     )

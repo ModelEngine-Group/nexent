@@ -3,7 +3,7 @@
 import json
 import logging
 from http import HTTPStatus
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 from fastapi import (
     APIRouter,
@@ -184,6 +184,7 @@ async def list_agent_repository_listings_api(
     sort_by_published_time: bool = Query(False, description="Sort by actual approval time descending"),
     sort_by_downloads: bool = Query(False, description="Sort by cumulative agent copies descending"),
     authorization: str = Header(None),
+    ownership: Literal["created", "others"] | None = None,
 ):
     """List all marketplace repository listings with optional status filter."""
     try:
@@ -209,6 +210,8 @@ async def list_agent_repository_listings_api(
             filters["tag_predicates"] = predicates
         if tag:
             filters["tag"] = tag
+        if ownership:
+            filters["ownership"] = ownership
         result = list_agent_repository_listings_impl(tenant_id, **filters)
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
     except UnauthorizedError as e:

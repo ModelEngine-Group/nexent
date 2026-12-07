@@ -1271,7 +1271,7 @@ function DataConfig({ isActive }: DataConfigProps) {
                   </div>
                 }
                 placement="right"
-                size="min(640px, 100vw)"
+                size="min(800px, 100vw)"
                 closable={{
                   placement: "end",
                   disabled: hasClickedUpload || docState.isUploading,

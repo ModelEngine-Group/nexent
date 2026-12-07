@@ -1,9 +1,10 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 import { hasRole } from "@/lib/roles";
+import { REPOSITORY_OWNERSHIP_FILTERS } from "@/const/resourceRepository";
 
-import RepositorySearchBar from "@/app/resource-space/components/RepositorySearchBar";
-import RepositoryDisplayControls from "@/app/resource-space/components/RepositoryDisplayControls";
+import RepositorySearchBar from "./components/RepositorySearchBar";
+import RepositoryDisplayControls from "./components/RepositoryDisplayControls";
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 import { useRepositoryTagPredicates } from "@/hooks/useRepositoryTagPredicates";
 
@@ -12,6 +13,8 @@ import {
   useRepositoryQueryState,
 } from "@/hooks/useRepositoryQueryState";
 import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useParams, useRouter } from "next/navigation";
 import type { MenuProps } from "antd";
 import { App, Button, Dropdown, Empty, Modal, Spin } from "antd";
 import {
@@ -30,18 +33,21 @@ import { useAuthorizationContext } from "@/components/providers/AuthorizationPro
 import { useTagLibraries, useTagDefinitions } from "@/hooks/useTagManagement";
 import { getTagSearchPredicates } from "@/lib/systemTagLabels";
 
-import RepositoryCardActions from "@/app/resource-space/components/RepositoryCardActions";
+import RepositoryCardActions from "./components/RepositoryCardActions";
 import ResourceCardGrid from "@/components/resource/ResourceCardGrid";
 import { AgentCardTags } from "@/components/resource/AgentCardTags";
 import ResourceCard from "@/components/resource/ResourceCard";
 import { AgentDetail } from "@/components/agent/agent-detail";
+import CreateAgentModal from "@/components/agent/CreateAgentModal";
+import { usePermission } from "@/hooks/permission/usePermission";
 import TagFilterPopover from "@/components/tag/TagFilterPopover";
 import { getAgentRepositoryTagLabel } from "@/lib/agentRepositoryLabels";
 import type { TagResourcePredicate } from "@/types/tagManagement";
 import type { AgentRepositoryListingItem } from "@/types/agentRepository";
-import { AgentRepositoryCopyDialog } from "./components/AgentRepositoryCopyDialog";
-import { RepositoryAgentIcon } from "./components/RepositoryAgentIcon";
+import { AgentRepositoryCopyDialog } from "./agent/components/AgentRepositoryCopyDialog";
+import { RepositoryAgentIcon } from "./agent/components/RepositoryAgentIcon";
 import {
+  invalidateAgentRepositoryCaches,
   useAgentRepositoryListings,
   useUpdateAgentRepositoryStatus,
 } from "@/hooks/agentRepository/useAgentRepositoryListings";
@@ -53,6 +59,13 @@ const REPOSITORY_AVATAR_CLASS =
 export function AgentSpace({ active }: { active: boolean }) {
   const { t } = useTranslation("common");
   const presentation = useRepositoryPresentation();
+  const { can } = usePermission();
+  const { locale } = useParams<{ locale: string }>();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const [createOpen, setCreateOpen] = useState(false);
+  const canCreateInCards =
+    presentation?.layout === "cards" && can("agent:create");
   const displayName = useUserDisplayName();
   const { message } = App.useApp();
   const { user } = useAuthorizationContext();
@@ -67,6 +80,9 @@ export function AgentSpace({ active }: { active: boolean }) {
         !!user?.tenantId &&
         user.tenantId === listing.publisher_tenant_id));
   const [searchQuery, setSearchQuery] = useRepositoryQueryState("search", "");
+  const [ownership] = useRepositoryQueryState(
+    "ownership", "all", REPOSITORY_OWNERSHIP_FILTERS
+  );
   const [tagPredicates, setTagPredicates] = useRepositoryTagPredicates();
   const [page, setPage] = useRepositoryQueryState("page", 1);
   const [pageSize, setPageSize] = useRepositoryPageSize();
@@ -85,6 +101,7 @@ export function AgentSpace({ active }: { active: boolean }) {
   const listingParams = useMemo(
     () => ({
       status: "shared" as const,
+      ...(ownership !== "all" ? { ownership } : {}),
       page,
       page_size: pageSize,
       ...(searchQuery.trim() ? { search: searchQuery.trim() } : {}),
@@ -93,7 +110,7 @@ export function AgentSpace({ active }: { active: boolean }) {
         : {}),
       ...(tagPredicates.length > 0 ? { tag_predicates: tagPredicates } : {}),
     }),
-    [page, pageSize, searchQuery, searchTagPredicates, tagPredicates]
+    [page, pageSize, searchQuery, searchTagPredicates, tagPredicates, ownership]
   );
   const { data, isLoading, isError, isFetching, isPlaceholderData, refetch } =
     useAgentRepositoryListings(listingParams, active, Boolean(presentation));
@@ -430,6 +447,10 @@ export function AgentSpace({ active }: { active: boolean }) {
             onPageChange={setPage}
             paginateItems={false}
             showToolbar={false}
+            createCardTitle={
+              canCreateInCards ? t("space.createAgent") : undefined
+            }
+            onCreate={() => setCreateOpen(true)}
             emptyState={
               <Empty
                 className="py-16"
@@ -501,6 +522,17 @@ export function AgentSpace({ active }: { active: boolean }) {
           if (!open) setCopyListing(null);
         }}
       />
+      {active && canCreateInCards && createOpen && (
+        <CreateAgentModal
+          open
+          onCancel={() => setCreateOpen(false)}
+          onCreated={async ({ agentId }) => {
+            setCreateOpen(false);
+            await invalidateAgentRepositoryCaches(queryClient);
+            router.push(`/${locale}/agents/${agentId}?onboarding=1`);
+          }}
+        />
+      )}
     </div>
   );
 }

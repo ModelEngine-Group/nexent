@@ -56,7 +56,7 @@ export default function KnowledgeBaseCreateSettings({
   return (
     <>
       <section className="space-y-4 border-t border-[var(--color-border-separator)] px-6 py-5">
-        <div>
+        <div className="grid gap-1">
           <h3 className="text-base font-semibold">
             {t("knowledgeBase.create.advancedSettings")}
           </h3>
@@ -65,7 +65,7 @@ export default function KnowledgeBaseCreateSettings({
           </p>
         </div>
         {onPreserveSourceFileChange && (
-          <div className="space-y-2">
+          <div className="grid gap-2">
             <label htmlFor="kb-create-copy">
               {copyLabel} <span className="text-[var(--color-error)]">*</span>
             </label>
@@ -98,7 +98,7 @@ export default function KnowledgeBaseCreateSettings({
           </div>
         )}
         {onQuotaLimitBytesChange && (
-          <div className="space-y-2">
+          <div className="grid gap-2">
             <label htmlFor="kb-create-quota">
               {quotaLabel}{" "}
               <span className="text-[var(--color-text-secondary)]">

@@ -137,6 +137,14 @@ export function MineSkillsView({
   const { t } = useTranslation("common");
   const presentation = useRepositoryPresentation();
   const [batchMode, setBatchMode] = useState(false);
+  const createInCards = presentation?.layout === "cards" && !batchMode;
+  const creationMenu = {
+    items: [
+      { key: "import", label: t("skillRepository.mine.createImport"), onClick: onCreateSkill },
+      { key: "chat", label: t("skillRepository.mine.createChat"), onClick: onCreateSkillWithChat },
+    ],
+  };
+  const createCard = <CreateNewSkillCard onClick={onCreateSkillWithChat} />;
   const { message, modal } = App.useApp();
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [reviewModalSkill, setReviewModalSkill] =
@@ -375,20 +383,7 @@ export function MineSkillsView({
                 </Button>
                 <Dropdown
                   trigger={["click"]}
-                  menu={{
-                    items: [
-                      {
-                        key: "import",
-                        label: t("skillRepository.mine.createImport"),
-                        onClick: onCreateSkill,
-                      },
-                      {
-                        key: "chat",
-                        label: t("skillRepository.mine.createChat"),
-                        onClick: onCreateSkillWithChat,
-                      },
-                    ],
-                  }}
+                  menu={creationMenu}
                 >
                   <Button type="primary">
                     {t("skillRepository.mine.createSkill")}
@@ -410,7 +405,7 @@ export function MineSkillsView({
           isError={isError}
           isFetching={isFetching}
           onRetry={onRetry}
-          isEmpty={skills.length === 0 && !batchMode}
+          isEmpty={skills.length === 0 && !batchMode && !createInCards}
           emptyDescription={t("skillRepository.mine.empty")}
         >
           <>
@@ -444,6 +439,7 @@ export function MineSkillsView({
               onPageSizeChange={presentation ? onPageSizeChange : undefined}
               paginateItems={false}
               showToolbar={false}
+              createCard={createInCards ? createCard : undefined}
               floatingBatch={batchMode ? {
                 onExit: () => setBatchMode(false),
                 canApply: (skill) => !isNewSkillPaddingItem(skill) &&
@@ -470,10 +466,7 @@ export function MineSkillsView({
               } : undefined}
               renderItem={(skill, _index, selection) =>
                 isNewSkillPaddingItem(skill) ? (
-                  <CreateNewSkillCard
-                    key="new-skill-padding"
-                    onClick={onCreateSkill}
-                  />
+                  createCard
                 ) : (
                   <MineSkillCard
                     key={skill.skill_id}

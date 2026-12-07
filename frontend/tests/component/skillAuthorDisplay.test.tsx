@@ -3,7 +3,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { App } from "antd";
 import { expect, test, vi } from "vitest";
-import { MineSkillCard } from "@/app/resource-space/skill/components/MineSkillsView";
+import {
+  MineSkillCard,
+  MineSkillsView,
+} from "@/app/resource-space/skill/components/MineSkillsView";
 import { RepositoryPresentationContext } from "@/hooks/useRepositoryPresentation";
 import type { MyEditableSkillItem } from "@/types/skillRepository";
 
@@ -61,17 +64,69 @@ vi.mock(
   "@/app/resource-space/skill/components/SkillReviewStatusModal",
   () => ({ SkillReviewStatusModal: () => null })
 );
-vi.mock("@/app/resource-space/skill/components/CreateNewSkillCard", () => ({
-  CreateNewSkillCard: () => null,
-}));
 vi.mock("@/components/resource/ResourceCardGrid", () => ({
-  default: () => null,
+  default: ({ createCard }: { createCard?: React.ReactNode }) =>
+    createCard ?? null,
 }));
 vi.mock("@/components/tag/TagFilterControls", () => ({ default: () => null }));
 vi.mock("@/components/tag/TagFilterPopover", () => ({ default: () => null }));
 vi.mock("@/app/resource-space/components/RepositoryDisplayControls", () => ({
   default: () => null,
 }));
+
+test("starts chat creation from the card and offers both methods in the toolbar", async () => {
+  const onCreateSkill = vi.fn();
+  const onCreateSkillWithChat = vi.fn();
+  render(
+    <App>
+      <RepositoryPresentationContext.Provider
+        value={{ layout: "cards", resourceType: "skill" }}
+      >
+        <MineSkillsView
+          skills={[]}
+          searchQuery=""
+          onSearchChange={vi.fn()}
+          tagDefinitions={[]}
+          tagPredicates={[]}
+          onTagPredicatesChange={vi.fn()}
+          isLoading={false}
+          isError={false}
+          isFetching={false}
+          page={1}
+          total={0}
+          pageSize={12}
+          onPageChange={vi.fn()}
+          onPageSizeChange={vi.fn()}
+          onRetry={vi.fn()}
+          onCreateSkill={onCreateSkill}
+          onCreateSkillWithChat={onCreateSkillWithChat}
+          onEditSkill={vi.fn()}
+          onViewSkill={vi.fn()}
+          onDeleteSkill={vi.fn()}
+          onApplyListing={vi.fn()}
+          isUpdatingStatus={false}
+          onSetNotShared={vi.fn()}
+        />
+      </RepositoryPresentationContext.Provider>
+    </App>
+  );
+  fireEvent.click(screen.getByRole("button", { name: "skillRepository.mine.createChat" }));
+  expect(onCreateSkillWithChat).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  const createButton = screen.getByRole("button", {
+    name: "skillRepository.mine.createSkill",
+  });
+  fireEvent.click(createButton);
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "skillRepository.mine.createImport" })
+  );
+  expect(onCreateSkill).toHaveBeenCalledOnce();
+  fireEvent.click(createButton);
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "skillRepository.mine.createChat" })
+  );
+  expect(onCreateSkillWithChat).toHaveBeenCalledTimes(2);
+});
 
 test.each([
   ["password", "author@example.test", undefined, "author@example.test"],

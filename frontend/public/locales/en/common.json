@@ -3112,6 +3112,7 @@
   "repository.mine.filter.all": "All",
   "repository.mine.filter.created": "Created by me",
   "repository.mine.filter.others": "Others",
+  "repository.mine.filter.ownership": "Filter by creator",
   "repository.mine.submitApply": "Submit request",
   "repository.mine.takeDownError": "Failed to take down",
   "repository.mine.takeDownSuccess": "Taken down",

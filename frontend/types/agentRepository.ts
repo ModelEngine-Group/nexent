@@ -52,6 +52,7 @@ export interface AgentRepositoryListingListResponse {
 }
 
 export interface AgentRepositoryListingListParams {
+  ownership?: "created" | "others";
   status?: AgentRepositoryListingStatus;
   agent_id?: number;
   page?: number;

@@ -9,8 +9,7 @@ change:
     listings only on the agent tab of the unified resource repository page (/resource-space?tab=agent), authors apply
     for listing and follow review progress from the agent management page (/agents) card menu and the unified review
     center (/resource-space?tab=review), and the /agent-space route itself is removed together with its redirect
-    shell so the unified surfaces are the only agent repository entry points, while the /agent-repository alias keeps
-    redirecting legacy links. The legacy /mcp-space and /skill-space routes are removed the same way: both were
+    shell so the unified surfaces are the only agent repository entry points. The /agent-repository alias is also retired. The legacy /mcp-space and /skill-space routes are removed the same way: both were
     redirect shells over stale duplicate component trees, every in-product link that targeted them (workbench
     results and popover, notification deep links, the agent capability shortcut, copy-precheck activation paths
     and the live components' review deep-link returns) now targets the unified /resource-space URLs, and the
@@ -54,8 +53,7 @@ change:
     behaviors:
       - The agent list card and its tag normalization still render recovered tags, and the card menu still offers
         apply-listing, review-progress and usage-guide actions against the unified repository routes.
-      - The unified repository card identity, layout and route helpers still resolve /resource-space targets, and the
-        surviving /agent-repository alias still redirects instead of 404.
+      - The unified repository card identity, layout and route helpers still resolve /resource-space targets.
       - The usage-guide flow still composes the retrieval guide for agents with a published version.
       - The live MCP and Skill repository components keep rendering card identity, community recovery and
         structured-tag behavior after their stale app-route duplicates were removed, and workbench, notification
@@ -70,7 +68,6 @@ change:
     - frontend/tests/component/agentTagsNormalization.test.tsx
     - frontend/tests/component/agentCardTags.test.tsx
     - frontend/tests/component/casRepositoryIdentity.test.tsx
-    - frontend/tests/component/legacyRepositoryRoutes.test.tsx
     - frontend/tests/component/agentUsageGuide.test.tsx
     - frontend/tests/component/mcpCommunityRecovery.test.tsx
     - frontend/tests/component/routeLoadingSkeleton.test.tsx
@@ -97,12 +94,12 @@ change:
     obligations.
 
     Route removal scope: the /agent-space redirect shell (app/[locale]/agent-space/page.tsx) is deleted outright, so
-    stale bookmarks 404 while the /agent-repository alias keeps its redirect; the RouteLoadingSkeleton agent-space
+    stale bookmarks for both /agent-space and /agent-repository return 404; the RouteLoadingSkeleton agent-space
     entry and the shared-shell pathname fixture were pruned. Five further cases referenced the deleted route and are
     migrated in place: NAV-MENU-D1-001 and NAV-MENU-D4-001 authorize /resource-space instead of /agent-space, assert
     the retired label renders no sidebar button, land their account-menu and hover-rail journeys on live unified
     routes, and NAV-MENU-VISIBILITY rule 007 now names the Globe unified-repository glyph instead of the removed
-    Skill entry; RESOURCE-CENTER-ACCESS-D4-001 drops the deleted route from its legacy redirect probe list;
+    Skill entry; RESOURCE-CENTER-ACCESS-D4-001 checks that the retired routes return 404;
     PW-UI-01 filters stale authorized /agent-space entries out of its navigation smoke and runs the module-local
     search step on /resource-space; API-AUTO-A311B5BCB0E23EFF redirects its consumer contract from the deleted
     my-agent.tsx to the surviving agents management page handleCreate (agentId-only destructure with the onboarding
@@ -112,8 +109,7 @@ change:
     Legacy mcp-space and skill-space scope: the two routes were the same pattern - redirect-shell page.tsx files
     over stale duplicate component trees (5972/2136 lines behind the live mcp/skill repository modules) - so both
     app directories are deleted outright, their sidebar.mcpSpace/sidebar.skillSpace skeleton
-    keys and RouteLoadingSkeleton entries are pruned, and LegacyRepositoryEntry with buildLegacyRepositoryRedirect
-    are narrowed to the surviving /agent-repository alias. Every in-product link that targeted the old routes
+    keys and RouteLoadingSkeleton entries are pruned. The /agent-repository page and its dedicated redirect code are removed. Every in-product link that targeted the old routes
     (agent-capability new-tool shortcut, copy-precheck requirement activation paths, skill/mcp review notification
     deep links, workbench creation-result and skill-popover manage links, and the live McpSpace/SkillSpace review
     deep-link returns) now targets /resource-space?tab=<type>[&view=mine] or the unified review center directly.
@@ -126,7 +122,6 @@ change:
     routes, and PW-UI-01 filters stale authorized skill-space and mcp-space entries out of its navigation smoke.
     Repository-specific components live under frontend/app/[locale]/resource-space/components/. Components reused by
     agent configuration, the skill editor, or the shared resource grid live under frontend/components/.
-    The legacy agent repository alias owns its redirect component.
 
     Dead-wood pass over the colocated tree: fifteen modules that lost their last product reference once the unified
     entry became the only surface (the stale per-tab mcp and skill review-center pages with their confirm modals and

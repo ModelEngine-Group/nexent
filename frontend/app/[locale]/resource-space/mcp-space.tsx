@@ -29,15 +29,15 @@ import { unpublishCommunityMcpTool } from "@/services/mcpToolsService";
 import RepositoryTagFilter from "@/components/tag/RepositoryTagFilter";
 import { useRepositoryPageSize } from "@/hooks/useRepositoryQueryState";
 import ResourceCardGrid from "@/components/resource/ResourceCardGrid";
-import McpCommunityRequestError from "./components/add/community/McpCommunityRequestError";
-import McpToolsSearchFilterBar from "./components/McpToolsSearchFilterBar";
-import RepositoryMcpCard from "./components/RepositoryMcpCard";
-import AddMcpServiceModal from "./components/add/AddMcpServiceModal";
-import CommunityQuickAddModal from "./components/add/community/CommunityQuickAddModal";
-import McpServiceDetailModal from "./components/McpServiceDetailModal";
-import RepositoryMcpIcon from "./components/shared/RepositoryMcpIcon";
-import TransportIcon from "./components/shared/TransportIcon";
-import PublishedServiceDetailModal from "./components/PublishedServiceDetailModal";
+import McpCommunityRequestError from "./mcp/components/add/community/McpCommunityRequestError";
+import McpToolsSearchFilterBar from "./mcp/components/McpToolsSearchFilterBar";
+import RepositoryMcpCard from "./mcp/components/RepositoryMcpCard";
+import AddMcpServiceModal from "./mcp/components/add/AddMcpServiceModal";
+import CommunityQuickAddModal from "./mcp/components/add/community/CommunityQuickAddModal";
+import McpServiceDetailModal from "./mcp/components/McpServiceDetailModal";
+import RepositoryMcpIcon from "./mcp/components/shared/RepositoryMcpIcon";
+import TransportIcon from "./mcp/components/shared/TransportIcon";
+import PublishedServiceDetailModal from "./mcp/components/PublishedServiceDetailModal";
 import { type DeploymentFilter, PlaceholderBox } from "./my-mcp";
 
 export function McpSpace({

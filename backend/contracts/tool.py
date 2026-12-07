@@ -341,6 +341,7 @@ class CommunityListRequest(BaseModel):
     transport_type: Optional[str] = Field(
         None, description="Filter by transport: url or container"
     )
+    deployment_type: Optional[Literal["remote_link", "container", "api"]] = None
     cursor: Optional[str] = Field(None, description="Pagination cursor")
     sort_by_published_time: bool = False
     page: Optional[int] = Field(None, ge=1, description="Offset pagination page")

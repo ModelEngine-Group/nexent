@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import type { ComponentProps } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
-import { MyMcp } from "@/app/resource-space/mcp/my-mcp";
+import { MyMcp } from "@/app/resource-space/my-mcp";
 import {
   FILTER_ALL,
   McpHealthStatus,
@@ -74,6 +74,7 @@ const published: CommunityMcpCard = {
 };
 
 function renderMine() {
+  const onAdd = vi.fn();
   const queryClient = new QueryClient();
   const services = [local, shared];
   const items = [published];
@@ -118,7 +119,7 @@ function renderMine() {
             actions={null}
             reviewDeepLink={null}
             onReviewDeepLinkConsumed={vi.fn()}
-            onAdd={vi.fn()}
+            onAdd={onAdd}
             onEditLocal={vi.fn()}
             onEditCommunity={vi.fn()}
             onToggled={vi.fn()}
@@ -128,12 +129,33 @@ function renderMine() {
     </QueryClientProvider>
   );
   return {
+    onAdd,
     localRefetch: localList.refetch,
     publishedRefetch: myPublished.refetch,
   };
 }
 
 beforeEach(() => vi.mocked(fetchWithAuth).mockReset());
+
+test("opens creation from the first card in My MCP and hides it in batch mode", () => {
+  const { onAdd } = renderMine();
+  const create = screen.getByRole("button", {
+    name: "mcpTools.mine.addService",
+  });
+  expect(create.compareDocumentPosition(screen.getByText(local.name))).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING
+  );
+  expect(
+    screen.queryByRole("button", { name: "mcpTools.mine.addMcp" })
+  ).toBeNull();
+  fireEvent.click(create);
+  expect(onAdd).toHaveBeenCalledOnce();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "mcpTools.mine.batchActions" })
+  );
+  expect(create).not.toBeInTheDocument();
+});
 
 async function submitSelectedPage() {
   fireEvent.click(

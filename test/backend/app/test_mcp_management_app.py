@@ -136,7 +136,7 @@ class TestCommunityList:
         }
 
         resp = client.get(
-            "/mcp-tools/community/list?page=2&limit=6",
+            "/mcp-tools/community/list?page=2&limit=6&deployment_type=api",
             headers=AUTH_HEADER,
         )
 
@@ -144,7 +144,7 @@ class TestCommunityList:
         assert resp.json()["data"]["total"] == 7
         mock_list.assert_called_once_with(
             tenant_id="tid", user_id="uid", search=None, tag=None,
-            transport_type=None, cursor=None, page=2, limit=6,
+            transport_type=None, cursor=None, page=2, limit=6, deployment_type="api",
         )
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')

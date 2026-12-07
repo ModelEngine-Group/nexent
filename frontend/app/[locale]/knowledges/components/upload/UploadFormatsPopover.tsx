@@ -2,7 +2,7 @@
 
 import { Button, Popover, Tag } from "antd";
 import {
-  ChevronDown,
+  CircleHelp,
   FileCode,
   FileSpreadsheet,
   FileText,
@@ -80,9 +80,11 @@ export default function UploadFormatsPopover() {
       }
     >
       <Button
-        type="primary"
-        className="!rounded-l-none !border-l-white/40"
-        icon={<ChevronDown size={15} aria-hidden />}
+        type="text"
+        size="small"
+        shape="circle"
+        className="ml-1"
+        icon={<CircleHelp size={16} aria-hidden />}
         aria-label={title}
         aria-expanded={open}
         onKeyDown={(event) => {

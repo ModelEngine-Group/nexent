@@ -96,7 +96,7 @@ def test_list_skill_repository_listings_api_passes_filters(mocker, mock_auth_hea
 
     response = client.get(
         "/repository/skill?status=pending_review&skill_id=3&category_id=2"
-        "&page=2&page_size=5&search=excel&sort_by_update_time=true",
+        "&page=2&page_size=5&search=excel&sort_by_update_time=true&ownership=others",
         headers=mock_auth_header,
     )
 
@@ -111,6 +111,7 @@ def test_list_skill_repository_listings_api_passes_filters(mocker, mock_auth_hea
         page=2,
         page_size=5,
         search="excel",
+        ownership="others",
         sort_by_update_time=True,
     )
 

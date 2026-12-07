@@ -3,7 +3,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import { expect, test, vi } from "vitest";
-import SkillBuildModal from "@/app/agents/components/capability/SkillBuildModal";
+import SkillBuildModal from "@/components/skill/SkillBuildModal";
 import type { MyEditableSkillItem } from "@/types/skillRepository";
 
 const api = vi.hoisted(() => ({ save: vi.fn() }));
@@ -54,7 +54,7 @@ vi.mock("@/components/tag/TagDefinitionManagementModal", () => ({
 vi.mock("@/app/newchat/assistant-ui/nl2skill-chat-panel", () => ({
   Nl2SkillChatPanel: () => <div>Skill chat</div>,
 }));
-vi.mock("@/app/agents/components/capability/SkillCodePreview", () => ({
+vi.mock("@/components/skill/SkillCodePreview", () => ({
   SkillCodePreview: () => null,
 }));
 vi.mock("@/components/common/markdownRenderer", () => ({

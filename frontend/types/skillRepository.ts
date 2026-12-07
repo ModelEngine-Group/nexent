@@ -50,6 +50,7 @@ export interface SkillRepositoryListingListResponse {
 }
 
 export interface SkillRepositoryListingListParams {
+  ownership?: "created" | "others";
   include_installations?: boolean;
   status?: SkillRepositoryListingStatus;
   skill_id?: number;

@@ -605,9 +605,9 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
       </header>
       <div
         data-testid="knowledge-catalog-toolbar"
-        className="my-4 flex shrink-0 flex-wrap items-center justify-between gap-3"
+        className="my-4 flex shrink-0 flex-wrap items-center gap-3 lg:gap-4"
       >
-        <div className="flex min-w-0 flex-[1_1_22rem] items-center gap-2">
+        <div className="flex min-w-0 flex-[1_1_22rem] items-center gap-2 lg:contents">
           <Input
             aria-label={t("knowledgeBase.catalog.search")}
             placeholder={t("knowledgeBase.catalog.search")}
@@ -619,7 +619,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
             }
             value={effectiveSearchKeyword}
             onChange={(event) => handleSearchChange(event.target.value)}
-            className="!min-w-0 !max-w-96 !flex-1"
+            className="!h-8 !min-w-0 !flex-1 lg:!w-1/2 lg:!flex-none"
             allowClear
           />
           <Popover
@@ -690,7 +690,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
             </Button>
           </Popover>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {canBatchDelete && (
             <Button
               icon={<ListChecks className="size-4" aria-hidden />}

@@ -2,6 +2,8 @@
 
 "use client";
 
+import { repositoryCardSize } from "./resourceCardSize";
+
 import { useId, type ReactNode, type Ref } from "react";
 
 import { cn } from "@/lib/utils";
@@ -138,8 +140,8 @@ export default function ResourceCard({
         !selected && "border-slate-200 dark:border-slate-700",
         disabled && "cursor-not-allowed opacity-50",
         className,
-        uniformRepositorySize &&
-          "min-h-0 h-[240px] rounded-xl border-[rgba(201,201,201,0.4)] px-6 py-4 @min-[440px]:h-[216px]"
+        uniformRepositorySize && repositoryCardSize,
+        uniformRepositorySize && "border-[rgba(201,201,201,0.4)] px-6 py-4"
       )}
       onDoubleClick={onDoubleClick}
     >

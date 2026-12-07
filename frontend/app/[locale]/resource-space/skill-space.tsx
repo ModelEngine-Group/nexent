@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 import { hasRole } from "@/lib/roles";
+import { REPOSITORY_OWNERSHIP_FILTERS } from "@/const/resourceRepository";
 
 import { useRepositoryTagPredicates } from "@/hooks/useRepositoryTagPredicates";
 
@@ -24,9 +25,9 @@ import type {
   SkillRepositoryListingItem,
   SkillRepositoryListingStatus,
 } from "@/types/skillRepository";
-import { SkillDetail } from "./components/skill-detail";
-import { RepositoryView } from "./components/RepositoryView";
-import { getSkillRepositoryStatusLabel } from "./components/skillRepositoryShared";
+import { SkillDetail } from "./skill/components/skill-detail";
+import { RepositoryView } from "./skill/components/RepositoryView";
+import { getSkillRepositoryStatusLabel } from "./skill/components/skillRepositoryShared";
 
 const SEARCH_DEBOUNCE_MS = 300;
 const STATUS_ACTION_LABEL_KEYS: Partial<
@@ -61,6 +62,9 @@ export function SkillSpace({
   );
   const [repositoryTagPredicates, setRepositoryTagPredicates] =
     useRepositoryTagPredicates();
+  const [ownership] = useRepositoryQueryState(
+    "ownership", "all", REPOSITORY_OWNERSHIP_FILTERS
+  );
   const [debouncedRepositorySearch, setDebouncedRepositorySearch] =
     useState("");
   const [detailRepositoryId, setDetailRepositoryId] = useState<number | null>(
@@ -90,6 +94,7 @@ export function SkillSpace({
   const repositoryParams = useMemo(
     () => ({
       status: "shared" as const,
+      ...(ownership !== "all" ? { ownership } : {}),
       ...(enhanced ? { include_installations: true } : {}),
       ...(sortByPublished ? { sort_by_published_time: true } : {}),
       page: repositoryPage,
@@ -108,6 +113,7 @@ export function SkillSpace({
       repositoryPage,
       pageSize,
       repositoryTagPredicates,
+      ownership,
     ]
   );
   const {

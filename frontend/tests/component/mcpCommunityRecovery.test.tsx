@@ -10,7 +10,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ReactNode } from "react";
-import { McpSpace } from "@/app/resource-space/mcp/mcp-space";
+import { McpSpace } from "@/app/resource-space/mcp-space";
 import { useMcpCommunityBrowser } from "@/hooks/mcpTools/useMcpCommunityBrowser";
 import { fetchCommunityMcpCards } from "@/services/mcpToolsService";
 import type { CommunityMcpCard } from "@/types/mcpTools";
@@ -35,7 +35,7 @@ vi.mock("@/services/mcpToolsService", () => ({
 vi.mock("@/hooks/mcpTools/useMcpCommunityQuickAdd", () => ({
   useMcpCommunityQuickAdd: () => ({ visible: false, open: vi.fn() }),
 }));
-vi.mock("@/app/resource-space/mcp/my-mcp", () => ({
+vi.mock("@/app/resource-space/my-mcp", () => ({
   PlaceholderBox: ({ children }: { children: ReactNode }) => (
     <div>{children}</div>
   ),
@@ -96,7 +96,7 @@ function setup() {
   );
 }
 function nextPage() {
-  fireEvent.click(screen.getByTitle("2"));
+  fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
 }
 const retryButton = () =>
   screen.findByRole("button", { name: "repository.common.retry" });

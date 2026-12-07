@@ -2,7 +2,7 @@
 import json
 import logging
 from http import HTTPStatus
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Body, Header, HTTPException, Query, Request
 from starlette.responses import JSONResponse
@@ -59,6 +59,7 @@ async def list_skill_repository_listings_api(
     include_installations: bool = Query(False, description="Include visible installed copies"),
     sort_by_published_time: bool = Query(False, description="Sort by actual approval time descending"),
     authorization: str = Header(None),
+    ownership: Literal["created", "others"] | None = None,
 ):
     """List all skill marketplace repository listings with optional filters."""
     try:
@@ -83,6 +84,8 @@ async def list_skill_repository_listings_api(
             filters["tag_predicates"] = predicates
         if tag:
             filters["tag"] = tag
+        if ownership:
+            filters["ownership"] = ownership
         result = list_skill_repository_listings_impl(tenant_id, **filters)
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
     except UnauthorizedError as e:

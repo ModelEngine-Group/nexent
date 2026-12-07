@@ -14,7 +14,7 @@ export function CreateNewSkillCard({ onClick }: CreateNewSkillCardProps) {
   const { t } = useTranslation("common");
   return (
     <CreateResourceCard
-      title={t("skillRepository.mine.addSkillService")}
+      title={t("skillRepository.mine.createChat")}
       onClick={onClick}
     />
   );

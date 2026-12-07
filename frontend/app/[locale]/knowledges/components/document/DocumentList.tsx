@@ -886,7 +886,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                         <span className="inline-flex">
                           <Button
                             type="primary"
-                            className="!rounded-r-none"
                             icon={<Upload size={16} aria-hidden />}
                             disabled={disabled}
                             loading={loading}

@@ -717,6 +717,7 @@ export const API_ENDPOINTS = {
   agentRepository: {
     listings: (params?: AgentRepositoryListingListParams) => {
       const queryParams = new URLSearchParams();
+      if (params?.ownership) queryParams.append("ownership", params.ownership);
       if (params?.status) queryParams.append("status", params.status);
       if (params?.agent_id != null) {
         queryParams.append("agent_id", String(params.agent_id));
@@ -780,6 +781,7 @@ export const API_ENDPOINTS = {
 
     listings: (params?: SkillRepositoryListingListParams) => {
       const queryParams = new URLSearchParams();
+      if (params?.ownership) queryParams.append("ownership", params.ownership);
       if (params?.status) queryParams.append("status", params.status);
       if (params?.skill_id != null) {
         queryParams.append("skill_id", String(params.skill_id));

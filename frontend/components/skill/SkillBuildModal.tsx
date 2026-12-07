@@ -52,17 +52,17 @@ import { useAuthorizationContext } from "@/components/providers/AuthorizationPro
 import { USER_ROLES } from "@/const/auth";
 import { useGroupDetails, useGroupList } from "@/hooks/group/useGroupList";
 import SkillDraftPanel from "./SkillDraftPanel";
-import SkillPanelTitle from "@/components/skill/SkillPanelTitle";
-import SkillConfigurationHeader from "@/components/skill/SkillConfigurationHeader";
-import SkillGroupSelection from "@/components/skill/SkillGroupSelection";
+import SkillPanelTitle from "./SkillPanelTitle";
+import SkillConfigurationHeader from "./SkillConfigurationHeader";
+import SkillGroupSelection from "./SkillGroupSelection";
 import { usePermission } from "@/hooks/permission/usePermission";
 import resourcePanel from "@/components/resource/resource-panel.module.css";
 import { RESOURCE_REPOSITORY_EDIT_DRAWER_WIDTH } from "@/const/resourceRepository";
 import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
-import { Nl2SkillChatPanel } from "../../../newchat/assistant-ui/nl2skill-chat-panel";
-import type { Nl2SkillStreamEvent } from "../../../newchat/adapter/remote-chat-model-adapter";
+import { Nl2SkillChatPanel } from "@/app/newchat/assistant-ui/nl2skill-chat-panel";
+import type { Nl2SkillStreamEvent } from "@/app/newchat/adapter/remote-chat-model-adapter";
 
 const { TextArea } = Input;
 

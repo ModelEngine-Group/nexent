@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 import { useRepositoryQueryState } from "@/hooks/useRepositoryQueryState";
+import { REPOSITORY_DEPLOYMENT_FILTERS } from "@/const/resourceRepository";
 import {
   fetchCommunityMcpCards,
   fetchCommunityMcpTagStats,
@@ -43,6 +44,11 @@ export function useMcpCommunityBrowser(
 ) {
   const presentation = useRepositoryPresentation();
   const [search, setSearch] = useRepositoryQueryState("search", "");
+  const [deployment] = useRepositoryQueryState(
+    "deployment",
+    "all",
+    REPOSITORY_DEPLOYMENT_FILTERS
+  );
   const [transport, setTransport] = useRepositoryQueryState<McpTransportFilter>(
     "transport",
     FILTER_ALL,
@@ -84,6 +90,7 @@ export function useMcpCommunityBrowser(
     filters.tag,
     pageSize,
     sortByPublished,
+    deployment,
   ];
   const query = useQuery({
     queryKey: [...queryScope, page],
@@ -104,6 +111,7 @@ export function useMcpCommunityBrowser(
         tag: filters.tag === FILTER_ALL ? undefined : filters.tag,
         page,
         ...(sortByPublished ? { sort_by_published_time: true } : {}),
+        ...(deployment !== "all" ? { deploymentType: deployment } : {}),
         limit: pageSize,
       });
       return result.data;

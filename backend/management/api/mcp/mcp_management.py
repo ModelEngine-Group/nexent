@@ -60,6 +60,8 @@ async def list_community_mcp_services_api(
             list_kwargs["sort_by_published_time"] = True
         if query.page is not None:
             list_kwargs["page"] = query.page
+        if query.deployment_type is not None:
+            list_kwargs["deployment_type"] = query.deployment_type
         data = await list_community_mcp_services(**list_kwargs)
         return JSONResponse(status_code=HTTPStatus.OK, content={"status": "success", "data": data})
     except UnauthorizedError as exc:

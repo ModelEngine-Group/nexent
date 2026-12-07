@@ -69,6 +69,7 @@ type HealthcheckPayload = {
 };
 
 export const fetchCommunityMcpCards = async (params: {
+  deploymentType?: "remote_link" | "container" | "api";
   sort_by_published_time?: boolean;
   search?: string;
   cursor?: string | null;
@@ -83,6 +84,7 @@ export const fetchCommunityMcpCards = async (params: {
     cursor: params.cursor || undefined,
     page: params.page,
     transport_type: params.transportType,
+    deployment_type: params.deploymentType,
     tag: params.tag?.trim() || undefined,
     limit: params.limit ?? 30,
   });
@@ -378,6 +380,7 @@ export const listMcpTools = async (params?: { tag?: string }) => {
 };
 
 type CommunityMcpListPayload = {
+  deployment_type?: "remote_link" | "container" | "api";
   sort_by_published_time?: boolean;
   search?: string;
   tag?: string;
@@ -442,6 +445,8 @@ const buildCommunityMcpListUrl = (
   if (payload.tag) query.set("tag", payload.tag);
   if (payload.transport_type)
     query.set("transport_type", payload.transport_type.toString());
+  if (payload.deployment_type)
+    query.set("deployment_type", payload.deployment_type);
   if (payload.cursor) query.set("cursor", payload.cursor);
   if (typeof payload.page === "number") query.set("page", String(payload.page));
   if (typeof payload.limit === "number")

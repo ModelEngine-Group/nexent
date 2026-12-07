@@ -23,7 +23,7 @@ frontend/
 │       │   ├── internal/         # 聊天核心逻辑
 │       │   └── streaming/        # 流式响应处理
 │       ├── agents/               # 智能体配置与调试
-│       ├── agent-repository/     # 智能体仓库（发布/审核）
+│       ├── resource-space/       # 统一资源仓库
 │       ├── agent-space/          # 智能体空间
 │       ├── agent-tasks/          # 智能体自动化任务
 │       ├── aidp-knowledges/      # AIDP 知识库

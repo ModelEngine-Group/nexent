@@ -21,8 +21,8 @@ import {
 import { normalizeSkillFiles } from "@/lib/skillFileUtils";
 import log from "@/lib/logger";
 import SkillDraftPanel from "./SkillDraftPanel";
-import SkillReadOnlyDetail from "@/components/skill/SkillReadOnlyDetail";
-import SkillPanelTitle from "@/components/skill/SkillPanelTitle";
+import SkillReadOnlyDetail from "./SkillReadOnlyDetail";
+import SkillPanelTitle from "./SkillPanelTitle";
 import { RESOURCE_REPOSITORY_DETAIL_DRAWER_WIDTH } from "@/const/resourceRepository";
 
 interface SkillDetailModalProps {

@@ -9,19 +9,19 @@ import {
   useRouter,
   useSearchParams,
 } from "next/navigation";
-import { Button, ConfigProvider, Result, Segmented, Spin, Tabs } from "antd";
+import { Button, ConfigProvider, Result, Spin, Tabs } from "antd";
 import antdEnUs from "antd/locale/en_US";
 import antdZhCn from "antd/locale/zh_CN";
-import { Bot, FileInput, Puzzle, ShieldCheck, Sparkles } from "lucide-react";
+import { Bot, Puzzle, ShieldCheck, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { RepositoryPresentationContext } from "@/hooks/useRepositoryPresentation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import AgentImportWizard from "@/components/agent/AgentImportWizard";
-import { useAgentFileImport } from "@/hooks/agent/useAgentFileImport";
 import {
   RESOURCE_REPOSITORY_PERMISSION_ROUTE,
   RESOURCE_REPOSITORY_TABS,
+  REPOSITORY_DEPLOYMENT_FILTERS,
+  REPOSITORY_OWNERSHIP_FILTERS,
 } from "@/const/resourceRepository";
 import {
   buildResourceRepositoryHref,
@@ -31,13 +31,22 @@ import type {
   ResourceRepositoryTarget,
   ResourceRepositoryView,
 } from "@/types/resourceRepository";
-import { AgentSpace } from "./agent/agent-space";
-import { SkillSpace } from "./skill/skill-space";
-import { MySkill } from "./skill/my-skill";
-import { McpSpace, useMcpSpaceController } from "./mcp/mcp-space";
-import { MyMcp } from "./mcp/my-mcp";
+import { AgentSpace } from "./agent-space";
+import { SkillSpace } from "./skill-space";
+import { MySkill } from "./my-skill";
+import { McpSpace, useMcpSpaceController } from "./mcp-space";
+import { MyMcp } from "./my-mcp";
 import ResourceReviewCenter from "./components/ResourceReviewCenter";
 import "./resource-space.css";
+
+const quickFilterLabels = {
+  all: "repository.mine.filter.all",
+  created: "repository.mine.filter.created",
+  others: "repository.mine.filter.others",
+  remote_link: "mcpTools.deploymentType.remoteLink",
+  container: "mcpTools.deploymentType.container",
+  api: "mcpTools.deploymentType.api",
+} as const;
 
 function McpContent({
   view,
@@ -104,7 +113,6 @@ export default function ResourceRepositoryPage() {
   );
 
   const { user, isAuthzReady, canAccessRoute } = useAuthorizationContext();
-  const { importData, openImport, closeImport } = useAgentFileImport();
   const queryClient = useQueryClient();
   const identity = `${user?.id}:${user?.tenantId}:${user?.roles?.join(",") ?? user?.role}`;
   const [preparedIdentity, setPreparedIdentity] = useState<string | null>(null);
@@ -132,6 +140,14 @@ export default function ResourceRepositoryPage() {
   const target = parsed.target;
   const view =
     target.tab === "agent" ? "repository" : (target.view ?? "repository");
+  const showViewTabs = target.tab === "mcp" || target.tab === "skill";
+  const filterKey = target.tab === "mcp" ? "deployment" : "ownership";
+  const filterValues =
+    target.tab === "mcp"
+      ? REPOSITORY_DEPLOYMENT_FILTERS
+      : REPOSITORY_OWNERSHIP_FILTERS;
+  const activeFilter =
+    filterValues.find((value) => value === params.get(filterKey)) ?? "all";
   const navigate = (next: ResourceRepositoryTarget) =>
     router.push(buildResourceRepositoryHref(locale || "en", next));
   const icons = {
@@ -160,19 +176,9 @@ export default function ResourceRepositoryPage() {
         data-testid="resource-repository"
         data-resource-type={target.tab}
       >
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <h1 className="text-xl font-medium leading-7 tracking-normal text-[#191919]">
-            {t("resourceCenter.title")}
-          </h1>
-          {target.tab === "agent" && canAccessRoute("/agents") && (
-            <Button
-              icon={<FileInput size={16} aria-hidden />}
-              onClick={openImport}
-            >
-              {t("agentConfig.button.import")}
-            </Button>
-          )}
-        </div>
+        <h1 className="mb-4 text-xl font-medium leading-7 tracking-normal text-[#191919]">
+          {t("resourceCenter.title")}
+        </h1>
         <Tabs
           activeKey={target.tab}
           onChange={(tab) =>
@@ -190,30 +196,60 @@ export default function ResourceRepositoryPage() {
               </span>
             ),
           }))}
-          tabBarExtraContent={
-            target.tab === "mcp" || target.tab === "skill" ? (
-              <Segmented
-                value={view}
+        />
+        {target.tab !== "review" && (
+          <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
+            {showViewTabs && (
+              <Tabs
+                className="shrink-0 [&>.ant-tabs-nav]:!mb-0"
+                size="small"
+                activeKey={view}
                 onChange={(value) =>
                   navigate({
                     tab: target.tab,
                     view: value as ResourceRepositoryView,
                   })
                 }
-                options={[
-                  {
-                    value: "repository",
-                    label: t("resourceCenter.all"),
-                  },
-                  {
-                    value: "mine",
-                    label: t("resourceCenter.mine"),
-                  },
+                items={[
+                  { key: "repository", label: t("resourceCenter.all") },
+                  { key: "mine", label: t("resourceCenter.mine") },
                 ]}
               />
-            ) : undefined
-          }
-        />
+            )}
+            <div
+              className={`flex flex-wrap gap-1 ${showViewTabs ? "border-s border-border ps-4" : ""}`}
+              role="group"
+              aria-label={t(
+                target.tab === "mcp"
+                  ? "mcpTools.deploymentType.label"
+                  : "repository.mine.filter.ownership"
+              )}
+            >
+              {filterValues.map((value) => (
+                <Button
+                  key={value}
+                  type="text"
+                  shape="round"
+                  size="small"
+                  aria-pressed={activeFilter === value}
+                  className={
+                    activeFilter === value
+                      ? "!bg-primary/10 !text-primary"
+                      : undefined
+                  }
+                  onClick={() =>
+                    updateQuery({
+                      [filterKey]: value === "all" ? null : value,
+                      page: null,
+                    })
+                  }
+                >
+                  {t(quickFilterLabels[value])}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
         <RepositoryPresentationContext.Provider value={presentation}>
           <div
             className="resource-repository-content min-h-0 flex-1 overflow-auto"
@@ -248,19 +284,6 @@ export default function ResourceRepositoryPage() {
           />
         )}
       </main>
-      {importData && (
-        <AgentImportWizard
-          visible
-          initialData={importData}
-          onCancel={closeImport}
-          onImportComplete={(agentId) => {
-            closeImport();
-            router.push(
-              `/${locale}/agents/${agentId}?from=resource-space&tab=agent`
-            );
-          }}
-        />
-      )}
     </ConfigProvider>
   );
 }

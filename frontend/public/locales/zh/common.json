@@ -2993,6 +2993,7 @@
   "repository.mine.filter.all": "全部",
   "repository.mine.filter.created": "我创建的",
   "repository.mine.filter.others": "其他人的",
+  "repository.mine.filter.ownership": "按创建者筛选",
   "repository.mine.submitApply": "提交申请",
   "repository.mine.takeDownError": "下架失败",
   "repository.mine.takeDownSuccess": "已下架",

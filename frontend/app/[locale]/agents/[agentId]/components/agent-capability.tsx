@@ -25,7 +25,7 @@ import type { MyEditableSkillItem } from "@/types/skillRepository";
 import { ResourceAddButton } from "@/components/common/ResourceAddButton";
 import type { ResourceSectionProps } from "./resource-section.types";
 import ToolManagement from "./capability/ToolManagement";
-import SkillBuildModal from "../../components/capability/SkillBuildModal";
+import SkillBuildModal from "@/components/skill/SkillBuildModal";
 import SelectedSkillManagement from "./capability/SelectedSkillManagement";
 import McpConfigModal from "./capability/McpConfigModal";
 import { ToolDrawer } from "@/components/resource-picker/ToolDrawer";

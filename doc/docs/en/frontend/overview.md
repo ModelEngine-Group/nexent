@@ -23,7 +23,7 @@ frontend/
 │       │   ├── internal/         # Chat core logic
 │       │   └── streaming/        # Streaming response handling
 │       ├── agents/               # Agent configuration and debugging
-│       ├── agent-repository/     # Agent repository (publish/review)
+│       ├── resource-space/       # Unified resource repository
 │       ├── agent-space/          # Agent space
 │       ├── agent-tasks/          # Agent automation tasks
 │       ├── aidp-knowledges/      # AIDP knowledge bases

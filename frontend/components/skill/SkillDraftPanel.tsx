@@ -28,8 +28,8 @@ import { useTranslation } from "react-i18next";
 
 import { Can } from "@/components/permission/Can";
 import { MarkdownRenderer } from "@/components/common/markdownRenderer";
-import SkillFileSource from "@/components/skill/SkillFileSource";
-import panel from "@/components/skill/skill-panel.module.css";
+import SkillFileSource from "./SkillFileSource";
+import panel from "./skill-panel.module.css";
 import resourcePanel from "@/components/resource/resource-panel.module.css";
 import ResourceTagChips from "@/components/tag/ResourceTagChips";
 import type { SkillFileContent, SkillFormData } from "@/types/skill";

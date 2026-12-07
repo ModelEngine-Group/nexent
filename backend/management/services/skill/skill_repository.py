@@ -1074,6 +1074,7 @@ def list_skill_repository_listings_impl(
     sort_by_update_time: bool = False,
     include_installations: bool = False,
     sort_by_published_time: bool = False,
+    ownership: Optional[str] = None,
 ) -> Dict[str, Any]:
     """List skill repository listings for the caller tenant with optional filters."""
     if status is not None and status not in VALID_REPOSITORY_STATUSES:
@@ -1115,6 +1116,7 @@ def list_skill_repository_listings_impl(
         sort_by_update_time=sort_by_update_time,
         **({"review_user_id": user_id} if not has_any_role(user_role, {"ADMIN"}) and status != STATUS_SHARED else {}),
         **({"sort_by_published_time": True} if sort_by_published_time else {}),
+        **({"creator_filter": (user_id, ownership == "created")} if ownership else {}),
     )
     user_role = _get_user_role(user_id)
     enrich_repository_identities(result.get("items", []), "skill")

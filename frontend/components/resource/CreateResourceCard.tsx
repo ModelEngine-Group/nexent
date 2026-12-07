@@ -7,6 +7,7 @@ import { Button } from "antd";
 import { Plus } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { repositoryCardSize } from "./resourceCardSize";
 
 export interface CreateResourceCardProps {
   title: string;
@@ -33,6 +34,7 @@ export default function CreateResourceCard({
       aria-label={title}
       className={cn(
         "group flex h-full min-h-[240px] w-full flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-white p-6 text-center transition hover:border-blue-400 hover:bg-slate-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2",
+        presentation?.layout === "cards" && repositoryCardSize,
         className
       )}
     >

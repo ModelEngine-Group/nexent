@@ -3,6 +3,7 @@
 "use client";
 
 import { useRepositoryTagPredicates } from "@/hooks/useRepositoryTagPredicates";
+import { REPOSITORY_OWNERSHIP_FILTERS } from "@/const/resourceRepository";
 
 import {
   useRepositoryPageSize,
@@ -37,10 +38,10 @@ import type { Skill } from "@/types/agentConfig";
 import {
   isNewSkillPaddingItem,
   MineSkillsView,
-} from "./components/MineSkillsView";
+} from "./skill/components/MineSkillsView";
 
 const SkillBuildModal = dynamic(
-  () => import("@/app/agents/components/capability/SkillBuildModal"),
+  () => import("@/components/skill/SkillBuildModal"),
   { ssr: false }
 );
 const SkillCreateModal = dynamic(
@@ -52,7 +53,7 @@ const SkillChatCreateModal = dynamic(
   { ssr: false }
 );
 const SkillDetailModal = dynamic(
-  () => import("@/app/agents/components/capability/SkillDetailModal"),
+  () => import("@/components/skill/SkillDetailModal"),
   { ssr: false }
 );
 const SEARCH_DEBOUNCE_MS = 300;
@@ -151,10 +152,14 @@ export function MySkill({ active }: { active: boolean }) {
     // component; return to its mine view after consuming a review deep link.
     router.replace(`/${locale}/resource-space?tab=skill&view=mine`);
   }, [locale, router]);
+  const [ownership] = useRepositoryQueryState(
+    "ownership", "all", REPOSITORY_OWNERSHIP_FILTERS
+  );
   const mineParams = useMemo(
     () => ({
       page: minePage,
       page_size: pageSize,
+      ...(ownership !== "all" ? { ownership } : {}),
       ...(debouncedMineSearch.trim()
         ? { search: debouncedMineSearch.trim() }
         : {}),
@@ -171,6 +176,7 @@ export function MySkill({ active }: { active: boolean }) {
       debouncedMineSearch,
       minePage,
       mineTagPredicates,
+      ownership,
       pageSize,
       presentation,
     ]

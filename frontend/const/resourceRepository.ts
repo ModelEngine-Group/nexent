@@ -8,6 +8,17 @@ export const RESOURCE_REPOSITORY_TABS = [
   "review",
 ] as const;
 export const RESOURCE_TYPES = ["agent", "mcp", "skill"] as const;
+export const REPOSITORY_OWNERSHIP_FILTERS = [
+  "all",
+  "created",
+  "others",
+] as const;
+export const REPOSITORY_DEPLOYMENT_FILTERS = [
+  "all",
+  "remote_link",
+  "container",
+  "api",
+] as const;
 
 export const RESOURCE_REPOSITORY_DETAIL_DRAWER_WIDTH = 800;
 export const RESOURCE_REPOSITORY_EDIT_DRAWER_WIDTH = 1180;
