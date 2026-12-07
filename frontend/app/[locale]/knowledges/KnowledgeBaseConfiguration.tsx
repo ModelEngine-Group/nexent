@@ -14,7 +14,15 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { App, Modal, Drawer, theme, Button, Input } from "antd";
+import {
+  App,
+  ConfigProvider,
+  Modal,
+  Drawer,
+  theme,
+  Button,
+  Input,
+} from "antd";
 import { FolderPlus } from "lucide-react";
 import {
   ArrowLeftOutlined,
@@ -164,9 +172,14 @@ export default function DataConfigWrapper({
   isActive = false,
 }: DataConfigWrapperProps) {
   return (
-    <AppProvider>
-      <DataConfig isActive={isActive} />
-    </AppProvider>
+    // The root provider disables drawer mask dismissal globally; the knowledge
+    // page opts back in so file preview and tag sidebars collapse on outside
+    // clicks, mirroring the resource repository page.
+    <ConfigProvider drawer={{ mask: { closable: true } }}>
+      <AppProvider>
+        <DataConfig isActive={isActive} />
+      </AppProvider>
+    </ConfigProvider>
   );
 }
 
@@ -1106,6 +1119,8 @@ function DataConfig({ isActive }: DataConfigProps) {
     setHasClickedUpload(false);
     setUploadFiles([]);
   };
+  const canDismissCreateDrawer =
+    !editingEmbeddingModel && !hasClickedUpload && !docState.isUploading;
 
   const refreshEditedEmbeddingModel = async (model: ModelOption) => {
     const refreshed = await refetchModels();
@@ -1276,12 +1291,8 @@ function DataConfig({ isActive }: DataConfigProps) {
                   placement: "end",
                   disabled: hasClickedUpload || docState.isUploading,
                 }}
-                keyboard={
-                  !editingEmbeddingModel &&
-                  !hasClickedUpload &&
-                  !docState.isUploading
-                }
-                mask={{ closable: false }}
+                keyboard={canDismissCreateDrawer}
+                mask={{ closable: canDismissCreateDrawer }}
                 destroyOnHidden
                 onClose={handleCloseCreateModal}
                 styles={{

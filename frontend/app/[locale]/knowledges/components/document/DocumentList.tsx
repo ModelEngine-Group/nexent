@@ -35,7 +35,6 @@ import {
   Sparkles,
   Trash2,
   Upload,
-  Pencil,
   AlertCircle,
   Settings2,
   Tag,
@@ -80,7 +79,7 @@ import TagChips from "@/components/tag/TagChips";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import GroupedTagFilterPanel from "@/components/tag/GroupedTagFilterPanel";
 import KnowledgeBaseDetailTags from "../knowledge/KnowledgeBaseDetailTags";
-import { KnowledgeBaseEditModal } from "../knowledge/KnowledgeBaseEditModal";
+import KnowledgeBaseDetailTitle from "../knowledge/KnowledgeBaseDetailTitle";
 import KnowledgeBaseAccessCard from "../knowledge/KnowledgeBaseAccessCard";
 import KnowledgeBaseCreateSettings from "../knowledge/KnowledgeBaseCreateSettings";
 
@@ -276,7 +275,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     const [documentPageSize, setDocumentPageSize] = useState(10);
     const [documentSearch, setDocumentSearch] = useState("");
     const [chunkDocumentId, setChunkDocumentId] = useState<string>();
-    const [editingKnowledgeBase, setEditingKnowledgeBase] = useState(false);
 
     const [tagManagementOpen, setTagManagementOpen] = useState(false);
     const [documentTagFilterOpen, setDocumentTagFilterOpen] = useState(false);
@@ -286,6 +284,10 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     const [documentBatchStatus, setDocumentBatchStatus] = useState<
       TagDocumentBatchStatusEntry[]
     >([]);
+    const assignedDocumentTags = useMemo(
+      () => documentTagFilterOpen ? documents.flatMap((document) => document.tags ?? []) : [],
+      [documentTagFilterOpen, documents]
+    );
     const documentTagCounts = useMemo(() => {
       if (!documentTagFilterOpen) return null;
       const counts = new Map<number, number>();
@@ -782,28 +784,20 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                 <FolderOpen size={24} aria-hidden />
               </span>
               <div className="min-w-0 space-y-2">
-                <div className="flex flex-wrap items-center gap-1">
-                  <h2 className="break-words text-xl font-semibold text-[var(--color-text-primary)]">
-                    {knowledgeBaseName}
-                  </h2>
-                  {showSummary &&
+                <KnowledgeBaseDetailTitle
+                  key={catalogKnowledgeBase?.id}
+                  name={knowledgeBaseName}
+                  knowledgeBase={catalogKnowledgeBase}
+                  onChange={
+                    showSummary &&
                     !isReadOnlyMode &&
-                    onCatalogKnowledgeBaseChange &&
                     (!knowledgeBaseSource ||
                       knowledgeBaseSource === "nexent" ||
-                      knowledgeBaseSource === "elasticsearch") && (
-                      <Can permission="kb:update">
-                        <Button
-                          type="text"
-                          size="small"
-                          aria-label={t("tenantResources.knowledgeBase.edit")}
-                          title={t("tenantResources.knowledgeBase.edit")}
-                          icon={<Pencil size={16} aria-hidden />}
-                          onClick={() => setEditingKnowledgeBase(true)}
-                        />
-                      </Can>
-                    )}
-                </div>
+                      knowledgeBaseSource === "elasticsearch")
+                      ? onCatalogKnowledgeBaseChange
+                      : undefined
+                  }
+                />
                 {catalogKnowledgeBase && (
                   <div className="flex items-center gap-1 text-xs text-[var(--color-text-secondary)]">
                     <Clock3 size={14} aria-hidden />
@@ -997,9 +991,10 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                               {t("document.tagFilter.description")}
                             </p>
                           </div>
-                          {assignDefinitions ? (
+                          {assignDefinitions || assignedDocumentTags.length ? (
                             <GroupedTagFilterPanel
-                              definitions={assignDefinitions}
+                              definitions={assignDefinitions ?? []}
+                              assignedTags={assignedDocumentTags}
                               predicates={documentPredicates}
                               counts={documentTagCounts}
                               onChange={setDocumentPredicates}
@@ -1788,17 +1783,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
             </aside>
           )}
         </div>
-        {editingKnowledgeBase &&
-          catalogKnowledgeBase &&
-          onCatalogKnowledgeBaseChange && (
-            <KnowledgeBaseEditModal
-              open
-              knowledgeBase={catalogKnowledgeBase}
-              tenantId={tenantId}
-              onCancel={() => setEditingKnowledgeBase(false)}
-              onSuccess={onCatalogKnowledgeBaseChange}
-            />
-          )}
         {/* File preview drawer */}
         <TagDefinitionManagementModal
           open={tagManagementOpen}

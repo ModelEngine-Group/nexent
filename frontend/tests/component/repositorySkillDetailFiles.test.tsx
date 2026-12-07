@@ -126,10 +126,13 @@ test("opens the entry source with line numbers and browses the published folders
     name: "resourceCenter.install",
   });
   expect(footer.getAllByRole("button")).toHaveLength(2);
+  expect(
+    footer.queryByRole("button", { name: "common.close" })
+  ).not.toBeInTheDocument();
   expect(install).toBeEnabled();
   fireEvent.click(install);
   expect(onInstall).toHaveBeenCalledOnce();
-  fireEvent.click(footer.getByRole("button", { name: "common.close" }));
+  fireEvent.click(screen.getByRole("button", { name: "common.close" }));
   expect(onClose).toHaveBeenCalledOnce();
 });
 
@@ -144,7 +147,77 @@ test("uses snapshot content when the archive is absent", async () => {
   expect(
     screen.getByRole("button", { name: "resourceCenter.install" })
   ).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "skillRepository.detail.exportZip" })
+  ).toBeEnabled();
 });
+
+test.each(["published archive", "legacy snapshot"] as const)(
+  "exports a %s without installing the skill",
+  async (source) => {
+    const zip = new JSZip();
+    zip.file("Example/SKILL.md", "Published guide");
+    zip.file("Example/assets/sample.bin", new Uint8Array([0, 255]));
+    const createObjectURL = vi.fn((_archive: Blob) => "blob:test-skill");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = createObjectURL;
+        static revokeObjectURL = revokeObjectURL;
+      }
+    );
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        expect(this.download).toBe("Example.zip");
+      });
+    try {
+      const onInstall = vi.fn();
+      const archive = await zip.generateAsync({ type: "base64" });
+      show(
+        source === "published archive"
+          ? { skill_zip_base64: archive }
+          : { skill_info_json: { content: "Frozen snapshot" } },
+        { onInstall }
+      );
+      const button = screen.getByRole("button", {
+        name: "skillRepository.detail.exportZip",
+      });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(revokeObjectURL).toHaveBeenCalledWith("blob:test-skill")
+      );
+      expect(click).toHaveBeenCalledOnce();
+      const [blob] = createObjectURL.mock.calls[0];
+      const reader = new FileReader();
+      const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = reject;
+        reader.readAsArrayBuffer(blob);
+      });
+      const exported = await JSZip.loadAsync(bytes);
+      const guide = await exported.file("Example/SKILL.md")?.async("string");
+      if (source === "published archive") {
+        expect(guide).toBe("Published guide");
+        expect(
+          await exported.file("Example/assets/sample.bin")?.async("uint8array")
+        ).toEqual(new Uint8Array([0, 255]));
+      } else {
+        expect(guide).toContain('name: "Example"');
+        expect(guide).toContain("Frozen snapshot");
+        expect(
+          Object.values(exported.files).filter((entry) => !entry.dir)
+        ).toHaveLength(1);
+      }
+      expect(onInstall).not.toHaveBeenCalled();
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  }
+);
 
 test("labels an installed skill and disables reinstalling it", async () => {
   const zip = new JSZip();

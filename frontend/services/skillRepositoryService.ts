@@ -21,6 +21,13 @@ import type {
   SkillRepositoryListingStatus,
 } from "@/types/skillRepository";
 
+export async function fetchLocalSkillArchive(skillId: number): Promise<Blob> {
+  const response = await fetchWithErrorHandling(API_ENDPOINTS.skills.exportById(skillId), {
+    headers: getAuthHeaders(),
+  });
+  return response.blob();
+}
+
 export async function fetchSkillRepositoryListings(
   params?: SkillRepositoryListingListParams
 ): Promise<SkillRepositoryListingListResponse> {

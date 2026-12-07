@@ -630,6 +630,7 @@ export const API_ENDPOINTS = {
     upload: `${API_BASE_URL}/skills/upload`,
     get: (skillName: string) => `${API_BASE_URL}/skills/${skillName}`,
     getById: (skillId: number) => `${API_BASE_URL}/skills/${skillId}`,
+    exportById: (skillId: number) => `${API_BASE_URL}/skills/${skillId}/export`,
     update: (skillName: string) => `${API_BASE_URL}/skills/${skillName}`,
     updateById: (skillId: number) => `${API_BASE_URL}/skills/${skillId}`,
     updateUpload: (skillName: string) =>

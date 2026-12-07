@@ -3,6 +3,7 @@
 "use client";
 
 import { useRepositoryTagPredicates } from "@/hooks/useRepositoryTagPredicates";
+import SkillExportButton from "@/components/skill/SkillExportButton";
 import { REPOSITORY_OWNERSHIP_FILTERS } from "@/const/resourceRepository";
 
 import {
@@ -28,7 +29,7 @@ import { parseSkillReviewDeepLinkParams } from "@/lib/notificationNavigation";
 import { ApiError } from "@/services/api";
 import { deleteSkillByName } from "@/services/skillService";
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
-import { deleteLocalRepositorySkill } from "@/services/skillRepositoryService";
+import { deleteLocalRepositorySkill, fetchLocalSkillArchive } from "@/services/skillRepositoryService";
 import { fetchMyEditableSkills } from "@/services/skillRepositoryService";
 import type {
   MyEditableSkillItem,
@@ -62,6 +63,14 @@ export function MySkill({ active }: { active: boolean }) {
   const { t } = useTranslation("common");
   const presentation = useRepositoryPresentation();
   const { message } = App.useApp();
+  const renderExport = (skill: MyEditableSkillItem | null) =>
+    skill ? (
+      <SkillExportButton
+        key={skill.skill_id}
+        name={skill.name ?? ""}
+        loadArchive={() => fetchLocalSkillArchive(skill.skill_id)}
+      />
+    ) : undefined;
   const [pageSize, setPageSize] = useRepositoryPageSize();
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
@@ -368,6 +377,7 @@ export function MySkill({ active }: { active: boolean }) {
         />
       ) : skillBuildLoaded ? (
         <SkillBuildModal
+          exportAction={renderExport(editingSkill)}
           repositoryLayout={Boolean(presentation)}
           isOpen={skillBuildOpen}
           editingSkill={editingSkill}
@@ -380,6 +390,7 @@ export function MySkill({ active }: { active: boolean }) {
       ) : null}
       {skillDetailLoaded ? (
         <SkillDetailModal
+          exportAction={renderExport(viewingSkill)}
           repositoryLayout={Boolean(presentation)}
           open={viewingSkill != null}
           skill={

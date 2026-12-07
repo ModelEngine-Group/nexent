@@ -10,6 +10,7 @@ import type { SkillRepositoryListingDetail } from "@/types/skillRepository";
 import type { SkillFileContent } from "@/types/skill";
 import SkillReadOnlyDetail from "@/components/skill/SkillReadOnlyDetail";
 import SkillPanelTitle from "@/components/skill/SkillPanelTitle";
+import SkillExportButton from "@/components/skill/SkillExportButton";
 import log from "@/lib/logger";
 import ResourceDetail from "@/components/resource/ResourceDetail";
 import panel from "@/components/resource/resource-panel.module.css";
@@ -125,6 +126,11 @@ export default function RepositorySkillDetail({
     !fileError &&
     !!validatedArchive &&
     validatedArchive === detail?.skill_zip_base64;
+  const snapshotContent = detail?.skill_info_json?.content;
+  const hasSnapshotExport =
+    !detail?.skill_zip_base64 &&
+    typeof snapshotContent === "string" &&
+    Boolean(snapshotContent.trim());
   return (
     <ResourceDetail
       open={open}
@@ -261,9 +267,42 @@ export default function RepositorySkillDetail({
             </section>
           </div>
           <footer className={`${panel.detailFooter} ${panel.footerActions}`}>
-            <Button className="min-w-[88px]" onClick={onClose}>
-              {t("common.close")}
-            </Button>
+            <SkillExportButton
+              name={detail.name}
+              disabled={loadingFiles || (!archiveReady && !hasSnapshotExport)}
+              unavailable={!loadingFiles && !archiveReady && !hasSnapshotExport}
+              title={
+                hasSnapshotExport
+                  ? t("skillRepository.detail.exportSnapshotHint")
+                  : undefined
+              }
+              loadArchive={() => {
+                if (validatedArchive) {
+                  const bytes = Uint8Array.from(
+                    atob(validatedArchive),
+                    (character) => character.charCodeAt(0)
+                  );
+                  return new Blob([bytes], { type: "application/zip" });
+                }
+                if (!hasSnapshotExport || !snapshotContent)
+                  throw new Error("Skill archive is unavailable");
+
+                const root =
+                  detail.name
+                    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
+                    .trim()
+                    .replace(/^\.+|\.+$/g, "") || "skill";
+                const content = snapshotContent.replace(/^\uFEFF/, "");
+                const guide = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.test(
+                  content
+                )
+                  ? content
+                  : `---\nname: ${JSON.stringify(detail.name)}\ndescription: ${JSON.stringify(detail.description || detail.name)}\n---\n\n${content}`;
+                const zip = new JSZip();
+                zip.file(`${root}/SKILL.md`, guide);
+                return zip.generateAsync({ type: "blob" });
+              }}
+            />
             {onInstall && (
               <Button
                 type="primary"

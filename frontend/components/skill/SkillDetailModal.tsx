@@ -32,6 +32,7 @@ interface SkillDetailModalProps {
   zIndex?: number;
   maskClosable?: boolean;
   repositoryLayout?: boolean;
+  exportAction?: React.ReactNode;
 }
 
 const OFFICIAL_SOURCES = new Set(["official", "\u5b98\u65b9"]);
@@ -44,6 +45,7 @@ export default function SkillDetailModal({
   zIndex = 1000,
   maskClosable = true,
   repositoryLayout = false,
+  exportAction,
 }: SkillDetailModalProps) {
   const { t } = useTranslation("common");
 
@@ -74,6 +76,7 @@ export default function SkillDetailModal({
         destroyOnHidden
         footer={
           <div className="flex justify-end gap-2">
+            {exportAction}
             <Button className="min-w-[88px]" onClick={onClose}>
               {t("common.cancel")}
             </Button>

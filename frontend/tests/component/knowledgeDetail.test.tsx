@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import DocumentList from "@/app/knowledges/components/document/DocumentList";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
+import { tagManagementApi } from "@/services/tagManagementService";
 import type { Document, KnowledgeBase } from "@/types/knowledgeBase";
 
 const groups = vi.hoisted(() => [
@@ -83,6 +84,7 @@ vi.mock("@/services/knowledgeBaseService", () => ({
     getSummary: vi.fn().mockResolvedValue("Existing summary"),
     summaryIndex: vi.fn(),
     changeSummary: vi.fn(),
+    checkKnowledgeBaseName: vi.fn(),
     updateKnowledgeBase: vi.fn(),
     fetchSummaryFrequencyOptions: vi
       .fn()
@@ -103,10 +105,6 @@ vi.mock("@/components/tag/ResourceTagChips", () => ({
 vi.mock("@/components/tag/ResourceTagAssignmentModal", () => ({
   default: ({ open, canEdit }: { open: boolean; canEdit: boolean }) =>
     open ? <div data-testid="tag-assignment">{String(canEdit)}</div> : null,
-}));
-vi.mock("@/app/knowledges/components/knowledge/KnowledgeBaseEditModal", () => ({
-  KnowledgeBaseEditModal: ({ open }: { open: boolean }) =>
-    open ? <div role="dialog">Edit knowledge base</div> : null,
 }));
 vi.mock("@/components/tag/TagDefinitionManagementModal", () => ({
   default: () => null,
@@ -132,7 +130,8 @@ const documents = [
 function renderDetail(
   permission = "EDIT",
   onUpload?: (files: File[]) => Promise<void>,
-  onCatalogRefresh?: () => void
+  onCatalogRefresh?: () => void,
+  documentRows = documents
 ) {
   function Detail() {
     const [knowledgeBase, setKnowledgeBase] = useState({
@@ -145,7 +144,7 @@ function renderDetail(
     } as KnowledgeBase);
     return (
       <DocumentList
-        documents={documents}
+        documents={documentRows}
         onDelete={vi.fn()}
         onDeleteKnowledgeBase={vi.fn()}
         onCatalogKnowledgeBaseChange={setKnowledgeBase}
@@ -153,7 +152,7 @@ function renderDetail(
         onFileSelect={vi.fn()}
         onUpload={onUpload}
         knowledgeBaseId="test-kb"
-        knowledgeBaseName="Test knowledge base"
+        knowledgeBaseName={knowledgeBase.name}
         catalogKnowledgeBase={knowledgeBase}
         permission={permission}
       />
@@ -297,13 +296,89 @@ it("preserves the storage limit when changing units and clears it when the field
 });
 
 describe("knowledge base detail", () => {
-  it("opens the existing edit dialog from the detail title", async () => {
+  it("filters by an assigned document tag missing from the active definitions", async () => {
+    const predicates = [{ definition_id: 7, value_ids: [11] }];
+    const getStatus = vi.mocked(tagManagementApi.getDocumentBatchStatus);
+    getStatus.mockClear().mockImplementation(async (_, filters) =>
+      filters?.length
+        ? [{ document_id: "document-a", assignment_count: 1, projection_status: null }]
+        : []
+    );
+    try {
+      renderDetail("EDIT", undefined, undefined, [
+        {
+          ...documents[0],
+          tags: [{
+            definition_id: 7,
+            definition_key: "file",
+            definition_name: "文件",
+            selection_mode: "no_value",
+            value_id: 11,
+            display_value: "文件",
+            value_status: "disabled",
+          }],
+        },
+        documents[1],
+      ]);
+      expect(screen.getByText("Alpha.pdf")).toBeVisible();
+      expect(screen.getByText("Beta.pdf")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "document.tagFilter.placeholder" }));
+      const search = await screen.findByRole("textbox", { name: "tagManagement.groupedFilter.search" });
+      fireEvent.change(search, { target: { value: "文件" } });
+      fireEvent.click(screen.getByRole("checkbox", { name: "文件" }));
+      await waitFor(() => expect(getStatus).toHaveBeenLastCalledWith(
+        { provider: "local", knowledgeBaseId: "test-kb", documentIds: ["document-a", "document-b"] },
+        predicates
+      ));
+      await screen.findByText("Alpha.pdf");
+      expect(screen.queryByText("Beta.pdf")).not.toBeInTheDocument();
+    } finally {
+      getStatus.mockReset().mockResolvedValue([]);
+    }
+  });
+
+  it("edits the title in place and saves only the name on Enter", async () => {
+    const checkName = vi.mocked(knowledgeBaseService.checkKnowledgeBaseName);
+    const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
+    checkName.mockClear().mockResolvedValueOnce({ status: "available" });
+    update.mockClear().mockResolvedValueOnce(undefined);
     renderDetail();
     fireEvent.click(
       screen.getByRole("button", { name: "tenantResources.knowledgeBase.edit" })
     );
-    expect(screen.getByRole("dialog")).toHaveTextContent("Edit knowledge base");
-    await screen.findByDisplayValue("Existing summary");
+    const name = screen.getByRole("textbox", { name: "common.name" });
+    expect(name).toHaveFocus();
+    expect(name).toHaveValue("Test knowledge base");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.change(name, { target: { value: "  Renamed knowledge base  " } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    fireEvent.blur(name);
+    await screen.findByRole("heading", { name: "Renamed knowledge base" });
+    expect(checkName).toHaveBeenCalledExactlyOnceWith("Renamed knowledge base");
+    expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
+      knowledge_name: "Renamed knowledge base",
+    });
+  });
+
+  it("keeps an invalid name editable and cancels the draft on Escape", async () => {
+    const checkName = vi.mocked(knowledgeBaseService.checkKnowledgeBaseName);
+    const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
+    checkName.mockClear().mockResolvedValueOnce({ status: "exists_in_tenant" });
+    update.mockClear();
+    renderDetail();
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.knowledgeBase.edit" })
+    );
+    const name = screen.getByRole("textbox", { name: "common.name" });
+    fireEvent.change(name, { target: { value: "Already taken" } });
+    fireEvent.blur(name);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "tenantResources.knowledgeBase.nameExists"
+    );
+    expect(name).toHaveValue("Already taken");
+    fireEvent.keyDown(name, { key: "Escape" });
+    expect(screen.getByRole("heading", { name: "Test knowledge base" })).toBeVisible();
+    expect(update).not.toHaveBeenCalled();
   });
   it("keeps the menu open for multiple group changes and saves once on close", async () => {
     const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);

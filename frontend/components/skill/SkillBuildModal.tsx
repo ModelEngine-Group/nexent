@@ -10,6 +10,7 @@ import {
   useRef,
   useCallback,
   type ChangeEvent,
+  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -82,6 +83,7 @@ interface SkillBuildModalProps {
   onBeforeEditSave?: (skill: MyEditableSkillItem) => Promise<boolean>;
   zIndex?: number;
   initialTab?: "interactive" | "upload";
+  exportAction?: ReactNode;
 }
 
 function stripLeadingSkillFrontmatter(content: string): string {
@@ -145,6 +147,7 @@ export default function SkillBuildModal({
   zIndex = 1000,
   initialTab = "interactive",
   repositoryLayout = false,
+  exportAction,
 }: SkillBuildModalProps) {
   const { t, i18n } = useTranslation("common");
   const { user, getAccessibleGroupIds } = useAuthorizationContext();
@@ -1080,7 +1083,7 @@ export default function SkillBuildModal({
         }
         footer={
           isRepositoryEdit
-            ? null
+            ? exportAction
             : [
                 <Button
                   key="cancel"

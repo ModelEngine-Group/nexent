@@ -223,9 +223,6 @@ export function McpDetail({
               </section>
             </div>
             <footer className={`${panel.detailFooter} ${panel.footerActions}`}>
-              <Button className="min-w-[88px]" onClick={onClose}>
-                {t("common.close")}
-              </Button>
               <Button
                 type="primary"
                 className="min-w-[88px] max-w-[200px]"
@@ -355,7 +352,6 @@ export function McpDetail({
             </div>
 
             <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-slate-50/60 px-3 py-3 dark:border-slate-700 dark:bg-slate-900/60 sm:px-4">
-              <Button onClick={onClose}>{t("common.close")}</Button>
               <Button
                 type="primary"
                 disabled={installed}

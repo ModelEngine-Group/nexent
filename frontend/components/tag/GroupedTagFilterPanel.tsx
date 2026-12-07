@@ -10,12 +10,14 @@ import {
   getTagValueDisplayName,
 } from "@/lib/systemTagLabels";
 import type {
+  TagAssignmentValue,
   TagDefinition,
   TagResourcePredicate,
 } from "@/types/tagManagement";
 
 interface GroupedTagFilterPanelProps {
   definitions: TagDefinition[];
+  assignedTags?: TagAssignmentValue[];
   predicates: TagResourcePredicate[];
   counts: Map<number, number> | null;
   onChange: (predicates: TagResourcePredicate[]) => void;
@@ -23,6 +25,7 @@ interface GroupedTagFilterPanelProps {
 
 export default function GroupedTagFilterPanel({
   definitions,
+  assignedTags = [],
   predicates,
   counts,
   onChange,
@@ -36,38 +39,68 @@ export default function GroupedTagFilterPanel({
   const selected = new Map(
     predicates.map(({ definition_id, value_ids }) => [definition_id, value_ids])
   );
-  const groups = definitions
-    .filter(({ status }) => status === "active")
-    .map((definition) => {
-      const label = getTagDefinitionDisplayName(
-        definition.definition_key,
-        definition.definition_name,
-        t
-      );
-      const standalone = definition.selection_mode === "no_value";
-      const values = (definition.values ?? [])
-        .filter(({ status }) => status === "active")
-        .map((value) => ({
-          id: value.value_id,
-          label: standalone
-            ? label
-            : getTagValueDisplayName(
-                definition.definition_key,
-                value.display_value,
-                t
-              ),
-        }));
-      return {
-        id: definition.definition_id,
-        label,
-        standalone,
-        total: values.length,
-        values: matches(label)
-          ? values
-          : values.filter((value) => matches(value.label)),
+  const groupsById = new Map(
+    definitions
+      .filter(({ status }) => status === "active")
+      .map((definition) => {
+        const label = getTagDefinitionDisplayName(
+          definition.definition_key,
+          definition.definition_name,
+          t
+        );
+        const standalone = definition.selection_mode === "no_value";
+        const values = new Map(
+          (definition.values ?? [])
+            .filter(({ status }) => status === "active")
+            .map((value) => [
+              value.value_id,
+              standalone
+                ? label
+                : getTagValueDisplayName(
+                    definition.definition_key,
+                    value.display_value,
+                    t
+                  ),
+            ])
+        );
+        return [definition.definition_id, { label, standalone, values }];
+      })
+  );
+  for (const tag of assignedTags) {
+    let group = groupsById.get(tag.definition_id);
+    if (!group) {
+      group = {
+        label: getTagDefinitionDisplayName(
+          tag.definition_key,
+          tag.definition_name,
+          t
+        ),
+        standalone: tag.selection_mode === "no_value",
+        values: new Map<number, string>(),
       };
+      groupsById.set(tag.definition_id, group);
+    }
+    if (!group.values.has(tag.value_id)) {
+      group.values.set(
+        tag.value_id,
+        group.standalone
+          ? group.label
+          : getTagValueDisplayName(tag.definition_key, tag.display_value, t)
+      );
+    }
+  }
+  const groups = Array.from(
+    groupsById,
+    ([id, { label, standalone, values }]) => ({
+      id,
+      label,
+      standalone,
+      total: values.size,
+      values: Array.from(values, ([id, label]) => ({ id, label })).filter(
+        (value) => matches(label) || matches(value.label)
+      ),
     })
-    .filter(({ values }) => values.length > 0);
+  ).filter(({ values }) => values.length > 0);
   const dimensions = groups.filter(({ standalone }) => !standalone);
   const active = dimensions.find(({ id }) => id === activeId) ?? dimensions[0];
   const standalone = groups.filter((group) => group.standalone);
