@@ -18,9 +18,7 @@ NEXENT_AGENT_CORE = parse_agent_core(os.getenv('NEXENT_AGENT_CORE', 'smolagents'
 
 # Shared repository listings can be visible across tenants when enabled.
 # Install operations still create a copy owned by the caller tenant.
-ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY = os.getenv(
-    'ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY', 'false'
-).lower() in ('true', '1', 'yes', 'on')
+ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY = os.getenv('ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY', 'false').lower() in ('true', '1', 'yes', 'on')
 
 # Operations service configuration
 OPS_PORT = parse_port(os.getenv('OPS_PORT'), 'OPS_PORT', 5016)
