@@ -187,7 +187,7 @@ def test_out_of_order_file_registration_keeps_highest_turn_latest(tmp_path, iden
 
 
 def test_pending_notifications_are_coalesced_and_repaired_by_the_projection_worker(
-    mocker, identity
+    identity,
 ):
     from ops.services.trajectory.statistics import SummaryWorker
 
@@ -196,10 +196,11 @@ def test_pending_notifications_are_coalesced_and_repaired_by_the_projection_work
     repository = Mock()
     worker = SummaryWorker(store, repository)
     worker.projector = Mock()
-    worker.notify(identity)
-    worker.notify(identity)
+    run = str(uuid4())
+    worker.notify(identity, run)
+    worker.notify(identity, run)
     worker.tick()
-    worker.projector.sync.assert_called_once_with(identity, worker.check)
+    worker.projector.sync.assert_called_once_with(identity, worker.check, trajectory_id=run)
     assert worker._pending == {}
     repository.placeholders.assert_called_once()
     repository.compact.assert_called_once()
@@ -259,7 +260,8 @@ def test_statistics_publication_is_atomic_and_preserves_newer_source_revision(mo
     assert session.execute.call_count == previous + 2
 
 
-def test_delayed_parser_cannot_republish_after_file_cleanup(tmp_path, identity, mocker):
+@pytest.mark.parametrize("targeted", [False, True])
+def test_delayed_parser_cannot_republish_after_file_cleanup(tmp_path, identity, mocker, targeted):
     from ops.services.trajectory.projection import Projector
 
     store = TrajectoryFileStore(tmp_path, authorize=lambda _: None)
@@ -279,7 +281,7 @@ def test_delayed_parser_cannot_republish_after_file_cleanup(tmp_path, identity, 
         "ops.services.trajectory.projection.build_nodes", side_effect=parsed
     )
     repository = Mock()
-    Projector(store, repository).sync(identity)
+    Projector(store, repository).sync(identity, trajectory_id=run if targeted else None)
     assert repository.sync.call_args.args[1]["status"] == "expired"
 
 

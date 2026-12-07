@@ -88,9 +88,16 @@ class Projector:
 
         self._versions = ByteCache(16 * 1024 * 1024, ttl=3600)
 
-    def sync(self, identity, check=lambda: None):
+    def sync(self, identity, check=lambda: None, *, trajectory_id=None):
         meta = self.store.manifest(identity)
         runs = manifest_runs(meta)
+        if trajectory_id is not None:
+            runs = [
+                run for run in runs
+                if run["trajectory_id"] == trajectory_id and run.get("publication_no") is not None
+            ]
+            if not runs:
+                return []
         expired = [
             r["trajectory_id"]
             for r in runs
@@ -170,7 +177,10 @@ class Projector:
                 if current is None:
                     self.repository.expire(identity, [run["trajectory_id"]])
                     continue
-                if current.get("confirmed_sha256") != run.get("confirmed_sha256"):
+                if (
+                    current.get("confirmed_sha256") != run.get("confirmed_sha256")
+                    or current.get("publication_no") != run.get("publication_no")
+                ):
                     continue
                 values = execution_values(
                     identity.conversation_id, current, nodes, root

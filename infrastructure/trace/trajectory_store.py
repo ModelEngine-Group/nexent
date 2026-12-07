@@ -113,10 +113,10 @@ class TrajectoryFileStore:
         if initialize_storage:
             self.provision(self.root, storage_mode=self.storage_mode)
 
-    def notify(self, identity):
+    def notify(self, identity, trajectory_id):
         if self.on_publish is not None:
             try:
-                self.on_publish(identity)
+                self.on_publish(identity, trajectory_id)
             except Exception:  # noqa: BLE001 - A failed wakeup is repaired by periodic reconciliation.
                 logger.warning("trajectory.summary_notification_deferred", exc_info=False)
 
@@ -510,7 +510,7 @@ class TrajectoryFileStore:
                     self._publish(meta, run, "interrupted", run["last_durable_at"] or run["started_at"])
                     self._save_manifest(directory, meta)
 
-        self.notify(identity)
+        self.notify(identity, trajectory_id)
 
     def _publish(self, meta, run, status, finished_at):
         if run["cleanup_reason"] or run["capture_state"] in {"expired", "corrupt"}:
@@ -928,7 +928,7 @@ class RunWriter:
             self.store._publish(meta, run, status, timestamp(finished_at or self.store.clock()))
             self.store._save_manifest(directory, meta)
 
-        self.store.notify(self.identity)
+        self.store.notify(self.identity, self.trajectory_id)
 
     def mark_incomplete(self, reason: str):
         if not re.fullmatch(r"[a-z_]{1,64}", reason):

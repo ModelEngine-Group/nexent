@@ -2,10 +2,11 @@
 """Own projection, statistics and maintenance independently of Agent capture."""
 
 from contracts.constants import environment as config
+from infrastructure.rdb.trajectory.repository import ExecutionRepository
+from infrastructure.trace.trajectory_notifications import PublicationSubscriber
 from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
 from infrastructure.trace.trajectory_runtime import conversation_deleted
 from infrastructure.trace.trajectory_store import TrajectoryFileStore
-from infrastructure.rdb.trajectory.repository import ExecutionRepository
 from nexent.core.concurrency import ManagedTaskSpec, ManagedThreadSpec
 from ops.services.trajectory.cleanup_schedule import read_policies
 from ops.services.trajectory.statistics import StatisticsWorker, SummaryWorker
@@ -28,8 +29,9 @@ class TrajectoryWorkers:
                 close_hook=self.processor.request_stop,
             ),
         )
+        subscriber = PublicationSubscriber(config.REDIS_BACKEND_URL) if config.REDIS_BACKEND_URL else None
         for name, worker in (
-            ("trajectory-summary-compensation", SummaryWorker(store, repository)),
+            ("trajectory-summary-compensation", SummaryWorker(store, repository, subscriber=subscriber)),
             ("trajectory-statistics-refresh", StatisticsWorker(store, repository)),
         ):
             self.workers.append(worker)

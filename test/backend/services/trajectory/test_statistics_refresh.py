@@ -4,9 +4,11 @@
 import json
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from unittest.mock import Mock
+from unittest.mock import Mock, call
+from uuid import UUID, uuid4
 
 import pytest
+from infrastructure.trace.trajectory_store import CaptureIdentity
 from ops.db.trajectory import statistics as database
 from ops.services.trajectory.statistics import (
     StatisticsRefresher,
@@ -169,17 +171,34 @@ def test_no_archives_publishes_empty_ttft_without_discarding_database_durations(
     assert values["ttft_sample_count"] == 0 and values["ttft_p99_ms"] is None
 
 
-def test_summary_queue_limit_allows_replacing_existing_owner(caplog):
-    from infrastructure.trace.trajectory_store import CaptureIdentity
-
+def test_summary_queue_limit_coalesces_by_run(caplog):
     worker = SummaryWorker(Mock(), Mock())
+    owner = CaptureIdentity("t", "u", "1", "7")
     for index in range(1001):
-        worker.notify(CaptureIdentity("t", "u", str(index + 1), "7"))
+        worker.notify(owner, str(UUID(int=index)))
     assert len(worker._pending) == 1000
-    replacement = CaptureIdentity("t", "u", "1", "8")
-    worker.notify(replacement)
-    assert worker._pending[("t", "u", "1")] is replacement
-    assert "trajectory.summary_queue_full" in caplog.text
+    worker.notify(owner, str(UUID(int=0)))
+    assert (owner, str(UUID(int=0))) in worker._pending
+    assert (owner, str(UUID(int=1000))) not in worker._pending
+    assert caplog.text.count("trajectory.summary_queue_full") == 1
+
+
+def test_summary_prioritizes_notifications_and_scans_after_targeted_failure(caplog):
+    owner = CaptureIdentity("t", "u", "1", "7")
+    run, other = str(uuid4()), str(uuid4())
+    subscriber = Mock()
+    subscriber.poll.side_effect = [[(owner, run), (owner, run), (owner, other)], []]
+    worker = SummaryWorker(Mock(), Mock(), subscriber=subscriber)
+    worker.store.identities.return_value = iter([owner])
+    worker.projector.sync = Mock(side_effect=[ValueError("archive exceeds budget"), None, None])
+    worker.tick()
+    worker.tick()
+    assert worker.projector.sync.call_args_list == [
+        call(owner, worker.check, trajectory_id=run),
+        call(owner, worker.check),
+        call(owner, worker.check, trajectory_id=other),
+    ]
+    assert "trajectory.summary_sync_deferred exception_type=ValueError" in caplog.text
 
 
 @pytest.mark.parametrize("error", [PermissionError("revoked"), ValueError("corrupt")])
@@ -197,13 +216,15 @@ def test_summary_scan_continues_after_bad_owner_and_waits_before_rescan(mocker, 
 
 
 def test_summary_shutdown_closes_scan_and_checks_stop(caplog):
-    worker = SummaryWorker(Mock(), Mock())
+    subscriber = Mock()
+    worker = SummaryWorker(Mock(), Mock(), subscriber=subscriber)
     iterator = worker._iterator = Mock()
     worker.tick = Mock(side_effect=RuntimeError("retry"))
     event = Mock()
     event.is_set.side_effect = [False, True]
     worker.run(event)
     iterator.close.assert_called_once()
+    subscriber.close.assert_called_once()
     event.wait.assert_called_once_with(0.2)
     assert "trajectory.summary_refresh_deferred" in caplog.text
     worker.request_stop()
