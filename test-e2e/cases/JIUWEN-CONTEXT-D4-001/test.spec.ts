@@ -5,7 +5,8 @@ import { baseUrl, installEditor, label } from "../../infra/automation/d4/fixture
 
 journey("JIUWEN-CONTEXT-D4-001", async ({ page, contract, expect }) => {
   const fixture = await installEditor(page);
-  Object.assign(fixture.draft, { agent_core: "smolagents", enable_context_manager: false });
+  Object.assign(fixture.draft, { enable_context_manager: false });
+  let deploymentCore = "smolagents";
   const messages: any[] = [
     { role: "user", message_id: 1, message_index: 1, status: "completed", message: "Analyze the original file" },
     { role: "assistant", message_id: 2, message_index: 2, status: "completed", message: [
@@ -21,6 +22,8 @@ journey("JIUWEN-CONTEXT-D4-001", async ({ page, contract, expect }) => {
   await page.route("**/api/**", async (route) => {
     const endpoint = new URL(route.request().url()).pathname.replace(/^.*\/api/, "");
     const respond = (data: unknown) => route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(data)});
+    if (endpoint === "/tenant_config/deployment_version")
+      return respond({deployment_version:"speed",app_version:"test",status:"success",agent_core:deploymentCore});
     if (endpoint === "/memory/config/load") return respond({MEMORY_SWITCH:"N"});
     if (endpoint === "/agent/42/published") return respond({...fixture.draft, agent_id:42,current_version_no:1});
     if (endpoint === "/conversation/agent_groups") return respond({code:0,data:{
@@ -40,7 +43,7 @@ journey("JIUWEN-CONTEXT-D4-001", async ({ page, contract, expect }) => {
     }]});
     if (endpoint === "/agent/run") {
       const request=route.request().postDataJSON();
-      runs.push({request,core:fixture.draft.agent_core,cm:fixture.draft.enable_context_manager});
+      runs.push({request,core:deploymentCore,cm:fixture.draft.enable_context_manager});
       const answer=runs.length===1?"CONTINUED_ALPHA":"CONTINUED_BACK_ALPHA";
       const previousSummary={status:"accepted",summary:{markdown:"SUMMARY_FROM_PREVIOUS_TURN"},
         display_scope:"turn_start",display_id:"checkpoint:3"};
@@ -67,23 +70,20 @@ journey("JIUWEN-CONTEXT-D4-001", async ({ page, contract, expect }) => {
     if (await memoryDialog.isVisible()) await memoryDialog.getByRole("button",{name:"关闭记忆"}).click();
   };
   const configure = async (core: string, cm: boolean) => {
+    deploymentCore = core;
     await page.goto(`${baseUrl}/zh/agents/42`);
-    await expect(page.getByText(label("agent.core.label"),{exact:true})).toBeAttached();
-    if (!(await page.getByText(label("agent.core.label"),{exact:true}).isVisible())) {
-      await page.getByText(label("agent.highFidelity.advancedTitle"),{exact:true}).click();
-    }
-    await page.locator(".ant-select").filter({has:page.locator("#agent-core")}).click();
-    await page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").filter({hasText:new RegExp(`^${core}$`)}).click();
-    const toggle=page.getByRole("switch",{name:label("agent.core.contextManager")});
+    const toggle = page.getByRole("switch", { name: label("agent.core.contextManager") });
+    const advanced = page.getByRole("button", { name: label("agent.highFidelity.advancedTitle"), exact: true });
+    await expect(advanced).toBeVisible();
+    if (!(await toggle.isVisible())) await advanced.click();
+    await expect(page.locator("#agent-core")).toHaveCount(0);
     await expect(toggle).toBeEnabled();
-    await toggle.click();
-    await expect.poll(()=>fixture.draft.enable_context_manager).toBe(cm);
+    if ((await toggle.getAttribute("aria-checked")) !== String(cm)) await toggle.click();
+    await expect.poll(() => fixture.draft.enable_context_manager).toBe(cm);
     await page.reload();
-    await expect(page.getByText(label("agent.core.label"),{exact:true})).toBeAttached();
-    if (!(await page.getByText(label("agent.core.label"),{exact:true}).isVisible())) {
-      await page.getByText(label("agent.highFidelity.advancedTitle"),{exact:true}).click();
-    }
-    await expect(page.getByRole("switch",{name:label("agent.core.contextManager")})).toHaveAttribute("aria-checked",String(cm));
+    await expect(advanced).toBeVisible();
+    if (!(await toggle.isVisible())) await advanced.click();
+    await expect(toggle).toHaveAttribute("aria-checked", String(cm));
   };
   await contract.precondition(contract.expectedIds("preconditions")[0],async()=>{
     expect((await page.request.get(baseUrl)).ok()).toBe(true);
@@ -99,7 +99,7 @@ journey("JIUWEN-CONTEXT-D4-001", async ({ page, contract, expect }) => {
     await openOld();
     expect(runs).toHaveLength(0);
     await expect(summaryCards).toHaveCount(0);
-    await configure("Jiuwen",true);
+    await configure("jiuwen",true);
     await openOld();
     expect(runs).toHaveLength(0);
   });
@@ -130,7 +130,8 @@ journey("JIUWEN-CONTEXT-D4-001", async ({ page, contract, expect }) => {
   await contract.assertion(assertions[0],async()=>{
     expect(messages[0].message).toBe("Analyze the original file");
     expect(JSON.stringify(messages[1])).toContain("old-call");
-    expect(fixture.updates.some(value=>value.agent_core==="jiuwen")).toBe(true);
+    expect(fixture.updates.some(value=>value.enable_context_manager===true)).toBe(true);
+    expect(fixture.updates.every(value=>value.agent_core===undefined)).toBe(true);
   });
   await contract.assertion(assertions[1],async()=>{
     expect(runs.map(value=>value.request.query)).toEqual(["RECALL_CURRENT_ONLY","RECALL_BACK_ONLY"]);

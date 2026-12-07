@@ -9,13 +9,13 @@ case:
   business_rule_ids:
   - JIUWEN-CONTEXT-RULE-001
   - JIUWEN-CONTEXT-RULE-002
-  title: Persisted Core change and saved CM D4
+  title: Global Core changes, saved CM, and summary placement
   type: E2E
   priority: P1
   status: active
   automation: automated
-  objective: Change the configured Core and CM setting, reopen the old chat and continue
-    in both directions.
+  objective: Reopen the same conversation with each deployment Core, save the Agent
+    CM setting, and verify summary placement.
   preconditions:
   - Running built frontend with controlled configuration and conversation HTTP fixtures.
   test_data:
@@ -26,18 +26,18 @@ case:
       height: 1080
   steps:
   - order: 1
-    action: Open an existing conversation, change the Agent Core to Jiuwen and enable
+    action: Open an existing conversation, switch the fixture deployment Core to Jiuwen and enable
       CM on its configuration page, reload configuration and reopen the conversation.
-    expected: Old answers and tool cards load; the saved Core and enabled CM survive
+    expected: Old answers and tool cards load; the global Core and saved CM survive
       reload; loading alone creates no run request.
   - order: 2
-    action: Submit one follow-up, change the configured Core back to smolagents and
+    action: Submit one follow-up, switch the fixture deployment Core back to smolagents and
       disable CM, then reopen and submit another follow-up.
     expected: Both replies appear, both requests retain conversation_id 101 and only
       their respective new query, and old records and unrelated configuration remain
       intact.
   expected_results: &id001
-  - Old answers and tool cards load; the saved Core and enabled CM survive reload;
+  - Old answers and tool cards load; the global Core and saved CM survive reload;
     loading alone creates no run request.
   - Both replies appear, both requests retain conversation_id 101 and only their respective
     new query, and old records and unrelated configuration remain intact.
@@ -48,16 +48,16 @@ case:
     cross-owner history or duplicate current input.
   actor: Authorized Agent development user
   journey:
-  - Open an existing conversation, change the Agent Core to Jiuwen and enable CM on
+  - Open an existing conversation, switch the fixture deployment Core to Jiuwen and enable CM on
     its configuration page, reload configuration and reopen the conversation.
-  - Submit one follow-up, change the configured Core back to smolagents and disable
+  - Submit one follow-up, switch the fixture deployment Core back to smolagents and disable
     CM, then reopen and submit another follow-up.
   final_business_result: *id001
   failure_evidence:
   - Fixed Playwright journey assertions, sanitized request payloads and terminal audit.
   acceptance:
   - id: AC-01
-    description: Configuration-side Core changes preserve old conversations and saved
+    description: Global Core changes preserve old conversations and saved
       CM semantics.
     steps:
     - 1
