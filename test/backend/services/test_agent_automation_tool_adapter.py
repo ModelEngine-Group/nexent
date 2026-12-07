@@ -8,6 +8,7 @@ from management.services.agent.context import (
 )
 
 from management.services.automation import proposal as adapter_module
+from contracts.errors.exceptions import AgentAutomationError, AutomationConversationAlreadyBoundError, AutomationScheduleInvalidError
 from management.services.automation.proposal import (
     AgentLoopAutomationToolAdapter,
     AutomationToolRuntimeContext,
@@ -98,7 +99,8 @@ async def test_build_callback_runs_coroutine_while_event_loop_is_active(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_agent_loop_adapter_uses_trusted_message_and_east_eight_timezone(monkeypatch):
+@pytest.mark.parametrize("executable", [True, False])
+async def test_agent_loop_adapter_uses_trusted_message_and_east_eight_timezone(monkeypatch, executable):
     captured = {}
 
     async def fake_create_proposal(request, tenant_id, user_id, **kwargs):
@@ -111,6 +113,7 @@ async def test_agent_loop_adapter_uses_trusted_message_and_east_eight_timezone(m
         return {
             "proposal_id": 8,
             "conversation_id": request.conversation_id,
+            "executable": executable,
             "task": {"title": "生成日报"},
         }
 
@@ -135,6 +138,7 @@ async def test_agent_loop_adapter_uses_trusted_message_and_east_eight_timezone(m
     )
 
     assert result["status"] == "proposal_ready"
+    assert ("要创建这个定时任务吗？" in result["user_message"]) is executable
     assert captured["request"].message == "每天九点生成日报"
     assert captured["request"].timezone == "Asia/Shanghai"
     assert captured["request"].agent_id == 7
@@ -192,7 +196,7 @@ async def test_agent_loop_adapter_requires_persisted_source_message(monkeypatch)
 @pytest.mark.asyncio
 async def test_agent_loop_adapter_returns_schedule_clarification(monkeypatch):
     async def raise_schedule_error(*args, **kwargs):
-        raise adapter_module.AutomationScheduleInvalidError(
+        raise AutomationScheduleInvalidError(
             "缺少执行时间",
             details={
                 "missing_fields": ["schedule"],
@@ -226,7 +230,7 @@ async def test_agent_loop_adapter_returns_schedule_clarification(monkeypatch):
 @pytest.mark.asyncio
 async def test_agent_loop_adapter_returns_conversation_conflict(monkeypatch):
     async def raise_conflict(*args, **kwargs):
-        raise adapter_module.AutomationConversationAlreadyBoundError("already bound")
+        raise AutomationConversationAlreadyBoundError("already bound")
 
     monkeypatch.setattr(
         adapter_module.agent_automation_facade,
@@ -251,7 +255,7 @@ async def test_agent_loop_adapter_returns_conversation_conflict(monkeypatch):
 @pytest.mark.asyncio
 async def test_agent_loop_adapter_maps_domain_error(monkeypatch):
     async def raise_domain_error(*args, **kwargs):
-        raise adapter_module.AgentAutomationError("创建失败", details={"reason": "test"})
+        raise AgentAutomationError("创建失败", details={"reason": "test"})
 
     monkeypatch.setattr(
         adapter_module.agent_automation_facade,

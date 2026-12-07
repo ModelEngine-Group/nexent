@@ -8,10 +8,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_store import CaptureIdentity
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON, Decision
+
+from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
+from infrastructure.trace.trajectory_store import CaptureIdentity
 
 
 @pytest.fixture
@@ -94,7 +95,7 @@ def test_end_serialization_failure_keeps_terminal_outcome_and_releases_active_sp
         with provider.get_tracer("test").start_as_current_span(
             "agent.run", attributes={"nexent.cancelled": True}
         ) as span:
-            run_id = span.attributes["nexent.trajectory_id"]
+            run_id = span.attributes["nexent.local.nexent.trajectory_id"]
         assert processor._terminal[run_id][0] == "cancelled"
         assert not processor._active and not processor._started
         assert run_id in processor._gaps
@@ -117,7 +118,7 @@ def test_start_failure_and_capacity_limit_do_not_escape_to_agent(
     span.set_attributes.assert_not_called()
     mocker.patch(
         "infrastructure.trace.trajectory_processor.trace.get_current_span",
-        return_value=SimpleNamespace(attributes={"nexent.trajectory_id": "run"}),
+        return_value=SimpleNamespace(attributes={"nexent.local.nexent.trajectory_id": "run"}),
     )
     processor._active = dict.fromkeys(range(10000))
     processor.on_start(span)
@@ -167,46 +168,16 @@ def test_flush_failure_releases_bytes_and_revocation_closes_writer(processor, er
         writer.close.assert_not_called()
 
 
-@pytest.mark.parametrize("failure", ["large", "revoked"])
-def test_active_snapshot_failure_cannot_retain_or_publish_generated_body(
-    processor, mocker, failure
-):
-    writer = processor._writers["run"] = Mock()
-    processor._active = {
-        1: SimpleNamespace(
-            attributes={"nexent.trajectory_id": "run"},
-            context=SimpleNamespace(span_id=1),
-        )
-    }
-    payload = request(("output.value", True))
-    mocker.patch(
-        "infrastructure.trace.trajectory_processor.span_request",
-        return_value=payload,
-    )
-    if failure == "large":
-        processor.run_queue_max_bytes = 1
-    else:
-        writer.append.side_effect = PermissionError("revoked")
-    processor._snapshot_active()
-    assert processor._last_snapshot == {}
-    if failure == "large":
-        writer.mark_incomplete.assert_called_once_with("capture_gap")
-        writer.append.assert_not_called()
-    else:
-        writer.close.assert_called_once()
-
-
 def test_terminal_revocation_releases_writer_and_all_run_state(processor):
     writer = processor._writers["run"] = Mock()
     writer.finish.side_effect = PermissionError("revoked")
     processor.store.recover.side_effect = RuntimeError("defer recovery")
     processor._terminal["run"] = ("completed", datetime.now(UTC))
     processor._offsets["run"] = 12
-    processor._last_snapshot[("run", 1)] = "fingerprint"
     processor._publish_completed()
     writer.close.assert_called_once()
-    assert not processor._writers and not processor._terminal and not processor._offsets
-    assert not processor._last_snapshot
+    assert not processor._writers and not processor._terminal
+    assert not processor._offsets and not processor._gaps
 
 
 def test_worker_flush_and_shutdown_failures_still_release_all_resources(
@@ -216,6 +187,8 @@ def test_worker_flush_and_shutdown_failures_still_release_all_resources(
     writer.trajectory_id = "run"
     processor.store.start.side_effect = RuntimeError("registration failed")
     processor.store.recover.side_effect = RuntimeError("recover failed")
+    processor._active[1] = "run"
+    processor._started[1] = 0.0
     mocker.patch.object(
         processor, "_flush_pending", side_effect=RuntimeError("disk offline")
     )
@@ -226,11 +199,7 @@ def test_worker_flush_and_shutdown_failures_still_release_all_resources(
     processor.request_stop()
     processor._work(threading.Event())
     assert processor._queue.unfinished_tasks == 0 and processor._bytes == 0
-    assert (
-        not processor._writers
-        and not processor._active
-        and not processor._last_snapshot
-    )
+    assert not processor._writers and not processor._active and not processor._started
     writer.close.assert_called_once()
     iterator.close.assert_called_once()
     for event in (

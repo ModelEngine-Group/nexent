@@ -12,8 +12,7 @@
 
 ```python
 from nexent.core.utils.observer import MessageObserver, ProcessType
-from nexent.core.agents.core_agent import CoreAgent
-from nexent.core.agents.nexent_agent import NexentAgent
+from nexent.core.agents.cores.smolagents.core_agent import CoreAgent
 from nexent.core.models.openai_llm import OpenAIModel
 from nexent.core.tools import ExaSearchTool, KnowledgeBaseSearchTool
 ```
@@ -83,8 +82,9 @@ import json
 import asyncio
 from threading import Event
 
-from nexent.core.agents.run_agent import agent_run
-from nexent.core.agents.agent_model import AgentRunInfo, AgentConfig, ModelConfig
+from nexent.core.agents.orchestration.entry import agent_run
+from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
+from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.utils.observer import MessageObserver
 
 async def main():
@@ -130,7 +130,7 @@ asyncio.run(main())
 ### 🧠 传入历史（可选）
 
 ```python
-from nexent.core.agents.agent_model import AgentHistory
+from nexent.core.agents.contracts.run import AgentHistory
 
 history = [
     AgentHistory(role="user", content="你好"),

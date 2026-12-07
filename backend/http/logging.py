@@ -1,10 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import logging
 import logging.config
-import os
-from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 
+from backend.http.rotating_file_handler import HybridRotatingFileHandler
 from contracts.constants.environment import IS_DEBUG, LOG_BACKUP_COUNT, LOG_DIR, LOG_LEVEL, LOG_MAX_BYTES, LOG_ROTATION_INTERVAL
 
 
@@ -22,53 +21,6 @@ class ColorFormatter(logging.Formatter):
         if color:
             message = f"{color}{message}{self.RESET}"
         return message
-
-
-class HybridRotatingFileHandler(TimedRotatingFileHandler):
-    """A handler that rotates on both time and size, whichever comes first.
-
-    Rotation is triggered when EITHER:
-      - The configured interval (LOG_ROTATION_INTERVAL days at midnight) has elapsed, OR
-      - The current file exceeds LOG_MAX_BYTES.
-
-    This avoids the common issue where a large log file grows unbounded between
-    two rotation time windows.
-    """
-
-    def __init__(
-        self,
-        filename: str | Path,
-        interval: int = 1,
-        backupCount: int = 0,
-        maxBytes: int = 0,
-        **kwargs,
-    ):
-        self._max_bytes = maxBytes
-        super().__init__(filename, interval=interval, backupCount=backupCount, **kwargs)
-
-    def shouldRollover(self, record: logging.LogRecord) -> int:
-        """Return > 0 if rollover needed, 0 otherwise."""
-        # Check time-based rollover first (inherited from TimedRotatingFileHandler)
-        time_check = super().shouldRollover(record)
-        if time_check:
-            return time_check
-
-        # Check size-based rollover
-        if self._max_bytes <= 0:
-            return 0
-
-        try:
-            pos = self.stream.tell()
-            if pos >= self._max_bytes:
-                return 1
-        except Exception:
-            pass
-
-        return 0
-
-    def doRollover(self):
-        self.mode = "a"
-        super().doRollover()
 
 
 # Dedicated category for model runtime logs (nexent_model_call.log).
@@ -204,12 +156,16 @@ def configure_logging(level: int | None = None, categories: list[str] | None = N
     root_logger.setLevel(level)
 
 
-def get_uvicorn_logging_config(categories: list[str] | None = None) -> dict:
+def get_uvicorn_logging_config(
+    categories: list[str] | None = None, *, interface_error_service: str | None = None,
+) -> dict:
     """Return a dict-compatible logging config for uvicorn's log_config parameter.
 
     This config mirrors configure_logging(): console (color) + one file handler per
     category.  Pass this dict to uvicorn.run(..., log_config=get_uvicorn_logging_config())
     and call logging.config.dictConfig(config) yourself before starting uvicorn.
+    A service that makes interface requests can enable its dedicated error files
+    by passing its name as interface_error_service.
     """
     if categories is None:
         categories = ["config", "runtime", "northbound", "data_process", "model_call"]
@@ -225,25 +181,25 @@ def get_uvicorn_logging_config(categories: list[str] | None = None) -> dict:
         "stream": "ext://sys.stdout",
     }
 
-    # --- File handler per category (hybrid time+size) ---
-    file_handlers: dict[str, object] = {}
-    for cat in categories:
-        cat_key = f"file_{cat}"
-        log_dir = Path(LOG_DIR)
-        log_path = str(log_dir / cat / f"nexent_{cat}.log")
-        (log_dir / cat).mkdir(parents=True, exist_ok=True)
-
-        file_handlers[cat_key] = {
+    def file_handler(log_path: Path, handler_level: str, *, delay: bool = False) -> dict[str, object]:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        return {
             "class": f"{__name__}.HybridRotatingFileHandler",
-            "level": level,
+            "level": handler_level,
             "formatter": "plain",
-            "filename": log_path,
+            "filename": str(log_path),
             "when": "midnight",
             "interval": LOG_ROTATION_INTERVAL,
             "backupCount": LOG_BACKUP_COUNT,
             "maxBytes": LOG_MAX_BYTES,
             "encoding": "utf-8",
+            "delay": delay,
         }
+
+    log_dir = Path(LOG_DIR)
+    handlers = {"console": console_handler}
+    for cat in categories:
+        handlers[f"file_{cat}"] = file_handler(log_dir / cat / f"nexent_{cat}.log", level)
 
     # --- Formatters ---
     formatters: dict[str, object] = {
@@ -269,9 +225,26 @@ def get_uvicorn_logging_config(categories: list[str] | None = None) -> dict:
         "version": 1,
         "disable_existing_loggers": False,
         "formatters": formatters,
-        "handlers": {**{"console": console_handler}, **file_handlers},
+        "handlers": handlers,
         "root": {"level": level, "handlers": root_handler_names},
     }
+
+    # Keep raw diagnostic data out of stdout and the general service logs.
+    # Management and Runtime own different files on the shared log volume.
+    loggers = {}
+    if interface_error_service is not None:
+        for name in ("agentos", "storageInterface"):
+            handler_name = f"file_error_{name}"
+            handlers[handler_name] = file_handler(
+                log_dir / "error" / name / f"nexent_{interface_error_service}.log",
+                "ERROR",
+                delay=True,
+            )
+            loggers[f"interface_errors.{name}"] = {
+                "level": "ERROR",
+                "handlers": [handler_name],
+                "propagate": False,
+            }
 
     # --- Model-layer routing: bind whitelisted loggers to the model_call file ---
     # propagate=False keeps their records out of the service category files;
@@ -279,10 +252,12 @@ def get_uvicorn_logging_config(categories: list[str] | None = None) -> dict:
     # are not set here: the whitelisted loggers inherit the root LOG_LEVEL, so
     # model-body records must be logged at INFO to reach the file at INFO.
     if MODEL_CALL_CATEGORY in categories:
-        config["loggers"] = {
+        loggers.update({
             name: {"handlers": ["console", "file_model_call"], "propagate": False}
             for name in MODEL_CALL_LOGGERS
-        }
+        })
+    if loggers:
+        config["loggers"] = loggers
     return config
 
 

@@ -3,8 +3,6 @@
 import asyncio
 import logging
 
-from nexent.core.concurrency import LanePolicy, ThreadManager
-
 from contracts.constants.environment import (
     RUNTIME_AGENT_THREAD_CANCEL_GRACE_SECONDS,
     RUNTIME_AGENT_THREAD_MAX_QUEUE_SIZE,
@@ -13,7 +11,7 @@ from contracts.constants.environment import (
     RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS,
     RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
 )
-
+from nexent.core.concurrency import LanePolicy, ThreadManager
 
 runtime_thread_manager = ThreadManager(
     service_name="runtime",
@@ -34,6 +32,14 @@ runtime_thread_manager = ThreadManager(
             cancel_grace_seconds=2,
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),
+        "memory-write": LanePolicy(
+            name="memory-write", max_workers=8, max_queue_size=0, queue_timeout_seconds=0,
+            cancel_grace_seconds=2, shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
+        "memory-read": LanePolicy(
+            name="memory-read", max_workers=16, max_queue_size=0, queue_timeout_seconds=0,
+            cancel_grace_seconds=2, shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
         "model-tool-io": LanePolicy(
             name="model-tool-io",
             max_workers=max(4, RUNTIME_AGENT_THREAD_MAX_WORKERS),
@@ -46,6 +52,22 @@ runtime_thread_manager = ThreadManager(
             name="model-embedding",
             max_workers=max(4, RUNTIME_AGENT_THREAD_MAX_WORKERS),
             max_queue_size=RUNTIME_AGENT_THREAD_MAX_QUEUE_SIZE,
+            queue_timeout_seconds=0,
+            cancel_grace_seconds=RUNTIME_AGENT_THREAD_CANCEL_GRACE_SECONDS,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
+        "automation-proposal": LanePolicy(
+            name="automation-proposal",
+            max_workers=4,
+            max_queue_size=0,
+            queue_timeout_seconds=0,
+            cancel_grace_seconds=RUNTIME_AGENT_THREAD_CANCEL_GRACE_SECONDS,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
+        "creator-tool": LanePolicy(
+            name="creator-tool",
+            max_workers=4,
+            max_queue_size=0,
             queue_timeout_seconds=0,
             cancel_grace_seconds=RUNTIME_AGENT_THREAD_CANCEL_GRACE_SECONDS,
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
@@ -76,6 +98,14 @@ runtime_thread_manager = ThreadManager(
         ),
         "evaluation": LanePolicy(
             name="evaluation",
+            max_workers=6,
+            max_queue_size=12,
+            queue_timeout_seconds=RUNTIME_AGENT_THREAD_QUEUE_TIMEOUT_SECONDS,
+            cancel_grace_seconds=5,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
+        "evaluation-judge": LanePolicy(
+            name="evaluation-judge",
             max_workers=6,
             max_queue_size=12,
             queue_timeout_seconds=0,

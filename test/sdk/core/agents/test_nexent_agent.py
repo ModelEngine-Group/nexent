@@ -114,8 +114,19 @@ mock_botocore_crt.CRT_SUPPORTED_AUTH_TYPES = []
 
 
 class _MockMessageObserver:
+    def __init__(self):
+        self.messages = []
+        self._citation_indexes = {}
+
     def add_message(self, *args, **kwargs):
+        self.messages.append({"args": args, "kwargs": kwargs})
         return None
+
+    def reserve_citations(self, tool_sign, count):
+        """Mirror the real observer's per-tool-sign citation counter."""
+        start = self._citation_indexes.get(tool_sign, 1)
+        self._citation_indexes[tool_sign] = start + count
+        return start
 
 
 class _MockProcessType:
@@ -125,6 +136,8 @@ class _MockProcessType:
     WARNING = "warning"
     NL2A = "nl2a"
     FILE_ARTIFACT = "file_artifact"
+    SEARCH_CONTENT = "search_content"
+    PICTURE_WEB = "picture_web"
 
 
 @dataclass
@@ -177,9 +190,11 @@ class _MockManagedContextRuntime:
 
 
 class _MockContextManager:
-    def __init__(self, config, max_steps):
+    def __init__(self, config, max_steps, *, message_format="codeagent"):
+        assert message_format == "codeagent"
         self.config = config
         self.max_steps = max_steps
+        self.message_format = message_format
 
 
 class _MockContextManagerConfig:
@@ -257,10 +272,25 @@ class _MockToolSign:
     FILE_OPERATION = _EnumStub("f")
     TERMINAL_OPERATION = _EnumStub("t")
     MULTIMODAL_OPERATION = _EnumStub("m")
+    MCP_SEARCH = _EnumStub("q")
+
+
+class _MockSearchResultTextMessage:
+    # Mirror the keyword-only constructor of the real SearchResultTextMessage
+    # so that mcp_citation imports and annotation code work against the stub.
+    def __init__(self, **kwargs):
+        self.__dict__.update(kwargs)
+
+    def to_dict(self):
+        return dict(self.__dict__)
+
+    def to_model_dict(self):
+        return dict(self.__dict__)
 
 
 mock_tools_common_message_module.ToolCategory = _MockToolCategory
 mock_tools_common_message_module.ToolSign = _MockToolSign
+mock_tools_common_message_module.SearchResultTextMessage = _MockSearchResultTextMessage
 
 mock_nexent_core_utils_module.observer = mock_nexent_core_utils_observer_module
 mock_nexent_core_utils_module.prompt_template_utils = mock_prompt_template_utils_module
@@ -374,7 +404,7 @@ for _legacy_name, _double in list(module_mocks.items()):
         if _canonical_name == "nexent.core.agents.cores.smolagents.core_agent":
             _canonical_name = "nexent.core.agents.cores.smolagents.core_agent"
         module_mocks[_canonical_name] = _double
-for _package in ("nexent", "nexent.core", "nexent.core.agents", "nexent.core.models"):
+for _package in ("nexent", "nexent.core", "nexent.core.agents", "nexent.core.models", "nexent.monitor"):
     _package_double = module_mocks.setdefault(_package, types.ModuleType(_package))
     _package_double.__path__ = [str(Path(__file__).resolve().parents[4] / "sdk" / _package.replace(".", "/"))]
 
@@ -1515,7 +1545,7 @@ def test_create_tool_with_mcp_source(nexent_agent_instance):
     ) as mock_create_mcp_tool:
         result = nexent_agent_instance.create_tool(tool_config)
 
-    mock_create_mcp_tool.assert_called_once_with("DummyTool")
+    mock_create_mcp_tool.assert_called_once_with(tool_config)
     assert result is mcp_tool
     assert result._nexent_execute_on_host is True
     assert nexent_agent._wrap_tool_with_monitoring(result, "test-agent")._nexent_execute_on_host is True
@@ -2583,36 +2613,6 @@ def test_create_local_tool_datamate_search_tool_with_none_defaults(nexent_agent_
     assert result == mock_datamate_tool_instance
     assert mock_datamate_tool_instance.observer == nexent_agent_instance.observer
 
-
-class TestCreateMcpTool:
-    """Tests for create_mcp_tool method."""
-
-    def test_create_mcp_tool_success(self, nexent_agent_instance):
-        """Test successful MCP tool creation."""
-        mock_tool = MagicMock()
-        mock_tool.name = "test_mcp_tool"
-        mock_collection = MagicMock()
-        mock_collection.tools = [mock_tool]
-
-        nexent_agent_instance.mcp_tool_collection = mock_collection
-
-        result = nexent_agent_instance.create_mcp_tool("test_mcp_tool")
-        assert result == mock_tool
-
-    def test_create_mcp_tool_collection_not_initialized(self, nexent_agent_instance):
-        """Test create_mcp_tool raises error when collection is None."""
-        nexent_agent_instance.mcp_tool_collection = None
-        with pytest.raises(ValueError, match="MCP tool collection is not initialized"):
-            nexent_agent_instance.create_mcp_tool("test_tool")
-
-    def test_create_mcp_tool_not_found(self, nexent_agent_instance):
-        """Test create_mcp_tool raises error when tool is not found."""
-        mock_collection = MagicMock()
-        mock_collection.tools = []
-        nexent_agent_instance.mcp_tool_collection = mock_collection
-
-        with pytest.raises(ValueError, match="test_tool not found in MCP server"):
-            nexent_agent_instance.create_mcp_tool("test_tool")
 
 class TestCreateBuiltinTool:
     """Tests for create_builtin_tool method."""
@@ -4324,6 +4324,8 @@ class TestSandboxWarmUp:
         class SandboxLevel(str, Enum):
             LOCAL = "local"
             DOCKER = "docker"
+            KUBERNETES = "kubernetes"
+            WASM = "wasm"
 
         mock_sandbox_config = MagicMock()
         mock_sandbox_config.level = SandboxLevel.LOCAL
@@ -5489,33 +5491,45 @@ class TestCreateMcpTool:
     """Tests for create_mcp_tool method."""
 
     def test_create_mcp_tool_success(self, nexent_agent_instance):
-        """Test create_mcp_tool successfully finds and returns a tool."""
+        """Test create_mcp_tool builds a fresh tool from the config."""
+        tool_config = ToolConfig(
+            class_name="test_tool", name="test_tool", source="mcp",
+            inputs='{"a": {"type": "string"}}', usage="fixture-server",
+        )
         mock_tool = MagicMock()
         mock_tool.name = "test_tool"
 
         mock_collection = MagicMock()
-        mock_collection.tools = [mock_tool]
+        mock_collection.create_tool.return_value = mock_tool
         nexent_agent_instance.mcp_tool_collection = mock_collection
 
-        result = nexent_agent_instance.create_mcp_tool("test_tool")
-        assert result is not mock_tool
-        assert result.name == mock_tool.name
+        result = nexent_agent_instance.create_mcp_tool(tool_config)
+        assert result is mock_tool
+        mock_collection.create_tool.assert_called_once_with(tool_config)
 
     def test_create_mcp_tool_collection_not_initialized(self, nexent_agent_instance):
         """Test create_mcp_tool raises when MCP collection is None."""
+        tool_config = ToolConfig(
+            class_name="test_tool", name="test_tool", source="mcp", inputs="{}",
+        )
         nexent_agent_instance.mcp_tool_collection = None
 
         with pytest.raises(ValueError, match="MCP tool collection is not initialized"):
-            nexent_agent_instance.create_mcp_tool("test_tool")
+            nexent_agent_instance.create_mcp_tool(tool_config)
 
-    def test_create_mcp_tool_not_found(self, nexent_agent_instance):
-        """Test create_mcp_tool raises when tool is not found."""
+    def test_create_mcp_tool_missing_cached_schema(self, nexent_agent_instance):
+        """Test create_mcp_tool surfaces the collection's schema error."""
+        tool_config = ToolConfig(
+            class_name="test_tool", name="test_tool", source="mcp", inputs=None,
+        )
         mock_collection = MagicMock()
-        mock_collection.tools = []
+        mock_collection.create_tool.side_effect = ValueError(
+            "MCP tool 'test_tool' has no cached input schema; refresh the MCP tool list and try again"
+        )
         nexent_agent_instance.mcp_tool_collection = mock_collection
 
-        with pytest.raises(ValueError, match="test_tool not found in MCP server"):
-            nexent_agent_instance.create_mcp_tool("test_tool")
+        with pytest.raises(ValueError, match="no cached input schema"):
+            nexent_agent_instance.create_mcp_tool(tool_config)
 
 
 # ----------------------------------------------------------------------------
@@ -6653,6 +6667,7 @@ class TestCreateSingleAgentSandboxAndPlanning:
         class SandboxLevel(str, Enum):
             LOCAL = "local"
             DOCKER = "docker"
+            KUBERNETES = "kubernetes"
             WASM = "wasm"
 
         return SandboxLevel

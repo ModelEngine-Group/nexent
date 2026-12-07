@@ -7,17 +7,139 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError as RequestValidationError
 from starlette.responses import Response
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.agentos import AgentStop, ToolBinding
 from contracts.conversation import MessageSource
+from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
-    ForbiddenError, RunModelControlsError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
+    AppException, ForbiddenError, RunModelControlsError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
     ValidationError, WorkbenchConfigVersionConflict, WorkbenchError,
 )
 from management.services.agent import prepared_turn
+from management.services.automation import confirmation
 from test.backend.services.test_prepared_public_turn import ACTOR, PAYLOAD, REFERENCE, flow
+
+
+@pytest.mark.parametrize("prevalidated", [False, True])
+async def test_public_retry_reuses_the_saved_user_and_returns_its_identity(flow, mocker, prevalidated):
+    operations, compile_snapshot, runtime, staged = flow
+    source = prepared_turn.store.SavedUserTurn(23, 4, MessageSource.CHAT)
+    resolve_source = mocker.patch.object(prepared_turn.store, "read_retry_user_turn", return_value=source)
+    confirmed = prepared_turn.store.confirm_turn
+    confirmed.side_effect = None
+    confirmed.return_value = SimpleNamespace(
+        **{**vars(staged), "message_index": 5, "assistant_message_id": 61},
+        source_user_message_id=source.message_id,
+    )
+    attachments = [{"name": "report.txt"}]
+    request = AgentRequest.model_validate({
+        **PAYLOAD.request, "retry_user_message_id": 23, "retry_message_index": 4, "minio_files": attachments,
+    })
+
+    response = await prepared_turn.start_turn(
+        PAYLOAD, request, *ACTOR, runtime, saved_user=source if prevalidated else None,
+    )
+
+    if prevalidated:
+        resolve_source.assert_not_called()
+    else:
+        resolve_source.assert_called_once_with(42, *ACTOR, 23, 4, "question", attachments)
+    prepared_turn.store.next_message_index.assert_not_called()
+    assert compile_snapshot.await_args.kwargs["current_user_message_id"] == 23
+    stage = prepared_turn.store.stage_turn.call_args
+    assert stage.args[4] == 4
+    assert stage.kwargs == ({"saved_user": source} if prevalidated else {"saved_user": source, "retry_user": True})
+    assert operations == ["stage", "start"]
+    confirmed.assert_called_once_with(staged)
+    assert response.headers["X-User-Message-Id"] == "23"
+    assert response.headers["X-User-Message-Index"] == "4"
+    await response.body_iterator.aclose()
+
+
+@pytest.mark.parametrize("error", [
+    prepared_turn.AdmissionScopeError(),
+    AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Invalid retry target"),
+])
+async def test_public_retry_never_dispatches_an_unusable_source(flow, mocker, error):
+    operations, compile_snapshot, runtime, _ = flow
+    mocker.patch.object(prepared_turn.store, "read_retry_user_turn", side_effect=error)
+    reject = mocker.patch.object(prepared_turn, "reject_unstaged_turn")
+    request = AgentRequest.model_validate({**PAYLOAD.request, "retry_user_message_id": 23, "retry_message_index": 4})
+
+    with pytest.raises(HTTPException if isinstance(error, prepared_turn.AdmissionScopeError) else AppException) as exc:
+        await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, runtime)
+
+    if isinstance(error, prepared_turn.AdmissionScopeError):
+        assert exc.value.status_code == 404
+        assert exc.value.detail["code"] == "AGENTOS_RUN_NOT_FOUND"
+    else:
+        assert exc.value is error
+    reject.assert_awaited_once_with(PAYLOAD, *ACTOR)
+    compile_snapshot.assert_not_awaited()
+    runtime.start_prepared_run.assert_not_awaited()
+    assert operations == []
+
+
+@pytest.mark.parametrize("overrides", [
+    {"agent_id": None}, {"agent_id": 0}, {"agent_id": -1},
+    {"is_debug": True}, {"enable_automation_tool": False},
+])
+def test_automation_request_requires_an_interactive_agent_with_proposal_tool(overrides):
+    request = {**PAYLOAD.request, "entrypoint": "automation", "enable_automation_tool": True, **overrides}
+
+    with pytest.raises(RequestValidationError, match="automation entrypoint requires an interactive Agent"):
+        AgentRequest.model_validate(request)
+
+
+async def test_automation_turn_requires_compiled_proposal_binding_before_runtime_admission(flow, mocker):
+    operations, compile_snapshot, runtime, _ = flow
+    compile_snapshot.return_value.resource = SimpleNamespace(tools=[])
+    reject = mocker.patch.object(prepared_turn, "set_conversation_admission")
+    request = AgentRequest.model_validate({**PAYLOAD.request, "entrypoint": "automation", "enable_automation_tool": True})
+
+    assert prepared_turn.is_prepared_candidate(PAYLOAD, request)
+    with pytest.raises(HTTPException) as exc:
+        await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, runtime)
+
+    assert exc.value.status_code == 422
+    assert exc.value.detail == {"code": "AUTOMATION_PROPOSAL_UNAVAILABLE"}
+    assert operations == []
+    reject.assert_called_once()
+    assert reject.call_args.kwargs == {"conversation_id": None, "journal_available": False}
+    runtime.start_prepared_run.assert_not_awaited()
+
+
+@pytest.mark.parametrize("query, confirms", [("确认创建", True), ("创建好了吗？", False), ("改到九点再创建", False)])
+async def test_owned_chat_confirmation_uses_dedicated_runtime_processing(flow, query, confirms):
+    _, compile_snapshot, runtime, _ = flow
+    compile_snapshot.return_value.resource = SimpleNamespace(
+        agent_id=7, version_no=4, tools=[ToolBinding(tool_id=prepared_turn.AUTOMATION_PROPOSAL_TOOL, version="1")],
+    )
+    request = AgentRequest(query=query, conversation_id=42, agent_id=7, enable_automation_tool=True)
+
+    await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, runtime)
+
+    assert compile_snapshot.call_args.kwargs.get("automation_confirmation", False) is confirms
+    staged = prepared_turn.store.stage_turn.call_args.args[5]
+    assert staged["query"] == query
+    assert staged["automation"].get("confirm_from_chat", False) is confirms
+
+
+async def test_affirmation_stages_the_server_selected_proposal_for_callback(flow):
+    _, compile_snapshot, runtime, _ = flow
+    compile_snapshot.return_value.resource = SimpleNamespace(
+        agent_id=7, version_no=4, tools=[ToolBinding(tool_id=prepared_turn.AUTOMATION_PROPOSAL_TOOL, version="1")],
+    )
+    confirmation.previous_automation_invitation.return_value = 71
+    request = AgentRequest(query="好", conversation_id=42, agent_id=7)
+    await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, runtime)
+    assert compile_snapshot.call_args.kwargs["automation_confirmation"] is True
+    automation_context = prepared_turn.store.stage_turn.call_args.args[5]["automation"]
+    assert automation_context["confirmation_action"] == "confirm"
+    assert automation_context["confirmation_proposal_id"] == 71
 
 
 @pytest.mark.parametrize("error,status,code", [
@@ -26,6 +148,8 @@ from test.backend.services.test_prepared_public_turn import ACTOR, PAYLOAD, REFE
     (WorkbenchConfigVersionConflict(7, {}), 409, "WORKBENCH_CONFIG_VERSION_CONFLICT"),
     (WorkbenchError("WORKBENCH_DISABLED", status_code=404), 404, "WORKBENCH_DISABLED"),
     (RunModelControlsError("model_not_available"), 404, "model_not_available"),
+    (RunModelControlsError("model_not_available", agent_id=48, agent_name="Chef", version_no=1),
+     404, "model_not_available"),
     (RunModelControlsError("model_unavailable"), 409, "model_unavailable"),
     (RunModelControlsError("model_type_invalid"), 400, "model_type_invalid"),
     (RunModelControlsError("model_controls_invalid"), 422, "model_controls_invalid"),
@@ -41,6 +165,8 @@ async def test_preparation_rejects_claim_before_runtime_admission(flow, mocker, 
         await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, runtime)
 
     assert exc.value.status_code == status
+    if isinstance(error, RunModelControlsError):
+        assert exc.value.detail == error.to_detail()
     if code is not None:
         assert exc.value.detail["code"] == code
     else:
@@ -83,14 +209,17 @@ async def test_authorized_workbench_stages_skill_root(flow, mocker):
     mocker.patch.object(prepared_turn, "_prepare_workbench", return_value=plan)
     compile_snapshot.return_value.resource = SimpleNamespace(
         agent_id=7, version_no=4, workbench_skill_refs=[{"skill_id": 8}],
+        tools=[ToolBinding(tool_id=prepared_turn.AUTOMATION_PROPOSAL_TOOL, version="1")],
     )
+    compile_snapshot.return_value.models = SimpleNamespace(llm=SimpleNamespace(model_id=11))
     request = AgentRequest(
-        query="question", conversation_id=42, entrypoint="workbench", workbench=config, enable_automation_tool=False,
+        query="question", conversation_id=42, entrypoint="workbench", workbench=config, enable_automation_tool=True,
     )
     response = await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, runtime)
     assert response.headers["X-Workbench-Config-Version"] == "3"
     turn = prepared_turn.store.stage_turn.call_args.args[5]
     assert turn["workbench_skill_root"] == {"agent_id": 7, "version_no": 4}
+    assert turn["automation"]["model_id"] == 11
     assert turn["workbench_update"] == {"config": config.model_dump(mode="json"), "expected_version": 2, "version": 3}
 
 
@@ -123,10 +252,10 @@ async def test_terminal_projection_only_closes_the_bound_assistant(flow, mocker,
     project = mocker.patch.object(prepared_turn, "resume_assistant_projection")
     if case == "wrong-message":
         with pytest.raises(RuntimeServiceUnavailableError, match="does not match the reserved message"):
-            await prepared_turn._finish_projection(turn, runtime)
+            await prepared_turn.finish_conversation_projection(turn, runtime)
         prepared_turn.store.close_turn.assert_not_called()
     else:
-        await prepared_turn._finish_projection(turn, runtime)
+        await prepared_turn.finish_conversation_projection(turn, runtime)
         prepared_turn.store.close_turn.assert_called_once_with(turn)
     lookup.assert_called_once_with(
         projection_run_id=REFERENCE.run_id, conversation_id=42, message_index=9,

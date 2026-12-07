@@ -3,16 +3,14 @@
 "use client";
 
 import {
-  ComposerAttachment,
-  ComposerDictation,
-} from "@/app/newchat/assistant-ui/composer-tools";
-import {
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type FC,
+  type SetStateAction,
 } from "react";
 import {
   AssistantRuntimeProvider,
@@ -23,9 +21,9 @@ import {
 } from "@assistant-ui/react";
 import { Chat } from "./assistant-ui/chat";
 import type { ChatMode } from "./assistant-ui/composer";
+import { readSessionRecentAgentIds } from "./assistant-ui/recent-agent-ids";
 import { ThreadListSidebar } from "./assistant-ui/threadlist-sidebar";
 import toolbarStyles from "@/components/common/ConversationToolbar.module.css";
-import { useRecentAgentIds } from "./assistant-ui/use-recent-agent-ids";
 import {
   cacheHistoricalChatMode,
   createConversationThreadListAdapter,
@@ -61,15 +59,20 @@ import { message } from "antd";
 import type { Agent } from "@/types/agentConfig";
 import log from "@/lib/logger";
 import { ConversationTitleGuard } from "@/lib/conversationTitle";
-import { resolveAgentDeepLinkAction } from "@/lib/agentUsageGuide";
-import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
-import { useComposerKnowledgeBases } from "@/hooks/chat/useComposerResources";
-import { useDeployment } from "@/components/providers/deploymentProvider";
+import { publishedAgentForChatOptions } from "@/hooks/agent/useAgentDiscovery";
+import { fetchAgentDiscoveryPage } from "@/services/agentConfigService";
 import { useConfig } from "@/hooks/useConfig";
 import { ServerDictationAdapter } from "./adapter/server-dictation-adapter";
-import type { STTModelConfig } from "@/types/modelConfig";
+import {
+  createDeletedAgentPlaceholder,
+  findCachedHistoryAgentMeta,
+  isDeletedAgentSelection,
+  useDeletedHistoryAgentMeta,
+  type HistoryAgentSelectionMeta,
+} from "./deletedAgentHistory";
+import { isDictationConfigured } from "@/lib/dictationConfig";
 import { conversationService } from "@/services/conversationService";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createConversationDetailLoader } from "@/lib/conversationDetails";
 import type { ConversationDetailLoader } from "@/types/conversation";
 import { getWorkbenchPinStorageKey } from "./assistant-ui/thread-pins";
@@ -79,10 +82,10 @@ import {
 } from "@/lib/workbenchPins";
 import { useTranslation } from "react-i18next";
 import { useConversationResume } from "@/hooks/chat/useConversationResume";
+import { useConversationScopedState } from "@/hooks/chat/useConversationScopedState";
 import { useConversationRouteGuard } from "@/features/workbench/hooks/useConversationRouteGuard";
 import type {
   ConversationKnowledgeScope,
-  KnowledgeCapabilities,
   KnowledgeScopeEffectivePreview,
   KnowledgeScopeResolution,
   KnowledgeScopeWarning,
@@ -100,14 +103,6 @@ function useLocalChatRuntime(
     },
   });
 }
-
-const isDictationConfigured = (config: STTModelConfig | undefined): boolean => {
-  if (!config?.modelName) return false;
-  if (config.modelFactory === "volcengine") {
-    return Boolean(config.modelAppid && config.accessToken);
-  }
-  return Boolean(config.apiConfig?.apiKey);
-};
 
 export default function Home() {
   return <PersistentChatHome />;
@@ -161,6 +156,7 @@ const PersistentChatHome: FC = () => {
       ),
     [pinScope, queryClient, conversationDetails]
   );
+  const [automationEntry, setAutomationEntry] = useState(false);
   const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
   const [requestedThreadId, setRequestedThreadId] = useState<
     string | undefined
@@ -186,6 +182,7 @@ const PersistentChatHome: FC = () => {
 
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
+    setAutomationEntry(searchParams.get("entry") === "automation");
     const threadId =
       searchParams.get("thread_id") ?? searchParams.get("conversation_id");
     conversationDetails.activate(threadId || lastChatView?.conversationId);
@@ -227,7 +224,11 @@ const PersistentChatHome: FC = () => {
     initialThreadId: lastChatView?.conversationId,
   });
 
-  const { isLoading: isLoadingAgents, agents } = usePublishedAgentList();
+  const blankRestoreId = lastChatView && !lastChatView.conversationId
+    ? Number(lastChatView.agentId)
+    : null;
+  const startupAgentId = deepLinkedAgentId ?? blankRestoreId;
+  const startupAgent = useQuery(publishedAgentForChatOptions(identity, startupAgentId));
 
   const handleAgentSelected = useCallback(
     async (agent: Agent) => {
@@ -246,37 +247,16 @@ const PersistentChatHome: FC = () => {
   );
 
   useEffect(() => {
-    const action = resolveAgentDeepLinkAction({
-      agentId: deepLinkedAgentId,
-      agents,
-      consumed: consumedDeepLinkRef.current,
-      isLoading: isLoadingAgents,
-      getAgentId: (agent) => Number((agent as { agent_id?: number }).agent_id),
-    });
-    if (action.action === "wait") return;
-    if (deepLinkedAgentId != null) {
-      consumedDeepLinkRef.current = true;
-    }
-    if (action.action === "select") {
-      handleAgentSelected(action.agent);
-    }
-  }, [agents, deepLinkedAgentId, handleAgentSelected, isLoadingAgents]);
+    if (deepLinkedAgentId == null || consumedDeepLinkRef.current || startupAgent.isLoading) return;
+    consumedDeepLinkRef.current = true;
+    if (startupAgent.data) void handleAgentSelected(startupAgent.data);
+  }, [deepLinkedAgentId, handleAgentSelected, startupAgent.data, startupAgent.isLoading]);
 
-  // A refresh in a brand-new conversation has no server-side conversation to
-  // restore; bring back a blank conversation of the same agent instead so the
-  // composer state (selected agent) survives the reload.
   useEffect(() => {
-    if (didRestoreLastAgentRef.current || isLoadingAgents) return;
+    if (blankRestoreId == null || didRestoreLastAgentRef.current || startupAgent.isLoading) return;
     didRestoreLastAgentRef.current = true;
-    // A saved conversation owns the restore; its metadata selects the agent.
-    if (!lastChatView || lastChatView.conversationId) return;
-    const agent = agents.find(
-      (candidate) => Number(candidate.id) === Number(lastChatView.agentId)
-    );
-    if (agent) {
-      void handleAgentSelected(agent);
-    }
-  }, [agents, isLoadingAgents, handleAgentSelected, lastChatView]);
+    if (startupAgent.data) void handleAgentSelected(startupAgent.data);
+  }, [blankRestoreId, handleAgentSelected, startupAgent.data, startupAgent.isLoading]);
 
   const handleBack = useCallback(() => {
     setSelectedAgent(null);
@@ -292,12 +272,13 @@ const PersistentChatHome: FC = () => {
         >
           <HomeContent
             conversationDetails={conversationDetails}
+            automationEntry={automationEntry}
             runtime={runtime}
             selectedAgent={selectedAgent}
             restoreViewTarget={restoreViewTarget}
             setSelectedAgent={setSelectedAgent}
-            isLoadingAgents={isLoadingAgents}
-            agents={agents}
+            isLoadingStartupAgent={restoreViewTarget === undefined || startupAgent.isLoading}
+            identity={identity}
             onAgentSelected={handleAgentSelected}
             onBack={handleBack}
             isDictationConfigured={isDictationConfigured(modelConfig?.stt)}
@@ -314,55 +295,33 @@ const PersistentChatHome: FC = () => {
  */
 const HomeContent: FC<{
   conversationDetails: ConversationDetailLoader;
+  automationEntry: boolean;
   runtime: AssistantRuntime;
   selectedAgent: Agent | null;
   restoreViewTarget: LastChatViewState | null | undefined;
-  setSelectedAgent: (agent: Agent | null) => void;
-  isLoadingAgents: boolean;
-  agents: Agent[];
+  setSelectedAgent: Dispatch<SetStateAction<Agent | null>>;
+  isLoadingStartupAgent: boolean;
+  identity: string;
   onAgentSelected: (agent: Agent) => Promise<void>;
   onBack: () => void;
   isDictationConfigured: boolean;
 }> = ({
   conversationDetails,
+  automationEntry,
   runtime,
   selectedAgent,
   restoreViewTarget,
   setSelectedAgent,
-  isLoadingAgents,
-  agents,
+  isLoadingStartupAgent,
+  identity,
   onAgentSelected,
   onBack,
   isDictationConfigured,
 }) => {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const bindModelThread = useBindConversationModelThread();
   const [chatMode, setChatMode] = useState<ChatMode>("execution");
-  const [knowledgeScope, setKnowledgeScope] =
-    useState<ConversationKnowledgeScope | null>(null);
-  const [knowledgePreview, setKnowledgePreview] =
-    useState<KnowledgeScopeEffectivePreview | null>(null);
-  const { enableAidpKnowledge } = useDeployment();
-  // Observe the composer's catalog updates without starting another list request.
-  const { dataUpdatedAt: knowledgeCatalogUpdatedAt } =
-    useComposerKnowledgeBases(false, enableAidpKnowledge);
-  const knowledgeCapabilityKey = JSON.stringify([
-    selectedAgent?.id,
-    selectedAgent?.current_version_no,
-    enableAidpKnowledge,
-    knowledgeCatalogUpdatedAt,
-  ]);
-  const [knowledgeCapabilityState, setKnowledgeCapabilityState] = useState<{
-    key: string;
-    value: KnowledgeCapabilities | null;
-  }>({ key: knowledgeCapabilityKey, value: null });
-  if (knowledgeCapabilityState.key !== knowledgeCapabilityKey) {
-    setKnowledgeCapabilityState({ key: knowledgeCapabilityKey, value: null });
-  }
-  const knowledgeCapabilities =
-    knowledgeCapabilityState?.key === knowledgeCapabilityKey
-      ? knowledgeCapabilityState.value
-      : null;
   const [runtimeMetadata, setRuntimeMetadata] = useState<
     Record<string, unknown>
   >({});
@@ -376,7 +335,7 @@ const HomeContent: FC<{
     Map<string, KnowledgeScopeEffectivePreview | null>
   >(new Map());
   // Skip resync during saves and discard reads started before a newer read or save.
-  const knowledgeScopeSavingRef = useRef(false);
+  const savingKnowledgeScopesRef = useRef(new Set<string>());
   const knowledgeScopeSyncRevisionRef = useRef(0);
 
   // All hooks must be called before any early returns
@@ -414,6 +373,7 @@ const HomeContent: FC<{
   //   2. Switching back and forth between threads keeps each thread bound to
   //      its own server-side conversation.
   const serverConversationIdsRef = useRef<Map<string, string>>(new Map());
+  const automationConversations = useRef(new Set<string>());
   const titleGuard = useRef(new ConversationTitleGuard());
   const [generatedTitles, setGeneratedTitles] = useState<Map<string, string>>(
     new Map()
@@ -432,6 +392,7 @@ const HomeContent: FC<{
         // Historical runs already use a server key and must not be rebound.
         if (initialQuestion !== undefined) {
           bindModelThread?.(threadId, numericId);
+          if (automationEntry) automationConversations.current.add(numericId);
         }
         map.set(threadId, numericId);
         cacheHistoricalChatMode(numericId, chatMode);
@@ -460,7 +421,7 @@ const HomeContent: FC<{
           });
       }
     },
-    [chatMode, bindModelThread]
+    [chatMode, bindModelThread, automationEntry]
   );
 
   const handleConversationRenamed = useCallback(
@@ -500,10 +461,21 @@ const HomeContent: FC<{
   // conversation), then fall back to the thread's `remoteId` (used when the
   // user opens an existing conversation from the sidebar), then finally the
   // local assistant-ui thread id as a temporary placeholder.
-  const activeConversationId =
-    serverConversationIdForActiveThread ??
-    activeThread?.remoteId ??
-    activeThreadId;
+  const activeRemoteId =
+    serverConversationIdForActiveThread ?? activeThread?.remoteId;
+  const activeConversationId = activeRemoteId ?? activeThreadId;
+  const knowledgeScopeKey = JSON.stringify([
+    activeThreadId,
+    activeConversationId,
+  ]);
+  const [knowledgeScope, setKnowledgeScope] = useConversationScopedState<
+    ConversationKnowledgeScope | null | undefined
+  >(knowledgeScopeKey, undefined);
+  const [knowledgePreview, setKnowledgePreview] =
+    useConversationScopedState<KnowledgeScopeEffectivePreview | null>(
+      knowledgeScopeKey,
+      null
+    );
   const restoredAgentId = restoreViewTarget?.agentId
     ? Number(restoreViewTarget.agentId)
     : restoreViewTarget?.conversationId &&
@@ -511,10 +483,17 @@ const HomeContent: FC<{
         activeAgentId != null
       ? Number(activeAgentId)
       : null;
-  const restoredSidebarAgent =
-    restoredAgentId && Number.isSafeInteger(restoredAgentId)
-      ? (agents.find((agent) => Number(agent.id) === restoredAgentId) ?? null)
-      : null;
+  const historyAgentId = activeAgentId == null ? restoredAgentId : Number(activeAgentId);
+  const knowledgeScopeReady =
+    knowledgeScope !== undefined &&
+    (historyAgentId == null || historyAgentId === Number(selectedAgent?.id));
+  const lookupAgentId = historyAgentId && Number.isSafeInteger(historyAgentId)
+    && historyAgentId > 0 && Number(selectedAgent?.id) !== historyAgentId
+    ? historyAgentId
+    : null;
+  const historyAgent = useQuery(publishedAgentForChatOptions(identity, lookupAgentId));
+  const restoredSidebarAgent = restoredAgentId === lookupAgentId ? historyAgent.data : null;
+  const isLoadingAgents = isLoadingStartupAgent || historyAgent.isLoading;
   const sidebarSelectedAgent = selectedAgent ?? restoredSidebarAgent;
   const [restoreFallbackReady, setRestoreFallbackReady] = useState(false);
   useEffect(() => {
@@ -544,48 +523,7 @@ const HomeContent: FC<{
     );
 
   useEffect(() => {
-    if (!selectedAgent?.id) {
-      return;
-    }
-
-    let cancelled = false;
-    const versionNo = selectedAgent.current_version_no;
-    void conversationService
-      .getKnowledgeCapabilities(Number(selectedAgent.id), versionNo)
-      .then((capabilities) => {
-        if (!cancelled) {
-          const matches =
-            capabilities?.agent_id === Number(selectedAgent.id) &&
-            (versionNo === undefined || capabilities.version_no === versionNo);
-          setKnowledgeCapabilityState({
-            key: knowledgeCapabilityKey,
-            value: matches ? capabilities : null,
-          });
-        }
-      })
-      .catch((error) => {
-        if (!cancelled)
-          setKnowledgeCapabilityState({
-            key: knowledgeCapabilityKey,
-            value: null,
-          });
-        log.error(
-          "[HomeContent] Failed to load knowledge capabilities:",
-          error
-        );
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedAgent, knowledgeCapabilityKey]);
-
-  useEffect(() => {
-    if (!activeThreadId) {
-      setKnowledgeScope(null);
-      setKnowledgePreview(null);
-      return;
-    }
+    if (!activeThreadId) return;
 
     const numericConversationId = Number(activeConversationId);
     if (
@@ -601,14 +539,12 @@ const HomeContent: FC<{
 
     let cancelled = false;
     const revision = ++knowledgeScopeSyncRevisionRef.current;
-    setKnowledgeScope(null);
-    setKnowledgePreview(null);
     void conversationDetails
       .load(String(numericConversationId))
       .then((conversation) => {
         if (
           cancelled ||
-          knowledgeScopeSavingRef.current ||
+          savingKnowledgeScopesRef.current.has(knowledgeScopeKey) ||
           revision !== knowledgeScopeSyncRevisionRef.current
         )
           return;
@@ -627,7 +563,14 @@ const HomeContent: FC<{
     return () => {
       cancelled = true;
     };
-  }, [activeConversationId, activeThreadId, conversationDetails]);
+  }, [
+    activeConversationId,
+    activeThreadId,
+    conversationDetails,
+    knowledgeScopeKey,
+    setKnowledgeScope,
+    setKnowledgePreview,
+  ]);
 
   // Resync the conversation's saved knowledge selection whenever the page
   // becomes visible again. Deletion cascades on the server, so a knowledge
@@ -637,7 +580,7 @@ const HomeContent: FC<{
     let cancelled = false;
     const resyncKnowledgeScope = () => {
       if (document.visibilityState !== "visible") return;
-      if (knowledgeScopeSavingRef.current) return;
+      if (savingKnowledgeScopesRef.current.has(knowledgeScopeKey)) return;
       const numericConversationId = Number(activeConversationId);
       if (
         !Number.isInteger(numericConversationId) ||
@@ -651,7 +594,7 @@ const HomeContent: FC<{
         .then((conversation) => {
           if (
             cancelled ||
-            knowledgeScopeSavingRef.current ||
+            savingKnowledgeScopesRef.current.has(knowledgeScopeKey) ||
             revision !== knowledgeScopeSyncRevisionRef.current
           ) {
             return;
@@ -673,7 +616,14 @@ const HomeContent: FC<{
       cancelled = true;
       document.removeEventListener("visibilitychange", resyncKnowledgeScope);
     };
-  }, [activeConversationId, activeThreadId, conversationDetails]);
+  }, [
+    activeConversationId,
+    activeThreadId,
+    conversationDetails,
+    knowledgeScopeKey,
+    setKnowledgeScope,
+    setKnowledgePreview,
+  ]);
 
   useEffect(() => {
     const numericConversationId = Number(activeConversationId);
@@ -761,7 +711,7 @@ const HomeContent: FC<{
       const numericConversationId = Number(activeConversationId);
       let nextPreview = preview ?? null;
       knowledgeScopeSyncRevisionRef.current += 1;
-      knowledgeScopeSavingRef.current = true;
+      savingKnowledgeScopesRef.current.add(knowledgeScopeKey);
       try {
         if (
           Number.isInteger(numericConversationId) &&
@@ -772,7 +722,7 @@ const HomeContent: FC<{
             scope
           );
           conversationDetails.invalidate(String(numericConversationId));
-          nextPreview = result.effective_preview;
+          nextPreview = result.effective_preview ?? nextPreview;
           showKnowledgeScopeWarnings(result.warnings);
         }
         if (activeThreadId) {
@@ -786,12 +736,15 @@ const HomeContent: FC<{
         message.error(t("chat.knowledgeScope.saveFailed"));
         throw error;
       } finally {
-        knowledgeScopeSavingRef.current = false;
+        savingKnowledgeScopesRef.current.delete(knowledgeScopeKey);
       }
     },
     [
       activeConversationId,
       activeThreadId,
+      knowledgeScopeKey,
+      setKnowledgeScope,
+      setKnowledgePreview,
       showKnowledgeScopeWarnings,
       t,
       conversationDetails,
@@ -806,7 +759,7 @@ const HomeContent: FC<{
       setKnowledgePreview(resolution.effective);
       showKnowledgeScopeWarnings(resolution.warnings);
     },
-    [activeThreadId, showKnowledgeScopeWarnings]
+    [activeThreadId, setKnowledgePreview, showKnowledgeScopeWarnings]
   );
 
   const handleChatModeChange = useCallback((mode: ChatMode) => {
@@ -814,6 +767,7 @@ const HomeContent: FC<{
   }, []);
 
   const shouldRestoreAgentRef = useRef(true);
+  const selectionRevisionRef = useRef(0);
   const previousActiveThreadIdRef = useRef(activeThreadId);
 
   useEffect(() => {
@@ -826,30 +780,40 @@ const HomeContent: FC<{
     previousActiveThreadIdRef.current = activeThreadId;
   }, [activeThreadId]);
 
-  // Resolve the selected conversation's agent from thread metadata.
+  // Restore from a thread change or newly available metadata. A card click
+  // can update the selected Agent before the runtime leaves the old thread.
+  const deletedHistoryMeta = useDeletedHistoryAgentMeta(queryClient, activeAgentId);
   useEffect(() => {
-    if (
-      !shouldRestoreAgentRef.current ||
-      !activeThreadId ||
-      agents.length === 0
-    )
-      return;
+    if (!shouldRestoreAgentRef.current || !activeThreadId) return;
 
     const agentId = activeAgentId;
     if (agentId === undefined || agentId === null) return;
 
-    const matchedAgent = agents.find((agent) => agent.id === String(agentId));
-    if (matchedAgent && matchedAgent.id !== selectedAgent?.id) {
-      log.log(
-        `[HomeContent] Thread changed to ${activeThreadId}, updating selectedAgent to: ${matchedAgent.display_name || matchedAgent.name}`
+    const matchedAgent = historyAgent.data?.id === String(agentId) ? historyAgent.data : null;
+    if (matchedAgent) {
+      setSelectedAgent((current) =>
+        current?.id === matchedAgent.id ? current : matchedAgent
       );
-      setSelectedAgent(matchedAgent);
+      return;
+    }
+    // A soft-deleted Agent is absent from the selectable list; restore its
+    // history read-only with a placeholder once the group cache confirms it.
+    if (deletedHistoryMeta?.agentDeleted) {
+      const placeholder = createDeletedAgentPlaceholder(
+        Number(agentId),
+        deletedHistoryMeta.agentName
+      );
+      setSelectedAgent((current) =>
+        current?.id === placeholder.id && isDeletedAgentSelection(current)
+          ? current
+          : placeholder
+      );
     }
   }, [
     activeThreadId,
     activeAgentId,
-    agents,
-    selectedAgent?.id,
+    historyAgent.data,
+    deletedHistoryMeta,
     setSelectedAgent,
   ]);
 
@@ -898,6 +862,10 @@ const HomeContent: FC<{
   // conversation_id returned in the response header, which we then reuse as
   // `threadId` for future runs in the same thread.
   useEffect(() => {
+    // The remote thread list also gives unsent drafts a synthetic remote ID.
+    const numericRemoteId = Number(activeRemoteId);
+    const hasServerConversation =
+      Number.isInteger(numericRemoteId) && numericRemoteId > 0;
     applyComposerRunConfig(runtime, activeThreadId, {
       ...(selectedAgent?.id ? { agentId: selectedAgent.id } : {}),
       ...(selectedAgent?.current_version_no
@@ -915,6 +883,10 @@ const HomeContent: FC<{
       onKnowledgeScopeResolved: handleKnowledgeScopeResolved,
       onGenerationStopped: handleGenerationStopped,
 
+      automationEntry:
+        automationEntry &&
+        (!hasServerConversation ||
+          automationConversations.current.has(String(numericRemoteId))),
       enablePlan: chatMode === "planning",
       ...(activeThreadId
         ? {
@@ -935,6 +907,8 @@ const HomeContent: FC<{
     selectedAgent,
     activeConversationId,
     activeThreadId,
+    activeRemoteId,
+    automationEntry,
     chatMode,
     knowledgeScope,
     runtimeMetadata,
@@ -978,12 +952,8 @@ const HomeContent: FC<{
     invalidateDetail: conversationDetails.invalidate,
   });
 
-  // Publish the server conversation id registry to the thread-list adapter so
-  // `generateTitle` can wait for the real backend id before issuing its
-  // request. Without this, a brand-new thread would forward an empty-string
-  // `remoteId` (placeholder from `initialize()`), which `Number("")` coerces
-  // to `0`, and the backend's `rename_conversation(0, ...)` would silently
-  // no-op via `WHERE conversation_id = 0`.
+  // Let adapter operations resolve the server ID for threads that still have
+  // their local draft ID in the runtime.
   useEffect(() => {
     setServerConversationIdState({
       idsRef: serverConversationIdsRef,
@@ -993,6 +963,7 @@ const HomeContent: FC<{
   }, [serverConversationIdsRef, activeThreadId]);
 
   const handleThreadBack = useCallback(async () => {
+    selectionRevisionRef.current += 1;
     shouldRestoreAgentRef.current = false;
     try {
       await runtime.threads.switchToNewThread();
@@ -1010,23 +981,17 @@ const HomeContent: FC<{
     onBack();
   }, [onBack]);
 
-  const recentAgentIds = useRecentAgentIds();
-  const { availableMainAgents } = usePublishedAgentList();
-
   const handleNewConversation = useCallback(async () => {
     shouldRestoreAgentRef.current = false;
     try {
       if (!selectedAgent) {
-        // On the landing there is no active conversation: enter a blank
-        // conversation of the agent the top-bar selector displays (the most
-        // recently used one).
-        const lastUsed = recentAgentIds
-          .map((id) =>
-            availableMainAgents.find((agent) => Number(agent.id) === id)
-          )
-          .find((agent) => agent !== undefined);
-        if (lastUsed) {
-          setSelectedAgent(lastUsed);
+        const { items } = await fetchAgentDiscoveryPage({
+          tab: "recent", page: 1, pageSize: 1, agentIds: readSessionRecentAgentIds(),
+        });
+        const first = items[0];
+        if (first) {
+          const agent = await queryClient.fetchQuery(publishedAgentForChatOptions(identity, first.agent_id));
+          if (agent) setSelectedAgent(agent);
         }
       }
       await runtime.threads.switchToNewThread();
@@ -1034,37 +999,53 @@ const HomeContent: FC<{
     } catch (error) {
       log.error("[HomeContent] Failed to start a new conversation:", error);
     }
-  }, [
-    runtime,
-    selectedAgent,
-    recentAgentIds,
-    availableMainAgents,
-    setSelectedAgent,
-  ]);
+  }, [identity, queryClient, runtime, selectedAgent, setSelectedAgent]);
 
   const handleHistoryAgentSelected = useCallback(
-    (agentId: number) => {
+    (agentId: number, meta?: HistoryAgentSelectionMeta) => {
+      selectionRevisionRef.current += 1;
       shouldRestoreAgentRef.current = true;
-      const agent = agents.find(
-        (candidate) => Number(candidate.id) === agentId
-      );
-      if (agent) setSelectedAgent(agent);
+      // The history group carries the deletion flag; fall back to the cached
+      // groups for callers (legacy list) that pass only the id.
+      const effectiveMeta = meta?.agentDeleted
+        ? meta
+        : findCachedHistoryAgentMeta(queryClient, agentId);
+      if (effectiveMeta?.agentDeleted) {
+        setSelectedAgent(createDeletedAgentPlaceholder(agentId, effectiveMeta.agentName));
+        return;
+      }
+      const cached = queryClient.getQueryData(publishedAgentForChatOptions(identity, agentId).queryKey);
+      if (cached) setSelectedAgent(cached);
     },
-    [agents, setSelectedAgent]
+    [identity, queryClient, setSelectedAgent]
   );
 
   const handleAgentSelectedFromLanding = useCallback(
-    async (agent: Agent) => {
-      shouldRestoreAgentRef.current = true;
-      await onAgentSelected(agent);
+    async (card: Agent) => {
+      const revision = ++selectionRevisionRef.current;
+      try {
+        const agent = await queryClient.fetchQuery(
+          publishedAgentForChatOptions(identity, Number(card.id))
+        );
+        if (revision !== selectionRevisionRef.current) return;
+        if (agent) {
+          shouldRestoreAgentRef.current = false;
+          await onAgentSelected(agent);
+          return;
+        }
+      } catch (error) {
+        if (revision !== selectionRevisionRef.current) return;
+        log.error("[HomeContent] Failed to load a published Agent:", error);
+      }
+      message.error(t("chatInterface.errorFetchingConversationDetailsError"));
     },
-    [onAgentSelected]
+    [identity, onAgentSelected, queryClient, t]
   );
 
   const handleAgentSwitched = useCallback(
     async (agent: Agent) => {
       try {
-        shouldRestoreAgentRef.current = true;
+        shouldRestoreAgentRef.current = false;
         await startAgentConversation(runtime, Number(agent.id));
         setSelectedAgent(agent);
       } catch (error) {
@@ -1104,7 +1085,12 @@ const HomeContent: FC<{
       <div className="flex min-h-0 flex-1 min-w-0 flex-col">
         <ConversationLoadingBoundary loading={!ready}>
           <Chat
-            readOnly={!ready}
+            readOnly={!ready || isDeletedAgentSelection(selectedAgent)}
+            readOnlyReason={
+              isDeletedAgentSelection(selectedAgent)
+                ? t("chatInterface.deletedAgentReadOnly")
+                : undefined
+            }
             newChatDesign
             generatedTitle={
               activeThreadId ? generatedTitles.get(activeThreadId) : undefined
@@ -1120,16 +1106,12 @@ const HomeContent: FC<{
             onBack={handleThreadBack}
             chatMode={chatMode}
             onChatModeChange={handleChatModeChange}
-            composerTools={
-              <>
-                <ComposerAttachment />
-                <ComposerDictation configured={isDictationConfigured} />
-              </>
-            }
+            inputTools={{ attachments: true, dictationConfigured: isDictationConfigured }}
             knowledgeScope={knowledgeScope}
             knowledgePreview={knowledgePreview}
-            knowledgeCapabilities={knowledgeCapabilities}
-            onKnowledgeScopeChange={handleKnowledgeScopeChange}
+            onKnowledgeScopeChange={
+              knowledgeScopeReady ? handleKnowledgeScopeChange : undefined
+            }
             runtimeMetadata={runtimeMetadata}
             onRuntimeMetadataChange={handleRuntimeMetadataChange}
           />

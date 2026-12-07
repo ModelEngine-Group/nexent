@@ -396,6 +396,22 @@ def test_run_chat_success():
         assert resp.status_code == 200
 
 
+def test_run_chat_replay_cursor_uses_read_only_route():
+    cursor = "execution:41:2:3"
+    context = MagicMock()
+    with patch("management.api.northbound._get_northbound_context", AsyncMock(return_value=context)), \
+            patch("management.api.northbound.start_streaming_chat", new_callable=AsyncMock) as start, \
+            patch("management.api.northbound.resume_streaming_chat", new_callable=AsyncMock) as resume:
+        resume.return_value = {"status": "resumed"}
+        response = client.post("/nb/v1/chat/run", json={
+            "agent_name": "general-assistant", "query": "ignored", "conversation_id": 123, "replay_cursor": cursor,
+        }, headers=_build_headers())
+
+    assert response.status_code == 200
+    resume.assert_awaited_once_with(context, 123, cursor)
+    start.assert_not_awaited()
+
+
 def test_run_chat_limit_exceeded():
     """Test run chat returns 429 when limit exceeded."""
     with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
@@ -531,6 +547,19 @@ def test_stop_chat_success():
         )
 
         assert resp.status_code == 200
+
+
+def test_stop_chat_reports_unreleased_conversation():
+    from contracts.errors.exceptions import NorthboundStopInProgressError
+
+    with patch("management.api.northbound._get_northbound_context", new_callable=AsyncMock), patch(
+        "management.api.northbound.stop_chat", new_callable=AsyncMock, side_effect=NorthboundStopInProgressError(),
+    ):
+        response = client.get("/nb/v1/chat/stop/123", headers=_build_headers())
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "NORTHBOUND_STOP_IN_PROGRESS"
+    assert response.headers["Retry-After"] == "1"
 
 
 def test_stop_chat_preserves_runtime_error_response():
@@ -1646,6 +1675,12 @@ def test_file_fetch_rejects_invalid_urls(url, expected_status):
     assert response.status_code == expected_status
 
 
+_SIGNED_STORAGE_URL = (
+    "https://storage/file?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=fixture%2F20261127%2Fus-east-1%2Fs3%2Faws4_request"
+    "&X-Amz-Date=20261127T000000Z&X-Amz-Expires=300&X-Amz-SignedHeaders=host&X-Amz-Signature=fixture"
+)
+
+
 def test_file_fetch_returns_bad_gateway_for_storage_status():
     response = MagicMock(status_code=404)
     response.headers = {}
@@ -1653,7 +1688,7 @@ def test_file_fetch_returns_bad_gateway_for_storage_status():
         client_cls.return_value.__aenter__ = AsyncMock(return_value=client_cls.return_value)
         client_cls.return_value.__aexit__ = AsyncMock(return_value=None)
         client_cls.return_value.get = AsyncMock(return_value=response)
-        result = client.get("/nb/v1/file/fetch", params={"presigned_url": "https://storage/file"})
+        result = client.get("/nb/v1/file/fetch", params={"presigned_url": _SIGNED_STORAGE_URL})
 
     assert result.status_code == 502
 
@@ -1664,7 +1699,7 @@ def test_file_fetch_maps_http_client_errors(error):
         client_cls.return_value.__aenter__ = AsyncMock(return_value=client_cls.return_value)
         client_cls.return_value.__aexit__ = AsyncMock(return_value=None)
         client_cls.return_value.get = AsyncMock(side_effect=error)
-        result = client.get("/nb/v1/file/fetch", params={"presigned_url": "https://storage/file"})
+        result = client.get("/nb/v1/file/fetch", params={"presigned_url": _SIGNED_STORAGE_URL})
 
     assert result.status_code == (504 if isinstance(error, httpx.TimeoutException) else 502)
 
@@ -1683,7 +1718,7 @@ def test_file_fetch_streams_content_and_uses_content_disposition_filename():
         client_cls.return_value.__aenter__ = AsyncMock(return_value=client_cls.return_value)
         client_cls.return_value.__aexit__ = AsyncMock(return_value=None)
         client_cls.return_value.get = AsyncMock(return_value=response)
-        result = client.get("/nb/v1/file/fetch", params={"presigned_url": "https://storage/file"})
+        result = client.get("/nb/v1/file/fetch", params={"presigned_url": _SIGNED_STORAGE_URL})
 
     assert result.status_code == 200
     assert result.content == b"file content"

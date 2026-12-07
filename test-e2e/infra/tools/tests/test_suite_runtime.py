@@ -104,28 +104,67 @@ class SuiteTests(unittest.TestCase):
             self.assertTrue(summary["execution_complete"])
 
     def test_case_local_timeout_overrides_machine_default(self):
-        with tempfile.TemporaryDirectory() as root:
-            home = Path(root)
-            records = [{"case_id": "SYNTHETIC-D5-TIMEOUT", "stage": "D5", "status": "active",
-                        "execution": {"test": True, "timeout_seconds": 4800}}]
-            observed = []
+        samples = [
+            ("D4", {}, 1800, 660),
+            ("D4", {}, 400, 460),
+            ("D4", {"timeout_seconds": 900}, 1800, 960),
+            ("D5", {"timeout_seconds": 4800}, 1800, 4800),
+        ]
+        for stage, execution, default, expected in samples:
+            with self.subTest(stage=stage, execution=execution, default=default), tempfile.TemporaryDirectory() as root:
+                home = Path(root)
+                case_id = f"SYNTHETIC-{stage}-TIMEOUT"
+                records = [{"case_id": case_id, "stage": stage, "status": "active",
+                            "execution": {"test": True, **execution}}]
+                observed = []
 
-            def command_result(command, cwd, env, log, timeout):
-                if "--batch-dir" in command:
-                    observed.append(timeout)
-                    batch = Path(command[command.index("--batch-dir") + 1])
-                    save(batch / "cases/SYNTHETIC-D5-TIMEOUT/receipt.json", {
-                        "case_id": "SYNTHETIC-D5-TIMEOUT", "stage": "D5", "result": "PASS", "cleanup_exit_code": 0})
+                def command_result(command, cwd, env, log, timeout):
+                    if "--batch-dir" in command:
+                        observed.append(timeout)
+                        batch = Path(command[command.index("--batch-dir") + 1])
+                        save(batch / "cases" / case_id / "receipt.json", {
+                            "case_id": case_id, "stage": stage, "result": "PASS", "cleanup_exit_code": 0})
+                    return 0
+
+                with patch.object(suite, "machine_environment", return_value=dict(os.environ)), \
+                        patch.object(suite, "fingerprint", return_value={"head": "test"}), \
+                        patch.object(suite, "static_requirements", return_value=set()), \
+                        patch.object(suite, "static_inventory", return_value=[]), \
+                        patch.object(suite, "logged", side_effect=command_result):
+                    self.assertEqual(suite.execute(home, home, records,
+                                                   {"hooks": {}, "case_timeout_seconds": default}), 0)
+                self.assertEqual(observed, [expected])
+
+    def test_tfp_controller_cleans_registered_case_assets_after_worker_timeout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            directory = home / "runs/repository-daily/test-tfp"
+            case_id = "TFP-D3-001"
+            case_dir = directory / "cases" / case_id
+            records = [{"case_id": case_id, "stage": "D3", "status": "active", "execution": {"test": True}}]
+
+            def execute(command, cwd, env, log, timeout):
+                if "--case" in command:
+                    self.assertEqual(env["NEXENT_CASE_DEPLOYMENT_PROFILE"], "tfp")
+                    save(case_dir / "runtime/resolved-assets.yaml", {"assets": {}})
+                    return 124
+                if "shared.asset_cleanup" in command:
+                    self.assertEqual(env["RESULT_DIR"], str(case_dir))
+                    self.assertIn("--force", command)
+                    (case_dir / "runtime/cleanup-results.jsonl").write_text('{"result":"DELETED"}\n', encoding="utf-8")
                 return 0
 
-            with patch.object(suite, "machine_environment", return_value=dict(os.environ)), \
-                    patch.object(suite, "fingerprint", return_value={"head": "test"}), \
-                    patch.object(suite, "static_requirements", return_value=set()), \
-                    patch.object(suite, "static_inventory", return_value=[]), \
-                    patch.object(suite, "logged", side_effect=command_result):
-                self.assertEqual(suite.execute(home, home, records,
-                                               {"hooks": {}, "case_timeout_seconds": 1800}), 0)
-            self.assertEqual(observed, [4800])
+            with (patch.object(suite, "machine_environment", return_value={}),
+                  patch.object(suite, "fingerprint", return_value={"head": "test"}),
+                  patch.object(suite, "static_requirements", return_value=set()),
+                  patch.object(suite, "static_inventory", return_value=[]),
+                  patch.object(suite, "runtime_blocks", return_value={}),
+                  patch.object(suite, "logged", side_effect=execute)):
+                settings = {"hooks": {}, "case_timeout_seconds": 20, "command_timeout_seconds": 120}
+                self.assertEqual(suite._execute(home, home, records, settings, directory=directory, deployment_profile="tfp"), 1)
+            self.assertTrue((case_dir / "runtime/cleanup-results.jsonl").is_file())
+            summary = json.loads((directory / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["counts"], {"TIMEOUT": 1})
 
     def test_notification_refuses_nonterminal(self):
         with tempfile.TemporaryDirectory() as root:
@@ -207,7 +246,9 @@ class SuiteTests(unittest.TestCase):
             with patch.object(suite, "machine_environment", return_value={}), patch.object(suite, "run_one") as run:
                 suite.worker(Path(root), Path(root), record, directory, {})
                 run.assert_not_called()
-                self.assertEqual(json.loads((directory / "receipt.json").read_text())["result"], "BLOCKED")
+                receipt = json.loads((directory / "receipt.json").read_text())
+                self.assertEqual(receipt["result"], "BLOCKED")
+                self.assertEqual(receipt["blocked_phase"], "CASE_PREPARATION")
 
     def test_preparation_needs_no_hash_approval(self):
         for implementation_hash in ("sha256:" + "a" * 64, "sha256:" + "b" * 64):
@@ -257,6 +298,8 @@ class SuiteTests(unittest.TestCase):
 
             def run(record, repo, home, env, *, result_dir, enforce_timeout):
                 self.assertFalse(enforce_timeout)
+                self.assertGreater(int(env["D4_CASE_TIMEOUT_MS"]), 0)
+                self.assertLessEqual(int(env["D4_CASE_TIMEOUT_MS"]), 600_000)
                 events.append("test")
                 self.assertEqual(env["NEXENT_D4_CHAT_AGENT"], "owned-agent")
                 self.assertEqual(result_dir, directory)
@@ -267,7 +310,7 @@ class SuiteTests(unittest.TestCase):
                  patch.object(suite, "logged", side_effect=command), \
                  patch.object(suite, "run_one", side_effect=run):
                 self.assertEqual(suite.worker(Path(root), Path(root), record, directory,
-                                             {"command_timeout_seconds": 10}), 0)
+                                             {"command_timeout_seconds": 10, "case_timeout_seconds": 1800}), 0)
             self.assertEqual(events, ["services-start", "prepare-anchors", "prepare-basic_agent",
                                       "prepare-special", "prepare-d4", "test", "cleanup", "services-stop"])
 
@@ -312,7 +355,7 @@ class SuiteTests(unittest.TestCase):
                     patch.object(suite, "run_one", side_effect=run), \
                     patch.object(suite, "logged", return_value=0):
                 self.assertEqual(suite.worker(Path(root), Path(root), record, directory,
-                                               {"command_timeout_seconds": 10}), 1)
+                                               {"command_timeout_seconds": 10, "case_timeout_seconds": 1800}), 1)
             receipt = json.loads((directory / "receipt.json").read_text(encoding="utf-8"))
             self.assertEqual(receipt["result"], "CLEANUP_FAILED")
             self.assertEqual(receipt["test_result"], "AUTOMATION_ERROR")
@@ -396,6 +439,64 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(summary["counts"], {"BLOCKED": 1})
             self.assertTrue(summary["execution_complete"])
             self.assertEqual(json.loads((batch / "d0/static-assets.json").read_text())["assets"][0]["destination"], "MISSING")
+            diagnostic = json.loads((batch / "cases/A-001/block-diagnostic.json").read_text())
+            self.assertEqual(diagnostic["phase"], "STATIC_ASSET_PREFLIGHT")
+            self.assertFalse(diagnostic["worker_started"])
+            self.assertIn("AUD-001", diagnostic["reason"])
+            self.assertIn("d0/static-assets.json", diagnostic["related_records"])
+
+    def test_blocked_case_receipts_reach_the_same_batch_journal(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root)
+            directory = home / "batch"
+            records = [
+                {"case_id": "P-001", "stage": "D3", "status": "blocked", "automation": "automated", "execution": None},
+                {"case_id": "P-002", "stage": "D3", "status": "active", "automation": "manual", "execution": None},
+                {"case_id": "P-003", "stage": "D3", "status": "active", "execution": {"test": True}},
+                {"case_id": "P-004", "stage": "D3", "status": "retired", "execution": None},
+            ]
+            definition = home / "test-e2e/cases/P-001/case.yaml"
+            definition.parent.mkdir(parents=True)
+            definition.write_text("case:\n  source:\n    blocked_reason: Missing fixture with demo-secret\n")
+            notifications = []
+
+            def command_result(command, cwd, env, log, timeout):
+                if "--case" in command:
+                    self.assertEqual(command[command.index("--case") + 1], "P-003")
+                    case_dir = directory / "cases/P-003"
+                    save(case_dir / "runtime/preparation-failure.json", {"result": "BLOCKED_BY_DEPENDENCY"})
+                    save(case_dir / "receipt.json", {"case_id": "P-003", "stage": "D3",
+                         "result": "BLOCKED_BY_DEPENDENCY", "reason": "Dependency unavailable",
+                         "blocked_phase": "CASE_PREPARATION"})
+                    return 1
+                return 0
+
+            def on_result(row):
+                if row["result"] in suite.BLOCKED_RESULTS:
+                    receipt = f"cases/{row['case_id']}/block-diagnostic.json"
+                    self.assertIn(receipt, row["evidence"])
+                    notifications.append(json.loads((directory / receipt).read_text()))
+
+            with patch.object(suite, "machine_environment", return_value={"DEMO_TOKEN": "demo-secret"}), \
+                 patch.object(suite, "fingerprint", return_value={"head": "test"}), \
+                 patch.object(suite, "static_requirements", return_value=set()), \
+                 patch.object(suite, "static_inventory", return_value=[]), \
+                 patch.object(suite, "logged", side_effect=command_result):
+                self.assertEqual(suite._execute(home, home, records, {"case_timeout_seconds": 10},
+                                               directory=directory, on_result=on_result), 1)
+            planned, manual, preparation = notifications
+            self.assertEqual(planned["phase"], "CASE_PLAN")
+            self.assertEqual(planned["related_records"], ["plan.json"])
+            self.assertIn("Missing fixture with [REDACTED]", planned["reason"])
+            self.assertFalse(planned["worker_started"])
+            self.assertIn("Manual case", manual["reason"])
+            self.assertEqual(preparation["phase"], "CASE_PREPARATION")
+            self.assertTrue(preparation["worker_started"])
+            self.assertIn("cases/P-003/runtime/preparation-failure.json", preparation["related_records"])
+            self.assertFalse((directory / "cases/P-004").exists())
+            journal = [json.loads(row) for row in (directory / "results.journal.jsonl").read_text().splitlines()]
+            self.assertEqual([row["result"] for row in journal],
+                             ["BLOCKED", "BLOCKED", "BLOCKED_BY_DEPENDENCY", "RETIRED"])
 
 
 if __name__ == "__main__":

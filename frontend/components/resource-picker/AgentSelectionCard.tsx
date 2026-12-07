@@ -64,7 +64,9 @@ export function AgentSelectionCard({
   refreshKey,
   assignments,
   disabledReason,
+  versionDetails,
   actions,
+  compact = false,
 }: {
   item: AgentCardItem;
   selected: boolean;
@@ -74,7 +76,9 @@ export function AgentSelectionCard({
   refreshKey?: number;
   assignments?: TagAssignmentValue[];
   disabledReason?: string;
+  versionDetails?: ReactNode;
   actions?: ReactNode;
+  compact?: boolean;
 }) {
   const { t } = useTranslation("common");
   const reasonId = useId();
@@ -89,6 +93,24 @@ export function AgentSelectionCard({
           "aria-hidden": true,
         })
       : icon;
+  const tags = item.tagResourceId ? (
+    <ResourceAssignedTags
+      resourceType="agent"
+      resourceId={item.tagResourceId}
+      tags={item.tags}
+      refreshKey={refreshKey}
+      assignments={assignments}
+    />
+  ) : (
+    item.tags?.map((tag) => (
+      <span
+        key={tag}
+        className="rounded bg-muted px-1.5 text-xs text-muted-foreground"
+      >
+        {tag}
+      </span>
+    ))
+  );
   return (
     <div
       data-resource-agent-card
@@ -113,14 +135,15 @@ export function AgentSelectionCard({
       }}
       className={cn(
         styles.agentCard,
+        compact ? styles.agentCardCompact : "bg-white",
         !disabled &&
-          "cursor-pointer hover:!shadow-[inset_0_0_0_1px_#0067d1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
-        selected ? styles.agentCardSelected : "bg-white",
+          "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+        !compact && !disabled && "hover:!shadow-[inset_0_0_0_1px_#0067d1]",
         disabled && "cursor-not-allowed opacity-50"
       )}
     >
       <div
-        className="absolute right-6 top-7"
+        className={cn("absolute", compact ? "right-4 top-4" : "right-6 top-7")}
         onClick={(event) => event.stopPropagation()}
       >
         <CheckMark
@@ -133,7 +156,7 @@ export function AgentSelectionCard({
       <div className="flex min-h-10 shrink-0 items-start gap-3 pr-6">
         <Avatar
           shape="square"
-          size={40}
+          size={compact ? 48 : 40}
           src={iconSource}
           onError={() => {
             setFailedIconSource(item.iconUrl);
@@ -146,58 +169,59 @@ export function AgentSelectionCard({
           )}
         />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="min-w-0 truncate text-[16px] font-medium leading-[24px] text-[#191919]">
+          <span
+            className={cn(
+              "min-w-0 truncate font-medium text-[#191919]",
+              compact ? "text-sm leading-5" : "text-[16px] leading-[24px]"
+            )}
+          >
             {item.name}
           </span>
-          {item.version && (
-            <span
-              className={styles.agentVersion}
-              title={`${t("agent.version")}: ${item.version}`}
-            >
-              {t("agent.version")}: {item.version}
-            </span>
-          )}
+          {versionDetails ??
+            (item.version && (
+              <span
+                className={styles.agentVersion}
+                title={`${t("agent.version")}: ${item.version}`}
+              >
+                {t("agent.version")}: {item.version}
+              </span>
+            ))}
         </div>
       </div>
       <p className="line-clamp-2 h-[42px] shrink-0 text-[12px] font-normal leading-[20px] text-[#777777]">
         {item.description}
       </p>
-      <div className="flex flex-wrap items-center gap-1">
-        {item.tagResourceId ? (
-          <ResourceAssignedTags
-            resourceType="agent"
-            resourceId={item.tagResourceId}
-            tags={item.tags}
-            refreshKey={refreshKey}
-            assignments={assignments}
-          />
-        ) : (
-          <div className="flex flex-wrap gap-1">
-            {item.tags?.map((tag) => (
-              <span
-                key={tag}
-                className="rounded bg-muted px-1.5 text-xs text-muted-foreground"
-              >
-                {tag}
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
+      {!compact && (
+        <div className="flex flex-wrap items-center gap-1">{tags}</div>
+      )}
       {disabledReason && (
         <p id={reasonId} className="text-xs text-destructive">
           {disabledReason}
         </p>
       )}
-      <div className={styles.agentMetadata}>
-        {item.updatedAt && (
+      <div
+        className={
+          compact
+            ? "mt-auto flex min-h-5 items-center gap-2"
+            : styles.agentMetadata
+        }
+      >
+        {compact && (
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            {tags}
+          </div>
+        )}
+        {!compact && item.updatedAt && (
           <span className={styles.agentUpdatedAt}>
             <Clock size={14} className="shrink-0" />
             {t("agentConfig.list.updatedAt", { date: item.updatedAt })}
           </span>
         )}
         {actions && (
-          <div className="ml-auto" onClick={(event) => event.stopPropagation()}>
+          <div
+            className={cn("ml-auto", compact && "shrink-0")}
+            onClick={(event) => event.stopPropagation()}
+          >
             {actions}
           </div>
         )}

@@ -11,6 +11,13 @@ feature:
   - rule_id: AOS-TRANSPORT-RULE-01
     description: Accept a service principal only with the matching audience, operation,
       and exact signed request body; retain streaming compatibility.
+  - rule_id: AOS-TRANSPORT-RULE-02
+    description: Northbound stop confirms release of the targeted run's Runtime execution
+      and Management admission before returning success. A bounded wait returns an
+      explicit conflict when release is still pending.
+  - rule_id: AOS-TRANSPORT-RULE-03
+    description: The Agent execution query preserves the full user body and all collected authorized attachment
+      descriptions in their existing order, up to the attachment count limit.
   required_test_stages:
   - D3
   source:

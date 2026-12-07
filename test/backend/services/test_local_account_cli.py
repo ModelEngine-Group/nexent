@@ -17,7 +17,9 @@ from management.utils.account_passwords import verify_password
 @pytest.fixture
 def store(mocker):
     session = MagicMock()
+    # SU-membership preflight (uses .first()) — no existing SU
     session.execute.return_value.first.return_value = None
+    # Account-has-memberships check (uses .scalars().all()) — below in-place
     session.execute.return_value.scalars.return_value.all.return_value = [SimpleNamespace(user_role="SU", roles=["SU"])]
     mocker.patch("infrastructure.rdb.client.get_db_session", return_value=nullcontext(session))
     lock = mocker.patch("management.db.identity.account.lock_account_keys")
@@ -25,7 +27,14 @@ def store(mocker):
     create = mocker.patch("management.db.identity.account.create_account", return_value={"user_id": "new-su"})
     member = mocker.patch("management.db.identity.user_tenant.insert_user_tenant")
     configuration = mocker.patch("management.cli.account.load_system_configuration")
-    return SimpleNamespace(configuration=configuration, session=session, lock=lock, lookup=lookup, create=create, member=member)
+    return SimpleNamespace(
+        configuration=configuration,
+        session=session,
+        lock=lock,
+        lookup=lookup,
+        create=create,
+        member=member,
+    )
 
 
 def test_bootstrap_creates_identity_and_su_membership_in_one_transaction(store):
@@ -36,7 +45,14 @@ def test_bootstrap_creates_identity_and_su_membership_in_one_transaction(store):
     assert email == "suadmin@example.com"
     assert verify_password("Password123", encoded)
     assert store.create.call_args.kwargs["db_session"] is store.session
-    store.member.assert_called_once_with("new-su", "", "SU", email, created_by="system", db_session=store.session)
+    # The SU is platform-scoped and must not join any business tenant, so no
+    # tenant cascade can select its membership.
+    store.member.assert_called_once_with(
+        "new-su", "", "SU", email,
+        created_by="system", db_session=store.session,
+    )
+    # Bootstrap provisions no tenant of its own.
+    store.session.add.assert_not_called()
 
 
 def test_bootstrap_configuration_failure_prevents_account_writes(store):
@@ -57,10 +73,10 @@ def test_existing_su_is_idempotent_without_password_work(store, check_only):
     store.member.assert_not_called()
 
 
-@pytest.mark.parametrize("flag,roles", [("Y", ["SU"]), ("N", []), ("N", ["SU", "USER"])])
+@pytest.mark.parametrize("flag,roles", [("Y", ("SU",)), ("N", ()), ("N", ("SU", "USER"))])
 def test_unavailable_or_non_su_identity_cannot_be_promoted(store, flag, roles):
     store.lookup.return_value = {"user_id": "original", "delete_flag": flag}
-    store.session.execute.return_value.scalars.return_value.all.return_value = [SimpleNamespace(user_role=r, roles=[r]) for r in roles]
+    store.session.execute.return_value.scalars.return_value.all.return_value = [SimpleNamespace(roles=list(roles)) for _ in roles] or [SimpleNamespace(roles=[])]
     with pytest.raises(AccountConflictError, match="unavailable or non-SU"):
         cli.bootstrap_super_admin("su@example.com", "Password123")
     store.create.assert_not_called()

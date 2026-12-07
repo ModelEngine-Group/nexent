@@ -2,17 +2,27 @@
 
 import { expect, Page, type Download, type Locator, type Response } from "playwright/test";
 import { appPath } from "../runner/runtime-config";
+import { assertSuccessfulRunStream } from "../runner/generation-progress";
+
+export function publishedVersionPattern(versionName: string, prefix = ""): RegExp {
+  const literal = versionName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${prefix}v[1-9]\\d* · ${literal}$`);
+}
 
 export class AgentPage {
   constructor(readonly page: Page) {}
 
+  createButton(): Locator {
+    return this.page.getByRole("button", { name: /^(新建|新建智能体|创建智能体)$/ }).first();
+  }
+
   async open(): Promise<void> {
     await this.page.goto(appPath("/agents"), { waitUntil: "domcontentloaded" });
-    await expect(this.page.getByRole("button", { name: /^(新建|新建智能体|创建智能体)$/ }).first()).toBeVisible();
+    await expect(this.createButton()).toBeVisible();
   }
 
   async create(displayName: string, variableName: string): Promise<number> {
-    await this.page.getByRole("button", { name: /^(新建|新建智能体|创建智能体)$/ }).first().click();
+    await this.createButton().click();
     const modal = this.page.getByRole("dialog", { name: "创建智能体" });
     const nameInput = modal.getByRole("textbox");
     await expect(nameInput).toHaveCount(1);
@@ -64,15 +74,11 @@ export class AgentPage {
     await this.open();
     const search = this.page.getByPlaceholder("按名称、描述或标签搜索", { exact: true });
     await search.fill(displayName);
-    // Scope the menu to the exact owned Agent card before opening its editor.
-    const card = this.page
-      .getByRole("button", { name: displayName, exact: true })
-      .locator("xpath=ancestor::article[1]");
+    const card = this.page.getByTestId("agent-card-body").and(
+      this.page.getByRole("button", { name: displayName, exact: true }),
+    );
     await expect(card).toHaveCount(1);
-    await card.hover();
-    await card.getByRole("button", { name: "更多操作", exact: true }).click();
-    await this.page.getByRole("menuitem", { name: "配置", exact: true }).click();
-    // The configure action routes to the agent's own editor page.
+    await card.click();
     await expect(this.page).toHaveURL(/\/agents\/\d+/);
     await expect(this.page.getByPlaceholder("请输入智能体名称", { exact: true })).toHaveValue(displayName);
     await expect(this.page.getByText("模型与提示词", { exact: true }).first()).toBeVisible();
@@ -412,7 +418,17 @@ export class AgentPage {
       const payload = await persisted.json();
       expect((payload.data || payload).tools.some((tool: any) => Number(tool.tool_id || tool.id) === expectedToolId)).toBe(true);
     }
-    await expect(this.page.getByText(toolName, { exact: true }).first()).toBeVisible();
+    if (serviceName) {
+      const service = this.page.getByTestId(`agent-selected-mcp-service-${serviceName}`);
+      const selector = service.getByRole("button", { name: `选择 ${serviceName} 的工具`, exact: true });
+      await expect(selector).toBeVisible();
+      await selector.click();
+      const selectedTool = this.page.getByRole("checkbox", { name: toolName, exact: true });
+      await expect(selectedTool).toBeVisible();
+      await expect(selectedTool).toBeChecked();
+    } else {
+      await expect(this.page.getByText(toolName, { exact: true }).first()).toBeVisible();
+    }
   }
 
   async bindSkill(skillName: string): Promise<void> {
@@ -542,6 +558,8 @@ export class AgentPage {
       { timeout: 3000 }).not.toBe("").catch(() => undefined);
     const answer = (await responseText.allTextContents()).join("\n").trim();
     if (!answer || (expectedMarker && !answer.includes(expectedMarker))) {
+      const body = await stream.text().catch(() => "");
+      assertSuccessfulRunStream(body, "Agent Debug");
       const error = new Error(!answer ? "agent debug completed without a rendered response"
         : `completed agent debug response omitted required marker ${expectedMarker}`);
       error.name = "ProductFailure"; // Business outcome, not a product/root-cause attribution.
@@ -760,30 +778,44 @@ export class AgentPage {
       await expect(this.page.getByRole("button", { name: "智能体发布", exact: true })).toHaveAttribute("aria-pressed", "true");
       await expect(this.page.getByTestId("agent-publication-content")).toBeVisible();
     }
-    // Publish may return to the warehouse. Resume the same owned Agent's
-    // editor before checking the current-version tag and editing its Draft.
+    // Publish may return to the warehouse. Resume the owned Agent editor
+    // before checking the current published version and editing its Draft.
     if (new URL(this.page.url()).pathname !== new URL(editorUrl).pathname) {
       await this.page.goto(editorUrl, { waitUntil: "domcontentloaded" });
       await this.dismissCreationGuidance();
     }
-    await expect(this.page.getByText(versionName, { exact: true }).first()).toBeVisible();
+    await this.expectCurrentVersion(versionName);
   }
 
-  async openVersionManage(versionName: string): Promise<void> {
-    const tag = this.page.getByText(versionName, { exact: true }).first();
-    await expect(tag).toBeVisible();
-    await tag.click();
-    await expect(this.page.getByRole("heading", { name: "版本管理", exact: true })).toBeVisible();
+  private versionManageButton(): Locator {
+    return this.page.getByTestId("agent-config-header")
+      .getByRole("button", { name: "版本管理", exact: true });
+  }
+
+  async expectCurrentVersion(versionName: string): Promise<void> {
+    await this.versionManageButton().hover();
+    await expect(this.page.getByRole("tooltip").filter({ hasText: "当前发布版本:" }))
+      .toHaveText(publishedVersionPattern(versionName, "当前发布版本: "));
+  }
+
+  private versionManageDrawer(): Locator {
+    return this.page.getByRole("dialog", { name: "版本管理", exact: true });
+  }
+
+  async openVersionManage(): Promise<void> {
+    await this.versionManageButton().click();
+    await expect(this.versionManageDrawer()).toBeVisible();
   }
 
   async closeVersionManage(): Promise<void> {
-    const close = this.page.getByRole("button", { name: /关闭版本管理|关闭调试/ }).last();
-    if (await close.count()) await close.click();
-    await expect(this.page.getByRole("heading", { name: "版本管理", exact: true })).toBeHidden();
+    const drawer = this.versionManageDrawer();
+    await drawer.locator("button.ant-drawer-close").click();
+    await expect(drawer).toBeHidden();
   }
 
   async expandVersionDetails(versionName: string): Promise<void> {
-    const card = this.page.getByText(versionName, { exact: true }).locator("xpath=ancestor::*[contains(@class,'ant-card')][1]");
+    const card = this.versionManageDrawer().getByText(publishedVersionPattern(versionName))
+      .locator("xpath=ancestor::*[contains(@class,'ant-card')][1]");
     await expect(card).toBeVisible();
     const detail = this.page.waitForResponse(
       (response) => response.request().method() === "GET" && /\/api\/agent\/\d+\/versions\/\d+\/detail(?:\?|$)/.test(response.url()),
@@ -798,7 +830,7 @@ export class AgentPage {
     const compared = this.page.waitForResponse(
       (response) => response.request().method() === "POST" && /\/api\/agent\/\d+\/versions\/compare(?:\?|$)/.test(response.url()),
     );
-    await this.page.getByRole("button", { name: "版本对比", exact: true }).last().click();
+    await this.versionManageDrawer().getByRole("button", { name: "版本对比", exact: true }).click();
     const response = await compared;
     if (!response.ok()) throw new Error(`agent version compare returned ${response.status()}`);
     await expect(this.page.getByRole("dialog", { name: "版本对比" })).toBeVisible();

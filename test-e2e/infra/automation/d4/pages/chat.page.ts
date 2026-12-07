@@ -4,14 +4,25 @@ import { expect, type FileChooser, type Locator, type Page, type Response } from
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appPath } from "../runner/runtime-config";
+import { registerReadyAsset, resolveReadyAsset } from "../runner/assets";
 
 /** A path or a full setFiles payload (name/mimeType/buffer). */
 type AttachmentPayload = string | Parameters<FileChooser["setFiles"]>[0];
+type CompletionOptions = { confirmAbortedRunInHistory?: boolean };
+
+class ChatCompletionTimeoutError extends Error {
+  constructor(phase: string, timeout: number) {
+    super(`Agent run ${phase} exceeded the ${timeout} ms completion budget`);
+    this.name = "TimeoutError";
+  }
+}
 
 export class ChatPage {
   private lastServerConversationId?: number;
   private stoppedConversationId?: number;
   private lastRunResponse?: Response;
+  private lastRunConversationId?: number;
+  private lastRunUserCount = 0;
 
   constructor(readonly page: Page) {}
 
@@ -56,6 +67,14 @@ export class ChatPage {
     await this.selectAgent(displayName);
   }
 
+  async openPreparedAgent(role: string, caseId: string): Promise<string> {
+    const name = resolveReadyAsset("agents", `${role}_display_name`, caseId);
+    const model = resolveReadyAsset("models", `${role}_model_display_name`, caseId);
+    await this.openAgent(name);
+    await this.selectModelByDisplayName(model);
+    return name;
+  }
+
   async selectAgent(displayName: string): Promise<void> {
     // The discover-agents landing search is 搜索智能体名称 now. The card's
     // accessible name mixes the agent name, description, tag and the
@@ -68,11 +87,42 @@ export class ChatPage {
       has: this.page.getByText(displayName, { exact: true }),
     });
     await expect(card).toHaveCount(1);
+    await this.dismissMissingEmbeddingWarning();
     await card.click();
     // Landing selection is complete when the discover page is replaced by
     // the conversation view with a usable composer.
     await expect(this.page.getByRole("heading", { name: "发现智能体" })).toBeHidden();
     await expect(this.page.locator("[data-workbench-composer], .aui-lexical-input")).toBeVisible();
+  }
+
+  private async dismissMissingEmbeddingWarning(): Promise<void> {
+    const warning = this.page.getByRole("dialog", { name: /Embedding model not configured|尚未配置向量模型/ });
+    if (await warning.isVisible()) {
+      await warning.getByRole("button", { name: /^(关闭|Close)$/, exact: true }).click();
+      await expect(warning).toBeHidden();
+    }
+  }
+
+  async selectBoundModel(modelId: number): Promise<void> {
+    const response = await this.page.request.get(new URL("/api/model/list", this.page.url()).href);
+    expect(response.ok()).toBe(true);
+    const payload = await response.json();
+    const model = payload.data.find((item: { model_id?: number; id?: number }) =>
+      Number(item.model_id ?? item.id) === modelId,
+    );
+    expect(model?.display_name, `Fixture model ${modelId} must be listed for the actor`).toBeTruthy();
+    await this.selectModelByDisplayName(model.display_name);
+  }
+
+  async selectModelByDisplayName(displayName: string): Promise<void> {
+    const trigger = this.page.locator('[data-slot="model-selector-trigger"]');
+    await expect(trigger).toBeVisible();
+    if (await trigger.getByText(displayName, { exact: true }).isVisible()) return;
+    await this.dismissMissingEmbeddingWarning();
+    await trigger.click();
+    await this.page.locator('[data-slot="model-selector-item"]')
+      .filter({ has: this.page.getByText(displayName, { exact: true }) }).click();
+    await expect(trigger.getByText(displayName, { exact: true })).toBeVisible();
   }
 
   async selectMode(mode: "规划" | "执行"): Promise<void> {
@@ -94,6 +144,9 @@ export class ChatPage {
 
   async startMessage(prompt: string): Promise<Locator> {
     const before = await this.assistantMessages().count();
+    const expectedUserCount = (await this.userMessages().count()) + 1;
+    this.lastRunResponse = undefined;
+    this.lastRunConversationId = undefined;
     const composer = this.composerInput();
     const started = Date.now();
     let response: Response;
@@ -137,6 +190,7 @@ export class ChatPage {
       throw error;
     }
     this.lastRunResponse = response;
+    this.lastRunUserCount = expectedUserCount;
     const headers = await response.allHeaders();
     let rawConversationId = headers["conversation_id"];
     if (!rawConversationId) {
@@ -144,7 +198,9 @@ export class ChatPage {
       rawConversationId = requestBody?.conversation_id === undefined ? undefined : String(requestBody.conversation_id);
     }
     const conversationId = Number(rawConversationId);
+    this.lastRunConversationId = undefined;
     if (Number.isInteger(conversationId) && conversationId > 0) {
+      this.lastRunConversationId = conversationId;
       this.lastServerConversationId = conversationId;
     }
     await expect(this.assistantMessages()).toHaveCount(before + 1, { timeout: 120_000 });
@@ -158,10 +214,30 @@ export class ChatPage {
     return this.lastServerConversationId;
   }
 
+  registerOwnedConversation(caseId: string): number {
+    const id = this.currentConversationId();
+    registerReadyAsset("owned_conversations", String(id), String(id), caseId, {
+      service: "config",
+      identity: "tenant_a_admin",
+      method: "DELETE",
+      path: `/conversation/${id}`,
+      allowed_statuses: [200, 404],
+    });
+    return id;
+  }
+
+  async readConversation(conversationId: number) {
+    // Use the active browser origin so the frontend proxy receives the session cookie.
+    return this.page.evaluate(async (id) => {
+      const response = await fetch(`/api/conversation/${id}`);
+      const payload = await response.json().catch(() => ({}));
+      return { ok: response.ok, status: response.status, payload };
+    }, conversationId);
+  }
+
   async persistedThreadTitle(conversationId: number): Promise<string> {
-    const response = await this.page.request.get(`/api/conversation/${conversationId}`);
-    expect(response.status()).toBe(200);
-    const payload = await response.json();
+    const { status, payload } = await this.readConversation(conversationId);
+    expect(status).toBe(200);
     expect(payload.code).toBe(0);
     expect(Array.isArray(payload.data)).toBe(true);
     expect(payload.data).toHaveLength(1);
@@ -183,31 +259,93 @@ export class ChatPage {
     }
   }
 
-  async waitForCompletion(timeout = 300_000): Promise<void> {
-    // Wait for the SSE response body to end, not just for an early completion
-    // badge: a new conversation can expose the stop-less placeholder before
-    // the final answer has rendered.
-    const run = this.lastRunResponse;
-    if (run) {
-      const failure = await run.finished();
-      if (failure) throw new Error(`agent run stream failed: ${failure.message}`);
-    }
+  async waitForCompletion(timeout = 300_000, options: CompletionOptions = {}): Promise<void> {
+    // Completion is proven by the rendered terminal state plus the persisted
+    // assistant status. The browser-visible SSE body can stay open behind the
+    // frontend proxy after the terminal event, so transport EOF is not a
+    // reliable completion signal; a stop-less placeholder never shows the
+    // completion badge that the first check requires.
+    const deadline = performance.now() + timeout;
+    const remaining = (phase: string): number => {
+      const ms = Math.ceil(deadline - performance.now());
+      if (ms <= 0) throw new ChatCompletionTimeoutError(phase, timeout);
+      return ms;
+    };
+    const uiTimeout = () => remaining("UI completion");
     const last = this.assistantMessages().last();
-    await expect(last).toContainText(/已完成|Completed|失败|Error/i, { timeout });
-    await expect(this.page.locator("button:has(svg.lucide-square)")).toHaveCount(0, { timeout });
-    await expect.poll(async () => (await last.innerText()).trim(), { timeout })
+    await expect(last).toContainText(/已完成|Completed|失败|Error/i, { timeout: uiTimeout() });
+    await expect(this.stopControl()).toHaveCount(0, { timeout: uiTimeout() });
+    await expect.poll(async () => (await last.innerText()).trim(), { timeout: uiTimeout() })
       .not.toMatch(/Thinking\.\.\.|思考中/);
+    await expect.poll(async () => {
+      const { ok, status, payload } = await this.readConversation(this.currentConversationId());
+      if (!ok) return `history_unavailable_${status}`;
+      const history = payload.data?.[0];
+      if (history?.streaming_message?.status === "streaming") return "streaming";
+      const assistant = history?.message?.filter((item: any) => item.role === "assistant").at(-1);
+      return assistant?.status || "missing";
+    }, { timeout: uiTimeout(), intervals: [500, 1000, 2000] }).toMatch(/^(stopped|completed|failed)$/);
+    const run = this.lastRunResponse;
+    if (options.confirmAbortedRunInHistory && run?.request().failure()?.errorText === "net::ERR_ABORTED") {
+      await this.confirmAbortedTurn(run, Math.min(30_000, remaining("persisted completion")));
+    }
   }
 
-  async sendAndWait(prompt: string, timeout = 300_000): Promise<Locator> {
+  private async confirmAbortedTurn(run: Response, timeout: number): Promise<void> {
+    const conversationId = this.lastRunConversationId;
+    if (conversationId === undefined) throw new Error("Cancelled SSE response did not identify its server conversation");
+    const prompt: unknown = run.request().postDataJSON()?.query;
+    let outcome: string | undefined;
+    await expect.poll(async () => {
+      const { ok, payload } = await this.readConversation(conversationId);
+      const history = payload.data?.[0];
+      if (!ok || payload.code !== 0 || String(history?.conversation_id) !== String(conversationId)
+          || history.streaming_message?.status === "streaming" || !Array.isArray(history.message)) return "pending";
+      const messages = history.message as Array<{ role: string; status?: string; message: unknown }>;
+      if (messages.filter(message => message.role === "user").length !== this.lastRunUserCount) return "pending";
+      const [user, assistant] = messages.slice(-2);
+      if (user?.role !== "user" || user.message !== prompt || assistant?.role !== "assistant") return "pending";
+      outcome = assistant.status;
+      if (outcome === "completed") {
+        const parts: unknown = typeof assistant.message === "string"
+          ? JSON.parse(assistant.message) : assistant.message;
+        if (!Array.isArray(parts) || !parts.some(part => part?.type === "final_answer"
+            && typeof part.content === "string" && part.content.trim())) return "pending";
+      }
+      return outcome ?? "pending";
+    }, { timeout, message: "Verify the exact persisted turn after the browser cancelled its SSE subscription" })
+      .toMatch(/^(completed|failed|stopped)$/);
+    expect(outcome, "The cancelled browser subscription must have a completed server-side turn").toBe("completed");
+  }
+
+  async sendAndWait(prompt: string, timeout = 300_000, options: CompletionOptions = {}): Promise<Locator> {
     const message = await this.startMessage(prompt);
-    await this.waitForCompletion(timeout);
+    await this.waitForCompletion(timeout, options);
     await expect(message).not.toHaveText("");
     return message;
   }
 
+  private completionIndicator(message = this.assistantMessages().last()): Locator {
+    return message.locator('[data-slot="aui_assistant-message-completion-indicator"]')
+      .getByText(/^(已完成|Completed?)$/);
+  }
+
+  async waitForDisplayedCompletion(message = this.assistantMessages().last()): Promise<void> {
+    await expect(this.completionIndicator(message)).toBeVisible({ timeout: 90_000 });
+  }
+
+  async sendAndWaitForDisplayedCompletion(prompt: string): Promise<Locator> {
+    const message = await this.startMessage(prompt);
+    await this.waitForDisplayedCompletion(message);
+    return message;
+  }
+
+  stopControl() {
+    return this.page.getByRole("button", { name: /^(停止生成|Stop generating)$/i });
+  }
+
   async stopGeneration(): Promise<void> {
-    const stop = this.page.locator("button:has(svg.lucide-square)").first();
+    const stop = this.stopControl();
     await expect(stop).toBeVisible({ timeout: 120_000 });
     const stopped = this.page.waitForResponse(
       (response) => response.request().method() === "GET" && response.url().includes("/api/agent/stop/"),
@@ -221,14 +359,13 @@ export class ChatPage {
     }
     this.stoppedConversationId = this.currentConversationId();
     // A cancelled message is incomplete, so it has no Completed badge.
-    await expect(this.page.locator("button:has(svg.lucide-square)")).toHaveCount(0, { timeout: 120_000 });
+    await expect(this.stopControl()).toHaveCount(0, { timeout: 120_000 });
     await expect(this.page.locator("[data-workbench-composer], .aui-lexical-input")).toBeEditable();
     // Stop acknowledgement precedes persistence/worker finalization. Wait for
     // the owned stream's terminal history before continuing or reconnecting.
     await expect.poll(async () => {
-      const response = await this.page.request.get(`/api/conversation/${this.currentConversationId()}`);
-      if (!response.ok()) return "history_unavailable";
-      const payload = await response.json();
+      const { ok, status, payload } = await this.readConversation(this.currentConversationId());
+      if (!ok) return `history_unavailable_${status}`;
       const history = payload.data?.[0];
       if (history?.streaming_message?.status === "streaming") return "streaming";
       const assistant = history?.message?.filter((item: any) => item.role === "assistant").at(-1);
@@ -237,9 +374,8 @@ export class ChatPage {
   }
 
   async persistedMessages(): Promise<Array<{ role: string; status: string; message: unknown }>> {
-    const response = await this.page.request.get(`/api/conversation/${this.currentConversationId()}`);
-    expect(response.ok()).toBe(true);
-    const payload = await response.json();
+    const { status, payload } = await this.readConversation(this.currentConversationId());
+    expect(status).toBe(200);
     expect(payload.code).toBe(0);
     const history = payload.data?.[0];
     expect(history).toBeTruthy();
@@ -249,8 +385,7 @@ export class ChatPage {
   }
 
   async captureConversationState(path: string, marker: string): Promise<void> {
-    const response = await this.page.request.get(`/api/conversation/${this.currentConversationId()}`);
-    const payload = await response.json().catch(() => ({}));
+    const { status, payload } = await this.readConversation(this.currentConversationId());
     const history = payload.data?.[0];
     const messages = (history?.message || []).map((item: any) => {
       const parts = Array.isArray(item.message) ? item.message : [];
@@ -260,7 +395,7 @@ export class ChatPage {
         contains_expected_marker:text.includes(marker), final_contains_expected_marker:final.includes(marker),
         final_is_success:final.trim()==="success", final_length:final.length};
     });
-    writeFileSync(path, JSON.stringify({conversation_id:this.currentConversationId(), http_status:response.status(), code:payload.code,
+    writeFileSync(path, JSON.stringify({conversation_id:this.currentConversationId(), http_status:status, code:payload.code,
       streaming_status:history?.streaming_message?.status || null, messages,
       ui_user_count:await this.userMessages().count(), ui_assistant_count:await this.assistantMessages().count()},null,2)+"\n");
   }
@@ -338,6 +473,8 @@ export class ChatPage {
   async openThread(title: string, occurrence?: "first" | "last"): Promise<void> {
     const matches = this.threadButton(title);
     const target = occurrence === "first" ? matches.first() : occurrence === "last" ? matches.last() : matches;
+    await expect(target).toBeVisible();
+    await this.dismissMissingEmbeddingWarning();
     await target.click();
     await expect(this.activeThread()).toContainText(title);
   }

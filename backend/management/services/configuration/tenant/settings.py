@@ -1,20 +1,21 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import json
 import logging
-from typing import Dict, Any
+from typing import Any
 
-from pydantic import ValidationError
 from sqlalchemy.sql import func
 
+from infrastructure.agent_context_policy import (
+    CONTEXT_COMPACTION_TRIGGER_RATIO_KEY as CONTEXT_COMPACTION_TRIGGER_RATIO_KEY,
+    CONTEXT_POLICY_KEY as CONTEXT_POLICY_KEY,
+    LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY as LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY,
+    decode_capacity_reserve_policy,
+    decode_context_policy,
+)
 from management.db.model.repository import get_model_by_model_id
 from management.db.configuration.tenant import delete_config_by_tenant_config_id, get_all_configs_by_tenant_id, get_configs_by_tenant_id_and_keys, get_single_config_info, insert_config, update_config_by_tenant_config_id_and_data
 
 logger = logging.getLogger("config_utils")
-
-
-CONTEXT_COMPACTION_TRIGGER_RATIO_KEY = "context.compaction_trigger_ratio"
-LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY = "context.soft_limit_ratio"
-CONTEXT_POLICY_KEY = "context.policy"
 
 
 def safe_value(value):
@@ -105,61 +106,17 @@ class TenantConfigManager:
         return default
 
     def get_capacity_reserve_policy(self, tenant_id: str | None = None):
-        """Resolve W2 reserve policy from tenant config.
-
-        Missing Trigger ratio uses the code default. The legacy key is accepted
-        only when the canonical key is absent. Invalid
-        configured values fail closed so production requests do not silently use
-        a different compaction envelope than operators configured.
-        """
-        from nexent.core.models.capacity_budget import (
-            CapacityReservePolicy,
-            InvalidReservePolicy,
-        )
-
+        """Resolve the saved reserve policy through the shared decoder."""
         if tenant_id is None:
             logger.warning("No tenant_id specified when getting capacity reserve policy")
-            return CapacityReservePolicy()
-
-        tenant_config = self.load_config(tenant_id)
-        raw_ratio = tenant_config.get(CONTEXT_COMPACTION_TRIGGER_RATIO_KEY)
-        ratio_source = "tenant_config"
-        if raw_ratio in (None, ""):
-            raw_ratio = tenant_config.get(LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY)
-            if raw_ratio not in (None, ""):
-                ratio_source = "legacy_payload"
-        if raw_ratio in (None, ""):
-            return CapacityReservePolicy()
-
-        try:
-            ratio = float(str(raw_ratio).strip())
-            return CapacityReservePolicy(
-                compaction_trigger_ratio=ratio,
-                compaction_trigger_ratio_source=ratio_source,
-            )
-        except (TypeError, ValueError, ValidationError) as exc:
-            raise InvalidReservePolicy(
-                f"{CONTEXT_COMPACTION_TRIGGER_RATIO_KEY} must be a decimal in (0, 1], "
-                f"got {raw_ratio!r}"
-            ) from exc
+        return decode_capacity_reserve_policy(self.load_config(tenant_id) if tenant_id is not None else {})
 
     def get_context_policy(self, tenant_id: str | None = None) -> dict[str, Any] | None:
         """Return the tenant's optional JSON context policy without caching it."""
         if tenant_id is None:
             logger.warning("No tenant_id specified when getting context policy")
             return None
-        raw_policy = self.load_config(tenant_id).get(CONTEXT_POLICY_KEY)
-        if raw_policy in (None, ""):
-            return None
-        if isinstance(raw_policy, dict):
-            return raw_policy
-        try:
-            parsed = json.loads(raw_policy)
-        except (TypeError, json.JSONDecodeError) as exc:
-            raise ValueError(f"{CONTEXT_POLICY_KEY} must be a JSON object") from exc
-        if not isinstance(parsed, dict):
-            raise ValueError(f"{CONTEXT_POLICY_KEY} must be a JSON object")
-        return parsed
+        return decode_context_policy(self.load_config(tenant_id))
 
     def set_single_config(self, user_id: str | None = None, tenant_id: str | None = None, key: str | None = None,
                           value: str | None = None, ):

@@ -26,15 +26,15 @@ def get_service():
             from infrastructure.trace.trajectory_store import (
                 TrajectoryFileStore,
             )
-            from management.db.trajectory.repository import ExecutionRepository
+            from infrastructure.rdb.trajectory.repository import ExecutionRepository
             from ops.db.trajectory.catalog import TrajectoryCatalog
             from ops.db.trajectory.queries import ExecutionCatalog
 
             from .archive import storage_error
-            from .redis_cache import shared_caches
+            from .redis_cache import shared_reference_cache
             from .service import TrajectoryService
 
-            client, reference_cache, query_cache = shared_caches(config.REDIS_BACKEND_URL)
+            client, reference_cache = shared_reference_cache(config.REDIS_BACKEND_URL)
             try:
                 references = ReferenceStore(cache=reference_cache)
                 catalog = TrajectoryCatalog()
@@ -66,7 +66,6 @@ def get_service():
                 max_candidates=config.TRAJECTORY_QUERY_MAX_CANDIDATES,
                 source_query=capture_sources,
                 execution_catalog=ExecutionCatalog(),
-                query_cache=query_cache,
             )
     return _service
 

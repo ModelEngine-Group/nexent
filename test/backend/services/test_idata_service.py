@@ -710,12 +710,14 @@ class TestFetchIdataDatasetsImpl:
                 {
                     "id": "kb-1",
                     "name": "Knowledge Base 1",
-                    "fileCount": 10
+                    "fileCount": 10,
+                    "createTime": 1746534291951,
                 },
                 {
                     "id": "kb-2",
                     "name": "Knowledge Base 2",
-                    "fileCount": 20
+                    "fileCount": 0,
+                    "createTime": 0,
                 }
             ]
         }
@@ -741,12 +743,14 @@ class TestFetchIdataDatasetsImpl:
         assert result["indices_info"][0]["name"] == "kb-1"
         assert result["indices_info"][0]["display_name"] == "Knowledge Base 1"
         assert result["indices_info"][0]["stats"]["base_info"]["doc_count"] == 10
+        assert result["indices_info"][0]["stats"]["base_info"]["creation_date"] == 1746534291951
         assert result["indices_info"][0]["stats"]["base_info"]["process_source"] == "iData"
 
         # Verify second knowledge base
         assert result["indices_info"][1]["name"] == "kb-2"
         assert result["indices_info"][1]["display_name"] == "Knowledge Base 2"
-        assert result["indices_info"][1]["stats"]["base_info"]["doc_count"] == 20
+        assert result["indices_info"][1]["stats"]["base_info"]["doc_count"] == 0
+        assert result["indices_info"][1]["stats"]["base_info"]["creation_date"] == 0
         assert result["indices_info"][1]["stats"]["base_info"]["process_source"] == "iData"
 
         # Verify request was made correctly
@@ -820,8 +824,8 @@ class TestFetchIdataDatasetsImpl:
         assert result["indices"] == ["kb-1", "kb-4"]
         assert len(result["indices_info"]) == 2
 
-    def test_fetch_idata_datasets_impl_missing_file_count(self):
-        """Test fetching handles missing fileCount field."""
+    def test_fetch_idata_datasets_impl_missing_metadata(self):
+        """Test fetching handles missing fileCount and createTime fields."""
         from management.services.knowledge_base.providers.idata import fetch_idata_datasets_impl
 
         mock_response = MagicMock()
@@ -832,7 +836,6 @@ class TestFetchIdataDatasetsImpl:
                 {
                     "id": "kb-1",
                     "name": "Knowledge Base 1"
-                    # fileCount missing
                 }
             ]
         }
@@ -852,6 +855,7 @@ class TestFetchIdataDatasetsImpl:
 
         assert result["count"] == 1
         assert result["indices_info"][0]["stats"]["base_info"]["doc_count"] == 0
+        assert result["indices_info"][0]["stats"]["base_info"]["creation_date"] is None
 
     def test_fetch_idata_datasets_impl_missing_name(self):
         """Test fetching handles missing name field."""

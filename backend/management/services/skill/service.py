@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Union
 
 from contracts.constants.environment import ROOT_DIR
+from infrastructure.skill_local_config import overlay_skill_config_files
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ForbiddenError, SkillException
@@ -288,34 +289,15 @@ class SkillService(SkillArchiveOperations):
         if not name:
             return out
         if path_context is not None:
-            (config_path, config_exists), (schema_path, schema_exists) = path_context.files_for(name)
+            files = path_context.files_for(name)
         else:
             config_path = _local_skill_config_yaml_path(name, local_dir)
-            config_exists = os.path.isfile(config_path)
-        if config_exists:
-            try:
-                out["config_values"] = skill_yaml_cache.load(config_path, _parse_skill_params_from_config_bytes)
-            except Exception as exc:
-                logger.warning(
-                    "Could not parse local config.yaml for skill %s: %s", name, exc
-                )
-        else:
-            out.pop("config_values", None)
-        # schema.yaml takes precedence over DB config_schemas
-        if path_context is None:
             schema_path = _local_skill_schema_yaml_path(name, local_dir)
-            schema_exists = os.path.isfile(schema_path)
-        if schema_exists:
-            try:
-                parsed = skill_yaml_cache.load(schema_path, _parse_skill_schema_from_yaml_bytes)
-                out["config_schemas"] = parsed
-            except Exception as exc:
-                logger.warning(
-                    "Could not parse local schema.yaml for skill %s: %s", name, exc
-                )
-        else:
-            out.pop("config_schemas", None)
-        return out
+            files = [(path, os.path.isfile(path)) for path in (config_path, schema_path)]
+        return overlay_skill_config_files(
+            out, files, cache=skill_yaml_cache, parse_config=_parse_skill_params_from_config_bytes,
+            parse_schema=_parse_skill_schema_from_yaml_bytes, logger=logger,
+        )
 
     def list_skills(
         self, tenant_id: Optional[str] = None, *, include_content: bool = True, for_mount: bool = False
@@ -890,7 +872,7 @@ class SkillService(SkillArchiveOperations):
         tenant_id: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> bool:
-        """Delete a skill for a tenant.
+        """Delete a tenant skill as its creator or a tenant-wide skill manager.
 
         Args:
             skill_name: Name of the skill to delete
@@ -905,6 +887,11 @@ class SkillService(SkillArchiveOperations):
             raise SkillException("tenant_id is required")
         try:
             skill = skill_db.get_skill_by_name(skill_name, effective_tenant_id)
+            if not skill:
+                return False
+            if not _can_manage_skill_access(skill, user_id):
+                raise ForbiddenError("Not authorized to delete this skill")
+
             # Delete local skill files from filesystem
             skill_dir = _resolve_local_skill_path(
                 self._local_skills_dir(effective_tenant_id),
@@ -920,13 +907,15 @@ class SkillService(SkillArchiveOperations):
             deleted = skill_db.delete_skill(
                 skill_name, effective_tenant_id, updated_by=user_id
             )
-            if deleted and skill:
+            if deleted:
                 from management.services.tag.library import TagManagementService
 
                 TagManagementService.cleanup_resource_assignments(
                     effective_tenant_id, "skill", str(skill["skill_id"]), user_id or ""
                 )
             return deleted
+        except ForbiddenError:
+            raise
         except Exception as e:
             logger.error(f"Error deleting skill {skill_name}: {e}")
             raise SkillException(f"Failed to delete skill: {str(e)}") from e

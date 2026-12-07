@@ -58,9 +58,14 @@ def main():
             assert any(state["marker"] in (row["message_content"] or "") for row in messages
                        if row["message_role"] == "user")
             units = rows(session, ConversationMessageUnit, ConversationMessageUnit.conversation_id == cid)
+            terminals = []
+            for unit in units:
+                if unit["unit_type"] == "run_terminal" and not unit["invocation_id"]:
+                    payload = json.loads(unit["unit_content"])
+                    terminals.append({key: payload[key] for key in ("status", "end_reason", "agent_core")})
             print(json.dumps({"mode": (conversation.workbench_config or {}).get("mode"),
                               "messages_hash": digest(messages), "units_hash": digest(units),
-                              "message_count": len(messages)}))
+                              "message_count": len(messages), "root_terminals": terminals}))
         return
     assert mode == "cleanup"
     with get_db_session() as session:
@@ -73,7 +78,7 @@ def main():
     with httpx.Client(headers={"Authorization": "Bearer " + state["access_token"]},
                       trust_env=False, timeout=30) as client:
         for cid in owned:
-            assert client.delete(f"http://nexent-runtime:5014/conversation/{cid}").status_code == 200
+            assert client.delete(f"http://nexent-gateway:5013/api/conversation/{cid}").status_code == 200
     with get_db_session() as session:
         assert original(session, state) == state["original"], "Cleanup changed original records"
         assert not session.query(ConversationRecord).filter(

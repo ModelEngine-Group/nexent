@@ -219,7 +219,7 @@ def test_publish_allows_internal_system_agent_sync(monkeypatch):
     monkeypatch.setattr(
         agent_version_service_module,
         "query_agent_draft",
-        lambda *_: (None, [], []),
+        lambda *_, db_session: (None, [], []),
     )
 
     with pytest.raises(ValueError, match="Agent draft not found"):
@@ -345,13 +345,14 @@ def mock_relations_draft(monkeypatch):
     monkeypatch.setattr(
         agent_version_service_module,
         "query_current_version_no",
-        MagicMock(return_value=1),
+        MagicMock(return_value=3),
     )
     return [
         {
             "id": 1,
             "parent_agent_id": 1,
             "selected_agent_id": 2,
+            "selected_agent_version_no": 2,
             "tenant_id": "tenant1",
             "version_no": 0,
         }
@@ -420,7 +421,8 @@ def test_publish_version_impl_success(monkeypatch, mock_agent_draft, mock_tools_
     assert mock_insert_tool.call_count == 2
     assert mock_insert_relation.call_count == 1
     relation_snapshot = mock_insert_relation.call_args[0][0]
-    assert relation_snapshot["selected_agent_version_no"] == 1
+    assert relation_snapshot["selected_agent_version_no"] == 2
+    agent_version_service_module.query_current_version_no.assert_not_called()
     assert mock_insert_skill.call_count == 1
 
     # Verify updated_by is set to user_id on all snapshot types
@@ -447,19 +449,19 @@ def test_publish_version_impl_unpublished_sub_agent(
         return_value=(mock_agent_draft, mock_tools_draft, mock_relations_draft)
     )
     monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
-    monkeypatch.setattr(
-        agent_version_service_module,
-        "query_current_version_no",
-        MagicMock(return_value=None),
-    )
+    reject_binding = MagicMock(side_effect=ValueError("Sub-agent 2 has no pinned published version"))
+    monkeypatch.setattr(agent_version_service_module, "require_collaborator_snapshots", reject_binding)
+    write = MagicMock()
+    monkeypatch.setattr(agent_version_service_module, "insert_agent_snapshot", write)
     monkeypatch.setattr(agent_version_service_module, "get_next_version_no", MagicMock(return_value=1))
 
-    with pytest.raises(ValueError, match="Sub-agent 2 has no published version"):
+    with pytest.raises(ValueError, match="Sub-agent 2 has no pinned published version"):
         publish_version_impl(
             agent_id=1,
             tenant_id="tenant1",
             user_id="user1",
         )
+    write.assert_not_called()
 
 
 def test_publish_version_impl_no_draft(monkeypatch):
@@ -3925,6 +3927,7 @@ def test_list_published_agents_impl_model_not_found(monkeypatch):
 def batch_list_collaborators(monkeypatch):
     """Keep legacy service assertions isolated from the new repository batch API."""
     svc = agent_version_service_module
+    monkeypatch.setattr(svc, "_published_knowledge_sources", lambda *_: {"local": False, "aidp": False})
     monkeypatch.setattr(svc, "query_version_lists", lambda ids, tenant: {
         aid: svc.query_version_list(agent_id=aid, tenant_id=tenant) for aid in ids
     })

@@ -2,6 +2,7 @@
 
 // @ts-nocheck
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -33,16 +34,14 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('antd', () => ({
-  Typography: new Proxy({}, { get: () => (props: any) => props.children }),
-  message: {
-    error: () => {},
-    success: () => {},
-    warning: () => {},
-    info: () => {},
-    loading: () => {},
-  },
-}));
+vi.mock('antd', () => {
+  const message = { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn(), loading: vi.fn() };
+  return {
+    App: { useApp: () => ({ message }) },
+    Typography: new Proxy({}, { get: () => (props: any) => props.children }),
+    message,
+  };
+});
 
 vi.mock('react-shiki', () => ({
   useShikiHighlighter: () => ({
@@ -56,6 +55,10 @@ vi.mock('@assistant-ui/react', () => {
   const passthrough = (props: any) =>
     typeof props.children === 'function' ? props.children({}) : props.children;
   const primitives = new Proxy({}, { get: () => passthrough });
+  const viewport = {
+    subscribe: () => () => {},
+    getState: () => ({ isAtBottom: true, scrollToBottom: vi.fn() }),
+  };
   return {
     ThreadPrimitive: primitives,
     MessagePrimitive: primitives,
@@ -70,6 +73,7 @@ vi.mock('@assistant-ui/react', () => {
       modelContext: () => ({ register: () => {} }),
     }),
     useAuiState: (selector: any) => selector(auiState),
+    useThreadViewportStore: () => viewport,
   };
 });
 
@@ -134,19 +138,20 @@ const baseAgent = (overrides: Record<string, unknown> = {}) => ({
 const noop = () => {};
 
 function renderThread(agent: any, extra: Record<string, unknown> = {}) {
-  const result = render(
-    <TooltipProvider>
-      <Thread agent={agent} chatMode='planning' onChatModeChange={noop} {...extra} />
-    </TooltipProvider>
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: React.PropsWithChildren) => (
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>{children}</TooltipProvider>
+    </QueryClientProvider>
   );
-  const rawRerender = result.rerender;
-  result.rerender = (ui: React.ReactNode) =>
-    rawRerender(<TooltipProvider>{ui}</TooltipProvider>);
-  return result;
+  return render(
+    <Thread agent={agent} chatMode='planning' onChatModeChange={noop} {...extra} />,
+    { wrapper },
+  );
 }
 
 describe('explicit model invalidation contract', () => {
-  it('UT-FE-AUTO-ED44D96A53903DD0 keeps an available selection and blocks sending when it becomes unavailable', () => {
+  it('UT-FE-AUTO-ED44D96A53903DD0 keeps the selected outlet until the catalog removes it', () => {
     const agent = baseAgent({
       model_ids: [1, 2, 3],
       model_names: ['模型A', '模型B', '模型C'],
@@ -159,10 +164,17 @@ describe('explicit model invalidation contract', () => {
 
     modelList.models = [m1, mUnavailable(2, 'm2'), m3];
     rerender(<Thread agent={agent} chatMode='planning' onChatModeChange={noop} />);
+    expect(composerProps.props.models.map((model: any) => model.id)).toEqual(['1', '2', '3']);
+    expect(composerProps.props.models.find((model: any) => model.id === '2').connectStatus).toBe('unavailable');
+    expect(composerProps.props.selectedModelId).toBe('2');
+    expect(composerProps.props.disabled).toBe(false);
+
+    modelList.models = [m1, m3];
+    rerender(<Thread agent={agent} chatMode='planning' onChatModeChange={noop} />);
     expect(composerProps.props.models.map((model: any) => model.id)).toEqual(['1', '3']);
     expect(composerProps.props.selectedModelId).toBe('');
     expect(composerProps.props.disabled).toBe(true);
-    modelList.models = [mUnavailable(1, 'm1'), mUnavailable(2, 'm2'), mUnavailable(3, 'm3')];
+    modelList.models = [];
     rerender(<Thread agent={agent} chatMode='planning' onChatModeChange={noop} />);
     expect(composerProps.props.models).toEqual([]);
     expect(composerProps.props.selectedModelId).toBe('');

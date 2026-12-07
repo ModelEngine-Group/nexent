@@ -10,10 +10,13 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { App, Avatar, Button, Col } from "antd";
+import { App, Avatar, Button, Col, Tag } from "antd";
 import { ExternalLink, Plus, Search, Trash2, X } from "lucide-react";
 
-import { AgentConfigurationDrawer } from "./AgentConfigurationDrawer";
+import {
+  AgentConfigurationDrawer,
+  collaboratorBinding,
+} from "./AgentConfigurationDrawer";
 import A2AAgentDiscoveryModal from "./a2a/A2AAgentDiscoveryModal";
 import { useExternalAgents } from "@/hooks/agent/useExternalAgents";
 import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
@@ -34,10 +37,12 @@ type CollaborativeAgentListItem = {
   id: number | string;
   name: string;
   versionNo?: number;
+  versionStatus?: string;
 };
 
 type RelatedInternalAgent = Agent & {
   version_no?: number;
+  versionStatus?: string;
 };
 
 interface CollaborativeAgentListProps {
@@ -86,6 +91,9 @@ export function CollaborativeAgentList({
             <span className="shrink-0 text-xs text-muted-foreground">
               V{agent.versionNo}
             </span>
+          )}
+          {agent.versionStatus && (
+            <Tag color="warning">{agent.versionStatus}</Tag>
           )}
           {!readOnly && onRemove && (
             <button
@@ -213,10 +221,6 @@ export default function CollaborativeAgent({
 
   const currentAgentId = useAgentStore((state) => state.agentId);
   const editedAgent = useAgentStore((state) => state.editedAgent);
-  const updateSubAgentIds = useAgentStore((state) => state.updateSubAgentIds);
-  const updateSubAgentRelations = useAgentStore(
-    (state) => state.updateSubAgentRelations
-  );
   const updateExternalSubAgentIds = useAgentStore(
     (state) => state.updateExternalSubAgentIds
   );
@@ -250,25 +254,12 @@ export default function CollaborativeAgent({
     ? editedAgent.sub_agent_id_list
     : [];
 
-  // Map of agent_id -> saved version info (from snapshot)
-  const savedVersionMap = (() => {
-    const map: Record<
-      number,
-      {
-        agent_name?: string | null;
-        version_no: number | null;
-        version_name?: string | null;
-      }
-    > = {};
-    (editedAgent?.sub_agent_relations || []).forEach((rel) => {
-      map[rel.agent_id] = {
-        agent_name: rel.agent_name,
-        version_no: rel.version_no,
-        version_name: rel.version_name,
-      };
-    });
-    return map;
-  })();
+  const savedVersionMap = new Map(
+    (editedAgent?.sub_agent_relations ?? []).map((relation) => [
+      relation.agent_id,
+      relation,
+    ])
+  );
 
   // Related internal agents - display all agents from sub_agent_id_list
   // For agents found in internalAgents, use full info (name, version)
@@ -283,23 +274,28 @@ export default function CollaborativeAgent({
   const relatedInternalAgents: RelatedInternalAgent[] = relatedAgentIds.map(
     (agentId: number) => {
       const publishedAgent = publishedAgentMap.get(Number(agentId));
-      const savedVersion = savedVersionMap[Number(agentId)];
-      const hasSavedVersion = savedVersion?.version_no != null;
+      const savedVersion = savedVersionMap.get(agentId);
+      const binding = savedVersion ? collaboratorBinding(savedVersion) : null;
+      const version_no = binding && binding > 0 ? binding : undefined;
+      const version_name =
+        savedVersion?.bound_version_name ??
+        (savedVersion?.bound_version_no === undefined
+          ? savedVersion?.version_name
+          : undefined);
+      const current =
+        publishedAgent?.current_version_no ??
+        savedVersion?.current_published_version_no;
+      const versionStatus =
+        version_no == null
+          ? t("agent.collaborative.version.unbound")
+          : savedVersion?.bound_version_available === false
+            ? t("agent.collaborative.version.unavailable")
+            : current && current > 0 && current !== version_no
+              ? t("agent.collaborative.version.available")
+              : undefined;
 
       if (publishedAgent) {
-        const version_name =
-          (hasSavedVersion
-            ? (savedVersion?.version_name ?? publishedAgent.version_name)
-            : publishedAgent.version_name) ?? undefined;
-        const version_no =
-          (hasSavedVersion
-            ? savedVersion?.version_no
-            : publishedAgent.current_version_no) ?? undefined;
-        return {
-          ...publishedAgent,
-          version_name,
-          version_no,
-        };
+        return { ...publishedAgent, version_name, version_no, versionStatus };
       }
 
       // Legacy agent not found in published list - use name from sub_agent_relations
@@ -313,8 +309,9 @@ export default function CollaborativeAgent({
         provide_run_summary: false,
         tools: [],
         skills: [],
-        version_name: savedVersion?.version_name ?? undefined,
-        version_no: savedVersion?.version_no ?? undefined,
+        version_name,
+        version_no,
+        versionStatus,
       } as RelatedInternalAgent;
     }
   );
@@ -376,22 +373,19 @@ export default function CollaborativeAgent({
   }, [currentAgentId]);
 
   // Remove internal agent
-  const handleRemoveInternalAgent = (agentId: number) => {
-    const newRelatedAgentIds = (
-      Array.isArray(relatedAgentIds) ? relatedAgentIds : []
-    ).filter((id: number) => id !== agentId);
-    updateSubAgentIds(newRelatedAgentIds);
-
-    // Sync sub_agent_relations: remove the agent
-    const existingRelations = editedAgent?.sub_agent_relations || [];
-    const newRelations = existingRelations.filter(
-      (rel: {
-        agent_id: number;
-        version_no: number | null;
-        version_name?: string;
-      }) => rel.agent_id !== agentId
+  const handleRemoveInternalAgent = async (agentId: number) => {
+    const state = useAgentStore.getState();
+    const relations = (state.savedAgent?.sub_agent_relations ?? []).map(
+      (relation) => ({ ...relation, version_no: collaboratorBinding(relation) })
     );
-    updateSubAgentRelations(newRelations);
+    try {
+      await state.saveCollaborators(
+        relations,
+        relations.filter((relation) => relation.agent_id !== agentId)
+      );
+    } catch {
+      messageApi.error(t("agent.collaborative.version.changed"));
+    }
   };
 
   const handleRemoveExternalAgent = async (agentId: number) => {
@@ -453,8 +447,11 @@ export default function CollaborativeAgent({
               </span>
             }
             metadata={
-              tags.length ? (
+              tags.length || agent.versionStatus ? (
                 <>
+                  {agent.versionStatus && (
+                    <Tag color="warning">{agent.versionStatus}</Tag>
+                  )}
                   {tags.slice(0, 2).map((tag, index) => (
                     <SelectedResourceTag key={`${tag}-${index}`} title={tag}>
                       {tag}
@@ -522,6 +519,7 @@ export default function CollaborativeAgent({
           id: agent.id,
           name: agent.display_name || agent.name,
           versionNo: agent.version_no,
+          versionStatus: agent.versionStatus,
         }))}
         label={t("agent.collaborative.label.internal")}
         tone="primary"

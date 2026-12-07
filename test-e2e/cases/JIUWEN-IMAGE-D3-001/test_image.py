@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -14,7 +15,7 @@ pytestmark = [pytest.mark.case_id("JIUWEN-IMAGE-D3-001"), pytest.mark.stage("D3"
 
 def test_deployed_image_and_followup():
     here = Path(__file__).resolve().parent
-    container = os.environ.get("NEXENT_REAL_SMOKE_CONTAINER", "nexent-runtime")
+    container = os.environ.get("NEXENT_REAL_SMOKE_CONTAINER", "nexent-config")
     values = [
         os.environ.get(key)
         for key in (
@@ -24,24 +25,26 @@ def test_deployed_image_and_followup():
             "NEXENT_IMAGE_EXPECTED_FACT",
         )
     ]
-    assert all(values), "Authorized image fixture IDs and expected visual fact are required"
-    target = "/tmp/jiuwen_image_case.py"
-    subprocess.run(
-        ["docker", "cp", str(here / "deployed_image.py"), container + ":" + target], check=True, capture_output=True
-    )
+    if not all(values):
+        pytest.skip("Set the authorized NEXENT_IMAGE_* fixture IDs and NEXENT_IMAGE_EXPECTED_FACT")
+    target = f"/tmp/jiuwen_image_{uuid4().hex}.py"
     try:
+        subprocess.run(
+            ["docker", "cp", str(here / "deployed_image.py"), container + ":" + target], check=True, capture_output=True
+        )
         result = subprocess.run(
             [
                 "docker",
                 "exec",
                 "-e",
-                "PYTHONPATH=/opt/backend",
+                "PYTHONPATH=/opt:/opt/backend",
                 "-w",
                 "/opt/backend",
                 container,
                 "/opt/backend/.venv/bin/python",
                 target,
                 *values,
+                os.environ.get("NEXENT_IMAGE_MODEL_ID", ""),
             ],
             capture_output=True,
             text=True,
@@ -65,7 +68,8 @@ def test_deployed_image_and_followup():
                 container,
                 "/opt/backend/.venv/bin/python",
                 "-c",
-                "from pathlib import Path; Path('/tmp/jiuwen_image_case.py').unlink(missing_ok=True)",
+                "from pathlib import Path; import sys; Path(sys.argv[1]).unlink(missing_ok=True)",
+                target,
             ],
             check=True,
             capture_output=True,

@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { API_ENDPOINTS } from "./api";
+import { API_ENDPOINTS, fetchWithErrorHandling, toApiError } from "./api";
 import log from "@/lib/logger";
 import { getAuthHeaders } from "@/lib/auth";
 
@@ -27,6 +27,9 @@ export interface Agent {
   name: string;
   display_name?: string;
   description: string;
+  greeting_message?: string;
+  example_questions?: string[];
+  icon_url?: string;
   author?: string;
   author_cas_username?: string | null;
   model_ids?: number[];
@@ -496,9 +499,18 @@ export async function compareVersions(
 export async function deleteVersion(
   agentId: number,
   versionNo: number
-): Promise<{ success: boolean; message: string }> {
+): Promise<{
+  success: boolean;
+  message: string;
+  errorCode?: string | number;
+  references?: {
+    agent_id: number;
+    version_no: number;
+    display_name?: string;
+  }[];
+}> {
   try {
-    const response = await fetch(
+    await fetchWithErrorHandling(
       API_ENDPOINTS.agent.versions.delete(agentId, versionNo),
       {
         method: "DELETE",
@@ -506,20 +518,20 @@ export async function deleteVersion(
       }
     );
 
-    if (!response.ok) {
-      throw new Error(`Request failed: ${response.status}`);
-    }
-
     return {
       success: true,
       message: "Version deleted successfully",
     };
   } catch (error) {
     log.error("Failed to delete agent version:", error);
+    const apiError = toApiError(error, "Failed to delete version");
     return {
       success: false,
-      message:
-        error instanceof Error ? error.message : "Failed to delete version",
+      message: apiError.message,
+      errorCode: apiError.code,
+      references: Array.isArray(apiError.details?.references)
+        ? apiError.details.references
+        : undefined,
     };
   }
 }

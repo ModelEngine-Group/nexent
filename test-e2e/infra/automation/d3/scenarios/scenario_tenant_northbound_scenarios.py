@@ -37,7 +37,7 @@ def _payload(response):
     return body.get("data") if isinstance(body, dict) else None
 
 
-async def _tenant_delete(identity, valid: bool) -> None:
+async def _tenant_delete(identity, valid: bool, super_admin=None) -> None:
     if not valid:
         async with client("config", token=identity.access_token) as api:
             missing = await api.delete("/tenants/not-a-real-tenant")
@@ -58,14 +58,28 @@ async def _tenant_delete(identity, valid: bool) -> None:
     tenant_id = str(tenant.get("tenant_id") or "")
     assert tenant_id
     register_owned_http(identity, 'owned_tenants', tenant_id, f'/tenants/{tenant_id}')
-    async with client("config", token=identity.access_token) as api:
+    # Since #4280 only super administrators may delete tenants; the cascade
+    # contract is therefore exercised through the SU anchor.
+    if super_admin is None:
+        raise AssertionError("tenant deletion requires the super_admin anchor fixture")
+    async with client("config", token=super_admin.access_token) as api:
         deleted = await api.delete(f"/tenants/{tenant_id}")
         fetched = await api.get(f"/tenants/{tenant_id}")
         second_delete = await api.delete(f"/tenants/{tenant_id}")
+        # Strengthened resurrection guards: a read of a never-existing id must
+        # stay 404, and neither a read nor a rename may bring the deleted
+        # tenant back with a backfilled name row.
+        missing_read = await api.get(f"/tenants/{uuid4()}")
+        renamed = await api.put(
+            f"/tenants/{tenant_id}",
+            json={"tenant_name": f"d3-delete-reborn-{uuid4().hex[:8]}"},
+        )
     assert_status(deleted, 200)
     mark_asset_state('owned_tenants', tenant_id, 'DELETED')
     assert_status(fetched, (403, 404))
     assert_status(second_delete, (403, 404))
+    assert_status(missing_read, 404)
+    assert_status(renamed, 404)
 
 
 def _find_conversation_id(value) -> int | None:
@@ -282,26 +296,19 @@ async def _northbound_queries(api_key: str, valid: bool, owner=None, outsider=No
 
 
 async def _monitoring(identity) -> None:
+    # The legacy /monitoring/models metrics endpoint was retired with the
+    # resource-management statistics UI; only the status contract remains.
     async with client("config", token=identity.access_token) as api:
         status = await api.get("/monitoring/status")
-        windows = [
-            await api.get("/monitoring/models", params={"time_range": value, "page": 1, "page_size": 20})
-            for value in ("24h", "7d", "30d")
-        ]
-        invalid = await api.get("/monitoring/models", params={"page": 0, "page_size": 101})
     assert_status(status, 200)
-    for response in windows:
-        assert_status(response, 200)
-        assert isinstance(response.json().get("data"), list)
-    assert_status(invalid, 422)
     assert {"telemetry_enabled", "provider", "dashboard_url"}.issubset(status.json().get("data") or {})
 
 
 @pytest.mark.asyncio
-async def execute_d3_tenant_northbound(case, tenant_a_admin, northbound_key, tenant_a_user, tenant_b_user):
+async def execute_d3_tenant_northbound(case, tenant_a_admin, northbound_key, tenant_a_user, tenant_b_user, super_admin=None):
     case_id = case["id"]
     if case_id in {"API-024", "API-025"}:
-        await _tenant_delete(tenant_a_admin, case_id == "API-024")
+        await _tenant_delete(tenant_a_admin, case_id == "API-024", super_admin=super_admin)
     elif case_id in {"AGT-064", "AGT-065", "AGT-066"}:
         await _northbound_chat(
             northbound_key,

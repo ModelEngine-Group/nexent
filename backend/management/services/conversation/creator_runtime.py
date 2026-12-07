@@ -6,29 +6,30 @@ import json
 import logging
 import time
 import uuid
-from contextlib import suppress
+from concurrent.futures import Future
+from contextlib import aclosing, suppress
 from threading import Event
 from types import SimpleNamespace
-
-from redis.exceptions import RedisError
 
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError,
     RuntimeCapacityExceededError,
+    RuntimeCoordinationUnavailableError,
     RuntimeQueueTimeoutError,
 )
 from infrastructure.agent_stream_channels import streaming_channel_manager
 from infrastructure.local_execution_registry import LocalExecutionRegistry
 from management.thread_management import config_thread_manager as runtime_thread_manager
 from management.services.conversation.runtime_output import is_runtime_event
-from management.services.conversation.creator_events import unit_event
-from management.services.conversation.creator_replay import creator_checkpoint_stream
+from infrastructure.agent_output import creator_replay
 from management.db.conversation.repository import (
     checkpoint_creator_message,
     get_conversation_history,
     get_message_units,
 )
-from infrastructure.redis.run_state import runtime_state_service
+from infrastructure.redis.run_state import creator_runtime_state_service as runtime_state_service
+from management.services.agent.admission import shutdown_creator_settlements
+from management.services.agent.control import get_owned_execution
 from nexent.core.agents.orchestration.entry import DeferredAgentRun
 from nexent.core.concurrency import ManagedTaskSpec, RunCancellationScope, run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
@@ -41,6 +42,33 @@ class CreatorExecutionRegistry(LocalExecutionRegistry):
 agent_run_manager = CreatorExecutionRegistry()
 _producers: set[asyncio.Task] = set()
 _request_claims: dict[str, float] = {}
+
+
+async def wait_creator_step(operation):
+    """Let a submitted preparation write settle before unwinding its owner."""
+    task = asyncio.create_task(operation)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not task.cancelled():
+            task.exception()
+        raise
+
+
+async def required_creator_redis(operation, *args, **kwargs):
+    try:
+        if not runtime_state_service.enabled:
+            raise RuntimeError("Runtime Redis is disabled")
+        return await operation(*args, **kwargs)
+    except Exception as exc:
+        raise RuntimeCoordinationUnavailableError("Creator Redis coordination is unavailable") from exc
 
 
 async def claim_request(key, ttl):
@@ -72,6 +100,24 @@ class CreatorControl:
         self.deferred = DeferredAgentRun()
         self.execution = None
         self.info = None
+        self.durable = None
+        self.transport_done = Future()
+        self.producer_started = False
+
+    def close_transport(self):
+        if not self.transport_done.done():
+            self.transport_done.set_result(None)
+
+    def bind_reservation(self, reservation):
+        self.durable = reservation
+        self.generation = reservation.run_id
+
+    async def is_cancelled(self, conversation_id, user_id):
+        if self.durable is not None:
+            return await runtime_state_service.is_execution_cancelled_async(
+                user_id, conversation_id, self.durable.run_id, self.generation,
+            )
+        return await runtime_state_service.is_cancelled_async(user_id, conversation_id)
 
     def configure(self, info):
         self.info = info
@@ -101,8 +147,8 @@ class CreatorControl:
 
         return asyncio.create_task(renew())
 
-    async def admit(self):
-        if self.info is None:
+    async def admit(self, *, early=False):
+        if self.execution is not None or (self.info is None and not early):
             return
         try:
             self.execution = runtime_thread_manager.submit(
@@ -142,12 +188,16 @@ class CreatorControl:
         )
 
 
-async def claim_creator(conversation_id, user_id, generation):
+async def claim_creator(conversation_id, user_id, generation, *, execution_id=None):
     reservation = agent_run_manager.reserve_agent_run(conversation_id, user_id)
     try:
-        if not await runtime_state_service.claim_creator_run_async(
-            user_id, conversation_id, generation
-        ):
+        claim = runtime_state_service.claim_creator_run_async
+        args = (user_id, conversation_id, generation)
+        claimed = (
+            await required_creator_redis(claim, *args, execution_id=execution_id)
+            if execution_id is not None else await claim(*args)
+        )
+        if not claimed:
             raise AgentRunAlreadyActiveError(
                 "Creator conversation already has an active execution"
             )
@@ -170,6 +220,8 @@ async def launch_creator(stream, *, control, conversation_id, user_id, reservati
         conversation_id, user_id
     )
     channel.generation = control.generation
+    channel.is_creator = True
+    channel.durable_replay = control.durable is not None
     info = control.registered_info()
     agent_run_manager.register_agent_run(conversation_id, info, user_id, reservation)
     started = asyncio.Event()
@@ -177,6 +229,47 @@ async def launch_creator(stream, *, control, conversation_id, user_id, reservati
     async def produce():
         status = "completed"
         producer = asyncio.current_task()
+
+        async def finalize():
+            nonlocal status
+
+            def release(_future=None):
+                agent_run_manager.unregister_agent_run(
+                    conversation_id, user_id, status, agent_run_info=info
+                )
+
+            try:
+                try:
+                    await stream.aclose()
+                except Exception:
+                    status = "failed"
+                    logger.exception("Creator stream cleanup failed conversation_id=%s", conversation_id)
+                channel.complete(status)
+                event_count = channel.durable_event_count
+                await runtime_state_service.mark_stream_completed_async(
+                    user_id, conversation_id, status, generation=control.generation,
+                    **({"event_count": event_count} if event_count is not None else {}),
+                )
+                await runtime_state_service._run_managed(
+                    "creator-finish", runtime_state_service.mark_run_finished,
+                    user_id, conversation_id, status, control.generation,
+                )
+            finally:
+                try:
+                    await streaming_channel_manager.remove_channel(
+                        conversation_id, user_id, expected_channel=channel
+                    )
+                finally:
+                    try:
+                        if control.execution is not None and not control.execution.future.done():
+                            control.execution.future.add_done_callback(release)
+                        else:
+                            release()
+                    finally:
+                        if control.durable is not None:
+                            control.close_transport()
+                            control.durable.outcome = status
+                            control.durable.close()
 
         async def watch_cancel():
             try:
@@ -187,9 +280,7 @@ async def launch_creator(stream, *, control, conversation_id, user_id, reservati
                     if (
                         not alive
                         or control.stop_event.is_set()
-                        or await runtime_state_service.is_cancelled_async(
-                            user_id, conversation_id
-                        )
+                        or await control.is_cancelled(conversation_id, user_id)
                     ):
                         control.cancel()
                         producer.cancel()
@@ -241,44 +332,13 @@ async def launch_creator(stream, *, control, conversation_id, user_id, reservati
             watcher.cancel()
             with suppress(asyncio.CancelledError):
                 await watcher
-
-            def release(_future=None):
-                agent_run_manager.unregister_agent_run(
-                    conversation_id, user_id, status, agent_run_info=info
-                )
-
-            try:
-                try:
-                    await stream.aclose()
-                except Exception:
-                    status = "failed"
-                    logger.exception(
-                        "Creator stream cleanup failed conversation_id=%s",
-                        conversation_id,
-                    )
-                channel.complete(status)
-                await runtime_state_service.mark_stream_completed_async(
-                    user_id, conversation_id, status, generation=control.generation
-                )
-                await runtime_state_service._run_managed(
-                    "creator-finish", runtime_state_service.mark_run_finished,
-                    user_id, conversation_id, status, control.generation,
-                )
-            finally:
-                try:
-                    await streaming_channel_manager.remove_channel(
-                        conversation_id, user_id, expected_channel=channel
-                    )
-                finally:
-                    if (
-                        control.execution is not None
-                        and not control.execution.future.done()
-                    ):
-                        control.execution.future.add_done_callback(release)
-                    else:
-                        release()
+            if control.durable is not None:
+                await wait_creator_step(finalize())
+            else:
+                await finalize()
 
     task = asyncio.create_task(produce())
+    control.producer_started = True
     _producers.add(task)
 
     def finished(completed):
@@ -297,160 +357,33 @@ async def launch_creator(stream, *, control, conversation_id, user_id, reservati
     return channel.subscribe_with_history(0, include_replay_checkpoint=True)
 
 
+async def resume_owned_creator(conversation_id, user_id, tenant_id, execution_id, snapshot, message_id, *, agent_scope):
+    async def is_current():
+        current = await get_owned_execution(tenant_id, user_id, conversation_id, agent_scope=agent_scope, active_only=True)
+        return current is not None and current[0] == execution_id
+
+    async with aclosing(creator_replay.resume_owned_creator(
+        runtime_state_service, conversation_id, user_id, execution_id, snapshot, message_id, is_current=is_current,
+        read_units=get_message_units, dispatch=run_blocking,
+    )) as replay:
+        async for frame in replay:
+            yield frame
+
+
 async def resume_creator(conversation_id, user_id):
-    """Replay complete local/shared events, using durable units as the fallback."""
-    history = await run_blocking(
-        "creator-resume-history", get_conversation_history, conversation_id, user_id
+    history = await run_blocking("creator-resume-history", get_conversation_history, conversation_id, user_id)
+    message = max(
+        (item for item in (history or {}).get("message_records", []) if item.get("role") == "assistant"),
+        key=lambda item: item["message_id"], default=None,
     )
-    assistants = [
-        m for m in history.get("message_records", []) if m.get("role") == "assistant"
-    ]
-    if not assistants:
+    if message is None:
         raise ValueError("Creator has no answer to resume")
-    message = max(assistants, key=lambda m: m["message_id"])
-    message_id = message["message_id"]
     state = await runtime_state_service.get_run_state_async(user_id, conversation_id)
-    generation = state.get("generation")
     channel = streaming_channel_manager.get_channel(conversation_id, user_id)
-    preferred = await creator_checkpoint_stream(
-        runtime_state_service, channel, generation, user_id, conversation_id
+    return await creator_replay.resume_legacy_creator(
+        runtime_state_service, channel, conversation_id, user_id, message, state,
+        read_units=get_message_units, write_checkpoint=checkpoint_creator_message, dispatch=run_blocking,
     )
-
-    async def replay():
-        last_index = -1
-        if preferred is not None:
-            try:
-                async for frame in preferred:
-                    for line in frame.splitlines():
-                        if line.startswith("data: "):
-                            last_index = max(last_index, json.loads(line[6:]).get("unit_index", -1))
-                    yield frame
-                return
-            except (RedisError, RuntimeError):
-                logger.warning("Creator replay checkpoint unavailable conversation_id=%s", conversation_id)
-        units = await run_blocking("creator-resume-units", get_message_units, message_id)
-        context = {}
-        for unit in units:
-            event = unit_event(unit, context)
-            if unit["unit_index"] > last_index:
-                if unit["unit_index"] != last_index + 1:
-                    raise RuntimeError("Creator replay checkpoint has a gap")
-                last_index = unit["unit_index"]
-                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
-        if message.get("status") != "streaming":
-            return
-
-        async def persisted(until=None):
-            nonlocal last_index
-            latest = await run_blocking(
-                "creator-replay-checkpoint", get_message_units, message_id
-            )
-            context.clear()
-            for unit in latest:
-                event = unit_event(unit, context)
-                index = unit["unit_index"]
-                if index > last_index and (until is None or index < until):
-                    if index != last_index + 1:
-                        raise RuntimeError("Creator replay checkpoint has a gap")
-                    last_index = index
-                    yield (
-                        "data: "
-                        + json.dumps(event, ensure_ascii=False)
-                        + "\n\n"
-                    )
-
-        async def fresh(event):
-            nonlocal last_index
-            for line in event.splitlines():
-                if line.startswith("data: "):
-                    chunk = json.loads(line[6:])
-                    index = chunk.get("unit_index", -1)
-                    if index > last_index + 1:
-                        async for saved in persisted(index):
-                            yield saved
-                        if index != last_index + 1:
-                            raise RuntimeError("Creator replay buffer is incomplete")
-                    if index > last_index:
-                        last_index = index
-                        yield "data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n"
-
-        async def interrupted():
-            async for saved in persisted():
-                yield saved
-            current = await runtime_state_service.get_run_state_async(
-                user_id, conversation_id
-            )
-            if current.get("generation") != generation:
-                return
-            error = {
-                "unit_index": last_index + 1,
-                "unit_type": "error",
-                "unit_content": "Creator execution was interrupted. Retry to continue.",
-            }
-            try:
-                await run_blocking(
-                    "creator-mark-interrupted",
-                    checkpoint_creator_message,
-                    message_id,
-                    conversation_id,
-                    user_id,
-                    [error],
-                    message.get("message_content", ""),
-                    "failed",
-                )
-            except ValueError:
-                # A terminal checkpoint or a newer turn won the conversation lock.
-                return
-            await runtime_state_service._run_managed(
-                "creator-interrupted-state",
-                runtime_state_service.mark_run_finished,
-                user_id,
-                conversation_id,
-                "failed",
-                generation,
-            )
-            yield "data: " + json.dumps(unit_event(error), ensure_ascii=False) + "\n\n"
-
-        if state.get("status") in {"completed", "failed", "stopped"}:
-            async for saved in persisted():
-                yield saved
-            return
-        alive = (
-            runtime_state_service.enabled
-            and await runtime_state_service.creator_lease_async(
-                user_id, conversation_id, generation
-            )
-        )
-        if not alive:
-            async for chunk in interrupted():
-                yield chunk
-            return
-        last_id = "0-0"
-        while True:
-            current = await runtime_state_service.get_run_state_async(
-                user_id, conversation_id
-            )
-            if current.get("generation") != generation:
-                return
-            events = await runtime_state_service.wait_for_stream_events_async(
-                user_id, conversation_id, last_id
-            )
-            for event_id, event in events:
-                last_id = event_id
-                async for chunk in fresh(event):
-                    yield chunk
-            if current.get("status") != "running":
-                async for saved in persisted():
-                    yield saved
-                return
-            if not await runtime_state_service.creator_lease_async(
-                user_id, conversation_id, generation
-            ):
-                async for chunk in interrupted():
-                    yield chunk
-                return
-
-    return replay()
 
 
 async def stop_creator(conversation_id, user_id, expected_generation=None):
@@ -477,10 +410,12 @@ async def stop_creator(conversation_id, user_id, expected_generation=None):
 
 
 async def shutdown_creator_streams(timeout):
-    """Cancel owned producers before the runtime thread manager shuts down."""
+    """Cancel producers and join settlements before the thread manager shuts down."""
+    deadline = time.monotonic() + max(0, timeout)
     pending = list(_producers)
     for task in pending:
         task.cancel()
     if pending:
-        await asyncio.wait(pending, timeout=max(0, timeout))
-    return sum(not task.done() for task in pending)
+        await asyncio.wait(pending, timeout=max(0, deadline - time.monotonic()))
+    pending_settlements = await shutdown_creator_settlements(deadline - time.monotonic())
+    return pending_settlements + sum(not task.done() for task in pending)

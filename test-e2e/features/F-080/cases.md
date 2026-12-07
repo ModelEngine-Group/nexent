@@ -4,3 +4,4 @@
 
 - D2 [API-084](../../cases/API-084/case.yaml) · active
 - D2 [API-085](../../cases/API-085/case.yaml) · active
+- D2 [SKILL-LISTING-D2-001](../../cases/SKILL-LISTING-D2-001/case.yaml) · active

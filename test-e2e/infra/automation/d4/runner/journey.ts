@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { test, expect, Page } from "playwright/test";
+import type { Request } from "playwright/test";
 import { appendFileSync, existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from "node:fs";
 import { atomicJson } from "./atomic-file";
 import { dirname, join, relative } from "node:path";
@@ -12,6 +13,17 @@ type QueueCheck = { id: string; text: string };
 type QueueItem = {id: string; contract_hash: string; precondition_items: QueueCheck[]; step_items: QueueCheck[]; assertion_items: QueueCheck[]};
 type EvidenceRow = { id: string; name: string; status: string; observed: string; evidence?: string[] };
 type NetworkEvidence = { time: string; method: string; url: string; status?: number; resource_type: string; failure?: string };
+type AgentRunEvidence = { path: string; status: number; run_id?: string; conversation_id?: string };
+
+const agentRunPaths = new Set([
+  "/api/agent/run",
+  "/api/agent-evaluations/trial-run",
+  "/api/agent/nl2agent/run",
+  "/api/skills/nl2skill/run",
+  "/api/nb/v1/chat/run",
+  "/nb/v1/chat/run",
+]);
+const automationRunPath = /^\/api\/agent\/automations\/(?:[1-9]\d*\/run|runs\/[1-9]\d*\/cancel)$/;
 type EvidenceFile = {
   schema_version: number; case_id: string; contract_hash: string; started_at: string; finished_at: string;
   status: string; preconditions: EvidenceRow[]; steps: EvidenceRow[]; assertions: EvidenceRow[];
@@ -33,6 +45,56 @@ function safeUrl(value: string): string {
   } catch {
     return redact(value.split("?", 1)[0]);
   }
+}
+
+export class FixtureUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FixtureUnavailableError";
+  }
+}
+
+export function readFixtureConfig(name: string) {
+  const path = process.env[name];
+  if (!path || !existsSync(path)) {
+    throw new FixtureUnavailableError("Machine-local fixture file is missing. Set " + name + " to an existing file.");
+  }
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    throw new Error("Cannot read a valid JSON fixture from " + name);
+  }
+}
+
+export async function observeAgentRunBodies(page: Page): Promise<(discard?: boolean) => Promise<string>> {
+  // Chromium can discard a streamed body after the app updates the thread route.
+  await page.addInitScript(() => {
+    const bodies: Array<Promise<string>> = [];
+    Object.assign(window, { __nexentAgentRunBodies: bodies });
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await originalFetch.apply(window, args);
+      const method = args[1]?.method ?? (args[0] instanceof Request ? args[0].method : "GET");
+      if (method.toUpperCase() === "POST" && new URL(response.url).pathname === "/api/agent/run") {
+        bodies.push(response.clone().text().catch(() => ""));
+      }
+      return response;
+    };
+  });
+  return async (discard = false) => {
+    await page.waitForFunction(() => {
+      const current = window as Window & { __nexentAgentRunBodies?: unknown[] };
+      return Boolean(current.__nexentAgentRunBodies?.length);
+    }, undefined, { timeout: 30_000 });
+    const body = await page.evaluate(async skip => {
+      const current = window as Window & { __nexentAgentRunBodies?: Array<Promise<string>> };
+      const next = current.__nexentAgentRunBodies?.shift();
+      return skip ? "" : next ?? "";
+    }, discard);
+    if (discard) return body;
+    expect(body, "Browser must observe the authenticated run stream").not.toBe("");
+    return body;
+  };
 }
 
 function required(name: string): string {
@@ -59,6 +121,7 @@ export class ContractExecution {
   private currentId = "";
   private cursors: Record<CheckKind, number> = { preconditions: 0, steps: 0, assertions: 0 };
   private cleanups: Array<() => Promise<void>> = [];
+  private expectedMock5xx = new WeakMap<Request, number>();
   private cleanupPromise?: Promise<void>;
   private finished = false;
   readonly caseDir: string;
@@ -137,6 +200,24 @@ export class ContractExecution {
   addConsoleError(value: string): void { if (!this.finished) { this.evidence.console_errors.push(redact(value)); this.persist(); } }
   addUnexpected5xx(value: string): void { if (!this.finished) { this.evidence.unexpected_5xx.push(redact(value)); this.persist(); } }
 
+  expectMock5xx(request: Request, status: number): void {
+    if (!Number.isInteger(status) || status < 500 || status > 599) {
+      throw new Error("Expected mocked status must be an HTTP 5xx code");
+    }
+    this.expectedMock5xx.set(request, status);
+  }
+
+  auditHttpResponse(request: Request, status: number, url: string): void {
+    if (this.finished) return;
+    const expected = this.expectedMock5xx.get(request);
+    this.expectedMock5xx.delete(request);
+    if (status === expected) {
+      this.event("EXPECTED_MOCK_5XX", { method: request.method(), status, url: safeUrl(url) });
+    } else if (status >= 500) {
+      this.addUnexpected5xx(`${status} ${safeUrl(url)}`);
+    }
+  }
+
   cleanup(): Promise<void> {
     // A late failure can enter the catch path after cleanup already completed.
     return this.cleanupPromise ??= this.runCleanup();
@@ -164,6 +245,7 @@ export class ContractExecution {
   }
 
   failKind(error: unknown): FinalResult {
+    if (error instanceof FixtureUnavailableError) return "BLOCKED";
     const name = error instanceof Error ? error.name : "";
     if (/Cleanup/i.test(name)) return "AUTOMATION_ERROR";
     if (/DependencyFailure/i.test(name)) return "BLOCKED_BY_DEPENDENCY";
@@ -195,6 +277,7 @@ export function journey(caseId: string, body: (context: JourneyContext) => Promi
     const failureJson = join(contract.caseDir, "failure.json");
     const networkJsonl = join(contract.caseDir, "failure-network.jsonl");
     const networkEvidence: NetworkEvidence[] = [];
+    const agentRuns: AgentRunEvidence[] = [];
     const evidence = [`d4/${caseId}/assertions.json`];
     let result: FinalResult = "PASS";
     let reason = "";
@@ -207,7 +290,19 @@ export function journey(caseId: string, body: (context: JourneyContext) => Promi
         time: new Date().toISOString(), method: request.method(), url: safeUrl(response.url()),
         status: response.status(), resource_type: request.resourceType(),
       });
-      if (response.status() >= 500) contract.addUnexpected5xx(`${response.status()} ${safeUrl(response.url())}`);
+      const pathname = new URL(response.url()).pathname.replace(/\/$/, "");
+      if (request.method() === "POST" && (agentRunPaths.has(pathname) || automationRunPath.test(pathname))) {
+        const headers = response.headers();
+        const runId = headers.run_id || headers["x-agentos-run-id"];
+        const conversationId = headers.conversation_id;
+        agentRuns.push({
+          path: pathname,
+          status: response.status(),
+          ...(runId && /^(?:debug-)?[0-9a-f]{32}$/.test(runId) ? {run_id: runId} : {}),
+          ...(conversationId && /^[1-9][0-9]{0,9}$/.test(conversationId) ? {conversation_id: conversationId} : {}),
+        });
+      }
+      contract.auditHttpResponse(request, response.status(), response.url());
     });
     page.on("requestfailed", (request) => {
       networkEvidence.push({
@@ -256,6 +351,11 @@ export function journey(caseId: string, body: (context: JourneyContext) => Promi
       }
       atomicJson(failureJson, {schema_version: 1, case_id: caseId, result, reason, occurred_at: new Date().toISOString()});
       contract.finish(result, reason);
+    }
+    if (agentRuns.length) {
+      const runsJson = join(contract.caseDir, "agent-run-ids.json");
+      atomicJson(runsJson, {schema_version: 1, case_id: caseId, runs: agentRuns});
+      evidence.push(relative(required("RESULT_DIR"), runsJson).replaceAll("\\", "/"));
     }
     const recordArgs = ["record", "--queue", required("D4_QUEUE"), "--results", required("D4_RESULTS"), "--result-dir", required("RESULT_DIR"), "--case-id", caseId, "--result", result, "--duration", String((Date.now() - started) / 1000), "--analysis", result === "PASS" ? "fixed Playwright contract completed" : reason];
     if (result !== "PASS") recordArgs.push("--reason", reason || result);

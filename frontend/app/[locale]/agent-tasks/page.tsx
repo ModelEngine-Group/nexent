@@ -48,7 +48,11 @@ import {
 import { agentAutomationService } from "@/services/agentAutomationService";
 import { conversationService } from "@/services/conversationService";
 import AutomationDateTimePicker from "@/features/agentAutomation/components/AutomationDateTimePicker";
-import { getAutomationErrorMessage } from "@/features/agentAutomation/errorMessage";
+import { AUTOMATION_LIST_UPDATED_EVENT } from "@/features/agentAutomation/confirmationEvent";
+import {
+  getAutomationErrorMessage,
+  translateAutomationErrorCode,
+} from "@/features/agentAutomation/errorMessage";
 import { formatDateTimeLocale } from "@/lib/date";
 import type { ApiMessage } from "@/types/conversation";
 import type {
@@ -293,21 +297,31 @@ export default function AgentTasksPage() {
     });
   };
 
-  const resultRequestIdRef = useRef<Record<number, number>>({});
+  const resultRequests = useRef(new Map<number, { key: string }>());
   const expandedTaskIdsRef = useRef(expandedTaskIds);
   useEffect(() => {
     expandedTaskIdsRef.current = expandedTaskIds;
   }, [expandedTaskIds]);
 
   const loadTaskResult = useCallback(
-    async (task: AgentAutomationTask) => {
+    async (task: AgentAutomationTask, refresh = false) => {
       const taskId = task.task_id;
-      const requestId = (resultRequestIdRef.current[taskId] || 0) + 1;
-      resultRequestIdRef.current[taskId] = requestId;
+      const resultKey = JSON.stringify([
+        task.conversation_id,
+        task.last_fire_at,
+        task.last_run_status,
+        task.fire_count,
+        task.is_running,
+      ]);
+      const previous = resultRequests.current.get(taskId);
+      if (!refresh && previous?.key === resultKey) return;
+      const request = { key: resultKey };
+      resultRequests.current.set(taskId, request);
       setExpandLoadingTaskIds((current) => [
         ...current.filter((id) => id !== taskId),
         taskId,
       ]);
+      let loaded = false;
       try {
         const [runsPage, conversationResponse] = await Promise.all([
           agentAutomationService.runs(taskId, { page: 1, pageSize: 1 }),
@@ -315,14 +329,15 @@ export default function AgentTasksPage() {
         ]);
         const latestRun = runsPage.items[0] || null;
         const messages = conversationResponse.data?.[0]?.message || [];
-        if (resultRequestIdRef.current[taskId] !== requestId) return;
+        if (resultRequests.current.get(taskId) !== request) return;
+        loaded = true;
         setLatestRunByTask((current) => ({ ...current, [taskId]: latestRun }));
         setConversationMessagesByTask((current) => ({
           ...current,
           [taskId]: messages,
         }));
       } catch (error: unknown) {
-        if (resultRequestIdRef.current[taskId] !== requestId) return;
+        if (resultRequests.current.get(taskId) !== request) return;
         message.error(
           getAutomationErrorMessage(
             error,
@@ -331,16 +346,18 @@ export default function AgentTasksPage() {
           )
         );
       } finally {
-        if (resultRequestIdRef.current[taskId] !== requestId) return;
-        setExpandLoadingTaskIds((current) =>
-          current.filter((id) => id !== taskId)
-        );
+        if (resultRequests.current.get(taskId) === request) {
+          if (!loaded) resultRequests.current.delete(taskId);
+          setExpandLoadingTaskIds((current) =>
+            current.filter((id) => id !== taskId)
+          );
+        }
       }
     },
     [t]
   );
 
-  const loadTasks = useCallback(async () => {
+  const loadTasks = useCallback(async (refreshResults = false) => {
     const requestId = ++loadRequestIdRef.current;
     setLoading(true);
     try {
@@ -358,7 +375,7 @@ export default function AgentTasksPage() {
         setTaskPageSize(loadedTasks.page_size);
         for (const task of loadedTasks.items) {
           if (expandedTaskIdsRef.current.includes(task.task_id)) {
-            void loadTaskResult(task);
+            void loadTaskResult(task, refreshResults);
           }
         }
       }
@@ -385,11 +402,14 @@ export default function AgentTasksPage() {
 
   useEffect(() => {
     let active = true;
-    void Promise.resolve().then(() => {
+    const refresh = () => {
       if (active) void loadTasks();
-    });
+    };
+    window.addEventListener(AUTOMATION_LIST_UPDATED_EVENT, refresh);
+    void Promise.resolve().then(refresh);
     return () => {
       active = false;
+      window.removeEventListener(AUTOMATION_LIST_UPDATED_EVENT, refresh);
     };
   }, [loadTasks]);
 
@@ -501,6 +521,21 @@ export default function AgentTasksPage() {
     }
   };
 
+  const clearTaskResult = (taskId: number) => {
+    resultRequests.current.delete(taskId);
+    setExpandLoadingTaskIds((current) => current.filter((id) => id !== taskId));
+    setLatestRunByTask((current) => {
+      const next = { ...current };
+      delete next[taskId];
+      return next;
+    });
+    setConversationMessagesByTask((current) => {
+      const next = { ...current };
+      delete next[taskId];
+      return next;
+    });
+  };
+
   const confirmDeleteRun = (run: AgentAutomationRun) => {
     Modal.confirm({
       title: t("agentAutomation.page.deleteRunTitle"),
@@ -511,6 +546,7 @@ export default function AgentTasksPage() {
       onOk: async () => {
         try {
           await agentAutomationService.deleteRun(run.run_id);
+          clearTaskResult(run.task_id);
           message.success(t("agentAutomation.page.deleteRunSuccess"));
           if (selectedTask) {
             await loadRuns(selectedTask);
@@ -542,23 +578,14 @@ export default function AgentTasksPage() {
       if (result.status === "SUCCEEDED") {
         message.success(t("agentAutomation.page.runSuccess"));
       } else if (result.status === "FAILED" || result.status === "TIMEOUT") {
-        message.error(t(`agentAutomation.runStatus.${result.status}`));
+        message.error(
+          translateAutomationErrorCode(result.error_code, t) ??
+            t(`agentAutomation.runStatus.${result.status}`)
+        );
       } else {
         message.info(t(`agentAutomation.runStatus.${result.status}`));
       }
-      resultRequestIdRef.current[task.task_id] =
-        (resultRequestIdRef.current[task.task_id] || 0) + 1;
-      // Invalidate cached run result so the next expand refetches.
-      setLatestRunByTask((current) => {
-        const next = { ...current };
-        delete next[task.task_id];
-        return next;
-      });
-      setConversationMessagesByTask((current) => {
-        const next = { ...current };
-        delete next[task.task_id];
-        return next;
-      });
+      clearTaskResult(task.task_id);
       setExpandedTaskIds((current) =>
         current.filter((id) => id !== task.task_id)
       );
@@ -608,6 +635,8 @@ export default function AgentTasksPage() {
   const deleteTask = async (task: AgentAutomationTask) => {
     try {
       await agentAutomationService.delete(task.task_id);
+      clearTaskResult(task.task_id);
+      setExpandedTaskIds((current) => current.filter((id) => id !== task.task_id));
       message.success(t("agentAutomation.page.deleteSuccess"));
       await loadTasks();
     } catch (error) {
@@ -720,6 +749,7 @@ export default function AgentTasksPage() {
               t("agentAutomation.page.agentFallback", {
                 agentId: task.agent_id,
               })}
+            {task.agent_deleted ? t("common.deletedAgentSuffix") : ""}
           </div>
           <div className="truncate text-xs text-gray-500">
             Agent #{task.agent_id}
@@ -930,7 +960,7 @@ export default function AgentTasksPage() {
           </div>
         </div>
         <Space>
-          <Button icon={<RefreshCw size={16} />} onClick={loadTasks}>
+          <Button icon={<RefreshCw size={16} />} onClick={() => void loadTasks(true)}>
             {t("common.refresh")}
           </Button>
           <Button
@@ -1161,7 +1191,9 @@ export default function AgentTasksPage() {
             {
               title: t("agentAutomation.page.errorLog"),
               dataIndex: "error_message",
-              render: (value) => value || "-",
+              render: (value, run) =>
+                translateAutomationErrorCode(run.error_code, t) ??
+                (value || "-"),
             },
             {
               title: t("agentAutomation.page.actions"),
@@ -1258,6 +1290,8 @@ function RunResultPanel({
     run.duration_ms != null ? (run.duration_ms / 1000).toFixed(2) : null;
 
   const isFailed = run.status === "FAILED";
+  const errorMessage =
+    translateAutomationErrorCode(run.error_code, t) ?? run.error_message;
 
   return (
     <div className="px-2 py-3 space-y-3 text-sm">
@@ -1336,10 +1370,8 @@ function RunResultPanel({
               {t("agentAutomation.page.errorCode")}: {run.error_code}
             </div>
           )}
-          {run.error_message && (
-            <div className="text-red-500 mt-1 break-words">
-              {run.error_message}
-            </div>
+          {errorMessage && (
+            <div className="text-red-500 mt-1 break-words">{errorMessage}</div>
           )}
         </div>
       )}

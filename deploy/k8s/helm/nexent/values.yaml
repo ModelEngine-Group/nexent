@@ -1,13 +1,21 @@
 # Default values for nexent helm chart.
 global:
-  # Deployment scripts keep business Pods stopped until the bootstrap Job succeeds.
+  # Kubernetes SYSTEM execution is opt-in.
+  sandboxProvider: "kubernetes"
+  # Only for local verification; sandbox Pods stay on the Runtime node.
+  sandboxSingleNodeDevelopment: false
+  # Confirm only after the target cluster passes the network-policy negative probe.
+  sandboxNetworkPolicyVerified: true
+  # Deployment scripts keep business Pods stopped until bootstrap succeeds.
   businessPaused: false
+  bootstrapRunId: ""
   systemBootstrapTimeoutSeconds: 1800
   namespace: nexent
   dataDir: "/var/lib/nexent-data"
   sharedStorage:
-    mode: "local"
-    storageClassName: "nexent-local"
+    mode: "dynamic"
+    # An empty value lets Kubernetes select the default StorageClass.
+    storageClassName: ""
     accessModes:
       - ReadWriteMany
     workspace:
@@ -34,6 +42,10 @@ global:
       size: "1Gi"
       localPath: "/var/lib/nexent-data/project-config"
       existingClaim: "nexent-project-config"
+    sshKeys:
+      size: "1Gi"
+      localPath: "/var/lib/nexent-data/nexent-ssh-keys"
+      existingClaim: "nexent-ssh-keys"
   deploymentVersion: "full"
   deploymentComponents:
     infrastructure: false
@@ -46,6 +58,7 @@ global:
   monitoring:
     enabled: false
     provider: otlp
+    localFileEnabled: true
     trajectoryRootDir: "/mnt/nexent-data/trajectory"
     trajectoryReadEnabled: false
     projectName: "nexent"
@@ -73,7 +86,7 @@ global:
     traceMaxItems: "20"
 
 # Optional monitoring stack. Set provider to one of:
-# local_file, otlp, phoenix, langfuse, langsmith.
+# otlp, phoenix, langfuse, langsmith.
 nexent-common:
   # Shared ConfigMap values rendered into the Kubernetes nexent-config ConfigMap.
   config:
@@ -113,7 +126,7 @@ nexent-ops:
   enabled: true
 nexent-runtime:
   enabled: true
-  replicaCount: 1
+  replicaCount: 3
 nexent-mcp:
   enabled: true
 nexent-gateway:

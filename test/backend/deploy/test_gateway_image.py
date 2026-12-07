@@ -14,13 +14,19 @@ ROOT = Path(__file__).resolve().parents[3]
 CHART = ROOT / "deploy/k8s/helm/nexent"
 
 
+def dockerfile_instructions(image):
+    source = (ROOT / "deploy/images/dockerfiles" / image / "Dockerfile").read_text(encoding="utf-8")
+    return {line.strip().split(maxsplit=1)[0].upper() for line in source.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")}
+
+
 def test_gateway_image_delegates_the_application_command_like_main():
     for image in ("gateway", "main"):
-        source = (ROOT / "deploy/images/dockerfiles" / image / "Dockerfile").read_text(encoding="utf-8")
-        instructions = [line.strip().split(maxsplit=1)[0].upper() for line in source.splitlines()
-                        if line.strip() and not line.lstrip().startswith("#")]
-        assert "ENTRYPOINT" not in instructions
-        assert "CMD" not in instructions
+        assert {"ENTRYPOINT", "CMD"}.isdisjoint(dockerfile_instructions(image))
+
+
+def test_gateway_image_inherits_the_base_image_user():
+    assert "USER" not in dockerfile_instructions("gateway")
 
 
 def bash_run(script):
@@ -84,8 +90,13 @@ def test_compose_gateway_has_no_business_dependencies(filename):
     assert gateway["environment"]["GATEWAY_AUTH_ENABLED"] == "true"
     assert "JWT_ISSUER" in gateway["environment"]
     assert "JWT_SECRET" in gateway["environment"]
-    assert not {"env_file", "volumes", "user", "command"} & gateway.keys()
-    assert set(gateway["depends_on"]) == {"nexent-config", "nexent-runtime"}
+    assert gateway["environment"].get("GATEWAY_LOG_DIR") == "/mnt/nexent-data/logs/gateway"
+    assert gateway["environment"].get("LOG_ROTATION_INTERVAL") == "${LOG_ROTATION_INTERVAL:-1}"
+    assert gateway["environment"].get("LOG_MAX_BYTES") == "${LOG_MAX_BYTES:-52428800}"
+    assert gateway["environment"].get("LOG_BACKUP_COUNT") == "${LOG_BACKUP_COUNT:-30}"
+    assert gateway["volumes"] == ["${ROOT_DIR}/logs:/mnt/nexent-data/logs"]
+    assert not {"env_file", "user", "command"} & gateway.keys()
+    assert set(gateway["depends_on"]) == {"nexent-runtime"}
     assert gateway["healthcheck"]["test"] == ["CMD", "python", "-m", "gateway.healthcheck"]
     mcp = compose["services"]["nexent-mcp"]
     assert mcp["environment"]["GATEWAY_AUTH_ENABLED"] == "true"
@@ -99,7 +110,9 @@ def test_helm_gateway_is_independent_and_scalable(tmp_path):
     chart = tmp_path / "charts/nexent-gateway"
     shutil.copytree(CHART / "charts/nexent-gateway", chart)
     shutil.copytree(CHART / "charts/nexent-common", chart.parent / "nexent-common")
-    dependencies = subprocess.run([helm, "dependency", "build", str(chart)],
+    dependencies = subprocess.run([helm, "dependency", "build", str(chart), "--skip-refresh",
+                                   "--repository-config", str(tmp_path / "repositories.yaml"),
+                                   "--repository-cache", str(tmp_path / "helm-cache")],
                                   capture_output=True, text=True, timeout=30)
     assert dependencies.returncode == 0, dependencies.stderr
     values = tmp_path / "global.yaml"
@@ -121,14 +134,20 @@ def test_helm_gateway_is_independent_and_scalable(tmp_path):
     container = pod["containers"][0]
     assert container["image"] == "nexent/nexent-gateway:latest"
     assert container["command"] == ["python", "-m", "backend.http.gateway_service"]
-    assert container["securityContext"]["runAsNonRoot"] is True
+    security = container["securityContext"]
+    assert {"runAsNonRoot", "runAsUser"}.isdisjoint(security)
+    assert security["allowPrivilegeEscalation"] is False
+    assert security["capabilities"]["drop"] == ["ALL"]
     assert not {"envFrom", "volumeMounts"} & container.keys()
     assert "volumes" not in pod
     env = {item["name"]: item for item in container["env"]}
     assert env["JWT_SECRET"]["valueFrom"]["secretKeyRef"]["key"] == "JWT_SECRET"
     assert env["GATEWAY_SIGNING_SECRET"]["valueFrom"]["secretKeyRef"]["optional"] is True
     assert set(env) == {"TZ", "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB", "POSTGRES_USER", "NEXENT_POSTGRES_PASSWORD", "JWT_SECRET", "JWT_ISSUER", "GATEWAY_SIGNING_SECRET", "GATEWAY_AUTH_ENABLED",
-                        "GATEWAY_MANAGEMENT_URL", "GATEWAY_NORTHBOUND_URL", "GATEWAY_RUNTIME_URL", "GATEWAY_OPS_URL", "DEPLOYMENT_VERSION", "GATEWAY_PORT"}
+                        "GATEWAY_MANAGEMENT_URL", "GATEWAY_NORTHBOUND_URL", "GATEWAY_RUNTIME_URL", "GATEWAY_OPS_URL", "DEPLOYMENT_VERSION", "GATEWAY_PORT",
+                        "GATEWAY_NB_EXCLUDED_CAPABILITIES"}
+    # The emergency kill switch defaults to empty (expose all declared rows).
+    assert env["GATEWAY_NB_EXCLUDED_CAPABILITIES"]["value"] == ""
 
 
 def test_offline_application_includes_gateway():
@@ -136,7 +155,8 @@ def test_offline_application_includes_gateway():
                       "--version gateway-fixture --components application --image-source general "
                       "--include-sandbox false --dry-run")
     assert "nexent/nexent-gateway:gateway-fixture" in result
-    assert "nexent/nexent:gateway-fixture" in result
+    assert "nexent/nexent-management:gateway-fixture" in result
+    assert "nexent/nexent:gateway-fixture" not in result
 
 
 def test_custom_gateway_image_uses_registry_prefix():
@@ -152,6 +172,9 @@ printf '%s' "$NEXENT_GATEWAY_IMAGE"
 
 
 @pytest.mark.parametrize("registry", ["overseas", "mainland"])
-def test_release_matrix_publishes_gateway(registry):
+def test_release_matrix_publishes_gateway_and_service_images(registry):
     workflow = yaml.safe_load((ROOT / f".github/workflows/docker-build-push-{registry}.yml").read_text(encoding="utf-8"))
-    assert "gateway" in workflow["jobs"]["build-and-push"]["strategy"]["matrix"]["image"]
+    images = workflow["jobs"]["build-and-push"]["strategy"]["matrix"]["image"]
+    assert {"gateway", "management", "runtime", "ops", "mcp"}.issubset(images)
+    assert "main" not in images
+    assert "mcp-service" not in images

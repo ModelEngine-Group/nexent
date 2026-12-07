@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 import { hasRole } from "@/lib/roles";
+import { describeConversationRunError } from "@/lib/conversationRunError";
 
 import {
   useState,
@@ -24,7 +25,6 @@ import {
 } from "antd";
 import { Upload as UploadIcon, Trash2, MessageCircle, Box } from "lucide-react";
 import { extractSkillInfo } from "@/lib/skillFileUtils";
-import yaml from "js-yaml";
 import { conversationService } from "@/services/conversationService";
 import { type SkillFormData, type SkillFileContent } from "@/types/skill";
 import {
@@ -53,6 +53,7 @@ import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentMo
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import { Nl2SkillChatPanel } from "../../../newchat/assistant-ui/nl2skill-chat-panel";
+import { readSkillDraftMetadata } from "@/lib/skillDraftMetadata";
 import type { Nl2SkillStreamEvent } from "../../../newchat/adapter/remote-chat-model-adapter";
 
 const { TextArea } = Input;
@@ -67,35 +68,11 @@ interface SkillBuildModalProps {
   isOpen: boolean;
   onCancel: () => void;
   onSuccess: () => void | Promise<void>;
+  onCreated?: (skillId: number) => void;
   editingSkill?: MyEditableSkillItem | null;
   onBeforeEditSave?: (skill: MyEditableSkillItem) => Promise<boolean>;
   zIndex?: number;
   initialTab?: "interactive" | "upload";
-}
-
-interface StreamedFrontmatter {
-  name: string;
-  description: string;
-  tags: string[];
-}
-
-function parseStreamedFrontmatter(content: string): StreamedFrontmatter | null {
-  try {
-    const parsed = yaml.load(content) as Record<string, unknown> | null;
-    if (!parsed || typeof parsed !== "object") {
-      return null;
-    }
-    return {
-      name: typeof parsed.name === "string" ? parsed.name.trim() : "",
-      description:
-        typeof parsed.description === "string" ? parsed.description.trim() : "",
-      tags: Array.isArray(parsed.tags)
-        ? parsed.tags.filter((tag): tag is string => typeof tag === "string")
-        : [],
-    };
-  } catch {
-    return null;
-  }
 }
 
 function stripLeadingSkillFrontmatter(content: string): string {
@@ -153,6 +130,7 @@ export default function SkillBuildModal({
   isOpen,
   onCancel,
   onSuccess,
+  onCreated,
   editingSkill,
   onBeforeEditSave,
   zIndex = 1000,
@@ -231,7 +209,6 @@ export default function SkillBuildModal({
   const [isStreaming, setIsStreaming] = useState(false);
 
   const skillBodyBufferRef = useRef("");
-  const streamedBodyLengthRef = useRef(0);
   const streamHasDraftRef = useRef(false);
   const previousTabsRef = useRef<SkillFileContent[] | null>(null);
   const previousDraftFieldsRef = useRef<Partial<SkillFormData> | null>(null);
@@ -315,7 +292,6 @@ export default function SkillBuildModal({
       setActiveSkillTab("SKILL.md");
       setIsStreaming(false);
       skillBodyBufferRef.current = "";
-      streamedBodyLengthRef.current = 0;
       streamHasDraftRef.current = false;
       previousTabsRef.current = null;
       previousDraftFieldsRef.current = null;
@@ -563,7 +539,8 @@ export default function SkillBuildModal({
         allSkills,
         onSuccess,
         closeModal,
-        t
+        t,
+        onCreated
       );
     } finally {
       setIsSubmitting(false);
@@ -573,19 +550,6 @@ export default function SkillBuildModal({
   useEffect(() => {
     streamingTabsRef.current = skillTabs;
   }, [skillTabs]);
-
-  const parseAndApplyStreamedFrontmatter = (frontmatterYaml: string) => {
-    const parsed = parseStreamedFrontmatter(frontmatterYaml);
-    if (!parsed) return;
-    const updates: Partial<SkillFormData> = {};
-    if (parsed.name && !isEditMode) {
-      updates.name = parsed.name;
-      setInteractiveSkillName(parsed.name);
-    }
-    if (parsed.description) updates.description = parsed.description;
-    if (parsed.tags.length > 0) updates.tags = parsed.tags;
-    if (Object.keys(updates).length > 0) form.setFieldsValue(updates);
-  };
 
   const getDraftSnapshot = useCallback((): Record<string, unknown> => {
     const values = form.getFieldsValue();
@@ -622,7 +586,6 @@ export default function SkillBuildModal({
       : [{ path: "SKILL.md", content: "" }];
     streamHasDraftRef.current = true;
     skillBodyBufferRef.current = "";
-    streamedBodyLengthRef.current = 0;
     shouldAutoScrollRef.current = { "SKILL.md": true };
     streamingTabsRef.current = initialTabs;
     setSkillTabs(initialTabs);
@@ -639,36 +602,6 @@ export default function SkillBuildModal({
       streamingTabsRef.current = next;
       return next;
     });
-  };
-
-  const appendSkillBodyDelta = (content: string) => {
-    skillBodyBufferRef.current += content;
-    const normalized = skillBodyBufferRef.current.replace(/^\r?\n/, "");
-    if (!normalized.startsWith("---")) {
-      const delta = normalized.slice(streamedBodyLengthRef.current);
-      streamedBodyLengthRef.current = normalized.length;
-      if (delta) appendFileDelta("SKILL.md", delta);
-      return;
-    }
-
-    const frontmatterEnd = normalized.search(/\r?\n---(?:\r?\n|$)/);
-    if (frontmatterEnd < 0) {
-      parseAndApplyStreamedFrontmatter(
-        normalized.slice(3).replace(/^\r?\n/, "")
-      );
-      return;
-    }
-
-    const frontmatter = normalized
-      .slice(3, frontmatterEnd)
-      .replace(/^\r?\n/, "");
-    parseAndApplyStreamedFrontmatter(frontmatter);
-    const delimiter =
-      normalized.slice(frontmatterEnd).match(/^\r?\n---(?:\r?\n|$)/)?.[0] || "";
-    const body = normalized.slice(frontmatterEnd + delimiter.length);
-    const delta = body.slice(streamedBodyLengthRef.current);
-    streamedBodyLengthRef.current = body.length;
-    if (delta) appendFileDelta("SKILL.md", delta);
   };
 
   const rollbackDraftStream = () => {
@@ -707,12 +640,20 @@ export default function SkillBuildModal({
       }
       if (handleAttemptRollback(event)) return;
 
-      if (event.type === "skill_body" || event.type === "file_content") {
+      if (event.type === "skill_metadata" || event.type === "skill_body" || event.type === "file_content") {
         beginDraftStream();
         setIsStreaming(true);
       }
-      if (event.type === "skill_body") {
-        appendSkillBodyDelta(event.content || "");
+      if (event.type === "skill_metadata") {
+        const metadata = readSkillDraftMetadata(event);
+        if (metadata) {
+          const { name, description, tags } = metadata;
+          if (!isEditMode) setInteractiveSkillName(name);
+          form.setFieldsValue({ ...(!isEditMode ? { name } : {}), description, tags });
+        }
+      } else if (event.type === "skill_body") {
+        skillBodyBufferRef.current += event.content || "";
+        appendFileDelta("SKILL.md", event.content || "");
       } else if (event.type === "file_content") {
         appendFileDelta(event.path || "file.txt", event.content || "");
       } else if (event.type === "done") {
@@ -727,7 +668,10 @@ export default function SkillBuildModal({
       } else if (event.type === "error") {
         targetedFilesRef.current = null;
         rollbackDraftStream();
-        message.error(t("skillManagement.message.chatError"));
+        message.error(
+          describeConversationRunError(event)?.text ??
+            t("skillManagement.message.chatError")
+        );
       } else if (event.type === "stream_closed") {
         if (streamHasDraftRef.current) rollbackDraftStream();
         setIsStreaming(false);
@@ -902,6 +846,7 @@ export default function SkillBuildModal({
     );
   };
   const bindSavedSkill = async (id: number) => {
+    if (!editingSkill && !savedCreatorSkillId.current) onCreated?.(id);
     savedCreatorSkillId.current = id;
     if (creationConversationId.current) {
       await conversationService.bindTarget(

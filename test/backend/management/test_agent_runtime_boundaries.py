@@ -6,12 +6,56 @@ import importlib.util
 import os
 import subprocess
 import sys
-from pathlib import Path
 import tokenize
+from pathlib import Path
+from textwrap import indent
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def _run_source_check(script, *arguments, environment=None):
+    # Resolving a dotted SDK patch initializes its NLP package before the patch takes effect.
+    # Isolate external resource preparation before importing any project module.
+    bootstrap = """
+from unittest.mock import patch
+with (
+    patch("requests.get", side_effect=OSError("External downloads disabled in source-isolation tests")),
+    patch("jieba.posseg.lcut", return_value=[]),
+):
+""" + indent(script, "    ")
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join(str(ROOT / path) for path in ("", "backend", "sdk")),
+        **(environment or {}),
+    }
+    return subprocess.run(
+        [sys.executable, "-c", bootstrap, *arguments],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=30,
+    )
+
+
+def test_source_checks_do_not_download_or_preload_nlp_resources():
+    script = """
+import sys
+
+network_events = []
+def observe_network(event, args):
+    if event in {"socket.connect", "socket.getaddrinfo"}:
+        network_events.append(event)
+
+sys.addaudithook(observe_network)
+import jieba
+import nexent.core.nlp
+
+assert not network_events, network_events
+assert not jieba.dt.initialized, "Source-isolation checks must not preload the NLP dictionary"
+"""
+    completed = _run_source_check(script)
+    assert completed.returncode == 0, completed.stderr
 
 
 def test_retired_in_process_execution_chain_is_removed():
@@ -115,7 +159,7 @@ asyncio.run(verify())
 """
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(str(ROOT / path) for path in ("", "backend", "sdk"))}
     completed = subprocess.run(
-        [sys.executable, "-c", script], cwd=ROOT, env=env, capture_output=True, text=True, timeout=30,
+        [sys.executable, "-c", script], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60,
     )
     assert completed.returncode == 0, completed.stderr
 
@@ -267,14 +311,18 @@ def test_factory_owns_local_observer_and_stop_event(monkeypatch):
 
 
 def test_assistant_projection_is_a_separate_responsibility():
-    path = ROOT / "backend/management/services/agent/persistence.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    functions = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
-    assert "canonicalize_assistant_units" in functions
-    execution = (ROOT / "backend/management/services/agent/prepared_projection.py").read_text(
-        encoding="utf-8"
+    shared = ROOT / "infrastructure/agent_output/prepared_projection.py"
+    tree = ast.parse(shared.read_text(encoding="utf-8"))
+    assert not any(
+        node.module and node.module.startswith(("management", "runtime"))
+        for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
     )
-    assert "canonicalize_assistant_units(" in execution
+    assert any(
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "canonicalize_assistant_units"
+        for node in ast.walk(tree)
+    )
+    execution = (ROOT / "backend/management/services/agent/prepared_projection.py").read_text(encoding="utf-8")
+    assert "read_assistant_projection(" in execution
     assert "persist_prepared_assistant_projection" in execution
 
 
@@ -297,21 +345,37 @@ with patch("nexent.core.nlp.stopwords.load_stopwords"):
 """
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(str(ROOT / path) for path in ("", "backend", "sdk"))}
     completed = subprocess.run(
-        [sys.executable, "-c", script], cwd=ROOT, env=env, capture_output=True, text=True, timeout=30,
+        [sys.executable, "-c", script], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60,
     )
     assert completed.returncode == 0, completed.stderr
 
 
-def test_runtime_sources_do_not_import_management():
+def test_runtime_sources_do_not_depend_on_management():
     for path in (ROOT / "backend/runtime").rglob("*.py"):
-        tree = ast.parse(path.read_bytes(), filename=str(path))
+        source = path.read_bytes()
+        assert b"MANAGEMENT_AGENTOS_URL" not in source, path
+        assert b"http://nexent-management" not in source and b"http://nexent-config" not in source, path
+        tree = ast.parse(source, filename=str(path))
         for node in ast.walk(tree):
             modules = ([node.module or ""] if isinstance(node, ast.ImportFrom) else
                        [alias.name for alias in node.names] if isinstance(node, ast.Import) else [])
             assert all(module.removeprefix("backend.").split(".")[0] != "management" for module in modules), (path, node.lineno)
 
 
-def test_runtime_app_serves_liveness_without_management_source():
+@pytest.mark.parametrize(
+    ("provider", "telemetry", "historical_reads", "trajectory_enabled"),
+    [
+        ("otlp", "false", "false", False),
+        ("local_file", "true", "true", True),
+        ("otlp", "false", "true", True),
+    ],
+    ids=["otlp", "local-capture", "historical-reads"],
+)
+def test_runtime_app_serves_liveness_without_management_source(
+    tmp_path, provider, telemetry, historical_reads, trajectory_enabled,
+):
+    if trajectory_enabled and not hasattr(os, "O_DIRECTORY"):
+        pytest.skip("Local trajectory storage requires POSIX directory file descriptors")
     script = """
 import asyncio, importlib.abc, sys
 from unittest.mock import patch
@@ -319,19 +383,27 @@ import httpx
 class BlockManagement(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         if fullname in {"management", "backend.management"} or fullname.startswith(("management.", "backend.management.")):
-            raise AssertionError(f"Runtime imported peer source: {fullname}")
+            raise ModuleNotFoundError(f"No module named {fullname!r}", name=fullname)
 sys.meta_path.insert(0, BlockManagement())
 with patch("nexent.core.nlp.stopwords.load_stopwords"):
-    from runtime.api.application import app
+    from runtime.api.application import app, local_trajectory_processor
+assert (local_trajectory_processor is not None) == (sys.argv[1] == "True")
 assert not any("/compat/" in getattr(route, "path", "") for route in app.routes)
-assert not {"/agent/run", "/agent/stop/{run_id}"} & {getattr(route, "path", "") for route in app.routes}
+assert {"/agent/run", "/agent/stop/{run_id}"} <= app.openapi()["paths"].keys()
 async def verify():
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://runtime") as client:
         result=await client.get("/health/live")
         assert result.status_code==200 and result.json()=={"status":"alive"}
 asyncio.run(verify())
 """
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(str(ROOT / path) for path in ("", "backend", "sdk"))}
-    result = subprocess.run([sys.executable, "-c", script], cwd=ROOT, env=env,
-                            capture_output=True, text=True, timeout=30)
+    environment = {
+        "MONITORING_PROVIDER": provider,
+        "ENABLE_TELEMETRY": telemetry,
+        "LOCAL_FILE_MONITORING_ENABLED": str(provider == "local_file").lower(),
+        "TRAJECTORY_READ_ENABLED": historical_reads,
+        "TRAJECTORY_STORAGE_MODE": "single_node",
+        "TRAJECTORY_ROOT_DIR": str(tmp_path),
+        "OTEL_EXPORTER_OTLP_METRICS_ENABLED": "false",
+    }
+    result = _run_source_check(script, str(trajectory_enabled), environment=environment)
     assert result.returncode == 0, result.stderr

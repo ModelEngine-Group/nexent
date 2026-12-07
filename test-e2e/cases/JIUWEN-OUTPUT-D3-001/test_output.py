@@ -10,22 +10,29 @@ from jiuwen_output_runtime import context_database,persist_output
 from jiuwen_resource_runtime import resource_provider,run_resources
 from jiuwen_collaboration_runtime import run_collaboration
 from jiuwen_bridge_runtime import run_worker,stop_infrastructure
+from jiuwen_bridge_fixture import jiuwen_a2a_runtime
 
 
 @pytest.mark.parametrize("protocol", ["native", "text"])
 @pytest.mark.parametrize("lang", ["zh", "en"])
-@pytest.mark.parametrize("scenario", ["auth", "tool_recovered", "mcp_timeout", "mcp_auth"])
+@pytest.mark.parametrize("scenario", ["auth", "tool_recovered", "tool_output_recovered", "mcp_timeout", "mcp_auth"])
 def test_failure_diagnostics_roundtrip(monkeypatch, tmp_path, protocol, lang, scenario):
     from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
+    from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
     from management.services.conversation.service import get_conversation_history_service
 
     private = "PRIVATE_EXCEPTION_NOT_FOR_CLIENTS"
-    if scenario == "tool_recovered":
+    output_text = "stdout:\n  before failure\n\nstderr:\n生成失败\n"
+    public_failure = scenario == "tool_output_recovered"
+    recovered = scenario in {"tool_recovered", "tool_output_recovered"}
+    if recovered:
         original = JiuwenAdapter._business_handler
 
         def bind(adapter, name, forward, **kwargs):
             if name == "add":
                 def forward(**arguments):
+                    if public_failure:
+                        raise SandboxCallbackPublicError(output_text)
                     raise RuntimeError(private)
             return original(adapter, name, forward, **kwargs)
 
@@ -49,12 +56,12 @@ def test_failure_diagnostics_roundtrip(monkeypatch, tmp_path, protocol, lang, sc
                 with resource_provider(tmp_path) as url:
                     info, _, output, *_ = asyncio.run(run_resources(monkeypatch, tmp_path, url, protocol, "timeout"))
         else:
-            info, _, output = asyncio.run(run_worker(monkeypatch, protocol,
+            info, state, output = asyncio.run(run_worker(monkeypatch, protocol,
                 "auth" if scenario == "auth" else "normal",
                 configure_run=lambda run: setattr(run.observer, "lang", lang)))
-        expected = "completed" if scenario == "tool_recovered" else "failed"
+        expected = "completed" if recovered else "failed"
         assert info.run_result.status == expected
-        if scenario != "tool_recovered":
+        if not recovered:
             code = {"auth": "MODEL_AUTHENTICATION_ERROR", "mcp_auth": "mcp_auth_failed",
                     "mcp_timeout": "mcp_timeout"}[scenario]
             assert info.run_result.error.category == code
@@ -75,7 +82,7 @@ def test_failure_diagnostics_roundtrip(monkeypatch, tmp_path, protocol, lang, sc
         restored = get_conversation_history_service(info.conversation_id, "owner")[0]
         history = next(item for item in restored["message"] if item["role"] == "assistant")["message"]
         assert private not in json.dumps([saved, public, history])
-        if scenario != "tool_recovered":
+        if not recovered:
             live_error = next(item for item in public if item["type"] == "error")
             old_error = next(item for item in history if item["type"] == "error")
             for key in ("content", "error_code", "retryable", "request_id"):
@@ -84,6 +91,51 @@ def test_failure_diagnostics_roundtrip(monkeypatch, tmp_path, protocol, lang, sc
             assert not any(item["type"] == "final_answer" for item in public)
         else:
             assert not any(item["type"] == "error" for item in public)
+            if protocol == "native":
+                tool_messages = [message for request in state["requests"] for message in request["messages"]
+                                 if message["role"] == "tool" and message["tool_call_id"] == "provider-call-1"]
+                assert tool_messages
+                result = next(item for item in errors if item["provider_call_id"] == "provider-call-1")
+                assert all(message["content"] == result["result"] for message in tool_messages)
+                assert private not in json.dumps(tool_messages)
+            if public_failure:
+                for records in (public, history):
+                    call = next(item for item in records if item["type"] == "tool" and item["tool_name"] == "add")
+                    observed = [item for item in records if item["type"] == "execution_logs"
+                                and item.get("tool_call_id") == call["tool_call_id"]]
+                    assert len(observed) == 1
+                    assert observed[0]["is_error"] is True
+                    assert observed[0]["content"] == output_text
+
+@pytest.mark.parametrize("protocol,scenario,code,reason,text", [
+    ("native", "bad_args", "INVALID_TOOL_ARGUMENTS", "arguments_invalid_json", "不是有效的 JSON"),
+    ("text", "clarify_bad", "JIUWEN_INVALID_CLARIFICATION", "clarification_question_count", "1 到 5 个问题"),
+])
+def test_model_action_rejection_diagnostics_roundtrip(monkeypatch, caplog, protocol, scenario, code, reason, text):
+    from management.services.conversation.service import get_conversation_history_service
+
+    with context_database(monkeypatch):
+        info, state, output = asyncio.run(run_worker(monkeypatch, protocol, scenario,
+            configure_run=lambda run: setattr(run.observer, "lang", "zh")))
+        assert info.run_result.status == "failed" and not state["tool_calls"]
+        assert not any(event["type"] in {"tool", "human_interaction", "final_answer"} for event in output)
+        error = info.run_result.error
+        assert error.category == code and error.diagnostic_code == reason and text in error.safe_message
+        reject_logs = [record.getMessage() for record in caplog.records
+                       if "event=jiuwen_model_action_rejected" in record.getMessage()]
+        assert any(f"request_id={error.request_id}" in line and f"reason={reason}" in line for line in reject_logs)
+        assistant, _, wire = asyncio.run(persist_output(monkeypatch, info, output))
+        assert assistant["status"] == "failed"
+        public = [json.loads(line[5:]) for frame in wire for line in frame.splitlines() if line.startswith("data:")]
+        restored = get_conversation_history_service(info.conversation_id, "owner")[0]
+        history = next(item for item in restored["message"] if item["role"] == "assistant")["message"]
+        for events in (public, history):
+            errors = [event for event in events if event["type"] == "error"]
+            assert len(errors) == 1 and not any(event["type"] == "final_answer" for event in events)
+            assert (errors[0]["error_code"], errors[0]["content"], errors[0]["request_id"]) == (
+                code, error.safe_message, error.request_id,
+            )
+
 
 @pytest.fixture(scope="module",autouse=True)
 def cleanup():
@@ -91,7 +143,11 @@ def cleanup():
     stop_infrastructure()
 
 
-pytestmark=[pytest.mark.case_id("JIUWEN-OUTPUT-D3-001"),pytest.mark.stage("D3")]
+pytestmark = [
+    pytest.mark.case_id("JIUWEN-OUTPUT-D3-001"),
+    pytest.mark.stage("D3"),
+    pytest.mark.usefixtures("jiuwen_a2a_runtime"),
+]
 
 @pytest.mark.parametrize("protocol",["native","text"])
 @pytest.mark.parametrize("resource",["chain","jiuwen","smolagents","a2a","echo"])
@@ -136,6 +192,8 @@ def test_runtime_output_roundtrip(monkeypatch,tmp_path,protocol,resource):
             assert result["result"]
         if protocol=="native":assert any(e["provider_call_id"] for e in tools)
         assistant,saved,wire=asyncio.run(persist_output(monkeypatch,info,output))
+        if resource == "chain" and protocol == "native":
+            assert_defaulted_skill_history(info, output, state)
         public = [json.loads(line[5:]) for frame in wire for line in frame.splitlines()
                   if line.startswith("data:")]
         forbidden = {"model_output", "tool_result", "step_observation", "run_terminal"}
@@ -244,3 +302,85 @@ def test_clarification_terminal_history_before_and_after_submission(monkeypatch,
         assert response["unit_index"] == card["unit_index"]
         check_public_history()
         assert records() == before
+
+
+def assert_defaulted_skill_history(info, output, state):
+    """Prove actual SDK formatting survives the backend-bound cross-turn loader."""
+    from management.db.conversation.repository import get_historical_context
+    from nexent.core.agents.context import ContextItem, ContextItemInput, ContextManager
+    from nexent.core.agents.context.action_history import register_historical_results
+    from nexent.core.agents.context.execution_history import ExecutionHistory
+
+    call = next(event for event in output if event["type"] == "tool"
+                and event.get("tool_name") == "read_skill_md")
+    assert call["tool_arguments"] == {"skill_name": "fixture_skill", "additional_files": None}
+    assert json.loads(call["raw_arguments"]) == {"skill_name": "fixture_skill"}
+    assert call["provider_call_id"] == "fixture_read_skill_md"
+    assert call["source_protocol"] == "model_native_fc"
+    assert call["call_index"] == 0 and call["call_count"] == 1 and call["call_group_id"]
+    result = next(event for event in output if event["type"] == "tool_result"
+                  and event["local_call_id"] == call["local_call_id"])
+    assert result["provider_call_id"] == call["provider_call_id"]
+    assert "SKILL_GUIDE_MARKER" in result["result"]
+    assert any(message.get("tool_call_id") == call["provider_call_id"]
+               for request in state["requests"] for message in request["messages"])
+    history = get_historical_context(info.conversation_id, None, "owner", "spike-tenant",
+                                     before_message_index=2)
+    assert history and len(history["conversation_turns"]) == 1
+    item = ContextItem.from_input(ContextItemInput(id="restored", type="conversation_turn",
+                                                  content=history["conversation_turns"][0]))
+    messages = ContextManager(message_format="openai_chat_completions").build_context_messages([item])
+    restored_call = next(tool for message in messages for tool in message.get("tool_calls", [])
+                         if tool["id"] == call["provider_call_id"])
+    assert json.loads(restored_call["function"]["arguments"]) == {"skill_name": "fixture_skill"}
+    restored_result = next(message for message in messages
+                           if message.get("tool_call_id") == call["provider_call_id"])
+    assert restored_result["role"] == "tool" and restored_result["content"] == result["result"]
+    store = ExecutionHistory()
+    register_historical_results([item], store, "restored-owner")
+    result_record = next(record for record in item.content['execution_records']
+                         if record['record_type'] == 'tool_result' and record['tool_call_id'] == call['local_call_id'])
+    reference = f"message:{item.content['assistant_message_id']}/unit-index:{result_record['unit_index']}"
+    assert json.loads(store.read('restored-owner', reference))['text'] == result['result']
+
+
+@pytest.mark.parametrize("protocol", ["native", "text"])
+def test_persisted_original_is_readable_by_fresh_codeagent(
+    monkeypatch, tmp_path, protocol
+):
+    from execution_owner_runtime import run_historical_reader
+    from management.db.conversation.repository import (
+        get_conversation_history,
+        get_historical_context,
+    )
+
+    with context_database(monkeypatch):
+        with monkeypatch.context() as seed:
+            info, output, state = asyncio.run(
+                run_historical_reader(
+                    seed, None, None, None, seed=True, protocol=protocol
+                )
+            )
+        assert state["business_calls"] == 1
+        assistant, _, _ = asyncio.run(persist_output(monkeypatch, info, output))
+        before = get_conversation_history(info.conversation_id, "owner")
+        historical = get_historical_context(
+            info.conversation_id, None, "owner", "spike-tenant", before_message_index=2
+        )
+        result = next(
+            record
+            for turn in historical["conversation_turns"]
+            for record in turn["execution_records"]
+            if record["record_type"] == "execution_result"
+        )
+        event = json.loads(result["content"])
+        reference = (
+            f"message:{assistant['message_id']}/unit-index:{result['unit_index']}"
+        )
+        asyncio.run(
+            run_historical_reader(
+                monkeypatch, historical, reference, event["content"], protocol=protocol
+            )
+        )
+        assert get_conversation_history(info.conversation_id, "owner") == before
+        assert state["business_calls"] == 1

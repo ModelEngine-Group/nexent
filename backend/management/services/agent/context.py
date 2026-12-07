@@ -2,17 +2,12 @@
 
 """Authorized Agent context, time context and monitoring preparation."""
 
-from datetime import datetime
-from typing import Any, Dict, List, Optional
-from zoneinfo import ZoneInfo
-
 from contracts.agent import AgentRunContext
-from contracts.constants.environment import APP_VERSION
-from nexent.core.agents.contracts.context import ContextInput, ContextItemInput
-from nexent.core.agents.prompt.user_context import (
-    CURRENT_TIME_MARKER,
-    has_current_time_marker,
-    render_user_context,
+from contracts.constants.environment import APP_VERSION, OPS_MONITORING_ENABLED
+from infrastructure.agent_context_inputs import (
+    build_context_inputs as build_context_inputs,
+    prepend_current_time as prepend_current_time,
+    strip_current_time_prefix as strip_current_time_prefix,
 )
 from nexent.monitor import AgentRunMetadata
 
@@ -21,87 +16,6 @@ def build_authorized_context_input(agent_run_info, historical_context=None):
     from nexent.core.agents.context.authorized_input import build_authorized_context_input as build_context
 
     return build_context(agent_run_info, historical_context)
-
-
-def _composer(language: str, is_manager: bool, prompt_bundle):
-    """Create a run-local composer from an explicitly supplied prompt snapshot."""
-    from nexent.core.agents.prompt import AgentPromptComposer
-
-    if prompt_bundle is None:
-        raise ValueError("prompt_bundle is required")
-    if (
-        prompt_bundle.role != ("manager" if is_manager else "managed")
-        or prompt_bundle.language != language
-    ):
-        raise ValueError("Agent prompt bundle role or language does not match this run")
-    return AgentPromptComposer(prompt_bundle)
-
-
-def build_context_inputs(
-    prompt: Optional[str] = None,
-    language: str = "zh",
-    is_manager: bool = True,
-    enable_planning: bool = False,
-    verification_enabled: bool = False,
-    tools: Optional[Dict[str, Any]] = None,
-    skills: Optional[List[Dict[str, str]]] = None,
-    worker_agents: Optional[Dict[str, Any]] = None,
-    external_a2a_agents: Optional[Dict[str, Any]] = None,
-    memory_list: Optional[List[Any]] = None,
-    memory_search_query: Optional[str] = None,
-    enable_memory_tool_policy: bool = False,
-    enable_automation_tool_policy: bool = False,
-    long_term_memory_items: Optional[List[dict[str, Any]]] = None,
-    knowledge_base_summaries: Optional[List[dict[str, Any]]] = None,
-    knowledge_base_no_indexes: bool = False,
-    knowledge_scope: Optional[Dict[str, Any]] = None,
-    restricted_python_authorized_imports: Optional[List[str]] = None,
-    include_tools: bool = True,
-    include_skills: bool = True,
-    include_memory: bool = True,
-    include_knowledge_base: bool = True,
-    include_worker_agents: bool = True,
-    include_external_agents: bool = True,
-    include_app_context: bool = True,
-    sandbox_workspace_enabled: bool = False,
-    *,
-    prompt_bundle,
-) -> List[ContextItemInput]:
-    """Compose authorized context from one business prompt and platform resources."""
-    composer = _composer(language, is_manager, prompt_bundle)
-    arguments = locals().copy()
-    arguments.pop("composer")
-    arguments.pop("prompt_bundle")
-    return composer.compose_context_inputs(**arguments)
-
-
-def prepend_current_time(
-    query: str,
-    timezone: str | None,
-    *,
-    now: datetime | None = None,
-    language: str = "en",
-) -> str:
-    """Append local time before workspace; retain the legacy public function name."""
-    if timezone and query and not has_current_time_marker(query):
-        try:
-            zone = ZoneInfo(timezone)
-            current = now.astimezone(zone) if now is not None else datetime.now(zone)
-            return render_user_context(
-                language,
-                "current_time",
-                {"time": current.strftime("%Y-%m-%d %H:%M:%S"), "query": query},
-            )
-        except Exception:
-            pass
-    return query
-
-
-def strip_current_time_prefix(query: str | None) -> str | None:
-    """Remove only the current runtime marker appended after the request."""
-    if query:
-        return CURRENT_TIME_MARKER.sub("", query, count=1)
-    return query
 
 
 def trajectory_source_message_id(request, user_id, tenant_id):
@@ -126,16 +40,20 @@ def build_agent_run_context(
     request, user_id: str, tenant_id: str, language: str, *, extra_metadata: dict,
     user_query: str | None = None,
 ):
-    """Preview memory once and bind the metadata shared by both consumers."""
-    from management.services.configuration.user.memory import build_memory_context
+    """Bind shared monitoring metadata before the compiler resolves memory policy."""
     from infrastructure.trace.bootstrap import monitoring_manager
     from management.services.monitor.identity import resolve_monitoring_user_email
     from nexent.monitor.local_content import local_capture_enabled
 
-    memory = build_memory_context(
-        user_id, tenant_id, request.agent_id, skip_query=request.is_debug
-    )
-    enabled = memory.user_config.memory_switch
+    monitoring_groups = None
+    if OPS_MONITORING_ENABLED and not request.is_debug:
+        from management.db.identity.group import query_group_ids_by_user_in_tenant
+
+        try:
+            monitoring_groups = tuple(query_group_ids_by_user_in_tenant(user_id, tenant_id))
+        except Exception:
+            monitoring_groups = None
+
     extra_metadata = {**extra_metadata}
     extra_metadata.pop("trajectory_source_message_id", None)
     if local_capture_enabled(monitoring_manager):
@@ -148,20 +66,16 @@ def build_agent_run_context(
             agent_id=request.agent_id,
             conversation_id=request.conversation_id,
             user_id=user_id,
+            monitoring_group_ids=monitoring_groups,
             user_email=resolve_monitoring_user_email(user_id, tenant_id),
             tenant_id=tenant_id,
             query=user_query if user_query is not None else request.query,
             is_debug=request.is_debug,
             language=language,
-            memory_enabled=enabled,
+            memory_enabled=False if request.is_debug else None,
             history_count=len(request.history) if request.history else 0,
             minio_files_count=len(request.minio_files) if request.minio_files else 0,
-            extra_metadata={
-                "agent_share_option": getattr(
-                    memory.user_config, "agent_share_option", "unknown"
-                ),
-                **extra_metadata,
-            },
+            extra_metadata=extra_metadata,
         )
     )
-    return AgentRunContext(metadata, enabled and not request.is_debug)
+    return AgentRunContext(metadata, not request.is_debug)

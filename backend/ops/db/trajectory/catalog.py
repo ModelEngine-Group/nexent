@@ -13,7 +13,9 @@ from contracts.errors.trajectory import QueryError
 from infrastructure.rdb.client import get_db_session
 from management.db.conversation.classification import is_workbench_history
 from management.db.conversation.models import ConversationMessage, ConversationRecord
-from management.db.models import AgentInfo, TenantConfig, UserAccount, UserTenant
+from management.db.agent.models import AgentInfo
+from management.db.configuration.models import TenantConfig
+from management.db.identity.models import UserAccount, UserTenant
 
 
 @contextmanager
@@ -167,36 +169,58 @@ class TrajectoryCatalog:
             if owner in (tenant, ASSET_OWNER_TENANT_ID)
         }
 
-    def agent_names(self, tenants, ids):
-        if not ids:
-            return {}
+    def _agent_rows(self, tenants, ids):
+        """Read draft Agent labels including soft-deleted rows for history display."""
         with _session() as session:
             rows = (
                 session.query(
                     AgentInfo.tenant_id,
                     AgentInfo.agent_id,
                     func.coalesce(AgentInfo.display_name, AgentInfo.name),
+                    AgentInfo.delete_flag,
                 )
                 .filter(
                     AgentInfo.tenant_id.in_([*tenants, ASSET_OWNER_TENANT_ID]),
                     AgentInfo.agent_id.in_([int(i) for i in ids]),
-                    AgentInfo.delete_flag == "N",
                     AgentInfo.version_no == 0,
                 )
                 .limit(10_001)
                 .all()
             )
-            if len(rows) > 10_000:
-                raise QueryError("agent_budget_exceeded", 503, retry_after=2)
-            available = {(tenant, str(agent)): name for tenant, agent, name in rows}
-            return {
-                (tenant, str(agent)): available.get(
-                    (tenant, str(agent)),
-                    available.get((ASSET_OWNER_TENANT_ID, str(agent)), str(agent)),
-                )
-                for tenant in tenants
-                for agent in ids
-            }
+        if len(rows) > 10_000:
+            raise QueryError("agent_budget_exceeded", 503, retry_after=2)
+        return rows
+
+    def agent_names(self, tenants, ids):
+        """Resolve display names for historical rows; deleted Agents keep their name."""
+        if not ids:
+            return {}
+        rows = self._agent_rows(tenants, ids)
+        available = {(tenant, str(agent)): name for tenant, agent, name, _flag in rows}
+        return {
+            (tenant, str(agent)): available.get(
+                (tenant, str(agent)),
+                available.get((ASSET_OWNER_TENANT_ID, str(agent)), str(agent)),
+            )
+            for tenant in tenants
+            for agent in ids
+        }
+
+    def agent_deleted(self, tenants, ids):
+        """Return (tenant, agent_id) keys whose resolved Agent row is soft-deleted."""
+        if not ids:
+            return set()
+        rows = self._agent_rows(tenants, ids)
+        flags = {(tenant, str(agent)): flag for tenant, agent, _name, flag in rows}
+        return {
+            (tenant, str(agent))
+            for tenant in tenants
+            for agent in ids
+            if flags.get(
+                (tenant, str(agent)),
+                flags.get((ASSET_OWNER_TENANT_ID, str(agent))),
+            ) == "Y"
+        }
 
     def directory_page(
         self, tenant_id, user_id, category, group_key, after, limit, search

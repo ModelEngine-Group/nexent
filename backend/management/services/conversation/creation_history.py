@@ -7,9 +7,8 @@ from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Any
 
-from contracts.agent import WorkbenchSessionConfig
 from contracts.conversation import MessageRequest, MessageUnit
-from management.services.conversation.runtime_output import is_runtime_event
+from infrastructure.rdb.creator_history import creation_conversation_details, creator_retry_turn
 from management.db.conversation.repository import get_conversation_history
 from management.services.conversation.creator_targets import bind_creator_target
 from management.services.conversation.service import (
@@ -22,13 +21,21 @@ logger = logging.getLogger(__name__)
 _CREATION_MODES = {"agent_create", "skill_create"}
 
 
-def _file_object_names(files: Any) -> list[str]:
-    if not isinstance(files, list):
-        return []
-    return [
-        item if isinstance(item, str) else str(item.get("object_name") or "")
-        for item in files
-    ]
+def create_creation_conversation(
+    *, mode, query, workbench_config, agent_id, user_id, target, selected_model_id=None,
+    model_parameter_preferences=None, retry_user_message_id=None, retry_message_index=None,
+) -> int:
+    """Allocate a Creator conversation without appending a turn."""
+    title, normalized_config = creation_conversation_details(
+        mode, query, workbench_config,
+        retrying=retry_user_message_id is not None or retry_message_index is not None,
+    )
+    created = create_new_conversation(
+        title=title, user_id=user_id, agent_id=agent_id, target=target, workbench_config=normalized_config,
+        **({"selected_model_id": selected_model_id} if selected_model_id is not None else {}),
+        **({"model_parameter_preferences": model_parameter_preferences} if model_parameter_preferences else {}),
+    )
+    return int(created["conversation_id"])
 
 
 def prepare_creation_history(
@@ -54,23 +61,11 @@ def prepare_creation_history(
     if mode not in _CREATION_MODES:
         raise ValueError("Unsupported Workbench creation mode")
     if conversation_id is None:
-        if retry_user_message_id is not None or retry_message_index is not None:
-            raise ValueError("Cannot retry without a creation conversation")
-        normalized_config = None
-        if workbench_config is not None:
-            normalized_config = WorkbenchSessionConfig.model_validate(workbench_config).model_dump(mode="json")
-            if normalized_config["mode"] != mode:
-                raise ValueError("Invalid creation configuration")
-        created = create_new_conversation(
-            title="新对话" if normalized_config is not None else (" ".join(query.split()) or "新对话")[:100],
-            user_id=user_id,
-            agent_id=agent_id,
-            target=target,
-            workbench_config=normalized_config,
-            **({"selected_model_id": selected_model_id} if selected_model_id is not None else {}),
-            **({"model_parameter_preferences": model_parameter_preferences} if model_parameter_preferences else {}),
+        resolved_id = create_creation_conversation(
+            mode=mode, query=query, workbench_config=workbench_config, agent_id=agent_id, user_id=user_id,
+            target=target, selected_model_id=selected_model_id, model_parameter_preferences=model_parameter_preferences,
+            retry_user_message_id=retry_user_message_id, retry_message_index=retry_message_index,
         )
-        resolved_id = int(created["conversation_id"])
         next_index = 0
     else:
         history = get_conversation_history(conversation_id, user_id)
@@ -83,34 +78,9 @@ def prepare_creation_history(
             bind_creator_target(conversation_id, target, user_id, tenant_id)
         resolved_id = conversation_id
         if retry_user_message_id is not None or retry_message_index is not None:
-            user_record = next(
-                (
-                    item for item in history["message_records"]
-                    if item.get("role") == "user"
-                    and (
-                        item.get("message_id") == retry_user_message_id
-                        if retry_user_message_id is not None
-                        else item.get("message_index") == retry_message_index
-                    )
-                ),
-                None,
+            user_record, assistant_index = creator_retry_turn(
+                history["message_records"], query, minio_files, retry_user_message_id, retry_message_index,
             )
-            if (
-                user_record is None
-                or (retry_message_index is not None and
-                    user_record.get("message_index") != retry_message_index)
-                or user_record.get("message_content") != query
-                or _file_object_names(user_record.get("minio_files"))
-                != _file_object_names(minio_files)
-            ):
-                raise ValueError("Invalid creation retry target")
-            assistant_index = int(user_record["message_index"]) + 1
-            if not any(
-                item.get("role") == "assistant"
-                and item.get("message_index") == assistant_index
-                for item in history["message_records"]
-            ):
-                raise ValueError("Creation retry target has no assistant response")
             if message_receipt is not None:
                 message_receipt["message_id"] = user_record.get("message_id")
             return resolved_id, assistant_index
@@ -166,7 +136,7 @@ async def persist_creation_stream(
                         else json.dumps(raw_content, ensure_ascii=False)
                     )
                     if kind in {
-                        "skill_body", "file_content", "agent_new_run",
+                        "skill_body", "file_content", "skill_metadata", "agent_new_run",
                         "target_files", "model_attempt_control", "run_terminal", "done",
                     }:
                         content = json.dumps(chunk, ensure_ascii=False)

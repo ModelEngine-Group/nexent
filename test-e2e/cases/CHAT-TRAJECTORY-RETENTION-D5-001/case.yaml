@@ -19,11 +19,11 @@ case:
   automation: automated
   objective: 可配置定期和主动清理只回收符合时间的轨迹，失败可重试
   preconditions:
-  - 后端存储及清理接口已实现；test.py包含文件故障、配置加载及批次预算部分，完整HTTP/PG及受管定时线程脚本和case-local execution.yaml尚未齐备，本Case保持blocked。
+  - 后端存储及清理接口已实现。脚本验证文件故障、批次预算、真实 PostgreSQL 上的受管线程定时清理、单条与批量删除事务失败、成功交接以及队列满后重启补偿。完整生命周期验证与执行绑定仍待补齐。
   - 使用隔离测试会话、租户和独占轨迹根目录；记录被测提交、配置快照和本用例资源清单。
   - 读取使用可信OPS/SU身份，目标会话由独立普通用户创建；actor与owner区分，非管理员读取应拒绝。
   - 业务trace_id直接复用现有conversation_id；菜单按用户→最近根智能体→会话，打开后读取整个会话范围；PG复用现有授权关系并保存执行摘要/统计快照，轨迹正文及执行清单由文件保存。
-  - 基于现有MonitoringManager，通过MONITORING_PROVIDER选择互斥的local_file/otlp及远端提供方；本地业务正文为正文内嵌的标准OTLP JSONL，会话meta.json保存归属、执行清单和确认进度。
+  - 基于现有MonitoringManager，本地采集独立于MONITORING_PROVIDER指定的远端提供方，两路可同时开启；本地业务正文为正文内嵌的标准OTLP JSONL，会话meta.json保存归属、执行清单和确认进度。
   - 目录使用tenant/user/agent/conversation业务ID，agent_id固定为首次采集根Agent；首次目录登记使用PG会话行锁，后续读写使用会话目录内.lock。会话切换根Agent仍读写同一物理目录。
   - 所有正文内嵌OTLP Span属性/Events；256KiB为批量刷盘阈值，单行可更大。读写须处理大型字符串的增量编码/解码，正文API按解码后的UTF-8区间返回。
   - 清理服务具备可控UTC时钟与独占文件夹具；各租户清理开关及1至30天天数，每天北京时间00:00执行；巡检默认3600秒；主动POST /trajectory/cleanup固定可信租户和首次截止时间；文件部分使用本Case独占目录，完整运行验收按用户要求暂缓。
@@ -117,11 +117,10 @@ case:
     - AC-008
     - AC-013
     - AC-SCHEDULE-01
-    blocked_reason: Backend cleanup is implemented, including the scheduled two-second work deadline. File-risk scripts and
-      QUERY-D2 after-read HTTP expiry/cleanup/revocation variants are prepared but unexecuted. Live PG/chat reconciliation
-      and managed timer startup/wakeup remain unimplemented in this Case; no complete execution binding is declared. Full
-      acceptance is deferred by the user. Conversation-delete queue handoff and retry requirements are added; full API/PG/managed-worker
-      runtime proof remains deferred and is not claimed from UT.
+    blocked_reason: Filesystem and PostgreSQL proofs cover scheduled cleanup, expiry, single and batch HTTP deletion
+      rollback and handoff, and recovery of a committed delete after a full queue and worker restart. Remaining evidence includes
+      actual attachment lifecycle, recent Agent grouping and retained chat with stale trajectory
+      cursors, and multi-batch HTTP reconciliation through busy reads and partial filesystem failures.
   execution:
     profiles:
     - name: mock

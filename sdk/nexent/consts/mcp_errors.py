@@ -42,6 +42,35 @@ class MCPConnectionFailure(Exception):
         super().__init__(f"MCP server {url} (transport={transport}) failed")
 
 
+class MCPToolNotFoundError(Exception):
+    """The configured MCP tool is absent from the server's live tool list.
+
+    Raised lazily at first tool call when the DB-cached tool set has drifted
+    from the server (for example the tool was removed or renamed); callers
+    should refresh the MCP tool list.
+    """
+
+    def __init__(self, tool: str, server: str | None = None):
+        self.tool = tool
+        self.server = server
+        detail = f"{tool} on {server}" if server else tool
+        super().__init__(
+            f"MCP tool not found: {detail}. Refresh the MCP tool list and try again."
+        )
+
+
+class MCPToolResultError(Exception):
+    """Protocol-level tool failure reported by ``CallToolResult.isError``.
+
+    Also wraps internal JSON-RPC errors at an actual tool-call boundary.
+    Tool adapters render an error result as plain content, so the failure is
+    carried out-of-band from the protocol result into the monitoring fact
+    without changing what the Agent receives.
+    """
+
+    _nexent_mcp_result_error = True
+
+
 def _iter_exception_chain(error: BaseException) -> Iterator[BaseException]:
     """Yield the exception tree in pre-order: the error itself, then taskgroup
     members, then ``__cause__``/``__context__`` links, cycle-safe."""
@@ -122,6 +151,8 @@ def _mcp_sdk_error_type() -> type | None:
 def _classify_leaf_exception(leaf: BaseException) -> str | None:
     """Map one exception node to an MCP failure category (leaf type first, message fallback)."""
     message = str(leaf).lower()
+    if getattr(leaf, "_nexent_mcp_result_error", False):
+        return "tool_error"
     if (
         getattr(leaf, "_nexent_mcp_timeout", False)
         or getattr(leaf, "_nexent_mcp_connection_timeout", False)
@@ -239,6 +270,10 @@ def describe_exception_leaf(leaf: BaseException, limit: int = 300) -> str:
 
 
 _MCP_FAILURE_MESSAGES: dict[str, dict[str, str]] = {
+    "tool_error": {
+        "zh": "MCP 工具执行失败，请检查该工具的服务日志。",
+        "en": "MCP tool execution failed. Check its service logs.",
+    },
     "connection_dropped": {
         "zh": "MCP 服务连接中断。请检查服务运行状态与网络稳定性后重试。",
         "en": "MCP service connection was interrupted. Please check the service "

@@ -13,7 +13,10 @@ from typing import Any, Dict, List, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
 from pydantic import BaseModel, model_validator
+
+from contracts.authentication import AuthenticatedIdentity
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _BACKEND_DIR = _REPO_ROOT / "backend"
@@ -795,7 +798,7 @@ async def test_install_bundle_with_skills():
         },
     ):
         result = await official_agent_service._install_bundle(
-            bundle, "tenant-1", "u", "auth"
+            bundle, "tenant-1", "u", "auth", language="en"
         )
 
     assert result == 100
@@ -806,8 +809,9 @@ async def test_install_bundle_with_skills():
     fake_agent.import_agent_with_skills_impl.assert_awaited_once_with(
         bundle,
         bundle.skills,
-        "auth",
+        AuthenticatedIdentity("u", "tenant-1"),
         skill_resolutions=None,
+        language="en",
     )
     fake_agent.import_agent_impl.assert_not_awaited()
 
@@ -837,7 +841,7 @@ async def test_install_bundle_without_skills():
 
     assert result == 100
     fake_agent.import_agent_impl.assert_awaited_once_with(
-        bundle, "auth"
+        bundle, AuthenticatedIdentity("u", "tenant-1")
     )
     fake_agent._create_skills_for_install.assert_not_awaited()
     fake_agent._import_agent_with_skill_links.assert_not_awaited()
@@ -1008,16 +1012,33 @@ async def test_create_knowledge_bases_reuses_existing():
     fake_vdb.ElasticSearchService.index_documents.assert_not_called()
 
 
-async def test_create_knowledge_bases_can_create_unique_copy():
+@pytest.mark.parametrize(
+    ("language", "base_name", "occupied_name", "expected_name", "name_changed"),
+    [
+        pytest.param("zh", "KB", "KB 副本", "KB 副本 2", False, id="zh"),
+        pytest.param("en", "KB", "KB Copy", "KB Copy 2", False, id="en"),
+        pytest.param("en", "A" * 96, None, "A" * 95 + " Copy", False, id="en-long-name"),
+        pytest.param("en", "A" * 96, "A" * 95 + " Copy", "A" * 93 + " Copy 2", False, id="en-long-collision"),
+        pytest.param("zh", "知" * 100, "知" * 97 + " 副本", "知" * 95 + " 副本 2", False, id="zh-long-collision"),
+        pytest.param("en", "KB", None, None, True, id="name-conflict-changed"),
+    ],
+)
+async def test_create_knowledge_bases_can_create_unique_copy(
+    language, base_name, occupied_name, expected_name, name_changed
+):
     bundle = _make_bundle(name="research", has_knowledge=True)
+    bundle.knowledge_bases[0].display_name = base_name
     bundle.knowledge_bases[0].documents = []
+    original = {"knowledge_id": 9, "index_name": "42-abc"}
+    records = {base_name: original}
+    if occupied_name is not None:
+        records[occupied_name] = {"knowledge_id": 10, "index_name": "occupied"}
     fake_kb_db = types.ModuleType("management.db.knowledge_base.repository")
     fake_kb_db.get_knowledge_record = MagicMock(
-        side_effect=[
-            {"knowledge_id": 9, "index_name": "42-abc"},
-            None,
-        ]
+        side_effect=lambda query: records.get(query["knowledge_name"])
     )
+    if name_changed:
+        fake_kb_db.get_knowledge_record.side_effect = [None, original]
     fake_kb_db.update_knowledge_record = MagicMock()
     fake_vdb = types.ModuleType("management.services.knowledge_base.service")
     fake_vdb.ElasticSearchService = MagicMock()
@@ -1045,21 +1066,28 @@ async def test_create_knowledge_bases_can_create_unique_copy():
             "management.db.identity.group": fake_group_db,
         },
     ):
-        mapping = await official_agent_service._create_knowledge_bases(
+        create = official_agent_service._create_knowledge_bases(
             bundle,
             "tenant-1",
             "u",
             embedding_model_id=5,
             authorization="auth",
             knowledge_base_resolutions=[
-                _KnowledgeBaseResolution(knowledge_name="KB", action="create_new")
+                _KnowledgeBaseResolution(knowledge_name=base_name, action="create_new")
             ],
+            language=language,
         )
+        if name_changed:
+            with pytest.raises(ValueError, match="Knowledge base name conflict changed"):
+                await create
+            fake_vdb.ElasticSearchService.create_knowledge_base.assert_not_called()
+            return
+        mapping = await create
 
     assert mapping == {"kb-1": "43-def"}
     assert fake_vdb.ElasticSearchService.create_knowledge_base.call_args.kwargs[
         "knowledge_name"
-    ] == "KB 副本"
+    ] == expected_name
 
 
 # ---------------------------------------------------------------------------
@@ -1151,7 +1179,7 @@ async def test_install_bundle_creates_kb_and_remaps_refs():
         },
     ):
         await official_agent_service._install_bundle(
-            bundle, "tenant-1", "u", "auth", embedding_model_id=5
+            bundle, "tenant-1", "u", "auth", embedding_model_id=5, language="en"
         )
 
     mock_kb.assert_awaited_once_with(
@@ -1161,11 +1189,12 @@ async def test_install_bundle_creates_kb_and_remaps_refs():
         5,
         authorization="auth",
         knowledge_base_resolutions=None,
+        language="en",
     )
     # tool references were remapped to the tenant-generated index name
     assert bundle.agent_info["1"].tools[0].params["index_names"] == ["42-abc"]
     fake_agent.import_agent_impl.assert_awaited_once_with(
-        bundle, "auth"
+        bundle, AuthenticatedIdentity("u", "tenant-1")
     )
 
 
@@ -1207,6 +1236,7 @@ async def test_install_bundle_derives_embedding_model_when_not_given():
         7,
         authorization="auth",
         knowledge_base_resolutions=None,
+        language="zh",
     )
 
 

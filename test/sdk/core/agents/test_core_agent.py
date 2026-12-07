@@ -373,7 +373,6 @@ def test_ut_sdk_cftp_003_core_agent_removes_framework_final_answer_tool():
     )
 
     assert "final_answer" not in agent.tools
-    assert "final_answer" not in agent._verification_tool_names()
     assert "final_answer" not in agent.python_executor.static_tools
     assert agent.python_executor.static_tools["print"] is print
 
@@ -422,24 +421,6 @@ def test_get_context_summary_returns_none_when_manager_summary_fails():
 
     assert agent._get_context_summary() is None
     context_manager.get_summary.assert_called_once_with()
-
-
-def test_provider_overflow_recovery_is_disabled_after_a_tool_call():
-    agent = object.__new__(core_agent_module.CoreAgent)
-    agent.stop_event = threading.Event()
-    agent._history_step_count = 1
-    agent.memory = SimpleNamespace(steps=[
-        SimpleNamespace(tool_calls=["previous-run-tool"]),
-        SimpleNamespace(tool_calls=None),
-    ])
-
-    assert agent._provider_overflow_recovery_safe() is True
-
-    agent.memory.steps.append(SimpleNamespace(tool_calls=["current-run-tool"]))
-    assert agent._provider_overflow_recovery_safe() is False
-
-
-
 
 
 # ----------------------------------------------------------------------------
@@ -523,27 +504,45 @@ def test_final_verification_pass_message_explains_reason():
     assert any("最终自检通过" in message and "轻量对话无需外部证据" in message for message in messages)
 
 
-def test_verification_feedback_does_not_count_as_tool_error():
-    """Self-verification feedback should not poison the next final-answer check."""
-    controller, _ = _make_verification_controller()
-    memory_summary = """
-Step 1:
-Observation:
-Verification feedback:
-- Event: final_answer
-- Severity: blocking
-- Failed criteria: evidence_grounding, tool_error_handling
-- Repair instruction: Provide more evidence.
-"""
-
-    result = controller.verify_before_final_answer(
-        candidate="你好！有什么我可以帮你的吗？",
-        observation=memory_summary,
-        step_number=2,
+@pytest.mark.parametrize("execution_failed", [False, True])
+def test_final_verifier_uses_executor_status(execution_failed):
+    controller, model = _make_verification_controller()
+    model.return_value.content = '{"passed": true, "score": 1, "criteria": []}'
+    controller._build_verifier_messages = MagicMock(wraps=controller._build_verifier_messages)
+    controller.verify_final_answer(
+        task="Produce a report.",
+        candidate="Done.",
+        memory_summary="Observation: no error: all good; failed is a column name.",
+        round_number=2,
+        execution_failed=execution_failed,
     )
 
-    assert result.passed is True
-    assert "previous_errors_acknowledged" not in result.failed_criteria
+    policy = controller._build_verifier_messages.call_args.args[3]
+    assert policy["tool_error_check_required"] is execution_failed
+
+
+@pytest.mark.parametrize("code", [
+    'print("subprocess")',
+    'value = 2  # eval( is quoted here as documentation',
+    'items = sorted([2, 1])',
+])
+def test_action_precheck_allows_literals_comments_and_preparation(code):
+    controller, _ = _make_verification_controller(strictness="strict")
+
+    result = controller.verify_before_tool_call(code, step_number=1)
+
+    assert result.passed and not result.failed_criteria
+
+
+def test_final_verification_allows_template_examples():
+    controller, _ = _make_verification_controller(strictness="strict")
+
+    result = controller.verify_before_final_answer(
+        "Use {{name}} in the template. TODO: document the literal `<code>` tag.",
+        step_number=1,
+    )
+
+    assert result.passed and not result.failed_criteria
 
 
 def test_llm_verifier_ignores_non_required_evidence_and_tool_error_failures():
@@ -2297,8 +2296,8 @@ class TestRunStreamRealExecution:
 
         assert agent._last_uncompressed_est == 5000
 
-    def test_step_stream_provider_overflow_callback_rebuilds_from_runtime(self):
-        """The model receives a callback that records and returns rebuilt context."""
+    def test_step_stream_sends_without_provider_overflow_rebuild(self):
+        """The send boundary never installs a context compression callback."""
         module = self._load_core_agent_in_isolation()
         agent = object.__new__(module.CoreAgent)
         agent.enable_protocol_repair_retry = True
@@ -2313,11 +2312,8 @@ class TestRunStreamRealExecution:
         agent.context_runtime = self._context_runtime_mock()
         agent.context_runtime.chars_per_token = 1.0
         initial_context = MagicMock(messages=[MagicMock()])
-        rebuilt_context = MagicMock(messages=[MagicMock()])
         initial_context.memory_messages = ["original history"]
-        rebuilt_context.memory_messages = ["rebuilt history"]
         agent.context_runtime.prepare_step.return_value = initial_context
-        agent.context_runtime.recover_step.return_value = rebuilt_context
         agent._history_step_count = 0
         agent._context_tools = MagicMock(return_value=[])
         agent._use_structured_outputs_internally = False
@@ -2327,7 +2323,7 @@ class TestRunStreamRealExecution:
 
         def invoke_rebuild(messages, **kwargs):
             assert messages is initial_context.messages
-            assert kwargs["context_rebuild"]() is rebuilt_context
+            assert "context_rebuild" not in kwargs
             return response
 
         agent.model = MagicMock(side_effect=invoke_rebuild)
@@ -2340,16 +2336,8 @@ class TestRunStreamRealExecution:
             # Parsing the synthetic response is outside this callback contract test.
             pass
 
-        agent.context_runtime.recover_step.assert_called_once_with(
-            model=agent.model,
-            memory=agent.memory,
-            current_run_start_idx=0,
-            tools=[],
-            request_system_messages=agent.context_runtime.prepare_step.call_args.kwargs["request_system_messages"],
-            request_tail_messages=agent.context_runtime.prepare_step.call_args.kwargs["request_tail_messages"],
-        )
-        assert module.get_monitoring_manager().record_final_context_evidence.call_count >= 2
-        assert action_step.model_input_messages == ["rebuilt history"]
+        agent.context_runtime.recover_step.assert_not_called()
+        assert action_step.model_input_messages == ["original history"]
 
     def test_step_stream_falls_back_without_uncompressed_runtime_count(self):
         """_step_stream estimates messages when the runtime has no raw sample."""
@@ -3379,11 +3367,13 @@ class TestRunStreamRealExecution:
         agent.observer.rollback_model_attempt.assert_not_called()
         assert response.model_attempt_commit_deferred is False
 
-    def test_cmsr_007_enabled_plain_text_still_requires_explicit_protocol(self):
+    @pytest.mark.parametrize("supports_stop", [True, False])
+    def test_cmsr_007_enabled_plain_text_still_requires_explicit_protocol(self, supports_stop):
         """CMSR-007 / AC-020: disabling the strict path is Agent-scoped."""
         module = core_agent_module
         agent, action_step, response = self._create_cmsr_007_step_agent("答案是 4")
         agent.enable_protocol_repair_retry = True
+        agent.model.supports_stop_parameter = supports_stop
 
         with pytest.raises(module.NonterminalThoughtTurn):
             list(agent._step_stream(action_step))
@@ -3391,7 +3381,20 @@ class TestRunStreamRealExecution:
         agent.observer.commit_model_attempt.assert_not_called()
         agent.observer.rollback_model_attempt.assert_called_once_with("legacy-attempt", 1)
         assert response.model_attempt_commit_deferred is False
-        assert agent.model.call_args.kwargs["stop_sequences"] is None
+        expected_stops = ["<RESULT>"] if supports_stop else None
+        assert agent.model.call_args.kwargs["stop_sequences"] == expected_stops
+
+    def test_strict_stop_does_not_execute_unclosed_code(self):
+        module = core_agent_module
+        agent, action_step, _ = self._create_cmsr_007_step_agent("<code>print(1)", finish_reason="stop")
+        agent.enable_protocol_repair_retry = True
+        agent.python_executor = MagicMock()
+
+        with pytest.raises(module.ModelOutputProtocolError):
+            list(agent._step_stream(action_step))
+
+        agent.python_executor.assert_not_called()
+        agent.observer.rollback_model_attempt.assert_called_once_with("legacy-attempt", 1)
 
     @pytest.mark.parametrize("content", [
         "A complete plain answer.",
@@ -3754,9 +3757,11 @@ class TestHandleMaxStepsReached:
 
         return agent, module
 
-    def test_handle_max_steps_reached_success(self):
+    @pytest.mark.parametrize("output_protocol", ["code_action", "final_envelope"])
+    def test_handle_max_steps_reached_success(self, output_protocol):
         """Test successful final answer generation when max steps reached."""
         agent, module = self._create_agent_for_handle_max_steps_test()
+        agent.output_protocol = output_protocol
 
         # Mock write_memory_to_messages
         agent.write_memory_to_messages = MagicMock(return_value=[
@@ -3793,34 +3798,87 @@ class TestHandleMaxStepsReached:
         # Verify memory step was added
         assert len(agent.memory.steps) == 1
         assert finalize_calls[0] is agent.memory.steps[0]
+        if output_protocol == "final_envelope":
+            assert agent.memory.steps[0].model_output_message is mock_chat_message
+            assert agent.context_runtime.complete_step.call_args.kwargs["response"] is mock_chat_message
+        else:
+            agent.context_runtime.complete_step.assert_not_called()
 
-    def test_handle_max_steps_reached_model_error_fallback(self):
-        """Test that model errors are handled gracefully with fallback message."""
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            ("Python printed 123.", "Python printed 123."),
+            ("<final_answer>Python printed 123.", "Python printed 123."),
+            ("<think>private reasoning</think>Python printed 123.", "Python printed 123."),
+            ("<completed_action>private record</completed_action>Python printed 123.", "Python printed 123."),
+            ("<code>print(123)</code>", "<code>print(123)</code>"),
+        ],
+    )
+    def test_handle_max_steps_reached_accepts_visible_summary_without_dispatch(self, monkeypatch, content, expected):
         agent, module = self._create_agent_for_handle_max_steps_test()
-
-        agent.write_memory_to_messages = MagicMock(return_value=[
-            {"role": "system", "content": "System"},
-        ])
-
-        # Mock the model to raise an exception
-        agent.model = MagicMock(side_effect=Exception("Model API failed"))
-
-        # Mock _finalize_step
+        def summary_message(**fields):
+            return SimpleNamespace(raw=None, tool_calls=None, **fields)
+        monkeypatch.setattr(module, "ChatMessage", summary_message)
+        agent.model = MagicMock(return_value=SimpleNamespace(
+            content=content, token_usage=None, raw="private wire response", tool_calls=["unexpected_tool"],
+        ))
         agent._finalize_step = MagicMock()
 
-        # Call the method
+        assert agent._handle_max_steps_reached("original task") == expected
+        assert agent.memory.steps[-1].action_output == expected
+        summary_message = agent.memory.steps[-1].model_output_message
+        assert summary_message.content == expected
+        assert summary_message.raw is None and summary_message.tool_calls is None
+        agent.context_runtime.complete_step.assert_not_called()
+        agent.model.assert_called_once()
+        assert "tools_to_call_from" not in agent.model.call_args.kwargs
+        assert agent.python_executor.mock_calls == []
+
+    def test_handle_max_steps_reached_preserves_strict_creator_envelope(self):
+        agent, _module = self._create_agent_for_handle_max_steps_test()
+        agent.output_protocol = "final_envelope"
+        agent.model = MagicMock(return_value=SimpleNamespace(content="Plain creator output.", token_usage=None))
+        agent._finalize_step = MagicMock()
+
+        assert agent._handle_max_steps_reached("original task") == agent._controlled_protocol_failure()
+        assert agent.memory.steps[-1].model_output_message is None
+
+    def test_handle_max_steps_reached_preserves_strict_creator_empty_fallback(self):
+        agent, _module = self._create_agent_for_handle_max_steps_test()
+        agent.output_protocol = "final_envelope"
+        agent.model = MagicMock(return_value=SimpleNamespace(content="", token_usage=None))
+        agent._finalize_step = MagicMock()
+
         result = agent._handle_max_steps_reached("original task")
 
-        # A non-envelope provider failure is converted to the controlled protocol failure.
-        assert "failed to follow the Agent output protocol" in result
+        assert "unable to generate a valid response" in result
+        assert agent.memory.steps[-1].model_output_message is None
+        agent.context_runtime.complete_step.assert_not_called()
 
-        # Verify logger was called with error
-        agent.logger.log.assert_called()
-        error_calls = [
-            call for call in agent.logger.log.call_args_list
-            if call[1].get("level") and "ERROR" in str(call[1].get("level"))
-        ]
-        assert len(error_calls) >= 1
+    def test_handle_max_steps_reached_preserves_strict_creator_model_error_fallback(self):
+        agent, _module = self._create_agent_for_handle_max_steps_test()
+        agent.output_protocol = "final_envelope"
+        agent.model = MagicMock(side_effect=RuntimeError("private provider details"))
+        agent._finalize_step = MagicMock()
+
+        result = agent._handle_max_steps_reached("original task")
+
+        assert result == agent._controlled_protocol_failure()
+        assert "private provider details" not in result
+        assert agent.memory.steps[-1].model_output_message is None
+        agent.context_runtime.complete_step.assert_not_called()
+
+    def test_handle_max_steps_reached_model_error_is_reported_without_answer(self):
+        agent, module = self._create_agent_for_handle_max_steps_test()
+        agent.model = MagicMock(side_effect=RuntimeError("private provider details"))
+        agent._finalize_step = MagicMock()
+
+        with pytest.raises(module.ModelInvocationTerminalError) as exc_info:
+            agent._handle_max_steps_reached("original task")
+
+        assert "step limit" in exc_info.value.safe_message().lower()
+        assert "private provider details" not in exc_info.value.safe_message()
+        agent._finalize_step.assert_not_called()
 
     def test_cmsr_004_max_steps_propagates_terminal_model_error(self):
         agent, module = self._create_agent_for_handle_max_steps_test()
@@ -3838,36 +3896,21 @@ class TestHandleMaxStepsReached:
         assert exc_info.value is terminal
         agent._finalize_step.assert_not_called()
 
-    def test_handle_max_steps_reached_empty_content_uses_fallback(self, caplog, monkeypatch):
-        """Empty max-step synthesis returns a visible fallback and records why."""
-        agent, _module = self._create_agent_for_handle_max_steps_test()
-
-        class FakeActionStep:
-            def __init__(self, **kwargs):
-                self.__dict__.update(kwargs)
-
-        class FakeAgentMaxStepsError(Exception):
-            def __init__(self, message, logger):
-                super().__init__(message)
-
-        monkeypatch.setattr(core_agent_module, "ActionStep", FakeActionStep)
-        monkeypatch.setattr(core_agent_module, "AgentMaxStepsError", FakeAgentMaxStepsError)
-
-        mock_chat_message = MagicMock()
-        mock_chat_message.role = "assistant"
-        mock_chat_message.content = " \n\t"
-        mock_chat_message.token_usage = None
-        agent.model = MagicMock(return_value=mock_chat_message)
+    @pytest.mark.parametrize(
+        "content",
+        [" \n\t", "<final_answer></final_answer>", "<think>private reasoning</think>"],
+    )
+    def test_handle_max_steps_reached_empty_content_is_reported_without_answer(self, content):
+        agent, module = self._create_agent_for_handle_max_steps_test()
+        agent.model = MagicMock(return_value=SimpleNamespace(content=content, token_usage=None))
         agent._finalize_step = MagicMock()
 
-        result = core_agent_module.CoreAgent._handle_max_steps_reached(agent, "original task")
+        with pytest.raises(module.ModelInvocationTerminalError) as exc_info:
+            agent._handle_max_steps_reached("original task")
 
-        assert result == (
-            "The agent was unable to generate a valid response after reaching "
-            "the maximum number of steps. Please try rephrasing your request."
-        )
-        assert agent.memory.steps[0].action_output == result
-        assert "model returned empty content, using fallback" in caplog.text
+        assert "step limit" in exc_info.value.safe_message().lower()
+        assert "private reasoning" not in exc_info.value.safe_message()
+        agent._finalize_step.assert_not_called()
 
     def test_handle_max_steps_reached_creates_memory_step_with_error(self):
         """Test that a memory step with AgentMaxStepsError is created."""

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from contracts.constants.environment import MODEL_RESPONSE_DIAGNOSTIC_CHUNKS
+from contracts.errors.exceptions import RunModelControlsError
 from contracts.model_names import add_repo_to_name, get_model_name_from_config
 from nexent.core.agents.contracts.config import ModelConfig
 from nexent.core.models.prompt_cache import resolve_prompt_cache_profile
@@ -191,8 +192,6 @@ def create_model_config_from_record(record):
                         max_output_tokens=record.get("max_output_tokens"),
                         max_tokens=record.get("max_tokens"),
                         context_window_tokens=record.get("context_window_tokens"),
-                        max_input_tokens=record.get("max_input_tokens"),
-                        default_output_reserve_tokens=record.get("default_output_reserve_tokens"),
                         tokenizer_family=record.get("tokenizer_family"),
                         capacity_source=record.get("capacity_source"),
                         capability_profile_version=record.get("capability_profile_version"),
@@ -215,9 +214,6 @@ def _resolved_model_config(record, snapshot, cite_name=None, *, extra_body=None)
     """Map one frozen outlet into the existing Agent configuration contract."""
     from infrastructure.model_adapter import project_saved_outlet
 
-    output_reserve = snapshot.parameter_values.get("max_output_tokens")
-    if output_reserve is None:
-        output_reserve = snapshot.context_configuration.output_reserve_tokens
     return ModelConfig(
         cite_name=cite_name if cite_name is not None else record["display_name"], api_key=record.get("api_key") or "",
         model_name=snapshot.identity.request_model_id, url=snapshot.connection.base_url,
@@ -231,11 +227,18 @@ def _resolved_model_config(record, snapshot, cite_name=None, *, extra_body=None)
                           {"auto", "none", "minimal", "low", "medium", "high", "xhigh", "max"} else None),
         reasoning_budget_tokens=snapshot.parameter_values.get("reasoning_budget_tokens"),
         context_window_tokens=snapshot.capabilities.context.combined_window,
-        max_input_tokens=snapshot.capabilities.context.input_limit,
         max_output_tokens=snapshot.capabilities.context.output_limit,
-        default_output_reserve_tokens=output_reserve,
         tokenizer_family=snapshot.context_configuration.tokenizer_family,
         capacity_source=snapshot.context_configuration.capacity_source,
         capability_profile_version=snapshot.context_configuration.capability_profile_version,
         extra_body=extra_body,
     )
+
+
+def validate_selected_record(record: dict | None) -> dict[str, Any]:
+    """Apply identical preflight policy to records resolved by existing callers."""
+    if not record or record.get("delete_flag") == "Y":
+        raise RunModelControlsError("model_not_available")
+    if record.get("model_type", "llm") not in {"llm", "chat"}:
+        raise RunModelControlsError("model_type_invalid")
+    return record

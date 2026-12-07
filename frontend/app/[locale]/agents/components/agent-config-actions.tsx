@@ -24,6 +24,7 @@ import A2AServerSettingsPanel from "./a2a/A2AServerSettingsPanel";
 import AgentCallRelationshipModal from "@/components/agent/AgentCallRelationshipModal";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { useAgentInfo } from "@/hooks/agent/useAgentInfo";
+import { getAgentDeleteErrorMessage } from "@/lib/agentDeleteError";
 import log from "@/lib/logger";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import { a2aClientService } from "@/services/a2aService";
@@ -196,6 +197,7 @@ export default function AgentConfigActions({
       )
         .map((id: any) => Number(id))
         .filter((id: number) => Number.isFinite(id));
+      const subAgentRelations: Agent["sub_agent_relations"] = detail.sub_agent_relations;
       const modelIdsForCopy = (() => {
         if (detail.model_ids && detail.model_ids.length > 0) {
           return detail.model_ids;
@@ -243,6 +245,7 @@ export default function AgentConfigActions({
         provide_run_summary: detail.provide_run_summary,
         enable_protocol_repair_retry:
           detail.enable_protocol_repair_retry ?? false,
+        enable_memory: detail.enable_memory ?? true,
         enabled: detail.enabled,
         business_description: detail.business_description,
         prompt: detail.prompt,
@@ -252,6 +255,15 @@ export default function AgentConfigActions({
         enabled_tool_ids: enabledToolIds,
         skill_instances: skillInstancesFromSource,
         related_agent_ids: subAgentIds,
+        related_agents: subAgentIds.map((id) => {
+          const relation = subAgentRelations?.find(({ agent_id }) => agent_id === id);
+          return {
+            agent_id: id,
+            version_no: relation?.bound_version_no === undefined
+              ? (relation?.version_no ?? null)
+              : relation.bound_version_no,
+          };
+        }),
       });
 
       if (!createResult.success || !createResult.data?.agent_id) {
@@ -311,7 +323,11 @@ export default function AgentConfigActions({
     if (agentId === null) return;
 
     deleteAgentMutation.mutate(agentId, {
-      onSuccess: () => {
+      onSuccess: (result) => {
+        if (!result.success) {
+          message.error(getAgentDeleteErrorMessage(result.error, t));
+          return;
+        }
         message.success(
           t("businessLogic.config.error.agentDeleteSuccess", {
             name: agentName,

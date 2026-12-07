@@ -20,6 +20,10 @@ export const API_BASE_URL = withBasePath("/api");
 
 export const API_ENDPOINTS = {
   systemConfigurations: `${API_BASE_URL}/system_configurations`,
+  resourceDenylist: {
+    global: `${API_BASE_URL}/system_configurations/resource_denylist`,
+    tenant: `${API_BASE_URL}/tenant_config/resource_denylist`,
+  },
   trajectory: {
     records: `${API_BASE_URL}/trajectory/records`,
     importArchive: `${API_BASE_URL}/trajectory/import`,
@@ -40,6 +44,24 @@ export const API_ENDPOINTS = {
   operations: {
     authorization: `${API_BASE_URL}/ops/authorization`,
     scope: `${API_BASE_URL}/ops/scope`,
+    resources: `${API_BASE_URL}/ops/resources`,
+    agentMonitoringList: `${API_BASE_URL}/ops/v1/monitoring/agents`,
+    agentMonitoringSummary: `${API_BASE_URL}/ops/v1/monitoring/agents/summary`,
+    agentMonitoringTrends: `${API_BASE_URL}/ops/v1/monitoring/agents/trends`,
+    agentMonitoringRankings: `${API_BASE_URL}/ops/v1/monitoring/agents/rankings`,
+    modelMonitoringTrends: `${API_BASE_URL}/ops/v1/monitoring/models/trends`,
+    modelMonitoringList: `${API_BASE_URL}/ops/v1/monitoring/models`,
+    modelMonitoringSummary: `${API_BASE_URL}/ops/v1/monitoring/models/summary`,
+    skillMonitoringSummary: `${API_BASE_URL}/ops/v1/monitoring/skills/summary`,
+    skillMonitoringTrends: `${API_BASE_URL}/ops/v1/monitoring/skills/trends`,
+    skillMonitoringList: `${API_BASE_URL}/ops/v1/monitoring/skills`,
+    skillMonitoringRankings: `${API_BASE_URL}/ops/v1/monitoring/skills/rankings`,
+    mcpMonitoringCatalog: `${API_BASE_URL}/ops/v1/monitoring/mcp-tools/catalog`,
+    mcpMonitoringSummary: `${API_BASE_URL}/ops/v1/monitoring/mcp-tools/summary`,
+    mcpMonitoringTrends: `${API_BASE_URL}/ops/v1/monitoring/mcp-tools/trends`,
+    mcpMonitoringList: `${API_BASE_URL}/ops/v1/monitoring/mcp-tools`,
+    mcpMonitoringRankings: `${API_BASE_URL}/ops/v1/monitoring/mcp-tools/rankings`,
+    mcpMonitoringOverview: `${API_BASE_URL}/ops/v1/monitoring/mcp-tools/overview`,
   },
   skillTagAssignmentsBatch: `${API_BASE_URL}/tag-libraries/assignments/skill/batch_read`,
   knowledgeTagAssignmentsBatch: `${API_BASE_URL}/tag-libraries/assignments/knowledge_base/batch_read`,
@@ -128,10 +150,17 @@ export const API_ENDPOINTS = {
   agent: {
     run: `${API_BASE_URL}/agent/run`,
     nl2agentRun: `${API_BASE_URL}/agent/nl2agent/run`,
+    nl2agentResourceInstallations: `${API_BASE_URL}/agent/nl2agent/resource_installations`,
+    nl2agentResourceInstallationAttempts: `${API_BASE_URL}/agent/nl2agent/resource_installation_attempts`,
+    nl2agentResourceLinks: `${API_BASE_URL}/agent/nl2agent/resource_links`,
+    nl2agentKnowledgeRecommendations: `${API_BASE_URL}/agent/nl2agent/knowledge_recommendations`,
     update: `${API_BASE_URL}/agent/update`,
     list: `${API_BASE_URL}/agent/list`,
     listPage: `${API_BASE_URL}/agent/list/page`,
     publishedList: `${API_BASE_URL}/agent/published_list`,
+    publishedDiscovery: `${API_BASE_URL}/agent/published_list/page`,
+    publishedDetail: (agentId: number) =>
+      `${API_BASE_URL}/agent/${agentId}/published`,
     delete: `${API_BASE_URL}/agent`,
     stop: (runId: string | number) =>
       `${API_BASE_URL}/agent/stop/${encodeURIComponent(String(runId))}`,
@@ -150,7 +179,6 @@ export const API_ENDPOINTS = {
     workbenchPreview: `${API_BASE_URL}/agent/workbench/capabilities/preview`,
     clearNew: (agentId: string | number) =>
       `${API_BASE_URL}/agent/clear_new/${agentId}`,
-    generateGuardrailRules: `${API_BASE_URL}/agent/generate_guardrail_rules`,
     publish: (agentId: number) => `${API_BASE_URL}/agent/${agentId}/publish`,
     icon: (agentId: number, revision?: string | null) =>
       `${API_BASE_URL}/agent/${agentId}/icon${revision ? `?v=${encodeURIComponent(revision)}` : ""}`,
@@ -587,8 +615,10 @@ export const API_ENDPOINTS = {
     deleteFile: (skillName: string, filePath: string) =>
       `${API_BASE_URL}/skills/${skillName}/files/${filePath}`,
     files: (skillName: string) => `${API_BASE_URL}/skills/${skillName}/files`,
-    fileContent: (skillName: string, filePath: string) =>
-      `${API_BASE_URL}/skills/${skillName}/files/${filePath}`,
+    fileContent: (skillName: string, filePath: string) => {
+      const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+      return `${API_BASE_URL}/skills/${skillName}/files/${encodedPath}`;
+    },
     instanceList: `${API_BASE_URL}/skills/instance/list`,
     instanceUpdate: `${API_BASE_URL}/skills/instance/update`,
     scan: `${API_BASE_URL}/skills/scan_skill`,
@@ -615,6 +645,7 @@ export const API_ENDPOINTS = {
     config: {
       load: `${API_BASE_URL}/memory/config/load`,
       embeddingStatus: `${API_BASE_URL}/memory/config/embedding-status`,
+      tenantSwitch: `${API_BASE_URL}/memory/config/tenant-switch`,
       set: `${API_BASE_URL}/memory/config/set`,
       disableAgentAdd: `${API_BASE_URL}/memory/config/disable_agent`,
       disableAgentRemove: (agentId: string | number) =>
@@ -905,7 +936,6 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/invitations/${invitationCode}/check`,
   },
   monitoring: {
-    models: `${API_BASE_URL}/monitoring/models`,
     status: `${API_BASE_URL}/monitoring/status`,
   },
   notifications: {

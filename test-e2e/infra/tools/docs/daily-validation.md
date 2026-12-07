@@ -4,6 +4,35 @@ Strict `validate_test_assets.py --phase implementation` remains the developer ga
 It fails on every finding. Daily uses `--daily-report <outside-checkout>/asset-validation.json`
 instead of `--generate`; it never rewrites repository assets or silently shrinks the plan.
 
+## D1 case-level parallelism
+
+The optional `d1_case_workers` setting in the test home's `config/pipeline.yaml`
+defaults to `1` when omitted and accepts at most `4`. The example uses
+`4`, the recommended D1 setting after host validation.
+
+In the Local deployment, active offline D1 Cases using pytest, Vitest or a
+case-local Node runner can run concurrently. Cases requiring declared shared
+assets, a controlled Mock service, preparation actions or a live profile stay
+serial. Set `run_serial: true` in a D1 Case's `execution.yaml` to give that Case
+exclusive execution and record the reason beside the setting. Keep fixed ports,
+scratch files and mutable fixtures Case-local in all
+offline D1 tests. Each parallel worker owns its temporary files and cache, and
+parallel Vitest invocations use one internal worker.
+The runner executes adjacent eligible Cases in waves and joins all workers
+before an exclusive Case, stage boundary, or deployment change. Per-Case
+timeouts include preparation, execution, and cleanup, but exclude time waiting
+for a preceding wave. The controller journals finished results in plan order.
+
+For a rollout, compare the same selected Cases with two and four workers using
+separate test homes and the same source. Compare Case verdicts, cleanup receipts,
+elapsed time and minimum available host memory. Run targeted comparisons with
+notifications disabled and without publishing Daily latest. Idle the target
+before editing the live setting. Revert to `1` for the next batch if the
+comparison or normal runner behavior regresses. Existing automatic resume still
+requires a contiguous clean journal prefix; if a parallel wave was interrupted
+and left receipts outside that prefix, inspect the retained evidence before
+retrying.
+
 ## Decisions
 
 - Unknown findings, malformed shared contracts/configuration, duplicate IDs and unsafe
@@ -18,6 +47,12 @@ instead of `--generate`; it never rewrites repository assets or silently shrinks
 - Missing traditional UT references and stale derived reading views are metadata
   warnings, not proof that formal Cases cannot run. Authoritative assets still pass
   all other validation. Daily never claims UT execution from reference validation.
+- `UT_SELECTORS_MISSING` on a Change with absent or empty `test_selectors` is an
+  advisory Daily warning. The Change ID stays in the validation receipt, and
+  coverage integrity remains incomplete while eligible Cases execute. This
+  finding alone does not fail the batch. Strict implementation validation still
+  rejects the missing selectors, including for a Change selected with
+  `--require-ut-change`.
 - `FEATURE_RESPONSIBILITY_UNRESOLVED` and known-Case
   `CASE_RESPONSIBILITY_UNRESOLVED` are metadata warnings for missing or ambiguous
   routing. Workers still execute, including the unassigned Cases; preserve their
@@ -57,11 +92,33 @@ name the unavailable fixture. Strict operator `static_assets.py apply` still rej
 unready inputs. Malformed catalogs, unsafe paths/symlinks, damaged shared provision
 state and failed integrity checks remain batch errors, not Case skips.
 
+For newly recorded `BLOCKED` and `BLOCKED_BY_DEPENDENCY` results, the suite saves
+`cases/<Case-ID>/block-diagnostic.json` before publishing the result. It records
+the decision phase, worker start state, plan eligibility, reason and related
+batch-relative artifacts. A planning decision may be the only evidence for a
+Case that never started. Dashboard summaries reconstructed for older batches
+are derived from existing records and are not runner receipts.
+
 The parent validates the full registry; each worker inspects only its requested Case.
 Source/configuration fingerprints remain checked before every Case and finalization.
 Dependency/cache directories are pruned before walking the tree, not filtered after
 traversing their contents. This reduces repeated scanning without weakening byte
 change detection. Clean-source and environment-recovery checks remain required.
+
+## Shared Docker and Core deployment groups
+
+Use the test machine's existing Docker service for Daily and targeted Core
+validation. Starting another `dockerd` in the host network namespace can remove
+the main daemon's default bridge even when the two daemon sockets and data
+directories differ. D0 checks that the local default bridge exists before the
+build. A running application container is insufficient evidence that Docker can
+attach a new build container to that bridge.
+
+Run Local and Jiuwen in separate, consecutive deployment groups against the same
+Compose deployment. The campaign verifies the active Core after each switch and
+restores Local before releasing the deployment lock. Cases marked `both` require
+both Core executions. Cases marked `roundtrip` also verify behavior after the
+return to Local. Count one result per Case and retain each group's receipt.
 
 ## Retrying a failed deployment
 
@@ -175,6 +232,19 @@ overall status is FAILED and coverage integrity is INCOMPLETE. BLOCKED Cases sta
 in the denominator and have acceptance_status=INCOMPLETE. No historical result is
 rewritten. D6 and the sanitized publication bundle retain the validation receipt.
 
+## D4 time limits
+
+D4 uses up to 600 seconds per Case by default. A lower pipeline
+`case_timeout_seconds` applies automatically. Use the Case's
+`execution.yaml` `timeout_seconds` for an explicit budget for a longer
+journey. Preparation counts against this budget. The outer worker allows
+60 more seconds for Playwright to save evidence and for owned cleanup.
+
+The shared chat helper allows 300 seconds by default for one SSE response
+to close and its UI to settle, using a single deadline for both. A Case can
+supply a different per-turn deadline for a documented scenario. Build and
+deployment hooks use the independent pipeline `command_timeout_seconds`.
+
 ## Terminal reports and notifications
 
 Daily sends a terminal report when a run succeeds, fails or is interrupted. A
@@ -234,3 +304,9 @@ machine-local business credentials. It remains enabled for actual formal Cases.
 
 The legacy catalog `recovery_cases` list is retained for format compatibility; it no
 longer schedules extra startup/finalization business tests or makes them a gate.
+
+The `tfp` profile switches the Runtime sandbox and monitoring configuration for
+`TFP-D3-001` and `TFP-D4-001` only. See the [TFP fixture setup](../../automation/shared/tool_fastpath_fixture.md)
+for machine-local inputs. After a TFP switch, `PW-KB-LOCAL-01` verifies restored
+Local knowledge access in a separate evidence directory. This verification
+completes TFP restoration and does not add a duplicate row to the batch.

@@ -22,7 +22,6 @@ from contracts.errors.exceptions import (
     TokenExpiredError,
     UnauthorizedError,
 )
-from fastapi import HTTPException, Request
 from contracts.roles import roles_from_record
 from management.services.permission.identity.credentials import (
     extract_bearer_token,
@@ -150,6 +149,34 @@ def get_user_and_tenant_by_access_key(access_key: str) -> Dict[str, str]:
     if not membership or not membership.get("tenant_id"):
         raise TokenExpiredError("No active tenant relationship for this access key")
     return {"user_id": user_id, "tenant_id": membership["tenant_id"], "token_id": record.get("token_id")}
+
+
+# The accounting orchestration lives in the shared Web layer
+# (backend/http/server/northbound.py) because the ops /nb mirror accounts into
+# the same ledger; re-exported here so existing management call sites keep
+# working.
+from backend.http.server.northbound import record_api_key_usage as record_api_key_usage
+
+
+def submit_api_key_usage(principal: AuthenticatedIdentity, request=None) -> None:
+    """Queue best-effort accounting on a managed lane, never on the event loop.
+
+    The ledger write is synchronous database I/O; running it inside the async
+    identity dependency would stall every API-key request on a slow database.
+    Admission failure (lane full, manager not running) drops the accounting
+    with a warning: usage statistics must never block an authenticated call.
+    """
+    from management.thread_management import config_thread_manager
+    from nexent.core.concurrency import ManagedTaskSpec
+
+    try:
+        config_thread_manager.submit(
+            "control-io",
+            ManagedTaskSpec(task_name="record-api-key-usage", owner="config"),
+            record_api_key_usage, principal, request,
+        )
+    except Exception as exc:
+        logging.warning("API key usage accounting dropped: %s", exc)
 
 
 def authenticate_api_key(authorization: Optional[str], request=None) -> AuthenticatedIdentity:

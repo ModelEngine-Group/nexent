@@ -3,7 +3,6 @@
 import asyncio
 import importlib
 import inspect
-import json
 import logging
 import time
 from contextlib import AsyncExitStack
@@ -18,6 +17,7 @@ from contracts.errors.exceptions import AgentDraftEditError, MCPConnectionError,
 from contracts.tool import ToolInfo, ToolInstanceInfoRequest, ToolSourceEnum, ToolValidateRequest
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.constants.constants import TOOL_PARAM_CONSTRAINT_KEYS, TOOL_PARAM_CONSTRAINT_RULES
+from infrastructure.local_tool_catalog import project_catalog_tool
 from infrastructure.object_storage.client import minio_client
 from management.db.knowledge_base.repository import get_knowledge_name_map_by_index_names
 from management.db.tool.outer_api import delete_openapi_service as db_delete_openapi_service
@@ -408,6 +408,9 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
     else:
         tools_info = query_all_tools(tenant_id)
 
+    from management.services.configuration.resource_denylist import load_tool_denylist
+
+    denylist = load_tool_denylist(tenant_id) if tools_info else None
     updated_by_email_map = get_user_email_map(
         [tool.get("updated_by", "") for tool in tools_info]
     )
@@ -423,77 +426,23 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
         if tool_name in SYSTEM_MANAGED_TOOL_NAMES:
             continue
 
-        # Always use SDK inputs for local tools to stay in sync with current tool code
-        is_local = tool.get("source") == "local"
-        sdk_info = local_tool_descriptions.get(tool_name) if is_local else None
-
-        if is_local and tool_name == "deepseek_search" and sdk_info:
-            tool = dict(tool)
-            current_params = {param["name"]: param for param in sdk_info.get("params", [])}
-            tool["params"] = [
-                {**param, "description_zh": current_params[param["name"]].get("description_zh")}
-                for param in tool.get("params", []) if param.get("name") in current_params
-            ]
-
-        if is_local and sdk_info:
-            description_zh = sdk_info.get("description_zh")
-
-            # Merge params description_zh from SDK (independent of tool-level description_zh)
-            params = tool.get("params", [])
-            if params:
-                for param in params:
-                    if not param.get("description_zh"):
-                        for sdk_param in sdk_info.get("params", []):
-                            if sdk_param.get("name") == param.get("name"):
-                                param["description_zh"] = sdk_param.get(
-                                    "description_zh"
-                                )
-                                break
-
-            # Merge SDK inputs: use DB as base, merge description_zh for existing keys,
-            # add new keys from SDK. This ensures new inputs like kds_list appear even
-            # if the DB record was created before the field was added to the SDK.
-            inputs_str = tool.get("inputs", "{}")
-            try:
-                inputs = (
-                    json.loads(inputs_str)
-                    if isinstance(inputs_str, str)
-                    else (inputs_str or {})
-                )
-                sdk_inputs = sdk_info.get("inputs", {})
-
-                if isinstance(inputs, dict):
-                    for key, value in inputs.items():
-                        if isinstance(value, dict) and key in sdk_inputs:
-                            sdk_desc_zh = sdk_inputs[key].get("description_zh")
-                            if sdk_desc_zh:
-                                value["description_zh"] = sdk_desc_zh
-
-                    for key, sdk_value in sdk_inputs.items():
-                        if key not in inputs:
-                            inputs[key] = sdk_value
-
-                    inputs_str = json.dumps(inputs, ensure_ascii=False)
-            except (json.JSONDecodeError, TypeError):
-                pass
-        else:
-            description_zh = tool.get("description_zh")
-            inputs_str = tool.get("inputs", "{}")
+        tool = project_catalog_tool(tool, local_tool_descriptions)
 
         formatted_tool = {
             "tool_id": tool.get("tool_id"),
             "name": tool_name,
             "origin_name": tool.get("origin_name"),
             "description": tool.get("description"),
-            "description_zh": description_zh,
+            "description_zh": tool.get("description_zh"),
             "source": tool.get("source"),
             "is_available": tool.get("is_available"),
             "create_time": tool.get("create_time"),
             "usage": tool.get("usage"),
             "params": tool.get("params", []),
-            "inputs": inputs_str,
+            "inputs": tool["inputs"],
             "category": tool.get("category"),
             "labels": tool.get("labels", []),
+            "blocked_by_denylist": denylist.blocks(tool_name, tool.get("tool_id")) if denylist else False,
             "is_user_selectable": _get_user_selectability(
                 tool_name,
                 tool.get("is_user_selectable", True),

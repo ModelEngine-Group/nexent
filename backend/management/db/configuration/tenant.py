@@ -94,6 +94,49 @@ def get_tenant_config_info(tenant_id: str, user_id: str, select_key: str):
         return record_info
 
 
+def tenant_exists(tenant_id: str) -> bool:
+    """Return whether a real tenant identity row (TENANT_ID config) exists.
+
+    The identity row is written atomically with tenant creation and soft-deleted
+    by the cascade delete, so it is the authoritative existence signal. A
+    stale TENANT_NAME-only row does not make a tenant exist.
+    """
+    with get_db_session() as session:
+        result = (
+            session.query(TenantConfig.tenant_id)
+            .filter(
+                TenantConfig.tenant_id == tenant_id,
+                TenantConfig.config_key == TENANT_ID,
+                TenantConfig.delete_flag == "N",
+            )
+            .first()
+        )
+        return result is not None
+
+
+def get_existing_tenant_ids(tenant_ids: List[str]) -> List[str]:
+    """Return the subset of ids that have a live tenant identity row.
+
+    Batch form of tenant_exists for listing paths: one IN query replaces one
+    session per id, and a failure surface of a single query. Ids are returned
+    in arbitrary order; callers order/filter as needed.
+    """
+    if not tenant_ids:
+        return []
+    with get_db_session() as session:
+        rows = (
+            session.query(TenantConfig.tenant_id)
+            .filter(
+                TenantConfig.tenant_id.in_(tenant_ids),
+                TenantConfig.config_key == TENANT_ID,
+                TenantConfig.delete_flag == "N",
+            )
+            .distinct()
+            .all()
+        )
+        return [row[0] for row in rows]
+
+
 def get_single_config_info(tenant_id: str, select_key: str):
     with get_db_session() as session:
         result = (
@@ -120,6 +163,27 @@ def get_single_config_info(tenant_id: str, select_key: str):
             return record_info
         else:
             return {}
+
+
+def upsert_single_tenant_setting(tenant_id: str, key: str, value: str, actor_user_id: str) -> None:
+    """Serialize the initial insert and later updates of a single tenant setting."""
+    with get_db_session() as session:
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:setting))"),
+            {"setting": f"tenant-config:{tenant_id}:{key}"},
+        )
+        row = session.query(TenantConfig).filter_by(
+            tenant_id=tenant_id, config_key=key, delete_flag="N",
+        ).first()
+        if row is None:
+            row = TenantConfig(
+                tenant_id=tenant_id, config_key=key, value_type="single",
+                created_by=actor_user_id, delete_flag="N",
+            )
+            session.add(row)
+        row.config_value = value
+        row.user_id = actor_user_id
+        row.updated_by = actor_user_id
 
 
 def insert_config(insert_data: Dict[str, Any]):

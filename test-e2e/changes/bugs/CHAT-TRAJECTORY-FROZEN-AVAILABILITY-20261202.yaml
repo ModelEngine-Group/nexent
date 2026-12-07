@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-FROZEN-AVAILABILITY-20261202
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-FROZEN-AVAILABILITY-20261202
+  title: Use the saved list query to determine trajectory detail availability
+  description: Keep availability and execution membership aligned when an administrator opens a saved list result across archive publication.
+  observed_behavior: When the archived file is published after the list query, conversation detail can report available with an empty execution list. The drawer then shows available without a node timeline.
+  expected_behavior: The saved query keeps the execution unarchived and excludes it from readable detail. A fresh query after the summary is synchronized returns the execution and a readable snapshot.
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_assertion
+    description: The existing HTTP case checks fixed list members and reads real snapshots but does not open an unarchived PG list member after its file becomes readable.
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-TRAJECTORY]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-JIUWEN-IO-D3-001]
+    added: []
+    modified: [CHAT-TRAJECTORY-QUERY-D2-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Derive historical detail availability from the saved query and the authorized archive state.
+    - Keep unavailable and empty-detail states distinct in the browser, where the user can refresh an unarchived result.
+    reason: Unit coverage isolates state selection and drawer behavior. The D2 regression checks the actual HTTP response across file publication with a controlled PG catalog.
+    test_selectors:
+    - test/backend/services/trajectory/test_coverage.py
+    - frontend/tests/component/trajectoryConversation.test.tsx
+  notes: >-
+    Observability owns the case through CHAT-TRAJECTORY and TRJ-RULE-004.
+    The existing SPEC at nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md defines AC-006.
+    D2 reuses the fixture-owned HTTP client, managed threads and temporary archives, with no shared preparation families.
+    Jiuwen IO D3 is retained as an unchanged regression for the archive-to-detail boundary.

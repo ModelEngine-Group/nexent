@@ -3,7 +3,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
-import { journey } from "../../infra/automation/d4/runner/journey";
+import { FixtureUnavailableError, journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
 import { loginCurrent } from "../../infra/automation/d4/runner/sessions";
 import { ChatPage } from "../../infra/automation/d4/pages/chat.page";
@@ -28,6 +28,9 @@ async function fixture(operation: string, args: string[] = []) {
         detail += `: ${diagnostic.check}`;
       }
     } catch { /* Unknown child output must not expose auth request bodies. */ }
+    if (detail === "AgentCoreUnavailableError") {
+      throw new FixtureUnavailableError("CMSR needs a deployment with NEXENT_AGENT_CORE=smolagents.");
+    }
     throw new Error(`CMSR fixture operation failed: ${operation}${detail ? ` (${detail})` : ""}; see runtime/cmsr-history.json`);
   }
 }
@@ -58,9 +61,22 @@ journey("CMSR-D4-001", async (context) => {
     await expect(message()).toContainText(/Step\s*1|步骤\s*1/);
     if (mode === "transport") await expect(message()).toContainText(`CMSR_FAILED_${current.nonce}`);
     await release("failed");
-    await expect.poll(async () => (await state()).paused, { timeout: 60000 }).toBe("success");
+  };
+  const failed = async () => {
+    await chat.waitForCompletion(60000);
+    await expect(message()).toContainText(
+      /无法连接模型服务或连接已中断|模型服务连接中断|model service connection (?:failed|was interrupted)/i,
+    );
+    await expect(message()).not.toContainText("CMSR_FAILED_" + current.nonce);
+    await expect(message()).not.toContainText("CMSR_FINAL_" + current.nonce);
+    await expect(message().getByRole("button", { name: /Executed code/ })).toHaveCount(0);
+    await expect(reasoning()).toHaveCount(0);
+    const observed = await state();
+    expect(observed.calls).toBe(1);
+    expect(observed.completed).toBe(false);
   };
   const paused = async () => {
+    await expect.poll(async () => (await state()).paused, { timeout: 60000 }).toBe("success");
     await expand();
     try {
       await expect(message()).toContainText(`CMSR_OK_${current.nonce}`);
@@ -85,11 +101,8 @@ journey("CMSR-D4-001", async (context) => {
     // Automatic titles can legitimately collide (including with the New Chat
     // action). Give only this owned conversation a stable unique lookup title.
     const title = `CMSR-${current.nonce}`;
-    const renamed = await page.request.post("/api/conversation/rename", {
-      data: { conversation_id: current.conversation, name: title },
-    });
-    expect(renamed.ok()).toBe(true);
-    expect((await renamed.json()).code).toBe(0);
+    const conversation = ["--nonce", current.nonce, "--conversation", String(current.conversation)];
+    expect((await fixture("rename-conversation", conversation)).verified).toBe(true);
     expect((await fixture("history", ["--nonce", current.nonce, "--conversation", String(current.conversation)])).verified).toBe(true);
     await page.reload({ waitUntil: "domcontentloaded" });
     await chat.openThread(title);
@@ -106,7 +119,8 @@ journey("CMSR-D4-001", async (context) => {
     for (const item of owned) {
       try { await fixture("delete", ["--nonce", item.nonce]); } catch { errors.push("provider cleanup failed"); }
       if (item.conversation) {
-        try { await chat.deleteConversationById(item.conversation); } catch { errors.push("conversation cleanup failed"); }
+        try { await fixture("delete-conversation", ["--conversation", String(item.conversation)]); }
+        catch { errors.push("conversation cleanup failed"); }
       }
     }
     if (errors.length) throw new Error(errors.join("; "));
@@ -117,16 +131,24 @@ journey("CMSR-D4-001", async (context) => {
       async () => "runner-owned model fixture and dynamically owned Agent use no global model replacement",
     ],
     steps: [
-      async () => { await start("transport"); return "Step 1 and failed fragment observed; actual transport failure triggered"; },
-      async () => { await paused(); return "successful raw content visible while provider completion remains gated"; },
+      async () => { await start("transport"); await failed(); return "visible output rolled back and connection error displayed without replay"; },
+      async () => { await start("semantic"); await paused(); return "corrected raw content visible while provider completion remains gated"; },
       async () => { await complete(); return "single action persisted; refreshed reasoning is nonempty"; },
-      async () => { await start("semantic"); await paused(); await complete(); return "step-one semantic repair streams and survives refresh"; },
+      async () => { await expect(message()).not.toContainText(/Connecting/); return "successful history has no connecting or rejected content"; },
     ],
     assertions: [
       async () => { await expand(); await expect(message()).toContainText(/Step\s*1|步骤\s*1/); return "Step 1 retained"; },
       async () => { await expect(message()).toContainText(`CMSR_OK_${current.nonce}`); return "no terminal label-only reasoning"; },
-      async () => { expect((await state()).completed).toBe(true); return "both sequences verified content before explicit provider release"; },
+      async () => { expect((await state()).completed).toBe(true); return "semantic repair completed after the explicit provider release"; },
       async () => { expect((await fixture("history", ["--nonce", current.nonce, "--conversation", String(current.conversation)])).verified).toBe(true); return "persisted single action and committed text match the refreshed UI"; },
+      async () => {
+        const disconnected = owned[0];
+        expect((await fixture("state", ["--nonce", disconnected.nonce])).calls).toBe(1);
+        expect((await fixture("failed-history", [
+          "--nonce", disconnected.nonce, "--conversation", String(disconnected.conversation),
+        ])).verified).toBe(true);
+        return "disconnected reply is saved as failed without rejected output";
+      },
     ],
   });
 });

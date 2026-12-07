@@ -5,7 +5,6 @@ import argparse
 import json
 import sys
 
-
 from contracts.errors.exceptions import AccountConflictError
 from infrastructure.system_configuration.runtime import load_system_configuration
 
@@ -70,8 +69,12 @@ def bootstrap_super_admin(email: str, password: str, *, check_only=False):
             )
         load_system_configuration()
         account = create_account(email, hash_password(password), db_session=session)
+        # The SU is platform-scoped: an empty membership keeps it out of every
+        # business tenant, so no tenant cascade can select it. Scoped reads are
+        # resolved at runtime by resolve_tenant_id_from_user_tenant_record.
         insert_user_tenant(
-            account["user_id"], "", "SU", email, created_by="system", db_session=session
+            account["user_id"], "", "SU", email,
+            created_by="system", db_session=session,
         )
         return {"created": True}
 

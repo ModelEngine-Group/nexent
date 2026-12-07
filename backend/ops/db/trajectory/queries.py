@@ -8,20 +8,25 @@ from sqlalchemy import bindparam, text
 # isort: split
 from contracts.errors.trajectory import QueryError
 from management.db.agent.models import AgentInfo
-from management.db.trajectory.models import TrajectoryStatistics
-from management.db.trajectory.repository import scope_uuid
+from infrastructure.rdb.trajectory.models import TrajectoryStatistics
+from infrastructure.rdb.trajectory.repository import scope_uuid
 from ops.db.trajectory.catalog import _session
 
 READABLE = "('success','error','cancelled','partial')"
 METRIC_STATUSES = "('success','error','cancelled','partial','expired')"
-BASE = """
-SELECT e.*, c.created_by AS user_id, c.conversation_title,
+EXECUTIONS = "nexent.trajectory_execution_t"
+CONVERSATION_SCOPE = """
+SELECT c.conversation_id, c.created_by AS user_id, c.conversation_title,
        u.user_email AS user_name, ut.tenant_id
-FROM nexent.trajectory_execution_t e
-JOIN nexent.conversation_record_t c ON c.conversation_id=e.conversation_id AND c.delete_flag='N'
+FROM nexent.conversation_record_t c
 JOIN nexent.user_tenant_t ut ON ut.user_id=c.created_by AND ut.delete_flag='N'
 JOIN nexent.user_account_t u ON u.user_id=c.created_by AND u.delete_flag='N'
-WHERE e.delete_flag='N' AND ut.tenant_id IN :tenants
+WHERE c.delete_flag='N' AND ut.tenant_id IN :tenants
+"""
+BASE = f"""
+SELECT e.*, s.user_id, s.conversation_title, s.user_name, s.tenant_id
+FROM {EXECUTIONS} e JOIN ({CONVERSATION_SCOPE}) s USING (conversation_id)
+WHERE e.delete_flag='N'
 """
 
 
@@ -37,9 +42,70 @@ def _iso(value):
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z") if value else None
 
 
+def _page_order(alias, sort_order, view):
+    direction = "DESC" if sort_order == "desc" else "ASC"
+    readable = f"{alias}.readable, " if view == "execution" else ""
+    return (
+        f'{alias}.sort_value {direction} NULLS LAST, {alias}.tenant_id COLLATE "C", '
+        f'{alias}.user_id COLLATE "C", {alias}.conversation_id, '
+        f"{readable}{alias}.trajectory_id"
+    )
+
+
+def _conversation_page(match, status, sort_by):
+    # Match historical executions without restricting the latest row or cumulative metrics.
+    matches = "" if match == "TRUE" else f"""
+        AND EXISTS (SELECT 1 FROM {EXECUTIONS} b
+                    WHERE b.conversation_id=s.conversation_id AND b.delete_flag='N' AND ({match}))
+    """
+    eligible = f"""
+        SELECT s.*, l.trajectory_id, l.started_at
+        FROM scope s
+        CROSS JOIN LATERAL (
+            SELECT b.trajectory_id, b.started_at, b.status
+            FROM {EXECUTIONS} b
+            WHERE b.conversation_id=s.conversation_id AND b.delete_flag='N'
+            ORDER BY b.turn_no DESC, b.trajectory_id LIMIT 1
+        ) l
+        WHERE TRUE {status} {matches}
+    """
+    if sort_by == "started_at":
+        candidates = f"SELECT eligible.*, started_at AS sort_value FROM ({eligible}) eligible"
+    else:
+        metric = {"duration_ms": "duration_ms", "total_tokens": "total_tokens"}[sort_by]
+        candidates = f"""
+            SELECT eligible.*, ranking.sort_value
+            FROM ({eligible}) eligible
+            CROSS JOIN LATERAL (
+                SELECT {strict_sum(metric)} AS sort_value FROM {EXECUTIONS} b
+                WHERE b.conversation_id=eligible.conversation_id AND b.delete_flag='N'
+            ) ranking
+        """
+    fields = f"""
+        g.cumulative_duration_ms, g.cumulative_input_tokens, g.cumulative_output_tokens,
+        g.cumulative_total_tokens, g.execution_count, g.matching_execution_count, g.runs,
+        ARRAY(SELECT DISTINCT unnest(b.models) FROM {EXECUTIONS} b
+              WHERE b.conversation_id=p.conversation_id AND b.delete_flag='N') AS all_models
+    """
+    enrichment = f"""
+        LEFT JOIN LATERAL (
+            SELECT {strict_sum('duration_ms')} AS cumulative_duration_ms,
+                {strict_sum('input_tokens')} AS cumulative_input_tokens,
+                {strict_sum('output_tokens')} AS cumulative_output_tokens,
+                {strict_sum('total_tokens')} AS cumulative_total_tokens,
+                max(b.turn_no) AS execution_count,
+                count(*) FILTER (WHERE b.turn_no>0 AND ({match})) AS matching_execution_count,
+                jsonb_agg(jsonb_build_object('id', b.trajectory_id, 'status', b.status)) AS runs
+            FROM {EXECUTIONS} b
+            WHERE b.conversation_id=p.conversation_id AND b.delete_flag='N'
+        ) g ON p.trajectory_id IS NOT NULL
+    """
+    return candidates, fields, enrichment
+
+
 class ExecutionCatalog:
-    def list_records(self, tenants, filters, *, view, limit, sort_by, sort_order):
-        where, params = [], {"tenants": tenants, "limit": limit + 1}
+    def list_records(self, tenants, filters, *, view, limit, offset=0, sort_by, sort_order):
+        where, params = [], {"tenants": tenants, "limit": limit, "offset": offset}
         for name, column in (
             ("target_user_id", "user_id"),
             ("conversation_id", "conversation_id"),
@@ -73,6 +139,10 @@ class ExecutionCatalog:
                 )
         match = " AND ".join(predicates) or "TRUE"
         conditions = " AND ".join(where) or "TRUE"
+        scope = f"""
+            SELECT b.conversation_id, b.user_id, b.tenant_id
+            FROM ({CONVERSATION_SCOPE}) b WHERE {conditions}
+        """
         status = ""
         if filters.get("status"):
             status = (
@@ -81,44 +151,49 @@ class ExecutionCatalog:
                 else " AND b.status = :status"
             )
             params["status"] = filters["status"]
-        scoped = f"SELECT b.* FROM ({BASE}) b WHERE {conditions}"
         if view == "conversation":
-            sql = f"""WITH base AS ({scoped}),
-            latest AS (SELECT DISTINCT ON (conversation_id) * FROM base ORDER BY conversation_id,turn_no DESC,trajectory_id),
-            grouped AS (
-              SELECT b.conversation_id,
-                {strict_sum("duration_ms")} AS duration_ms,
-                {strict_sum("input_tokens")} AS input_tokens,
-                {strict_sum("output_tokens")} AS output_tokens,
-                {strict_sum("total_tokens")} AS total_tokens,
-                max(turn_no) AS execution_count,
-                count(*) FILTER (WHERE turn_no>0 AND ({match})) AS matching_execution_count,
-                bool_or({match}) AS matches,
-                jsonb_agg(jsonb_build_object('id',trajectory_id,'status',status,'turn',turn_no,'matches',({match}))) AS runs
-              FROM base b WHERE {conditions} GROUP BY b.conversation_id
-            )
-            SELECT l.*, g.duration_ms AS cumulative_duration_ms,
-              g.input_tokens AS cumulative_input_tokens,g.output_tokens AS cumulative_output_tokens,
-              g.total_tokens AS cumulative_total_tokens,g.execution_count,g.matching_execution_count,g.runs,
-              ARRAY(SELECT DISTINCT unnest(models) FROM base WHERE conversation_id=l.conversation_id) AS all_models
-            FROM latest l JOIN grouped g USING(conversation_id) WHERE g.matches {status}
-            """
-            sort_column = {
-                "started_at": "l.started_at",
-                "duration_ms": "g.duration_ms",
-                "total_tokens": "g.total_tokens",
-            }[sort_by]
+            candidates, fields, enrichment = _conversation_page(match, status, sort_by)
+            if len(tenants) > 1:
+                # A legacy overlapping membership must still yield a single conversation row.
+                scope = f"""
+                    SELECT DISTINCT ON (s.conversation_id) s.* FROM ({scope}) s
+                    ORDER BY s.conversation_id, s.tenant_id COLLATE "C"
+                """
         else:
-            sql = f"""WITH base AS ({BASE}) SELECT b.*,
-            jsonb_build_array(jsonb_build_object('id',trajectory_id,'status',status,'turn',turn_no,'matches',TRUE)) AS runs
-            FROM base b WHERE {conditions} AND ({match}) {status}"""
-            sort_column = "b." + sort_by
-        sql += f" ORDER BY {sort_column} {'DESC' if sort_order == 'desc' else 'ASC'} NULLS LAST, conversation_id, trajectory_id LIMIT :limit"
+            sort_column = {
+                "started_at": "started_at", "duration_ms": "duration_ms", "total_tokens": "total_tokens",
+            }[sort_by]
+            candidates = f"""
+                SELECT s.*, b.trajectory_id, b.{sort_column} AS sort_value,
+                       b.status IN {READABLE} AS readable
+                FROM scope s JOIN {EXECUTIONS} b USING (conversation_id)
+                WHERE b.delete_flag='N' AND ({match}) {status}
+            """
+            fields = "jsonb_build_array(jsonb_build_object('id', e.trajectory_id, 'status', e.status)) AS runs"
+            enrichment = ""
+        # A left join preserves the total on empty pages. Both come from one PG statement.
+        sql = f"""
+            WITH scope AS ({scope}),
+            candidates AS MATERIALIZED ({candidates}),
+            page AS MATERIALIZED (
+                SELECT c.* FROM candidates c ORDER BY {_page_order('c', sort_order, view)}
+                LIMIT :limit OFFSET :offset
+            ),
+            totals AS (SELECT count(*) AS total FROM candidates)
+            SELECT totals.total, p.user_id, p.tenant_id, u.user_email AS user_name, c.conversation_title,
+                   e.*, {fields}
+            FROM totals LEFT JOIN page p ON TRUE
+            LEFT JOIN {EXECUTIONS} e ON e.trajectory_id=p.trajectory_id
+            LEFT JOIN nexent.conversation_record_t c ON c.conversation_id=p.conversation_id
+            LEFT JOIN nexent.user_account_t u ON u.user_id=p.user_id
+            {enrichment}
+            ORDER BY {_page_order('p', sort_order, view)}
+        """
         with _session() as session:
             rows = session.execute(_statement(sql), params).mappings().all()
-        if len(rows) > limit:
-            raise QueryError("candidate_budget_exceeded", 503, retry_after=2)
-        return [self._dto(dict(row), view) for row in rows]
+        total = rows[0]["total"]
+        items = [self._dto(dict(row), view) for row in rows if row["trajectory_id"] is not None]
+        return items, total
 
     @staticmethod
     def _dto(row, view):
@@ -167,11 +242,11 @@ class ExecutionCatalog:
         return result
 
     def validate(self, tenants, members):
-        """Check frozen identities in one PG query without adding new executions."""
+        """Check that the executions contributing to the page are still authorized."""
         expected = {
-            r["id"]: (m["tenant_id"], m["user_id"], r["status"])
-            for m in members
-            for r in m["_runs"]
+            (run["id"], member["tenant_id"], member["user_id"]): run["status"]
+            for member in members
+            for run in member["_runs"]
         }
         if not expected:
             return
@@ -181,14 +256,13 @@ class ExecutionCatalog:
         ).bindparams(bindparam("ids", expanding=True))
         with _session() as session:
             rows = session.execute(
-                stmt, {"tenants": tenants, "ids": list(expected)}
+                stmt, {"tenants": tenants, "ids": sorted({identity[0] for identity in expected})}
             ).all()
-        current = {str(r[0]): (r[1], r[2], r[3]) for r in rows}
-        if current.keys() != expected.keys() or any(
-            current[k][:2] != value[:2]
-            or current[k][2] in {"expired", "corrupt"}
-            and value[2] not in {"expired", "corrupt"}
-            for k, value in expected.items()
+        current = {(str(run_id), tenant, owner): status for run_id, tenant, owner, status in rows}
+        if any(
+            identity not in current
+            or current[identity] in {"expired", "corrupt"} and status not in {"expired", "corrupt"}
+            for identity, status in expected.items()
         ):
             raise QueryError("snapshot_reset", 409)
 

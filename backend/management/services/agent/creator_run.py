@@ -3,7 +3,7 @@
 
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import aclosing
 from uuid import uuid4
 
@@ -12,10 +12,13 @@ from redis.exceptions import RedisError
 
 from contracts.agent import NL2AgentRunRequest
 from contracts.agentos import PreparedAgentCreatorRun
+from infrastructure.agent_output.creator_stream import with_creator_progress
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.nl2agent_creator_card import apply_creator_card
+from infrastructure.redis.nl2agent_state import ResourceScope
 from management.services.agent.agentos_events import iter_sse_frames
 from management.services.agent.nl2agent import (
-    Nl2AgentDraftSaveError, _build_verified_bound_resources_context, _parse_nl2agent_card_action_agent_id,
+    Nl2AgentDraftSaveError, _parse_nl2agent_card_action_agent_id,
     _requires_policy_clarification,
 )
 from management.services.agent.nl2agent_callback import (
@@ -23,10 +26,17 @@ from management.services.agent.nl2agent_callback import (
 )
 from management.services.agent.preparation.evaluation_snapshot import build_evaluation_input
 from management.services.agent.runtime_client import forward_creator_run
+from management.services.conversation.creation_mode import has_agent_creation_confirmation
 from management.services.model.creator_snapshot import prepare_creator_model
 from nexent.core.concurrency import run_blocking
+from services.nl2agent_prompt_service import build_verified_bound_resources_context
 
 logger = logging.getLogger(__name__)
+
+def _creator_frames(response, payload, actor):
+    scope = ResourceScope(actor.tenant_id, actor.user_id, payload.agent_id,
+                          str(payload.conversation_id), payload.run_id) if payload.conversation_id is not None else None
+    return with_creator_progress(iter_sse_frames(response), scope, owner="management")
 
 
 async def prepare_nl2agent_snapshot(
@@ -35,10 +45,17 @@ async def prepare_nl2agent_snapshot(
     action_agent_id = _parse_nl2agent_card_action_agent_id(request.query)
     if action_agent_id is not None and request.agent_id != action_agent_id:
         raise Nl2AgentDraftSaveError("agent_context_mismatch")
+    confirmed_creation = False
+    if action_agent_id is None and request.conversation_id is None and request.creation_confirmation_message_id:
+        confirmed_creation = await run_blocking(
+            "nl2agent-confirmed-creation", has_agent_creation_confirmation,
+            request.creation_confirmation_message_id, actor.user_id, actor.tenant_id,
+            lane="control-io", owner="management",
+        )
     model_scope = await run_blocking(
         "nl2agent-model", prepare_creator_model, request, actor.tenant_id, lane="control-io", owner="management",
     )
-    context = await _build_verified_bound_resources_context(
+    context = await build_verified_bound_resources_context(
         agent_id=request.agent_id, user_id=actor.user_id, tenant_id=actor.tenant_id,
     )
     run_input = await run_blocking(
@@ -47,22 +64,59 @@ async def prepare_nl2agent_snapshot(
         actor.user_id, actor.tenant_id, lane="control-io", owner="management",
     )
     return PreparedAgentCreatorRun(
-        mode="nl2agent", run_id=uuid4().hex, agent_id=request.agent_id, input=run_input,
+        mode="nl2agent", run_id=getattr(request, "_creator_run_id", None) or uuid4().hex,
+        agent_id=request.agent_id, input=run_input,
+        generation_stage="prepare" if confirmed_creation else None,
         bound_resources=context.content["text"], language="en" if language == "en" else "zh", **model_scope,
     )
 
 
-async def create_nl2agent_stream(payload: PreparedAgentCreatorRun, actor: ServicePrincipal) -> AsyncIterator[str]:
+async def _apply_card_action(payload, actor, request, *, validate_only=False, apply_prompt=None):
+    from management.services.agent.authorization import require_agent_draft_edit
+    from services.nl2agent_prompt_service import apply_action
+    from services.nl2agent_resource_flow import apply_card_action
+
+    async def authorize(scope):
+        require_agent_draft_edit(agent_id=scope.agent_id, tenant_id=scope.tenant_id, user_id=scope.user_id)
+
+    async def bound_context(scope, *, prompt_scope):
+        context = await build_verified_bound_resources_context(
+            agent_id=scope.agent_id, user_id=scope.user_id, tenant_id=scope.tenant_id, prompt_scope=prompt_scope,
+        )
+        return context.content["text"]
+
+    return await apply_creator_card(
+        payload, actor, request, authorize=authorize, apply_prompt=apply_prompt or apply_action,
+        apply_resources=apply_card_action, bound_context=bound_context, validate_only=validate_only,
+    )
+
+
+async def create_nl2agent_stream(
+    payload: PreparedAgentCreatorRun | None,
+    actor: ServicePrincipal,
+    *,
+    request: NL2AgentRunRequest | None = None,
+    initial_frames: Iterable[dict] = (),
+    open_response=None,
+) -> AsyncIterator[str]:
     granted = False
     try:
+        if request is not None and payload is not None:
+            payload, initial_frames = await _apply_card_action(payload, actor, request)
+        for frame in initial_frames:
+            yield "data: " + json.dumps(frame, ensure_ascii=False) + "\n\n"
+        if payload is None:
+            return
         with CancelScope(shield=True):
             await run_blocking(
                 "nl2agent-open-tool-grant", open_nl2agent_tool_grant, payload.run_id, payload.agent_id, actor,
-                _requires_policy_clarification(payload.input.query), lane="control-io", owner="management",
+                _requires_policy_clarification(payload.input.query), str(payload.conversation_id or ""),
+                payload.resource_pending, lane="control-io", owner="management",
             )
             granted = True
-        response = await forward_creator_run(payload, actor.user_id, actor.tenant_id)
-        async with aclosing(iter_sse_frames(response)) as frames:
+        dispatch = open_response or forward_creator_run
+        response = await dispatch(payload, actor.user_id, actor.tenant_id)
+        async with aclosing(_creator_frames(response, payload, actor)) as frames:
             if response.status_code != 200:
                 await anext(frames, None)
                 raise RuntimeError("NL2Agent execution was rejected by Runtime")
@@ -74,9 +128,12 @@ async def create_nl2agent_stream(payload: PreparedAgentCreatorRun, actor: Servic
                     if not boundary_delivered:
                         yield frame.split(b"\n", 1)[1].decode() + "\n\n"
                     return
-                if frame.startswith(b"data: ") and not boundary_delivered:
-                    yield frame.decode() + "\n\n"
-                    boundary_delivered = json.loads(frame[6:]).get("type") == "nl2a"
+                if frame.startswith(b"data: "):
+                    kind = json.loads(frame[6:]).get("type")
+                    if not boundary_delivered or kind == "run_terminal":
+                        yield frame.decode() + "\n\n"
+                        if kind == "nl2a":
+                            boundary_delivered = True
             if not boundary_delivered:
                 raise RuntimeError("NL2Agent stream ended before the Runtime terminal")
     except Exception:

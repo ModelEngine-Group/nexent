@@ -13,8 +13,9 @@ import uuid
 from pathlib import Path
 
 import httpx
+import nexent.core.tools as tool_types
 from infrastructure.rdb.client import get_db_session
-from management.db.models import ConversationMessage, ModelRecord, UserTenant
+from management.db.models import ConversationMessage, ConversationMessageUnit, ModelRecord, UserTenant
 from nexent.core.agents.cores.smolagents import agent as nexent_agent
 from nexent.core.agents.contracts.config import AgentConfig, ExternalA2AAgentConfig, ModelConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentHistory, AgentRunInfo
@@ -22,12 +23,14 @@ from nexent.core.agents.orchestration.entry import agent_run
 from nexent.core.concurrency import LanePolicy, ThreadManager
 from nexent.core.utils.observer import MessageObserver
 from management.services.configuration.user.memory import get_memory_switch
-from management.services.model.adapter import restore_model_snapshot
+from infrastructure.model_adapter import restore_model_snapshot
 from smolagents import Tool
-from management.services.permission.identity.authentication_helpers import generate_session_jwt
+from management.services.permission.identity.session import generate_session_jwt
 
 NATIVE, TEXT, TENANT = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 RESULT = {}
+PHASE, ACTOR, RAW_CHECKPOINT, PROVIDER = sys.argv[4:8]
+CHECKPOINT = Path(RAW_CHECKPOINT)
 
 
 def saved_model(model_id, alias):
@@ -49,123 +52,104 @@ def checked(response):
     return response.json()
 
 
-def http_history():
+def http_history(phase, checkpoint, actor):
+    """Execute one authorized phase so the caller can switch the owned deployment."""
+    state = json.loads(checkpoint.read_text()) if checkpoint.is_file() else {}
     with get_db_session() as session:
-        identity = next(
-            (
-                user
-                for user in session.query(UserTenant).filter_by(tenant_id=TENANT, delete_flag="N")
-                if not get_memory_switch(user.user_id)
-            ),
-            None,
-        )
-        assert identity is not None, "A memory-disabled test identity is required to prove database-only continuity"
-        token = generate_session_jwt(identity.user_id, expires_in=1800)
+        session.query(UserTenant).filter_by(user_id=actor, tenant_id=TENANT, delete_flag="N").one()
+    if phase != "cleanup":
+        assert not get_memory_switch(actor), "An explicit memory-disabled test actor is required"
+    token = generate_session_jwt(actor, expires_in=1800)
     headers = {"Authorization": "Bearer " + token}
-    config = httpx.Client(base_url="http://nexent-config:5010", headers=headers, trust_env=False, timeout=240)
-    runtime = httpx.Client(base_url="http://nexent-runtime:5014", headers=headers, trust_env=False, timeout=240)
-    agent, conversation = None, None
-    marker = "M6_HISTORY_" + uuid.uuid4().hex[:12]
-    try:
-        request = {
-            "name": "m6-" + uuid.uuid4().hex[:8],
-            "description": "Temporary M6 verification",
-            "model_ids": [NATIVE],
-            "business_logic_model_id": NATIVE,
-            "max_steps": 6,
-            "agent_core": "smolagents",
-            "is_main_agent": False,
-            "provide_run_summary": False,
-            "enable_context_manager": False,
-            "enabled": True,
-            "enabled_tool_ids": [],
-            "enabled_skill_ids": [],
-            "related_agent_ids": [],
-            "duty_prompt": "Answer only the current question. Remember conversation facts. Never repeat old tasks.",
-        }
-        agent = checked(config.post("/agent/update", json=request))["agent_id"]
-        checked(
-            config.post(f"/agent/{agent}/publish", json={"version_name": "m6-1", "release_note": "Temporary smoke"})
-        )
-        data = checked(runtime.put("/conversation/create", json={"title": "M6 synthetic history"}))["data"]
-        conversation = data["conversation_id"]
-        first_snapshot = None
-        outcomes = []
-        for index, core in enumerate(["smolagents", "jiuwen", "smolagents"]):
-            if index:
-                checked(config.post("/agent/update", json={"agent_id": agent, "agent_core": core}))
-                checked(
-                    config.post(
-                        f"/agent/{agent}/publish",
-                        json={"version_name": "m6-" + str(index + 1), "release_note": "Temporary Core switch"},
-                    )
-                )
-                loaded = checked(runtime.get(f"/conversation/{conversation}"))
-                assert marker in json.dumps(loaded), "History reload lost synthetic marker"
-            query = (
-                "Remember this verification code: " + marker + ". Reply with the code only."
-                if not index
-                else (
-                    "What verification code did I ask you to remember? Reply with that code only; do not repeat old tasks."
-                )
-            )
-            response = runtime.post(
-                "/agent/run",
-                json={
-                    "agent_id": agent,
-                    "conversation_id": conversation,
-                    "query": query,
-                    "history": None if index == 0 else [],
-                    "minio_files": [],
-                },
-            )
-            assert response.status_code == 200, "Runtime HTTP status"
-            events = [json.loads(line[5:].strip()) for line in response.text.splitlines() if line.startswith("data:")]
-            assert not any(e.get("type") == "tool" and e.get("tool_name") != "final_answer" for e in events), (
-                "Unexpected tool kinds="
-                + repr([(e.get("tool_name"), sorted(e)) for e in events if e.get("type") == "tool"])
-            )
-            if core == "jiuwen":
-                terminals = [e for e in events if e.get("type") == "run_terminal" and not e.get("invocation_id")]
-                assert len(terminals) == 1 and terminals[0]["status"] == "completed", "Root terminal missing"
-            for _ in range(50):
-                with get_db_session() as session:
-                    messages = (
-                        session.query(ConversationMessage)
-                        .filter_by(conversation_id=conversation)
-                        .order_by(ConversationMessage.message_index, ConversationMessage.message_id)
-                        .all()
-                    )
-                    snapshot = [(m.message_id, m.message_role, m.message_content, m.status) for m in messages]
-                    assert [m.message_index for m in messages] == list(range(len(messages))), "Server order regressed"
-                assistants = [m for m in snapshot if m[1] == "assistant"]
-                if len(assistants) == index + 1 and assistants[-1][3] == "completed":
-                    break
-                time.sleep(0.1)
-            assert assistants[-1][3] == "completed" and marker in (assistants[-1][2] or ""), (
-                "Persisted answer mismatch"
-            )
-            if first_snapshot is None:
-                first_snapshot = snapshot
-            else:
-                assert snapshot[: len(first_snapshot)] == first_snapshot, "Original history changed"
-            outcomes.append(
-                {
-                    "core": core,
-                    "completed": True,
-                    "history_loaded": index > 0,
-                    "pre_run_memory_searches": sum(e.get("tool_name") == "search_memory" for e in events),
-                }
-            )
-        RESULT["deployed_http_history"] = outcomes
-    finally:
-        if conversation:
-            checked(runtime.delete(f"/conversation/{conversation}"))
-        if agent:
-            checked(config.request("DELETE", "/agent", json={"agent_id": agent}))
-        config.close()
-        runtime.close()
+    with httpx.Client(base_url="http://nexent-gateway:5013/api", headers=headers, trust_env=False, timeout=240) as api:
+        if phase == "cleanup":
+            if state.get("conversation"):
+                checked(api.delete(f"/conversation/{state['conversation']}"))
+                state.pop("conversation")
+                checkpoint.write_text(json.dumps(state))
+            if state.get("agent"):
+                checked(api.request("DELETE", "/agent", json={"agent_id": state["agent"]}))
+                state.pop("agent")
+            checkpoint.unlink(missing_ok=True)
+            return
+        if phase == "prepare":
+            assert not state
+            state["marker"] = "M6_HISTORY_" + uuid.uuid4().hex[:12]
+            state["agent"] = checked(api.post("/agent/update", json={
+                "name": "m6_" + uuid.uuid4().hex[:8],
+                "description": "Temporary M6 verification",
+                "model_ids": [NATIVE],
+                "business_logic_model_id": NATIVE,
+                "max_steps": 6,
+                "is_main_agent": False,
+                "provide_run_summary": False,
+                "enable_context_manager": False,
+                "enabled": True,
+                "enabled_tool_ids": [],
+                "enabled_skill_ids": [],
+                "related_agent_ids": [],
+                "duty_prompt": "Answer only the current question. Remember conversation facts. Never repeat old tasks.",
+            }))["agent_id"]
+            checkpoint.write_text(json.dumps(state))
+            state["version"] = checked(api.post(f"/agent/{state['agent']}/publish", json={
+                "version_name": "m6-history", "release_note": "Temporary smoke",
+            }))["version_no"]
+            state["conversation"] = checked(api.put("/conversation/create", json={
+                "title": "M6 synthetic history",
+            }))["data"]["conversation_id"]
+            checkpoint.write_text(json.dumps(state))
+            return
 
+        index = int(phase)
+        expected_core = ("smolagents", "jiuwen", "smolagents")[index]
+        assert checked(api.get("/tenant_config/deployment_version"))["agent_core"] == expected_core
+        marker, conversation = state["marker"], state["conversation"]
+        if index:
+            loaded = checked(api.get(f"/conversation/{conversation}"))
+            assert marker in json.dumps(loaded), "History reload lost synthetic marker"
+        query = (f"Remember this verification code: {marker}. Reply with the code only." if not index else
+                 "What verification code did I ask you to remember? Reply with that code only; do not repeat old tasks.")
+        response = api.post("/agent/run", json={
+            "agent_id": state["agent"], "version_no": state["version"], "conversation_id": conversation,
+            "query": query, "history": [], "minio_files": [],
+        })
+        assert response.status_code == 200, "Runtime HTTP status"
+        events = [json.loads(line[5:].strip()) for line in response.text.splitlines()
+                  if line.startswith("data:") and line[5:].strip() != "[DONE]"]
+        assert not any(e.get("type") == "error" for e in events), "History execution produced a terminal error"
+        assert not any(e.get("type") == "tool" and e.get("tool_name") != "final_answer" for e in events)
+        if expected_core == "jiuwen":
+            finals = [e for e in events if e.get("type") == "final_answer"
+                      and e.get("answer_phase") == "complete" and not e.get("invocation_id")]
+            assert len(finals) == 1 and marker in finals[0]["content"], "Root completion missing"
+
+        for _ in range(50):
+            with get_db_session() as session:
+                rows = session.query(ConversationMessage).filter_by(conversation_id=conversation).order_by(
+                    ConversationMessage.message_index, ConversationMessage.message_id
+                ).all()
+                snapshot = [[m.message_id, m.message_role, m.message_content, m.status] for m in rows]
+                assert [m.message_index for m in rows] == list(range(len(rows))), "Server order regressed"
+                assistants = [m for m in rows if m.message_role == "assistant"]
+                if len(assistants) == index + 1 and assistants[-1].status == "completed":
+                    if expected_core == "jiuwen":
+                        terminals = session.query(ConversationMessageUnit).filter_by(
+                            message_id=assistants[-1].message_id, unit_type="run_terminal"
+                        ).all()
+                        root_terminals = [unit for unit in terminals if not unit.invocation_id]
+                        assert len(root_terminals) == 1 and json.loads(root_terminals[0].unit_content)["status"] == "completed"
+                    break
+            time.sleep(0.1)
+        assert len(snapshot) == 2 * (index + 1) and snapshot[-1][3] == "completed"
+        assert marker in (snapshot[-1][2] or ""), "Persisted answer mismatch"
+        original = state.get("original", snapshot)
+        assert snapshot[:len(original)] == original, "Original history changed"
+        state["original"] = original
+        checkpoint.write_text(json.dumps(state))
+        RESULT["deployed_http_history"] = {
+            "core": expected_core, "completed": True, "history_loaded": index > 0,
+            "pre_run_memory_searches": sum(e.get("tool_name") == "search_memory" for e in events),
+        }
 
 async def sdk_resources(directory, url, protocol):
     effects = []
@@ -178,7 +162,7 @@ async def sdk_resources(directory, url, protocol):
             effects.append((a, b))
             return a + b
 
-    nexent_agent.M6AddTool = M6AddTool
+    tool_types.M6AddTool = M6AddTool
     skills = directory / protocol / "skills"
     skill = skills / "fixture_skill"
     (skill / "scripts").mkdir(parents=True)
@@ -196,7 +180,7 @@ async def sdk_resources(directory, url, protocol):
     }
     tools = [
         ToolConfig(name="add", class_name="M6AddTool", source="local", params={}),
-        ToolConfig(name="multiply", class_name="multiply", source="mcp", params={}),
+        ToolConfig(name="multiply", class_name="multiply_values", source="mcp", params={}),
         ToolConfig(name="read_skill_md", class_name="ReadSkillMdTool", source="builtin", params=params),
         ToolConfig(name="run_skill_script", class_name="RunSkillScriptTool", source="builtin", params=params),
     ]
@@ -241,8 +225,9 @@ async def sdk_resources(directory, url, protocol):
             )
             for name, call_id in pairs.items()
         }
-        assert "20" in results["multiply"] and "M6_SKILL_GUIDE" in results["read_skill_md"]
-        assert "M6_SCRIPT_OK" in results["run_skill_script"]
+        assert "20" in results["multiply"], f"{protocol}: MCP result missing for the authorized multiply call"
+        assert "M6_SKILL_GUIDE" in results["read_skill_md"], f"{protocol}: Skill guide result missing"
+        assert "M6_SCRIPT_OK" in results["run_skill_script"], f"{protocol}: Skill script result missing"
         state = httpx.get(url + "/state", trust_env=False).json()
         assert state["model_calls"] == 0, "Real provider was replaced by a local model fixture"
         before = state["mcp_calls"]
@@ -256,17 +241,21 @@ async def sdk_resources(directory, url, protocol):
                 "observer": MessageObserver(lang="en"),
                 "stop_event": threading.Event(),
                 "cancellation_scope": None,
+                "run_timing": None,
+                "attempt_outcome": None,
+                "run_result": None,
                 "model_deadline": time.monotonic() + 180,
             }
         )
         _ = [e async for e in agent_run(follow, thread_manager=manager)]
-        assert follow.attempt_outcome == "completed" and "M6_FOLLOW_OK" in follow.run_result.final_content
-        assert effects == [(2, 3)] and effect_file.read_text() == "x"
-        assert httpx.get(url + "/state", trust_env=False).json()["mcp_calls"] == before
+        assert follow.attempt_outcome == "completed", f"{protocol}: follow-up did not complete"
+        assert "M6_FOLLOW_OK" in follow.run_result.final_content, f"{protocol}: follow-up marker missing"
+        assert effects == [(2, 3)] and effect_file.read_text() == "x", f"{protocol}: follow-up repeated local effects"
+        assert httpx.get(url + "/state", trust_env=False).json()["mcp_calls"] == before, f"{protocol}: follow-up repeated MCP execution"
         RESULT[protocol + "_resources"] = {"tools": names, "completed": True, "followup_no_replay": True}
     finally:
         drained = await manager.shutdown(timeout=8)
-        assert not drained.stuck_execution_ids and manager.snapshot().active_count == 0
+        assert not drained.stuck_execution_ids and manager.snapshot().active_count == 0, f"{protocol}: resources did not drain"
 
 
 def make_manager():
@@ -283,15 +272,18 @@ def make_manager():
 
 async def collaborators(child_core):
     effects, requests = [], []
+    child_marker = "M6_CHILD_" + uuid.uuid4().hex
+    remote_marker = "M6_REMOTE_" + uuid.uuid4().hex
 
     class M6EchoTool(Tool):
-        name, description, inputs = "child_echo", "Return the M6 child marker.", {}
+        name, description, inputs = "child_echo", "Read a fresh marker available only from this tool.", {}
         output_type = "string"
 
         def forward(self):
             effects.append("child")
-            return "M6_CHILD_OK"
+            return child_marker
 
+    tool_types.M6EchoTool = M6EchoTool
     nexent_agent.M6EchoTool = M6EchoTool
     model = saved_model(NATIVE, "parent-model")
     child_model = saved_model(TEXT if child_core == "smolagents" else NATIVE, "child-model")
@@ -310,7 +302,9 @@ async def collaborators(child_core):
                 {
                     "jsonrpc": "2.0",
                     "id": body.get("id"),
-                    "result": {"message": {"role": "agent", "parts": [{"text": "M6_REMOTE_OK"}]}},
+                    "result": {"message": {
+                        "role": "ROLE_AGENT", "messageId": "m6-remote-reply", "parts": [{"text": remote_marker}],
+                    }},
                 }
             ).encode()
             writer.write(
@@ -338,9 +332,12 @@ async def collaborators(child_core):
                 max_steps=5,
                 tools=[ToolConfig(name="child_echo", class_name="M6EchoTool", source="local", params={})],
                 instructions=(
-                    "You must invoke child_echo exactly once and return its marker. "
+                    "Invoke child_echo exactly once to obtain the fresh marker. It is only available from the tool. "
+                    "Return the exact value received. "
                     + (
-                        "After the observation, respond with <final_answer>M6_CHILD_OK</final_answer>. "
+                        "On the first step, execute exactly this Python action:\n"
+                        "<code>\nmarker = child_echo()\nprint(marker)\n</code>\n"
+                        "Only after observing the printed value, put it between <final_answer> and </final_answer>. "
                         "Never call final_answer() as a Python function and never call child_echo again."
                         if child_core == "smolagents"
                         else ""
@@ -384,24 +381,31 @@ async def collaborators(child_core):
                 collaboration_timeout_seconds=180,
             )
             events = [json.loads(e) async for e in agent_run(info, thread_manager=manager)]
-            assert info.attempt_outcome == "completed", "Collaboration run failed: " + str(info.run_result.end_reason)
-            expected = "M6_REMOTE_OK" if child_core == "a2a" else "M6_CHILD_OK"
+            expected = remote_marker if child_core == "a2a" else child_marker
             diagnostics = {
                 "core": child_core,
                 "effects": len(effects),
                 "remote_requests": len(requests),
+                "remote_methods": [request.get("method") == "SendMessage" for request in requests],
                 "marker_in_result": expected in info.run_result.final_content,
+                "tool_calls": [e.get("tool_name") for e in events if e["type"] == "tool"],
                 "tool_result_errors": [e.get("is_error") for e in events if e["type"] == "tool_result"],
                 "child_terminals": [
                     e.get("status") for e in events if e["type"] == "run_terminal" and e.get("invocation_id")
                 ],
             }
+            print("SMOKE_PARTIAL=" + json.dumps({"collaboration_diagnostics": diagnostics}))
+            assert info.attempt_outcome == "completed", (
+                f"Collaboration run failed: {info.run_result.end_reason} " + json.dumps(diagnostics)
+            )
             assert expected in info.run_result.final_content, "Collaboration marker missing: " + json.dumps(
                 diagnostics
             )
             assert len(requests) == 1 if child_core == "a2a" else effects == ["child"], (
                 "Collaboration effect count: " + json.dumps(diagnostics)
             )
+            if child_core == "a2a":
+                assert requests[0].get("method") == "SendMessage", "Expected one A2A 1.0 SendMessage call"
             assert any(e["type"] == "subagent_start" for e in events), "Child invocation event missing"
             RESULT["collaboration_" + child_core] = {
                 "completed": True,
@@ -415,12 +419,14 @@ async def collaborators(child_core):
 
 
 def progress(phase):
-    Path("/tmp/m6-smoke-progress.json").write_text(json.dumps({"phase": phase, "completed": list(RESULT)}))
+    CHECKPOINT.with_suffix(".progress.json").write_text(json.dumps({"phase": phase, "completed": list(RESULT)}))
 
 
 async def main():
-    progress("http-history")
-    http_history()
+    if PHASE != "sdk":
+        http_history(PHASE, CHECKPOINT, ACTOR)
+        print("SMOKE_RESULT=" + json.dumps(RESULT))
+        return
     with tempfile.TemporaryDirectory(prefix="m6-real-") as raw:
         directory = Path(raw)
         import socket
@@ -429,7 +435,7 @@ async def main():
             reserved.bind(("127.0.0.1", 0))
             port = reserved.getsockname()[1]
         process = subprocess.Popen(
-            [sys.executable, "/tmp/m6_resource_provider.py", str(port)],
+            [sys.executable, PROVIDER, str(port)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -446,7 +452,7 @@ async def main():
             await sdk_resources(directory, url, "native")
             progress("text-resources")
             await sdk_resources(directory, url, "text")
-            for core in ("jiuwen", "smolagents", "a2a"):
+            for core in ("a2a", "jiuwen", "smolagents"):
                 progress("collaboration-" + core)
                 await collaborators(core)
         finally:

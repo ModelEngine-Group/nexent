@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-FINISH-ONLY-CAPTURE-20261202
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-FINISH-ONLY-CAPTURE-20261202
+  title: Persist only ended spans in new local trajectory archives
+  description: Stop writing active fragment snapshots. Persist ended child spans before their root ends and retain the existing final publication and recovery contracts.
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-QUERY-D2-001, CHAT-TRAJECTORY-SAVED-IMPORT-D2-001]
+    added: []
+    modified: [CHAT-TRAJECTORY-ARCHIVE-D2-001, CHAT-TRAJECTORY-CAPTURE-D3-001, CHAT-TRAJECTORY-JIUWEN-IO-D3-001, CHAT-TRAJECTORY-RECOVERY-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Confirm advancing flushes without writing active span input, body or fragment records.
+    - Preserve ended child spans, terminal publication, bounded queue and trace ownership.
+    - Recover confirmed bytes after interruption, including executions with no confirmed span records.
+    - Preserve zero-byte incomplete rounds through archive exchange without hiding later readable rounds.
+    reason: Unit tests cover processor events, write bounds and terminal transitions. D2 covers archive exchange, D3 covers actual Agent execution and Ops reads, and D5 covers abrupt process loss on a real file system.
+    test_selectors:
+    - test/backend/utils/test_trajectory_processor.py
+    - test/backend/utils/test_trajectory_processor_failures.py
+    - test/backend/services/trajectory/test_exchange.py::test_empty_archive_round_trips_only_when_partially_captured
+  notes: >-
+    Observability owns the feature and all affected cases. Existing case-local fixtures own their private archives,
+    HTTP providers, managed workers and recovery subprocesses. Query D2 retains the existing reader compatibility
+    proof for historical fragments. Saved Import D2 checks the shared archive importer through its persistent entry
+    point. Capture D3 retains independent deployment prerequisites from its prior contract.

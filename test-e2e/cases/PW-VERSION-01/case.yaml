@@ -27,34 +27,34 @@ case:
       tab without leaving the editor.
   - order: 3
     action: 确认发布并等待成功。
-    expected: The first version tag and publication access details are visible in the same editor route.
+    expected: The tooltip for the first version and publication access details are visible in the same editor route.
   - order: 4
-    action: 检查current version Tag和版本总数出现。
+    action: 悬停版本管理按钮，检查当前发布版本名称。
     expected: '版本面板刷新后一致。
 
-      refetch 返回第二版本的 version_name，UI 当前标签及两条历史记录一致。'
+      refetch 返回第二版本的 version_name，UI 当前版本提示及两条历史记录一致。'
   - order: 5
-    action: 点击Tag/Version Manage打开版本面板。
+    action: 点击版本管理按钮打开版本面板，检查首次发布后的版本总数。
     expected: '版本面板刷新后一致。
 
-      refetch 返回第二版本的 version_name，UI 当前标签及两条历史记录一致。'
+      refetch 返回第二版本的 version_name，UI 当前版本提示及两条历史记录一致。'
   - order: 6
     action: 查看刚发布版本详情；按当前UI执行compare/切换/回滚之一。
     expected: '版本面板刷新后一致。
 
-      refetch 返回第二版本的 version_name，UI 当前标签及两条历史记录一致。'
+      refetch 返回第二版本的 version_name，UI 当前版本提示及两条历史记录一致。'
   - order: 7
     action: 回Config修改字段，确认形成Draft语义而非改历史版本。
     expected: '版本面板刷新后一致。
 
-      refetch 返回第二版本的 version_name，UI 当前标签及两条历史记录一致。'
+      refetch 返回第二版本的 version_name，UI 当前版本提示及两条历史记录一致。'
   - order: 8
     action: '刷新后版本历史仍在。
 
       473b6526：发布第二版本后重新加载页面，捕获 current_version 请求并再次打开版本管理。'
     expected: '版本面板刷新后一致。
 
-      refetch 返回第二版本的 version_name，UI 当前标签及两条历史记录一致。'
+      refetch 返回第二版本的 version_name，UI 当前版本提示及两条历史记录一致。'
   - order: 9
     action: Return to configure after closing version management.
     expected: The saved draft description is editable and the latest published version remains selected.
@@ -63,7 +63,7 @@ case:
   - 已发布版本与后续Draft隔离。
   - '版本面板刷新后一致。
 
-    refetch 返回第二版本的 version_name，UI 当前标签及两条历史记录一致。'
+    refetch 返回第二版本的 version_name，UI 当前版本提示及两条历史记录一致。'
   - Failed publish preserves editor context; successful publish selects the publication tab in the same editor route.
   forbidden_side_effects:
   - Do not navigate to the warehouse on publish success or publish an extra version for the controlled rejected
@@ -77,8 +77,8 @@ case:
   - 确认Agent为Draft状态。
   - Submit a controlled rejected publish request, verify context, then publish the first real version.
   - 确认发布并等待成功。
-  - 检查current version Tag和版本总数出现。
-  - 点击Tag/Version Manage打开版本面板。
+  - 悬停版本管理按钮，检查当前发布版本名称。
+  - 点击版本管理按钮打开版本面板，检查首次发布后的版本总数。
   - 查看刚发布版本详情；按当前UI执行compare/切换/回滚之一。
   - 回Config修改字段，确认形成Draft语义而非改历史版本。
   - '刷新后版本历史仍在。

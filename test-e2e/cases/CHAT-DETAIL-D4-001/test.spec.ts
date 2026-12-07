@@ -2,7 +2,7 @@
 
 import { expect } from "playwright/test";
 import { journey } from "../../infra/automation/d4/runner/journey";
-import { prepareWorkbench } from "../../infra/automation/d4/fixtures/workbench-controls";
+import { mockAgentChatDiscovery, prepareWorkbench } from "../../infra/automation/d4/fixtures/workbench-controls";
 
 journey("CHAT-DETAIL-D4-001", async ({ page, contract }) => {
   const histories = [42, 43].map((id) => ({
@@ -11,11 +11,11 @@ journey("CHAT-DETAIL-D4-001", async ({ page, contract }) => {
     agent_id: 7,
     create_time: Date.now(),
     update_time: Date.now(),
+    last_activity_time: Date.now(),
+    pinned_at: null,
   }));
   const state = await prepareWorkbench(page, 1, { histories });
-  await page.route("**/api/agent/published_list", (route) =>
-    route.fulfill({
-      json: [
+  await mockAgentChatDiscovery(page, [
         {
           id: "7",
           agent_id: 7,
@@ -28,7 +28,31 @@ journey("CHAT-DETAIL-D4-001", async ({ page, contract }) => {
           model_ids: [1],
           allow_chat_metadata: true,
         },
-      ],
+      ]);
+  await page.route(/\/api\/conversation\/agent_groups(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          items: [{
+            group_key: "agent:7",
+            agent_id: 7,
+            agent_name: "Detail Analyst",
+            agent_available: true,
+            last_activity_time: histories[0].last_activity_time,
+            matched_conversation: false,
+          }],
+          pinned_items: [],
+          included_items: [],
+          next_cursor: null,
+        },
+      },
+    }),
+  );
+  await page.route(
+    /\/api\/conversation\/agent_groups\/agent(?::|%3[Aa])7\/conversations(?:\?|$)/,
+    (route) => route.fulfill({
+      json: { code: 0, data: { items: histories, pinned_items: [], next_cursor: null } },
     }),
   );
   await page.route("**/api/conversation/*", async (route) => {

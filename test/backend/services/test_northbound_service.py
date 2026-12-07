@@ -207,7 +207,7 @@ sys.modules["management.services.agent.management"] = agent_service_mod
 # Mock runtime forwarding service
 runtime_proxy_mod = types.ModuleType("management.services.agent.runtime_client")
 runtime_proxy_mod.forward_northbound_run = AsyncMock()
-
+runtime_proxy_mod.forward_conversation_resume = AsyncMock()
 runtime_proxy_mod.forward_agent_stop = AsyncMock(return_value={"message": "stopped"})
 sys.modules["management.services.agent.runtime_client"] = runtime_proxy_mod
 
@@ -657,14 +657,12 @@ class TestStartStreamingChat:
         """Test that new conversation is created when conversation_id is None."""
         ctx = MockNorthboundContext(token_id=0)
 
-        mock_response = MagicMock()
-        mock_response.headers = {}
-        mock_response.status_code = 200
+        from starlette.responses import StreamingResponse
 
         async def response_chunks():
             yield b"data: {\"type\": \"final_answer\", \"content\": \"ok\"}\n\n"
 
-        mock_response.body_iterator = response_chunks()
+        mock_response = StreamingResponse(response_chunks(), media_type="text/event-stream")
         runtime_proxy_mod.forward_northbound_run.return_value = mock_response
 
         with patch.object(ns, 'check_and_consume_rate_limit', new_callable=AsyncMock), \
@@ -1873,7 +1871,7 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_parse_s3_url_error(self):
         """Test that parse_s3_url ValueError is converted to ValueError."""
-        with patch("management.services.northbound.parse_s3_url", side_effect=ValueError("Parse error")):
+        with patch("infrastructure.northbound_attachments.parse_s3_url", side_effect=ValueError("Parse error")):
             with pytest.raises(ValueError) as exc_info:
                 ns._normalize_northbound_attachments(
                     ["s3://bucket/file.txt"],
@@ -1884,7 +1882,7 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_permission_error_invalid_url(self):
         """Test that PermissionError with invalid URL is converted to ValueError."""
-        with patch("management.services.northbound.parse_s3_url", return_value=("bucket", "path/file.txt")), \
+        with patch("infrastructure.northbound_attachments.parse_s3_url", return_value=("bucket", "path/file.txt")), \
                 patch("management.services.northbound.validate_urls_access",
                       side_effect=PermissionError("Invalid S3 URL format: bad")):
             with pytest.raises(ValueError) as exc_info:
@@ -1940,7 +1938,7 @@ class TestNormalizeAttachmentsErrorHandling:
                     "success": True,
                     "url": "https://proxy.example/file"
                 }) as mock_get_url, \
-                patch("management.services.northbound.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
+                patch("infrastructure.northbound_attachments.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
             result = ns._normalize_northbound_attachments(
                 ["s3://nexent/attachments/user123/report.pdf"],
                 "user123",
@@ -1973,7 +1971,7 @@ class TestNormalizeAttachmentsErrorHandling:
                     "success": True,
                     "url": None
                 }), \
-                patch("management.services.northbound.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
+                patch("infrastructure.northbound_attachments.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
             result = ns._normalize_northbound_attachments(
                 ["s3://nexent/attachments/user123/report.pdf"],
                 "user123",

@@ -27,11 +27,11 @@ from contracts.constants import environment
 from gateway.application import create_gateway_app
 from gateway.security.management_client import lookup_identity
 from gateway.configuration import GatewaySettings
-from gateway.downstream.identity import IDENTITY_HEADER, identity_context, sign_identity, sign_lookup
+from gateway.identity.downstream import IDENTITY_HEADER, identity_context, sign_identity, sign_lookup
 from backend.http.server.app_factory import create_app
-from gateway.mcp.credential_client import resolve_mcp_identity
-from gateway.mcp.identity_router import TenantMCPRouter
-from gateway.security.identity import sign_delegation
+from backend.mcp.credential_client import resolve_mcp_identity
+from backend.mcp.identity_router import TenantMCPRouter
+from gateway.identity.protocol import sign_delegation
 from management.api.identity import gateway_identity as lookup_routes
 from nexent.core.concurrency import LanePolicy, ThreadManager
 
@@ -255,7 +255,7 @@ async def test_gateway_authoritative_identity_and_signed_protocol_boundary(monke
                 key_record["delete_flag"] = "Y"
                 response = await client.get(gateway_url + "/nb/v1/agents", headers={"Authorization": "Bearer fixture-api-key"})
                 assert response.status_code == 401 and reached == baseline
-                from gateway.downstream import internal_tokens
+                from gateway.identity import internal_tokens
 
                 monkeypatch.setattr(internal_tokens, "JWT_SECRET", secret)
                 response = await client.post(runtime_url + "/api/agent/internal/northbound/run", headers={
@@ -287,3 +287,68 @@ async def test_gateway_authoritative_identity_and_signed_protocol_boundary(monke
     assert identity_context.get() is None
     assert context_checks and all(context_checks)
     assert reached == [("management", "u1"), ("management", "u2"), ("current-user", "su"), ("northbound", "u1"), ("voice", "u2")]
+
+
+@pytest.mark.stage("D3")
+@pytest.mark.case_id("GW-AUTH-D3-001")
+@pytest.mark.asyncio
+async def test_anonymous_presigned_file_download(monkeypatch):
+    from fastapi import Request, Response
+
+    from management.api import northbound
+
+    secret = "local-gateway-file-fetch-fixture-secret"
+    monkeypatch.setattr(environment, "GATEWAY_SIGNING_SECRET", secret)
+    monkeypatch.setattr(environment, "GATEWAY_AUTH_ENABLED", True)
+    management = create_app(enable_monitoring=False, gateway_identity_audience="management")
+    management.include_router(northbound.router)
+    storage = FastAPI()
+    received = []
+    accepted_query = (
+        b"X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=fixture%2F20261127%2Fus-east-1%2Fs3%2Faws4_request"
+        b"&X-Amz-Date=20261127T000000Z&X-Amz-Expires=300&X-Amz-SignedHeaders=host&X-Amz-Signature=fixture%2Fsignature"
+    )
+    expired_query = accepted_query.replace(b"X-Amz-Expires=300", b"X-Amz-Expires=0")
+    image = b"fixture image"
+
+    @storage.get("/objects/saved-image.png")
+    async def authorize_object(request: Request):
+        query = request.scope["query_string"]
+        received.append(query)
+        if query != accepted_query:
+            return Response(status_code=403)
+        return Response(image, media_type="image/png", headers={
+            "Content-Disposition": 'attachment; filename="saved-image.png"',
+        })
+
+    async def unexpected_identity_lookup(_payload):
+        pytest.fail("Presigned downloads should not look up external credentials")
+
+    with serve(storage) as storage_url, serve(management) as management_url:
+        monkeypatch.setattr(northbound, "MINIO_ENDPOINT", storage_url)
+        settings = GatewaySettings(jwt_secret=secret, jwt_issuer=environment.JWT_ISSUER, signing_secret=secret)
+        edge = create_gateway_app(
+            authentication=True, settings=settings, identity_lookup=unexpected_identity_lookup,
+            upstreams={"management": management_url, "runtime": management_url},
+        )
+        with serve(edge) as gateway_url:
+            object_url = storage_url + "/objects/saved-image.png?"
+            params = {"presigned_url": object_url + accepted_query.decode("ascii")}
+            async with httpx.AsyncClient(trust_env=False, timeout=5) as client:
+                for path in ("/nb/v1/file/fetch", "/api/nb/v1/file/fetch"):
+                    result = await client.get(gateway_url + path, params=params)
+                    assert result.status_code == 200
+                    assert result.content == image
+                    assert result.headers["content-type"] == "image/png"
+                    assert 'filename="saved-image.png"' in result.headers["content-disposition"]
+                    assert (await client.get(management_url + path, params=params)).status_code == 401
+                    for raw_url in (object_url.rstrip("?"), "s3://objects/saved-image.png"):
+                        raw = await client.get(gateway_url + path, params={"presigned_url": raw_url})
+                        assert raw.status_code == 400
+                expired = await client.get(gateway_url + "/nb/v1/file/fetch", params={
+                    "presigned_url": object_url + expired_query.decode("ascii"),
+                })
+                assert expired.status_code == 502
+                assert "status: 403" in expired.json()["message"]
+                assert (await client.get(gateway_url + "/nb/v1/agents")).status_code == 401
+    assert received == [accepted_query, accepted_query, expired_query]

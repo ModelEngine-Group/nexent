@@ -15,7 +15,7 @@ from gateway.security.delegation import DELEGATION_PATH, delegate_mcp
 from gateway.configuration import load_settings
 from gateway.exposure.middleware import ExposureMiddleware
 from gateway.exposure.registry import default_registry
-from gateway.security.identity import IDENTITY_HEADER, IdentityError, sign_identity
+from gateway.identity.protocol import IDENTITY_HEADER, IdentityError, sign_identity
 from gateway.proxy.http import forward_http
 from gateway.proxy.websocket import forward_websocket
 from gateway.routing import exposure_target, filtered_headers
@@ -32,9 +32,9 @@ def create_gateway_app(*, settings=None, transport=None, upstreams=None, authent
                        identity_lookup=None):
     settings = load_settings() if settings is None else settings
     targets = dict(upstreams or {"management": settings.management_url, "runtime": settings.runtime_url,
-                                "northbound": settings.northbound_url, "ops": settings.ops_url})
+                                "ops": settings.ops_url})
     authenticate = settings.auth_enabled if authentication is None else authentication
-    registry = default_registry() if registry is None else registry
+    registry = default_registry(settings.nb_excluded_capabilities) if registry is None else registry
     for target in targets.values():
         parsed = urlsplit(target)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password:
@@ -73,7 +73,9 @@ def create_gateway_app(*, settings=None, transport=None, upstreams=None, authent
 
     app.state.identity_lookup = identity_lookup or unavailable_identity
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True,
-                       allow_methods=["*"], allow_headers=["*"], expose_headers=["run_id", "X-AgentOS-Run-ID"])
+                       allow_methods=["*"], allow_headers=["*"], expose_headers=[
+                           "run_id", "X-AgentOS-Run-ID", "X-User-Message-Id", "X-User-Message-Index",
+                       ])
     # Last-added middleware runs first, including before CORS preflight handling.
     app.add_middleware(ExposureMiddleware, registry=registry)
     app.state.exposure_revision, app.state.exposure_digest = registry.revision, registry.digest
@@ -101,7 +103,11 @@ def create_gateway_app(*, settings=None, transport=None, upstreams=None, authent
                 raise IdentityError("Credential policy mismatch")
             if principal is None and "anonymous" not in match.credential_kinds:
                 raise IdentityError("Identity required by exposure policy")
-            audience = "management" if target == "northbound" else target
+            # The snapshot records the real owning service per row; the
+            # identity audience matches it directly. The retired "northbound"
+            # alias had to be translated here — real service names need no
+            # special case.
+            audience = target
             token = sign_identity(principal, audience,
                                   method, connection.url.path, connection.scope["query_string"], key=settings.signing_key())
             headers.append((IDENTITY_HEADER, token))

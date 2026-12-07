@@ -134,6 +134,10 @@ sys.modules['nexent'] = types.ModuleType('nexent')
 sys.modules['nexent.core'] = types.ModuleType('nexent.core')
 sys.modules['nexent.core.agents'] = types.ModuleType('nexent.core.agents')
 sys.modules['nexent.core.agents.contracts.config'] = agent_model_stub
+# Route tests stub the SDK package; coordination admission has its own tests.
+runtime_sandbox_stub = types.ModuleType('runtime.sandbox_runtime')
+runtime_sandbox_stub.require_business_admission = Mock()
+sys.modules['runtime.sandbox_runtime'] = runtime_sandbox_stub
 sys.modules['nexent.monitor'] = monitoring_stub
 sys.modules['nexent.monitor.monitoring'] = monitoring_stub
 sys.modules['infrastructure.rdb.client'] = MagicMock()
@@ -358,8 +362,9 @@ async def test_nl2agent_run_api_streams_for_existing_draft(
     assert request.query == "Build a weather agent"
     assert request.agent_id == 42
     prepared.model_copy.assert_called_once_with(update={"system_agent": AgentVersionReference(agent_id=77, version_no=0)})
-    create_stream.assert_called_once_with(prepared.model_copy.return_value, ServicePrincipal("user-a", "tenant-a"))
-    assert request.conversation_id is None
+    create_stream.assert_called_once_with(prepared.model_copy.return_value, ServicePrincipal("user-a", "tenant-a"), request=request)
+    assert prepared.model_copy.return_value.conversation_id == 42
+    assert request.conversation_id == 42
     assert request.persist_history is True
     assert actor == ServicePrincipal("user-a", "tenant-a")
     assert language == "en"
@@ -597,7 +602,7 @@ async def test_nl2agent_run_api_streams_without_persistent_ids(
     request, actor, language = compile_run.call_args.args
     assert request.query == "Build a weather agent"
     assert request.agent_id == 42
-    create_stream.assert_called_once_with(prepared, ServicePrincipal("user-a", "tenant-a"))
+    create_stream.assert_called_once_with(prepared, ServicePrincipal("user-a", "tenant-a"), request=request)
     assert request.conversation_id is None
     assert request.persist_history is False
     assert "conversation_id" not in response.headers
@@ -1355,10 +1360,14 @@ def test_export_agent_api_exception(mocker, mock_auth_header):
 
 def test_check_skills_api_returns_conflicts(mocker, mock_auth_header):
     """Skill conflict precheck returns service results without importing data."""
+    mocker.patch(
+        "management.api.agent.agent.get_current_user_info",
+        return_value=("test_user", "test_tenant", "en"),
+    )
     mock_check = mocker.patch("management.api.agent.agent.check_skill_conflicts_impl")
     mock_check.return_value = [{
         "skill_name": "SkillA",
-        "suggested_new_name": "SkillA 副本",
+        "suggested_new_name": "SkillA Copy",
     }]
 
     response = config_client.post(
@@ -1371,17 +1380,22 @@ def test_check_skills_api_returns_conflicts(mocker, mock_auth_header):
     assert response.json() == {
         "skill_conflicts": [{
             "skill_name": "SkillA",
-            "suggested_new_name": "SkillA 副本",
+            "suggested_new_name": "SkillA Copy",
         }]
     }
     mock_check.assert_called_once_with(
         ["SkillA", "SkillB"],
         AuthenticatedIdentity("test_user", "test_tenant"),
+        language="en",
     )
 
 
 def test_check_skills_api_error(mocker, mock_auth_header):
     """Skill conflict precheck maps unexpected failures to a server error."""
+    mocker.patch(
+        "management.api.agent.agent.get_current_user_info",
+        return_value=("test_user", "test_tenant", "zh"),
+    )
     mocker.patch(
         "management.api.agent.agent.check_skill_conflicts_impl",
         side_effect=Exception("database unavailable"),
@@ -1481,6 +1495,10 @@ def test_import_agent_api_returns_agent_quota_error(mocker, mock_auth_header):
 
 def test_import_agent_api_success_with_skills(mocker, mock_auth_header):
     """Test import_agent_api success case with skills."""
+    mocker.patch(
+        "management.api.agent.agent.get_current_user_info",
+        return_value=("test_user", "test_tenant", "en"),
+    )
     mock_import_with_skills = mocker.patch(
         "management.api.agent.agent.import_agent_with_skills_impl", new_callable=AsyncMock)
     mock_import_with_skills.return_value = {123: 456}
@@ -1509,7 +1527,7 @@ def test_import_agent_api_success_with_skills(mocker, mock_auth_header):
             "skill_resolutions": [{
                 "skill_name": "test_skill",
                 "action": "rename",
-                "new_name": "test_skill 副本"
+                "new_name": "test_skill Copy"
             }],
             "force_import": True
         },
@@ -1520,7 +1538,8 @@ def test_import_agent_api_success_with_skills(mocker, mock_auth_header):
     mock_import_with_skills.assert_called_once()
     args, kwargs = mock_import_with_skills.call_args
     assert kwargs["force_import"] is True
-    assert kwargs["skill_resolutions"][0].new_name == "test_skill 副本"
+    assert kwargs["skill_resolutions"][0].new_name == "test_skill Copy"
+    assert kwargs["language"] == "en"
 
 
 def test_import_agent_api_duplicate_error(mocker, mock_auth_header):

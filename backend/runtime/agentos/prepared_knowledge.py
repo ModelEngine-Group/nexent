@@ -62,7 +62,7 @@ def _authorize_indexes(binding, actor):
     ):
         raise HTTPException(status_code=404, detail={"code": "AGENTOS_KNOWLEDGE_NOT_FOUND"})
 
-    membership, groups = read_knowledge_search_actor(actor.user_id)
+    membership, groups = read_knowledge_search_actor(actor.user_id, actor.tenant_id)
     if membership and membership.get("tenant_id") not in {None, "", actor.tenant_id}:
         raise HTTPException(status_code=403, detail={"code": "AGENTOS_KNOWLEDGE_FORBIDDEN"})
     permissions = resolve_knowledge_permissions(

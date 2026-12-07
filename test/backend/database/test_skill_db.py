@@ -228,6 +228,17 @@ class TestParamsValueForDb:
         assert "outer" in result
 
 
+@pytest.fixture(autouse=True)
+def isolated_denylist_policy(monkeypatch):
+    """Keep the database unit's stubbed ORM independent of the policy service."""
+    from management.db.skill import repository
+    from management.services.configuration import resource_denylist
+
+    monkeypatch.setattr(repository, "select", lambda *args: MagicMock())
+    monkeypatch.setattr(repository, "or_", lambda *args: MagicMock())
+    monkeypatch.setattr(resource_denylist, "require_skill_allowed", MagicMock())
+
+
 # ===== create_or_update_skill_by_skill_info Tests =====
 
 class TestCreateOrUpdateSkillBySkillInfo:
@@ -1842,6 +1853,7 @@ class TestDeleteSkill:
         mock_first = MagicMock()
         mock_first.return_value = None
         mock_filter = MagicMock()
+        mock_filter.with_for_update.return_value = mock_filter
         mock_filter.first = mock_first
         query.filter.return_value = mock_filter
 
@@ -1865,6 +1877,7 @@ class TestDeleteSkill:
         mock_first = MagicMock()
         mock_first.return_value = skill_to_delete
         mock_filter = MagicMock()
+        mock_filter.with_for_update.return_value = mock_filter
         mock_filter.first = mock_first
         query.filter.return_value = mock_filter
 
@@ -1876,14 +1889,19 @@ class TestDeleteSkill:
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
             "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        session.commit = MagicMock()
+        retire = MagicMock()
+        monkeypatch.setattr("management.db.skill.repository.retire_inactive_skill_listings", retire)
 
         result = delete_skill('to_delete', 'tenant1', updated_by='deleter1')
 
         assert result is True
         assert skill_to_delete.delete_flag == 'Y'
         assert skill_to_delete.updated_by == 'deleter1'
-        session.commit.assert_called()
+        mock_filter.with_for_update.assert_called_once()
+        retire.assert_called_once_with(
+            5, 'tenant1', user_id='deleter1', db_session=session, include_pending_review=True
+        )
+        session.commit.assert_not_called()
 
     def test_delete_skill_without_updated_by(self, monkeypatch, mock_session):
         """Test deleting a skill without specifying updated_by."""
@@ -1894,6 +1912,7 @@ class TestDeleteSkill:
         mock_first = MagicMock()
         mock_first.return_value = skill_to_delete
         mock_filter = MagicMock()
+        mock_filter.with_for_update.return_value = mock_filter
         mock_filter.first = mock_first
         query.filter.return_value = mock_filter
 
@@ -1905,11 +1924,15 @@ class TestDeleteSkill:
         mock_ctx.__exit__.return_value = None
         monkeypatch.setattr(
             "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        session.commit = MagicMock()
+        retire = MagicMock()
+        monkeypatch.setattr("management.db.skill.repository.retire_inactive_skill_listings", retire)
 
         result = delete_skill('to_delete', 'tenant1')
 
         assert result is True
+        retire.assert_called_once_with(
+            5, 'tenant1', user_id=None, db_session=session, include_pending_review=True
+        )
 
     def test_delete_skill_already_deleted(self, monkeypatch, mock_session):
         """Test deleting a skill that is already deleted returns False."""
@@ -1918,6 +1941,7 @@ class TestDeleteSkill:
         mock_first = MagicMock()
         mock_first.return_value = None
         mock_filter = MagicMock()
+        mock_filter.with_for_update.return_value = mock_filter
         mock_filter.first = mock_first
         query.filter.return_value = mock_filter
 

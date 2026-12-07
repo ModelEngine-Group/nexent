@@ -16,7 +16,7 @@ perspective.
 from __future__ import annotations
 
 import uuid
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import replace
 from typing import Any, Callable, Iterable
@@ -29,6 +29,8 @@ from nexent.monitor import (
     get_agent_monitoring_context,
     get_monitoring_manager,
 )
+from nexent.monitor.agent_fact import child_run_scope
+from nexent.monitor.run_timing import RunTiming
 
 
 class SubAgentDefinition:
@@ -190,6 +192,33 @@ class SubAgentToolWrapper:
 
     def _invoke(self, target: Callable, args: tuple, kwargs: dict, *, forward_call: bool = False) -> Any:
         """Keep tracing and observer boundaries identical for both entry points."""
+        with self._observe_invocation(args, kwargs) as manager:
+            invocation = (
+                self._invocation_factory()
+                if self._invocation_factory is not None
+                else nullcontext(self._inner)
+            )
+            with invocation as agent:
+                if self._invocation_factory is not None:
+                    target = getattr(agent, "forward", agent) if forward_call else agent
+                result = target(*args, **kwargs)
+            self._record_result(manager, result)
+            return result
+
+    async def invoke_async(self, target, **kwargs):
+        """Observe an asynchronous remote delegate for its full request lifetime."""
+        with self._observe_invocation((), kwargs) as manager:
+            result = await target(**kwargs)
+            self._record_result(manager, result)
+            return result
+
+    def _record_result(self, manager, result):
+        manager.set_openinference_output(result)
+        if self._on_success is not None:
+            self._on_success(self.name)
+
+    @contextmanager
+    def _observe_invocation(self, args, kwargs):
         task_text = self._task_extractor(args, kwargs)
         invocation_id = uuid.uuid4().hex
         start_kwargs = dict(self._runtime_identity)
@@ -210,28 +239,22 @@ class SubAgentToolWrapper:
                 agent_display_name=getattr(self._inner, "display_name", None), query=task_text,
                 agent_version_no=self._runtime_identity.get("version_no"),
                 agent_version_name=self._agent_version_name,
+                monitoring_run_id=str(invocation_id),
+                monitoring_parent_run_id=parent.monitoring_run_id,
             )
             attributes = manager.build_agent_run_attributes(metadata, attributes={
                 "subagent.invocation_id": invocation_id,
                 **({"parent.agent.id": parent.agent_id} if parent.agent_id is not None else {}),
                 **({"parent.agent.name": parent.agent_name} if parent.agent_name is not None else {}),
             })
+            timing = RunTiming(run_id=str(invocation_id))
+            timing.start()
             with agent_monitoring_context(metadata), manager.trace_operation(
-                f"agent.subagent.{self._agent_name}", OPENINFERENCE_SPAN_KIND_AGENT, **attributes
+                f"agent.subagent.{self._agent_name}", OPENINFERENCE_SPAN_KIND_AGENT,
+                run_timing=timing, **attributes,
             ):
-                invocation = (
-                    self._invocation_factory()
-                    if self._invocation_factory is not None
-                    else nullcontext(self._inner)
-                )
-                with invocation as agent:
-                    if self._invocation_factory is not None:
-                        target = getattr(agent, "forward", agent) if forward_call else agent
-                    result = target(*args, **kwargs)
-                manager.set_openinference_output(result)
-                if self._on_success is not None:
-                    self._on_success(self.name)
-                return result
+                with child_run_scope(metadata, timing):
+                    yield manager
         finally:
             end_kwargs = dict(self._runtime_identity)
             if self._invocation_name is not None:

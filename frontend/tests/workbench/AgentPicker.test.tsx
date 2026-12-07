@@ -46,11 +46,35 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: routerPush }) }));
 const empty = vi.hoisted(() => []);
 
 it.each([
-  ["zh", "导入预检", "取消", "导入并选择"],
-  ["en", "Import precheck", "Cancel", "Import and select"],
+  ["zh", "导入预检", "取消", "导入并选择", "Invoice Skill 副本 2"],
+  [
+    "en",
+    "Import precheck",
+    "Cancel",
+    "Import and select",
+    "Invoice Skill Copy 2",
+  ],
 ])(
-  "localizes import precheck actions in %s and cancels without importing",
-  async (language, title, cancel, confirm) => {
+  "localizes import precheck actions and displays the server's skill name in %s",
+  async (language, title, cancel, confirm, skillCopyName) => {
+    vi.mocked(fetchRepositoryImportPrecheck).mockResolvedValue({
+      agent_repository_id: 20,
+      display_name: "Repository A",
+      has_abnormal: true,
+      available_count: 0,
+      total_count: 1,
+      percent: 0,
+      items: [
+        {
+          type: "skill",
+          key: "invoice",
+          name: "Invoice Skill",
+          available: false,
+          reason_code: "skill_duplicate",
+          suggested_new_name: skillCopyName,
+        },
+      ],
+    });
     const i18n = createInstance();
     await i18n.init({
       lng: language,
@@ -94,6 +118,7 @@ it.each([
     const dialog = modalTitle.closest('[role="dialog"]') as HTMLElement;
     expect(dialog).not.toBeNull();
     await waitFor(() => expect(dialog).toBeVisible());
+    expect(dialog).toHaveTextContent(skillCopyName);
     expect(within(dialog).getByRole("button", { name: confirm })).toBeEnabled();
     await userEvent.click(
       within(dialog).getByRole("button", {
@@ -406,7 +431,10 @@ it("multi-agent select-all remains pending and cancel does not apply it", async 
       .every((card) => card.getAttribute("aria-selected") === "true")
   ).toBe(true);
   expect(confirm).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByText("关闭", { selector: "button" }));
+  const footer = screen
+    .getByRole("dialog")
+    .querySelector<HTMLElement>('[data-picker-part="footer"]')!;
+  await userEvent.click(within(footer).getByRole("button", { name: "关闭" }));
   expect(cancel).toHaveBeenCalledOnce();
   expect(confirm).not.toHaveBeenCalled();
 });
@@ -451,46 +479,74 @@ it("UT-FE-WB-021 an imported unavailable Agent is not automatically selected", a
   expect(select).not.toHaveBeenCalled();
 });
 
-it("UT-FE-WB-038 resolves duplicate Skills before importing an Agent", async () => {
-  vi.mocked(fetchRepositoryImportPrecheck).mockResolvedValue({
-    agent_repository_id: 20,
-    display_name: "Repository A",
-    has_abnormal: true,
-    available_count: 0,
-    total_count: 1,
-    percent: 0,
-    items: [
-      {
-        type: "skill",
-        key: "invoice",
-        name: "Invoice Skill",
-        available: false,
-        reason_code: "skill_duplicate",
-        suggested_new_name: "Invoice Skill 副本",
-      },
-    ],
-  });
-  vi.mocked(fetchPublishedAgentList).mockResolvedValue({
-    success: true,
-    message: "",
-    data: [{ ...agent, id: "99" }],
-  });
-  mount();
-  await userEvent.click(screen.getByRole("tab", { name: "仓库" }));
-  await userEvent.click(
-    await screen.findByRole("option", { name: /Repository A/ })
-  );
-  await userEvent.click(screen.getByLabelText("使用已有 Skill"));
-  await userEvent.click(screen.getByRole("button", { name: "导入并选择" }));
-  await waitFor(() =>
-    expect(importAgentFromRepository).toHaveBeenCalledWith(20, [
-      {
-        skill_name: "Invoice Skill",
-        action: "use_existing",
-      },
-    ])
-  );
-});
+it.each(["use_existing", "rename"] as const)(
+  "resolves a duplicate Skill with %s when the first precheck has no suggestion",
+  async (action) => {
+    const item = {
+      type: "skill",
+      key: "invoice",
+      name: "Invoice Skill",
+      available: false,
+      reason_code: "skill_duplicate",
+    } as const;
+    const precheck = {
+      agent_repository_id: 20,
+      display_name: "Repository A",
+      has_abnormal: true,
+      available_count: 0,
+      total_count: 1,
+      percent: 0,
+      items: [item],
+    };
+    const suggestedName = "Invoice Skill 副本 2";
+    vi.mocked(fetchRepositoryImportPrecheck).mockResolvedValue(precheck);
+    vi.mocked(fetchPublishedAgentList).mockResolvedValue({
+      success: true,
+      message: "",
+      data: [{ ...agent, id: "99" }],
+    });
+    mount();
+    await userEvent.click(screen.getByRole("tab", { name: "仓库" }));
+    await userEvent.click(
+      await screen.findByRole("option", { name: /Repository A/ })
+    );
+    const confirm = await screen.findByRole("button", { name: "导入并选择" });
+    expect(confirm).toBeDisabled();
+    expect(importAgentFromRepository).not.toHaveBeenCalled();
+    if (action === "use_existing") {
+      await userEvent.click(screen.getByLabelText("使用已有 Skill"));
+    } else {
+      vi.mocked(fetchRepositoryImportPrecheck).mockResolvedValue({
+        ...precheck,
+        items: [{ ...item, suggested_new_name: suggestedName }],
+      });
+      const precheckDialog = screen
+        .getByText("导入预检")
+        .closest('[role="dialog"]')!;
+      await userEvent.click(
+        within(precheckDialog as HTMLElement).getByRole("button", {
+          name: /^刷\s*新$/,
+        })
+      );
+      await waitFor(() =>
+        expect(fetchRepositoryImportPrecheck).toHaveBeenCalledTimes(2)
+      );
+      expect(
+        await screen.findByText(suggestedName, { exact: false })
+      ).toBeVisible();
+    }
+    await userEvent.click(screen.getByRole("button", { name: "导入并选择" }));
+    await waitFor(() =>
+      expect(importAgentFromRepository).toHaveBeenCalledWith(20, [
+        {
+          skill_name: "Invoice Skill",
+          action,
+          ...(action === "rename" ? { new_name: suggestedName } : {}),
+        },
+      ])
+    );
+  }
+);
 
 it("UT-FE-WB-038 ignores a stale precheck after switching tabs", async () => {
   let resolvePrecheck!: (

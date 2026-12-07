@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import pytest_asyncio
 from fastapi import HTTPException
 from starlette.responses import StreamingResponse
 
@@ -29,6 +30,23 @@ from test.backend.app.test_agentos_prepared_evaluation import evaluation_payload
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
 
 
+@pytest_asyncio.fixture
+async def memory_read_manager(monkeypatch):
+    from infrastructure import memory_io
+
+    manager = ThreadManager("memory-policy-test", {"memory-read": LanePolicy(
+        name="memory-read", max_workers=1, max_queue_size=0, queue_timeout_seconds=0,
+        cancel_grace_seconds=0, shutdown_grace_seconds=1,
+    )})
+    manager.start()
+    monkeypatch.setattr(memory_io, "get_current_thread_manager", lambda: None)
+    monkeypatch.setattr(memory_io, "get_default_thread_manager", lambda: manager)
+    try:
+        yield manager
+    finally:
+        await manager.shutdown(timeout=1)
+
+
 @pytest.mark.parametrize("changed", [False, True])
 def test_root_sandbox_policy_crosses_agentos_and_is_resolved_in_runtime(mocker, changed):
     from nexent.core.agents.contracts.config import AgentConfig
@@ -41,7 +59,7 @@ def test_root_sandbox_policy_crosses_agentos_and_is_resolved_in_runtime(mocker, 
         agent_id=7, version_no=2, name="agent", description="", tools=[],
         model_name=model.cite_name, sandbox_policy=policy,
     )
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[record])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=record)
     mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "docker")
@@ -83,7 +101,7 @@ def test_snapshot_keeps_catalog_model_identity_across_duplicate_reordering(mocke
     second = model_record(model_id=12, model_name="second")
     models = [create_model_config_from_record(record) for record in [first, second]]
     current = {**first, "update_time": "revision-2"} if changed else first
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[second, current])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[second, current])
     stub_resolved_model_catalog(mocker, second, current)
     resource = SimpleNamespace(agent_id=7, version_no=2, model_alias="Evaluation")
     aliases = {"Evaluation": (11, "revision-1")}
@@ -137,7 +155,7 @@ async def test_workbench_debug_runs_through_agentos(mocker, mode, child_ids, sco
         workbench.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
         child_mounts=children,
     )
-    resolve = mocker.patch.object(workbench, "resolve_workbench_config", return_value=(config, plan))
+    resolve = mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
     if scoped:
         from management.services.knowledge_base import mount, scope
 
@@ -189,7 +207,7 @@ async def test_workbench_debug_runs_through_agentos(mocker, mode, child_ids, sco
         CompatibilityConversationRun(request=request.model_dump(mode="json")), "actor", "tenant-a",
     )
     client.run_conversation.assert_not_awaited()
-    resolve.assert_called_once_with(config, tenant_id="tenant-a", is_debug=True, user_id="actor")
+    resolve.assert_called_once_with(config, ServicePrincipal("actor", "tenant-a"), is_debug=True)
     options = compile_run.await_args.kwargs
     assert options["prepared_workbench"].plan == plan
     assert options["override_version_no"] == 2
@@ -246,7 +264,7 @@ async def test_workbench_debug_rejects_creation_modes_without_dispatch(mocker, m
 @pytest.mark.asyncio
 async def test_workbench_debug_denies_mount_without_dispatch(mocker):
     mocker.patch.object(runtime_client, "ENABLE_AGENT_WORKBENCH", True)
-    mocker.patch.object(workbench, "resolve_workbench_config", side_effect=WorkbenchError("AGENT_NOT_RUNNABLE", 403))
+    mocker.patch.object(workbench, "resolve_runtime_workbench_plan", side_effect=WorkbenchError("AGENT_NOT_RUNNABLE", 403))
     client = mocker.patch.object(runtime_client, "_agentos_client").return_value
     payload = CompatibilityConversationRun(request={
         "query": "hello", "is_debug": True, "entrypoint": "workbench",
@@ -270,7 +288,7 @@ async def test_workbench_debug_checks_root_metadata_policy_before_dispatch(mocke
         workbench.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
     )
     config = WorkbenchSessionConfig(mode="generic_chat")
-    mocker.patch.object(workbench, "resolve_workbench_config", return_value=(config, plan))
+    mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
     policy = mocker.patch(
         "management.db.agent.repository.search_agent_info_by_agent_id", return_value={"allow_chat_metadata": False},
     )
@@ -299,7 +317,7 @@ async def test_workbench_debug_checks_root_metadata_policy_before_dispatch(mocke
 @pytest.mark.parametrize(("kind", "persisted_parameters"), [
     (kind, persisted_parameters)
     for kind in ("evaluation", "ordinary", "clarification", "saved_preferences", "saved_preferences_clear", "planning",
-                 "default", "new", "metadata", "clear_metadata", "first_metadata", "metadata_denied",
+                 "default", "new", "automation_entry", "metadata", "clear_metadata", "first_metadata", "metadata_denied",
                  "metadata_conflict", "northbound_metadata", "workbench", "workbench_scope", "workbench_preferences",
                  "workbench_preferences_clear",
                  "workbench_metadata", "workbench_first_metadata", "workbench_metadata_denied", "a2a", "debug_planning")
@@ -311,7 +329,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
         kind = "a2a"
     debug_planning = kind == "debug_planning"
     planning = kind == "planning" or debug_planning
-    new = kind in {"new", "first_metadata", "workbench_first_metadata"}
+    new = kind in {"new", "automation_entry", "first_metadata", "workbench_first_metadata"}
     use_workbench = kind.startswith("workbench")
     workbench_metadata = use_workbench and "metadata" in kind
     redis = object()
@@ -321,7 +339,8 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     mocker.patch("management.db.model.outlets.get_resolved_model_record", return_value=model.resolved_profile)
     if legacy_default:
         model = create_tenant_default_model_config(record, "main_model", include_logprobs=True)
-        mocker.patch.object(evaluation_snapshot.tenant_config_manager, "get_model_config", return_value=record)
+        mocker.patch("infrastructure.agent_snapshot_models.get_bound_model", return_value=record)
+        mocker.patch.object(compiler.tenant_config_manager, "get_model_config", return_value=record)
 
     agent_model_overrides = {"11": {"parameter_values": {"temperature": 0.2}}}
 
@@ -342,7 +361,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     compile_builtin_tools = mocker.patch.object(compiler, "_get_skill_script_tools", wraps=compiler._get_skill_script_tools)
     mocker.patch.object(compiler, "get_model_by_model_id", return_value=record)
     mocker.patch.object(compiler, "_resolve_context_budget", return_value=None)
-    mocker.patch.object(compiler.tenant_config_manager, "get_context_policy", return_value=None)
+    mocker.patch.object(compiler, "read_tenant_context_policy", return_value=None)
     mocker.patch.object(compiler, "build_memory_context", return_value=SimpleNamespace(
         user_config=SimpleNamespace(memory_switch=False),
     ))
@@ -352,7 +371,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     mocker.patch.object(run, "create_model_config_list", return_value=[model])
     if persisted_parameters:
         mocker.patch.object(run, "get_model_by_model_id", return_value=record)
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[] if legacy_default else [record])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[] if legacy_default else [record])
     mocker.patch("management.services.agent.tool_identity.resolve_tool_user_context", return_value=None)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=record)
     stub_resolved_model_catalog(mocker, record)
@@ -361,7 +380,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
         assert tenant_id == "tenant-a"
         return agent_model_overrides if persisted_parameters and agent_id == 7 else {}
 
-    mocker.patch("management.services.agent.preparation.model_bindings.read_agent_model_overrides", side_effect=read_overrides)
+    mocker.patch("infrastructure.agent_snapshot_models.read_agent_model_overrides", side_effect=read_overrides)
     mocker.patch("runtime.model.parameters.read_agent_model_overrides", side_effect=read_overrides)
     mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
     mocker.patch("contracts.constants.environment.JWT_SECRET", "synthetic-compiler-signing-key")
@@ -393,7 +412,8 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
         } if kind == "clarification" else None
         request = AgentRequest(
             query="hello", agent_id=7, conversation_id=42, clarification_response=clarification,
-            enable_automation_tool=kind in {"default", "new"}, enable_plan=planning, metadata=metadata,
+            entrypoint="automation" if kind == "automation_entry" else None,
+            enable_automation_tool=kind in {"default", "new", "automation_entry"}, enable_plan=planning, metadata=metadata,
         )
         conversation_preferences = {}
         if kind in {"saved_preferences", "workbench_preferences"}:
@@ -475,6 +495,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
         if clarification is not None:
             assert "Original form" not in prepared.model_dump_json()
         payload = PreparedAgentRun.model_validate_json(prepared.model_dump_json())
+        assert payload.automation_proposal_only is (True if kind == "automation_entry" else None)
         info = prepared_evaluation.prepare_run_snapshot(payload, ServicePrincipal(user, tenant))
         if conversation_preferences:
             assert payload.models.llm.conversation_parameters == conversation_preferences["11"]
@@ -611,7 +632,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     try:
         for agent in [info.agent_config, *info.agent_config.worker_agents]:
             expected = ["parallel_executor", "download_from_s3", "upload_to_s3"]
-            if kind in {"default", "new"} and agent is info.agent_config:
+            if kind in {"default", "new", "automation_entry"} and agent is info.agent_config:
                 expected.insert(1, "create_scheduled_task_proposal")
                 tool = next(tool for tool in agent.tools if tool.name == "create_scheduled_task_proposal")
                 assert callable(tool.metadata["create_proposal"])
@@ -663,9 +684,10 @@ async def test_prepared_conversation_scope_is_checked_before_compilation(mocker)
 
 
 @pytest.mark.asyncio
-async def test_prepared_conversation_preserves_memory_without_knowledge_scope(mocker):
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_prepared_conversation_preserves_memory_without_knowledge_scope(mocker, memory_read_manager, enabled):
     mocker.patch.object(evaluation_snapshot, "get_conversation", return_value={})
-    memory = mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=True)
+    memory = mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=enabled)
     compile_run = mocker.patch.object(run, "create_agent_run_info")
     reference = AgentRunReference(conversation_id=42, run_id="a" * 32)
     request = AgentRequest(query="hello", agent_id=7, conversation_id=42, enable_automation_tool=False)
@@ -674,8 +696,8 @@ async def test_prepared_conversation_preserves_memory_without_knowledge_scope(mo
         request, reference, "actor", "tenant",
     ) is compile_run.return_value
     memory.assert_called_once_with("actor")
-    assert compile_run.await_args.kwargs["allow_memory_search"] is True
-    assert compile_run.await_args.kwargs["prepared_conversation"].memory_enabled is True
+    assert compile_run.await_args.kwargs["allow_memory_search"] is enabled
+    assert compile_run.await_args.kwargs["prepared_conversation"].memory_enabled is (True if enabled else None)
 
 
 @pytest.mark.asyncio
@@ -729,6 +751,48 @@ async def test_prepared_conversation_cannot_export_unowned_message_boundary(mock
     compile_run.assert_not_called()
 
 
+@pytest.mark.parametrize("records", [
+    [],
+    [
+        {"record_type": "tool_result", "content": "42", "tool_call_id": "call-1", "invocation_id": "parent"},
+        {"record_type": "execution_logs", "content": None, "tool_call_id": None, "invocation_id": None},
+    ],
+])
+def test_prepared_conversation_preserves_authorized_execution_history(records):
+    from contracts.agentos import PreparedConversationHistory
+
+    turn = {"user_message": "request", "assistant_final_answer": "answer",
+            "user_message_id": 21, "assistant_message_id": 22}
+    if records:
+        turn["execution_records"] = records
+    history = evaluation_snapshot._prepare_conversation_history(
+        {"conversation_turns": [turn]}, "actor", "tenant",
+    )
+    payload = PreparedConversationHistory.model_validate_json(history.model_dump_json())
+    restored = prepared_evaluation._restore_conversation_history(payload, ServicePrincipal("actor", "tenant"))
+    assert restored["conversation_turns"][0].get("execution_records", []) == [
+        {"unit_index": None, "execution_event": None} | record for record in records
+    ]
+
+
+def test_prepared_conversation_keeps_authorized_tool_records_across_runtime_boundary():
+    records = [{
+        "record_type": "execution_logs", "content": "Actual result 2603", "unit_index": 7,
+        "tool_call_id": "call-1", "invocation_id": None,
+    }]
+    history = {"conversation_turns": [{
+        "user_message": "Calculate", "assistant_final_answer": "The result is 2603",
+        "user_message_id": 21, "assistant_message_id": 22, "execution_records": records,
+    }]}
+
+    prepared = evaluation_snapshot._prepare_conversation_history(history, "actor", "tenant")
+    restored = prepared_evaluation._restore_conversation_history(prepared, ServicePrincipal("actor", "tenant"))
+
+    assert restored["conversation_turns"][0]["execution_records"] == [
+        record | {"execution_event": None} for record in records
+    ]
+
+
 def test_prepared_conversation_rejects_foreign_history_attachment():
     from contracts.agentos import PreparedConversationHistory
     from contracts.constants.environment import MINIO_DEFAULT_BUCKET
@@ -745,6 +809,45 @@ def test_prepared_conversation_rejects_foreign_history_attachment():
     with pytest.raises(HTTPException) as error:
         prepared_evaluation._restore_conversation_history(context, ServicePrincipal("actor", "tenant"))
     assert error.value.status_code == 403
+
+
+def test_prepared_conversation_keeps_persisted_execution_records():
+    """Regression: the repository attaches execution_records, so the contract must allow them.
+
+    The projection emits read-only evidence for completed turns and the SDK renders it as
+    reference data. A contract without that field rejected the whole snapshot and turned
+    every follow-up message into a 500.
+    """
+    from contracts.agentos import PreparedConversationHistory
+    from contracts.agentos import PreparedHistoryExecutionRecord
+
+    turn = {
+        "user_message": "previous request", "assistant_final_answer": "previous answer",
+        "user_message_id": 21, "assistant_message_id": 22, "attachments": None,
+        "execution_records": [
+            {"record_type": "tool", "content": '{"tool_name":"lookup"}',
+             "tool_call_id": "call-1", "invocation_id": None},
+            # Persisted unit bodies are nullable, so a missing body must not reject the turn.
+            {"record_type": "execution_logs", "content": None,
+             "tool_call_id": None, "invocation_id": "inv-2"},
+        ],
+    }
+    prepared = evaluation_snapshot._prepare_conversation_history(
+        {"history_summary": None, "conversation_turns": [turn]}, "actor", "tenant",
+    )
+
+    records = prepared.conversation_turns[0].execution_records
+    assert [record.record_type for record in records] == ["tool", "execution_logs"]
+    assert records[0].tool_call_id == "call-1" and records[0].invocation_id is None
+    assert records[1].content is None and records[1].invocation_id == "inv-2"
+    assert all(isinstance(record, PreparedHistoryExecutionRecord) for record in records)
+
+    restored = prepared_evaluation._restore_conversation_history(
+        prepared, ServicePrincipal("actor", "tenant"),
+    )
+    assert [record["record_type"] for record in restored["conversation_turns"][0]["execution_records"]] == [
+        "tool", "execution_logs",
+    ]
 
 
 @pytest.mark.asyncio
@@ -780,13 +883,13 @@ async def test_debug_snapshot_uses_the_tenant_group_and_version_before_compilati
     mocker, version, member_group, permission, allowed, scoped, correlation_id,
 ):
     from contracts.errors.exceptions import ForbiddenError
-    from management.services.agent import authorization
+    from infrastructure import agent_debug_access
     from test.backend.app.test_agentos_prepared_evaluation import evaluation_payload
 
     draft = {"tenant_id": "tenant-a", "created_by": "someone-else", "group_ids": "9", "ingroup_permission": permission}
-    read = mocker.patch.object(authorization, "search_agent_info_by_agent_id", return_value=draft)
-    mocker.patch.object(authorization, "get_user_role_by_tenant", return_value="MEMBER")
-    groups = mocker.patch.object(authorization, "query_group_ids_by_user_in_tenant", return_value=[member_group])
+    read = mocker.patch.object(agent_debug_access, "search_agent_info_by_agent_id", return_value=draft)
+    mocker.patch.object(agent_debug_access, "get_user_role_by_tenant", return_value="MEMBER")
+    groups = mocker.patch.object(agent_debug_access, "query_group_ids_by_user_in_tenant", return_value=[member_group])
     memory = mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=True)
     conversation = mocker.patch.object(evaluation_snapshot, "get_conversation")
     mocker.patch("management.services.model.run_controls.preflight_turn_controls")

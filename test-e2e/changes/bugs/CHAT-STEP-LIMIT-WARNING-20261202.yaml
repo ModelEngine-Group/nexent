@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-STEP-LIMIT-WARNING-20261202
+  change_type: bugfix
+  bug_id: CHAT-STEP-LIMIT-WARNING-20261202
+  title: Display a warning when the Agent reaches the step limit
+  description: Project max_steps_reached to a localized warning in the live stream and when opening conversation history.
+  observed_behavior: The stream displays raw step-limit JSON, while history can omit the event or fall back to the raw payload.
+  expected_behavior: The step-limit warning uses the standard warning card, including when the payload is incomplete. Any following summary remains visible as an answer.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Existing warning and terminal outcome tests did not exercise the max_steps_reached event.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-SIDEBAR]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-RUN-STATUS-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - frontend/tests/workbench/ExecutionStreamState.test.ts
+    behaviors:
+      - Project a valid step count and malformed payloads to localized warning parts.
+      - Preserve the final summary and run outcome in the live stream and retain the warning in history.
+    reason: Adapter tests exercise both stream framing paths and saved history. The existing browser case checks visual presentation in the two chat entries.
+  notes: >-
+    SPEC ../nexent-doc/docs/Developing/runtime-agent-core-factory/changes/runtime-agent-step-limit-warning/design.md.
+    The D4 case uses isolated browser fixtures and no shared preparation families or persistent resources.

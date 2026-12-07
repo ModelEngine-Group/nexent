@@ -18,11 +18,13 @@ from opentelemetry.sdk.trace import SpanProcessor
 
 from .trajectory_audit import cleanup_audit
 from .trajectory_identity import invocation_attributes
-from .trajectory_io import digest, json_chunks
-from .trajectory_otlp import span_request
+from .trajectory_io import json_chunks
+from .trajectory_otlp import LOCAL_PREFIX, span_request
 from .trajectory_store import CaptureIdentity, business_id, component, timestamp
 
 logger = logging.getLogger(__name__)
+_LOCAL_RUN_ID = f"{LOCAL_PREFIX}nexent.trajectory_id"
+_LOCAL_ROOT = f"{LOCAL_PREFIX}nexent.trajectory.root"
 
 
 def _observed_time(nanoseconds):
@@ -52,7 +54,7 @@ def _business_status(attributes, failed):
 
 
 class LocalTrajectoryProcessor(SpanProcessor):
-    """Use one ThreadManager service and byte-bounded, independent local queues."""
+    """Write ended spans through one managed service with byte-bounded queues."""
 
     def __init__(
         self,
@@ -94,7 +96,6 @@ class LocalTrajectoryProcessor(SpanProcessor):
         self._writers = {}
         self._offsets = {}
         self._terminal = {}
-        self._last_snapshot = {}
         self._pending = {}
         self._pending_bytes = {}
         self._maintenance_store = maintenance_store
@@ -128,10 +129,11 @@ class LocalTrajectoryProcessor(SpanProcessor):
         from opentelemetry.sdk.trace.sampling import Decision, Sampler, SamplingResult
 
         class LocalRecordingSampler(Sampler):
-            def should_sample(self, *args, **kwargs):
-                result = delegate.should_sample(*args, **kwargs)
+            def should_sample(self, parent_context, trace_id, name, kind=None, attributes=None,
+                              links=None, trace_state=None):
+                result = delegate.should_sample(parent_context, trace_id, name, kind, attributes, links, trace_state)
                 if result.decision == Decision.DROP:
-                    return SamplingResult(Decision.RECORD_ONLY, result.attributes, result.trace_state)
+                    return SamplingResult(Decision.RECORD_ONLY, attributes, result.trace_state)
                 return result
 
             def get_description(self):
@@ -231,7 +233,7 @@ class LocalTrajectoryProcessor(SpanProcessor):
             started = time.perf_counter()
             parent = trace.get_current_span(parent_context)
             inherited = getattr(parent, "attributes", None) or {}
-            run_id = inherited.get("nexent.trajectory_id")
+            run_id = inherited.get(_LOCAL_RUN_ID)
             root = not run_id and span.name == "agent.run"
             if root:
                 metadata = self.metadata_provider()
@@ -271,10 +273,8 @@ class LocalTrajectoryProcessor(SpanProcessor):
                     return
             elif run_id:
                 values = {
-                    key: value
-                    for key, value in inherited.items()
-                    if key
-                    in {
+                    key: inherited[f"{LOCAL_PREFIX}{key}"]
+                    for key in (
                         "tenant.id",
                         "nexent.owner_user_id",
                         "conversation.id",
@@ -283,27 +283,32 @@ class LocalTrajectoryProcessor(SpanProcessor):
                         "nexent.trajectory_id",
                         "nexent.turn_id",
                         "nexent.root_agent_id",
-                    }
+                    )
+                    if f"{LOCAL_PREFIX}{key}" in inherited
                 }
-                if inherited.get("nexent.record_id"):
-                    values["nexent.parent_record_id"] = inherited["nexent.record_id"]
+                parent_record_id = inherited.get(f"{LOCAL_PREFIX}nexent.record_id")
+                if parent_record_id:
+                    values["nexent.parent_record_id"] = parent_record_id
             else:
                 return
             values["nexent.record_id"] = str(uuid4())
-            values.update(invocation_attributes(span.attributes or {}, inherited, values["nexent.record_id"], root=root))
-            span.set_attributes(values)
+            local_values = {f"{LOCAL_PREFIX}{key}": value for key, value in values.items()}
+            local_values.update(invocation_attributes(
+                span.attributes or {}, inherited, values["nexent.record_id"], root=root,
+            ))
+            span.set_attributes(local_values)
             with self._lock:
                 if len(self._active) >= 10000:
                     self._gaps.add(run_id)
                     return
-                self._active[span.context.span_id] = span
+                self._active[span.context.span_id] = run_id
                 self._started[span.context.span_id] = started
         except Exception:  # noqa: BLE001 - Isolate telemetry failures from Agent execution and shutdown.
             logger.warning("trajectory.capture_start_failed", exc_info=False)
 
     def on_end(self, span):
         values = span.attributes or {}
-        run_id = values.get("nexent.trajectory_id")
+        run_id = values.get(_LOCAL_RUN_ID)
         if not run_id:
             return
         try:
@@ -321,7 +326,7 @@ class LocalTrajectoryProcessor(SpanProcessor):
                 self._enqueue(run_id, "span", request, size)
                 self._active.pop(span.context.span_id, None)
                 self._started.pop(span.context.span_id, None)
-                if values.get("nexent.trajectory.root"):
+                if values.get(_LOCAL_ROOT):
                     status = _business_status(values, span.status.status_code.value == 2)
                     self._terminal[run_id] = (status, _observed_time(span.end_time))
         except Exception:  # noqa: BLE001 - Isolate telemetry failures from Agent execution and shutdown.
@@ -329,7 +334,7 @@ class LocalTrajectoryProcessor(SpanProcessor):
                 self._gaps.add(run_id)
                 self._active.pop(span.context.span_id, None)
                 self._started.pop(span.context.span_id, None)
-                if values.get("nexent.trajectory.root"):
+                if values.get(_LOCAL_ROOT):
                     self._terminal[run_id] = (
                         _business_status(values, span.status.status_code.value == 2),
                         _observed_time(span.end_time),
@@ -409,78 +414,22 @@ class LocalTrajectoryProcessor(SpanProcessor):
                     else:
                         self._run_bytes.pop(run_id, None)
 
-    def _snapshot_active(self):
-        with self._lock:
-            active = list(self._active.values())
-        for span in active:
-            values = span.attributes or {}
-            run_id = values["nexent.trajectory_id"]
-            if run_id not in self._writers:
-                continue
-            request = span_request(span)
-            body = request["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
-            # Generated bodies are persisted only by the ended span, never by active snapshots.
-            body["attributes"] = [
-                item for item in body["attributes"]
-                if item["key"] not in {"output.value", "nexent.reasoning.value", "nexent.raw.value"}
-            ]
-            body["events"] = []
-            if sum(len(chunk) for chunk in json_chunks(request)) > self.run_queue_max_bytes:
-                self._gaps.add(run_id)
-                self._writers[run_id].mark_incomplete("capture_gap")
-                continue
-            body = request["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
-            body["endTimeUnixNano"] = body["startTimeUnixNano"]
-            key = (run_id, span.context.span_id)
-            fingerprint = digest(request)
-            if self._last_snapshot.get(key) == fingerprint:
-                continue
-            now = time.time_ns()
-            body["name"] = "nexent.trajectory.fragment"
-            body["spanId"] = uuid4().hex[:16]
-            body["startTimeUnixNano"] = body["endTimeUnixNano"] = str(now)
-            content = [a for a in body["attributes"] if a["key"] == "input.value"]
-            body["attributes"] = [
-                a
-                for a in body["attributes"]
-                if a["key"] not in {
-                    "nexent.trajectory.root", "input.value", "output.value", "nexent.reasoning.value", "nexent.raw.value"
-                }
-            ]
-            body["attributes"].append(
-                {"key": "nexent.owner_span_id", "value": {"stringValue": f"{span.context.span_id:016x}"}}
-            )
-            body["events"] = [
-                {
-                    "name": "nexent.trajectory.snapshot",
-                    "timeUnixNano": str(now),
-                    "attributes": [
-                        {"key": "nexent.event_id", "value": {"stringValue": str(uuid4())}},
-                        {"key": "nexent.owner_span_id", "value": {"stringValue": f"{span.context.span_id:016x}"}},
-                        {"key": "nexent.snapshot_mode", "value": {"stringValue": "replace"}},
-                    ]
-                    + content,
-                }
-            ]
-            try:
-                self._append(run_id, [request])
-            except PermissionError:
-                self._release_denied_writer(run_id)
-                continue
-            self._last_snapshot[key] = fingerprint
-
     def _publish_completed(self):
         with self._lock:
-            active_runs = {(span.attributes or {}).get("nexent.trajectory_id") for span in self._active.values()}
-        for run_id in list(self._terminal):
-            if run_id in active_runs or self._run_bytes.get(run_id, 0):
-                continue
+            if not self._terminal:
+                return
+            active_runs = set(self._active.values())
+            completed = [
+                (run_id, status, finished_at)
+                for run_id, (status, finished_at) in self._terminal.items()
+                if run_id not in active_runs and not self._run_bytes.get(run_id, 0)
+            ]
+        for run_id, status, finished_at in completed:
             writer = self._writers.get(run_id)
             if writer:
                 try:
                     if run_id in self._gaps:
                         writer.mark_incomplete("capture_gap")
-                    status, finished_at = self._terminal[run_id]
                     writer.finish(status, finished_at=finished_at)
                     writer.close()
                     self._writers.pop(run_id, None)
@@ -489,7 +438,6 @@ class LocalTrajectoryProcessor(SpanProcessor):
             self._terminal.pop(run_id, None)
             self._offsets.pop(run_id, None)
             self._gaps.discard(run_id)
-            self._last_snapshot = {key: value for key, value in self._last_snapshot.items() if key[0] != run_id}
 
     def _refresh_cleanup_policy(self):
         now = time.monotonic()
@@ -601,7 +549,7 @@ class LocalTrajectoryProcessor(SpanProcessor):
             self._maintenance_pending = (identity, last_turn) if has_more else None
 
     def _work(self, cancel_event):
-        next_snapshot = time.monotonic()
+        next_flush = time.monotonic()
         try:
             while not (self._stop.is_set() or cancel_event.is_set()) or not self._queue.empty():
                 try:
@@ -627,7 +575,6 @@ class LocalTrajectoryProcessor(SpanProcessor):
                                 self._terminal[run_id] = (status, _observed_time(body["endTimeUnixNano"]))
                         elif kind == "barrier":
                             self._flush_pending()
-                            self._snapshot_active()
                             self._publish_completed()
                             data.set()
                     except Exception:  # noqa: BLE001 - Isolate telemetry failures from Agent execution and shutdown.
@@ -644,10 +591,9 @@ class LocalTrajectoryProcessor(SpanProcessor):
                                     self._run_bytes.pop(run_id, None)
                         self._queue.task_done()
                 try:
-                    if time.monotonic() >= next_snapshot or sum(self._pending_bytes.values()) >= self.flush_bytes:
+                    if time.monotonic() >= next_flush or sum(self._pending_bytes.values()) >= self.flush_bytes:
                         self._flush_pending()
-                        self._snapshot_active()
-                        next_snapshot = time.monotonic() + self.flush_interval
+                        next_flush = time.monotonic() + self.flush_interval
                     self._publish_completed()
                     self._delete_conversation_files()
                     self._maintain()
@@ -668,7 +614,6 @@ class LocalTrajectoryProcessor(SpanProcessor):
             self._writers.clear()
             self._active.clear()
             self._started.clear()
-            self._last_snapshot.clear()
             if self._maintenance_iterator is not None:
                 self._maintenance_iterator.close()
                 self._maintenance_iterator = None

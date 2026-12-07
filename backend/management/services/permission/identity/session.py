@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 import jwt
-from gateway.security import token_codec
+from gateway.identity import token_codec
 from fastapi import Depends, Header, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from contracts.authentication import (
@@ -50,7 +50,7 @@ from contracts.roles import (
     primary_role,
     roles_from_record,
 )
-from gateway.downstream.internal_tokens import (
+from gateway.identity.internal_tokens import (
     INTERNAL_RUNTIME_JWT_AUDIENCE,
     INTERNAL_RUNTIME_JWT_ISSUER,
     INTERNAL_RUNTIME_JWT_SCOPE,
@@ -63,6 +63,8 @@ from management.services.permission.identity.signatures import (
     validate_timestamp,
 )
 from management.db.identity.cas_session import is_cas_session_active
+from management.db.identity.local_session import is_local_session_active
+from gateway.identity.token_codec import is_local_session_id
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.utils.request_context import get_user_language
 from permissions.models import CurrentUser
@@ -72,7 +74,7 @@ logger = logging.getLogger(__name__)
 
 
 def _gateway_identity(kind="session"):
-    from gateway.downstream.identity import IdentityError, enabled, trusted_identity
+    from gateway.identity.downstream import IdentityError, enabled, trusted_identity
 
     try:
         identity = trusted_identity(kind)
@@ -88,7 +90,10 @@ def resolve_tenant_id_from_user_tenant_record(user_tenant: Dict[str, Any]) -> st
     Resolve the effective tenant_id from a user_tenant_t record.
 
     ASSET_OWNER users may have an empty legacy tenant_id; map them to the
-    virtual ASSET_OWNER tenant. Fall back to DEFAULT_TENANT_ID when unset.
+    virtual ASSET_OWNER tenant. When the stored tenant_id is empty (e.g. the
+    legacy suadmin bootstrap left tenant_id='' for 64 days in production),
+    fall back to the first active tenant in the database so every downstream
+    API (monitoring, model list, agent list, ...) still sees real data.
     """
     tenant_id = user_tenant.get("tenant_id")
     if tenant_id:
@@ -98,7 +103,58 @@ def resolve_tenant_id_from_user_tenant_record(user_tenant: Dict[str, Any]) -> st
     if has_any_role(user_role, {ASSET_OWNER_ROLE}):
         return ASSET_OWNER_TENANT_ID
 
+    # Runtime guard for historical empty-string/null tenant_id rows.
+    # Prefer the first active tenant over DEFAULT_TENANT_ID (the literal
+    # string "tenant_id") so scoped queries return real data instead of zero.
+    first_active = _lookup_first_active_tenant()
+    if first_active:
+        logger.warning(
+            "user_tenant record for user_id=%s has empty tenant_id; "
+            "falling back to first active tenant %s to preserve scoped queries",
+            user_tenant.get("user_id"), first_active,
+        )
+        return first_active
+
     return DEFAULT_TENANT_ID
+
+
+def _lookup_first_active_tenant() -> Optional[str]:
+    """Return the tenant_id of the first active tenant in DB, or None.
+
+    Filters out sentinel values (empty string, DEFAULT_TENANT_ID,
+    ASSET_OWNER_TENANT_ID) so historical placeholder rows inserted by
+    bootstrap scripts never masquerade as real tenants. Mirror the
+    guard used by management.db.configuration.tenant._count_real_tenants.
+    """
+    try:
+        from contracts.constants.constants import (
+            ASSET_OWNER_TENANT_ID as _AO,
+            DEFAULT_TENANT_ID as _DF,
+            TENANT_ID as _TK,
+        )
+        from infrastructure.rdb.client import get_db_session as _gds
+        from infrastructure.rdb.tenant_config_record import TenantConfig
+        from sqlalchemy import select as _sel
+
+        with _gds() as session:
+            return (
+                session.execute(
+                    _sel(TenantConfig.tenant_id)
+                    .where(
+                        TenantConfig.config_key == _TK,
+                        TenantConfig.delete_flag == "N",
+                        TenantConfig.tenant_id.isnot(None),
+                        TenantConfig.tenant_id != "",
+                        TenantConfig.tenant_id.notin_(
+                            (_DF, _AO),
+                        ),
+                    )
+                    .limit(1)
+                )
+                .scalar_one_or_none()
+            )
+    except Exception:
+        return None
 
 
 def get_jwt_expiry_seconds(token: str) -> int:
@@ -270,7 +326,17 @@ def _resolve_session_user(authorization: Optional[str] = None) -> tuple[str, str
     """
     identity = _gateway_identity()
     if identity is not None:
-        return identity["user_id"], identity["tenant_id"]
+        tenant_id = identity["tenant_id"]
+        if tenant_id in {DEFAULT_TENANT_ID, ASSET_OWNER_TENANT_ID}:
+            # Gateway filled a sentinel because the SU/ASSET_OWNER row in
+            # user_tenant_t has no real tenant_id yet. Management can
+            # resolve it now that we have a full DB connection.
+            record = get_user_tenant_by_user_id(identity["user_id"])
+            if record and record.get("tenant_id") not in (None, ""):
+                tenant_id = record["tenant_id"]
+            elif record:
+                tenant_id = resolve_tenant_id_from_user_tenant_record(record)
+        return identity["user_id"], tenant_id
 
     # In normal mode, missing auth header means unauthorized - return 401, not default user
     if authorization is None or (
@@ -284,7 +350,12 @@ def _resolve_session_user(authorization: Optional[str] = None) -> tuple[str, str
         if not user_id:
             raise TokenExpiredError("Invalid or expired authentication token")
 
-        ensure_cas_session_active_from_authorization(authorization)
+        sid = decoded.get("sid")
+        if is_local_session_id(sid):
+            if not is_local_session_active(sid, user_id):
+                raise TokenExpiredError("Local session has expired or been revoked")
+        else:
+            ensure_cas_session_active_from_authorization(authorization)
 
         user_tenant_record = get_user_tenant_by_user_id(user_id)
         if not user_tenant_record:
@@ -320,7 +391,15 @@ def get_current_user_context(
             raise TokenExpiredError("User roles are unavailable") from exc
         if not roles:
             raise TokenExpiredError("User role not found")
-        return identity["user_id"], identity["tenant_id"], roles
+        tenant_id = identity["tenant_id"]
+        if tenant_id in {DEFAULT_TENANT_ID, ASSET_OWNER_TENANT_ID}:
+            # Gateway sentinel — resolve against the real user_tenant row.
+            record = get_user_tenant_by_user_id(identity["user_id"])
+            if record and record.get("tenant_id") not in (None, ""):
+                tenant_id = record["tenant_id"]
+            elif record:
+                tenant_id = resolve_tenant_id_from_user_tenant_record(record)
+        return identity["user_id"], tenant_id, roles
     user_id, tenant_id = get_current_user_id(authorization)
 
 
@@ -364,7 +443,8 @@ def generate_test_jwt(user_id: str, expires_in: Optional[int] = None) -> str:
 
 
 def generate_session_jwt(
-    user_id: str, expires_in: Optional[int] = None, session_id: str = None
+    user_id: str, expires_in: Optional[int] = None, session_id: str = None,
+    *, issued_at: int | None = None, token_version: int | None = None,
 ) -> str:
     """Generate a signed JWT compatible with the existing auth verification flow."""
     if expires_in is None:
@@ -372,11 +452,12 @@ def generate_session_jwt(
 
     if not JWT_SECRET:
         raise TokenExpiredError("JWT signing is not configured")
-    account = require_active_account(user_id)
-    now = int(time.time())
+    if token_version is None:
+        token_version = require_active_account(user_id)["token_version"]
+    now = int(time.time()) if issued_at is None else issued_at
     payload = {
         "sub": user_id,
-        "ver": account["token_version"],
+        "ver": token_version,
         "role": "authenticated",
         "aud": "authenticated",
         "iat": now,
@@ -450,7 +531,7 @@ def get_current_user_id(authorization: Optional[str] = None) -> tuple[str, str]:
 
 def extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
     """Translate the shared bearer syntax failure into the backend domain error."""
-    from gateway.downstream.identity import IdentityError, bearer_token
+    from gateway.identity.downstream import IdentityError, bearer_token
 
     try:
         return bearer_token(authorization)
@@ -460,7 +541,7 @@ def extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
 
 def verify_internal_runtime_jwt(authorization: Optional[str]) -> tuple[str, str]:
     """Compatibility export of the common service-token verifier."""
-    from gateway.downstream.internal_tokens import verify_internal_runtime_jwt as verify
+    from gateway.identity.internal_tokens import verify_internal_runtime_jwt as verify
 
     return verify(authorization, secret=JWT_SECRET)
 

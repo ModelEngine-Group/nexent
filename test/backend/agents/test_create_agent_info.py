@@ -2,6 +2,7 @@
 
 from test.common.contract_stubs import install_shared_contract_stub
 from test.common.contract_stubs import install_business_contract_stubs
+import asyncio
 import pytest
 import sys
 import types
@@ -10,6 +11,7 @@ from pathlib import Path
 from contextlib import ExitStack
 from unittest.mock import AsyncMock, MagicMock, patch, Mock, PropertyMock, ANY
 import nexent.core.agent_names  # noqa: F401 - Load before dependency namespace stubs.
+from nexent.memory import models as runtime_memory_models
 
 # Load the real compatibility helpers before this fixture replaces SDK model packages.
 import nexent.core.model_service.compatibility.legacy_config
@@ -28,6 +30,7 @@ from test.common.test_mocks import bootstrap_test_env
 env_state = bootstrap_test_env()
 consts_const = env_state["mock_const"]
 consts_const.RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS = 120
+consts_const.MEMORY_QUERY_TIMEOUT_SECONDS = 9.0
 consts_const.NEXENT_TOOL_FASTPATH_ENABLED = False
 consts_const.NEXENT_TOOL_FASTPATH_ALLOWED_TOOLS = (
     "KnowledgeBaseSearchTool", "ReadSkillMdTool", "ReadSkillConfigTool", "AidpSearchTool",
@@ -374,8 +377,8 @@ nexent_module = _create_stub_module("nexent", MessageObserver=mock_message_obser
 nexent_module.__path__ = [str(Path(__file__).resolve().parents[3] / "sdk" / "nexent")]
 sys.modules['nexent'] = nexent_module
 sys.modules['nexent.memory'] = _create_stub_module("nexent.memory")
-sys.modules['nexent.memory.models'] = _create_stub_module("nexent.memory.models")
-sys.modules['nexent.memory'].models = sys.modules['nexent.memory.models']
+sys.modules['nexent.memory.models'] = runtime_memory_models
+sys.modules['nexent.memory'].models = runtime_memory_models
 
 # Create nested modules for nexent.core to satisfy imports safely
 sys.modules['nexent.core'] = _create_stub_module("nexent.core")
@@ -393,8 +396,21 @@ async def _run_blocking(_task_name, fn, *args, **kwargs):
     return fn(*args, **kwargs)
 
 
+_concurrency_mod.ManagedTaskSpec = types.SimpleNamespace
 _concurrency_mod.run_blocking = _run_blocking
 sys.modules['nexent.core.concurrency'] = _concurrency_mod
+
+
+async def _run_memory_task(_lane, _spec, fn, *args, **kwargs):
+    return await asyncio.to_thread(fn, *args, **kwargs)
+
+
+sys.modules['runtime.thread_management'] = _create_stub_module(
+    "runtime.thread_management",
+    runtime_thread_manager=types.SimpleNamespace(run=_run_memory_task, submit=MagicMock()),
+)
+_concurrency_mod.get_current_thread_manager = lambda: None
+_concurrency_mod.get_default_thread_manager = lambda: types.SimpleNamespace(run=_run_memory_task, submit=MagicMock())
 nexent_agents_module = _create_stub_module("nexent.core.agents")
 nexent_agents_module.__path__ = [str(Path(__file__).resolve().parents[3] / "sdk" / "nexent" / "core" / "agents")]
 sys.modules['nexent.core.utils'] = _create_stub_module(
@@ -604,8 +620,9 @@ import management.services.agent.preparation.compiler as preparation_compiler
 import management.services.agent.preparation.resources as resource_preparation
 import management.services.agent.preparation.run as run_preparation
 import management.services.agent.preparation.tools as tool_preparation
-import management.services.model.run_budget as model_budget
+from infrastructure import agent_run_budget as model_budget
 import management.services.model.run_bindings as model_bindings
+from infrastructure import agent_model_catalog, model_capacity_catalog
 
 preparation_compiler.get_agent_prompt_template = MagicMock()
 run_preparation.urljoin = MagicMock()
@@ -642,7 +659,11 @@ from management.services.agent.preparation.run import create_agent_run_info
 
 @pytest.fixture(autouse=True)
 def _default_system_configuration(monkeypatch):
-    for module in (preparation_compiler, model_bindings):
+    monkeypatch.setitem(model_capacity_catalog.__dict__, "CATALOG", {})
+    monkeypatch.setattr(model_budget, "read_tenant_capacity_reserve_policy", lambda tenant_id: None)
+    monkeypatch.setattr(preparation_compiler, "read_tenant_context_policy",
+                        lambda tenant_id: preparation_compiler.tenant_config_manager.get_context_policy(tenant_id))
+    for module in (preparation_compiler, agent_model_catalog):
         monkeypatch.setattr(
             module,
             "get_config_snapshot",
@@ -696,7 +717,6 @@ ValidationError = sys.modules["contracts.errors.exceptions"].ValidationError
 ToolParamsRequest = sys.modules["contracts.tool"].ToolParamsRequest
 
 # Import constants for testing
-from contracts.constants.constants import MODEL_CONFIG_MAPPING
 
 
 class TestResolveInputBudget:
@@ -1298,7 +1318,9 @@ class TestCreateToolConfigList:
                 output_type="string",
                 params={"param1": "value1"},
                 source="local",
-                usage=None
+                usage=None,
+                # Raw wire name for lazy MCP invocation; absent for local tools.
+                origin_name=None
             )
 
     @pytest.mark.asyncio
@@ -2233,6 +2255,10 @@ class TestCreateToolConfigList:
 class TestCreateAgentConfig:
     """Tests for the create_agent_config function"""
 
+    @pytest.fixture(autouse=True)
+    def stub_context_materialization(self, mocker):
+        mocker.patch.object(preparation_compiler, "build_context_inputs", return_value=[])
+
     async def _run_context_manager_case(
         self,
         *,
@@ -2241,7 +2267,10 @@ class TestCreateAgentConfig:
         components: Optional[List[Mock]] = None,
         memory_switch: bool = False,
         fixed_search_result: str = "No relevant memories found.",
+        real_memory_preparation: bool = False,
+        context_error=None,
     ):
+        prepare_memory = preparation_compiler._prepare_runtime_memory if real_memory_preparation else None
         with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search_agent, \
                 patch('management.services.agent.preparation.compiler.query_sub_agent_relations', return_value=[]), \
                 patch('management.services.agent.preparation.compiler.create_tool_config_list', return_value=[]), \
@@ -2252,7 +2281,8 @@ class TestCreateAgentConfig:
                 patch('management.services.agent.preparation.compiler.get_model_by_model_id') as mock_get_model_by_id, \
                 patch('management.services.agent.preparation.compiler.build_context_inputs') as mock_build_components, \
                 patch('management.services.agent.preparation.compiler.AgentConfig') as mock_agent_config, \
-                patch('management.services.agent.preparation.compiler._create_fixed_search_memory_tool') as mock_search_tool, \
+                patch('management.services.agent.preparation.compiler._prepare_runtime_memory',
+                      side_effect=prepare_memory, return_value=([], fixed_search_result)) as mock_search_tool, \
                 patch('management.services.agent.preparation.compiler._get_skills_for_template', return_value=[]), \
                 patch.dict(sys.modules, {
                     'management.services.memory.records': MagicMock(
@@ -2261,7 +2291,7 @@ class TestCreateAgentConfig:
                     'management.services.memory.context': MagicMock(
                         get_memory_context_service=MagicMock(
                             return_value=MagicMock(
-                                build_context=AsyncMock(return_value=types.SimpleNamespace(
+                                build_context=AsyncMock(side_effect=context_error, return_value=types.SimpleNamespace(
                                     tenant_long_term=(),
                                     user_long_term=(),
                                 ))
@@ -2271,9 +2301,10 @@ class TestCreateAgentConfig:
                     'management.services.memory.provider': MagicMock(
                         build_memory_service_for_agent=MagicMock(return_value=None),
                     ),
+                    'management.services.memory.runtime_embedding': MagicMock(compute_runtime_embedding=AsyncMock()),
                 }), \
                 patch(
-                    'management.services.agent.preparation.compiler.ContextManagerConfig',
+                    'infrastructure.agent_run_budget.ContextManagerConfig',
                     side_effect=lambda **kwargs: Mock(**kwargs),
                 ):
             mock_search_agent.return_value = {
@@ -2301,10 +2332,6 @@ class TestCreateAgentConfig:
                 user_id="user_1",
                 agent_id="agent_1",
             )
-            if isinstance(fixed_search_result, Exception):
-                mock_search_tool.return_value.forward.side_effect = fixed_search_result
-            else:
-                mock_search_tool.return_value.forward.return_value = fixed_search_result
             mock_prepare_templates.return_value = {"system_prompt": prepared_prompt}
             mock_get_model_by_id.return_value = {"display_name": "test_model", "max_tokens": 1000}
             mock_build_components.return_value = components or []
@@ -2408,8 +2435,8 @@ class TestCreateAgentConfig:
             fixed_search_result=result_text,
         )
 
-        search_instance = mocks["search_tool"].return_value
-        search_instance.forward.assert_called_once_with("test query", 5)
+        mocks["search_tool"].assert_awaited_once()
+        assert mocks["search_tool"].await_args.kwargs["query"] == "test query"
 
         context_kwargs = mocks["build_components"].call_args.kwargs
         assert context_kwargs["memory_list"] == [{
@@ -2461,25 +2488,26 @@ class TestCreateAgentConfig:
         ):
             mocks = await self._run_context_manager_case(
                 enable_context_manager=True, prepared_prompt="", memory_switch=enabled,
-                fixed_search_result=RuntimeError("private") if fail else "Found 1 memory",
+                real_memory_preparation=True, context_error=RuntimeError("private") if fail else None,
             )
         if not enabled:
             assert events == []
             mocks["search_tool"].assert_not_called()
             return
-        search = mocks["search_tool"].return_value.forward
+        mocks["search_tool"].assert_awaited_once()
         assert all(event["attributes"]["agent.name"] == "test_agent" for event in events)
         assert all(event["attributes"]["agent.display_name"] == "知识助手" for event in events)
-        search.assert_called_once_with("test query", 5)
         assert [event["name"] for event in events] == [
-            "memory.initialize", "memory.initialize", "memory.load_context", "memory.presearch",
+            "memory.presearch", "memory.initialize", "memory.load_context", "memory.initialize",
         ]
-        assert events[0]["error"] == "RuntimeError"
+        assert events[3]["error"] == "RuntimeError"
         assert events[1]["output"] == {"service": "context", "ready": True}
-        assert events[2]["output"] == []
-        assert events[-1]["input"] == {"query": "test query", "top_k": 5}
-        assert events[-1]["error"] == ("RuntimeError" if fail else None)
-        assert events[-1]["output"] == (None if fail else "Found 1 memory")
+        assert events[2]["error"] == ("RuntimeError" if fail else None)
+        assert events[2]["output"] == (None if fail else [])
+        assert events[0]["input"] == {"query": "test query", "top_k": 5}
+        assert events[0]["error"] is None
+        assert events[0]["output"] == "Vector memory unavailable. Continuing with other available context."
+        mocks["agent_config"].assert_called_once()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("fail", [False, True])
@@ -2504,16 +2532,21 @@ class TestCreateAgentConfig:
         with patch('management.services.agent.preparation.compiler.trace_phase', phase), patch(
             'management.services.agent.preparation.compiler._get_external_provider_service_for_search',
             return_value=provider,
-        ), patch.object(preparation_compiler.memory_models, 'MemorySearchRequest', MagicMock(), create=True):
+        ):
             mocks = await self._run_context_manager_case(
-                enable_context_manager=True, prepared_prompt="", memory_switch=True,
+                enable_context_manager=True, prepared_prompt="", memory_switch=True, real_memory_preparation=True,
             )
         provider.search_all_enabled.assert_awaited_once()
         event = next(e for e in events if e["name"] == "memory.external_search")
         assert event["input"] == {"query": "test query", "top_k": 5}
         assert event["error"] == ("RuntimeError" if fail else None)
         assert event["output"] == (None if fail else [])
-        mocks["search_tool"].return_value.forward.assert_called_once_with("test query", 5)
+        call = provider.search_all_enabled.await_args.kwargs
+        assert call["tenant_id"] == "tenant_1" and call["limit"] == 5
+        assert call["request"].query == "test query" and call["request"].top_k == 5
+        assert call["deadline"] > 0
+        mocks["search_tool"].assert_awaited_once()
+        mocks["agent_config"].assert_called_once()
 
     @pytest.mark.asyncio
     async def test_create_agent_config_managed_path_includes_builtin_tools_in_context(self):
@@ -2667,6 +2700,7 @@ class TestCreateAgentConfig:
                 context_items=ANY,
                 prompt_tool_policy_snapshot=ANY,
                 pre_run_tool_events=ANY,
+                automatic_memory_enabled=False,
                 capacity_snapshot=ANY,
                 context_budget_snapshot=ANY,
                 verification_config=ANY,
@@ -2750,6 +2784,7 @@ class TestCreateAgentConfig:
                     context_items=ANY,
                     prompt_tool_policy_snapshot=ANY,
                     pre_run_tool_events=ANY,
+                    automatic_memory_enabled=False,
                     capacity_snapshot=ANY,
                     context_budget_snapshot=ANY,
                     verification_config=ANY,
@@ -2885,7 +2920,8 @@ class TestCreateAgentConfig:
                 patch('management.services.agent.preparation.compiler.get_agent_prompt_template') as mock_get_template, \
                 patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
                 patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
-                patch('management.services.agent.preparation.compiler._create_fixed_search_memory_tool') as mock_search_tool, \
+                patch('management.services.agent.preparation.compiler._prepare_runtime_memory',
+                      return_value=([], 'No relevant memories found.')) as mock_search_tool, \
                 patch('management.services.agent.preparation.inputs.prepare_prompt_templates') as mock_prepare_templates, \
                 patch('management.services.agent.preparation.compiler.get_model_by_model_id') as mock_get_model_by_id, \
                 patch.dict(sys.modules, {
@@ -2937,9 +2973,6 @@ class TestCreateAgentConfig:
                 user_id="user_1",
                 agent_id="agent_1"
             )
-            mock_search_tool.return_value.forward = MagicMock(
-                return_value="Found 1 result"
-            )
             mock_prepare_templates.return_value = {
                 "system_prompt": "populated_system_prompt"}
             mock_get_model_by_id.return_value = {"display_name": "test_model"}
@@ -2952,9 +2985,8 @@ class TestCreateAgentConfig:
                 "test query",
             )
 
-            # Verify that fixed search memory tool's forward was called
-            search_instance = mock_search_tool.return_value
-            search_instance.forward.assert_called_once_with("test query", 5)
+            mock_search_tool.assert_awaited_once()
+            assert mock_search_tool.await_args.kwargs["query"] == "test query"
 
     @pytest.mark.asyncio
     async def test_create_agent_config_memory_disabled_no_search(self):
@@ -3061,6 +3093,8 @@ class TestCreateAgentConfig:
             mock_create_tools.return_value = []
             mock_get_template.return_value = {
                 "system_prompt": "{{duty}} {{constraint}} {{few_shots}}"}
+            mock_tenant_config.get_model_config.return_value = {
+                "model_name": "default", "model_factory": "openai", "context_window_tokens": 32768}
             mock_tenant_config.get_app_config.side_effect = [
                 "TestApp", "Test Description"]
             mock_build_memory.return_value = Mock(
@@ -3094,8 +3128,9 @@ class TestCreateAgentConfig:
                 context_items=ANY,
                 prompt_tool_policy_snapshot=ANY,
                 pre_run_tool_events=ANY,
-                capacity_snapshot=None,
-                context_budget_snapshot=None,
+                automatic_memory_enabled=False,
+                capacity_snapshot=ANY,
+                context_budget_snapshot=ANY,
                 verification_config=ANY,
                 enable_planning=ANY
             )
@@ -3118,6 +3153,8 @@ class TestCreateAgentConfig:
         )
 
         with (
+            patch('management.services.agent.preparation.compiler.get_model_by_model_id', return_value={
+                "model_name": "selected", "display_name": "selected", "model_factory": "openai", "context_window_tokens": 32768}),
             patch(
                 'management.services.agent.preparation.compiler.search_agent_info_by_agent_id'
             ) as mock_search_agent,
@@ -3179,6 +3216,8 @@ class TestCreateAgentConfig:
             mock_get_template.return_value = {
                 "system_prompt": "{{duty}} {{constraint}} {{few_shots}}"
             }
+            mock_tenant_config.get_model_config.return_value = {
+                "model_name": "default", "model_factory": "openai", "context_window_tokens": 32768}
             mock_tenant_config.get_app_config.side_effect = [
                 "TestApp",
                 "Test Description",
@@ -3197,7 +3236,7 @@ class TestCreateAgentConfig:
                 agent_id="agent_1",
             )
 
-            mock_search_tool.return_value.forward.side_effect = Exception("boom")
+            mock_build_memory.side_effect = RuntimeError("policy unavailable")
             mock_prepare_templates.return_value = {
                 "system_prompt": "populated_system_prompt"
             }
@@ -3212,20 +3251,12 @@ class TestCreateAgentConfig:
                 allow_memory_search=True,
             )
 
-            mock_logger.error.assert_called_once()
-            error_message = mock_logger.error.call_args[0][0]
-            assert "Failed to load memory tools" in error_message
+            mock_search_tool.assert_not_called()
+            mock_build_memory.assert_called_once_with("user_1", "tenant_1", "agent_1")
 
     @pytest.mark.asyncio
     async def test_create_agent_config_memory_levels_agent_share_never(self):
-        """Verify that with ``agent_share_option='never'`` the agent-level
-        memory search is still executed via the fixed search tool.
-
-        The legacy ``search_memory_in_levels`` multi-level fan-out has been
-        removed; the new code path always uses a single
-        ``_create_fixed_search_memory_tool`` instance whose ``forward`` is
-        invoked once during agent preparation.
-        """
+        """Private sharing retains the user's automatic retrieval."""
         with (
             patch(
                 'management.services.agent.preparation.compiler.search_agent_info_by_agent_id'
@@ -3246,7 +3277,8 @@ class TestCreateAgentConfig:
                 'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                'management.services.agent.preparation.compiler._create_fixed_search_memory_tool'
+                'management.services.agent.preparation.compiler._prepare_runtime_memory',
+                return_value=([], 'No relevant memories found.')
             ) as mock_search_tool,
             patch(
                 'management.services.agent.preparation.inputs.prepare_prompt_templates'
@@ -3308,7 +3340,6 @@ class TestCreateAgentConfig:
                 user_id="user_1",
                 agent_id="agent_1",
             )
-            mock_search_tool.return_value.forward = MagicMock(return_value="")
             mock_prepare_templates.return_value = {
                 "system_prompt": "populated_system_prompt"
             }
@@ -3325,17 +3356,12 @@ class TestCreateAgentConfig:
                 allow_memory_search=True,
             )
 
-            # Fixed search memory tool should have been invoked exactly once.
-            mock_search_tool.assert_called_once()
-            search_instance = mock_search_tool.return_value
-            search_instance.forward.assert_called_once_with("test query", 5)
+            mock_search_tool.assert_awaited_once()
+            assert mock_search_tool.await_args.kwargs["query"] == "test query"
 
     @pytest.mark.asyncio
     async def test_create_agent_config_memory_levels_disable_agent(self):
-        """Verify that with ``disable_agent_ids`` containing the agent id the
-        fixed search memory tool is still invoked (its level filtering is
-        now performed inside the service).
-        """
+        """The personal Agent deny list prevents automatic retrieval."""
         with (
             patch(
                 'management.services.agent.preparation.compiler.search_agent_info_by_agent_id'
@@ -3356,7 +3382,8 @@ class TestCreateAgentConfig:
                 'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                'management.services.agent.preparation.compiler._create_fixed_search_memory_tool'
+                'management.services.agent.preparation.compiler._prepare_runtime_memory',
+                return_value=([], 'No relevant memories found.')
             ) as mock_search_tool,
             patch(
                 'management.services.agent.preparation.inputs.prepare_prompt_templates'
@@ -3418,7 +3445,6 @@ class TestCreateAgentConfig:
                 user_id="user_1",
                 agent_id="agent_1",
             )
-            mock_search_tool.return_value.forward = MagicMock(return_value="")
             mock_prepare_templates.return_value = {
                 "system_prompt": "populated_system_prompt"
             }
@@ -3435,16 +3461,11 @@ class TestCreateAgentConfig:
                 allow_memory_search=True,
             )
 
-            mock_search_tool.assert_called_once()
-            search_instance = mock_search_tool.return_value
-            search_instance.forward.assert_called_once_with("test query", 5)
+            mock_search_tool.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_create_agent_config_memory_levels_disable_user_agent(self):
-        """Verify that with ``disable_user_agent_ids`` containing the agent id
-        the fixed search memory tool is still invoked (per-level disable
-        checks are now performed inside the service).
-        """
+        """The personal Agent deny list prevents automatic retrieval."""
         with (
             patch(
                 'management.services.agent.preparation.compiler.search_agent_info_by_agent_id'
@@ -3465,7 +3486,8 @@ class TestCreateAgentConfig:
                 'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                'management.services.agent.preparation.compiler._create_fixed_search_memory_tool'
+                'management.services.agent.preparation.compiler._prepare_runtime_memory',
+                return_value=([], 'No relevant memories found.')
             ) as mock_search_tool,
             patch(
                 'management.services.agent.preparation.inputs.prepare_prompt_templates'
@@ -3527,7 +3549,6 @@ class TestCreateAgentConfig:
                 user_id="user_1",
                 agent_id="agent_1",
             )
-            mock_search_tool.return_value.forward = MagicMock(return_value="")
             mock_prepare_templates.return_value = {
                 "system_prompt": "populated_system_prompt"
             }
@@ -3544,9 +3565,7 @@ class TestCreateAgentConfig:
                 allow_memory_search=True,
             )
 
-            mock_search_tool.assert_called_once()
-            search_instance = mock_search_tool.return_value
-            search_instance.forward.assert_called_once_with("test query", 5)
+            mock_search_tool.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_create_agent_config_with_knowledge_base_summary_filtering(self):
@@ -4072,7 +4091,7 @@ class TestCreateAgentConfig:
 
             # Create a tool that raises exception when accessing class_name
             mock_tool = MagicMock()
-            type(mock_tool).class_name = PropertyMock(side_effect=Exception("Test Error"))
+            type(mock_tool).class_name = PropertyMock(side_effect=["KnowledgeBaseSearchTool", Exception("Test Error")])
             mock_create_tools.return_value = [mock_tool]
 
             mock_get_template.return_value = {
@@ -4223,9 +4242,9 @@ class TestCreateModelConfigList:
         mock_model_config.reset_mock()
         monkeypatch.setattr("infrastructure.agent_model_config.ModelConfig", mock_model_config)
 
-        with patch('management.services.model.run_bindings.get_model_records') as mock_get_records, \
-                patch('management.services.model.run_bindings.tenant_config_manager') as mock_manager, \
-                patch('management.services.model.run_bindings.get_model_name_from_config') as mock_get_model_name, \
+        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
+                patch('infrastructure.agent_model_catalog.get_model_name_from_config') as mock_get_model_name, \
                 patch('infrastructure.agent_model_config.add_repo_to_name') as mock_add_repo:
 
             # Mock database records
@@ -4247,7 +4266,7 @@ class TestCreateModelConfigList:
             ]
 
             # Mock tenant config for main_model and sub_model
-            mock_manager.get_model_config.return_value = {
+            mock_manager.return_value = {
                 "api_key": "main_key",
                 "model_name": "main_model",
                 "base_url": "http://main.url"
@@ -4266,8 +4285,7 @@ class TestCreateModelConfigList:
             mock_get_records.assert_called_once_with({"model_type": "llm"}, "tenant_1")
 
             # Verify tenant_config_manager was called for default models
-            mock_manager.get_model_config.assert_called_once_with(
-                key=MODEL_CONFIG_MAPPING["llm"], tenant_id="tenant_1")
+            mock_manager.assert_called_once_with("tenant_1", "llm")
 
             # Verify ModelConfig was called 4 times
             assert mock_model_config.call_count == 4
@@ -4305,8 +4323,8 @@ class TestCreateModelConfigList:
         mock_model_config.reset_mock()
         monkeypatch.setattr("infrastructure.agent_model_config.ModelConfig", mock_model_config)
         capability = {"status": "supported", "levels": ["low", "high"], "default": "high"}
-        with patch('management.services.model.run_bindings.get_model_records') as records, \
-                patch('management.services.model.run_bindings.tenant_config_manager') as manager, \
+        with patch('infrastructure.agent_model_catalog.get_model_records') as records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as manager, \
                 patch('infrastructure.agent_model_config.get_model_name_from_config', return_value="default"), \
                 patch('infrastructure.agent_model_config.add_repo_to_name', return_value="openai/o3"), \
                 patch('infrastructure.agent_model_config._resolve_reasoning_capability', return_value=capability):
@@ -4319,7 +4337,7 @@ class TestCreateModelConfigList:
                 "model_factory": "openai",
                 "extra_params": {"enable_thinking": True, "reasoning_effort": "low"},
             }]
-            manager.get_model_config.return_value = {
+            manager.return_value = {
                 "api_key": "key",
                 "model_name": "default",
                 "base_url": "https://api.openai.com/v1",
@@ -4338,15 +4356,15 @@ class TestCreateModelConfigList:
         # Reset mock call count before test
         mock_model_config.reset_mock()
 
-        with patch('management.services.model.run_bindings.get_model_records') as mock_get_records, \
-                patch('management.services.model.run_bindings.tenant_config_manager') as mock_manager, \
+        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
                 patch('infrastructure.agent_model_config.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
 
             # Mock tenant config for main_model and sub_model
-            mock_manager.get_model_config.return_value = {
+            mock_manager.return_value = {
                 "api_key": "main_key",
                 "model_name": "main_model",
                 "base_url": "http://main.url"
@@ -4373,15 +4391,15 @@ class TestCreateModelConfigList:
         # Reset mock call count before test
         mock_model_config.reset_mock()
 
-        with patch('management.services.model.run_bindings.get_model_records') as mock_get_records, \
-                patch('management.services.model.run_bindings.tenant_config_manager') as mock_manager, \
+        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
                 patch('infrastructure.agent_model_config.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
 
             # Mock tenant config without model_name
-            mock_manager.get_model_config.return_value = {
+            mock_manager.return_value = {
                 "api_key": "main_key",
                 "base_url": "http://main.url"
                 # No model_name field
@@ -4625,6 +4643,51 @@ def test_runtime_rejects_unavailable_bound_mcp_server(records):
         mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
 
 
+@pytest.mark.parametrize(("records", "usage", "match"), [
+    (
+        [
+            {"mcp_id": 7, "mcp_name": "fixture", "mcp_server": "https://fixture.invalid/mcp",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+            {"mcp_id": 9, "mcp_name": "fixture-clone", "mcp_server": "https://fixture.invalid/mcp",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+        ],
+        "fixture",
+        r"'fixture-clone' \(id 9\)",
+    ),
+    (
+        [
+            {"mcp_id": 7, "mcp_name": "fixture", "mcp_server": "",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+        ],
+        "fixture",
+        "without a server URL",
+    ),
+])
+def test_runtime_reports_self_describing_mcp_endpoint_ambiguity(records, usage, match):
+    # Regression: the ambiguity guard used to raise a bare "Ambiguous MCP
+    # endpoint" ValueError; each failure mode now names the offending
+    # registration so operators can locate and delete the duplicate record.
+    with pytest.raises(ValueError, match=match) as excinfo:
+        mcp_execution.select_mcp_server(records, usage, "tenant-a")
+    # The guard re-runs when the Runtime re-resolves prepared runs, so the
+    # message lands verbatim in run-failure logs: it must not carry server
+    # URLs, whose query parameters may embed credentials.
+    assert "fixture.invalid" not in str(excinfo.value)
+
+
+def test_runtime_rejects_third_party_registration_pointing_at_local_endpoint(monkeypatch):
+    monkeypatch.setattr(mcp_execution.environment, "LOCAL_MCP_SERVER", "http://local-mcp.invalid")
+    records = [{
+        "mcp_id": 7, "mcp_name": "fixture",
+        "mcp_server": mcp_execution.get_tenant_local_mcp_server("tenant-a"),
+        "enabled": True, "authorization_token": None, "custom_headers": None,
+    }]
+
+    with pytest.raises(ValueError, match="points at the local MCP endpoint") as excinfo:
+        mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
+    assert "local-mcp.invalid" not in str(excinfo.value)
+
+
 class TestJoinMinioFileDescriptionToQuery:
     """Tests for the join_minio_file_description_to_query function"""
 
@@ -4783,29 +4846,31 @@ class TestJoinMinioFileDescriptionToQuery:
             assert f"file_{i}.pdf" not in result
 
     @pytest.mark.asyncio
-    async def test_join_minio_file_description_to_query_max_chars(self):
-        """Test that file descriptions are truncated when exceeding max_chars limit"""
-        # Each file description is roughly 72 chars
-        # With prefix (~56) and suffix (~100), fixed overhead is ~156 chars
-        # Setting max_chars=100 should prevent ANY file from being included
-        # (since even one file needs ~72 + 156 = 228 chars)
+    @pytest.mark.parametrize("query", ["Describe the images.", "q" * 11000], ids=["short-query", "long-query"])
+    async def test_join_minio_file_description_to_query_preserves_long_input(self, query):
+        names = [f"image-{index}.png" for index in range(16)] + ["image-9070.png"]
         minio_files = [
-            {"url": f"/nexent/file_{i}.pdf", "name": f"file_{i}.pdf"}
-            for i in range(10)
+            {"name": name, "object_name": f"attachments/actor/{name}",
+             "presigned_url": f"https://gateway.invalid/nb/v1/file/fetch?file={name}&signature={'x' * 800}"}
+            for name in names
         ]
-        query = "test query"
 
-        # Very small limit - should result in no files being included
-        result = await join_minio_file_description_to_query(minio_files, query, max_chars=100)
-        assert result == "test query"
+        result = await join_minio_file_description_to_query(minio_files, query)
 
-        # Reasonable limit - should include some files
-        # With 500 chars, we can fit: 500 - 156 = 344 available chars
-        # Each file is ~72 chars, so we can fit ~4 files
-        result = await join_minio_file_description_to_query(minio_files, query, max_chars=500)
-        # Should include at least some files but not all 10
-        assert "file_0.pdf" in result
-        assert result.count("File name:") < 10
+        assert result.endswith(query)
+        assert result.count("File name:") == 17
+        assert all(f"File name: {file['name']}" in result and file["presigned_url"] in result for file in minio_files)
+
+    @pytest.mark.asyncio
+    async def test_join_minio_file_description_to_query_keeps_default_file_limit(self):
+        minio_files = [
+            {"name": f"image-{index:03}.png", "object_name": f"attachments/actor/{index:03}.png"}
+            for index in range(51)
+        ]
+        result = await join_minio_file_description_to_query(minio_files, "Describe the images.")
+        assert result.count("File name:") == 50
+        assert "File name: image-049.png" in result
+        assert "File name: image-050.png" not in result
 
     @pytest.mark.asyncio
     async def test_join_minio_file_description_to_query_current_files_priority(self):
@@ -4920,33 +4985,30 @@ class TestAdditionalAgentInfoCoverage:
         with pytest.raises(ValidationError, match="must be an object"):
             _normalize_tool_params_request("not-an-object")
 
-    def test_resolve_input_budget_uses_legacy_fallback_for_unknown_capacity(self):
+    def test_resolve_input_budget_rejects_unknown_capacity_without_fixed_fallback(self):
         model_budget._CAPACITY_WARNING_EMITTED.clear()
-        with patch(
-            'management.services.model.run_budget.resolve_capacity',
-            side_effect=MockProviderCapabilityUnknown("unknown provider"),
-        ), patch('management.services.model.run_budget.logger') as mock_logger:
-            result = _resolve_input_budget({"model_id": 7, "model_name": "unknown"})
-
-        assert result == (32768, None, None)
+        with patch('infrastructure.agent_run_budget.resolve_capacity',
+                   side_effect=MockProviderCapabilityUnknown("unknown provider")), \
+                patch('infrastructure.agent_run_budget.logger') as mock_logger:
+            with pytest.raises(MockProviderCapabilityUnknown):
+                _resolve_input_budget({"model_id": 7, "model_name": "unknown"})
         mock_logger.warning.assert_called_once()
 
-    def test_resolve_context_budget_returns_none_for_uncertain_basis(self):
+    def test_resolve_context_budget_propagates_capacity_errors(self):
         capacity = MockModelCapacitySnapshot(model_name="legacy-model")
         calculator = MagicMock()
         calculator.calculate_context_budget.side_effect = MockUncertaintyReserveBasisUnknown("missing context")
         with patch(
-            'management.services.model.run_budget.ContextBudgetCalculator',
+            'infrastructure.agent_run_budget.ContextBudgetCalculator',
             return_value=calculator,
         ):
-            result = _resolve_context_budget(
-                capacity_snapshot=capacity,
-                tenant_id="tenant-1",
-                agent_requested_output_tokens=None,
-                request_requested_output_tokens=512,
-            )
-
-        assert result is None
+            with pytest.raises(MockUncertaintyReserveBasisUnknown, match="missing context"):
+                _resolve_context_budget(
+                    capacity_snapshot=capacity,
+                    tenant_id="tenant-1",
+                    agent_requested_output_tokens=None,
+                    request_requested_output_tokens=512,
+                )
 
     def test_inject_plan_tools_adds_tools_once(self):
         tools = []
@@ -6925,7 +6987,10 @@ class TestCreateAgentConfigMemoryBuildFailure:
                 tool.name for tool in mock_agent_config.call_args.kwargs["tools"]
             ]
             assert "store_memory" not in tool_names
-            mock_search_tool.return_value.forward.assert_called_once_with("query", 5)
+            assert any(
+                "Vector memory unavailable" in event["content"]
+                for event in mock_agent_config.call_args.kwargs["pre_run_tool_events"]
+            )
 
 
 class TestCreateAgentConfigMemoryContextServiceFailure:
@@ -7061,7 +7126,8 @@ class TestCreateAgentConfigMemoryProviderResults:
             tools = mock_agent_config.call_args.kwargs["tools"]
             store_tool = next(tool for tool in tools if tool.name == "store_memory")
             assert store_tool.metadata["memory_service"] is memory_service
-            mock_search_tool.return_value.forward.assert_called_once_with("query", 5)
+            memory_context_service.build_context.assert_awaited_once()
+            assert memory_context_service.build_context.await_args.kwargs["layers"] == ["tenant", "user"]
 
     @pytest.mark.asyncio
     async def test_none_memory_providers_skip_store_and_presearch(self):
@@ -7529,13 +7595,12 @@ def test_saved_outlet_window_and_request_default_control_capacity_without_agent_
              "profile_schema_version": 1, "context_window_tokens": 200000,
              "max_input_tokens": 180000, "max_output_tokens": 32000,
              "default_max_output_tokens": 2048}
-    snapshot = MockModelCapacitySnapshot(context_window_tokens=200000, provider_input_limit_tokens=180000)
-    with patch("management.services.model.run_budget.resolve_capacity", return_value=snapshot) as resolver:
+    snapshot = MockModelCapacitySnapshot(context_window_tokens=200000, provider_input_limit_tokens=200000)
+    with patch("infrastructure.agent_run_budget.resolve_capacity", return_value=snapshot) as resolver:
         budget, monitoring, actual = _resolve_input_budget(model)
-    assert actual is snapshot and budget == 180000
+    assert actual is snapshot and budget == 200000
     assert resolver.call_args.kwargs["operator_overrides"] == {
-        "context_window_tokens": 200000, "max_input_tokens": 180000,
-        "max_output_tokens": 32000, "default_output_reserve_tokens": 2048}
+        "context_window_tokens": 200000, "max_output_tokens": 32000}
     assert model["context_window_tokens"] == 200000
     assert monitoring["context_window_tokens"] == 200000
 
@@ -7562,3 +7627,129 @@ class TestDeepSeekRuntimeLanguage:
             assert "max_content_chars" not in actual
             assert actual["only_high_quality"] is True
             assert params["language"] == "zh"
+
+
+@pytest.fixture
+def recursive_memory_compiler(monkeypatch):
+    compiler = preparation_compiler
+    real_create = compiler.create_agent_config
+    monkeypatch.setattr(compiler, 'search_agent_info_by_agent_id', lambda **kw: {
+        'name': str(kw['agent_id']), 'description': '', 'prompt': '', 'model_ids': [],
+    })
+    monkeypatch.setattr(compiler, 'query_sub_agent_relations', lambda **kw: (
+        [{'selected_agent_id': 2, 'selected_agent_version_no': 0}] if kw['main_agent_id'] == 1 else []
+    ))
+    monkeypatch.setattr(compiler, 'resolve_sub_agent_version_no', lambda **kw: 0)
+    monkeypatch.setattr(compiler, '_get_external_a2a_agents', lambda *_: [])
+    monkeypatch.setattr(compiler, 'create_tool_config_list', AsyncMock(return_value=[]))
+    monkeypatch.setattr(compiler, '_get_skills_for_template', lambda *_, **kw: [])
+    monkeypatch.setattr(compiler, '_get_skill_script_tools', lambda *_, **kw: [])
+    monkeypatch.setattr(compiler, '_select_agent_model_id', lambda *_: None)
+    monkeypatch.setattr(compiler, '_resolve_context_budget', lambda **kw: None)
+    monkeypatch.setattr(compiler, '_resolve_input_budget', lambda *_: (2000, None, None))
+    monkeypatch.setattr(compiler, '_build_effective_knowledge_base_summary', lambda *_, **kw: ([], []))
+    monkeypatch.setattr(compiler, 'build_context_inputs', lambda **kw: [])
+    monkeypatch.setattr(compiler, 'build_agent_context_policy', Mock())
+    monkeypatch.setattr(compiler, 'resolve_policy', Mock())
+    monkeypatch.setattr(compiler, 'build_context_manager_config', Mock())
+    monkeypatch.setattr(compiler, 'AgentConfig', lambda **kw: types.SimpleNamespace(**kw))
+    monkeypatch.setattr(compiler, '_build_runtime_store_tool', lambda *_, **kw: types.SimpleNamespace(name='store_memory'))
+    async def policy(_label, callback, *args, **kw):
+        return callback(*args)
+    monkeypatch.setattr(compiler, 'optional_memory_io', policy)
+    return compiler, real_create
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mounted', [False, True])
+@pytest.mark.parametrize('disabled,call_enabled', [([1], True), ([2], True), ([], False), ([1, 2], True), (None, True)])
+async def test_recursive_agent_memory_switch_is_local(recursive_memory_compiler, monkeypatch, disabled, call_enabled, mounted):
+    compiler, create = recursive_memory_compiler
+    personal_enabled = disabled is not None
+    disabled = disabled or []
+    context = Mock(user_config=Mock(memory_switch=personal_enabled, external_provider_top_k=5,
+                                   disable_agent_ids=[str(x) for x in disabled], disable_user_agent_ids=[]))
+    monkeypatch.setattr(compiler, 'build_memory_context', lambda *_: context)
+    prepare = AsyncMock(return_value=([], 'No relevant memories found.'))
+    monkeypatch.setattr(compiler, '_prepare_runtime_memory', prepare)
+    kwargs = {}
+    if mounted:
+        monkeypatch.setattr(compiler, 'query_sub_agent_relations', lambda **kw: [])
+        kwargs['runtime_sub_agent_mounts'] = [{'agent_id': 2, 'version_no': 0}]
+    root = await create(1, 't', 'u', 'en', 'query', allow_memory_search=call_enabled, **kwargs)
+    for agent_id, agent in zip([1, 2], [root, *root.worker_agents]):
+        enabled = call_enabled and personal_enabled and agent_id not in disabled
+        assert any(t.name == 'store_memory' for t in agent.tools) is enabled
+    assert {int(c.kwargs['agent_id']) for c in prepare.await_args_list} == (
+        {1, 2} - set(disabled) if call_enabled and personal_enabled else set()
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure', [None, 'error', 'cancel'])
+async def test_parent_memory_starts_before_child_and_is_cleaned_up(recursive_memory_compiler, monkeypatch, failure):
+    compiler, create = recursive_memory_compiler
+    root_started, root_finished = asyncio.Event(), asyncio.Event()
+    context = Mock(user_config=Mock(memory_switch=True, external_provider_top_k=5,
+                                   disable_agent_ids=[], disable_user_agent_ids=[]))
+    monkeypatch.setattr(compiler, 'build_memory_context', lambda *_: context)
+    async def prepare(**kw):
+        if kw['agent_id'] == '1':
+            root_started.set()
+            try:
+                if failure:
+                    await asyncio.Future()
+                return [{'memory': 'healthy parent fact', 'memory_level': 'user'}], None
+            finally:
+                root_finished.set()
+        await asyncio.wait_for(root_started.wait(), .15)
+        if failure == 'error':
+            raise ValueError('child compile failed')
+        if failure == 'cancel':
+            raise asyncio.CancelledError()
+        return [], None
+    monkeypatch.setattr(compiler, '_prepare_runtime_memory', prepare)
+    contexts = Mock(return_value=[])
+    monkeypatch.setattr(compiler, 'build_context_inputs', contexts)
+    if failure:
+        with pytest.raises(ValueError if failure == 'error' else asyncio.CancelledError):
+            await create(1, 't', 'u', 'en', 'query')
+        assert root_finished.is_set()
+    else:
+        await create(1, 't', 'u', 'en', 'query')
+        assert contexts.call_args.kwargs['long_term_memory_items'][0]['memory'] == 'healthy parent fact'
+
+
+@pytest.fixture(autouse=True)
+def default_tenant_memory_policy(monkeypatch):
+    monkeypatch.setattr(preparation_compiler, "tenant_memory_enabled", lambda _tenant_id: True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('tenant,personal,parent,child', [
+    (True, True, True, True), (False, True, True, True),
+    (True, False, True, True), (True, True, False, True),
+    (True, True, True, False), (True, True, False, False),
+])
+async def test_saved_agent_memory_switch_is_independent_for_children(
+    recursive_memory_compiler, monkeypatch, tenant, personal, parent, child,
+):
+    compiler, create = recursive_memory_compiler
+    monkeypatch.setattr(compiler, 'search_agent_info_by_agent_id', lambda **kw: {
+        'name': str(kw['agent_id']), 'description': '', 'prompt': '', 'model_ids': [],
+        'enable_memory': parent if kw['agent_id'] == 1 else child,
+    })
+    monkeypatch.setattr(compiler, 'tenant_memory_enabled', lambda _: tenant)
+    context = Mock(user_config=Mock(memory_switch=personal, external_provider_top_k=5,
+                                   disable_agent_ids=[], disable_user_agent_ids=[]))
+    monkeypatch.setattr(compiler, 'build_memory_context', lambda *_: context)
+    prepare = AsyncMock(return_value=([], 'No relevant memories found.'))
+    monkeypatch.setattr(compiler, '_prepare_runtime_memory', prepare)
+    root = await create(1, 't', 'u', 'en', 'query')
+    for agent, setting in zip([root, *root.worker_agents], [parent, child]):
+        enabled = tenant and personal and setting
+        assert agent.automatic_memory_enabled is enabled
+        assert any(tool.name == 'store_memory' for tool in agent.tools) is enabled
+    assert {int(call.kwargs['agent_id']) for call in prepare.await_args_list} == {
+        agent_id for agent_id, setting in [(1, parent), (2, child)] if tenant and personal and setting
+    }

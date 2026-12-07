@@ -2,14 +2,58 @@
 """Translate Jiuwen facts to public observations and one explicit run result."""
 
 import json
+import logging
 import threading
 import time
 import uuid
 
 from nexent.core.agents.contracts.output import RunResult, StepObservation
-from nexent.core.agents.cores.jiuwen.errors import protocol_error, public_error
+from nexent.core.agents.cores.jiuwen.errors import JiuwenExecutionError, protocol_error, public_error
 from nexent.core.agents.output.answer import AnswerBoundaryError, PublicTextFilter, normalize_public_answer
 from nexent.core.utils.observer import ProcessType
+
+logger = logging.getLogger(__name__)
+_RUNNER_STOP_REASONS = {"MaxOuterRounds": "runner_round_limit", "NoProgressAnswerEvaluator": "runner_no_progress"}
+_RUNNER_ERROR_REASONS = {
+    "completion_timeout": "runner_completion_timeout",
+    "no LoopCoordinator": "runner_task_loop_unavailable",
+    "task_manager is None": "runner_task_loop_unavailable",
+}
+
+
+def _matches_schema_defaults(provided, executed, schema=None, *, allow_defaults=True):
+    """Compare without coercion, allowing only declared LocalFunction defaults.
+
+    Jiuwen's SchemaUtils materializes non-required fields as None when their
+    schema has no explicit default. Nested object/array payloads are not
+    materialized by its tool-card formatter and must retain exact values.
+    This comparison never changes execution inputs or original arguments.
+    """
+    if type(provided) is not type(executed):
+        return False
+    schema = schema if isinstance(schema, dict) else {}
+    if isinstance(provided, dict):
+        properties = schema.get("properties", {})
+        required = schema.get("required", [])
+        if not isinstance(properties, dict) or not isinstance(required, list):
+            return False
+        if any(key not in provided for key in required) or not provided.keys() <= executed.keys():
+            return False
+        for key, value in provided.items():
+            if not _matches_schema_defaults(value, executed[key], properties.get(key), allow_defaults=False):
+                return False
+        for key in executed.keys() - provided.keys():
+            declaration = properties.get(key)
+            if not allow_defaults or key in required or not isinstance(declaration, dict):
+                return False
+            if not _matches_schema_defaults(declaration.get("default"), executed[key]):
+                return False
+        return True
+    if isinstance(provided, list):
+        return len(provided) == len(executed) and all(
+            _matches_schema_defaults(left, right, schema.get("items"), allow_defaults=False)
+            for left, right in zip(provided, executed))
+    return provided == executed
 
 
 class JiuwenEventAdapter:
@@ -22,8 +66,11 @@ class JiuwenEventAdapter:
         self.resource_error = None
         self.blocks = []
         self.calls = []
+        self.local_tool_schemas = {}
+        self._call_history = {}
         self.sequence = 0
         self.step_number = 0
+        self.model_request_id = None
         self._lock = threading.RLock()
         self.capacity_provider = capacity_provider
         self.artifact_output = False
@@ -47,6 +94,7 @@ class JiuwenEventAdapter:
         if self.final_answer is not None:
             raise RuntimeError("Model step after Runner terminal")
         self.step_number += 1
+        self.model_request_id = getattr(request, "request_id", None)
         self.output(ProcessType.STEP_COUNT, str(self.step_number), step_number=self.step_number)
         self.blocks.append({"id": uuid.uuid4().hex, "text": "", "reasoning": "", "started": time.monotonic(),
                             "filters": {"text": PublicTextFilter(), "reasoning": PublicTextFilter()},
@@ -77,7 +125,14 @@ class JiuwenEventAdapter:
                 if key not in block["received"] and text:
                     self._model_text(block, key, text, kind)
             block["observed"] = True
-            self.calls.extend(message.tool_calls)
+            self.calls = list(message.tool_calls)
+            self._call_history.clear()
+            for index, call in enumerate(message.tool_calls):
+                self._call_history[call.provider_call_id] = {
+                    "source_protocol": "model_native_fc", "call_group_id": block["id"],
+                    "call_index": index, "call_count": len(message.tool_calls),
+                    "raw_arguments": call.raw_arguments,
+                }
             observation = StepObservation(turn_id=self.turn_id, block_id=block["id"],
                 step_number=self.step_number, duration=max(0, time.monotonic() - block["started"]),
                 usage=message.usage, finish_reason=message.finish_reason, context_capacity=self._capacity())
@@ -103,21 +158,34 @@ class JiuwenEventAdapter:
                     phase="intermediate")
         self.last_error = None
 
-    def tool_call(self, name, arguments, call_id):
-        provider_id = None
+    def tool_call(self, name, arguments, call_id, *, parent_call_id=None, provider_call_id=None):
+        provider_id = provider_call_id
+        metadata = {}
         with self._lock:
-            for index, call in enumerate(self.calls):
-                if call.name == name and call.parsed_arguments == arguments:
-                    provider_id = self.calls.pop(index).provider_call_id
-                    break
+            matches = []
+            if provider_id is not None:
+                matches = [index for index, call in enumerate(self.calls)
+                           if call.name == name and call.provider_call_id == provider_id]
+            elif parent_call_id is None:
+                matches = [index for index, call in enumerate(self.calls)
+                           if call.name == name and call.parsed_arguments == arguments]
+                if not matches and name in self.local_tool_schemas:
+                    matches = [index for index, call in enumerate(self.calls) if call.name == name
+                               and _matches_schema_defaults(call.parsed_arguments, arguments,
+                                                            self.local_tool_schemas[name])]
+            if len(matches) == 1:
+                provider_id = self.calls.pop(matches[0]).provider_call_id
+                metadata = self._call_history.pop(provider_id, {})
             self.output(ProcessType.TOOL, "", local_call_id=call_id, provider_call_id=provider_id,
                         tool_call_id=call_id, tool_name=name, tool_arguments=arguments,
-                        raw_arguments=json.dumps(arguments, ensure_ascii=False))
+                        parent_call_id=parent_call_id,
+                        **{"raw_arguments": json.dumps(arguments, ensure_ascii=False), **metadata})
         return provider_id
 
-    def tool_result(self, call_id, provider_id, result, is_error=False, error=None):
+    def tool_result(self, call_id, provider_id, result, is_error=False, error=None, *, parent_call_id=None):
         self.output(ProcessType.TOOL_RESULT, str(result), local_call_id=call_id,
-                    tool_call_id=call_id, provider_call_id=provider_id, result=str(result), is_error=is_error,
+                    tool_call_id=call_id, provider_call_id=provider_id, parent_call_id=parent_call_id,
+                    result=str(result), is_error=is_error,
                     **({"error_code": error.category, "retryable": error.retryable} if error else {}))
 
     def emit(self, chunk):
@@ -128,11 +196,22 @@ class JiuwenEventAdapter:
             if self.final_answer is not None:
                 self.last_error = self.error("JIUWEN_DUPLICATE_TERMINAL")
                 raise RuntimeError("Jiuwen emitted multiple terminal answers")
-            if not isinstance(payload, dict) or payload.get("result_type") == "error":
-                raise RuntimeError("Jiuwen agent execution failed")
+            if not isinstance(payload, dict):
+                raise JiuwenExecutionError("runner_invalid_answer")
+            if payload.get("result_type") == "error":
+                stop_reason = payload.get("stop_reason")
+                reason = _RUNNER_STOP_REASONS.get(stop_reason) if isinstance(stop_reason, str) else None
+                error = payload.get("error")
+                if reason is None and isinstance(error, str):
+                    reason = _RUNNER_ERROR_REASONS.get(error)
+                if reason is None and payload.get("output") == "Max iterations reached without completion":
+                    reason = "runner_round_limit"
+                raise JiuwenExecutionError(reason or "runner_error_result")
             output = payload.get("output")
-            if not isinstance(output, str) or not output.strip():
-                raise RuntimeError("Jiuwen returned no final answer")
+            if not isinstance(output, str):
+                raise JiuwenExecutionError("runner_invalid_answer")
+            if not output.strip():
+                raise JiuwenExecutionError("runner_empty_answer")
             try:
                 self.final_answer = output if self.artifact_output else normalize_public_answer(output)
             except AnswerBoundaryError:
@@ -142,8 +221,8 @@ class JiuwenEventAdapter:
             self.observer.add_message(self.agent_name, ProcessType.TOKEN_COUNT, json.dumps(payload))
         # ModelService owns ordered content/reasoning; native llm_output would duplicate it.
 
-    def error(self, category):
-        return protocol_error(category, request_id=self.turn_id, lang=getattr(self.observer, "lang", "en"))
+    def error(self, category, *, reason=None):
+        return protocol_error(category, request_id=self.turn_id, lang=getattr(self.observer, "lang", "en"), reason=reason)
 
     def finish(self, status="completed", error=None):
         if self.result is not None:
@@ -154,7 +233,14 @@ class JiuwenEventAdapter:
         if error is not None and status == "completed":
             status = "failed"
         if status == "failed" and error is None:
-            error = self.resource_error or self.error("JIUWEN_EXECUTION_FAILED")
+            error = self.resource_error
+            if error is None:
+                error = self.error("JIUWEN_EXECUTION_FAILED", reason="execution_result_missing")
+                logger.error(
+                    "event=jiuwen_run_failed phase=finalization category=%s reason=%s request_id=%s "
+                    "turn_id=%s last_sequence=%s step=%s",
+                    error.category, error.diagnostic_code, error.request_id, self.turn_id, self.sequence, self.step_number,
+                )
         if error is not None:
             error = public_error(error, getattr(self.observer, "lang", "en"))
         final_ids = []

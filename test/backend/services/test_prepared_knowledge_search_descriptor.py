@@ -6,7 +6,7 @@ import pytest
 
 from contracts.agentos import KnowledgeSearchBinding
 from contracts.errors.exceptions import ValidationError
-from management.services.agent.preparation import knowledge_search as service
+from infrastructure import agent_preparation_knowledge as service
 from nexent.core.agents.contracts.config import ToolConfig
 
 
@@ -24,7 +24,7 @@ def search(mocker):
     mocker.patch.object(service, "get_model_by_model_id", return_value={"model_id": 11, "model_type": "embedding"})
     mocker.patch.object(service, "model_record_revision", side_effect=lambda record: f"revision-{record['model_id']}")
     mocker.patch.object(service, "find_named_rerank_record", side_effect=RuntimeError("catalog unavailable"))
-    mocker.patch.object(service.tenant_config_manager, "get_model_config", return_value={"model_type": "chat"})
+    mocker.patch.object(service, "get_bound_model", return_value={"model_type": "chat"})
     return tool, row
 
 

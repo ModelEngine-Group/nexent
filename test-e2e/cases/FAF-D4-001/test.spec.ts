@@ -8,6 +8,7 @@ import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario"
 import { loginCurrent } from "../../infra/automation/d4/runner/sessions";
 import { ChatPage } from "../../infra/automation/d4/pages/chat.page";
 import { appPath } from "../../infra/automation/d4/runner/runtime-config";
+import { openControls, settings } from "../../infra/automation/d4/fixtures/model-controls";
 
 const execute = promisify(execFile);
 async function fixtures(operation: "setup" | "cleanup") {
@@ -26,7 +27,7 @@ journey("FAF-D4-001", async (context) => {
   const { page, expect, contract } = context;
   const chat = new ChatPage(page);
   const conversations: number[] = [];
-  let agents: Record<string, { name: string; display_name: string }>;
+  let agents: Record<string, { name: string; display_name: string; model_display_name: string }>;
   let currentKind = "";
   let parentConversationId = 0;
   const answer = (text: string) => chat.assistantMessages().last().locator("p").filter({ hasText: new RegExp(`^${text}$`) });
@@ -46,10 +47,17 @@ journey("FAF-D4-001", async (context) => {
   const run = async (kind: string) => {
     currentKind = kind;
     await chat.openAgent(agents[kind].display_name);
+    await chat.selectModelByDisplayName(agents[kind].model_display_name);
+    await openControls(page);
+    const thinking = settings(page).getByRole("switch");
+    await expect(thinking).toBeVisible();
+    if ((await thinking.getAttribute("aria-checked")) === "true") await thinking.click();
+    await expect(thinking).toHaveAttribute("aria-checked", "false");
+    await page.keyboard.press("Escape");
     await chat.selectMode("执行");
     await chat.startMessage("Execute the final-answer acceptance task.");
-    conversations.push(chat.currentConversationId());
-    await chat.waitForCompletion();
+    conversations.push(chat.registerOwnedConversation("FAF-D4-001"));
+    await chat.waitForCompletion(300_000, { confirmAbortedRunInHistory: true });
   };
   const expandChild = async () => {
     const group = chat.assistantMessages().last().getByRole("button", { name: "1 subagent call", exact: true });
@@ -66,11 +74,10 @@ journey("FAF-D4-001", async (context) => {
       // Record a started run even if completion failed before its step ended.
       try {
         const current = chat.currentConversationId();
-        if (!conversations.includes(current)) conversations.push(current);
+        if (!conversations.includes(current)) conversations.push(chat.registerOwnedConversation("FAF-D4-001"));
       } catch { /* no response header means no known owned conversation */ }
       if (conversations.length) await chat.captureConversationState(join(contract.caseDir, "conversation-state.json"), "FAF-");
     } finally {
-      for (const id of conversations) await chat.deleteConversationById(id);
       await fixtures("cleanup");
     }
   });

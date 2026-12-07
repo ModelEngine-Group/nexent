@@ -2,9 +2,9 @@
 
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Table, Button, message, Tag, Segmented, Tooltip } from "antd";
+import { Table, Button, message, Tag, Tooltip } from "antd";
 import {
   CheckCircle,
   CircleEllipsis,
@@ -21,23 +21,13 @@ import type { TablePaginationConfig } from "antd";
 import { FilterValue, SorterResult } from "antd/es/table/interface";
 import { useManageTenantModels } from "@/hooks/model/useManageTenantModels";
 import { useCapacityCoverage } from "@/hooks/model/useCapacityCoverage";
-import { useMonitoringData, type TimeRange } from "@/hooks/useMonitoringData";
 import { modelService } from "@/services/modelService";
 import { type ModelOption, type ModelType } from "@/types/modelConfig";
-import type { ModelMonitoringItem } from "@/types/monitoring";
 import { MODEL_TYPES } from "@/const/modelConfig";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { ModelAddDialog } from "../../../models/components/model/ModelAddDialog";
 import { ModelEditDialog } from "../../../models/components/model/ModelEditDialog";
 import ModelCapacityCoverageWidget from "./ModelCapacityCoverageWidget";
-interface UnifiedModelRow extends ModelOption {
-  request_count?: number;
-  error_rate?: number;
-  avg_duration?: number;
-  avg_ttft?: number;
-  token_generation_rate?: number;
-  total_tokens?: number;
-}
 
 export default function ModelList({
   tenantId,
@@ -65,43 +55,12 @@ export default function ModelList({
     pageSize,
   });
 
-  const {
-    models: monitoringModels,
-    loading: monitoringLoading,
-    refresh: refreshMonitoring,
-    timeRange: monitoringTimeRange,
-    setTimeRange: setMonitoringTimeRange,
-  } = useMonitoringData();
-
   const [editingModel, setEditingModel] = useState<ModelOption | null>(null);
   const [addDialogVisible, setAddDialogVisible] = useState(false);
 
   const [checkingConnectivity, setCheckingConnectivity] = useState<Set<string>>(
     new Set()
   );
-
-  const monitoringMap = useMemo(() => {
-    const map = new Map<string, ModelMonitoringItem>();
-    for (const m of monitoringModels) {
-      map.set(m.display_name, m);
-    }
-    return map;
-  }, [monitoringModels]);
-
-  const unifiedData: UnifiedModelRow[] = useMemo(() => {
-    return models.map((m) => {
-      const mon = monitoringMap.get(m.displayName);
-      return {
-        ...m,
-        request_count: mon?.request_count,
-        error_rate: mon?.error_rate,
-        avg_duration: mon?.avg_duration,
-        avg_ttft: mon?.avg_ttft,
-        token_generation_rate: mon?.token_generation_rate,
-        total_tokens: mon?.total_tokens,
-      };
-    });
-  }, [models, monitoringMap]);
 
   const openCreate = () => {
     setAddDialogVisible(true);
@@ -187,7 +146,7 @@ export default function ModelList({
   const handlePageChange = (
     pagination: TablePaginationConfig,
     _filters: Record<string, FilterValue | null>,
-    _sorter: SorterResult<UnifiedModelRow> | SorterResult<UnifiedModelRow>[]
+    _sorter: SorterResult<ModelOption> | SorterResult<ModelOption>[]
   ) => {
     const newPage = pagination.current || 1;
     const newPageSize = pagination.pageSize || 10;
@@ -195,13 +154,6 @@ export default function ModelList({
     if (newPageSize !== pageSize) {
       setPageSize(newPageSize);
     }
-  };
-
-  const getErrorRateColor = (rate: number | undefined) => {
-    if (rate === undefined) return "default";
-    if (rate < 1.5) return "#52c41a";
-    if (rate < 3) return "#faad14";
-    return "#ff4d4f";
   };
 
   const getModelTypeName = (type: ModelType) => {
@@ -232,26 +184,14 @@ export default function ModelList({
     }
   };
 
-  const TEXT_MODEL_TYPES = ["llm", "vlm", "long_context"];
-
-  const renderTextModelMetric = (
-    value: number | undefined,
-    record: UnifiedModelRow,
-    formatter: (v: number) => string
-  ) => {
-    if (!TEXT_MODEL_TYPES.includes(record.type)) return "--";
-    if (value === undefined) return "--";
-    return formatter(value);
-  };
-
-  const columns: ColumnsType<UnifiedModelRow> = [
+  const columns: ColumnsType<ModelOption> = [
     {
       title: t("common.name"),
       dataIndex: "displayName",
       key: "displayName",
       width: 180,
       ellipsis: true,
-      render: (displayName: string, record: UnifiedModelRow) => {
+      render: (displayName: string, record: ModelOption) => {
         // bareModelIds comes from /capacity-coverage which already filters
         // by CAPACITY_COVERAGE_MODEL_TYPES on the backend (llm/vlm/vlm2/vlm3).
         // The earlier `type === 'llm' || 'vlm'` guard was a duplicated
@@ -371,81 +311,9 @@ export default function ModelList({
       ),
     },
     {
-      title: t("monitoring.table.requests"),
-      dataIndex: "request_count",
-      key: "request_count",
-      width: 120,
-      sorter: (a: UnifiedModelRow, b: UnifiedModelRow) =>
-        (a.request_count ?? 0) - (b.request_count ?? 0),
-      render: (v: number | undefined) =>
-        v !== undefined ? v.toLocaleString() : "--",
-    },
-    {
-      title: t("monitoring.table.errorRate"),
-      dataIndex: "error_rate",
-      key: "error_rate",
-      width: 130,
-      sorter: (a: UnifiedModelRow, b: UnifiedModelRow) =>
-        (a.error_rate ?? 0) - (b.error_rate ?? 0),
-      render: (v: number | undefined) =>
-        v !== undefined ? (
-          <Tag color={getErrorRateColor(v)}>{v.toFixed(2)}%</Tag>
-        ) : (
-          "--"
-        ),
-    },
-    {
-      title: t("monitoring.table.avgDuration"),
-      dataIndex: "avg_duration",
-      key: "avg_duration",
-      width: 150,
-      sorter: (a: UnifiedModelRow, b: UnifiedModelRow) =>
-        (a.avg_duration ?? 0) - (b.avg_duration ?? 0),
-      render: (v: number | undefined) =>
-        v !== undefined ? `${v.toFixed(0)} ${t("monitoring.time.ms")}` : "--",
-    },
-    {
-      title: t("monitoring.table.avgTTFT"),
-      dataIndex: "avg_ttft",
-      key: "avg_ttft",
-      width: 170,
-      sorter: (a: UnifiedModelRow, b: UnifiedModelRow) =>
-        (a.avg_ttft ?? 0) - (b.avg_ttft ?? 0),
-      render: (v: number | undefined, record: UnifiedModelRow) =>
-        renderTextModelMetric(
-          v,
-          record,
-          (val) => `${val.toFixed(0)} ${t("monitoring.time.ms")}`
-        ),
-    },
-    {
-      title: t("monitoring.table.tokens"),
-      dataIndex: "total_tokens",
-      key: "total_tokens",
-      width: 110,
-      sorter: (a: UnifiedModelRow, b: UnifiedModelRow) =>
-        (a.total_tokens ?? 0) - (b.total_tokens ?? 0),
-      render: (v: number | undefined, record: UnifiedModelRow) =>
-        renderTextModelMetric(v, record, (val) => val.toLocaleString()),
-    },
-    {
-      title: t("monitoring.table.tokenGenerationRate"),
-      dataIndex: "token_generation_rate",
-      key: "token_generation_rate",
-      width: 150,
-      sorter: (a: UnifiedModelRow, b: UnifiedModelRow) =>
-        (a.token_generation_rate ?? 0) - (b.token_generation_rate ?? 0),
-      render: (v: number | undefined, record: UnifiedModelRow) =>
-        renderTextModelMetric(
-          v,
-          record,
-          (val) => `${val.toFixed(1)} ${t("monitoring.unit.tokensPerSec")}`
-        ),
-    },
-    {
       key: "actions",
       width: 120,
-      render: (_, record: UnifiedModelRow) => (
+      render: (_, record: ModelOption) => (
         <div className="flex items-center space-x-2">
           <Tooltip title={t("tenantResources.models.checkConnectivity")}>
             <Button
@@ -502,44 +370,19 @@ export default function ModelList({
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <div className="mb-4 flex shrink-0 flex-col gap-4 [&>.ant-card]:!mb-0">
         <ModelCapacityCoverageWidget />
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Segmented
-              size="small"
-              value={monitoringTimeRange}
-              onChange={(v) => setMonitoringTimeRange(v as TimeRange)}
-              options={[
-                {
-                  label: t("monitoring.dashboard.timeRange.24h"),
-                  value: "24h",
-                },
-                { label: t("monitoring.dashboard.timeRange.7d"), value: "7d" },
-                {
-                  label: t("monitoring.dashboard.timeRange.30d"),
-                  value: "30d",
-                },
-              ]}
-            />
-            <Button
-              icon={<RefreshCw className="h-3 w-3" />}
-              size="small"
-              onClick={refreshMonitoring}
-            >
-              {t("monitoring.dashboard.refresh")}
-            </Button>
-          </div>
-          {!readOnly && (
+        {!readOnly && (
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-3">
             <Button type="primary" onClick={openCreate}>
               + {t("modelConfig.button.addCustomModel")}
             </Button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       <Table
         columns={columns}
-        dataSource={unifiedData}
-        loading={isLoading || monitoringLoading}
+        dataSource={models}
+        loading={isLoading}
         rowKey="id"
         pagination={{
           current: page,
@@ -548,7 +391,7 @@ export default function ModelList({
         }}
         onChange={handlePageChange}
         scroll={{ y: "calc(100vh - 580px)" }}
-        className="min-h-0 flex-1 [&_.ant-table]:h-full [&_.ant-table-thead>tr>th]:whitespace-nowrap [&_.ant-table-thead>tr>th.ant-table-column-has-sorters_.ant-table-column-title]:mr-3 [&_.ant-table-thead>tr>th.ant-table-column-has-sorters_.ant-table-column-sorter]:shrink-0"
+        className="min-h-0 flex-1 [&_.ant-table]:h-full [&_.ant-table-thead>tr>th]:whitespace-nowrap"
       />
 
       <ModelAddDialog

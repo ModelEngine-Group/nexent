@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from infrastructure import agent_model_config
+from infrastructure import agent_model_catalog, agent_model_config
 from management.services.agent.preparation import compiler, run as run_preparation
 from management.services.model import run_bindings as model_bindings
 from test.backend.database.model_outlet_helpers import REGISTRY, profile  # noqa: F401
@@ -29,20 +29,50 @@ def test_exact_record_uses_frozen_profile_not_legacy_fields(monkeypatch):
 @pytest.mark.asyncio
 async def test_model_list_skips_failed_rows_and_restores_default_aliases(monkeypatch):
     record = {'model_id': 12, 'profile_schema_version': 1, 'tenant_id': 'tenant'}
-    monkeypatch.setattr(model_bindings, 'get_model_records', Mock(return_value=[{'model_id': 99}, record]))
+    monkeypatch.setattr(agent_model_catalog, 'get_model_records', Mock(return_value=[{'model_id': 99}, record]))
     snapshot = object()
-    monkeypatch.setattr(model_bindings, 'restore_model_snapshot', Mock(return_value=snapshot))
-    monkeypatch.setattr(model_bindings, 'create_model_config_from_record', Mock(return_value='selected'))
-    monkeypatch.setattr(model_bindings.tenant_config_manager, 'get_model_config', Mock(return_value=record))
-    monkeypatch.setattr(model_bindings, 'get_config_snapshot', Mock(return_value={'LLM_INCLUDE_LOGPROBS': False}))
+    monkeypatch.setattr(agent_model_catalog, 'restore_model_snapshot', Mock(return_value=snapshot))
+    monkeypatch.setattr(agent_model_catalog, 'create_model_config_from_record', Mock(return_value='selected'))
+    monkeypatch.setattr(agent_model_catalog, 'get_bound_model', Mock(return_value=record))
+    monkeypatch.setattr(agent_model_catalog, 'get_config_snapshot', Mock(return_value={'LLM_INCLUDE_LOGPROBS': False}))
     monkeypatch.setattr(
-        model_bindings,
+        agent_model_catalog,
         '_resolved_model_config',
         Mock(side_effect=lambda row, snap, cite_name=None, extra_body=None: cite_name),
     )
     result = await model_bindings.create_model_config_list('tenant')
     assert result == ['selected', 'main_model', 'sub_model']
-    model_bindings.create_model_config_from_record.assert_called_once_with(record)
+    agent_model_catalog.create_model_config_from_record.assert_called_once_with(record)
+
+
+def test_catalog_captures_aliases_from_the_same_version_seen_by_the_run(monkeypatch):
+    record = {"model_id": 12, "profile_schema_version": 1, "display_name": "selected", "update_time": "catalog-revision"}
+    default = {**record, "update_time": "newer-revision"}
+    monkeypatch.setattr(agent_model_catalog, "get_model_records", Mock(return_value=[record]))
+    fetch_default = Mock(return_value=default)
+    monkeypatch.setattr(agent_model_catalog, "get_bound_model", fetch_default)
+    monkeypatch.setattr(agent_model_catalog, "get_config_snapshot", Mock(return_value={}))
+    monkeypatch.setattr(agent_model_catalog, "create_model_config_from_record", Mock(return_value=SimpleNamespace(cite_name="selected")))
+    restore = Mock(return_value=object())
+    monkeypatch.setattr(agent_model_catalog, "restore_model_snapshot", restore)
+    monkeypatch.setattr(agent_model_catalog, "_resolved_model_config",
+                        lambda row, snapshot, *, cite_name, extra_body: SimpleNamespace(cite_name=cite_name))
+    versions = {}
+
+    models = agent_model_catalog.load_agent_model_catalog("tenant", versions=versions)
+
+    assert [item.cite_name for item in models] == ["selected", "main_model", "sub_model"]
+    assert versions == dict.fromkeys(["selected", "main_model", "sub_model"], (12, "catalog-revision"))
+    restore.assert_called_once_with(record, "tenant")
+    fetch_default.assert_called_once_with("tenant", "llm")
+
+
+def test_catalog_rejects_missing_tenant_before_reading_any_rows(monkeypatch):
+    read = Mock(side_effect=AssertionError("an empty tenant must not read the model catalog"))
+    monkeypatch.setattr(agent_model_catalog, "get_model_records", read)
+    with pytest.raises(ValueError, match="A tenant is required"):
+        agent_model_catalog.load_agent_model_catalog("")
+    read.assert_not_called()
 
 
 def test_root_preferences_use_original_outlet_then_agent_values_without_mutating_children(monkeypatch):
@@ -64,7 +94,7 @@ def test_root_preferences_use_original_outlet_then_agent_values_without_mutating
     merge.assert_called_once_with(original, {'top_p': 0.8}, {'temperature': 0})
     assert models == [root, child, copy] and config.model_name == 'private'
     assert child.resolved_profile is active and root.resolved_profile is active
-    assert root.model_copy.call_args.kwargs['update']['default_output_reserve_tokens'] == 256
+    assert 'default_output_reserve_tokens' not in root.model_copy.call_args.kwargs['update']
 
 
 @pytest.mark.asyncio
@@ -125,29 +155,32 @@ def test_saved_profile_preferences_work_without_original_catalog_lookup(monkeypa
     run_preparation.apply_root_model_preferences(models, config, {'12': {'temperature': 0}})
     service.merge_model_preferences.assert_called_once_with(profile, {'temperature': 0})
     assert models[-1] is copied and config.model_name == 'private'
-    assert root.model_copy.call_args.kwargs['update']['default_output_reserve_tokens'] == 512
+    assert 'default_output_reserve_tokens' not in root.model_copy.call_args.kwargs['update']
 
 
 @pytest.mark.asyncio
 async def test_failed_default_does_not_supply_legacy_aliases(monkeypatch):
     selected = {"model_id": 12, "profile_schema_version": 1}
-    monkeypatch.setattr(model_bindings, "get_model_records", Mock(return_value=[selected]))
-    monkeypatch.setattr(model_bindings, "create_model_config_from_record", Mock(return_value="selected"))
-    monkeypatch.setattr(model_bindings.tenant_config_manager, "get_model_config", Mock(return_value={"model_id": 99, "profile_schema_version": None}))
-    monkeypatch.setattr(model_bindings, "get_config_snapshot", Mock(return_value={"LLM_INCLUDE_LOGPROBS": False}))
+    monkeypatch.setattr(agent_model_catalog, "get_model_records", Mock(return_value=[selected]))
+    monkeypatch.setattr(agent_model_catalog, "create_model_config_from_record", Mock(return_value="selected"))
+    monkeypatch.setattr(agent_model_catalog, "get_bound_model", Mock(return_value={"model_id": 99, "profile_schema_version": None}))
+    monkeypatch.setattr(agent_model_catalog, "get_config_snapshot", Mock(return_value={"LLM_INCLUDE_LOGPROBS": False}))
     restore = Mock(side_effect=AssertionError("failed default must not be restored"))
-    monkeypatch.setattr(model_bindings, "restore_model_snapshot", restore)
+    monkeypatch.setattr(agent_model_catalog, "restore_model_snapshot", restore)
     assert await model_bindings.create_model_config_list("tenant") == ["selected"]
     restore.assert_not_called()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("explicit", [False, True])
-async def test_missing_selected_snapshot_raises_domain_error_during_actual_config_compilation(monkeypatch, explicit):
+@pytest.mark.parametrize("display_name,expected_name", [("厨师助手", "厨师助手"), ("  ", "agent"), (None, "agent")])
+async def test_missing_selected_snapshot_raises_domain_error_during_actual_config_compilation(
+    monkeypatch, explicit, display_name, expected_name,
+):
     from contracts.errors.exceptions import RunModelControlsError
 
     monkeypatch.setattr(compiler, "search_agent_info_by_agent_id", Mock(
-        return_value={"name": "agent", "description": "", "model_ids": [123]},
+        return_value={"name": "agent", "display_name": display_name, "description": "", "model_ids": [123]},
     ))
     monkeypatch.setattr(compiler, "query_sub_agent_relations", Mock(return_value=[]))
     monkeypatch.setattr(compiler, "_get_external_a2a_agents", Mock(return_value=[]))
@@ -167,6 +200,10 @@ async def test_missing_selected_snapshot_raises_domain_error_during_actual_confi
         )
 
     assert caught.value.code == "model_not_available"
+    assert caught.value.to_detail() == {
+        "code": "model_not_available",
+        "details": {"agent_id": 7, "agent_name": expected_name, "version_no": 0},
+    }
     if explicit:
         model_lookup.assert_not_called()
     else:

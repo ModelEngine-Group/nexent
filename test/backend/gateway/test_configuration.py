@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from gateway.configuration import GatewaySettings, load_settings
-from gateway.security.identity import IdentityError, derive_signing_key, sign_identity, verify_identity
+from gateway.identity.protocol import IdentityError, derive_signing_key, sign_identity, verify_identity
 
 
 BACKEND = Path(__file__).resolve().parents[3] / "backend"
@@ -24,6 +24,8 @@ def test_defaults_are_authenticated_and_ignore_unrelated_business_configuration(
     assert settings.auth_enabled is True
     assert settings.port == 5013
     assert settings.northbound_url == settings.management_url
+    assert settings.log_dir == ""
+    assert (settings.log_rotation_interval, settings.log_max_bytes, settings.log_backup_count) == (1, 52428800, 30)
     assert not settings.is_speed_mode
     with pytest.raises(IdentityError):
         settings.signing_key()
@@ -32,12 +34,16 @@ def test_defaults_are_authenticated_and_ignore_unrelated_business_configuration(
 def test_explicit_configuration_preserves_issuer_key_and_listener_contract():
     values = {"GATEWAY_HOST": "127.0.0.1", "GATEWAY_PORT": "5099", "GATEWAY_AUTH_ENABLED": "FALSE",
               "GATEWAY_MANAGEMENT_URL": "https://management.test/", "JWT_ISSUER": "custom-issuer",
-              "JWT_SECRET": "secret-fixture", "GATEWAY_SIGNING_SECRET": "signing-fixture", "DEPLOYMENT_VERSION": "speed"}
+              "JWT_SECRET": "secret-fixture", "GATEWAY_SIGNING_SECRET": "signing-fixture", "DEPLOYMENT_VERSION": "speed",
+              "GATEWAY_LOG_DIR": "/mnt/nexent-data/logs/gateway", "LOG_ROTATION_INTERVAL": "3",
+              "LOG_MAX_BYTES": "4096", "LOG_BACKUP_COUNT": "7"}
     settings = load_settings(values)
     assert (settings.host, settings.port, settings.auth_enabled) == ("127.0.0.1", 5099, False)
     assert settings.northbound_url == "https://management.test"
     assert settings.jwt_issuer == "custom-issuer"
     assert settings.signing_key() == "signing-fixture"
+    assert settings.log_dir == "/mnt/nexent-data/logs/gateway"
+    assert (settings.log_rotation_interval, settings.log_max_bytes, settings.log_backup_count) == (3, 4096, 7)
     assert settings.is_speed_mode
     assert "secret-fixture" not in repr(settings) and "signing-fixture" not in repr(settings)
 
@@ -46,6 +52,8 @@ def test_explicit_configuration_preserves_issuer_key_and_listener_contract():
     ("GATEWAY_PORT", "0"), ("GATEWAY_PORT", "65536"), ("GATEWAY_PORT", "1.2"),
     ("GATEWAY_AUTH_ENABLED", "yes"), ("GATEWAY_HOST", " "), ("JWT_ISSUER", ""),
     ("DEPLOYMENT_VERSION", "unknown"),
+    ("LOG_ROTATION_INTERVAL", "0"), ("LOG_ROTATION_INTERVAL", "1.5"),
+    ("LOG_MAX_BYTES", "invalid"), ("LOG_BACKUP_COUNT", "invalid"),
 ])
 def test_invalid_configuration_fails_before_startup(name, value):
     with pytest.raises(ValueError):
@@ -54,7 +62,7 @@ def test_invalid_configuration_fails_before_startup(name, value):
 
 def test_pure_protocol_has_no_implicit_key_and_derived_key_matches_backend(monkeypatch):
     from contracts.constants import environment
-    from gateway.downstream.identity import sign_identity as backend_sign, signing_key
+    from gateway.identity.downstream import sign_identity as backend_sign, signing_key
 
     identity = {"user_id": "u1", "tenant_id": "t1", "kind": "session"}
     key = derive_signing_key("master-fixture")
@@ -71,8 +79,9 @@ def test_pure_protocol_has_no_implicit_key_and_derived_key_matches_backend(monke
 
 def test_gateway_imports_only_its_package_and_declared_runtime_libraries():
     allowed = set(sys.stdlib_module_names) | {"gateway", "fastapi", "starlette", "httpx", "jwt", "websockets", "infrastructure"}
+    downstream_modules = {"downstream", "internal_tokens", "middleware"}
     for path in (BACKEND / "gateway").rglob("*.py"):
-        if path.relative_to(BACKEND / "gateway").parts[0] == "downstream":
+        if path.parent.name == "identity" and path.stem in downstream_modules:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -81,7 +90,9 @@ def test_gateway_imports_only_its_package_and_declared_runtime_libraries():
                 assert module and module.split(".")[0] in allowed, (path, module)
                 if module.startswith("infrastructure"):
                     assert module == "infrastructure.rdb.identity", (path, module)
-                assert not module.startswith("gateway.downstream"), (path, module)
+                assert module not in {f"gateway.identity.{name}" for name in downstream_modules}, (path, module)
+            if isinstance(node, ast.ImportFrom) and node.module == "gateway.identity":
+                assert not downstream_modules.intersection(item.name for item in node.names), path
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os" and node.attr in {"environ", "getenv"}:
                 assert path.name == "configuration.py", path
 
@@ -106,7 +117,7 @@ def test_only_gateway_sources_can_import_launcher_in_an_isolated_directory(tmp_p
                     output.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(entry, output)
     backend = tmp_path / "backend"
-    assert not (backend / "gateway/downstream").exists()
+    assert (backend / "gateway/identity/protocol.py").is_file()
     code = """import json,sys
 sys.path[:0] = sys.argv[1:3]
 sys.modules["bcrypt"] = None
@@ -116,7 +127,8 @@ from backend.http import gateway_service
 from gateway.configuration import load_settings
 from gateway.application import create_gateway_app
 app=create_gateway_app(settings=load_settings({'GATEWAY_AUTH_ENABLED':'false'}))
-assert not {'management','runtime','contracts','infrastructure.rdb.client','gateway.downstream','nexent','dotenv','sqlalchemy'} & sys.modules.keys()
+assert not {'management','runtime','contracts','infrastructure.rdb.client','gateway.identity.downstream',
+            'gateway.identity.middleware','gateway.identity.internal_tokens','nexent','dotenv','sqlalchemy'} & sys.modules.keys()
 print(json.dumps({'imported':True,'routes':len(app.routes)}))
 """
     env = os.environ.copy()
@@ -130,12 +142,16 @@ print(json.dumps({'imported':True,'routes':len(app.routes)}))
 def test_launcher_uses_injected_settings_and_does_not_trust_forwarded_headers(monkeypatch):
     from backend.http import gateway_service
 
-    settings = GatewaySettings(host="127.0.0.1", port=5099, jwt_secret="launcher-fixture")
+    settings = GatewaySettings(host="127.0.0.1", port=5099, jwt_secret="launcher-fixture", log_dir="/gateway-logs")
     calls = []
     monkeypatch.setattr(gateway_service, "load_settings", lambda: settings)
+    monkeypatch.setattr(gateway_service, "configure_logging", calls.append)
     monkeypatch.setattr(gateway_service.uvicorn, "run", lambda app, **kwargs: calls.append(kwargs))
     gateway_service.main()
-    assert calls == [{"host": "127.0.0.1", "port": 5099, "log_level": "info", "proxy_headers": False}]
+    assert calls == [
+        settings,
+        {"host": "127.0.0.1", "port": 5099, "log_config": None, "log_level": "info", "proxy_headers": False},
+    ]
 
 
 def test_healthcheck_uses_the_service_listener_port(monkeypatch):

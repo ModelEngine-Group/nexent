@@ -90,6 +90,29 @@ def construction(factory, mocker):
     return SimpleNamespace(factory=factory, executor=executor, core=core, cleanup=cleanup, config=config, build=build)
 
 
+@pytest.mark.parametrize("authority", ["platform", "tenant"])
+def test_smolagents_injects_nl2agent_code_protocol_only_for_the_platform_creator(construction, mocker, authority):
+    from nexent.core.agents.context import ContextItemInput, ContextItemType
+    from nexent.core.agents.cores.nl2agent_prompt import NL2AGENT_PROMPT_ID
+
+    c = construction
+    mocker.patch.object(c.factory, '_push_file_workspace_to_sandbox')
+    mocker.patch.object(c.factory, '_initialize_sandbox_workspaces')
+    context = ContextItemInput(
+        id=NL2AGENT_PROMPT_ID, type=ContextItemType.SYSTEM, source=("fixture",), content={"text": "Business rules"},
+        metadata={"authority": authority, "creator_tools": {"save_tool_name": "save_draft", "wrapper_name": "ask"}},
+    )
+
+    c.factory.create_single_agent(c.config, context_items_override=(context,))
+
+    items = c.core.call_args.kwargs["context_runtime"].items
+    protocol = next((item.content["text"] for item in items if item.id == "system:nl2agent_protocol"), None)
+    if authority == "platform":
+        assert all(marker in protocol for marker in ("<code>", "save_draft(", "<final_answer>"))
+    else:
+        assert protocol is None
+
+
 @pytest.mark.parametrize('error', [RuntimeError('warm failed'), CancelledError('cancelled')])
 def test_strict_warmup_failure_releases_acquired_executor(construction, error):
     c = construction
@@ -118,8 +141,10 @@ def test_cleanup_failure_does_not_hide_construction_failure(construction, caplog
     assert 'Failed to release sandbox resources' in caplog.text
 
 
-def test_allowed_local_fallback_clears_mappings_and_warns(construction, mocker):
+@pytest.mark.parametrize("level", [sandbox.SandboxLevel.DOCKER, sandbox.SandboxLevel.KUBERNETES])
+def test_allowed_local_fallback_clears_mappings_and_warns(construction, mocker, level):
     c = construction
+    c.factory.sandbox_config.level = level
     c.factory.sandbox_config.failure_policy = 'local'
     c.executor._nexent_backend = 'local'
     tool = Mock(name='file-tool')
@@ -162,6 +187,25 @@ def test_deferred_strict_warmup_failure_releases_executor(construction, mocker, 
     release.assert_called_once_with(c.executor, workspace_resources.logger, timeout=5.0)
     wrapper.cleanup()
     release.assert_called_once()
+
+
+def test_kubernetes_cold_path_and_cleanup_never_initialize_unavailable_backend(construction):
+    c = construction
+    c.factory.sandbox_config.level = sandbox.SandboxLevel.KUBERNETES
+    c.factory.sandbox_config.scope = sandbox.SandboxScope.SYSTEM
+    c.factory.tool_fastpath_enabled = True
+    c.factory.workspace_mapping = None
+    c.build.side_effect = sandbox.SandboxBackendUnavailableError('T02 backend unavailable')
+    c.factory.create_single_agent(c.config)
+    wrapper = c.core.call_args.kwargs['executor']
+    wrapper.send_tools({})
+    wrapper('print("cold")')
+    c.build.assert_not_called()
+    with pytest.raises(sandbox.SandboxBackendUnavailableError, match='T02'):
+        wrapper('import math')
+    assert wrapper.remote is None
+    wrapper.cleanup()
+    c.build.assert_called_once()
 
 
 def test_deferred_strict_mode_rejects_local_executor(construction, mocker):

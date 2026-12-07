@@ -72,6 +72,26 @@ def test_tools_keep_empty_arguments_errors_and_provider_association(invocation):
     assert result["provider_call_id"] == "provider" and result["is_error"]
 
 
+def test_skill_error_text_is_identical_in_live_and_restored_tool_results():
+    text = "Tool execution error: certificate verify failed\n\nstdout:\nstarting render\n"
+    events = [
+        event("tool", 1, local_call_id="call", tool_name="run_skill_script", provider_call_id="provider"),
+        event("tool_result", 2, local_call_id="call", provider_call_id="provider", result=text, is_error=True),
+        body(3),
+        terminal(4),
+    ]
+    adapter = NexentOutputAdapter()
+    live = [item for entry in events for item in adapter.push(entry) if item["type"] == "execution_logs"]
+    restored, status = normalize_nexent_history(saved(events), "completed")
+    restored_result = [item for item in restored if item["type"] == "execution_logs"]
+    assert status == "completed"
+    assert len(live) == len(restored_result) == 1
+    for result in [live[0], restored_result[0]]:
+        assert result["content"] == text
+        assert result["provider_call_id"] == "provider"
+        assert result["is_error"] is True
+
+
 @pytest.mark.parametrize("fault,expected", [("missing", "NEXENT_TERMINAL_MISSING"),
     ("duplicate", "NEXENT_OUTPUT_AFTER_TERMINAL"), ("order", "NEXENT_OUTPUT_ORDER_INVALID"),
     ("unpaired", "NEXENT_TOOL_RESULT_UNPAIRED"), ("invalid", "NEXENT_TERMINAL_INVALID")])
@@ -91,7 +111,7 @@ def test_invalid_stream_cannot_produce_final_answer(fault, expected):
         adapter.push(terminal(status="bad"))
     result = adapter.close()
     assert [e["type"] for e in result] == ["error"]
-    assert result[0]["content"] == expected
+    assert result[0].get("error_code", result[0]["content"]) == expected
 
 
 @pytest.mark.parametrize("status", ["failed", "stopped"])
@@ -131,6 +151,27 @@ def test_history_is_normalized_once_without_modifying_source_or_interpreting_lit
     assert output[0]["content"] == literal
     assert [e["type"] for e in output] == ["model_output_thinking", "step_count", "final_answer"]
     assert normalize_nexent_history(output, status) == (output, status)
+
+
+def test_compacted_native_history_matches_legacy_chunks():
+    step = event("step_count", 1, content="1", step_id="first")
+    thought = event("model_output", 2, content="Review ", block_id="work", step_id="first")
+    next_thought = {**thought, "sequence": 3, "content": "the plan"}
+    final = body(4, step_id="last")
+    result = terminal(5)
+    legacy = saved([step, thought, next_thought, final, result])
+    compacted = [legacy[0],
+                 {**legacy[1], "type": "model_output_thinking", "content": json.dumps(
+                     {**thought, "type": "model_output_thinking", "content": "Review the plan"})},
+                 {**legacy[3], "type": "model_output_thinking", "content": json.dumps(
+                     {**final, "type": "model_output_thinking"})}, legacy[-1]]
+
+    for rows in (legacy, compacted):
+        output, status = normalize_nexent_history(rows, "completed")
+        assert status == "completed"
+        assert "".join(e["content"] for e in output if e["type"] == "model_output_thinking") == "Review the plan"
+        answer = [e for e in output if e["type"] == "final_answer"]
+        assert len(answer) == 1 and answer[0]["step_id"] == "last" and answer[0]["content"] == "Answer"
 
 
 @pytest.mark.asyncio

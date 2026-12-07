@@ -19,7 +19,8 @@ def prepare_nl2skill_snapshot(
 ) -> PreparedSkillCreatorRun:
     model_scope = prepare_creator_model(request, tenant_id)
     return PreparedSkillCreatorRun(
-        mode="nl2skill", run_id=uuid4().hex, language="en" if language == "en" else "zh",
+        mode="nl2skill", run_id=getattr(request, "_creator_run_id", None) or uuid4().hex,
+        language="en" if language == "en" else "zh",
         input=build_evaluation_input(
             request.query, request.minio_files,
             [item for item in request.history or [] if item.role in {"user", "assistant"}], user_id, tenant_id,
@@ -30,11 +31,14 @@ def prepare_nl2skill_snapshot(
     )
 
 
-def create_nl2skill_stream(payload: PreparedSkillCreatorRun, user_id: str, tenant_id: str) -> AsyncIterator[str]:
+def create_nl2skill_stream(
+    payload: PreparedSkillCreatorRun, user_id: str, tenant_id: str, *, open_response=None,
+) -> AsyncIterator[str]:
     """Open the private stream only when the public response starts consuming it."""
 
     async def observer_events():
-        response = await forward_creator_run(payload, user_id, tenant_id)
+        dispatch = open_response or forward_creator_run
+        response = await dispatch(payload, user_id, tenant_id)
         async with aclosing(iter_sse_frames(response)) as frames:
             if response.status_code != 200:
                 # Enter the upstream iterator so its finally block closes the HTTP connection.

@@ -23,6 +23,10 @@ from shared.final_answers import final_answer_text
 CASE_ID = 'AGT-071'
 
 
+def memory_lookup_question(lookup):
+    return f'What is the unique answer for {lookup}? Return only that answer from memory.'
+
+
 def final_text(events):
     payloads = [event.get('data') for event in events if isinstance(event.get('data'), dict)]
     assert not any(item.get('type') == 'error' for item in payloads), 'Agent emitted a runtime error'
@@ -108,7 +112,7 @@ async def exercise_external_memory(identity, mock, api):
             provider_id = int(created.json()["provider_config_id"])
             prefix = f'/memory/providers/{provider_id}'
             # Query never contains the answer marker: echoing input cannot pass.
-            query = f'What is the unique answer for {lookup}? Return only that answer from memory.'
+            query = memory_lookup_question(lookup)
             empty = await api.post(prefix + '/test-search', json={'query': lookup, 'top_k': 10})
             assert_status(empty, 200)
             assert empty.json()['items'] == []
@@ -180,7 +184,8 @@ async def exercise_external_memory(identity, mock, api):
                 })
                 assert seeded_context, 'Local context API lost the active user memory during external failure'
                 fallback = await run_memory_agent(identity, agent_id,
-                        f'Return the unique local memory answer for {local_lookup}.', 'local-' + phase)
+                    f'Look up {local_lookup} in the supplied User Long-term Memory section. '
+                    'Return only the corresponding answer marker.', 'local-' + phase)
                 assert local_marker in fallback, 'Active local memory exists in context API, but real Agent did not return its answer'
                 write_case_evidence(CASE_ID + '-' + phase + '-receipt', {
                     'profile': 'mock', 'error_code': expected_code, 'local_fallback': True})
@@ -212,10 +217,10 @@ async def exercise_external_memory(identity, mock, api):
             })
             assert seed_found, 'Same external Provider did not recover its ingest/search path'
             assert not local_found, 'Fresh recovery lookup returned unrelated local dialogue'
-            # The query contains only the independent lookup, never its answer.
-            # This is still a real Agent/LLM call, not a fixture-supplied answer.
+            # Ask the same question as the initial lookup using a fresh key.
+            # The question never contains the answer marker.
             recovery_before = await mock.counts()
-            recovered = await run_memory_agent(identity, agent_id, recovery_lookup, 'recovery',
+            recovered = await run_memory_agent(identity, agent_id, memory_lookup_question(recovery_lookup), 'recovery',
                                                 expected_external=recovery_marker)
             recovery_after = await mock.counts()
             search_delta = recovery_after.get('search', 0) - recovery_before.get('search', 0)
@@ -229,3 +234,59 @@ async def exercise_external_memory(identity, mock, api):
             write_case_evidence(CASE_ID + '-summary', {'profile': 'mock', 'real_llm': True,
                 'initial_hit': marker in answer, 'updated_org_has_no_hit': marker not in missing,
                 'recovered_hit': recovery_marker in recovered, 'wire_counts': await mock.counts()}, secrets=(api_key,))
+
+
+            await verify_automatic_memory_switches(
+                identity, mock, api, agent_id, configured_payload={
+                    **payload,
+                    "prompt": "Return only a matching memory answer, or NOT_FOUND.",
+                },
+                lookup=recovery_lookup, answer=recovery_marker, local_marker=local_marker,
+            )
+
+
+async def verify_automatic_memory_switches(
+    identity, mock, api, agent_id, *, configured_payload, lookup, answer, local_marker,
+):
+    async def assert_search_skipped(label):
+        before = await mock.counts()
+        response = await run_memory_agent(identity, agent_id, lookup, label)
+        assert (await mock.counts()).get("search", 0) == before.get("search", 0)
+        assert answer not in response
+        existing = await api.get("/memory/long-term/user")
+        assert_status(existing, 200)
+        assert local_marker in existing.json()["version"]["content"]
+
+    tenant_route = "/memory/config/tenant-switch"
+    settings = await api.get(tenant_route)
+    assert_status(settings, 200)
+    assert settings.json() == {"enabled": True, "can_edit": True}
+    assert_status(await api.put(tenant_route, json={"enabled": False}), 200)
+    assert (await api.get(tenant_route)).json()["enabled"] is False
+    await assert_search_skipped("tenant-memory-off")
+    assert_status(await api.put(tenant_route, json={"enabled": True}), 200)
+
+    user_route = "/memory/config/set"
+    assert_status(await api.post(user_route, json={"key": "MEMORY_SWITCH", "value": False}), 200)
+    await assert_search_skipped("user-memory-off")
+    assert_status(await api.post(user_route, json={"key": "MEMORY_SWITCH", "value": True}), 200)
+
+    deny_route = "/memory/config/disable_agent"
+    assert_status(await api.post(deny_route, json={"agent_id": str(agent_id)}), 200)
+    await assert_search_skipped("personal-agent-memory-off")
+    assert_status(await api.delete(f"{deny_route}/{agent_id}"), 200)
+
+    assert_status(await api.post("/agent/update", json={**configured_payload, "enable_memory": False}), 200)
+    published = await api.post(
+        f"/agent/{agent_id}/publish",
+        json={"version_name": "case-memory-off", "release_note": "Disable automatic Agent memory"},
+    )
+    assert_status(published, 200)
+    await assert_search_skipped("agent-version-memory-off")
+    write_case_evidence(CASE_ID + "-automatic-memory-switches", {
+        "tenant": "no_external_search",
+        "user": "no_external_search",
+        "personal_agent": "no_external_search",
+        "agent_version": "no_external_search",
+        "manual_version_remains_readable": True,
+    })

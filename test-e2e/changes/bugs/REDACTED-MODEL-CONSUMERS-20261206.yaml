@@ -1,0 +1,44 @@
+schema_version: '1.0'
+change:
+  change_id: REDACTED-MODEL-CONSUMERS-20261206
+  change_type: bugfix
+  bug_id: REDACTED-MODEL-CONSUMERS-20261206
+  title: Preserve configured credential state after model credential redaction
+  description: Carry presence flags through public model lists and UI consumers, display safe placeholders, and resolve saved dictation credentials on the server.
+  observed_behavior: Redacted keys appear unset in edit forms and disable dictation; the dictation adapter can send placeholder credentials instead of using the tenant configuration.
+  expected_behavior: Configured credentials show fixed star placeholders, untouched saves omit credentials, and saved dictation uses tenant credentials without sending secrets.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: Existing edit and adapter UT cover ordinary edits and explicit Volcano credentials but never use redacted credentials with presence flags. Existing config formal cases do not prove credential display or dictation availability.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-156, F-033]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Show a fixed placeholder for configured keys; omit untouched keys and accept explicit replacements.
+    - Preserve redacted API-key and token availability while rejecting missing model names, app IDs and credentials.
+    - Resolve language-only dictation through tenant configuration while retaining legacy explicit configuration compatibility.
+    - Reuse saved voice tokens for connectivity probes only on the same tenant, URL, type and factory; preserve explicit replacements.
+    - Remove API keys, voice tokens and authentication headers from public model responses, retain presence flags and leave internal rows intact.
+    reason: Extend existing UI, adapter and API tests and add focused pure-helper assertions. These deterministic unit boundaries do not require duplicate formal D1 Cases.
+    test_selectors:
+    - frontend/tests/component/modelEditDialog.test.tsx
+    - frontend/tests/component/serverDictationAdapter.test.tsx
+    - frontend/tests/dictationCredentialState.test.mjs
+    - test/backend/app/test_model_header_credentials.py
+    - test/backend/services/test_model_credential_projection.py
+    - test/backend/services/test_agentos_model_administration.py
+    - test/backend/services/test_voice_service.py
+    - test/backend/services/test_northbound_model_credentials.py
+  no_case_change_reason: Existing config and voice formal cases do not assert credential presence or redacted WebSocket setup. Unit and component test runners prove the focused regression; real-provider and deployed browser journeys remain unverified. Preserve existing formal assets and do not label UT results as formal execution.
+  notes: See nexent-doc/docs/Developing/model-redacted-credential-consumers/design.md. No new formal D2-D5 preparation or cleanup. Tests use synthetic credentials and controlled external boundaries.

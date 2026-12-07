@@ -1,16 +1,19 @@
 schema_version: '1.0'
 case_id: CMSR-D3-001
 acceptance_bindings:
-  AC-ORDER: [test_cmsr_d3_001]
-  AC-PERSISTENCE: [test_cmsr_d3_001]
+  AC-ORDER: ['test_cmsr_d3_001[semantic]']
+  AC-PERSISTENCE: ['test_cmsr_d3_001[semantic]']
+  AC-TRANSPORT: ['test_cmsr_d3_001[transport]']
   AC-REJECTION: [test_cmsr_d3_001_truncated_repairs_never_execute]
 implementations:
 - framework: pytest
   file: test.py
   selector: CMSR-D3-001
   profiles: [mock]
+required_mock_services:
+- model-provider
 preparation:
   families: []
-  anchors: true
+  anchors: false
   special_assets: false
   d4_groups: []

@@ -26,6 +26,8 @@ export interface AgentConversationGroup {
   agent_id: number | null;
   agent_name: string | null;
   agent_available: boolean;
+  /** True when the bound Agent was soft-deleted; history stays readable. */
+  agent_deleted?: boolean;
   last_activity_time: number;
   matched_conversation: boolean;
 }
@@ -99,6 +101,8 @@ export interface ApiMessageItem {
   step_id?: string;
   reclassify_step?: boolean;
   is_error?: boolean;
+  error_code?: string;
+  request_id?: string | null;
   provider_call_id?: string;
   type: string;
   content: string;

@@ -104,8 +104,15 @@ class AutomationConversationAdapter:
         tenant_id: str,
         *,
         run_id: Optional[int] = None,
+        lease_owner: Optional[str] = None,
     ) -> AutomationPromptTurn:
         """Append a new automation turn without regenerating an existing message."""
+        if run_id is not None:
+            message_id = create_run_message(run_id, {
+                "conversation_id": conversation_id,
+                "role": "user", "content": prompt,
+            }, user_id, tenant_id, **({"lease_owner": lease_owner} if lease_owner is not None else {}))
+            return self.load_run_prompt(conversation_id, message_id, prompt, user_id, tenant_id)
         history_payload = get_conversation_history_service(conversation_id, user_id)
         messages = history_payload[0].get("message", []) if history_payload else []
         message_indexes = [
@@ -126,12 +133,6 @@ class AutomationConversationAdapter:
             role="user",
             message=[MessageUnit(type="string", content=prompt)],
         )
-        if run_id is not None:
-            message_id = create_run_message(run_id, {
-                "conversation_id": conversation_id, "message_idx": next_message_index,
-                "role": "user", "content": prompt,
-            }, user_id, tenant_id)
-            return self.load_run_prompt(conversation_id, message_id, prompt, user_id, tenant_id)
         message_id = save_message(
             request, user_id, tenant_id, message_source=MessageSource.AUTOMATION,
         )

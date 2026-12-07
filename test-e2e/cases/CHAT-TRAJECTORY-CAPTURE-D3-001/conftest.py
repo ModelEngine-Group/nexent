@@ -41,6 +41,7 @@ from nexent.monitor import (
     agent_monitoring_context,
     get_agent_monitoring_context,
 )
+from nexent.monitor.local_content import local_capture_configured
 from nexent.monitor.monitoring import MonitoringConfig, MonitoringManager
 from opentelemetry import metrics, trace
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
@@ -115,6 +116,11 @@ def scripted_provider(reply):
 
 
 @pytest.fixture
+def provider_http():
+    return scripted_provider
+
+
+@pytest.fixture
 def telemetry_receiver():
     state = SimpleNamespace(status=200, requests=[])
 
@@ -170,6 +176,9 @@ class Catalog:
     def builtin_agent_ids(self, tenants, ids):
         return set()
 
+    def agent_names(self, tenants, ids):
+        return {(tenant, agent_id): 'Controlled Agent' for tenant in tenants for agent_id in ids}
+
     def message_upper(self, conversation_id):
         return 0
 
@@ -200,7 +209,7 @@ def runtime(tmp_path, monkeypatch):
     store = TrajectoryFileStore(directory, authorize=lambda _: None)
     local = LocalTrajectoryProcessor(store, get_agent_monitoring_context)
     threads = ThreadManager('capture-fixture', {
-        lane: LanePolicy(lane, 6, 8)
+        lane: LanePolicy(lane, 6, 8, queue_timeout_seconds=3 if lane == 'agent-run' else 0)
         for lane in ('agent-run', 'model-tool-io', 'sandbox', 'control-io', 'background-service', 'trajectory-read')
     })
     threads.start()
@@ -217,7 +226,7 @@ def runtime(tmp_path, monkeypatch):
     observers = []
     active_provider, extra_providers = [provider], []
 
-    def configure(sink, endpoint, *, enabled=True, content_mode='summary'):
+    def configure(sink, endpoint, *, enabled=True, content_mode='summary', capture_local_traces=False):
         from nexent.monitor import monitoring as module
 
         actual_exporter = module.OTLPSpanExporterHTTP
@@ -243,6 +252,7 @@ def runtime(tmp_path, monkeypatch):
                 enable_telemetry=enabled, provider=sink, local_span_processor=local,
                 export_metrics=False, instrument_requests=False, otlp_endpoint=endpoint,
                 trace_content_mode=content_mode, trace_max_chars=32,
+                capture_local_traces=capture_local_traces,
             ))
         if enabled:
             active_provider[0] = manager._tracer_provider
@@ -255,7 +265,7 @@ def runtime(tmp_path, monkeypatch):
             models=None, preparation=None, observer_factory=None):
         current = active_provider[0]
         delegate = ALWAYS_ON if sampled else ALWAYS_OFF
-        current.sampler = local.wrap_sampler(delegate) if manager._config.provider != 'otlp' else delegate
+        current.sampler = local.wrap_sampler(delegate) if local_capture_configured(manager._config) else delegate
         manager._tracer = current.get_tracer('capture-fixture', str(uuid4()))
         stop = threading.Event()
         observer = observer_factory(stop) if observer_factory is not None else MessageObserver()
@@ -279,6 +289,7 @@ def runtime(tmp_path, monkeypatch):
                             sandbox_config=SandboxConfig(auto_sync_outputs=False), thread_manager=threads)
         if preparation is not None:
             info.preparation_trace = preparation.preparation_trace
+            info.run_timing = preparation.run_timing
         metadata = AgentRunMetadata(agent_id=agent_id, agent_name=config.name, tenant_id='tenant',
                                     user_id='owner', conversation_id=123, query=query)
         with agent_monitoring_context(metadata):
@@ -289,11 +300,11 @@ def runtime(tmp_path, monkeypatch):
             assert local.force_flush(3000)
         return info, task
 
-    def spans():
+    def spans(*, include_fragments=False):
         assert local.force_flush(3000)
         return [span for path in directory.rglob('*.otlp.jsonl') for line in path.read_text().splitlines()
                 for resource in json.loads(line)['resourceSpans'] for scope in resource['scopeSpans']
-                for span in scope['spans'] if span['name'] != 'nexent.trajectory.fragment']
+                for span in scope['spans'] if include_fragments or span['name'] != 'nexent.trajectory.fragment']
 
     @contextmanager
     def cold_client():
@@ -318,7 +329,8 @@ def runtime(tmp_path, monkeypatch):
         repository = Path(__file__).resolve().parents[3]
         environment = dict(os.environ)
         environment['PYTHONPATH'] = os.pathsep.join(
-            [str(repository / 'backend'), str(repository / 'sdk'), environment.get('PYTHONPATH', '')])
+            [str(repository), str(repository / 'backend'), str(repository / 'sdk'),
+             environment.get('PYTHONPATH', '')])
         errors = directory.parent / f'{directory.name}-cold-reader.stderr'
         with errors.open('w') as stderr:
             process = subprocess.Popen(

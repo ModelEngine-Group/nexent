@@ -7,13 +7,15 @@ Database operations for user tenant relationship management
 import logging
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import exists, func, or_, text
+from sqlalchemy import exists, func, or_, select, text
 
 from contracts.constants.constants import DEFAULT_TENANT_ID
+from contracts.constants.environment import MAX_SUPER_ADMIN_COUNT
 from infrastructure.rdb import account_access
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.exceptions import RoleAssignmentConflict, TenantResourceLimitError
 from contracts.roles import (
+    SPECIAL_ROLES,
     has_any_role,
     normalize_roles,
     primary_role,
@@ -28,14 +30,15 @@ from management.db.identity.membership import (
     locked_members,
 )
 from management.db.identity.roles import replace_member_roles
-from management.db.models import (
+from management.db.identity.models import (
     TenantGroupInfo,
     TenantGroupUser,
+    UserAccount,
     UserOAuthAccount,
     UserTenant,
 )
 from infrastructure.rdb.orm import as_dict
-from management.db.trajectory.repository import detach_owner
+from infrastructure.rdb.trajectory.repository import detach_owner
 from permissions.role_assignment import check_managed_target
 
 logger = logging.getLogger(__name__)
@@ -60,7 +63,7 @@ def _validate_user_tenant_limit(
     snapshot = get_config_snapshot()
     user_limit = snapshot.get("MAX_USERS_PER_TENANT")
     admin_limit = snapshot.get("MAX_ADMINS_PER_TENANT")
-    super_admin_limit = snapshot.get("MAX_SUPER_ADMIN_COUNT")
+    super_admin_limit = MAX_SUPER_ADMIN_COUNT
     _lock_resource_limit(session, f"tenant-user-limit:{tenant_id}")
     if include_user_count:
         user_count = _count_or_zero(
@@ -429,7 +432,10 @@ def soft_delete_user_tenant_by_user_id(user_id: str, deleted_by: str) -> bool:
 
 def soft_delete_users_by_tenant_id(tenant_id: str, deleted_by: str) -> bool:
     """
-    Soft delete all user tenant relationships for a tenant
+    Soft delete ordinary user tenant relationships for a tenant.
+
+    Special identities (SU, ASSET_OWNER) are platform-scoped and survive the
+    tenants that host them, so they are never swept by a tenant-wide delete.
 
     Args:
         tenant_id (str): Tenant ID to delete all users from
@@ -439,10 +445,22 @@ def soft_delete_users_by_tenant_id(tenant_id: str, deleted_by: str) -> bool:
         bool: True if any records were deleted
     """
     with get_db_session() as session:
+        # Match on the account array directly: UserTenant.roles projects NULL
+        # once an account is soft-deleted, which would silently drop rows here.
+        special_accounts = select(UserAccount.user_id).where(
+            UserAccount.user_roles.overlap(sorted(SPECIAL_ROLES))
+        )
         result = (
             session.query(UserTenant)
-            .filter(UserTenant.tenant_id == tenant_id, UserTenant.delete_flag == "N")
-            .update({"delete_flag": "Y", "updated_by": deleted_by, "update_time": "NOW()"})
+            .filter(
+                UserTenant.tenant_id == tenant_id,
+                UserTenant.delete_flag == "N",
+                UserTenant.user_id.notin_(special_accounts),
+            )
+            .update(
+                {"delete_flag": "Y", "updated_by": deleted_by, "update_time": "NOW()"},
+                synchronize_session=False,
+            )
         )
 
         logger.info(f"Soft deleted {result} user-tenant relationships for tenant {tenant_id}")

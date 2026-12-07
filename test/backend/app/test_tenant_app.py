@@ -8,7 +8,15 @@ import sys
 import os
 
 # Import exception classes and models
-from contracts.errors.exceptions import ForbiddenError, NotFoundException, TenantResourceLimitError, ValidationError, UnauthorizedError
+from contracts.errors.exceptions import (
+    ForbiddenError,
+    NotFoundException,
+    RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError,
+    TenantResourceLimitError,
+    ValidationError,
+    UnauthorizedError,
+)
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -53,6 +61,7 @@ tenant_service_module.get_tenant_info_for_user = MagicMock()
 tenant_service_module.get_tenants_paginated = MagicMock()
 tenant_service_module.get_tenants_paginated_for_user = MagicMock()
 tenant_service_module.update_tenant_info = MagicMock()
+tenant_service_module.update_tenant_info_for_user = MagicMock()
 tenant_service_module.delete_tenant = AsyncMock(return_value=True)
 services_module.tenant_service = tenant_service_module
 
@@ -152,7 +161,10 @@ class TestTenantExceptions:
 
     def test_tenant_limit_returns_standard_429_payload(self):
         tenant_service_module.create_tenant.reset_mock(side_effect=True, return_value=True)
-        auth_utils_module.get_current_user_id.return_value = ("user-1", "tenant-1")
+        # Creation is super-admin-only; use an SU identity so the request
+        # reaches the resource-limit path instead of the 403 role gate.
+        auth_utils_module.get_current_user_context.side_effect = None
+        auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", "SU")
         tenant_service_module.create_tenant.side_effect = TenantResourceLimitError(
             "Tenant limit reached: maximum 100 tenants",
             resource="tenants",
@@ -475,11 +487,13 @@ class TestTenantEndpointMappings:
         tenant_service_module.get_tenant_info_for_user.reset_mock(side_effect=True)
         tenant_service_module.get_tenants_paginated_for_user.reset_mock(side_effect=True)
         tenant_service_module.update_tenant_info.reset_mock(side_effect=True)
+        tenant_service_module.update_tenant_info_for_user.reset_mock(side_effect=True)
         tenant_service_module.delete_tenant.reset_mock(side_effect=True)
         auth_utils_module.get_current_user_id.return_value = ("user-1", "tenant-1")
         auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", "USER")
 
     def test_create_success_forwards_all_request_fields(self):
+        auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", "SU")
         tenant_service_module.create_tenant.return_value = {"tenant_id": "new-tenant"}
 
         response = client.post(
@@ -511,7 +525,13 @@ class TestTenantEndpointMappings:
         ],
     )
     def test_create_exception_mapping(self, exception, status_code):
-        auth_utils_module.get_current_user_id.side_effect = exception
+        if isinstance(exception, UnauthorizedError):
+            auth_utils_module.get_current_user_context.side_effect = exception
+        else:
+            # Non-auth failures originate in the service; use an SU identity
+            # so the request passes the endpoint's role gate.
+            auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", "SU")
+            tenant_service_module.create_tenant.side_effect = exception
 
         response = client.post("/tenants", json={"tenant_name": "Tenant"})
 
@@ -579,25 +599,33 @@ class TestTenantEndpointMappings:
         [
             (NotFoundException("missing tenant"), 404),
             (ValidationError("invalid name"), 400),
+            (ForbiddenError("not allowed"), 403),
             (UnauthorizedError("bad token"), 401),
             (RuntimeError("database down"), 500),
         ],
     )
     def test_update_exception_mapping(self, exception, status_code):
-        tenant_service_module.update_tenant_info.side_effect = exception
+        if isinstance(exception, UnauthorizedError):
+            auth_utils_module.get_current_user_context.side_effect = exception
+        else:
+            tenant_service_module.update_tenant_info_for_user.side_effect = exception
 
         response = client.put("/tenants/tenant-1", json={"tenant_name": "Updated"})
 
         assert response.status_code == status_code
 
     def test_update_success_forwards_user(self):
-        tenant_service_module.update_tenant_info.return_value = {"tenant_name": "Updated"}
+        tenant_service_module.update_tenant_info_for_user.return_value = {"tenant_name": "Updated"}
 
         response = client.put("/tenants/tenant-1", json={"tenant_name": "Updated"})
 
         assert response.status_code == 200
-        tenant_service_module.update_tenant_info.assert_called_once_with(
-            tenant_id="tenant-1", tenant_name="Updated", updated_by="user-1"
+        tenant_service_module.update_tenant_info_for_user.assert_called_once_with(
+            tenant_id="tenant-1",
+            tenant_name="Updated",
+            requester_tenant_id="tenant-1",
+            requester_role="USER",
+            updated_by="user-1",
         )
 
     @pytest.mark.asyncio
@@ -612,6 +640,8 @@ class TestTenantEndpointMappings:
             (NotFoundException("missing"), 404),
             (ValidationError("invalid"), 400),
             (UnauthorizedError("bad token"), 401),
+            (RuntimeServiceUnavailableError("Runtime service is unavailable"), 503),
+            (RuntimeServiceTimeoutError("AgentOS request timed out"), 504),
             (RuntimeError("database down"), 500),
         ):
             tenant_service_module.delete_tenant.reset_mock(side_effect=True)
@@ -619,8 +649,23 @@ class TestTenantEndpointMappings:
             response = client.delete("/tenants/tenant-1")
             assert response.status_code == status_code
 
+    @pytest.mark.asyncio
+    async def test_delete_runtime_transport_errors_keep_cause(self):
+        """Transient runtime failures must surface their real cause, not a generic 500/400."""
+        auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", "SU")
+        for exception, status_code in (
+            (RuntimeServiceUnavailableError("Runtime service is unavailable"), 503),
+            (RuntimeServiceTimeoutError("AgentOS request timed out"), 504),
+        ):
+            tenant_service_module.delete_tenant.reset_mock(side_effect=True)
+            tenant_service_module.delete_tenant.side_effect = exception
+            response = client.delete("/tenants/tenant-1")
+            assert response.status_code == status_code
+            assert response.json()["detail"] == str(exception)
+
     def test_create_success_records_audit_entry(self, caplog):
         """Test successful tenant creation records a security audit entry"""
+        auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", "SU")
         tenant_service_module.create_tenant.return_value = {"tenant_id": "new-tenant"}
 
         with caplog.at_level(logging.INFO, logger="audit.security"):
@@ -637,7 +682,7 @@ class TestTenantEndpointMappings:
 
     def test_update_success_records_audit_entry(self, caplog):
         """Test successful tenant update records a security audit entry"""
-        tenant_service_module.update_tenant_info.return_value = {"tenant_name": "Updated"}
+        tenant_service_module.update_tenant_info_for_user.return_value = {"tenant_name": "Updated"}
 
         with caplog.at_level(logging.INFO, logger="audit.security"):
             response = client.put("/tenants/tenant-1", json={"tenant_name": "Updated"})
@@ -650,12 +695,13 @@ class TestTenantEndpointMappings:
         assert "tenant_id=tenant-1" in messages[0]
         assert 'details={"tenant_id":"tenant-1","tenant_name":"Updated"}' in messages[0]
 
-    def test_delete_success_records_audit_entry(self, caplog):
+    @pytest.mark.parametrize("roles", ["SU", ("SU",)])
+    def test_delete_success_records_audit_entry(self, caplog, roles):
         """Test successful tenant deletion records a security audit entry"""
         tenant_service_module.delete_tenant.return_value = True
 
         with caplog.at_level(logging.INFO, logger="audit.security"):
-            auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", "SU")
+            auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", roles)
             response = client.delete("/tenants/tenant-1")
 
         assert response.status_code == 200
@@ -668,9 +714,150 @@ class TestTenantEndpointMappings:
         assert 'details={"tenant_id":"tenant-1"}' in messages[0]
 
 
-def test_tenant_delete_requires_super_admin():
+class TestTenantWriteAuthorization:
+    """Regression: tenant write endpoints must enforce role and tenant scope.
+
+    Previously POST /tenants and PUT /tenants/{tenant_id} only authenticated
+    the caller: any logged-in USER could create tenants (201) and rename
+    arbitrary tenants across tenant boundaries (200, IDOR). Create is gated
+    in the endpoint (SU only); update delegates the decision to
+    update_tenant_info_for_user, whose branches are asserted directly in
+    test/backend/services/test_tenant_service.py. Here we verify the endpoint
+    forwards the verified requester scope and maps ForbiddenError to 403.
+    """
+
+    def setup_method(self):
+        auth_utils_module.get_current_user_context.reset_mock(side_effect=True)
+        tenant_service_module.create_tenant.reset_mock(side_effect=True)
+        tenant_service_module.update_tenant_info_for_user.reset_mock(side_effect=True)
+        tenant_service_module.create_tenant.return_value = {"tenant_id": "new-tenant"}
+        tenant_service_module.update_tenant_info_for_user.return_value = {
+            "tenant_id": "tenant-1",
+            "tenant_name": "Updated",
+        }
+
+    @pytest.mark.parametrize("roles", ["USER", "ADMIN", "DEV", ("USER",), ("ADMIN", "DEV")])
+    def test_create_non_super_admin_returns_403(self, roles):
+        auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", roles)
+
+        response = client.post(
+            "/tenants",
+            json={"tenant_name": "New tenant"},
+            headers={"Authorization": "Bearer token"},
+        )
+
+        assert response.status_code == 403
+        assert "super administrators" in response.json()["detail"]
+        tenant_service_module.create_tenant.assert_not_called()
+
+    @pytest.mark.parametrize("roles", ["SU", ("SU",)])
+    def test_create_super_admin_returns_201(self, roles):
+        auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", roles)
+
+        response = client.post(
+            "/tenants",
+            json={"tenant_name": "New tenant"},
+            headers={"Authorization": "Bearer token"},
+        )
+
+        assert response.status_code == 201
+        assert response.json()["data"] == {"tenant_id": "new-tenant"}
+        tenant_service_module.create_tenant.assert_called_once()
+
+    def test_update_user_role_returns_403(self):
+        auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", "USER")
+        tenant_service_module.update_tenant_info_for_user.side_effect = ForbiddenError(
+            "Not authorized to update this tenant"
+        )
+
+        response = client.put(
+            "/tenants/tenant-1",
+            json={"tenant_name": "Updated"},
+            headers={"Authorization": "Bearer token"},
+        )
+
+        assert response.status_code == 403
+        tenant_service_module.update_tenant_info_for_user.assert_called_once_with(
+            tenant_id="tenant-1",
+            tenant_name="Updated",
+            requester_tenant_id="tenant-1",
+            requester_role="USER",
+            updated_by="user-1",
+        )
+
+    def test_update_admin_other_tenant_returns_403(self):
+        auth_utils_module.get_current_user_context.return_value = ("admin-1", "tenant-1", "ADMIN")
+        tenant_service_module.update_tenant_info_for_user.side_effect = ForbiddenError(
+            "Not authorized to update this tenant"
+        )
+
+        response = client.put(
+            "/tenants/tenant-2",
+            json={"tenant_name": "Hijacked"},
+            headers={"Authorization": "Bearer token"},
+        )
+
+        assert response.status_code == 403
+        # Both the cross-tenant target and the requester's own tenant must
+        # reach the service so it can reject the scope mismatch.
+        tenant_service_module.update_tenant_info_for_user.assert_called_once_with(
+            tenant_id="tenant-2",
+            tenant_name="Hijacked",
+            requester_tenant_id="tenant-1",
+            requester_role="ADMIN",
+            updated_by="admin-1",
+        )
+
+    def test_update_admin_own_tenant_returns_200(self):
+        auth_utils_module.get_current_user_context.return_value = ("admin-1", "tenant-1", "ADMIN")
+        tenant_service_module.update_tenant_info_for_user.return_value = {
+            "tenant_id": "tenant-1",
+            "tenant_name": "Updated",
+        }
+
+        response = client.put(
+            "/tenants/tenant-1",
+            json={"tenant_name": "Updated"},
+            headers={"Authorization": "Bearer token"},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["data"]["tenant_name"] == "Updated"
+        tenant_service_module.update_tenant_info_for_user.assert_called_once_with(
+            tenant_id="tenant-1",
+            tenant_name="Updated",
+            requester_tenant_id="tenant-1",
+            requester_role="ADMIN",
+            updated_by="admin-1",
+        )
+
+    def test_update_super_admin_any_tenant_returns_200(self):
+        auth_utils_module.get_current_user_context.return_value = ("su-1", "tenant-1", "SU")
+        tenant_service_module.update_tenant_info_for_user.return_value = {
+            "tenant_id": "tenant-2",
+            "tenant_name": "Updated",
+        }
+
+        response = client.put(
+            "/tenants/tenant-2",
+            json={"tenant_name": "Updated"},
+            headers={"Authorization": "Bearer token"},
+        )
+
+        assert response.status_code == 200
+        tenant_service_module.update_tenant_info_for_user.assert_called_once_with(
+            tenant_id="tenant-2",
+            tenant_name="Updated",
+            requester_tenant_id="tenant-1",
+            requester_role="SU",
+            updated_by="su-1",
+        )
+
+
+@pytest.mark.parametrize("roles", ["ADMIN", ("ADMIN",), ("USER",), ("ADMIN", "DEV")])
+def test_tenant_delete_requires_super_admin(roles):
     auth_utils_module.get_current_user_context.side_effect = None
-    auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", "ADMIN")
+    auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", roles)
     tenant_service_module.delete_tenant.reset_mock()
 
     response = client.delete("/tenants/tenant-2", headers={"Authorization": "Bearer token"})

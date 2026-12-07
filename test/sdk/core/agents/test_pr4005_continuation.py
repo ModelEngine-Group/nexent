@@ -25,7 +25,9 @@ def _agent_with_responses(contents, *, strict, monkeypatch):
     monkeypatch.setattr(
         core_agent_module,
         "ChatMessage",
-        lambda role, content: SimpleNamespace(role=role, content=content),
+        lambda role, content, token_usage=None: SimpleNamespace(
+            role=role, content=content, token_usage=token_usage,
+        ),
     )
     monkeypatch.setattr(
         core_agent_module, "ActionStep", lambda **kwargs: SimpleNamespace(**kwargs)
@@ -87,7 +89,6 @@ def _agent_with_responses(contents, *, strict, monkeypatch):
         )
 
     agent.context_runtime.prepare_step.side_effect = assemble
-    agent.context_runtime.recover_step.side_effect = assemble
     return agent, responses, base
 
 

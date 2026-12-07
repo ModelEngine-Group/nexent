@@ -1,12 +1,16 @@
 {{/* Shared environment and volumes for the API Deployment and deployment Job. */}}
 {{- define "nexent-config.podSpec" -}}
+{{- $migrationMode := .migrationMode -}}
+{{- with .context -}}
 {{- $global := default dict .Values.global -}}
-{{- $sqlFileNames := default dict $global.sqlFileNames -}}
 {{- $sharedStorage := default dict $global.sharedStorage -}}
 {{- $workspaceStorage := default dict $sharedStorage.workspace -}}
 {{- $skillsStorage := default dict $sharedStorage.skills -}}
 {{- $memoryPluginsStorage := default dict $sharedStorage.memoryPlugins -}}
 {{- $logsStorage := default dict $sharedStorage.logs -}}
+{{- $sshKeysStorage := default dict $sharedStorage.sshKeys -}}
+{{- $sshKeysClaim := ternary (default "nexent-ssh-keys" $sshKeysStorage.existingClaim) "nexent-ssh-keys" (eq $sharedStorage.mode "existing") -}}
+{{- $mountSshKeys := dig "deploymentComponents" "application" true $global -}}
 serviceAccountName: {{ .Values.serviceAccount.name }}
 containers:
   - name: nexent-config
@@ -18,7 +22,8 @@ containers:
     command:
       - /opt/nexent/scripts/start-backend.sh
       - python
-      - backend/http/config_service.py
+      - -m
+      - backend.http.config_service
     envFrom:
       - configMapRef:
           name: nexent-config
@@ -33,7 +38,9 @@ containers:
         value: "true"
 {{ include "nexent.backendPlatformEnv" . | indent 6 }}
       - name: NEXENT_SQL_STARTUP_MODE
-        value: "migrate"
+        value: {{ $migrationMode | quote }}
+      - name: NEXENT_RECOVERY_MODE
+        value: "fixed_replicas"
       - name: DEPLOYMENT_VERSION
         value: {{ .Values.global.deploymentVersion | quote }}
       - name: skip_proxy
@@ -64,6 +71,11 @@ containers:
       - name: nexent-sql-files
         mountPath: /opt/nexent/sql
         readOnly: true
+{{- if $mountSshKeys }}
+      - name: nexent-ssh-keys
+        mountPath: /opt/ssh-keys
+        readOnly: true
+{{- end }}
       - name: nexent-workspace
         mountPath: /mnt/nexent
       - name: nexent-skills
@@ -82,18 +94,13 @@ containers:
         memory: {{ .Values.resources.backend.limits.memory }}
         cpu: {{ .Values.resources.backend.limits.cpu }}
 volumes:
-  - name: nexent-sql-files
-    configMap:
-      name: nexent-sql-files
-      items:
-        - key: init.sql
-          path: init.sql
-        - key: migrations-.keep
-          path: migrations/.keep
-{{ range $name := default (list) $sqlFileNames.migrations }}
-        - key: {{ printf "migrations-%s" $name | quote }}
-          path: {{ printf "migrations/%s" $name | quote }}
-{{ end }}
+{{ include "nexent.sqlManifestVolume" $global | indent 2 }}
+{{- if $mountSshKeys }}
+  - name: nexent-ssh-keys
+    persistentVolumeClaim:
+      claimName: {{ $sshKeysClaim | quote }}
+      readOnly: true
+{{- end }}
   - name: nexent-workspace
     persistentVolumeClaim:
       claimName: {{ default "nexent-workspace" $workspaceStorage.existingClaim }}
@@ -109,4 +116,5 @@ volumes:
   - name: nexent-trajectory
     persistentVolumeClaim:
       claimName: {{ default "nexent-trajectory" (default dict .Values.global.sharedStorage.trajectory).existingClaim }}
+{{- end -}}
 {{- end -}}

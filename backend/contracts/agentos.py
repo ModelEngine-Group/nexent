@@ -4,7 +4,7 @@
 from enum import Enum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, PositiveInt, field_validator, model_serializer, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, PositiveInt, field_validator, model_serializer, model_validator
 
 from contracts.model import WorkbenchGenerationConfig
 from contracts.runtime_metadata import validate_runtime_metadata
@@ -16,6 +16,7 @@ REPLAY_COUNT_HEADER = "X-AgentOS-Replay-Count"
 PRINCIPAL_KEY = "nexent.agentos.principal"
 BODY_KEY = "nexent.agentos.body"
 RUN_ID_PATTERN = r"^[0-9a-f]{32}$"
+RECOVERY_STATUS_ACTOR = "automation-scheduler"
 IDEMPOTENCY_KEY_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
 
 
@@ -54,6 +55,15 @@ class CompatibilityStop(BaseModel):
     conversation_id: PositiveInt
 
 
+class CreatorRunStop(CompatibilityStop):
+    generation: str | None = Field(default=None, pattern=RUN_ID_PATTERN)
+
+
+class CreatorRunStopResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    cancellation_requested: bool | None
+
+
 class BackgroundAgentResult(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     conversation_id: PositiveInt
@@ -75,6 +85,7 @@ class EvaluationAgentRun(BaseModel):
 class AgentOperation(str, Enum):
     RUN = NAMESPACE + "v1/agent/run"
     RUN_EPHEMERAL = NAMESPACE + "v1/agent/run-ephemeral"
+    APPLY_CREATOR_PROMPT = NAMESPACE + "v1/creator/apply-prompt"
     EVALUATION_CASE = NAMESPACE + "v1/agent/evaluation-case"
     RESUME = NAMESPACE + "v1/agent/resume"
     ACKNOWLEDGE_PROJECTION = NAMESPACE + "v1/agent/acknowledge-projection"
@@ -82,6 +93,7 @@ class AgentOperation(str, Enum):
     INSPECT = NAMESPACE + "v1/agent/inspect"
     STOP = NAMESPACE + "v1/agent/stop"
     ACTIVE = NAMESPACE + "v1/agent/active"
+    RECOVERY_STATUS = NAMESPACE + "v1/runtime/recovery-status"
 
 
 class RunSpecModel(BaseModel):
@@ -123,6 +135,10 @@ class AgentMessageRunLookup(RunSpecModel):
 
 class AgentStop(AgentRunLookup):
     prevent_start: bool = False
+
+
+class RuntimeRecoveryStatus(RunSpecModel):
+    restart_cutoff: AwareDatetime | None
 
 
 class AgentActiveRun(RunSpecModel):
@@ -415,9 +431,13 @@ class SkillDerivedLocalToolBinding(LocalToolBinding):
     tool_id: PositiveInt
 
 
+# AgentOS validates signed retrieval options independently of the execution SDK.
+_SCOPED_AIDP_CHANNELS = frozenset({"vector_search", "full_text_search", "graph_search"})
+
+
 class ScopedSharedAidpOptions(RunSpecModel):
     kds_list: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(max_length=10)
-    search_method: Literal["hybrid_search", "vector_search", "full_text_search", "graph_search"] | None = None
+    search_method: str | None = None
     reranking_enable: bool | None = None
     reranking_mode: Literal["performance", "high_accuracy", "jargon_coverage"] | None = None
     rewrite_enable: bool | None = None
@@ -425,6 +445,25 @@ class ScopedSharedAidpOptions(RunSpecModel):
     score_threshold: float | None = Field(default=None, ge=0, le=1)
     top_k: int | None = Field(default=None, ge=1, le=100)
     multi_modal: bool | None = None
+
+    vector_candidates: int | None = Field(default=None, ge=1, le=500)
+    full_text_candidates: int | None = Field(default=None, ge=1, le=500)
+    hybrid_top_k: int | None = Field(default=None, ge=0, le=100)
+    graph_top_k: int | None = Field(default=None, ge=0, le=100)
+    vector_score_threshold: float | None = Field(default=None, ge=0, le=1)
+    full_text_score_threshold: float | None = Field(default=None, ge=0, le=1)
+    graph_score_threshold: float | None = Field(default=None, ge=0, le=1)
+    graph_reranking_enable: bool | None = None
+    query_expansion_enable: bool | None = None
+
+    @field_validator("search_method")
+    @classmethod
+    def validate_search_method(cls, value: str | None) -> str | None:
+        if value not in (None, "hybrid_search") and any(
+            channel not in _SCOPED_AIDP_CHANNELS for channel in value.split("|")
+        ):
+            raise ValueError("Unknown AIDP search method")
+        return value
 
     @model_serializer(mode="wrap")
     def serialize_explicit_options(self, handler):
@@ -507,7 +546,9 @@ class ExternalA2AExecutionBinding(RunSpecModel):
 
 
 class PreparedMemorySearch(RunSpecModel):
-    query: str = Field(max_length=65536)
+    # Preserve the complete, already-validated user request so signed snapshots
+    # can replay memory presearch without a second, narrower character limit.
+    query: str
     result: str = Field(max_length=131072)
 
     def observer_events(self) -> list[dict[str, JsonValue]]:
@@ -560,9 +601,21 @@ class AgentRunSpec(RunSpecModel):
     input: RunInput
     language: Literal["zh", "en"] = "zh"
     tool_caller: ToolCallerContext | None = None
+    # Tenant MCP server identity catalog for monitoring facts; Management
+    # attaches it, Runtime filters it to the URLs the run materializes.
+    monitoring_mcp_servers: list[dict[str, JsonValue]] | None = Field(default=None, repr=False)
 
 
 class HistoryCheckpointCandidate(RunSpecModel):
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_retired_source_extensions(cls, value):
+        """Read older persisted checkpoints without activating withdrawn source catalogs."""
+        if isinstance(value, dict):
+            return {key: item for key, item in value.items()
+                    if key not in {"structured_source_proofs", "execution_sources"}}
+        return value
+
     summary: dict[str, JsonValue]
     covered_through_message_id: PositiveInt
     previous_summary_unit_id: PositiveInt | None = None
@@ -574,16 +627,51 @@ class HistoryCheckpointCandidate(RunSpecModel):
     compaction_target_tokens: int | None = Field(default=None, ge=0)
 
 
+class CompletedTurnHistoryCheckpointCandidate(RunSpecModel):
+    """A root Runtime proposal whose final boundary is assigned only by Management."""
+
+    coverage_scope: Literal["current_completed_turn"]
+    summary: dict[str, JsonValue]
+    history_tail_message_id: PositiveInt | None = None
+    previous_summary_unit_id: PositiveInt | None = None
+    trigger: Literal["completed_turn"] = "completed_turn"
+
+
 class PreparedHistoryCheckpoint(HistoryCheckpointCandidate):
     unit_id: PositiveInt
 
 
+class PreparedHistoryExecutionRecord(RunSpecModel):
+    record_type: Literal["tool", "tool-call", "tool_result", "execution_logs", "error", "file_artifact", "execution_result"]
+    unit_index: int | None = Field(default=None, strict=True, ge=0)
+    content: str | None
+    tool_call_id: str | None = None
+    invocation_id: str | None = None
+    execution_event: dict[str, JsonValue] | None = None
+
+
 class PreparedHistoryTurn(RunSpecModel):
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_retired_user_original(cls, value):
+        """Keep older Prepared turns readable without a second user-original channel."""
+        if isinstance(value, dict):
+            return {key: item for key, item in value.items() if key != "user_source_content"}
+        return value
+
     user_message: str
     assistant_final_answer: str
     user_message_id: PositiveInt
     assistant_message_id: int
     attachment_refs: list[RunAttachment] = Field(default_factory=list)
+    execution_records: list[PreparedHistoryExecutionRecord] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def omit_empty_execution_records(self, serialize):
+        payload = serialize(self)
+        if not self.execution_records:
+            payload.pop("execution_records", None)
+        return payload
 
 
 class PreparedConversationHistory(RunSpecModel):
@@ -593,6 +681,7 @@ class PreparedConversationHistory(RunSpecModel):
 
 class PreparedConversationScope(AgentRunReference):
     memory_enabled: Literal[True] | None = None
+    automation_proposal_only: Literal[True] | None = None
     workbench_config_version: PositiveInt | None = None
     native_knowledge: Literal[True] | None = None
     historical_context: PreparedConversationHistory | None = None
@@ -618,7 +707,7 @@ class PreparedConversationScope(AgentRunReference):
     @model_serializer(mode="wrap")
     def serialize_optional_scope(self, handler):
         data = handler(self)
-        for name in ("workbench_config_version", "native_knowledge", "mcp_header_metadata"):
+        for name in ("workbench_config_version", "native_knowledge", "mcp_header_metadata", "automation_proposal_only"):
             if data.get(name) is None:
                 data.pop(name, None)
         return data
@@ -628,6 +717,24 @@ class PreparedAgentRun(AgentRunSpec, PreparedConversationScope):
     """Execute an authorized snapshot for an existing conversation."""
 
 
+class PreparedConversationIngress(RunSpecModel):
+    """Authorized input and response metadata for a Runtime conversation entrypoint."""
+
+    snapshot: PreparedAgentRun
+    created: bool
+    opening_events: list[dict[str, JsonValue]]
+    workbench_version: PositiveInt | None = None
+    source_user_message_id: PositiveInt | None = None
+    source_user_message_index: int | None = Field(default=None, ge=0)
+
+
+class CursorlessConversationResume(RunSpecModel):
+    kind: Literal["empty", "settled", "pending", "prepared", "legacy", "fallback"]
+    status: str | None = None
+    cursor: AgentResume | None = None
+    last_unit: int | None = None
+
+
 class PreparedEphemeralRun(AgentRunSpec):
     """Execute a request-owned snapshot without creating a conversation."""
 
@@ -635,17 +742,20 @@ class PreparedEphemeralRun(AgentRunSpec):
     runtime_metadata: dict[str, JsonValue] = Field(default_factory=dict)
     debug: Literal[True] | None = None
     native_knowledge: Literal[True] | None = None
+    workbench_debug: Literal[True] | None = None
 
     @model_validator(mode="after")
     def validate_ephemeral_scope(self):
         if self.native_knowledge is True and self.debug is not True:
             raise ValueError("Scoped ephemeral knowledge is supported only for debug runs")
+        if self.workbench_debug and (not self.debug or self.resource.origin != "SYSTEM" or self.native_knowledge):
+            raise ValueError("Workbench debug requires a system root and Workbench knowledge scope")
         return self
 
     @model_serializer(mode="wrap")
     def serialize_optional_scope(self, handler):
         data = handler(self)
-        for name in ("debug", "native_knowledge"):
+        for name in ("debug", "native_knowledge", "workbench_debug"):
             if data.get(name) is None:
                 data.pop(name, None)
         return data
@@ -656,11 +766,25 @@ class PreparedEphemeralRun(AgentRunSpec):
         return validate_runtime_metadata(value)
 
 
+class DebugConversationIngress(RunSpecModel):
+    snapshot: PreparedEphemeralRun
+    opening_events: list[dict[str, JsonValue]]
+    grant: "WorkbenchDebugSkillLookup | None" = None
+    preserve_image_grant: bool = False
+
+
 class SkillCreatorDraft(RunSpecModel):
     name: str
     description: str
     tags: list[JsonValue]
     content: str
+
+
+class CreatorTrajectoryScope(RunSpecModel):
+    """Server-owned history receipt for a request-owned creator execution."""
+
+    conversation_id: Annotated[int, Field(gt=0, le=2147483647)]
+    source_message_id: Annotated[int, Field(gt=0, le=2147483647)] | None = None
 
 
 class PreparedCreatorRun(RunSpecModel):
@@ -673,6 +797,20 @@ class PreparedCreatorRun(RunSpecModel):
     capacity_snapshot: dict[str, JsonValue] | None = None
     context_budget_snapshot: dict[str, JsonValue] | None = None
     system_agent: AgentVersionReference | None = None
+    trajectory: CreatorTrajectoryScope | None = None
+
+    @model_validator(mode="after")
+    def validate_trajectory_scope(self):
+        if self.trajectory is not None and self.system_agent is None:
+            raise ValueError("Creator trajectory requires a system Agent reference")
+        return self
+
+    @model_serializer(mode="wrap")
+    def serialize_trajectory_scope(self, handler):
+        data = handler(self)
+        if self.trajectory is None:
+            data.pop("trajectory", None)
+        return data
 
 
 class PreparedSkillCreatorRun(PreparedCreatorRun):
@@ -689,6 +827,16 @@ class PreparedAgentCreatorRun(PreparedCreatorRun):
     mode: Literal["nl2agent"]
     agent_id: PositiveInt
     bound_resources: str = Field(min_length=1)
+    conversation_id: PositiveInt | None = None
+    resource_pending: bool = False
+    generation_stage: Literal["prepare", "verify_resources", "generate_prompt", "finalize"] | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_generation_stage(self, handler):
+        data = super().serialize_trajectory_scope(handler)
+        if self.generation_stage is None:
+            data.pop("generation_stage", None)
+        return data
 
 
 class PreparedEvaluationRun(AgentRunSpec):
@@ -728,6 +876,7 @@ class MemoryOperation(str, Enum):
 
 class AgentMemoryStore(RunSpecModel):
     agent_id: PositiveInt
+    agent_version_no: int | None = Field(default=None, ge=0)
     conversation_id: PositiveInt | None = None
     content: str = Field(min_length=1, max_length=65536)
     idempotency_key: str = Field(min_length=1, max_length=128)
@@ -743,6 +892,7 @@ class AgentMemoryReceipt(RunSpecModel):
 
 
 class AgentMemoryStored(RunSpecModel):
+    agent_version_no: int | None = Field(default=None, ge=0)
     memory_id: PositiveInt
     agent_id: PositiveInt
     conversation_id: PositiveInt
@@ -753,7 +903,9 @@ class NL2AgentToolCall(RunSpecModel):
     agent_id: PositiveInt
     tool: Literal[
         "search_installed_resources", "search_uninstalled_resources", "recommend_resources", "wrapper",
-        "save_agent_draft_fields",
+        "save_agent_draft_fields", "validate_agent_generation_complete", "discover_requirements",
+        "verify_requirements", "show_resource_card", "read_generation_context",
+        "read_agent_configuration", "save_agent_configuration",
     ]
     arguments: dict[str, JsonValue]
 
@@ -792,6 +944,28 @@ class ManagementOperation(str, Enum):
     NL2AGENT_TOOL = NAMESPACE + "v1/agent/nl2agent/tool"
     WORKBENCH_SKILL_MOUNTS = NAMESPACE + "v1/agent/workbench-skill-mounts"
     WORKBENCH_DEBUG_SKILL_MOUNTS = NAMESPACE + "v1/agent/workbench-debug-skill-mounts"
+    CREATOR_RUN_STOP = NAMESPACE + "v1/agent/creator/stop"
+    PREPARE_CONVERSATION = NAMESPACE + "v1/conversation/prepare"
+    CONFIRM_CONVERSATION = NAMESPACE + "v1/conversation/confirm"
+    PROJECT_CONVERSATION = NAMESPACE + "v1/conversation/project"
+    RESOLVE_CURSORLESS_CONVERSATION = NAMESPACE + "v1/conversation/resolve-cursorless"
+    REJECT_CONVERSATION = NAMESPACE + "v1/conversation/reject"
+    PREPARE_DEBUG_CONVERSATION = NAMESPACE + "v1/conversation/prepare-debug"
+    RELEASE_DEBUG_CONVERSATION = NAMESPACE + "v1/conversation/release-debug"
+    PREPARE_NORTHBOUND_CHAT = NAMESPACE + "v1/northbound/chat/prepare"
+    NORTHBOUND_CHAT_RATE = NAMESPACE + "v1/northbound/chat/authorize-replay"
+    NORTHBOUND_CHAT_AUDIT = NAMESPACE + "v1/northbound/chat/audit"
+    LOOKUP_NORTHBOUND_STOP = NAMESPACE + "v1/northbound/chat/lookup-stop"
+    RECONCILE_NORTHBOUND_STOP = NAMESPACE + "v1/northbound/chat/reconcile-stop"
+    PREPARE_NORTHBOUND_A2A = NAMESPACE + "v1/northbound/a2a/prepare"
+    GET_NORTHBOUND_A2A_TASK = NAMESPACE + "v1/northbound/a2a/task"
+    PROJECT_NORTHBOUND_A2A = NAMESPACE + "v1/northbound/a2a/project"
+    PREPARE_EVALUATION_TRIAL = NAMESPACE + "v1/evaluation/trial/prepare"
+    SCORE_EVALUATION_TRIAL = NAMESPACE + "v1/evaluation/trial/score"
+    CANCEL_AUTOMATION_RUN = NAMESPACE + "v1/automation/cancel-manual-run"
+    PREPARE_AUTOMATION_RUN = NAMESPACE + "v1/automation/prepare-manual-run"
+    COMPLETE_AUTOMATION_RUN = NAMESPACE + "v1/automation/complete-manual-run"
+    PREPARE_CREATOR_RUN = NAMESPACE + "v1/creator/project-runtime-run"
 
 
 MANAGEMENT_OPERATION_PATHS = frozenset(operation.value for operation in ManagementOperation)
@@ -839,6 +1013,8 @@ class ChatInvocation(ModelInvokeBase):
 class EmbeddingInvocation(ModelInvokeBase):
     operation: Literal["embedding"] = "embedding"
     input: Annotated[list[str], Field(min_length=1)]
+    # Automatic Memory only; other model callers retain their existing policy.
+    memory_timeout_seconds: Annotated[float, Field(gt=0, le=10)] | None = None
 
 
 class RerankInput(BaseModel):

@@ -289,12 +289,14 @@ def _mock_telemetry(monkeypatch):
         "accepted": MagicMock(),
         "rejected": MagicMock(),
     }
-    monkeypatch.setattr(service_module, "_tracer", tracer)
-    monkeypatch.setattr(service_module, "_provider_requests_total", instruments["requests"])
-    monkeypatch.setattr(service_module, "_provider_duration", instruments["duration"])
-    monkeypatch.setattr(service_module, "_provider_search_results", instruments["results"])
-    monkeypatch.setattr(service_module, "_provider_ingest_accepted", instruments["accepted"])
-    monkeypatch.setattr(service_module, "_provider_ingest_rejected", instruments["rejected"])
+    from infrastructure.memory import provider as provider_adapter
+
+    monkeypatch.setattr(provider_adapter, "_tracer", tracer)
+    monkeypatch.setattr(provider_adapter, "_provider_requests_total", instruments["requests"])
+    monkeypatch.setattr(provider_adapter, "_provider_duration", instruments["duration"])
+    monkeypatch.setattr(provider_adapter, "_provider_search_results", instruments["results"])
+    monkeypatch.setattr(provider_adapter, "_provider_ingest_accepted", instruments["accepted"])
+    monkeypatch.setattr(provider_adapter, "_provider_ingest_rejected", instruments["rejected"])
     return tracer, span, instruments
 
 
@@ -639,3 +641,29 @@ async def test_ingest_all_enabled_empty(service, mock_config_service):
     mock_config_service.get_enabled_providers.return_value = []
     results = await service.ingest_all_enabled("t1", MemoryIngestRequest(units=[]))
     assert results == []
+
+
+@pytest.mark.asyncio
+async def test_runtime_search_preserves_healthy_provider_at_deadline(service, mock_config_service, monkeypatch):
+    import asyncio
+    from time import monotonic
+
+    mock_config_service.get_enabled_providers.return_value = [
+        {"provider_name": "slow", "params": {}},
+        {"provider_name": "healthy", "params": {}},
+    ]
+    cancelled = asyncio.Event()
+    healthy = MemorySearchResult(memory_id=7)
+
+    async def search(config, params, request, limit):
+        if config["provider_name"] == "healthy":
+            return [healthy]
+        try:
+            await asyncio.sleep(60)
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(service, "search", search)
+    results = await service.search_all_enabled("t1", MemorySearchRequest(query="hi"), deadline=monotonic() + 0.05)
+    assert results == [healthy]
+    await asyncio.wait_for(cancelled.wait(), timeout=0.5)

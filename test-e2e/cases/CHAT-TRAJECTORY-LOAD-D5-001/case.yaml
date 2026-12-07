@@ -19,11 +19,11 @@ case:
   automation: automated
   objective: 200 并行运行与长历史读取下无确认事件丢失且缓存有界
   preconditions:
-  - 设计阶段；轨迹产品接口、固定脚本和 case-local execution.yaml 尚未实现，本 Case 不可计为通过。
+  - 轨迹采集、PG 摘要与统计、历史查询和前端分段读取已有实现。需要专用性能环境、固定负载脚本及执行绑定覆盖 200 个持续根运行和 20 个并发历史客户端。
   - 使用隔离测试会话、租户和独占轨迹根目录；记录被测提交、配置快照和本用例资源清单。
   - 读取使用可信OPS/SU身份，目标会话由独立普通用户创建；actor与owner区分，非管理员读取应拒绝。
   - 业务trace_id直接复用现有conversation_id；菜单按用户→最近根智能体→会话，打开后读取整个会话范围；PG保存执行摘要和统计快照并复用现有授权关系，轨迹正文及执行清单由文件保存。
-  - 基于现有MonitoringManager，通过MONITORING_PROVIDER选择互斥的local_file/otlp及远端提供方；本地业务正文为正文内嵌的标准OTLP JSONL，会话meta.json保存归属、执行清单和确认进度。
+  - 基于现有MonitoringManager，本地采集独立于MONITORING_PROVIDER指定的远端提供方，两路可同时开启；本地业务正文为正文内嵌的标准OTLP JSONL，会话meta.json保存归属、执行清单和确认进度。
   - 目录使用tenant/user/agent/conversation业务ID，agent_id固定为首次采集根Agent；首次目录登记使用PG行锁，后续使用目录内.lock。会话切换根Agent仍读写同一物理目录。
   - 所有正文内嵌OTLP Span属性/Events；256KiB为批量刷盘阈值，单行可更大。读写须处理大型字符串的增量编码/解码，正文API按解码后的UTF-8区间返回。
   test_data:
@@ -74,7 +74,10 @@ case:
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md
     acceptance_criteria:
     - AC-010
-    blocked_reason: Backend bounded capture queues, static query budgets and managed lifecycle are implemented. This Case still lacks its fixed enterprise-load script and binding; the earlier local synthetic storage baseline does not establish full concurrent capture/query performance. Load acceptance is deferred by the user.
+    blocked_reason: >-
+      本机合成存储基线和 RECOVERY-D5 只验证落盘、队列及故障行为。仍缺固定脚本和隔离环境联合验证
+      200 个真实采集根运行持续 30 分钟、20 个历史客户端、十万记录和大正文档位，以及 300 秒内完成排空和终态对账。
+      性能验收在现有需求记录中延期。
   execution:
     profiles:
     - name: mock

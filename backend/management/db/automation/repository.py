@@ -1,65 +1,43 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import desc, func, insert, select, text, update
 
-from infrastructure.rdb.orm import as_dict
+from infrastructure.rdb.automation_execution import (
+    _owned_tasks as _owned_tasks,
+    cancel_run as cancel_run,
+    create_task as create_task,
+    finish_prepared_run as finish_prepared_run,
+    get_run as get_run,
+    get_task as get_task,
+    get_task_by_conversation as get_task_by_conversation,
+    lease_is_unexpired as lease_is_unexpired,
+    task_run_transaction as task_run_transaction,
+    update_run as update_run,
+    update_task as update_task,
+)
+from infrastructure.rdb.automation_proposal_store import (
+    create_proposal as create_proposal,
+    create_task_from_proposal as create_task_from_proposal,
+    update_proposal_status as update_proposal_status,
+    get_proposal as get_proposal,
+    list_confirmation_proposals as list_confirmation_proposals,
+    get_proposal_by_source_message as get_proposal_by_source_message,
+)
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.orm import as_dict
+from infrastructure.rdb.workbench_mounts import (
+    WORKBENCH_EXECUTION_KEY as WORKBENCH_EXECUTION_KEY,
+    workbench_execution_config as workbench_execution_config,
+)
 from management.db.models import AgentAutomationProposal, AgentAutomationRun, AgentAutomationTask
 from management.utils.audit_fields import add_creation_tracking, add_update_tracking
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def create_task(task_data: Dict[str, Any], user_id: str) -> Dict[str, Any]:
-    data = {
-        **task_data,
-        "delete_flag": "N",
-    }
-    data = add_creation_tracking(data, user_id)
-    with get_db_session() as session:
-        stmt = insert(AgentAutomationTask).values(**data).returning(AgentAutomationTask)
-        task = session.execute(stmt).scalar_one()
-        return as_dict(task)
-
-
-def get_task(task_id: int, tenant_id: str, user_id: str) -> Optional[Dict[str, Any]]:
-    with get_db_session() as session:
-        task = session.execute(
-            select(AgentAutomationTask).where(
-                AgentAutomationTask.task_id == task_id,
-                AgentAutomationTask.tenant_id == tenant_id,
-                AgentAutomationTask.user_id == user_id,
-                AgentAutomationTask.delete_flag == "N",
-            )
-        ).scalar_one_or_none()
-        return as_dict(task) if task else None
-
-
-def get_task_by_conversation(
-    conversation_id: int,
-    user_id: str,
-    include_deleted: bool = False,
-) -> Optional[Dict[str, Any]]:
-    with get_db_session() as session:
-        conditions = [
-            AgentAutomationTask.conversation_id == conversation_id,
-            AgentAutomationTask.user_id == user_id,
-        ]
-        if not include_deleted:
-            conditions.extend(
-                [
-                    AgentAutomationTask.delete_flag == "N",
-                    AgentAutomationTask.status != "DELETED",
-                ]
-            )
-        task = session.execute(select(AgentAutomationTask).where(*conditions)).scalar_one_or_none()
-        return as_dict(task) if task else None
 
 
 def _escape_like_pattern(value: str) -> str:
@@ -135,27 +113,24 @@ def list_tasks_paginated(
         }
 
 
-def update_task(task_id: int, tenant_id: str, user_id: str, values: Dict[str, Any], db_session=None) -> Optional[Dict[str, Any]]:
-    data = add_update_tracking(
-        {
-            **values,
-            "update_time": _utcnow(),
-        },
-        user_id,
+def _update_unexpired_task(task_id: int, lock_owner: str, *conditions):
+    """Apply the time fence only to rows produced after acquiring their locks."""
+    locked_task = (
+        select(AgentAutomationTask.task_id, AgentAutomationTask.lock_until)
+        .where(
+            AgentAutomationTask.task_id == task_id,
+            AgentAutomationTask.lock_owner == lock_owner,
+            AgentAutomationTask.delete_flag == "N",
+            *conditions,
+        )
+        .with_for_update()
+        .cte("locked_task")
+        .prefix_with("MATERIALIZED", dialect="postgresql")
     )
-    with get_db_session(db_session) as session:
-        task = session.execute(
-            update(AgentAutomationTask)
-            .where(
-                AgentAutomationTask.task_id == task_id,
-                AgentAutomationTask.tenant_id == tenant_id,
-                AgentAutomationTask.user_id == user_id,
-                AgentAutomationTask.delete_flag == "N",
-            )
-            .values(**data)
-            .returning(AgentAutomationTask)
-        ).scalar_one_or_none()
-        return as_dict(task) if task else None
+    return update(AgentAutomationTask).where(
+        AgentAutomationTask.task_id == locked_task.c.task_id,
+        locked_task.c.lock_until > func.clock_timestamp(),
+    )
 
 
 def update_task_if_lock_owner(
@@ -175,14 +150,11 @@ def update_task_if_lock_owner(
     )
     with get_db_session() as session:
         task = session.execute(
-            update(AgentAutomationTask)
-            .where(
-                AgentAutomationTask.task_id == task_id,
+            _update_unexpired_task(
+                task_id,
+                lock_owner,
                 AgentAutomationTask.tenant_id == tenant_id,
                 AgentAutomationTask.user_id == user_id,
-                AgentAutomationTask.lock_owner == lock_owner,
-                AgentAutomationTask.lock_until > func.now(),
-                AgentAutomationTask.delete_flag == "N",
             )
             .values(**data)
             .returning(AgentAutomationTask)
@@ -226,57 +198,30 @@ def soft_delete_task_by_conversation(conversation_id: int, user_id: str) -> int:
         return result.rowcount or 0
 
 
-def create_proposal(proposal_data: Dict[str, Any], user_id: str) -> Dict[str, Any]:
-    data = add_creation_tracking({**proposal_data, "delete_flag": "N"}, user_id)
-    with get_db_session() as session:
-        stmt = insert(AgentAutomationProposal).values(**data).returning(AgentAutomationProposal)
-        proposal = session.execute(stmt).scalar_one()
-        return as_dict(proposal)
+def pause_tasks_by_agent(agent_id: int, tenant_id: str, user_id: str) -> int:
+    """Soft-pause active tasks bound to a deleted Agent, keeping their records.
 
-
-def get_proposal(proposal_id: int, tenant_id: str, user_id: str) -> Optional[Dict[str, Any]]:
-    with get_db_session() as session:
-        proposal = session.execute(
-            select(AgentAutomationProposal).where(
-                AgentAutomationProposal.proposal_id == proposal_id,
-                AgentAutomationProposal.tenant_id == tenant_id,
-                AgentAutomationProposal.user_id == user_id,
-                AgentAutomationProposal.delete_flag == "N",
-            )
-        ).scalar_one_or_none()
-        return as_dict(proposal) if proposal else None
-
-
-def get_proposal_by_source_message(
-    source_message_id: int,
-    tenant_id: str,
-    user_id: str,
-) -> Optional[Dict[str, Any]]:
-    with get_db_session() as session:
-        proposal = session.execute(
-            select(AgentAutomationProposal).where(
-                AgentAutomationProposal.source_message_id == source_message_id,
-                AgentAutomationProposal.tenant_id == tenant_id,
-                AgentAutomationProposal.user_id == user_id,
-                AgentAutomationProposal.delete_flag == "N",
-            )
-        ).scalar_one_or_none()
-        return as_dict(proposal) if proposal else None
-
-
-def update_proposal_status(proposal_id: int, tenant_id: str, user_id: str, status: str) -> bool:
+    Uses the existing PAUSED_BY_SYSTEM lifecycle status so owners can still see
+    the task history; scheduler leases are released so no occurrence fires.
+    """
     with get_db_session() as session:
         result = session.execute(
-            update(AgentAutomationProposal)
+            update(AgentAutomationTask)
             .where(
-                AgentAutomationProposal.proposal_id == proposal_id,
-                AgentAutomationProposal.tenant_id == tenant_id,
-                AgentAutomationProposal.user_id == user_id,
-                AgentAutomationProposal.delete_flag == "N",
+                AgentAutomationTask.agent_id == agent_id,
+                AgentAutomationTask.tenant_id == tenant_id,
+                AgentAutomationTask.delete_flag == "N",
+                AgentAutomationTask.status == "ACTIVE",
             )
-            .values(status=status, update_time=_utcnow(), updated_by=user_id)
+            .values(
+                status="PAUSED_BY_SYSTEM",
+                lock_owner=None,
+                lock_until=None,
+                update_time=_utcnow(),
+                updated_by=user_id,
+            )
         )
-        return bool(result.rowcount)
+        return result.rowcount or 0
 
 
 def update_proposal_task(
@@ -337,6 +282,7 @@ def update_proposal(
     user_id: str,
     proposed_task: Dict[str, Any],
     capability_resolution: Dict[str, Any],
+    expected_status: str,
 ) -> bool:
     with get_db_session() as session:
         result = session.execute(
@@ -345,7 +291,7 @@ def update_proposal(
                 AgentAutomationProposal.proposal_id == proposal_id,
                 AgentAutomationProposal.tenant_id == tenant_id,
                 AgentAutomationProposal.user_id == user_id,
-                AgentAutomationProposal.status.in_(["PENDING", "ACCEPTED"]),
+                AgentAutomationProposal.status == expected_status,
                 AgentAutomationProposal.delete_flag == "N",
             )
             .values(
@@ -366,55 +312,6 @@ def create_run(run_data: Dict[str, Any], user_id: str, db_session=None) -> Dict[
         return as_dict(run)
 
 
-def update_run(
-    run_id: int,
-    values: Dict[str, Any],
-    user_id: Optional[str] = None,
-    expected_statuses: Optional[List[str]] = None,
-    *,
-    tenant_id: str | None = None,
-    expected_source: dict[str, Any] | None = None,
-    db_session=None,
-) -> Optional[Dict[str, Any]]:
-    data = {
-        **values,
-        "update_time": _utcnow(),
-    }
-    if user_id:
-        data = add_update_tracking(data, user_id)
-    with get_db_session(db_session) as session:
-        conditions = [
-            AgentAutomationRun.run_id == run_id,
-            AgentAutomationRun.delete_flag == "N",
-        ]
-        if expected_statuses:
-            conditions.append(AgentAutomationRun.status.in_(expected_statuses))
-        if tenant_id is not None:
-            conditions.extend((AgentAutomationRun.tenant_id == tenant_id, AgentAutomationRun.user_id == user_id))
-        if expected_source is not None:
-            conditions.extend((
-                AgentAutomationRun.generated_prompt == expected_source["generated_prompt"],
-                AgentAutomationRun.user_message_id == expected_source["user_message_id"],
-            ))
-        run = session.execute(
-            update(AgentAutomationRun).where(*conditions).values(**data).returning(AgentAutomationRun)
-        ).scalar_one_or_none()
-        return as_dict(run) if run else None
-
-
-def get_run(run_id: int, tenant_id: str, user_id: str) -> Optional[Dict[str, Any]]:
-    with get_db_session() as session:
-        run = session.execute(
-            select(AgentAutomationRun).where(
-                AgentAutomationRun.run_id == run_id,
-                AgentAutomationRun.tenant_id == tenant_id,
-                AgentAutomationRun.user_id == user_id,
-                AgentAutomationRun.delete_flag == "N",
-            )
-        ).scalar_one_or_none()
-        return as_dict(run) if run else None
-
-
 def get_run_by_runtime_id(
     runtime_run_id: str, tenant_id: str, user_id: str, *, conversation_id: int,
 ) -> Optional[Dict[str, Any]]:
@@ -424,30 +321,6 @@ def get_run_by_runtime_id(
             AgentAutomationRun.user_id == user_id, AgentAutomationRun.conversation_id == conversation_id,
             AgentAutomationRun.delete_flag == "N",
         )).scalar_one_or_none()
-        return as_dict(run) if run else None
-
-
-def cancel_run(run_id: int, tenant_id: str, user_id: str, reason: str) -> Optional[Dict[str, Any]]:
-    with get_db_session() as session:
-        run = session.execute(
-            update(AgentAutomationRun)
-            .where(
-                AgentAutomationRun.run_id == run_id,
-                AgentAutomationRun.tenant_id == tenant_id,
-                AgentAutomationRun.user_id == user_id,
-                AgentAutomationRun.status.in_(["QUEUED", "RUNNING"]),
-                AgentAutomationRun.delete_flag == "N",
-            )
-            .values(
-                status="CANCELED",
-                error_code="AUTOMATION_RUN_CANCELED",
-                error_message=reason,
-                finished_at=_utcnow(),
-                update_time=_utcnow(),
-                updated_by=user_id,
-            )
-            .returning(AgentAutomationRun)
-        ).scalar_one_or_none()
         return as_dict(run) if run else None
 
 
@@ -500,26 +373,19 @@ def cancel_runs_by_conversation(conversation_id: int, user_id: str, tenant_id: s
         return result.rowcount or 0
 
 
-@contextmanager
-def task_run_transaction(task_id: int, tenant_id: str, user_id: str, run_id=None):
-    """Serialize admission/finalization with task-before-run row locks."""
-    with get_db_session() as session:
-        task = session.execute(select(AgentAutomationTask).where(
-            AgentAutomationTask.task_id == task_id,
-            AgentAutomationTask.tenant_id == tenant_id,
-            AgentAutomationTask.user_id == user_id,
-            AgentAutomationTask.delete_flag == "N",
-        ).with_for_update()).scalar_one_or_none()
-        run = None
-        if task is not None and run_id is not None:
-            run = session.execute(select(AgentAutomationRun).where(
-                AgentAutomationRun.run_id == run_id,
-                AgentAutomationRun.task_id == task_id,
-                AgentAutomationRun.tenant_id == tenant_id,
-                AgentAutomationRun.user_id == user_id,
-                AgentAutomationRun.delete_flag == "N",
-            ).with_for_update()).scalar_one_or_none()
-        yield session, as_dict(task) if task else None, as_dict(run) if run else None
+def has_started_scheduled_occurrence(
+    session, task_id: int, tenant_id: str, user_id: str, scheduled_fire_at: datetime,
+) -> bool:
+    """Check the committed prompt marker, even when the run was hidden from history."""
+    occurrence = select(AgentAutomationRun.run_id).where(
+        AgentAutomationRun.task_id == task_id,
+        AgentAutomationRun.tenant_id == tenant_id,
+        AgentAutomationRun.user_id == user_id,
+        AgentAutomationRun.scheduled_fire_at == scheduled_fire_at,
+        AgentAutomationRun.trigger_type == "SCHEDULED",
+        AgentAutomationRun.user_message_id.is_not(None),
+    )
+    return session.scalar(select(occurrence.exists())) is True
 
 
 def _run_history_order():
@@ -619,8 +485,8 @@ def list_active_runtime_run_ids(conversation_id: int, user_id: str, tenant_id: s
         )))
 
 
-def has_active_run_for_conversation(conversation_id: int, user_id: str, tenant_id: str) -> bool:
-    with get_db_session() as session:
+def has_active_run_for_conversation(conversation_id: int, user_id: str, tenant_id: str, db_session=None) -> bool:
+    with (get_db_session() if db_session is None else get_db_session(db_session)) as session:
         run = session.execute(
             select(AgentAutomationRun.run_id)
             .where(
@@ -651,44 +517,6 @@ def list_pending_projections(after_run_id: int, limit: int) -> list[dict]:
             ).order_by(run.run_id).limit(limit)
         )
         return [as_dict(row) for row in rows]
-
-
-def finish_prepared_run(run: dict, run_values: dict, task_values: dict) -> dict | None:
-    """Advance the task and finish its projected run atomically."""
-    task_model, run_model = AgentAutomationTask, AgentAutomationRun
-    user_id, tenant_id = run["user_id"], run["tenant_id"]
-    scheduled = run["trigger_type"] == "SCHEDULED"
-    with get_db_session() as session:
-        task = session.scalar(select(task_model).where(
-            task_model.task_id == run["task_id"], task_model.delete_flag == "N",
-            task_model.user_id == user_id, task_model.tenant_id == tenant_id,
-            task_model.conversation_id == run["conversation_id"],
-        ).with_for_update())
-        if task is None:
-            return None
-        if scheduled and task.lock_until and task.lock_until > _utcnow():
-            if task.lock_owner != run.get("_lease_owner"):
-                return None
-        now = _utcnow()
-        updated = session.scalar(update(run_model).where(
-            run_model.run_id == run["run_id"], run_model.task_id == task.task_id,
-            run_model.user_id == user_id, run_model.tenant_id == tenant_id,
-            run_model.conversation_id == run["conversation_id"],
-            run_model.delete_flag == "N", run_model.status == run["status"],
-            run_model.projection_message_index.is_not(None),
-        ).values(**run_values, update_time=now, updated_by=user_id).returning(run_model))
-        if updated is None:
-            return None
-        task_values = task_values.copy()
-        if task.status in ("PAUSED", "PAUSED_BY_SYSTEM"):
-            task_values["status"] = task.status
-        if not scheduled:
-            task_values = {key: task_values[key] for key in ("last_fire_at", "last_run_status", "last_error")}
-        for key, value in task_values.items():
-            setattr(task, key, value)
-        task.update_time = now
-        task.updated_by = user_id
-        return as_dict(updated)
 
 
 def claim_due_tasks(instance_id: str, batch_size: int, lease_seconds: float) -> List[Dict[str, Any]]:
@@ -760,34 +588,24 @@ def release_task_lock(task_id: int, lock_owner: Optional[str] = None) -> bool:
 
 
 def renew_task_lock(task_id: int, lock_owner: str, lease_seconds: float) -> bool:
-    sql = text("""
-        UPDATE nexent.agent_automation_task_t
-        SET lock_until = now() + (:lease_seconds * interval '1 second'),
-            update_time = now()
-        WHERE task_id = :task_id
-          AND lock_owner = :lock_owner
-          AND lock_until > now()
-          AND delete_flag = 'N'
-          AND status = 'ACTIVE'
-        RETURNING task_id
-    """)
     with get_db_session() as session:
         renewed_task_id = session.execute(
-            sql,
-            {
-                "task_id": task_id,
-                "lock_owner": lock_owner,
-                "lease_seconds": lease_seconds,
-            },
+            _update_unexpired_task(task_id, lock_owner, AgentAutomationTask.status == "ACTIVE")
+            .values(
+                lock_until=func.clock_timestamp() + timedelta(seconds=lease_seconds),
+                update_time=func.clock_timestamp(),
+            )
+            .returning(AgentAutomationTask.task_id)
         ).scalar_one_or_none()
         return renewed_task_id is not None
 
 
-def recover_orphaned_runs() -> int:
-    """Finish runs that were executing when the single scheduler stopped.
+def recover_orphaned_runs(*, db_session=None) -> int:
+    """Finish executing runs after their Runtime processes have stopped.
 
-    Preserve queued work and prepared runs that still need AgentOS reconciliation.
-    This startup cleanup runs before the deployment's single scheduler starts.
+    Queued runs are intentionally preserved so the existing scheduler can
+    consume work that never began. Once every Runtime has stopped, persisted
+    RUNNING rows are orphaned even when their leases have not expired yet.
     """
     sql = text("""
         UPDATE nexent.agent_automation_run_t
@@ -800,14 +618,14 @@ def recover_orphaned_runs() -> int:
           AND status = 'RUNNING'
           AND projection_message_index IS NULL
     """)
-    with get_db_session() as session:
+    with get_db_session(db_session) as session:
         result = session.execute(sql)
         return result.rowcount or 0
 
 
-def release_all_task_locks() -> int:
-    """Release scheduler leases owned by the previous scheduler."""
-    with get_db_session() as session:
+def release_all_task_locks(*, db_session=None) -> int:
+    """Release scheduler leases after every Runtime in the data domain has stopped."""
+    with get_db_session(db_session) as session:
         result = session.execute(
             update(AgentAutomationTask)
             .where(

@@ -1,11 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Shared Workbench Skill access and configuration policy."""
 
+from collections.abc import Collection, Mapping
 from copy import deepcopy
 from math import isfinite
 from typing import Any, Dict
 
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_PRIVATE
+from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT, PERMISSION_PRIVATE, PERMISSION_READ
 from contracts.errors.exceptions import WorkbenchError
 from contracts.roles import has_any_role
 
@@ -41,6 +42,43 @@ def can_view_skill(
     if skill.get("ingroup_permission") == PERMISSION_PRIVATE:
         return False
     return bool(user_group_ids.intersection(_to_group_id_set(skill.get("group_ids"))))
+
+
+def resolve_skill_permission(
+    *,
+    skill: Dict[str, Any],
+    user_id: str,
+    user_role: str,
+    user_group_ids: set[int],
+) -> str:
+    """Resolve whether the current user can edit or only use a visible skill."""
+    if has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES):
+        return PERMISSION_EDIT
+    if str(skill.get("created_by")) == str(user_id):
+        return PERMISSION_EDIT
+    if skill.get("ingroup_permission") != PERMISSION_EDIT:
+        return PERMISSION_READ
+    return (
+        PERMISSION_EDIT
+        if user_group_ids.intersection(_to_group_id_set(skill.get("group_ids")))
+        else PERMISSION_READ
+    )
+
+
+def select_workbench_skill_ids(names: Mapping[int, str], explicit_ids: Collection[int]) -> list[int]:
+    """Choose a complete skill per name before resolving configs, tools or files."""
+    selected: dict[str, int] = {}
+    for skill_id, name in names.items():
+        previous = selected.get(name)
+        if previous is not None:
+            previous_is_explicit = previous in explicit_ids
+            current_is_explicit = skill_id in explicit_ids
+            if previous_is_explicit == current_is_explicit:
+                raise WorkbenchError("RUNTIME_SKILL_NAME_CONFLICT")
+            if previous_is_explicit:
+                continue
+        selected[name] = skill_id
+    return list(selected.values())
 
 
 def resolve_skill_config(schemas, defaults, published, runtime):

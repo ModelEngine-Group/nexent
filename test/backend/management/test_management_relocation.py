@@ -2,16 +2,26 @@
 """Regression guards for canonical ownership and relocation-sensitive resources."""
 
 import ast
+import subprocess
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
 BACKEND = ROOT / "backend"
+FLAT_SERVICE_MODULES = {
+    "nl2agent_configuration",
+    "nl2agent_knowledge_recommendations",
+    "nl2agent_prompt_service",
+    "nl2agent_resource_flow",
+    "nl2agent_state_service",
+}
 
 
 def test_flat_service_exclusions_match_remaining_scope():
-    assert {p.name for p in (BACKEND / "services").rglob("*.py")} == {
-        "__init__.py", "skill_repository_service.py",
+    services_dir = BACKEND / "services"
+    assert {p.relative_to(services_dir).as_posix() for p in services_dir.rglob("*.py")} == {
+        "__init__.py",
+        *(f"{module}.py" for module in FLAT_SERVICE_MODULES),
     }
     assert not list((BACKEND / "utils").glob("*.py"))
     assert (BACKEND / "runtime/api/application.py").is_file()
@@ -23,8 +33,13 @@ def test_flat_service_exclusions_match_remaining_scope():
 
 def test_production_imports_use_canonical_owners():
     unexpected = []
-    for path in BACKEND.rglob("*.py"):
-        if ".venv" in path.parts or "__pycache__" in path.parts:
+    allowed_imports = {f"services.{module}" for module in FLAT_SERVICE_MODULES}
+    paths = subprocess.check_output(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "backend"], cwd=ROOT, text=True,
+    ).splitlines()
+    for relative in paths:
+        path = ROOT / relative
+        if path.suffix != ".py" or not path.is_file():
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8-sig"))):
             if isinstance(node, ast.ImportFrom):
@@ -35,12 +50,7 @@ def test_production_imports_use_canonical_owners():
                 continue
             for name in names:
                 name = name.removeprefix("backend.")
-                if name.startswith("utils.") or (
-                    name.startswith("services.")
-                    and name not in {
-                        "services.skill_repository_service",
-                    }
-                ):
+                if name.startswith(("utils.", "services.")) and name not in allowed_imports:
                     unexpected.append((path.relative_to(ROOT).as_posix(), name))
     assert unexpected == []
 
@@ -65,16 +75,12 @@ def test_relocated_service_implementations_stay_below_1500_lines():
 
 
 def test_plugin_root_still_resolves_to_backend_resources():
-    path = BACKEND / "management/services/memory/providers/plugins.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    assignment = next(node for node in tree.body if isinstance(node, ast.Assign)
-                      and any(isinstance(target, ast.Name)
-                              and target.id == "BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR"
-                              for target in node.targets))
-    value = eval(compile(ast.Expression(assignment.value), str(path), "eval"),
-                 {"Path": Path, "__file__": str(path)})
-    assert value == BACKEND / "memory_provider_plugins"
-    assert value.is_dir()
+    from infrastructure.memory import plugins
+    from management.services.memory.providers import plugins as management_plugins
+
+    assert management_plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR == plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR
+    assert plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR == BACKEND / "memory_provider_plugins"
+    assert plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR.is_dir()
 
 
 def test_langchain_root_still_resolves_to_backend_tools():

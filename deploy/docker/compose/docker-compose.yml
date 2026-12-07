@@ -5,6 +5,9 @@ x-minio-vars: &minio-vars
   MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
   MINIO_REGION: ${MINIO_REGION}
   MINIO_DEFAULT_BUCKET: ${MINIO_DEFAULT_BUCKET}
+  # Optional external authority for presigned URLs handed to callers outside
+  # the container network (e.g. host:9010). Empty keeps the internal endpoint.
+  MINIO_EXTERNAL_ENDPOINT: ${MINIO_EXTERNAL_ENDPOINT:-}
 x-proxy-vars: &proxy-vars
   HTTP_PROXY: ${HTTP_PROXY:-}
   HTTPS_PROXY: ${HTTPS_PROXY:-}
@@ -77,6 +80,23 @@ services:
     networks:
       - nexent
 
+  nexent-sql-migrate:
+    image: ${NEXENT_RUNTIME_IMAGE:-nexent/nexent-runtime:latest}
+    restart: "no"
+    entrypoint: ["/opt/nexent/scripts/run-sql-migrations.sh", "--migrate"]
+    volumes:
+      - ../../sql:/opt/nexent/sql:ro
+    environment:
+      NEXENT_SQL_SKIP_IF_CURRENT: "true"
+      NEXENT_SQL_FILES_CHECKSUM: ${NEXENT_SQL_FILES_CHECKSUM:-}
+    env_file:
+      - ../../env/.env
+    depends_on:
+      nexent-postgresql:
+        condition: service_started
+    networks:
+      - nexent
+
   nexent-config:
     image: ${NEXENT_MANAGEMENT_IMAGE:-nexent/nexent-management:latest}
     container_name: nexent-config
@@ -102,8 +122,8 @@ services:
       GATEWAY_AUTH_ENABLED: "true"
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*minio-vars, *es-vars]
-      NEXENT_SQL_STARTUP_MODE: migrate
-      NEXENT_SQL_FILES_CHECKSUM: ${NEXENT_SQL_FILES_CHECKSUM:-}
+      NEXENT_SQL_STARTUP_MODE: "wait"
+      TRAJECTORY_ROOT_DIR: /mnt/nexent-data/trajectory
       # Always use the container path. A developer's backend/.env may contain
       # a host-only Windows path, which is not valid inside this container.
       OFFICIAL_AGENTS_PATH: /mnt/nexent/official-agents
@@ -114,6 +134,8 @@ services:
       - ../../env/monitoring.env
     user: root
     depends_on:
+      nexent-sql-migrate:
+        condition: service_started
       nexent-elasticsearch:
         condition: service_healthy
     logging:
@@ -132,8 +154,9 @@ services:
     ports:
       - "5014:5014" # Runtime service port
     volumes:
+      - ../../sql:/opt/nexent/sql:ro
       - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
-      - nexent_agent_workspace:/mnt/nexent/workdir
+      - ${ROOT_DIR}/agent-workspace:/mnt/nexent/workdir
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins
       - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
@@ -142,9 +165,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro # Docker socket for sandbox container management
     environment:
       GATEWAY_AUTH_ENABLED: "true"
+      NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE: "${ROOT_DIR}/agent-workspace"
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*minio-vars, *es-vars]
-      NEXENT_SQL_STARTUP_MODE: "off"
+      NEXENT_SQL_STARTUP_MODE: "wait"
+      TRAJECTORY_ROOT_DIR: /mnt/nexent-data/trajectory
       skip_proxy: "true"
       UMASK: "0022"
     env_file:
@@ -152,8 +177,8 @@ services:
       - ../../env/monitoring.env
     user: root
     depends_on:
-      nexent-config:
-        condition: service_healthy
+      nexent-sql-migrate:
+        condition: service_started
       nexent-elasticsearch:
         condition: service_healthy
     logging:
@@ -166,7 +191,7 @@ services:
     entrypoint: ["/opt/nexent/scripts/start-backend.sh", "python", "-m", "backend.http.runtime_service"]
 
   nexent-mcp:
-    image: ${NEXENT_IMAGE}
+    image: ${NEXENT_MANAGEMENT_IMAGE:-nexent/nexent-management:latest}
     container_name: nexent-mcp
     restart: always
     ports:
@@ -183,6 +208,8 @@ services:
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*minio-vars, *es-vars]
       NEXENT_SQL_STARTUP_MODE: "off"
+      OPS_MONITORING_ENABLED: "false"
+      PYTHON_DOTENV_DISABLED: "1"
       skip_proxy: "true"
       UMASK: "0022"
     env_file:
@@ -209,8 +236,14 @@ services:
     restart: always
     ports:
       - "5013:5013"
+    volumes:
+      - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
     environment:
       TZ: "${TZ:-Asia/Shanghai}"
+      GATEWAY_LOG_DIR: "/mnt/nexent-data/logs/gateway"
+      LOG_ROTATION_INTERVAL: "${LOG_ROTATION_INTERVAL:-1}"
+      LOG_MAX_BYTES: "${LOG_MAX_BYTES:-52428800}"
+      LOG_BACKUP_COUNT: "${LOG_BACKUP_COUNT:-30}"
       POSTGRES_HOST: "${POSTGRES_HOST:-nexent-postgresql}"
       POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
       POSTGRES_DB: "${POSTGRES_DB:-nexent}"
@@ -221,6 +254,8 @@ services:
       JWT_ISSUER: "${JWT_ISSUER:-nexent}"
       JWT_SECRET: "${JWT_SECRET:?Gateway requires the configured JWT_SECRET}"
       GATEWAY_SIGNING_SECRET: "${GATEWAY_SIGNING_SECRET:-}"
+      # Emergency kill switch for northbound capabilities (ids or paths).
+      GATEWAY_NB_EXCLUDED_CAPABILITIES: "${GATEWAY_NB_EXCLUDED_CAPABILITIES:-}"
       DEPLOYMENT_VERSION: "${DEPLOYMENT_VERSION:-full}"
       GATEWAY_MANAGEMENT_URL: "http://nexent-config:5010"
       GATEWAY_RUNTIME_URL: "http://nexent-runtime:5014"
@@ -233,7 +268,6 @@ services:
       timeout: 5s
       retries: 3
     depends_on:
-      - nexent-config
       - nexent-runtime
     logging:
       driver: "json-file"
@@ -253,10 +287,15 @@ services:
       - "${NEXENT_WEB_PORT:-3000}:3000"
     volumes:
       - ${ROOT_DIR}/project-config:/mnt/nexent-data/project-config
+      - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
     env_file:
       - ../../env/.env
     environment:
       - TZ=${TZ:-Asia/Shanghai}
+      - WEB_LOG_DIR=/mnt/nexent-data/logs/web
+      - LOG_ROTATION_INTERVAL=${LOG_ROTATION_INTERVAL:-1}
+      - LOG_MAX_BYTES=${LOG_MAX_BYTES:-52428800}
+      - LOG_BACKUP_COUNT=${LOG_BACKUP_COUNT:-30}
       - HTTP_BACKEND=http://nexent-gateway:5013
       - WS_BACKEND=ws://nexent-gateway:5013
       - RUNTIME_HTTP_BACKEND=http://nexent-gateway:5013
@@ -346,6 +385,11 @@ services:
     restart: always
     networks:
       - nexent
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   nexent-minio:
     image: ${MINIO_IMAGE}
@@ -432,8 +476,3 @@ networks:
   nexent:
     name: nexent_network
     driver: bridge
-
-volumes:
-  redis_data:
-  nexent_agent_workspace:
-    name: ${NEXENT_SANDBOX_WORKSPACE_VOLUME:-nexent-agent-workspace}

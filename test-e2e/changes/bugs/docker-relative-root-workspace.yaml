@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: DOCKER-RELATIVE-ROOT-WORKSPACE
+  change_type: bugfix
+  bug_id: DOCKER-RELATIVE-ROOT-WORKSPACE
+  title: Resolve Docker deployment data directories before mounting the Agent workspace
+  description: Use the same absolute host path for data preparation, the Runtime bind mount, and the SYSTEM Sandbox workspace source.
+  observed_behavior: A relative Docker root path reaches Runtime unchanged even though Compose resolves the bind source, so the first SYSTEM Sandbox fails to mount the workspace.
+  expected_behavior: >-
+    Resolve and persist one absolute Docker host path before preparing the data directories or starting Compose.
+    Resolve new relative paths from the invocation directory and saved relative paths from the original Compose project directory.
+    Reject a root directory that cannot be created or accessed before changing the saved path.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: The existing bind mount case uses absolute paths and does not exercise deployment input normalization.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-172]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [DEPLOY-WORKSPACE-D5-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Resolve new relative paths against the invocation directory and preserve the location of data under a saved relative path.
+    - Persist the same absolute path passed to Compose and fail before saving an unusable directory.
+    reason: Isolated Bash tests cover path selection and preparation while the existing D5 case checks both Compose renderings and the real bind mount.
+    test_selectors:
+    - test/backend/deploy/test_docker_workspace.py::test_configure_root_dir_exports_and_persists_absolute_path
+    - test/backend/deploy/test_docker_workspace.py::test_configure_root_dir_file_conflict_preserves_saved_value
+  notes: F-172 routes to deployment. The sibling Nexent documentation checkout is unavailable. The existing workspace case owns its temporary directories and Docker containers.

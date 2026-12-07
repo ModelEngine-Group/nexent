@@ -11,8 +11,8 @@
     "title": "Agent retrieval settings and retired conversation editor journey",
     "type": "E2E",
     "priority": "P1",
-    "status": "blocked",
-    "automation": "manual",
+    "status": "active",
+    "automation": "automated",
     "objective": "Agent retrieval settings and retired conversation editor journey",
     "preconditions": [
       "SDK/frontend dependencies available; use isolated run-owned resources.",
@@ -72,9 +72,17 @@
       {
         "id": "AC-02",
         "description": "Numeric draft recovery preserves linkage, repairability and cancellation without writing invalid or canceled settings; English channel summaries are translated.",
-        "steps": [3, 4],
-        "expected_results": [3, 4],
-        "forbidden_side_effects": [1]
+        "steps": [
+          3,
+          4
+        ],
+        "expected_results": [
+          3,
+          4
+        ],
+        "forbidden_side_effects": [
+          1
+        ]
       }
     ],
     "actor": "Nexent user",

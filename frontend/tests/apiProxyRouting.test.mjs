@@ -29,9 +29,12 @@ for (const [setting, secure] of [[undefined, true], ["true", true], ["false", fa
     assert.ok(cookies.every((entry) => entry.secure === secure && entry.sameSite === "lax"));
     assert.ok(cookies.every((entry) => entry.httpOnly === (entry.name !== "nexent_token_expires_at")));
 
+    cookies = [];
     context.clearAuthCookies(response);
     context.clearPendingOAuthCookie(response);
-    assert.ok(cookies.every((entry) => entry.secure === secure && entry.maxAge === 0 && entry.path === "/nexent"));
+    assert.ok(cookies.every((entry) => entry.secure === secure && entry.path === "/nexent"));
+    assert.ok(cookies.filter((entry) => entry.name !== "nexent_signed_out").every((entry) => entry.maxAge === 0));
+    assert.equal(cookies.find((entry) => entry.name === "nexent_signed_out").value, "1");
 
     cookies = [];
     context.setAuthCookies(response, { access_token: "access" });
@@ -51,6 +54,8 @@ test("auth proxy replaces chunked encoding with the buffered response length", a
     Buffer,
     URL,
     COOKIE_NAMES: { ACCESS_TOKEN: "access", OAUTH_PENDING: "pending" },
+    sessionCookieScope: () => "",
+    getSessionCookie: () => undefined,
     collectRequestBody: async () => Buffer.alloc(0),
     prepareAuthRequestBody: (_path, body) => body,
     parseCookies: () => ({}),
@@ -106,10 +111,7 @@ function dispatch(method, pathname) {
     }),
     proxy: { web: (_req, _res, config) => calls.push(config) },
   });
-  vm.runInContext(
-    source.slice(start, end),
-    context
-  );
+  vm.runInContext(source.slice(start, end), context);
   const req = { method, url: pathname };
   const handled = context.handleAllApiProxy(pathname, req, {});
   return { handled, calls, req };
@@ -135,9 +137,16 @@ for (const [method, path, target] of [
   ["GET", "/api/trajectory/records", "config"],
   ["GET", "/api/trajectory/conversations/42", "config"],
   ["GET", "/api/trajectory/conversations/42/snapshot", "config"],
-  ["GET", "/api/trajectory/conversations/42/contents/signed-reference", "config"],
+  [
+    "GET",
+    "/api/trajectory/conversations/42/contents/signed-reference",
+    "config",
+  ],
   ["POST", "/api/trajectory/cleanup", "config"],
   ["GET", "/api/trajectory_config", "config"],
+  ["GET", "/api/ops/v1/monitoring/models/summary", "config"],
+  ["POST", "/api/ops/v1/monitoring/models/refresh", "config"],
+  ["GET", "/api/ops/v1/monitoring/models/refreshes/signed-reference", "config"],
 ]) {
   test(`${method} ${path} routes to ${target}`, () => {
     const result = dispatch(method, path);
@@ -145,9 +154,7 @@ for (const [method, path, target] of [
     assert.equal(result.calls.length, 1);
     assert.equal(
       result.calls[0].target,
-      `http://${target}:${
-        target === "config" ? 5010 : 5014
-      }`
+      `http://${target}:${target === "config" ? 5010 : 5014}`
     );
   });
 }

@@ -14,6 +14,7 @@ import {
   loginIsolated,
 } from "../../infra/automation/d4/runner/sessions";
 import { AgentPage } from "../../infra/automation/d4/pages/agent.page";
+import { assertSuccessfulRunStream } from "../../infra/automation/d4/runner/generation-progress";
 
 journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
   const { page, expect, contract } = context;
@@ -98,29 +99,47 @@ journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
       .filter({ hasText: configuredModel("llm").displayName })
       .click();
   };
+  const reopenWorkbenchDraft = async (id: number, previousQuery: string) => {
+    await page.goto(appPath(`/workbench?conversation_id=${workbenchConversationId}`), {
+      waitUntil: "domcontentloaded",
+    });
+    await expect(page.getByRole("button", { name: "智能体创建", exact: true })).toHaveAttribute(
+      "aria-pressed", "true",
+    );
+    await expect(page.getByRole("link", { name: "编辑当前草稿", exact: true })).toHaveAttribute(
+      "href", appPath(`/agents/${id}`),
+    );
+    await expect(page.getByText(previousQuery, { exact: true })).toBeVisible();
+  };
+  const policyQuery = (enabled: boolean, prefix = "") =>
+    `${prefix}本轮只${enabled ? "开启" : "关闭"}目标智能体的严格输出协议与静默修复（严格协议与重试，enable_protocol_repair_retry=${enabled}），不要生成或修改描述、提示词、欢迎语、推荐问题或资源；保存成功后确认。`;
   const policy = async (
     entry: string,
     id: number,
     enabled: boolean,
     prefix = "",
   ) => {
-    const query = `${prefix}本轮只${enabled ? "开启" : "关闭"}目标智能体的严格输出协议与静默修复（严格协议与重试，enable_protocol_repair_retry=${enabled}），不要生成或修改描述、提示词、欢迎语、推荐问题或资源；保存成功后确认。`;
-    const pending = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname.endsWith("/agent/nl2agent/run"),
-    );
+    const query = policyQuery(enabled, prefix);
     const composer = page.getByRole("textbox", {
       name: "对话输入",
       exact: true,
     });
     await composer.fill(query);
-    await composer.press("Enter");
-    const response = await pending;
+    const [response] = await Promise.all([
+      page.waitForResponse((response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname.endsWith("/agent/nl2agent/run"),
+      ),
+      entry === "workbench"
+        ? page.getByRole("button", { name: "发送", exact: true }).click()
+        : composer.press("Enter"),
+    ]);
     expect(response.ok()).toBe(true);
     if (entry === "workbench") {
-      workbenchConversationId = response.headers()["conversation_id"];
-      expect(Number(workbenchConversationId)).toBeGreaterThan(0);
+      const conversationId = response.headers()["conversation_id"];
+      expect(Number(conversationId)).toBeGreaterThan(0);
+      if (workbenchConversationId) expect(conversationId).toBe(workbenchConversationId);
+      workbenchConversationId = conversationId;
     }
     const request = response.request().postDataJSON();
     const agentId = Number(request.agent_id);
@@ -130,6 +149,7 @@ journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
       "execution_config",
     );
     const stream = await response.text();
+    assertSuccessfulRunStream(stream, `${entry} policy save`);
     expect(stream).toContain("agent_draft_fields_saved");
     expect(stream).toContain("enable_protocol_repair_retry");
     expect(stream).not.toContain("agent_generation_completed");
@@ -147,11 +167,8 @@ journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
   };
   const assertPolicyUI = async (enabled: boolean, screenshot?: string) => {
     await agents.openAdvanced();
-    await page.getByRole("button", { name: "更多配置", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "更多配置", exact: true });
-    // The current editor exposes this policy as an accessible checkbox.
-    // Keep the persisted-boolean assertions; do not infer state from CSS.
-    const control = dialog.getByRole("checkbox", {
+    const section = page.getByTestId("agent-config-card-advanced");
+    const control = section.getByRole("checkbox", {
       name: "严格输出协议与静默修复",
       exact: true,
     });
@@ -159,7 +176,6 @@ journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
     else await expect(control).not.toBeChecked();
     if (screenshot)
       await page.screenshot({ path: join(contract.caseDir, screenshot) });
-    await dialog.locator(".ant-modal-close").click();
   };
   const fullGeneration = async (id: number) => {
     const send = async (action: () => Promise<unknown>) => {
@@ -172,7 +188,9 @@ journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
       const response = await pending;
       expect(response.ok()).toBe(true);
       expect(Number(response.request().postDataJSON().agent_id)).toBe(id);
-      return response.text();
+      const body = await response.text();
+      assertSuccessfulRunStream(body, "Creator full generation");
+      return body;
     };
     let stream = await send(async () => {
       const input = page.getByRole("textbox", {
@@ -269,29 +287,19 @@ journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
           .getByRole("button", { name: "智能体创建", exact: true })
           .click();
         await selectCreatorModel();
-        const id = await policy(
-          "workbench",
-          0,
-          true,
-          "当前创建目标为中文格式整理助手，显示名为格式助手。按既有规则初始化名称后，",
-        );
+        const prefix = "当前创建目标为中文格式整理助手，显示名为格式助手。按既有规则初始化名称后，";
+        const id = await policy("workbench", 0, true, prefix);
         const initialDraft = await read(id);
         expect(initialDraft.description ?? "").toBe("");
         expect(initialDraft.prompt ?? "").toBe("");
         expect(initialDraft.greeting_message ?? "").toBe("");
         expect(initialDraft.example_questions ?? []).toEqual([]);
         const before = stable(initialDraft);
-        await page.goto(
-          appPath(`/workbench?conversation_id=${workbenchConversationId}`),
-          { waitUntil: "domcontentloaded" },
-        );
+        await reopenWorkbenchDraft(id, policyQuery(true, prefix));
         expect((await read(id)).enable_protocol_repair_retry).toBe(true);
         await policy("workbench", id, false);
         expect(stable(await read(id))).toEqual(before);
-        await page.goto(
-          appPath(`/workbench?conversation_id=${workbenchConversationId}`),
-          { waitUntil: "domcontentloaded" },
-        );
+        await reopenWorkbenchDraft(id, policyQuery(false));
         expect((await read(id)).enable_protocol_repair_retry).toBe(false);
         await expect(
           page.getByText("严格输出协议与静默修复", { exact: true }),
@@ -324,13 +332,10 @@ journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
           });
           expect(unclear.ok()).toBe(true);
           const clarification = await unclear.text();
-          const clarificationEvents = clarification
-            .split("\n")
-            .filter((line) => line.startsWith("data:"))
-            .map((line) => {
-              const value = JSON.parse(line.slice(5).trim());
-              return typeof value === "string" ? JSON.parse(value) : value;
-            });
+          const clarificationEvents = assertSuccessfulRunStream(
+            clarification,
+            "Ambiguous policy request",
+          );
           appendFileSync(
             join(contract.caseDir, "ambiguity-runs.jsonl"),
             JSON.stringify({
@@ -366,11 +371,10 @@ journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
             timeout: 180000,
           });
           expect(response.ok()).toBe(true);
-          const events = (await response.text())
-            .split("\n")
-            .filter((line) => line.startsWith("data:"))
-            .map((line) => JSON.parse(line.slice(5).trim()));
-          expect(events.some((event) => event.type === "error")).toBe(false);
+          const events = assertSuccessfulRunStream(
+            await response.text(),
+            "Generated Agent Debug",
+          );
           const final = events
             .filter((event) => event.type === "final_answer")
             .map((event) => String(event.content))

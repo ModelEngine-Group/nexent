@@ -89,6 +89,8 @@ def list_skills(
         list_options = {"for_mount": True} if view == "mount" else {}
         if inventory_tenant:
             fields = ("skill_id", "name", "description", "source", "tags", "update_time")
+            if view == "mount":
+                fields += ("group_ids",)
             skills = [
                 {field: skill.get(field) for field in fields}
                 for skill in service.list_skills(include_content=False, **list_options)
@@ -100,6 +102,12 @@ def list_skills(
             include_content=include_content,
             **list_options,
         )
+        if view == "mount" and skills:
+            from management.services.configuration.resource_denylist import load_tool_denylist
+
+            policy = load_tool_denylist(effective_tenant_id)
+            for skill in skills:
+                skill["blocked_by_denylist"] = policy.blocks_skill(skill.get("name"), skill.get("skill_id"))
         return JSONResponse(content={"skills": skills})
     except HTTPException:
         raise
@@ -752,7 +760,10 @@ async def update_skill(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("/{skill_name}")
+@router.delete(
+    "/{skill_name}",
+    responses={403: {"description": "Not authorized to delete this skill"}},
+)
 async def delete_skill(
     skill_name: str, http_request: Request, authorization: Optional[str] = Header(None)
 ) -> JSONResponse:
@@ -771,6 +782,8 @@ async def delete_skill(
         return JSONResponse(content={"message": f"Skill {skill_name} deleted successfully"})
     except UnauthorizedError as e:
         raise HTTPException(status_code=401, detail=str(e))
+    except ForbiddenError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except SkillException as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

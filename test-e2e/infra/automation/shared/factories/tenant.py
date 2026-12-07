@@ -1,13 +1,16 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Owned, API-provisioned tenants/accounts for mutating identity/quota tests.
 
 Credentials are memory-only. Shared users.yaml and anchor tenants are untouched.
 This factory is deliberately not an arbitrary resource-cleanup proxy: callers
 must not register resources under temporary identities for a later process.
 """
+import asyncio
 from contextlib import asynccontextmanager
 from functools import wraps
 import inspect
 import secrets
+import time
 import uuid
 
 from shared.auth import sign_in, sign_in_credentials
@@ -32,12 +35,20 @@ async def delete_isolated_user(api, tenant_id, user_id):
 
 
 async def delete_isolated_tenant(api, tenant_id):
+    # After a D5 service restart Runtime may still be warming up; the product
+    # reports that as 503/504 before any local cascade runs, so retry through
+    # the transient window instead of orphaning the owned tenant.
+    deadline = time.monotonic() + 90.0
+    while True:
+        deleted = await api.delete(f'/tenants/{tenant_id}')
+        if deleted.status_code not in (503, 504) or time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(3.0)
+    assert_status(deleted, (200, 404))
     listing = await api.post('/users/list', json={'tenant_id': tenant_id, 'page': 1, 'page_size': 100})
     assert_status(listing, 200)
     if listing.json().get('data') != []:
         raise RuntimeError('Owned tenant still contains users; cleanup incomplete')
-    deleted = await api.delete(f'/tenants/{tenant_id}')
-    assert_status(deleted, (200, 404))
 
 
 @asynccontextmanager
@@ -98,7 +109,7 @@ async def isolated_accounts(aliases):
                     owner_case_id='ISOLATED-IDENTITY-FACTORY', cleanup={
                         'kind': 'delete_isolated_user', 'tenant_id': tid, 'user_id': user_id,
                         'service': 'config', 'identity': manager.id, 'method': 'DELETE',
-                        'path': f'/users/{user_id}', 'allowed_statuses': [200]})
+                        'path': f'/users/{user_id}', 'allowed_statuses': [200, 400, 404]})
                 identity = await sign_in_credentials(alias, {
                     'username': email, 'tenant': tid, 'role': ROLES[role_key]}, password)
                 if (identity.user_id, identity.tenant_id, identity.role) != (user_id, tid, ROLES[role_key]):
@@ -110,13 +121,8 @@ async def isolated_accounts(aliases):
             raise
         finally:
             failures = []
-            for tid, uid in reversed(users):
-                try:
-                    await delete_isolated_user(api, tid, uid)
-                    mark_asset_state('isolated_users', uid, 'DELETED')
-                except Exception as exc:
-                    failures.append(type(exc).__name__)
-                    mark_asset_state('isolated_users', uid, 'ORPHANED', detail=type(exc).__name__)
+            # Tenant deletion removes the identity scope before account cleanup,
+            # as required by the product's last-administrator protection.
             for tenant in reversed(list(tenants.values())):
                 tid = str(tenant['tenant_id'])
                 try:
@@ -126,6 +132,13 @@ async def isolated_accounts(aliases):
                 except Exception as exc:
                     failures.append(type(exc).__name__)
                     mark_asset_state('isolated_tenants', tid, 'ORPHANED', detail=type(exc).__name__)
+            for tid, uid in reversed(users):
+                try:
+                    await delete_isolated_user(api, tid, uid)
+                    mark_asset_state('isolated_users', uid, 'DELETED')
+                except Exception as exc:
+                    failures.append(type(exc).__name__)
+                    mark_asset_state('isolated_users', uid, 'ORPHANED', detail=type(exc).__name__)
             if failures:
                 message = 'Isolated account cleanup incomplete; see asset journal'
                 if primary is None:

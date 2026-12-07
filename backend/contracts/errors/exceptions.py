@@ -34,9 +34,26 @@ from contracts.errors.messages import ErrorMessage
 class RunModelControlsError(ValueError):
     """A safe preflight failure for request-scoped model controls."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, agent_id: int | None = None,
+                 agent_name: str | None = None, version_no: int | None = None):
         self.code = code
+        self.details = None if agent_id is None else {
+            "agent_id": agent_id, "agent_name": agent_name or str(agent_id), "version_no": version_no,
+        }
         super().__init__(code)
+
+    def to_detail(self) -> dict:
+        """Serialize only safe Agent context, preserving legacy code-only errors."""
+        return {"code": self.code, **({"details": self.details} if self.details is not None else {})}
+
+    @property
+    def status_code(self) -> int:
+        return {
+            "analysis_model_not_available": 404,
+            "model_not_available": 404,
+            "model_unavailable": 409,
+            "model_type_invalid": 400,
+        }.get(self.code, 422)
 
 
 # ==================== New Framework: AppException with ErrorCode ====================
@@ -101,6 +118,10 @@ class RuntimeServiceUnavailableError(Exception):
     """Raised when northbound cannot connect to the runtime service."""
 
     pass
+
+
+class NorthboundStopInProgressError(Exception):
+    """The targeted run still occupies its conversation after the Northbound wait."""
 
 
 class RuntimeServiceTimeoutError(Exception):
@@ -335,6 +356,15 @@ class NotFoundException(Exception):
     """Raised when not found exception occurs."""
 
     pass
+
+
+class AgentRelationConflict(ValueError):
+    """A collaboration binding changed or is still referenced."""
+
+    def __init__(self, code: str, references: list[dict] | None = None):
+        super().__init__(code)
+        self.code = code
+        self.references = references or []
 
 
 class AgentRelationValidationError(ValueError):
@@ -573,10 +603,17 @@ class RuntimeCapacityExceededError(RuntimeError):
     retry_after_seconds = 1
 
 
+class RuntimeCoordinationUnavailableError(RuntimeError):
+    """The authoritative execution state could not be read or written."""
+
+
+class RuntimeUserMessagePersistenceError(RuntimeError):
+    """An admitted Runtime turn could not persist the user message."""
+
+
 def __getattr__(name):
     if name in {"ModelOutletConflictError", "ModelOutletValidationError"}:
         from nexent.core.model_service.profiles import configuration_errors
-
         return getattr(configuration_errors, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
@@ -667,6 +704,10 @@ class HistorySummaryPersistenceError(ValueError):
 
 class StorageObjectConflictError(ValueError):
     """Raised when an object identity is already bound to different accounting data."""
+
+
+class UnknownMCPArgumentOverrideError(ValueError):
+    """Raised for an override outside a bound MCP tool argument declaration."""
 
 
 class SnapshotCompilationError(Exception):

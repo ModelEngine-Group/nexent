@@ -11,8 +11,11 @@ The conversation and chat API provides complete conversation lifecycle managemen
 | **Start conversation** | Initiate conversation with specified Agent, supports streaming response and attachment upload |
 | **Session management** | List conversations, query history, generate and update titles |
 | **Stop conversation** | Interrupt ongoing streaming response |
+| **Session cleanup** | Delete a single conversation or delete conversations in batch (cascades to messages and bound automation tasks) |
+| **Automation task query** | List scheduled automation tasks of the current user and query task details |
+| **File download** | Download conversation attachments or knowledge base files, in presigned-URL or byte-stream mode |
 
-> For other capabilities (such as API Key management, Agent discovery, knowledge base management, A2A protocol, etc.), see subsequent chapters or [API Overview](./overview).
+> For other capabilities (such as Agent discovery, model listing, API Key management, health check, file fetching, knowledge base management, and the A2A protocol), see [Other Available Endpoints](#other-available-endpoints) below.
 
 ## Authentication
 
@@ -33,10 +36,14 @@ Carry the `Authorization` field in the request header:
 Authorization: Bearer {access_key}
 ```
 
+> The platform reserves signature authentication via `X-Access-Key` / `X-Timestamp` / `X-Signature` (AK/SK), which is not enabled by default; use Bearer Token for northbound calls.
+>
+> Northbound endpoints are rate-limited by default to 120 requests per tenant per minute (`NORTHBOUND_RATE_LIMIT_PER_MINUTE`), adjustable or disableable in the deployment configuration (`NORTHBOUND_RATE_LIMIT_ENABLED`); exceeding the limit returns `429 RATE_LIMIT_EXCEEDED`.
+
 ### Example Request
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
+curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -57,32 +64,55 @@ Success response:
 }
 ```
 
-Error response:
+Error response. Failure bodies of northbound APIs are **not uniform**; they come in three forms depending on the source, and clients must handle all of them:
 
 ```json
+// ① Business error (resource not found, no permission, value out of range, etc.): three-field envelope + requestId
 {
-  "detail": "Error description"
+  "code": "NOT_FOUND",
+  "message": "Resource not found",
+  "status": 404,
+  "requestId": "req-uuid-here"
 }
+
+// ② Framework-level parameter validation failure (type mismatch, value out of range, value outside the allowed set): FastAPI native format
+{
+  "detail": [
+    { "loc": ["query", "page_size"], "msg": "Input should be less than or equal to 100", "type": "less_than_equal" }
+  ]
+}
+
+// ③ Gateway rejection (missing / invalid API Key, path not exposed)
+{ "message": "Invalid or missing credentials" }
 ```
+
+See [Error Codes](#error-codes) below for the full `code` mapping.
 
 ## API List
 
 | API | Method | Description |
 |-----|--------|-------------|
-| `/nb/v1/chat/attachments/upload` | POST | Upload conversation attachments |
-| `/nb/v1/chat/run` | POST | Start conversation (streaming response) |
-| `/nb/v1/chat/stop/{conversation_id}` | GET | Stop conversation |
-| `/nb/v1/conversations` | GET | List all conversations for current user |
-| `/nb/v1/conversations/{conversation_id}` | GET | Get conversation history |
-| `/nb/v1/generate_title` | POST | Generate conversation title |
-| `/nb/v1/conversations/{conversation_id}/title` | PUT | Update conversation title |
+| `/api/nb/v1/chat/attachments/upload` | POST | Upload conversation attachments |
+| `/api/nb/v1/chat/run` | POST | Start conversation (streaming response) |
+| `/api/nb/v1/chat/stop/{conversation_id}` | GET | Stop conversation |
+| `/api/nb/v1/conversations` | GET | List all conversations for current user |
+| `/api/nb/v1/conversations/{conversation_id}` | GET | Get conversation history |
+| `/api/nb/v1/conversations/{conversation_id}` | DELETE | Delete a conversation |
+| `/api/nb/v1/conversations/batch-delete` | POST | Delete conversations in batch |
+| `/api/nb/v1/generate_title` | POST | Generate conversation title |
+| `/api/nb/v1/conversations/{conversation_id}/title` | PUT | Update conversation title |
+| `/api/nb/v1/automations` | GET | List automation tasks of the current user |
+| `/api/nb/v1/automations/{task_id}` | GET | Get automation task details |
+| `/api/nb/v1/file/download/{object_name}` | GET | Download a file (presigned URL or byte stream) |
+
+> Sections whose title is prefixed with 🆕 are recently added APIs: session cleanup (2), automation task query (2), and file download (1).
 
 ## Start Conversation
 
 Start a conversation with an Agent, return streaming response (SSE).
 
 ```http
-POST /nb/v1/chat/run
+POST /api/nb/v1/chat/run
 ```
 
 ### Request Body
@@ -92,12 +122,14 @@ POST /nb/v1/chat/run
 | `agent_name` | string | Yes | Target Agent name |
 | `query` | string | Yes | User input content |
 | `conversation_id` | integer | No | Existing conversation ID; if not provided, create new conversation |
-| `attachments` | array | No | Attachment list (S3 URLs or attachment metadata objects) |
+| `attachments` | array | No | Attachment list; accepts the `object_name` returned by the upload endpoint, `/nexent/...` or `s3://...` paths, or attachment objects containing `object_name` |
 | `model_id` | integer | No | Model ID (overrides Agent default model) |
 | `final_answer_mode` | string | No | Defaults to `complete`: one full root Agent `final_answer`; use `delta` to retain incremental answer events |
 | `metadata` | object | No | Runtime metadata (visible to Agent) |
 | `meta_data` | object | No | Audit metadata (recorded only, not exposed to Agent) |
 | `tool_params` | object | No | Tool parameter overrides |
+| `stream_cursor` | boolean | No | Defaults to `false`; when `true`, the response stream carries SSE event IDs for reconnectable runs |
+| `replay_cursor` | string | No | Resume the response stream from a given SSE event ID without starting a new run (≤ 64 characters) |
 
 ### Request Headers
 
@@ -112,7 +144,7 @@ POST /nb/v1/chat/run
 Basic conversation request:
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
+curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -124,13 +156,13 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
 Conversation request with attachments:
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
+curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
     "agent_name": "data-analyst",
     "query": "Please analyze this sales report",
-    "attachments": ["s3://nexent/attachments/user123/20260609_report.pdf"],
+    "attachments": ["attachments/user123/20260609_report.pdf"],
     "metadata": {"project_id": "P001", "manager": "Alice"},
     "meta_data": {"source": "crm", "ticket_id": "INC-1001"}
   }'
@@ -139,7 +171,7 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
 Request with tool parameter overrides:
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
+curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -194,6 +226,8 @@ Parameter merge rules:
 - **Metadata fields**: Fields like `vdb_core`, `embedding_model` are automatically recalculated based on merged parameters
 
 ### Streaming Response
+
+During a live run or cursor replay, 30 seconds without an event triggers an SSE comment (`: keep-alive`). Clients can skip lines that begin with `:`. Comments leave the last event ID unchanged.
 
 The API returns Server-Sent Events (SSE) stream, returning Agent responses in chunks:
 
@@ -260,16 +294,16 @@ curl -N 'https://your-nexent-domain.com/api/nb/v1/chat/run' \
 
 ### Ordinary stop and compatibility
 
-Continue using `GET /nb/v1/chat/stop/{conversation_id}`. Success acknowledges the stop request; the run remains reserved until its worker actually exits. If the next send receives `X-Stream-Status: conflict`, preserve the draft and ask the user to send again shortly without automatically retrying. A new query after stopping can read the original task, the stop notice, and saved partial results. Stopping does not roll back external operations already performed.
+Use `GET /api/nb/v1/chat/stop/{conversation_id}` to cancel the current run. After HTTP 200, the stopped run has released its conversation reservation and you can send the next query with the same ID. A new query can read the original task, the stop notice, and saved partial results. Stopping does not roll back external operations already performed.
 
 The old HITL routes, approvals, pause/resume engine, four-table runtime dependencies, and encryption-key settings have been removed. Northbound `/chat/run` returns `400` for any request containing `enable_hitl`, `hitl_run_id`, or `hitl_after_event`, including false, null, and zero values. Update Web and runtime together. Existing identity, permissions, attachment, metadata, and ordinary error contracts remain unchanged.
 
 ## Upload Conversation Attachments
 
-Before calling `/nb/v1/chat/run`, upload attachments to get URLs that can be referenced in requests.
+Before calling `/api/nb/v1/chat/run`, upload attachments to get URLs that can be referenced in requests.
 
 ```http
-POST /nb/v1/chat/attachments/upload
+POST /api/nb/v1/chat/attachments/upload
 Content-Type: multipart/form-data
 ```
 
@@ -282,7 +316,7 @@ Content-Type: multipart/form-data
 ### Request Example
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/nb/v1/chat/attachments/upload" \
+curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/attachments/upload" \
   -H "Authorization: Bearer your-access-key-here" \
   -F "files=@report.pdf" \
   -F "files=@diagram.png"
@@ -292,29 +326,41 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/attachments/upload" \
 
 ```json
 {
+  "message": "Processed 2 files",
+  "requestId": "req-uuid-here",
+  "summary": {"total": 2, "uploaded": 2, "failed": 0},
   "files": [
     {
-      "filename": "report.pdf",
-      "s3_url": "s3://nexent/attachments/user123/report.pdf",
-      "size": 1024000
+      "object_name": "attachments/user123/report.pdf",
+      "name": "report.pdf",
+      "type": "file",
+      "size": 1024000,
+      "url": "/nexent/attachments/user123/report.pdf",
+      "description": ""
     },
     {
-      "filename": "diagram.png",
-      "s3_url": "s3://nexent/attachments/user123/diagram.png",
-      "size": 524288
+      "object_name": "attachments/user123/diagram.png",
+      "name": "diagram.png",
+      "type": "image",
+      "size": 524288,
+      "url": "/nexent/attachments/user123/diagram.png",
+      "description": ""
     }
   ]
 }
 ```
 
-Use the returned `s3_url` as the value of the `attachments` field in the `/nb/v1/chat/run` API.
+- `type`: `image` for image files, `file` otherwise; some responses may carry a `presigned_url` field
+- Use the returned `object_name` (or `url`) as the value of the `attachments` field in the `/api/nb/v1/chat/run` API
 
 ## Stop Conversation
+
+After requesting cancellation, this endpoint waits up to 5 seconds for the targeted worker to exit and the conversation reservation to clear. HTTP 200 confirms release or an already idle conversation. If release is still pending, the endpoint returns HTTP 409 with `code: NORTHBOUND_STOP_IN_PROGRESS` and `Retry-After: 1`. Cancellation continues. Keep the next query pending until stop is confirmed. Concurrent requests starting a new run can still conflict.
 
 Terminate an ongoing conversation (streaming response).
 
 ```http
-GET /nb/v1/chat/stop/{conversation_id}
+GET /api/nb/v1/chat/stop/{conversation_id}
 ```
 
 ### Path Parameters
@@ -332,7 +378,7 @@ GET /nb/v1/chat/stop/{conversation_id}
 ### Request Example
 
 ```bash
-curl -X GET "https://your-nexent-domain.com/nb/v1/chat/stop/123" \
+curl -X GET "https://your-nexent-domain.com/api/nb/v1/chat/stop/123" \
   -H "Authorization: Bearer your-access-key-here"
 ```
 
@@ -341,7 +387,7 @@ curl -X GET "https://your-nexent-domain.com/nb/v1/chat/stop/123" \
 Get all message history for a specified conversation.
 
 ```http
-GET /nb/v1/conversations/{conversation_id}
+GET /api/nb/v1/conversations/{conversation_id}
 ```
 
 ### Path Parameters
@@ -354,20 +400,23 @@ GET /nb/v1/conversations/{conversation_id}
 
 ```json
 {
-  "conversation_id": 123,
-  "title": "Sales Data Analysis",
-  "messages": [
-    {
-      "role": "user",
-      "content": "Please analyze this month's sales data",
-      "timestamp": "2026-08-30T10:00:00Z"
-    },
-    {
-      "role": "assistant",
-      "content": "Based on your sales data, this month's sales increased 15% compared to last month...",
-      "timestamp": "2026-08-30T10:00:05Z"
-    }
-  ]
+  "message": "success",
+  "data": {
+    "conversation_id": 123,
+    "history": [
+      {
+        "role": "user",
+        "content": "Please analyze this month's sales data",
+        "minio_files": []
+      },
+      {
+        "role": "assistant",
+        "content": "Based on your sales data, this month's sales increased 15% compared to last month...",
+        "minio_files": []
+      }
+    ]
+  },
+  "requestId": "req-uuid-here"
 }
 ```
 
@@ -376,36 +425,46 @@ GET /nb/v1/conversations/{conversation_id}
 Get all conversation lists for the current user.
 
 ```http
-GET /nb/v1/conversations
+GET /api/nb/v1/conversations
 ```
 
 ### Response Example
 
 ```json
 {
-  "conversations": [
+  "message": "success",
+  "data": [
     {
       "conversation_id": 123,
-      "title": "Sales Data Analysis",
-      "create_time": "2026-08-30T10:00:00Z",
-      "update_time": "2026-08-30T10:30:00Z"
+      "conversation_title": "Sales Data Analysis",
+      "agent_id": 7,
+      "chat_mode": "execution",
+      "create_time": 1760000000000,
+      "update_time": 1760001800000,
+      "last_activity_time": 1760001800000
     },
     {
       "conversation_id": 124,
-      "title": "Customer Profile Analysis",
-      "create_time": "2026-08-30T14:00:00Z",
-      "update_time": "2026-08-30T14:20:00Z"
+      "conversation_title": "Customer Profile Analysis",
+      "agent_id": 7,
+      "chat_mode": "execution",
+      "create_time": 1760014400000,
+      "update_time": 1760015600000,
+      "last_activity_time": 1760015600000
     }
-  ]
+  ],
+  "requestId": "req-uuid-here"
 }
 ```
+
+> `create_time` / `update_time` / `last_activity_time` are **epoch millisecond** timestamps; the list is ordered by most recent activity.
 
 ## Generate Conversation Title
 
 Automatically generate a title based on the conversation's initial question and persist it.
 
 ```http
-POST /nb/v1/generate_title
+POST /api/nb/v1/generate_title
 ```
 
 ### Request Body
@@ -414,11 +473,12 @@ POST /nb/v1/generate_title
 |-----------|------|----------|-------------|
 | `conversation_id` | integer | Yes | Conversation ID |
 | `question` | string | Yes | Initial question (used to generate title) |
+| `model_id` | integer | No | Model ID (overrides default model) |
 
 ### Request Example
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/nb/v1/generate_title" \
+curl -X POST "https://your-nexent-domain.com/api/nb/v1/generate_title" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -431,7 +491,9 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/generate_title" \
 
 ```json
 {
-  "title": "Q3 Regional Sales Performance Analysis"
+  "message": "success",
+  "data": "Q3 Regional Sales Performance Analysis",
+  "requestId": "req-uuid-here"
 }
 ```
 
@@ -440,7 +502,7 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/generate_title" \
 Manually update the conversation title.
 
 ```http
-PUT /nb/v1/conversations/{conversation_id}/title
+PUT /api/nb/v1/conversations/{conversation_id}/title
 ```
 
 ### Path Parameters
@@ -465,23 +527,590 @@ PUT /nb/v1/conversations/{conversation_id}/title
 ### Request Example
 
 ```bash
-curl -X PUT "https://your-nexent-domain.com/nb/v1/conversations/123/title?title=Q3 Sales Analysis" \
+curl -X PUT "https://your-nexent-domain.com/api/nb/v1/conversations/123/title?title=Q3 Sales Analysis" \
   -H "Authorization: Bearer your-access-key-here"
 ```
 
+## 🆕 Delete Conversation
+
+Delete one conversation owned by the current user. This is a **soft delete**: the conversation record, messages, message units, search sources, image sources and trajectory summaries are all flagged as deleted rather than physically removed. Automation tasks bound to the conversation are cancelled and soft-deleted on a best-effort basis (a cleanup failure does not block the deletion). Every call, including rejected ones, writes a security audit record.
+
+```http
+DELETE /api/nb/v1/conversations/{conversation_id}
+```
+
+### Path Parameters
+
+| Parameter | Type | Required | Constraint | Description |
+|-----------|------|----------|------------|-------------|
+| `conversation_id` | integer | Yes | ≥ 1 | Conversation ID |
+
+### Request Example
+
+```bash
+curl -X DELETE "https://your-nexent-domain.com/api/nb/v1/conversations/123" \
+  -H "Authorization: Bearer your-access-key-here"
+```
+
+### Response Parameters
+
+On success `data` is always `true`.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `message` | string | Always `success` |
+| `data` | boolean | Always `true` on successful deletion |
+| `requestId` | string | Request tracing ID; provide it to operations when troubleshooting |
+
+### Response Example
+
+```json
+{
+  "message": "success",
+  "data": true,
+  "requestId": "req-uuid-here"
+}
+```
+
+### Errors
+
+| HTTP | `code` | Scenario |
+|------|--------|----------|
+| `404` | `NOT_FOUND` | The conversation does not exist, has already been deleted, or **does not belong to the user of the current API Key** (all three return the same response, so the existence of other users' conversations is not disclosed) |
+| `401` | — | Missing or invalid API Key |
+| `500` | `INTERNAL_ERROR` | Server-side exception |
+
+> Calling delete repeatedly on the same conversation returns `404` from the second call onwards. This is idempotent behavior, not a failure.
+
+## 🆕 Batch Delete Conversations
+
+Delete multiple conversations in one request, with the same semantics as [Delete Conversation](#🆕-delete-conversation). **The request as a whole does not fail because individual conversations fail**: IDs that cannot be accessed or were already deleted are skipped and returned in `failed_ids`, while the rest are deleted normally.
+
+```http
+POST /api/nb/v1/conversations/batch-delete
+Content-Type: application/json
+```
+
+### Request Body
+
+| Parameter | Type | Required | Constraint | Description |
+|-----------|------|----------|------------|-------------|
+| `conversation_ids` | array\<integer\> | Yes | 1 to 100 elements | List of conversation IDs to delete |
+
+Constraint details:
+
+- More than **100** IDs returns `400 VALIDATION_ERROR`; call in batches
+- An empty list `[]` returns `{"deleted_count": 0, "failed_ids": []}` without an error
+- Duplicate IDs in the list are deduplicated; `deleted_count` reflects the actual number deleted
+
+### Request Example
+
+```bash
+curl -X POST "https://your-nexent-domain.com/api/nb/v1/conversations/batch-delete" \
+  -H "Authorization: Bearer your-access-key-here" \
+  -H "Content-Type: application/json" \
+  -d '{"conversation_ids": [123, 124, 125]}'
+```
+
+### Response Parameters
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `data.deleted_count` | integer | Number of conversations actually deleted |
+| `data.failed_ids` | array\<integer\> | Conversation IDs that could not be deleted (nonexistent, already deleted, or not owned by the current user) |
+
+### Response Example
+
+```json
+{
+  "message": "success",
+  "data": {
+    "deleted_count": 2,
+    "failed_ids": [125]
+  },
+  "requestId": "req-uuid-here"
+}
+```
+
+### Errors
+
+| HTTP | `code` | Scenario |
+|------|--------|----------|
+| `400` | `VALIDATION_ERROR` | More than 100 IDs |
+| `422` | — | The request body is not valid JSON, `conversation_ids` is missing, or an element is not an integer (returns the FastAPI native `detail` array) |
+| `401` | — | Missing or invalid API Key |
+
+> Deleting a conversation is **irreversible** through the northbound API (it is a soft delete internally, but no restore capability is exposed). Verify the IDs with `GET /api/nb/v1/conversations` before calling.
+
+## 🆕 List Automation Tasks
+
+List the automation tasks (scheduled tasks) owned by the current user. Only tasks created by and not deleted by the current user are returned, sorted by update time descending.
+
+```http
+GET /api/nb/v1/automations
+```
+
+### Query Parameters
+
+| Parameter | Type | Required | Constraint | Description |
+|-----------|------|----------|------------|-------------|
+| `status` | string | No | See table below | Filter by task status |
+| `search` | string | No | ≤ 200 characters | Fuzzy match on the **task title** (case-insensitive) |
+| `agent_name` | string | No | ≤ 200 characters | Fuzzy match on the Agent name (case-insensitive, **filtered before pagination**) |
+| `page` | integer | No | ≥ 1, default `1` | Page number |
+| `page_size` | integer | No | 1 to 100, default `20` | Items per page |
+
+`status` values. For compatibility with frontend semantics, `ENABLED` and `RUNNING` are two **virtual statuses** that the server translates before querying:
+
+| Value | Actual meaning |
+|-------|----------------|
+| `ENABLED` | Enabled and currently **not** executing a run |
+| `RUNNING` | Currently **has** a run in progress |
+| `ACTIVE` | Task status is active (may be executing) |
+| `PAUSED` / `PAUSED_BY_SYSTEM` | Paused / paused by the system |
+| `COMPLETED` | Completed |
+| omitted | No filtering (`DELETED` is never returned) |
+
+> Passing a value outside this set (such as lowercase `enabled`) does not raise an error; it simply returns an empty list.
+
+### Request Example
+
+```bash
+# Page 1, 10 items per page, only enabled tasks
+curl "https://your-nexent-domain.com/api/nb/v1/automations?page=1&page_size=10&status=ENABLED" \
+  -H "Authorization: Bearer your-access-key-here"
+
+# Search by title keyword
+curl "https://your-nexent-domain.com/api/nb/v1/automations?search=daily%20report" \
+  -H "Authorization: Bearer your-access-key-here"
+```
+
+### Response Parameters
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `data.items` | array\<object\> | Task list of the current page; element structure see [Automation Task Object](#automation-task-object) |
+| `data.total` | integer | Total number of tasks after filtering |
+| `data.page` | integer | Current page number |
+| `data.page_size` | integer | Items per page |
+
+### Response Example
+
+```json
+{
+  "message": "success",
+  "data": {
+    "items": [
+      {
+        "task_id": 5,
+        "conversation_id": 123,
+        "agent_id": 7,
+        "agent_version_no": 3,
+        "agent_name": "daily-report",
+        "title": "Daily Morning Report",
+        "instruction": "Summarize yesterday's sales data and generate a brief",
+        "status": "ACTIVE",
+        "is_running": false,
+        "schedule_mode": "RECURRING",
+        "schedule_rule_type": "CRON",
+        "schedule_expr": "0 9 * * 1-5",
+        "timezone": "Asia/Shanghai",
+        "next_fire_at": "2026-11-30T09:00:00Z",
+        "last_fire_at": "2026-11-27T09:00:00Z",
+        "fire_count": 42,
+        "last_run_status": "SUCCEEDED",
+        "last_error": null,
+        "consecutive_failures": 0,
+        "timeout_seconds": 600,
+        "overlap_policy": "SKIP",
+        "misfire_policy": "SKIP",
+        "source": "CHAT_INTENT"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "page_size": 10
+  },
+  "requestId": "req-uuid-here"
+}
+```
+
+### Errors
+
+| HTTP | `code` | Scenario |
+|------|--------|----------|
+| `422` | — | `page` / `page_size` out of range, or `search` / `agent_name` longer than 200 characters (FastAPI native `detail` array) |
+| `401` | — | Missing or invalid API Key |
+
+> When `status=ENABLED`, `status=RUNNING` or `agent_name` is passed, the server first fetches all matching tasks of the user, filters them in memory, and then paginates. With a large number of tasks (thousands), such queries are noticeably slower than ordinary pagination.
+
+### Automation Task Object
+
+Each element in `items` contains the following fields:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `task_id` | integer | Task ID, used to query details |
+| `conversation_id` | integer | ID of the conversation the task is bound to |
+| `agent_id` | integer | Bound Agent ID |
+| `agent_version_no` | integer \| null | Agent version number locked when the task was created |
+| `agent_name` | string | Agent display name (falls back to `Agent #<agent_id>` when resolution fails) |
+| `title` | string | Task title |
+| `instruction` | string | Instruction sent to the Agent on each run |
+| `status` | string | Task lifecycle status: `DRAFT` / `ACTIVE` / `PAUSED` / `PAUSED_BY_SYSTEM` / `COMPLETED` |
+| `is_running` | boolean | Whether a run is currently in progress |
+| `source` | string | Creation source; currently only `CHAT_INTENT` (created from a user intent in a conversation) |
+| `schedule_mode` | string | `ONCE` (one-shot) or `RECURRING` (periodic) |
+| `schedule_rule_type` | string | `AT` (at a specific time) / `INTERVAL` (fixed interval) / `CRON` |
+| `schedule_expr` | string \| null | Human-readable schedule expression (such as a cron expression) |
+| `schedule_config` | object | Normalized schedule configuration; structure below |
+| `timezone` | string | IANA time zone, default `Asia/Shanghai` |
+| `next_fire_at` | string \| null | Next trigger time (ISO 8601, UTC) |
+| `last_fire_at` | string \| null | Last trigger time |
+| `fire_count` | integer | Cumulative number of triggers |
+| `last_run_status` | string \| null | Status of the most recent run, same values as automation run status: `QUEUED` / `RUNNING` / `SUCCEEDED` / `FAILED` / `SKIPPED` / `CANCELED` / `TIMEOUT` |
+| `last_error` | string \| null | Error message of the most recent run |
+| `consecutive_failures` | integer | Number of consecutive failures |
+| `timeout_seconds` | integer | Timeout of a single run (seconds) |
+| `overlap_policy` | string | Policy when the previous run has not finished at the next trigger point; the current implementation is always `SKIP` (skip this trigger) |
+| `misfire_policy` | string | Compensation policy for a missed trigger: `SKIP` for recurring tasks, `RUN_ONCE` (run once immediately) for one-shot tasks |
+| `capability_requirements` | object \| null | Capability requirements parsed from the user intent |
+| `capability_bindings` | object \| null | Confirmed matched capability bindings |
+| `runtime_snapshot` | object \| null | Agent / runtime capability snapshot taken when the task was created |
+| `create_time` | string | Creation time (ISO 8601, UTC) |
+| `update_time` | string | Last update time |
+
+`schedule_config` structure:
+
+```json
+{
+  "mode": "RECURRING",
+  "rule_type": "CRON",
+  "timezone": "Asia/Shanghai",
+  "start_at": "2026-11-01T00:00:00Z",
+  "end_at": null,
+  "cron_expr": "0 9 * * 1-5",
+  "interval_seconds": null,
+  "max_fire_count": null
+}
+```
+
+> Task objects also carry audit and scheduling-internal fields such as `tenant_id`, `user_id`, `created_by`, `updated_by`, `delete_flag`, `lock_owner` and `lock_until`. They are all read-only and callers should not depend on them.
+
+## 🆕 Get Automation Task Details
+
+Get one automation task owned by the current user by ID. The returned fields are identical to the task object in the list endpoint.
+
+```http
+GET /api/nb/v1/automations/{task_id}
+```
+
+### Path Parameters
+
+| Parameter | Type | Required | Constraint | Description |
+|-----------|------|----------|------------|-------------|
+| `task_id` | integer | Yes | ≥ 1 | Task ID |
+
+### Request Example
+
+```bash
+curl "https://your-nexent-domain.com/api/nb/v1/automations/5" \
+  -H "Authorization: Bearer your-access-key-here"
+```
+
+### Response Example
+
+```json
+{
+  "message": "success",
+  "data": {
+    "task_id": 5,
+    "conversation_id": 123,
+    "agent_id": 7,
+    "agent_version_no": 3,
+    "agent_name": "daily-report",
+    "title": "Daily Morning Report",
+    "instruction": "Summarize yesterday's sales data and generate a brief",
+    "status": "PAUSED",
+    "is_running": false,
+    "schedule_mode": "RECURRING",
+    "schedule_rule_type": "CRON",
+    "schedule_expr": "0 9 * * 1-5",
+    "timezone": "Asia/Shanghai",
+    "next_fire_at": null,
+    "last_fire_at": "2026-11-27T09:00:00Z",
+    "fire_count": 42,
+    "last_run_status": "SUCCEEDED",
+    "consecutive_failures": 0,
+    "timeout_seconds": 600,
+    "overlap_policy": "SKIP",
+    "misfire_policy": "SKIP",
+    "source": "CHAT_INTENT",
+    "create_time": "2026-10-01T08:00:00Z",
+    "update_time": "2026-11-27T09:00:05Z"
+  },
+  "requestId": "req-uuid-here"
+}
+```
+
+### Errors
+
+| HTTP | `code` | Scenario |
+|------|--------|----------|
+| `404` | `AUTOMATION_TASK_NOT_FOUND` | The task does not exist, has been deleted, or does not belong to the current user |
+| `422` | — | `task_id` is not an integer ≥ 1 (such as `abc` or `0`) |
+| `401` | — | Missing or invalid API Key |
+
+## 🆕 Download File
+
+Download a file the current user is permitted to access, such as conversation attachments, knowledge base source files, or artifacts generated by an Agent. Two modes are supported:
+
+- **`ignore` (default)**: does not transfer the file content; returns a **presigned URL** that the client uses to fetch directly from object storage. Suitable for handing the file to a browser or a third-party system.
+- **`stream`**: the server returns the **byte stream** directly. Suitable for server-to-server transfer, or when object storage is not exposed externally.
+
+```http
+GET /api/nb/v1/file/download/{object_name}
+```
+
+### Path Parameters
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `object_name` | string | Yes | Object name in object storage; **multi-level paths are supported**, e.g. `attachments/user123/20261127_report.pdf` |
+
+`object_name` is appended directly to the path, so **do not** URL-encode `/`. When the object name contains spaces or non-ASCII characters such as Chinese, URL-encode each path segment separately.
+
+### Query Parameters
+
+| Parameter | Type | Required | Constraint | Description |
+|-----------|------|----------|------------|-------------|
+| `download` | string | No | Only `ignore` or `stream`, default `ignore` | Download mode |
+| `expires` | integer | No | 1 to 604800, default `86400` | Validity of the presigned URL in seconds, up to 7 days. **Only effective in `ignore` mode** |
+| `filename` | string | No | — | File name used for the download. **Only effective in `stream` mode**; defaults to the last segment of the object name |
+
+> The `redirect` and `base64` modes are **not exposed to northbound callers**: `redirect` would disclose the internal object storage address, and `base64` would inline the entire file into the response. Passing either returns `422`.
+
+### Access Control
+
+Permissions are decided per category based on the object name prefix; **cross-tenant access is always denied**:
+
+| Object name prefix | Rule |
+|--------------------|------|
+| `knowledge_base/...` | The object must resolve to a valid knowledge base ledger record of the **current tenant** |
+| `attachments/{user_id}/...` | Accessible only when `user_id` is the user of the current API Key |
+| `attachments/<no sub-directory>` | Legacy bare attachment key with no ownership information; **always denied** |
+| `images_in_attachments/...` | Legacy shared rendered images with no ownership information; **always denied** |
+| `skill-files/{user_id}/...` | Accessible only when `user_id` is the current user |
+| `workspace/{user_id}/{run_id}/outputs/...` | Accessible only when `user_id` is the current user |
+
+No permission returns `403`; a nonexistent object returns `404`. Note that this **does** disclose whether the object exists: for prefixes the caller is allowed to access (such as their own `attachments/{user_id}/`), a `404` means the object really does not exist; for prefixes the caller has no access to, the response is always `403` regardless of whether the object exists.
+
+### Request Example
+
+```bash
+# Mode 1: get a presigned URL (valid for 1 hour)
+curl "https://your-nexent-domain.com/api/nb/v1/file/download/attachments/user123/20261127_report.pdf?expires=3600" \
+  -H "Authorization: Bearer your-access-key-here"
+
+# Mode 2: fetch the byte stream directly and save it
+curl -o report.pdf \
+  "https://your-nexent-domain.com/api/nb/v1/file/download/attachments/user123/20261127_report.pdf?download=stream" \
+  -H "Authorization: Bearer your-access-key-here"
+
+# Specify the download file name
+curl -o report.pdf \
+  "https://your-nexent-domain.com/api/nb/v1/file/download/attachments/user123/20261127_report.pdf?download=stream&filename=Q3%20Sales%20Report.pdf" \
+  -H "Authorization: Bearer your-access-key-here"
+
+# Knowledge base file (multi-level path)
+curl "https://your-nexent-domain.com/api/nb/v1/file/download/knowledge_base/42/abc123/source.pdf?download=stream" \
+  -H "Authorization: Bearer your-access-key-here"
+```
+
+### Response Parameters
+
+**`ignore` mode** returns the standard envelope:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `data.success` | boolean | Always `true` (failures go through the error response, so `success: false` never appears) |
+| `data.object_name` | string | Echoed object name |
+| `data.expires_in` | integer | Validity of the presigned URL in seconds |
+| `data.url` | string | Presigned download URL; the signed address is generated from the **external access endpoint** and can be handed to clients directly |
+
+```json
+{
+  "message": "success",
+  "data": {
+    "success": true,
+    "object_name": "attachments/user123/20261127_report.pdf",
+    "expires_in": 3600,
+    "url": "https://minio.example.com/nexent/attachments/user123/20261127_report.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=...&X-Amz-Expires=3600&X-Amz-Signature=..."
+  },
+  "requestId": "req-uuid-here"
+}
+```
+
+**`stream` mode** returns the byte stream directly **without an envelope**:
+
+| Response header | Description |
+|-----------------|-------------|
+| `Content-Type` | MIME type inferred from the object name extension |
+| `Content-Disposition` | `attachment; filename="..."`; non-ASCII file names are RFC 5987 encoded |
+| `Cache-Control` | Always `private, no-store`; the byte stream is never stored by any shared cache |
+| `ETag` | Quoted string generated from the object name |
+
+### Errors
+
+| HTTP | `code` | Scenario |
+|------|--------|----------|
+| `403` | `FORBIDDEN` | The object does not belong to the current user / tenant, or is under a prefix that is not exposed |
+| `404` | `NOT_FOUND` | The object does not exist in storage (both modes probe existence first) |
+| `422` | — | `download` is neither `ignore` nor `stream`, or `expires` is outside 1 to 604800 (FastAPI native `detail` array) |
+| `401` | — | Missing or invalid API Key |
+
+> The presigned URL returned in `ignore` mode allows **anyone** holding the URL to download within its validity period. Treat it like a password: do not write it to logs or anywhere visible to the frontend.
+
+## Monitoring Dashboard APIs
+
+The northbound monitoring surface reuses the platform monitoring dashboard's
+24 data endpoints under the `/nb/v1/monitoring` prefix. A caller may only
+read monitoring data for the tenant that owns the API key: passing a
+`tenant_id` that does not match returns `403`.
+
+### Endpoint List
+
+| API | Method | Description |
+|-----|--------|-------------|
+| `/nb/v1/monitoring/models` | GET | Model monitoring list (paginated, searchable, sortable) |
+| `/nb/v1/monitoring/models/summary` | GET | Model monitoring summary |
+| `/nb/v1/monitoring/models/rankings` | GET | Top 5 models |
+| `/nb/v1/monitoring/models/trends` | GET | Model usage trends |
+| `/nb/v1/monitoring/models/refresh` | POST | Submit a model recompute wait token (202) |
+| `/nb/v1/monitoring/models/refreshes/{refresh_id}` | GET | Query source revision publication progress |
+| `/nb/v1/monitoring/skills` | GET | Skill monitoring list |
+| `/nb/v1/monitoring/skills/summary` | GET | Skill monitoring summary |
+| `/nb/v1/monitoring/skills/rankings` | GET | Top 5 skills |
+| `/nb/v1/monitoring/skills/trends` | GET | Skill usage trends |
+| `/nb/v1/monitoring/skills/refresh` | POST | Submit a skill recompute wait token (202) |
+| `/nb/v1/monitoring/skills/refreshes/{refresh_id}` | GET | Query source revision publication progress |
+| `/nb/v1/monitoring/agents` | GET | Agent monitoring list |
+| `/nb/v1/monitoring/agents/summary` | GET | Agent monitoring summary (incl. token usage) |
+| `/nb/v1/monitoring/agents/trends` | GET | Agent execution trends |
+| `/nb/v1/monitoring/agents/rankings` | GET | Top 5 agents |
+| `/nb/v1/monitoring/mcp-tools` | GET | MCP tool monitoring list (tools/services dimension) |
+| `/nb/v1/monitoring/mcp-tools/summary` | GET | MCP monitoring summary |
+| `/nb/v1/monitoring/mcp-tools/rankings` | GET | Top 5 MCP tools |
+| `/nb/v1/monitoring/mcp-tools/trends` | GET | MCP call trends |
+| `/nb/v1/monitoring/mcp-tools/catalog` | GET | MCP service catalog (filter options) |
+| `/nb/v1/monitoring/mcp-tools/overview` | GET | Platform overview (per-tenant inventory and call trend) |
+| `/nb/v1/monitoring/mcp-tools/refresh` | POST | Submit an MCP recompute wait token (202) |
+| `/nb/v1/monitoring/mcp-tools/refreshes/{refresh_id}` | GET | Query source revision publication progress |
+
+### Common Query Parameters
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `start_date` / `end_date` | date | Yes | Statistics window (span must be under 366 days) |
+| `group_ids` | int[] | No | User-group filter (at most 100) |
+| `model_id` / `model_type` / `agent_id` / `skill_id` / `skill_name` / `server_id` / `server_type` / `tool_name` | — | No | Dimension-specific filters |
+| `page` / `page_size` / `search` / `sort_by` / `descending` | — | No | List pagination and sorting (`page_size` ≤ 100) |
+
+### Response Format
+
+A successful response uses the unified envelope; `data` carries the
+dashboard-native body (its `data` result field plus the `data_as_of` /
+`coverage_state` / `is_stale` coverage fields):
+
+```json
+{
+  "message": "success",
+  "requestId": "req-uuid-here",
+  "data": {
+    "data": { "...": "dashboard-native result" },
+    "data_as_of": "2026-11-27T00:00:00Z",
+    "coverage_state": "covered",
+    "is_stale": false
+  }
+}
+```
+
+### Semantics of the recompute wait token
+
+`POST .../refresh` **does not create a recompute job**: it reads the current
+source data revision (`source_revision`) for the selected window and issues a
+polling token. The caller then polls `GET .../refreshes/{refresh_id}` until
+that source revision has been published as queryable statistics (a
+read-your-writes semantic). When the source revision is already published, the
+first poll returns `completed` immediately; when the window has no confirmed
+source data, the POST answers `409 MONITORING_DATES_UNCOVERED` (with
+`missing_dates`). While waiting the status is `running`; a timeout is
+reported as `timed_out`.
+
+Error responses use the three-field shape `{code, message, status, requestId}`.
+Common errors: `403 HTTP_403` (tenant mismatch), `404 HTTP_404` (recompute job
+missing or owned by another tenant), `409 MONITORING_DATES_UNCOVERED`
+(recompute window has no source data), `422 HTTP_422` (validation failure),
+`429 RATE_LIMIT_EXCEEDED` (recompute actions exceed the per-tenant limit,
+default 120/min), `503 HTTP_503` (monitoring temporarily unavailable).
+
+### Example
+
+```bash
+curl -X GET "https://your-nexent-domain.com/nb/v1/monitoring/models/summary?start_date=2026-11-20&end_date=2026-11-27" \
+  -H "Authorization: Bearer your-access-key-here"
+
+curl -X POST "https://your-nexent-domain.com/nb/v1/monitoring/models/refresh" \
+  -H "Authorization: Bearer your-access-key-here" \
+  -H "Content-Type: application/json" \
+  -d '{"start_date": "2026-11-20", "end_date": "2026-11-27"}'
+```
+
+## Other Available Endpoints
+
+Beyond the conversation and chat APIs, the northbound API also provides the following capabilities (all paths are prefixed with `/api/nb/v1`):
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/api/nb/v1/health` | GET | Health check |
+| `/api/nb/v1/agents` | GET | List callable Agents |
+| `/api/nb/v1/agents/{agent_name}` | GET | Query details of a specific Agent |
+| `/api/nb/v1/agents/{agent_name}/knowledge-bases` | GET | Query knowledge bases associated with an Agent |
+| `/api/nb/v1/models` | GET | List available models |
+| `/api/nb/v1/api-keys/refresh` | POST | Refresh an API Key |
+| `/api/nb/v1/api-keys` | DELETE | Revoke an API Key |
+| `/api/nb/v1/api-users/batch` | POST | Batch-create northbound caller accounts |
+| `/api/nb/v1/file/fetch?presigned_url=...` | GET | Proxy-fetch file content via a presigned URL (for object storage reachable only from the container network; verified by signature, no API Key required) |
+| `/api/nb/v1/knowledge/*` | — | Knowledge base asset APIs (indices, chunks, hybrid search, file upload/download), restricted to the asset-owner tenant |
+
+The A2A service additionally supports:
+
+- `GET /api/nb/a2a/{endpoint_id}/tasks/{task_id}`: query a task by ID (with a `historyLength` parameter for history)
+- JSON-RPC methods: `SendStreamingMessage` (streaming), `GetTask`
+- Agent Card supports ETag / `If-None-Match` negotiation; cache hits return `304`
+
 ## Error Codes
 
-| HTTP Status Code | Description |
-|------------------|-------------|
-| `200 OK` | Request successful |
-| `400 Bad Request` | Request parameter error (e.g., unknown tool parameter) |
-| `401 Unauthorized` | Authentication failed or missing API Key |
-| `403 Forbidden` | No permission to access the conversation or resource |
-| `404 Not Found` | Conversation does not exist |
-| `429 Too Many Requests` | Request rate limit exceeded |
-| `500 Internal Server Error` | Server internal error |
-| `502 Bad Gateway` | Upstream service unavailable |
-| `504 Gateway Timeout` | Upstream service timeout |
+Business errors use the three-field envelope `{code, message, status, requestId}`. `code` is a stable string; clients should branch on `code` first and use the HTTP status code only as a fallback.
+
+| HTTP Status Code | `code` | Description |
+|------------------|--------|-------------|
+| `400 Bad Request` | `VALIDATION_ERROR` | Business parameter validation failed (e.g., batch delete with more than 100 conversations, unknown tool parameter) |
+| `400 Bad Request` | `AUTOMATION_ERROR` | Automation task operation failed |
+| `401 Unauthorized` | — | Authentication failed or missing API Key (gateway returns `{"message": "Invalid or missing credentials"}`) |
+| `403 Forbidden` | `FORBIDDEN` | No permission to access the conversation, task, or file |
+| `404 Not Found` | `NOT_FOUND` | The conversation / file does not exist, or does not belong to the current user |
+| `404 Not Found` | `AUTOMATION_TASK_NOT_FOUND` | The automation task does not exist, or does not belong to the current user |
+| `404 Not Found` | — | Path not exposed or nonexistent (gateway returns `{"detail": "Not found"}`) |
+| `409 Conflict` | `CHAT_METADATA_VERSION_CONFLICT` | Runtime metadata version conflict |
+| `422 Unprocessable Entity` | — | Framework-level parameter validation failed: type mismatch, value out of range, or value outside the allowed set. Body is the FastAPI native `{"detail": [...]}` |
+| `429 Too Many Requests` | `RATE_LIMIT_EXCEEDED` | Request rate limit exceeded |
+| `429 Too Many Requests` | `TENANT_RESOURCE_EXCEEDED` | Tenant resource quota exceeded |
+| `500 Internal Server Error` | `INTERNAL_ERROR` | Server internal error; the body contains no internal details |
+| `502 Bad Gateway` | — | Upstream service unavailable |
+| `504 Gateway Timeout` | — | Upstream service timeout |
+
+> Recommended client-side decision order: ① check whether the HTTP status is `2xx`; ② check whether the body has a `code` field (business error); ③ check whether the body has a `detail` field (parameter validation error); ④ treat everything else as a gateway error. Always provide `requestId` to operations when troubleshooting.
 
 ## Complete Usage Examples
 
@@ -500,21 +1129,21 @@ headers = {
 
 # 1. Upload attachments
 upload_response = requests.post(
-    f"{BASE_URL}/nb/v1/chat/attachments/upload",
+    f"{BASE_URL}/api/nb/v1/chat/attachments/upload",
     headers={"Authorization": f"Bearer {API_KEY}"},
     files={"files": open("sales-data.csv", "rb")}
 )
 upload_data = upload_response.json()
-s3_url = upload_data["files"][0]["s3_url"]
+object_name = upload_data["files"][0]["object_name"]
 
 # 2. Start conversation (streaming response)
 with requests.post(
-    f"{BASE_URL}/nb/v1/chat/run",
+    f"{BASE_URL}/api/nb/v1/chat/run",
     headers=headers,
     json={
         "agent_name": "data-analyst",
         "query": "Analyze this sales data and find key trends",
-        "attachments": [s3_url],
+        "attachments": [object_name],
         "metadata": {"project_id": "Q3-REPORT"},
         "meta_data": {"source": "etl-pipeline", "batch_id": "B001"}
     },
@@ -526,7 +1155,7 @@ with requests.post(
 
 # 3. Query conversation history
 history_response = requests.get(
-    f"{BASE_URL}/nb/v1/conversations/123",
+    f"{BASE_URL}/api/nb/v1/conversations/123",
     headers=headers
 )
 print(history_response.json())
@@ -539,7 +1168,7 @@ const BASE_URL = "https://your-nexent-domain.com";
 const API_KEY = "your-access-key-here";
 
 async function streamChat() {
-  const response = await fetch(`${BASE_URL}/nb/v1/chat/run`, {
+  const response = await fetch(`${BASE_URL}/api/nb/v1/chat/run`, {
     method: "POST",
     headers: {
       "Authorization": `Bearer ${API_KEY}`,
@@ -573,11 +1202,11 @@ On the Nexent platform's "Personal Info" page, click "Generate API Key" to get i
 
 ### Q: Does the conversation API support streaming output?
 
-Yes, `POST /nb/v1/chat/run` returns SSE (Server-Sent Events) streaming response, allowing real-time reception of Agent's partial outputs.
+Yes, `POST /api/nb/v1/chat/run` returns SSE (Server-Sent Events) streaming response, allowing real-time reception of Agent's partial outputs.
 
 ### Q: How to stop an ongoing conversation?
 
-Call `GET /nb/v1/chat/stop/{conversation_id}` to terminate the conversation.
+Call `GET /api/nb/v1/chat/stop/{conversation_id}` to terminate the conversation.
 
 ### Q: What happens with unknown parameters in tool_params?
 
@@ -585,14 +1214,14 @@ If a parameter name not supported by the tool is passed in `tool_params`, it ret
 
 ### Q: Must attachments be uploaded first?
 
-Yes, attachments need to be uploaded first via `/nb/v1/chat/attachments/upload` to get `s3_url`, which is then passed to the conversation API via the `attachments` field.
+Yes, attachments need to be uploaded first via `/api/nb/v1/chat/attachments/upload` to get `object_name`, which is then passed to the conversation API via the `attachments` field.
 
 ### Q: How to access in local development environment?
 
 | Deployment Method | Path Prefix |
 |------------------|--------------|
-| Docker deployment | Replace with `http://localhost:5013/nb/v1` |
-| Kubernetes deployment | Replace with `http://localhost:30013/nb/v1` |
+| Docker deployment | Replace with `http://localhost:5013/api/nb/v1` |
+| Kubernetes deployment | Replace with `http://localhost:30013/api/nb/v1` |
 | Production | Replace with actual server domain name or public IP |
 
 ### Q: How to upload multiple attachments?
@@ -601,10 +1230,10 @@ In `multipart/form-data` requests, use multiple fields with the same name `files
 
 ### Q: How long are conversation histories retained?
 
-Conversation histories are retained by default indefinitely unless users actively delete them or the tenant has configured an expiration policy.
+Conversation histories are retained by default indefinitely unless users actively delete them or the tenant has configured an expiration policy. Callers can actively clean up conversations they no longer need via `DELETE /api/nb/v1/conversations/{conversation_id}` or `POST /api/nb/v1/conversations/batch-delete`; see [Delete Conversation](#🆕-delete-conversation).
 
 ## Related Resources
 
-- [API Overview](./overview) — Complete northbound API capability map
-- [Agent Export](./agents-export) — Agent configuration export and publish
-- [A2A Protocol Endpoints](./overview) — Agent-to-Agent communication standard
+- [Other Available Endpoints](#other-available-endpoints) — Agent discovery, models, API Key management, and other northbound capabilities
+- [Agent Publishing](./agents-publish) — Publish an Agent and obtain call credentials
+- [Agent Export](./agents-export) — Agent configuration export and import

@@ -59,6 +59,8 @@ export interface TrajectoryRecord {
   trajectory_id: string | null;
   root_agent_id: string | null;
   root_agent_name: string | null;
+  /** True when the root Agent was soft-deleted; the name is preserved. */
+  root_agent_deleted?: boolean;
   root_agent_version_no: number | null;
   root_agent_version_name: string | null;
   models: string[];
@@ -92,7 +94,6 @@ export interface TrajectorySummary {
   coverage: Coverage;
 }
 export interface RecordsPage {
-  query_id: string;
   as_of: string;
   items: TrajectoryRecord[];
   total: number;
@@ -102,7 +103,6 @@ export interface RecordsPage {
 }
 export interface RecordsRequest extends TrajectoryFilters {
   view?: "execution" | "conversation";
-  query_id?: string;
   page?: number;
   page_size?: number;
   sort_by?: "started_at" | "duration_ms" | "total_tokens";
@@ -129,6 +129,7 @@ export interface TrajectoryNode {
   kind: "agent" | "model" | "tool" | "phase" | string;
   name: string;
   status: string;
+  failure_reason?: string;
   agent_version_no: number | null;
   agent_version_name: string | null;
   started_at: string | null;

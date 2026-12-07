@@ -10,6 +10,7 @@ Nexent supports multiple Skill integration methods:
 |--------|----------|-------------------|
 | **Upload SKILL.md** | Single-file skill, simple scenarios | `.md` file containing YAML Front Matter |
 | **Upload ZIP Package** | Multi-file skill with scripts and resources | ZIP package containing `SKILL.md` |
+| **AI Generation (Interactive Creation)** | Generate a skill automatically from a natural-language description when no files exist yet | No files needed |
 
 ## Upload Skill File
 
@@ -69,18 +70,32 @@ skill-name.zip
 ### Steps
 
 1. Navigate to **Skill Repository** → **My Skills** page
-2. Click "Create Skill"
-3. Select "Upload Skill File"
-4. Drag or select a `.md` / `.zip` file
-5. The system parses the skill and displays its information automatically
-6. Review the parsed result, then click "Create" to confirm
+2. Click "Create Skill" to open the "Build Skill" dialog
+3. In the "Install" tab, drag or select a `.md` / `.zip` file
+4. The system parses the skill and displays its information automatically
+5. Review the parsed result, then click "Create" to confirm
 
 ### Notes
 
 - `SKILL.md` must contain valid YAML Front Matter
 - The `name` field must not conflict with an existing skill
-- `SKILL.md` inside the ZIP package can be located in the root directory or a subdirectory
+- `SKILL.md` inside the ZIP package can be located in the root directory or a subdirectory (in a subdirectory, the skill name is taken from the top-level folder name)
 - Importing will not overwrite a skill with the same name
+- Each uploaded file is limited to 10 MB (adjustable via the `MAX_SKILL_UPLOAD_SIZE_MB` environment variable)
+
+## AI-Generated Skills (Interactive Creation)
+
+If you don't have a skill file yet, you can generate one with AI:
+
+1. In the "Build Skill" dialog, switch to the "Interactive Create" tab
+2. Describe the skill's purpose, parameters, and applicable scenarios in natural language in the left chat panel
+3. AI streams a draft of the SKILL.md content, parameter configuration, and scripts
+4. Fill in the skill name and description on the right, and adjust user groups and group permissions as needed
+5. Review and edit the generated files in the right-hand file editor, then click "Create"
+
+![Build Skill dialog — "Interactive Create" tab](./../assets/skill-build-interactive-tab.png)
+
+Generated skills use the same format as uploaded ones and can be assigned to Agents as usual.
 
 ## SKILL.md Format Reference
 
@@ -90,7 +105,7 @@ Regardless of which integration method is used, the final result is a skill defi
 
 ```yaml
 ---
-name: skill-name                    # Required: skill name (English only, lowercase, hyphen-separated)
+name: skill-name                    # Required: skill name (recommend English only, lowercase, hyphen-separated; not strictly enforced)
 description: |                     # Required: function description (recommended 1-3 sentences)
   A description that explains what this skill does and when it should be used.
   Recommended to write in the third person.
@@ -99,6 +114,8 @@ tags:                              # Optional: tag list
   - tag2
 ---
 ```
+
+Two additional optional fields, `allowed-tools` and `script_outputs`, are parsed and stored with the skill metadata.
 
 ### Parameter Definition (schema.yaml)
 
@@ -110,17 +127,17 @@ query:
   required: true
   description: "Search query string"
   description_zh: "Search keyword"
-  default: ""
 
 top_k:
   type: number
   required: false
   description: "Number of results to return"
   description_zh: "Number of returned results"
-  default: 3
 ```
 
 Supported types: `string`, `number`, `boolean`, `array`, `object`
+
+> Only `type`, `required`, and `description` (plus localized variants like `description_zh`) are parsed from `schema.yaml`; define parameter default values in `config/config.yaml` — a `default` field in `schema.yaml` has no effect.
 
 ### Parameter Default Values (config.yaml)
 
@@ -133,12 +150,6 @@ top_k: 5
 ```
 
 ### Special Tags
-
-#### `<reference>`: Load Files On Demand
-
-```markdown
-<reference path="examples.md" />
-```
 
 #### `<use_script>`: Declare Bundled Scripts
 
@@ -153,7 +164,7 @@ top_k: 5
 result = run_skill_script(
     "csv-analyzer",
     "scripts/analyze.py",
-    {"--file": "/path/to/data.csv"}
+    "--file /path/to/data.csv"
 )
 </code>
 ```
@@ -162,18 +173,19 @@ result = run_skill_script(
 
 The following functions are available in skills:
 
-- `run_skill_script(skill_name, script_path, params)`: Execute scripts inside a skill package
-- `read_skill_md(skill_name, files)`: Read files inside a skill package
+- `run_skill_script(skill_name, script_path, params)`: Execute scripts inside a skill package; `params` is a command-line argument **string** (e.g. `"--file /path/to/data.csv"`)
+- `read_skill_md(skill_name, additional_files)`: Read files inside a skill package; `additional_files` is a list of extra files
 
 ## Using Skills in Agents
 
 ### Assigning a Skill to an Agent
 
-1. Navigate to **Agent Development** page
-2. In "Select Agent's Tools", switch to the **Skills** tab
-3. Click "Select Skill"
-4. Find and select the target skill
-5. If there are required parameters, configure them and save
+1. Navigate to the **Agent Development** page and open the agent's configuration
+2. In the "Skill Management" section, click "Add Skill"
+3. Find and select the target skill in the skill picker
+4. If there are required parameters, configure them and save
+
+> Tools (local tools, MCP services) and Skills are separate sections: tools are selected by tab in "Tool Management", while skills are added in "Skill Management".
 
 ### Differences Between Skills and Tools
 
@@ -188,7 +200,7 @@ The following functions are available in skills:
 
 ### Q: Uploading a ZIP package fails with "Missing SKILL.md"
 
-Make sure `SKILL.md` exists at the root of the ZIP package instead of being placed in a subfolder.
+This means no `SKILL.md` was found anywhere in the ZIP package. Note that `SKILL.md` may live in the root directory or a subdirectory; in a subdirectory, the skill name is taken from the top-level folder name.
 
 ### Q: The skill description doesn't take effect
 
@@ -196,5 +208,5 @@ The skill description should be written in the YAML Front Matter `description` f
 
 ## Related Resources
 
-- [Agent Configuration](../../user-guide/agent-development/agent-configuration) — Use Skills in Agents
+- [Agent Configuration](../../user-guide/agent-configuration) — Use Skills in Agents
 - [Skill System Overview](../../backend/skills/overview) — Deep dive into the Skill mechanism

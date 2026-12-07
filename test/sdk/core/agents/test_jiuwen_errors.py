@@ -10,14 +10,19 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from jsonschema import ValidationError
+from openjiuwen.core.foundation.llm.schema.message import ToolMessage
+from openjiuwen.core.single_agent.ability_manager import AbilityManager
+from openjiuwen.core.single_agent.rail.base import ToolCallInputs
 
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
-from nexent.core.agents.cores.jiuwen.errors import failure_error, public_error
+from nexent.core.agents.cores.jiuwen.errors import JiuwenExecutionError, failure_error, public_error
+from nexent.core.agents.cores.jiuwen.tool_results import ToolResultRail
+from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.concurrency.cancellation import RunTerminated
-from nexent.core.model_service.contracts import ModelError
+from nexent.core.model_service.contracts import ModelError, ToolCall
 from nexent.core.model_service.service import ModelServiceError
 from nexent.core.utils.observer import MessageObserver
 
@@ -43,6 +48,127 @@ def adapter():
     instance.tool_configs = list(info.agent_config.tools)
     instance.scope = RunCancellationScope(info.stop_event)
     return instance
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_resource_completion_forwards_matched_provider_identity(adapter, mocker, failed):
+    """FIX-JW-02: carry event correlation into maintenance on success and error."""
+    adapter.context_bridge = mocker.Mock()
+    arguments = {"key": "second"}
+    adapter.events.calls.append(ToolCall(provider_call_id="provider-second", name="local", index=1,
+        raw_arguments=json.dumps(arguments), parsed_arguments=arguments))
+    if failed:
+        with pytest.raises(ValueError, match="actual failure"):
+            with adapter._observe_tool("local", arguments):
+                raise ValueError("actual failure")
+    else:
+        with adapter._observe_tool("local", arguments):
+            adapter._resource_result("actual result")
+    callback = adapter.context_bridge.completed_tool.call_args
+    assert callback.kwargs == {"provider_call_id": "provider-second", "parent_call_id": None}
+    assert callback.args[0] == "local"
+    result = next(json.loads(event) for event in adapter.run_info.observer.get_cached_message()
+                  if json.loads(event)["type"] == "tool_result")
+    assert callback.args[1] == result["result"]
+    assert result["is_error"] is failed
+    assert "actual failure" not in result["result"]
+    assert callback.args[2]
+    adapter.context_bridge.completed_tool.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_skill_results_match_core_message_by_call_id(adapter, mocker):
+    name = "run_skill_script"
+    adapter._skill_result_name = name
+    adapter._tool_result_rail_enabled = True
+    adapter.context_bridge = mocker.Mock()
+    rail = ToolResultRail(adapter._complete_native_tool_result)
+    first_call = SimpleNamespace(name=name, id="first")
+    second_call = SimpleNamespace(name=name, id="second")
+
+    with adapter._observe_tool(name, {}, provider_call_id=first_call.id):
+        adapter._resource_result("unrendered")
+    detail = "certificate verify failed\n\nstdout:\nbefore error\n"
+    with pytest.raises(SandboxCallbackPublicError, match="certificate verify failed"):
+        with adapter._observe_tool(name, {}, provider_call_id=second_call.id):
+            raise SandboxCallbackPublicError(detail)
+
+    assert not adapter.context_bridge.completed_tool.called
+    for inputs in (object(), ToolCallInputs(), ToolCallInputs(tool_call=SimpleNamespace(name="local", id="first")),
+                   ToolCallInputs(tool_call=SimpleNamespace(name=name, id="unmatched"))):
+        await rail.after_tool_call(SimpleNamespace(inputs=inputs, exception=None))
+    assert not adapter.context_bridge.completed_tool.called
+    message = f"Tool execution error: {detail}"
+    error = AbilityManager._build_execution_error(second_call, message)
+    await rail.after_tool_call(SimpleNamespace(inputs=ToolCallInputs(tool_call=second_call), exception=error))
+    assert error.tool_message.content == detail
+    await rail.after_tool_call(SimpleNamespace(
+        inputs=ToolCallInputs(tool_call=first_call, tool_msg=ToolMessage(content="", tool_call_id=first_call.id)),
+        exception=None,
+    ))
+    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
+    results = [event for event in events if event["type"] == "tool_result"]
+    assert not any(event["type"] == "execution_logs" for event in events)
+    assert [(event["provider_call_id"], event["result"], event["is_error"]) for event in results] == [
+        ("second", detail, True), ("first", "", False),
+    ]
+    assert [call.args[1] for call in adapter.context_bridge.completed_tool.call_args_list] == [detail, ""]
+    assert not adapter._pending_tool_results
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rendered", [True, False])
+async def test_skill_workflow_publishes_one_native_result(adapter, rendered):
+    name = "run_skill_script"
+    adapter._skill_result_name = name
+    adapter._tool_result_rail_enabled = True
+    adapter.run_info.agent_config.response_mode = "python_workflow"
+    rail = ToolResultRail(adapter._complete_native_tool_result)
+
+    result = "workflow stdout\n" if rendered else '{"logs":"workflow output"}'
+    with adapter._observe_tool(name, {}, provider_call_id="workflow"):
+        adapter._resource_result(result)
+    call = SimpleNamespace(name=name, id="workflow")
+    message = ToolMessage(content=result, tool_call_id=call.id) if rendered else None
+    await rail.after_tool_call(SimpleNamespace(inputs=ToolCallInputs(tool_call=call, tool_msg=message), exception=None))
+
+    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
+    assert not any(event["type"] == "execution_logs" for event in events)
+    assert [event["result"] for event in events if event["type"] == "tool_result"] == [result]
+    assert not adapter._pending_tool_results
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_skill_result_without_its_own_native_call_completes_immediately(adapter, nested):
+    name = "run_skill_script"
+    adapter._skill_result_name = name
+    adapter._tool_result_rail_enabled = True
+    if nested:
+        with adapter._observe_tool("local", {}, provider_call_id="parent"):
+            with adapter._observe_tool(name, {}, provider_call_id="nested"):
+                adapter._resource_result("script output")
+    else:
+        with adapter._observe_tool(name, {}):
+            adapter._resource_result("script output")
+
+    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
+    result = next(event for event in events if event["type"] == "tool_result")
+    assert result["result"] == "script output"
+    assert bool(result.get("parent_call_id")) == nested
+    assert not adapter._pending_tool_results
+
+
+def test_cancelled_skill_does_not_wait_for_model_result(adapter):
+    adapter._skill_result_name = "run_skill_script"
+    with pytest.raises(asyncio.CancelledError):
+        with adapter._observe_tool("run_skill_script", {}, provider_call_id="cancelled"):
+            raise asyncio.CancelledError()
+    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
+    results = [event for event in events if event["type"] == "tool_result"]
+    assert [(event["provider_call_id"], event["result"], event["is_error"]) for event in results] == [
+        ("cancelled", "Cancelled", False),
+    ]
+    assert not adapter._pending_tool_results
 
 
 @pytest.mark.parametrize("lang", ["zh", "en"])
@@ -106,6 +232,55 @@ def test_swallowed_resource_failure_survives_native_generic_failure(adapter):
     assert result.error.category == "mcp_timeout"
     assert "MCP" in result.error.safe_message and "超时" in result.error.safe_message
     assert "secret" not in result.error.safe_message
+
+
+@pytest.mark.parametrize("payload,reason,public_text", [
+    (None, "runner_invalid_answer", "格式无效"),
+    ({"output": " "}, "runner_empty_answer", "空的最终回答"),
+    ({"result_type": "error", "output": "PRIVATE_BODY"}, "runner_error_result", "失败结果"),
+    ({"result_type": "error", "error": "PRIVATE_BODY", "stop_reason": "MaxOuterRounds"},
+     "runner_round_limit", "轮数上限"),
+    ({"result_type": "error", "stop_reason": "NoProgressAnswerEvaluator"}, "runner_no_progress", "多次未能"),
+    ({"result_type": "error", "error": "completion_timeout"}, "runner_completion_timeout", "等待任务完成超时"),
+    ({"result_type": "error", "stop_reason": "PRIVATE_BODY"}, "runner_error_result", "失败结果"),
+])
+def test_native_failure_logs_known_reason_without_exposing_answer(adapter, caplog, payload, reason, public_text):
+    try:
+        adapter.events.emit({"type": "answer", "payload": payload})
+    except JiuwenExecutionError as failure:
+        adapter.record_failure(failure)
+    result = adapter.events.finish("failed")
+    assert result.error.category == "JIUWEN_EXECUTION_FAILED"
+    assert result.error.diagnostic_code == reason and public_text in result.error.safe_message
+    assert f"reason={reason}" in caplog.text and f"turn_id={result.turn_id}" in caplog.text
+    assert "exception_site=nexent.core.agents.cores.jiuwen.events.emit:" in caplog.text
+    assert "PRIVATE_BODY" not in caplog.text + result.model_dump_json()
+
+
+def test_failed_finalization_without_diagnostic_logs_turn(adapter, caplog):
+    result = adapter.events.finish("failed")
+    assert result.error.category == "JIUWEN_EXECUTION_FAILED"
+    assert result.error.diagnostic_code == "execution_result_missing"
+    assert f"phase=finalization category=JIUWEN_EXECUTION_FAILED reason=execution_result_missing request_id={result.turn_id}" in caplog.text
+
+
+@pytest.mark.parametrize("payload", [
+    {"result_type": "error", "stop_reason": "MaxOuterRounds"},
+    {"result_type": "error", "output": "Max iterations reached without completion"},
+])
+def test_native_iteration_limit_takes_precedence_over_recoverable_tool_error(adapter, payload):
+    with adapter._observe_tool("local", {}):
+        adapter._resource_result({"status": "error", "retryable": True})
+
+    with pytest.raises(JiuwenExecutionError) as raised:
+        adapter.events.emit({"type": "answer", "payload": payload})
+    adapter.record_failure(raised.value)
+
+    result = adapter.events.finish("failed")
+    assert result.status == "failed"
+    assert result.end_reason == result.error.category == "JIUWEN_EXECUTION_FAILED"
+    assert result.error.diagnostic_code == "runner_round_limit"
+    assert "轮数上限" in result.error.safe_message
 
 
 def test_later_model_failure_takes_precedence_over_recoverable_resource_failure(adapter):

@@ -18,40 +18,41 @@ export function ComposerAttachment() {
   return (
     <ComposerAddAttachment
       tooltip={t("workbench.controls.uploadAttachment")}
-      icon={<Paperclip className="size-5" />}
-      className="size-8 text-muted-foreground"
+      icon={<Paperclip className="size-4" />}
+      className="size-8 text-foreground"
     />
   );
 }
 
 export function ComposerDictation({ configured }: { configured: boolean }) {
   const { t } = useTranslation();
+  // Hide the dictation entry until an STT model is configured. The stop
+  // branch stays mounted so an in-progress dictation can always be stopped.
   return (
     <>
-      <AuiIf condition={(state) => !state.composer.dictation}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="inline-flex">
-              <ComposerPrimitive.Dictate asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  disabled={!configured}
-                  className="size-8 text-muted-foreground"
-                >
-                  <Mic className="size-5" />
-                </Button>
-              </ComposerPrimitive.Dictate>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">
-            {configured
-              ? t("chat.composer.voiceInput")
-              : t("chat.composer.voiceInputDisabled")}
-          </TooltipContent>
-        </Tooltip>
-      </AuiIf>
+      {configured && (
+        <AuiIf condition={(state) => !state.composer.dictation}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="inline-flex">
+                <ComposerPrimitive.Dictate asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 text-foreground"
+                  >
+                    <Mic className="size-4" />
+                  </Button>
+                </ComposerPrimitive.Dictate>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              {t("chat.composer.voiceInput")}
+            </TooltipContent>
+          </Tooltip>
+        </AuiIf>
+      )}
       <AuiIf condition={(state) => !!state.composer.dictation}>
         <Tooltip>
           <TooltipTrigger asChild>

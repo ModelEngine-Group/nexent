@@ -2,10 +2,6 @@
 
 "use client";
 
-import {
-  ComposerAttachment,
-  ComposerDictation,
-} from "@/app/newchat/assistant-ui/composer-tools";
 import { restoreKnowledgeDisplay } from "./knowledgeDisplay";
 
 import {
@@ -37,7 +33,7 @@ import {
 } from "@/app/newchat/adapter/conversation-thread-list-adapter";
 import { applyComposerRunConfig } from "@/app/newchat/adapter/composer-run-config";
 import { useConversationResume } from "./hooks/useConversationResume";
-import { useConversationScopedState } from "./hooks/useConversationScopedState";
+import { useConversationScopedState } from "@/hooks/chat/useConversationScopedState";
 import { useCreationModeConfirmation } from "./hooks/useCreationModeConfirmation";
 import { CreationModeConfirmationContext } from "@/components/interaction/creation-mode-context";
 import { WorkbenchConversationLayout } from "./components/WorkbenchConversationLayout";
@@ -170,6 +166,11 @@ const HomeContent: FC = () => {
   const [skillDraft, setSkillDraft] = useState(initialSkillCreationDraft);
   const [savedSkillName, setSavedSkillName] = useState<string | null>(null);
   const creationReturnRef = useRef<string | null>(null);
+  const agentCreationConfirmation = useRef<{
+    threadId: string;
+    messageId: number;
+    query: string;
+  } | null>(null);
   const [localThreadSnapshots, setLocalThreadSnapshots] = useState(
     new Map<
       string,
@@ -392,6 +393,8 @@ const HomeContent: FC = () => {
     : undefined;
   // A live thread keeps its UI state when the backend first assigns its ID.
   const scopeKey = activeThreadId ?? "";
+  const [restoredAgentNames, setRestoredAgentNames] =
+    useConversationScopedState<Record<string, string>>(scopeKey, {});
   const [knowledgeScope, setKnowledgeScope] =
     useConversationScopedState<ConversationKnowledgeScope | null>(
       scopeKey,
@@ -474,7 +477,7 @@ const HomeContent: FC = () => {
   // Read files at request time without notifying the runtime for every token.
   const getSkillDraftSnapshot = useCallback(
     () => ({
-      ...(buildSkillSavePayload(skillDraftRef.current) ?? {}),
+      ...(skillDraftRef.current.metadata ?? {}),
       files: Object.entries(skillDraftRef.current.files).map(
         ([path, content]) => ({
           path,
@@ -602,6 +605,7 @@ const HomeContent: FC = () => {
         if (conversation.workbench_config == null)
           standaloneCreatorIds.current.add(numericConversationId);
         else standaloneCreatorIds.current.delete(numericConversationId);
+        setRestoredAgentNames(restored.agentNames);
         dispatchWorkbench({
           type: "set-skill-names",
           names: restored.skillNames,
@@ -667,7 +671,7 @@ const HomeContent: FC = () => {
         let restoredPreview =
           readKnowledgeCache(activeThreadId)?.preview ?? null;
         try {
-          restoredPreview = await restoreKnowledgeDisplay(restoredScope, false);
+          restoredPreview ??= await restoreKnowledgeDisplay(restoredScope, false);
         } catch (error) {
           log.warn("Knowledge display lookup failed", error);
         }
@@ -699,6 +703,7 @@ const HomeContent: FC = () => {
     resetNl2AgentFlow,
     onRestoreAgent,
     cacheKnowledge,
+    setRestoredAgentNames,
     setKnowledgeScope,
     setKnowledgePreview,
     t,
@@ -939,41 +944,6 @@ const HomeContent: FC = () => {
     setChatMode(mode);
   }, []);
 
-  const handleRemoveWorkbenchSkill = useCallback(
-    async (skillId: number) => {
-      const mounts = workbenchState.config.skill_mounts.filter(
-        (mount) => mount.skill_id !== skillId
-      );
-      const numericConversationId = Number(activeConversationId);
-      if (
-        Number.isInteger(numericConversationId) &&
-        numericConversationId > 0
-      ) {
-        try {
-          await saveWorkbenchConfig(numericConversationId, {
-            ...workbenchState.config,
-            skill_mounts: mounts,
-          });
-        } catch (error) {
-          message.error(
-            error instanceof Error
-              ? error.message
-              : t("workbench.resources.saveFailed")
-          );
-        }
-        return;
-      }
-      dispatchWorkbench({ type: "replace-skills", mounts });
-    },
-    [
-      activeConversationId,
-      saveWorkbenchConfig,
-      t,
-      workbenchState.config,
-      dispatchWorkbench,
-    ]
-  );
-
   const handleReplaceWorkbenchSkills = useCallback(
     async (
       mounts: import("@/features/workbench").WorkbenchSkillMount[],
@@ -1109,6 +1079,14 @@ const HomeContent: FC = () => {
             runtimeMode: "nl2agent" as const,
             persistCreationHistory: true,
             creationWorkbenchConfig: effectiveWorkbenchConfig,
+            resolveAgentCreationConfirmation: (query: string) => {
+              const confirmation = agentCreationConfirmation.current;
+              return confirmation &&
+                confirmation.threadId === activeThreadId &&
+                confirmation.query.trim() === query.trim()
+                ? confirmation.messageId
+                : undefined;
+            },
             autoCreateAgentDraft: shouldAutoCreateAgentDraft(
               activeConversationId,
               activeThreadId != null &&
@@ -1310,7 +1288,10 @@ const HomeContent: FC = () => {
   ]);
 
   const applyAgentMounts = useCallback(
-    async (mounts: import("@/features/workbench").WorkbenchAgentMount[]) => {
+    async (
+      mounts: import("@/features/workbench").WorkbenchAgentMount[],
+      chosenAgent?: Agent
+    ) => {
       const nextConfig = {
         ...workbenchState.config,
         mode: deriveConversationMode(mounts),
@@ -1328,7 +1309,9 @@ const HomeContent: FC = () => {
       }
       const first = mounts[0];
       const agent =
-        first && agents.find((item) => Number(item.id) === first.agent_id);
+        first &&
+        (agents.find((item) => Number(item.id) === first.agent_id) ??
+          (Number(chosenAgent?.id) === first.agent_id ? chosenAgent : null));
       onRestoreAgent(
         agent ? { ...agent, current_version_no: first.version_no } : null
       );
@@ -1352,9 +1335,10 @@ const HomeContent: FC = () => {
           agent.current_version_no
         );
         await changeAgentTopology(runtime, () =>
-          applyAgentMounts([
-            { agent_id: preview.agent_id, version_no: preview.version_no },
-          ])
+          applyAgentMounts(
+            [{ agent_id: preview.agent_id, version_no: preview.version_no }],
+            agent
+          )
         );
       } catch (error) {
         message.error(
@@ -1371,20 +1355,6 @@ const HomeContent: FC = () => {
     workbenchState,
     workbenchBootstrap ?? undefined
   );
-  const removeMountedAgent = async (agentId: number) => {
-    const mounts = workbenchState.config.agent_mounts.filter(
-      (mount) => mount.agent_id !== agentId
-    );
-    try {
-      await changeAgentTopology(runtime, () => applyAgentMounts(mounts));
-    } catch (error) {
-      message.error(
-        error instanceof Error
-          ? error.message
-          : t("ui.localization.agentRemoveFailed")
-      );
-    }
-  };
   const isCreating =
     workbenchState.config.mode === "skill_create" ||
     workbenchState.config.mode === "agent_create";
@@ -1455,6 +1425,11 @@ const HomeContent: FC = () => {
     canCreateSkill: hasPermission("skill:create"),
     changeMode: changeCreationMode,
     onSaved: (id) => conversationDetails.invalidate(id),
+    onAgentCreationConfirmed: (messageId, query) => {
+      const threadId = runtime.threads.getState().mainThreadId;
+      if (threadId)
+        agentCreationConfirmation.current = { threadId, messageId, query };
+    },
   });
 
   const handleSaveSkill = async (
@@ -1544,12 +1519,7 @@ const HomeContent: FC = () => {
               onAgentSelected={handleAgentSelectedFromLanding}
               chatMode={chatMode}
               onChatModeChange={handleChatModeChange}
-              composerTools={
-                <>
-                  <ComposerAttachment />
-                  <ComposerDictation configured={isDictationConfigured} />
-                </>
-              }
+              inputTools={{ attachments: true, dictationConfigured: isDictationConfigured }}
               knowledgeScope={isCreating ? null : knowledgeScope}
               knowledgePreview={isCreating ? null : knowledgePreview}
               knowledgeCapabilities={isCreating ? null : knowledgeCapabilities}
@@ -1594,43 +1564,51 @@ const HomeContent: FC = () => {
                 isCreating
                   ? undefined
                   : {
-                      agentName:
-                        selectedAgent?.display_name || selectedAgent?.name,
                       agents: workbenchState.config.agent_mounts.map(
-                        (mount) => {
-                          const agent = agents.find(
-                            (item) => Number(item.id) === mount.agent_id
-                          );
+                        ({ agent_id, version_no }) => {
+                          const agent =
+                            agents.find(({ id }) => Number(id) === agent_id) ??
+                            (Number(selectedAgent?.id) === agent_id
+                              ? selectedAgent
+                              : null);
                           return {
-                            id: mount.agent_id,
+                            id: agent_id,
                             name:
+                              restoredAgentNames[`${agent_id}:${version_no}`] ||
                               agent?.display_name ||
                               agent?.name ||
-                              `#${mount.agent_id}`,
-                            remove: () =>
-                              void removeMountedAgent(mount.agent_id),
+                              `#${agent_id}`,
                           };
                         }
                       ),
-                      onSelectAgent: () => setAgentPickerOpen(true),
-                      onRemoveAgent: () =>
-                        void changeAgentTopology(runtime, () =>
-                          applyAgentMounts([])
-                        ).catch((error) => message.error(error.message)),
                       skills: workbenchState.config.skill_mounts.map(
-                        (mount) => ({
-                          id: mount.skill_id,
-                          name:
-                            workbenchState.skillNames[mount.skill_id] ||
-                            `#${mount.skill_id}`,
+                        ({ skill_id }) => ({
+                          id: skill_id,
+                          name: workbenchState.skillNames[skill_id] || `#${skill_id}`,
                         })
                       ),
+                      onSelectAgent: () => setAgentPickerOpen(true),
+                      onRemoveAgent: (id) =>
+                        changeAgentTopology(runtime, () =>
+                          applyAgentMounts(
+                            workbenchState.config.agent_mounts.filter(
+                              ({ agent_id }) => agent_id !== id
+                            )
+                          )
+                        ),
+                      onRemoveSkill: (id) =>
+                        handleReplaceWorkbenchSkills(
+                          workbenchState.config.skill_mounts.filter(
+                            ({ skill_id }) => skill_id !== id
+                          ),
+                          []
+                        ),
                     }
               }
-              onRemoveWorkbenchSkill={handleRemoveWorkbenchSkill}
               onOpenWorkbenchSkillPicker={() => setSkillPickerOpen(true)}
               workbenchPresentation={{
                 mode: workbenchState.config.mode,
+                allowsSessionKnowledge: !isCreating,
                 onKnowledgeOpenChange,
                 onKnowledgeRetry,
                 knowledgePending: knowledgePickerOpen && !knowledgeSettled,

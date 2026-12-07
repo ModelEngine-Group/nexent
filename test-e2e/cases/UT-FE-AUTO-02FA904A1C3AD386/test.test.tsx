@@ -2,6 +2,7 @@
 
 // @ts-nocheck
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -33,16 +34,14 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('antd', () => ({
-  Typography: new Proxy({}, { get: () => (props: any) => props.children }),
-  message: {
-    error: () => {},
-    success: () => {},
-    warning: () => {},
-    info: () => {},
-    loading: () => {},
-  },
-}));
+vi.mock('antd', () => {
+  const message = { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn(), loading: vi.fn() };
+  return {
+    App: { useApp: () => ({ message }) },
+    Typography: new Proxy({}, { get: () => (props: any) => props.children }),
+    message,
+  };
+});
 
 vi.mock('react-shiki', () => ({
   useShikiHighlighter: () => ({
@@ -56,6 +55,10 @@ vi.mock('@assistant-ui/react', () => {
   const passthrough = (props: any) =>
     typeof props.children === 'function' ? props.children({}) : props.children;
   const primitives = new Proxy({}, { get: () => passthrough });
+  const viewport = {
+    subscribe: () => () => {},
+    getState: () => ({ isAtBottom: true, scrollToBottom: vi.fn() }),
+  };
   return {
     ThreadPrimitive: primitives,
     MessagePrimitive: primitives,
@@ -70,6 +73,7 @@ vi.mock('@assistant-ui/react', () => {
       modelContext: () => ({ register: () => {} }),
     }),
     useAuiState: (selector: any) => selector(auiState),
+    useThreadViewportStore: () => viewport,
   };
 });
 
@@ -134,15 +138,16 @@ const baseAgent = (overrides: Record<string, unknown> = {}) => ({
 const noop = () => {};
 
 function renderThread(agent: any, extra: Record<string, unknown> = {}) {
-  const result = render(
-    <TooltipProvider>
-      <Thread agent={agent} chatMode='planning' onChatModeChange={noop} {...extra} />
-    </TooltipProvider>
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: React.PropsWithChildren) => (
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>{children}</TooltipProvider>
+    </QueryClientProvider>
   );
-  const rawRerender = result.rerender;
-  result.rerender = (ui: React.ReactNode) =>
-    rawRerender(<TooltipProvider>{ui}</TooltipProvider>);
-  return result;
+  return render(
+    <Thread agent={agent} chatMode='planning' onChatModeChange={noop} {...extra} />,
+    { wrapper },
+  );
 }
 
 describe(' 线程模型选择器', () => {
@@ -151,24 +156,20 @@ describe(' 线程模型选择器', () => {
     modelList.models = [m1, m2, m3];
   });
 
-  it('UT-FE-AUTO-02FA904A1C3AD386 派生模型列表仅保留 connect_status 为 available 的模型', () => {
+  it('UT-FE-AUTO-02FA904A1C3AD386 保留目录中的已配置模型及其连通状态', () => {
     const agent = baseAgent({
       model_ids: [1, 2, 3],
       model_names: ['模型A', '模型B', '模型C'],
     });
     renderThread(agent);
     const models = composerProps.props.models;
-    expect(models.map((m: any) => m.id)).toEqual(['1', '3']);
-    expect(models.map((m: any) => m.name)).toEqual(['模型A', '模型C']);
-    expect(models.some((m: any) => m.id === '2')).toBe(false);
+    expect(models.map((m: any) => m.id)).toEqual(['1', '2', '3']);
+    expect(models.map((m: any) => m.name)).toEqual(['模型A', '模型B', '模型C']);
+    expect(models.find((m: any) => m.id === '2').connectStatus).toBe('unavailable');
   });
 
-  it('agent 配置模型全部不可用时派生列表为空，选中态为空且不能发送', () => {
-    modelList.models = [
-      mUnavailable(1, 'm1'),
-      mUnavailable(2, 'm2'),
-      mUnavailable(3, 'm3'),
-    ];
+  it('目录中不存在任何已配置模型时，选项与选中态为空且不能发送', () => {
+    modelList.models = [];
     const agent = baseAgent({
       model_ids: [1, 2, 3],
       model_names: ['模型A', '模型B', '模型C'],
@@ -179,7 +180,7 @@ describe(' 线程模型选择器', () => {
     expect(composerProps.props.disabled).toBe(true);
   });
 
-  it('单模型回退：model_name 对应模型可用时返回单选项，不可用时返回空数组', () => {
+  it('单模型回退：按目录记录解析规范 ID，删除目录记录后返回空数组', () => {
     modelList.models = [mAvailable(1, 'm1')];
     const agent = baseAgent({ model_name: 'm1' });
     const { rerender } = renderThread(agent);
@@ -189,10 +190,14 @@ describe(' 线程模型选择器', () => {
 
     modelList.models = [mUnavailable(1, 'm1')];
     rerender(<Thread agent={agent} chatMode='planning' onChatModeChange={noop} />);
+    expect(composerProps.props.models.map((m: any) => m.id)).toEqual(['1']);
+    modelList.models = [];
+    rerender(<Thread agent={agent} chatMode='planning' onChatModeChange={noop} />);
     expect(composerProps.props.models).toEqual([]);
   });
 
-  it('不可用模型不可被选中：handleModelChange 不触发回调且不更新本地选中态', () => {
+  it('已移除的模型无选项，受控失效时禁止发送，仍可选择有效模型', () => {
+    modelList.models = [m1, m3];
     const agent = baseAgent({
       model_ids: [1, 2, 3],
       model_names: ['模型A', '模型B', '模型C'],
@@ -200,11 +205,11 @@ describe(' 线程模型选择器', () => {
 
     const onModelChange = vi.fn();
     const { rerender } = renderThread(agent, {
-      selectedModelId: '1',
+      selectedModelId: '2',
       onModelChange,
     });
-    const controlledHandler = composerProps.props.onModelChange;
-    controlledHandler('2');
+    expect(composerProps.props.models.map((model: any) => model.id)).toEqual(['1', '3']);
+    expect(composerProps.props.disabled).toBe(true);
     expect(onModelChange).not.toHaveBeenCalled();
 
     rerender(<Thread agent={agent} chatMode='planning' onChatModeChange={noop} />);

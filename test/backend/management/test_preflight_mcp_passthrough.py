@@ -13,7 +13,7 @@ from contracts.errors.exceptions import AppException
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.mcp_execution import build_mcp_tool
 from management.db.agent import repository
-from management.services.agent import mcp_passthrough
+from infrastructure import mcp_snapshot_headers
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model import run_controls
 from runtime.agentos import prepared_evaluation, prepared_mcp
@@ -48,20 +48,20 @@ def preparation(mocker):
     mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=False)
     mocker.patch.object(run_controls, "validate_agent_model_selection")
     mocker.patch.object(run_controls, "preflight_agent_turn_controls")
-    agent_policy = mocker.patch.object(repository, "search_agent_info_by_agent_id", return_value={
-        "allow_chat_metadata": True, "allow_mcp_header_passthrough": True,
-    })
+    policy = {"allow_chat_metadata": True, "allow_mcp_header_passthrough": True}
+    mocker.patch.object(repository, "search_agent_info_by_agent_id", return_value=policy)
+    agent_policy = mocker.patch.object(mcp_snapshot_headers, "search_agent_info_by_agent_id", return_value=policy)
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
     mocker.patch.object(run, "search_agent_info_by_agent_id", return_value={})
     mocker.patch.object(run, "create_model_config_list", return_value=[model])
     mocker.patch.object(run, "create_agent_config", side_effect=lambda **kw: agent.model_copy(deep=True))
-    mocker.patch.object(evaluation_snapshot, "read_bound_mcp_tools", return_value=[row])
-    mocker.patch.object(evaluation_snapshot, "read_mcp_execution_servers", return_value=[server, unbound])
-    mocker.patch.object(mcp_passthrough, "read_mcp_execution_servers", return_value=[server, unbound])
+    mocker.patch("infrastructure.agent_snapshot.read_bound_mcp_tools", return_value=[row])
+    mocker.patch("infrastructure.agent_snapshot.read_mcp_execution_servers", return_value=[server, unbound])
+    mocker.patch.object(mcp_snapshot_headers, "read_mcp_execution_servers", return_value=[server, unbound])
     mocker.patch.object(prepared_mcp, "read_bound_mcp_tools", return_value=[row])
     mocker.patch.object(prepared_mcp, "read_mcp_execution_servers", return_value=[server, unbound])
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=model_row)
-    mocker.patch("management.services.agent.tool_identity.resolve_tool_user_context", return_value={})
+    mocker.patch("infrastructure.tool_caller_identity.build_tool_user_context", return_value={})
     stub_resolved_model_catalog(mocker, model_row)
     return agent_policy
 
@@ -116,3 +116,53 @@ async def test_preflight_rejects_registered_but_unbound_or_unknown_servers(prepa
     assert error.value.error_code == ErrorCode.CHAT_MCP_HEADER_ROUTE_NOT_FOUND
     assert error.value.http_status == 400
     preparation.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_prepared_snapshot_attaches_tenant_monitoring_catalog(preparation, mocker):
+    catalog = [{"url": BOUND, "mcp_server_id": 29, "mcp_server_name": "bound", "mcp_server_type": "remote"}]
+    mocker.patch("contracts.constants.environment.OPS_MONITORING_ENABLED", True)
+    mocker.patch("contracts.constants.environment.LOCAL_MCP_SERVER", "http://local.invalid/mcp")
+    mocker.patch("management.services.mcp.addressing.get_tenant_local_mcp_server",
+                 side_effect=lambda tenant_id: f"http://local.invalid/mcp/{tenant_id}/sse")
+    attach = mocker.patch("management.services.agent.monitoring_catalog.prepare_tenant_monitoring_catalog",
+                          return_value=catalog)
+
+    _, snapshot = await prepare(None)
+
+    assert snapshot.model_dump().get("monitoring_mcp_servers") == catalog
+    attach.assert_called_once_with("tenant-a", f"http://local.invalid/mcp/{ACTOR.tenant_id}/sse")
+
+
+@pytest.mark.asyncio
+async def test_prepared_snapshot_keeps_running_when_monitoring_catalog_is_absent(preparation, mocker):
+    mocker.patch("contracts.constants.environment.OPS_MONITORING_ENABLED", True)
+    mocker.patch("contracts.constants.environment.LOCAL_MCP_SERVER", None)
+    attach = mocker.patch("management.services.agent.monitoring_catalog.prepare_tenant_monitoring_catalog",
+                          return_value=None)
+
+    _, snapshot = await prepare(None)
+
+    assert snapshot is not None
+    assert snapshot.model_dump().get("monitoring_mcp_servers") is None
+    attach.assert_called_once_with("tenant-a", None)
+
+
+@pytest.mark.asyncio
+async def test_prepared_snapshot_skips_monitoring_catalog_when_disabled(preparation, mocker):
+    mocker.patch("contracts.constants.environment.OPS_MONITORING_ENABLED", False)
+    attach = mocker.patch("management.services.agent.monitoring_catalog.prepare_tenant_monitoring_catalog")
+
+    _, snapshot = await prepare(None)
+
+    assert snapshot is not None
+    attach.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_prepared_snapshot_returns_none_without_a_compiled_run(preparation, mocker):
+    mocker.patch.object(run, "create_agent_run_info", return_value=None)
+
+    _, snapshot = await prepare(None)
+
+    assert snapshot is None

@@ -9,7 +9,11 @@ import pytest
 # Load concrete model classes before replacing the SQL expression constructors.
 import sqlalchemy.exc  # noqa: F401
 
+import infrastructure.rdb.conversation_admission_state  # noqa: F401
+import infrastructure.rdb.conversation_memory_completion  # noqa: F401
+import infrastructure.rdb.creator_history  # noqa: F401
 import infrastructure.rdb.agent_execution  # noqa: F401
+from infrastructure.rdb import conversation_message_write, conversation_projection
 from infrastructure.rdb.conversation_state import fail_streaming_assistant_messages
 
 
@@ -206,8 +210,15 @@ db_models_mod.KnowledgeRecord = MagicMock(name="KnowledgeRecord")
 db_models_mod.AgentInfo = MagicMock(name="AgentInfo")
 db_models_mod.UserTenant = MagicMock(name="UserTenant")
 
-sys.modules["management.db.models"] = db_models_mod
-sys.modules["management.db.models"] = db_models_mod
+for model_module in (
+    "management.db.agent.models",
+    "management.db.automation.models",
+    "management.db.conversation.models",
+    "management.db.identity.models",
+    "management.db.knowledge_base.models",
+    "management.db.models",
+):
+    sys.modules[model_module] = db_models_mod
 
 
 # Stub management.utils.audit_fields with the tracking helpers used by conversation_db
@@ -249,8 +260,9 @@ def _system_config_snapshot(**changes):
     return system_config_snapshot(**changes)
 
 
+@pytest.mark.parametrize("use_maintenance_transaction", [False, True])
 def test_fail_streaming_assistant_messages_returns_runtime_identities(
-    monkeypatch, mock_session_ctx
+    monkeypatch, mock_session_ctx, use_maintenance_transaction,
 ):
     """Startup recovery fails only the rows it locked as streaming."""
     from types import SimpleNamespace
@@ -265,10 +277,13 @@ def test_fail_streaming_assistant_messages_returns_runtime_identities(
     ]
     query.update.return_value = 2
     session.query.return_value = query
-    monkeypatch.setattr("infrastructure.rdb.conversation_state.get_db_session", lambda: ctx)
+    transaction = session if use_maintenance_transaction else None
+    get_session = MagicMock(return_value=ctx)
+    monkeypatch.setattr("infrastructure.rdb.conversation_state.get_db_session", get_session)
 
-    rows = fail_streaming_assistant_messages()
+    rows = fail_streaming_assistant_messages(db_session=transaction)
 
+    get_session.assert_called_once_with(transaction)
     assert rows == [
         {"message_id": 7, "conversation_id": 11, "user_id": "user-1"},
         {"message_id": 8, "conversation_id": 12, "user_id": "user-2"},
@@ -287,7 +302,7 @@ def test_fail_streaming_assistant_messages_returns_empty_without_rows(
     query.with_for_update.return_value = query
     query.all.return_value = []
     session.query.return_value = query
-    monkeypatch.setattr("infrastructure.rdb.conversation_state.get_db_session", lambda: ctx)
+    monkeypatch.setattr("infrastructure.rdb.conversation_state.get_db_session", lambda db_session: ctx)
 
     assert fail_streaming_assistant_messages() == []
     query.update.assert_not_called()
@@ -437,9 +452,14 @@ def test_creation_workflow_cannot_switch_to_chat_in_place(monkeypatch, mock_sess
 
 
 @pytest.fixture(autouse=True)
-def reset_captured():
+def reset_captured(monkeypatch):
     """Reset captured SQLAlchemy values before each test."""
     _reset_captured()
+    monkeypatch.setattr(conversation_message_write, "insert", sa_mod.insert)
+    monkeypatch.setattr(conversation_projection, "insert", sa_mod.insert)
+    monkeypatch.setattr(conversation_projection, "select", sa_mod.select)
+    monkeypatch.setattr(conversation_projection, "func", sa_mod.func)
+    monkeypatch.setattr(conversation_message_write, "get_config_snapshot", _system_config_snapshot)
     yield
     _reset_captured()
 
@@ -520,11 +540,11 @@ def test_delete_conversation_success(monkeypatch, mock_session_ctx):
 
 
 def test_delete_conversation_noop(monkeypatch, mock_session_ctx):
-    """delete_conversation returns False when no conversation row affected."""
+    """delete_conversation returns False when no owned conversation row is affected."""
     session, ctx = mock_session_ctx
     conversation_result = MagicMock()
     conversation_result.rowcount = 0
-    session.execute.side_effect = [conversation_result, MagicMock(), MagicMock(), MagicMock(), MagicMock()]
+    session.execute.side_effect = [conversation_result]
 
     monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
 
@@ -989,7 +1009,7 @@ def test_create_conversation_message_rejects_turn_limit(monkeypatch):
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_config_snapshot",
+        "infrastructure.rdb.conversation_message_write.get_config_snapshot",
         lambda: _system_config_snapshot(MAX_CONVERSATION_TURNS=1),
     )
     monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
@@ -1219,7 +1239,7 @@ def test_persist_assistant_run_batch_uses_one_transaction(monkeypatch):
     ctx.__exit__.return_value = None
     session_factory = MagicMock(return_value=ctx)
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         session_factory,
     )
 
@@ -1290,7 +1310,7 @@ def test_persist_assistant_run_batch_rejects_finalized_parent(monkeypatch):
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1332,7 +1352,7 @@ def test_persist_assistant_run_batch_rejects_invalid_terminal_status(monkeypatch
     """Only terminal assistant states may be persisted."""
     session_factory = MagicMock()
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         session_factory,
     )
 
@@ -1352,7 +1372,7 @@ def test_persist_assistant_run_batch_rejects_missing_parent(monkeypatch):
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1371,7 +1391,7 @@ def test_persist_assistant_run_batch_accepts_empty_output(monkeypatch):
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1399,7 +1419,7 @@ def test_persist_assistant_run_batch_rejects_missing_search_unit(monkeypatch):
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1420,7 +1440,7 @@ def test_persist_assistant_run_batch_rejects_missing_automation_unit(monkeypatch
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1447,7 +1467,7 @@ def test_persist_assistant_run_batch_rejects_missing_automation_proposal(monkeyp
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1494,7 +1514,7 @@ def test_persist_assistant_run_batch_normalizes_existing_skill_files(
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1523,7 +1543,7 @@ def test_persist_assistant_run_batch_initializes_empty_proposal_task(monkeypatch
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -2090,7 +2110,7 @@ def test_update_conversation_chat_mode_rejects_invalid_mode(monkeypatch, mock_se
     """Reject invalid chat modes before opening a database session."""
     _, ctx = mock_session_ctx
     get_session = MagicMock(return_value=ctx)
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", get_session)
+    monkeypatch.setattr("infrastructure.rdb.conversation_state.get_db_session", get_session)
 
     with pytest.raises(ValueError, match="Invalid chat_mode 'invalid'"):
         update_conversation_chat_mode(123, "invalid")
@@ -3576,10 +3596,10 @@ def test_save_history_summary_appends_after_last_unit(monkeypatch, mock_session_
     monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
 
     unit_id = save_history_summary(
-        1, "user-a", "tenant-a", {"task_overview": "done"}, 24,
+        1, "user-a", "tenant-a", {"markdown": "Plain summary without headings or original identifiers."}, 24,
         trigger="compaction_trigger_threshold_exceeded",
         history_tokens_before=9000,
-        history_tokens_after=5000,
+        history_tokens_after=12000,
         compaction_attempts=2,
         compaction_trigger_threshold_tokens=8000,
         compaction_target_tokens=6000,
@@ -3591,10 +3611,11 @@ def test_save_history_summary_appends_after_last_unit(monkeypatch, mock_session_
     assert fresh_insert_mock["unit_type"] == "history_summary"
     assert fresh_insert_mock["unit_status"] == "completed"
     payload = __import__("json").loads(fresh_insert_mock["unit_content"])
+    assert payload["summary"] == {"markdown": "Plain summary without headings or original identifiers."}
     assert payload["covered_through_message_id"] == 24
     assert payload["trigger"] == "compaction_trigger_threshold_exceeded"
     assert payload["history_tokens_before"] == 9000
-    assert payload["history_tokens_after"] == 5000
+    assert payload["history_tokens_after"] == 12000
     assert payload["compaction_attempts"] == 2
     assert payload["compaction_trigger_threshold_tokens"] == 8000
     assert payload["compaction_target_tokens"] == 6000
@@ -3778,7 +3799,7 @@ def _isolated_imports(monkeypatch):
 def isolated_trajectory_projection(monkeypatch):
     """Keep the new persistence collaborator outside this legacy SQL-double unit."""
     projection = types.SimpleNamespace(seed_conversation=MagicMock(), delete_summaries=MagicMock())
-    monkeypatch.setitem(sys.modules, "management.db.trajectory.repository", projection)
+    monkeypatch.setitem(sys.modules, "infrastructure.rdb.trajectory.repository", projection)
     return projection
 
 

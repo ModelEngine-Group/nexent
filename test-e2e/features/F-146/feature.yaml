@@ -16,6 +16,10 @@ feature:
     description: When telemetry is enabled and routes included, Northbound server
       spans last through final ASGI send and propagate W3C context to Runtime/Agent;
       errors or HTTP disconnect close the span without changing persisted-run continuation.
+  - rule_id: F-146-RULE-04
+    description: A successful northbound chat start or cursor replay emits an SSE
+      comment after each 30 seconds without public events until the stream ends.
+      Comments carry no event data or cursor and never change the run lifecycle.
   required_test_stages:
   - D2
   - D3

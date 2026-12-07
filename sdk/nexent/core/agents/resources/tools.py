@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import json
 import logging
-from copy import copy, deepcopy
 
 import nexent.core.tools as tool_types
 from nexent.core.agents.contracts.config import ToolConfig
+from nexent.core.agents.mcp_citation import wrap_mcp_tool_with_citation
 from nexent.core.agents.resources.compatibility.smolagents_tools import from_langchain
 from nexent.core.agents.resources.tool_parameters import apply_mcp_tool_parameters
 from nexent.core.agents.resources.tool_user_context import apply_user_context_to_mcp_tool
@@ -228,18 +228,17 @@ class ToolResources:
         return from_langchain(tool_obj)
 
 
-    def create_mcp_tool(self, class_name):
+    def create_mcp_tool(self, tool_config: ToolConfig):
+        """Build a lazy MCP tool from the cached ToolConfig schema.
+
+        The MCP collection connects to the tool's server on first invocation,
+        so agent construction never opens MCP connections.
+        """
         if self.mcp_tool_collection is None:
             raise ValueError("MCP tool collection is not initialized")
-        tool_obj = next(
-            (tool for tool in self.mcp_tool_collection.tools if tool.name == class_name),
-            None
-        )
-        if tool_obj is None:
-            raise ValueError(f"{class_name} not found in MCP server")
-        # Collections may be shared by multiple runs; never wrap their template.
-        tool_obj = copy(tool_obj)
-        tool_obj.inputs = deepcopy(tool_obj.inputs)
+        tool_obj = self.mcp_tool_collection.create_tool(tool_config)
+        # Freshly built per call: no template sharing, so no defensive copy is
+        # needed. Keep identity-field hiding for MCP servers that declare them.
         return apply_user_context_to_mcp_tool(tool_obj, self.user_context)
 
 
@@ -269,6 +268,8 @@ class ToolResources:
                 observer=self.observer,
                 authorized_skill_names=params.get("authorized_skill_names"),
             )
+            if params.get("skill_name_to_id"):
+                kwargs["skill_id_by_name"] = params["skill_name_to_id"]
             if params.get("isolated_skills_root"):
                 kwargs["isolated_skills_root"] = True
             if params.get("workspace_path"):
@@ -287,6 +288,8 @@ class ToolResources:
                 tenant_id=metadata.get("tenant_id"),
                 version_no=metadata.get("version_no", 0),
             )
+            if params.get("skill_name_to_id"):
+                kwargs["skill_id_by_name"] = params["skill_name_to_id"]
             if params.get("authorized_skill_names") is not None:
                 kwargs["authorized_skill_names"] = params["authorized_skill_names"]
             if params.get("isolated_skills_root"):
@@ -360,8 +363,18 @@ class ToolResources:
         if source == "local":
             tool_obj = self.create_local_tool(tool_config)
         elif source == "mcp":
-            tool_obj = self.create_mcp_tool(class_name)
+            tool_obj = self.create_mcp_tool(tool_config)
             tool_obj = apply_mcp_tool_parameters(tool_obj, tool_config.params)
+            # Same metadata-driven builder wiring as built-in AIDP search
+            # tools: the backend may inject an image URL builder so image
+            # chunks are rebuilt instead of merely stripped.
+            tool_obj = wrap_mcp_tool_with_citation(
+                tool_obj,
+                self.observer,
+                tool_config.metadata.get("image_url_builder")
+                if tool_config.metadata
+                else None,
+            )
         elif source == "langchain":
             tool_obj = self.create_langchain_tool(tool_config)
         elif source == "builtin":

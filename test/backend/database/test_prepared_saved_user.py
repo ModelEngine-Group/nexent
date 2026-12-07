@@ -11,6 +11,11 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from contracts.agentos import AgentRunReference
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AppException
+from infrastructure.rdb.agent_execution import AgentExecution
+from infrastructure.rdb import conversation_admission_state as shared_admission
+from infrastructure.rdb import conversation_staging
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from management.db.conversation import prepared_turn as store
@@ -21,7 +26,7 @@ def database(mocker):
     schema = ConversationMessage.__table__.schema
     engine = create_engine("sqlite://", execution_options={"schema_translate_map": {schema: None}})
     metadata = MetaData()
-    for model in (ConversationRecord, ConversationMessage, ConversationRunAdmission):
+    for model in (ConversationRecord, ConversationMessage, ConversationRunAdmission, AgentExecution):
         copied = model.__table__.to_metadata(metadata, schema=None)
         for column in copied.c:
             if isinstance(column.type, JSONB):
@@ -37,12 +42,18 @@ def database(mocker):
 
     mocker.patch.object(store, "get_db_session", sessions)
     mocker.patch.object(store, "tenant_membership_matches", side_effect=lambda session, user, tenant: (user, tenant) == ("actor", "tenant"))
-    quota = mocker.patch.object(store, "_enforce_conversation_turn_limit")
+    mocker.patch.object(shared_admission, "get_db_session", sessions)
+    mocker.patch.object(shared_admission, "tenant_membership_matches", store.tenant_membership_matches)
+    mocker.patch.object(conversation_staging, "get_db_session", sessions)
+    mocker.patch.object(conversation_staging, "tenant_membership_matches", store.tenant_membership_matches)
+    quota = mocker.patch.object(conversation_staging, "_enforce_conversation_turn_limit")
+    mocker.patch.object(conversation_staging, "_lock_conversation_limit_scope")
     mocker.patch.object(store, "_lock_conversation_limit_scope")
-    clarification = mocker.patch.object(store, "_resolve_clarification_response", side_effect=AssertionError("saved twice"))
+    clarification = mocker.patch.object(conversation_staging, "_resolve_clarification_response",
+                                        side_effect=AssertionError("saved twice"))
     creates = []
 
-    def create(message, user, *, db_session, status, streaming_owner, message_source="CHAT"):
+    def create(db_session, message, user, *, status, streaming_owner, message_source="CHAT"):
         assert message["role"] == "assistant" and status == "streaming" and streaming_owner == "management"
         creates.append(message)
         db_session.add(ConversationMessage(
@@ -53,7 +64,7 @@ def database(mocker):
         db_session.flush()
         return 61
 
-    mocker.patch.object(store, "create_conversation_message", side_effect=create)
+    mocker.patch.object(shared_admission, "insert_conversation_message", side_effect=create)
     with sessions() as session:
         session.add(ConversationRecord(conversation_id=42, created_by="actor", delete_flag="N"))
         session.add(ConversationMessage(
@@ -172,3 +183,85 @@ def test_source_id_resolves_its_actual_position_and_enforces_scope(database):
         store.read_saved_user_turn_by_id(42, "actor", "other", 23, "hello", [{"name": "file.txt"}])
     with pytest.raises(store.PreparedTurnConflict):
         store.read_saved_user_turn_by_id(43, "actor", "tenant", 23, "hello", [{"name": "file.txt"}])
+
+
+@pytest.fixture
+def answered_source(database, mocker):
+    mocker.patch.object(shared_admission, "lock_conversation_limit_scope")
+    with database.sessions() as session:
+        session.add_all([
+            ConversationMessage(
+                message_id=24, conversation_id=42, message_index=1, message_role="assistant",
+                message_content="original answer", message_source="CHAT", status="stopped",
+                created_by="actor", updated_by="actor", delete_flag="N",
+            ),
+            ConversationMessage(
+                message_id=25, conversation_id=42, message_index=2, message_role="user",
+                message_content="hello", message_source="CHAT", status="completed",
+                created_by="actor", updated_by="actor", delete_flag="N",
+            ),
+        ])
+    return database
+
+
+def explicit_retry(tenant="tenant", index=0):
+    return store.read_retry_user_turn(42, "actor", tenant, 23, index, "hello", [{"name": "file.txt"}])
+
+
+def stage_retry(source):
+    return store.stage_turn(
+        "scope", AgentRunReference(conversation_id=42, run_id="a" * 32), "actor", "tenant", 0,
+        {"query": "hello", "minio_files": [{"name": "file.txt"}], "agent_id": 7, "chat_mode": "execution"},
+        saved_user=source, retry_user=True,
+    )
+
+
+def test_explicit_retry_stages_an_assistant_sibling_for_the_original_user(answered_source):
+    source = explicit_retry()
+    turn = stage_retry(source)
+    confirmed = store.confirm_turn(turn)
+    assert confirmed.source_user_message_id == 23
+    assert confirmed.message_index == 1
+    assert store.confirm_turn(turn).assistant_message_id == confirmed.assistant_message_id
+    with answered_source.sessions() as session:
+        rows = session.scalars(select(ConversationMessage).order_by(ConversationMessage.message_id)).all()
+        assert [(row.message_id, row.message_role, row.message_index) for row in rows] == [
+            (23, "user", 0), (24, "assistant", 1), (25, "user", 2), (61, "assistant", 1),
+        ]
+    answered_source.quota.assert_not_called()
+
+
+def test_explicit_retry_rejects_wrong_scope_and_index(answered_source):
+    with pytest.raises(AdmissionScopeError):
+        explicit_retry(tenant="other")
+    with pytest.raises(AppException, match="Invalid retry target"):
+        explicit_retry(index=2)
+    assert answered_source.creates == []
+
+
+def test_explicit_retry_cannot_stage_without_a_saved_source(database):
+    with pytest.raises(store.PreparedTurnConflict):
+        stage_retry(None)
+    assert database.creates == []
+
+
+@pytest.mark.parametrize(("field", "value"), [("delete_flag", "Y"), ("message_source", "AUTOMATION")])
+def test_explicit_retry_rechecks_the_source_before_confirming(answered_source, field, value):
+    turn = stage_retry(explicit_retry())
+    with answered_source.sessions() as session:
+        setattr(session.get(ConversationMessage, 23), field, value)
+    with pytest.raises(store.PreparedTurnConflict):
+        store.confirm_turn(turn)
+    assert answered_source.creates == []
+
+
+def test_explicit_retry_does_not_convert_unexpected_resolver_errors_to_conflicts(answered_source, mocker):
+    turn = stage_retry(explicit_retry())
+    error = AppException(ErrorCode.COMMON_EXTERNAL_SERVICE_ERROR, "Retry lookup unavailable")
+    mocker.patch.object(shared_admission, "resolve_conversation_retry_user", side_effect=error)
+
+    with pytest.raises(AppException) as exc:
+        store.confirm_turn(turn)
+
+    assert exc.value is error
+    assert answered_source.creates == []

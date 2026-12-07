@@ -5,6 +5,8 @@ import hashlib
 import json
 import logging
 import time
+from contextlib import aclosing
+from http import HTTPStatus
 from os.path import basename
 from typing import Any, Dict, List, Literal, Optional
 
@@ -15,16 +17,19 @@ from nexent.core.concurrency import ManagedTaskSpec
 
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, NORTHBOUND_IDEMPOTENCY_TTL_SECONDS, NORTHBOUND_RATE_LIMIT_ENABLED, NORTHBOUND_RATE_LIMIT_PER_MINUTE
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.errors.exceptions import AppException, RuntimeMetadataValidationError, LimitExceededError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, UnauthorizedError, ConversationNotFoundError
+from contracts.errors.exceptions import AppException, RuntimeMetadataValidationError, LimitExceededError, NorthboundStopInProgressError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, UnauthorizedError, ConversationNotFoundError
 from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
 from contracts.agent import AgentRequest
+from contracts.agentos import AgentResume
 from contracts.tool import ToolParamsRequest
 from management.db.knowledge_base.repository import get_knowledge_info_by_tenant_id
 from management.db.conversation.repository import get_conversation_list, get_conversation_messages
 from management.db.identity.token import get_latest_usage_metadata, log_token_usage
 from management.services.agent.management import get_agent_by_name_impl
-from management.services.agent.runtime_client import forward_agent_stop, forward_northbound_run
+from management.services.agent.runtime_client import forward_agent_stop, forward_conversation_resume, forward_northbound_run
 from management.thread_management import config_thread_manager
+from infrastructure.agent_output.northbound import SSE_HEARTBEAT as _SSE_HEARTBEAT
+from infrastructure.agent_output.northbound import announce_chat_creation, finish_chat_response, with_sse_heartbeat
 from infrastructure.redis.run_state import runtime_state_service
 from management.services.agent.versions import list_published_agents_impl
 from management.services.knowledge_base.scope import (
@@ -41,15 +46,17 @@ from management.services.conversation.service import (
     update_conversation_title as update_conversation_title_service,
 )
 from management.services.model.management import list_models_for_tenant
+from management.utils.model_credentials import sanitize_model_credentials
 from contracts.runtime_metadata import (
     runtime_metadata_hash,
     validate_runtime_metadata,
 )
 from management.services.file.service import upload_to_minio, resolve_minio_upload_folder, validate_urls_access
 from management.db.file.attachment import get_file_url, get_file_size_from_minio
-from nexent.multi_modal.utils import parse_s3_url
 
 logger = logging.getLogger("northbound_service")
+
+_SSE_HEARTBEAT_INTERVAL_SECONDS = 30.0
 
 
 # Runtime metadata validation reason -> northbound API error code.
@@ -143,126 +150,28 @@ async def upload_files_for_northbound(
     }
 
 
-def _normalize_northbound_attachments(
-    attachments: Optional[List[Any]],
-    user_id: str,
-    tenant_id: str,
-) -> Optional[List[Dict[str, Any]]]:
-    """Convert northbound attachment references into internal minio_files objects.
-
-    Supports two formats:
-    1. List of S3 URL strings (backward compatible): ["s3://nexent/...", "/nexent/...", "attachments/..."]
-    2. List of attachment objects (full metadata): [{"object_name": "...", "name": "...", ...}]
-    """
+def _normalize_northbound_attachments(attachments, user_id, tenant_id):
     from management.db.file.attachment import _build_mcp_presigned_url
+    from infrastructure.northbound_attachments import normalize_northbound_attachments
 
-    if attachments is None:
-        return None
-    if not isinstance(attachments, list):
-        raise ValueError("attachments must be an array")
-
-    normalized_files: List[Dict[str, Any]] = []
-    for attachment in attachments:
-        # Handle dict format (full attachment object)
-        if isinstance(attachment, dict):
-            # Use the attachment dict directly, just ensure required fields
-            normalized_file = {
-                "object_name": attachment.get("object_name", ""),
-                "name": attachment.get("name", basename(attachment.get("object_name", ""))),
-                "type": attachment.get("type", "file"),
-                "size": attachment.get("size", 0),
-                "url": attachment.get("url", ""),
-                "description": attachment.get("description", ""),
-            }
-            # Add presigned_url if available, or generate one if we have object_name
-            if "presigned_url" in attachment:
-                normalized_file["presigned_url"] = attachment["presigned_url"]
-            elif normalized_file.get("object_name"):
-                try:
-                    presigned_result = get_file_url(object_name=normalized_file["object_name"], expires=86400)
-                    if presigned_result.get("success") and presigned_result.get("url"):
-                        normalized_file["presigned_url"] = _build_mcp_presigned_url(presigned_result["url"])
-                except Exception:
-                    pass
-            normalized_files.append(normalized_file)
-            continue
-
-        # Handle string format (S3 URL)
-        if not isinstance(attachment, str) or not attachment.strip():
-            raise ValueError("attachments must contain non-empty S3 URLs or object paths")
-
-        attachment_url = attachment.strip()
-
-        # Support multiple URL formats:
-        # 1. s3://nexent/attachments/xxx.md
-        # 2. /nexent/attachments/xxx.md
-        # 3. attachments/xxx.md (relative path)
-        if attachment_url.startswith("s3://"):
-            try:
-                _, object_name = parse_s3_url(attachment_url)
-            except ValueError as exc:
-                raise ValueError(f"Invalid S3 URL format: {attachment_url}") from exc
-            validate_url = attachment_url
-        elif attachment_url.startswith("/nexent/"):
-            object_name = attachment_url[len("/nexent/"):]
-            validate_url = f"s3://nexent/{object_name}"
-        elif attachment_url.startswith("attachments/") or attachment_url.startswith("nexent/"):
-            object_name = attachment_url if attachment_url.startswith("nexent/") else attachment_url
-            validate_url = f"s3://nexent/{object_name}"
-        else:
-            raise ValueError(f"Invalid attachment format: {attachment_url}. Expected s3:// URL, /nexent/ path, or attachments/ path")
-
-        try:
-            validate_urls_access([validate_url], user_id, tenant_id)
-            presigned_result = get_file_url(object_name=object_name, expires=86400)
-        except PermissionError as exc:
-            detail = str(exc)
-            if "Invalid S3 URL format" in detail:
-                raise ValueError(detail) from exc
-            raise PermissionError(detail) from exc
-
-        # Get file size from MinIO
-        try:
-            file_size = get_file_size_from_minio(object_name)
-        except Exception:
-            file_size = 0
-
-        # Build frontend-compatible minio_files format
-        file_name = basename(object_name.rstrip("/"))
-        normalized_file = {
-            "object_name": object_name,
-            "name": file_name,
-            "type": "file",
-            "size": file_size,
-            # Use relative URL format matching frontend: /nexent/{object_name}
-            "url": f"/nexent/{object_name}",
-            "description": "",
-        }
-        # Use MCP proxy URL for presigned_url (same as frontend format)
-        if presigned_result.get("success") and presigned_result.get("url"):
-            normalized_file["presigned_url"] = _build_mcp_presigned_url(presigned_result["url"])
-        normalized_files.append(normalized_file)
-
-    return normalized_files
+    return normalize_northbound_attachments(
+        attachments, user_id, tenant_id, validate_urls_access=validate_urls_access, get_file_url=get_file_url,
+        get_file_size_from_minio=get_file_size_from_minio, build_proxy_url=_build_mcp_presigned_url,
+    )
 
 
 # -----------------------------
-# In-memory idempotency and rate limit placeholders
+# In-memory idempotency placeholders
 # -----------------------------
+# The per-tenant rate limiter moved to the shared Web layer
+# (``backend/http/server/northbound.py``) so the ops ``/nb`` mirror consumes
+# the same budget; re-exported below for the existing call sites.
 _IDEMPOTENCY_RUNNING: Dict[str, float] = {}
 _IDEMPOTENCY_LOCK = asyncio.Lock()
-
-_RATE_STATE: Dict[str, Dict[str, int]] = {}
-_RATE_LOCK = asyncio.Lock()
 
 
 def _now_seconds() -> float:
     return time.time()
-
-
-def _minute_bucket(ts: Optional[float] = None) -> str:
-    t = int((ts or _now_seconds()) // 60)
-    return str(t)
 
 
 async def idempotency_start(key: str, ttl_seconds: Optional[int] = None) -> None:
@@ -305,34 +214,31 @@ async def _release_idempotency_after_delay(key: str, seconds: int = 3) -> None:
     await idempotency_end(key)
 
 
+# The rate limiter core lives in the shared Web layer (backend/http/server/
+# northbound.py); the ops /nb mirror calls it with the shared defaults. This
+# module keeps a thin call that feeds the core with its own long-standing
+# patchable state — the module-level runtime_state_service and rate
+# constants — so this service's callers and tests keep the exact surface
+# they had before the core moved. The in-memory state objects are the shared
+# singletons: clearing them here resets the shared core too.
+from backend.http.server.northbound import (  # noqa: F401 - shared singletons
+    _RATE_LOCK,
+    _RATE_STATE,
+    _minute_bucket,
+)
+from backend.http.server.northbound import (
+    check_and_consume_rate_limit as _shared_check_and_consume_rate_limit,
+)
+
+
 async def check_and_consume_rate_limit(tenant_id: str) -> None:
-    if not NORTHBOUND_RATE_LIMIT_ENABLED:
-        return
-
-    if runtime_state_service.enabled:
-        try:
-            await runtime_state_service.consume_rate_limit_async(
-                tenant_id=tenant_id,
-                limit_per_minute=NORTHBOUND_RATE_LIMIT_PER_MINUTE,
-            )
-            return
-        except ValueError:
-            raise LimitExceededError("Query rate exceeded limit. Please try again later")
-        except Exception:
-            logger.exception("Northbound rate limit Redis operation failed")
-            raise LimitExceededError("Rate limit service is unavailable. Please try again later.")
-
-    bucket = _minute_bucket()
-    async with _RATE_LOCK:
-        state = _RATE_STATE.setdefault(tenant_id, {})
-        count = state.get(bucket, 0)
-        if count >= NORTHBOUND_RATE_LIMIT_PER_MINUTE:
-            raise LimitExceededError("Query rate exceeded limit. Please try again later")
-        state[bucket] = count + 1
-        # cleanup old buckets, keep only current
-        for b in list(state.keys()):
-            if b != bucket:
-                state.pop(b, None)
+    """Consume one request from the tenant's per-minute budget (shared core)."""
+    await _shared_check_and_consume_rate_limit(
+        tenant_id,
+        runtime_state_service=runtime_state_service,
+        enabled=NORTHBOUND_RATE_LIMIT_ENABLED,
+        limit_per_minute=NORTHBOUND_RATE_LIMIT_PER_MINUTE,
+    )
 
 
 def _build_idempotency_key(*parts: Any) -> str:
@@ -361,19 +267,28 @@ def _build_title_update_idempotency_key(tenant_id: str, conversation_id: int, ti
 # -----------------------------
 
 
-async def start_streaming_chat(
+async def _with_sse_heartbeat(source):
+    async with aclosing(with_sse_heartbeat(source, interval=_SSE_HEARTBEAT_INTERVAL_SECONDS)) as events:
+        async for chunk in events:
+            yield chunk
+
+
+def _finish_chat_response(response: StreamingResponse, request_id: str, conversation_id: int) -> StreamingResponse:
+    return finish_chat_response(response, request_id, conversation_id, heartbeat=_with_sse_heartbeat)
+
+
+async def prepare_streaming_chat(
     ctx: NorthboundContext,
     conversation_id: Optional[int],
     agent_name: str,
     query: str,
     attachments: Optional[List[Any]] = None,
     metadata: Optional[Dict[str, Any]] = None,
-    meta_data: Optional[Dict[str, Any]] = None,
     tool_params: Optional[ToolParamsRequest] = None,
     model_id: Optional[int] = None,
     idempotency_key: Optional[str] = None,
-    final_answer_mode: Literal["complete", "delta"] = "complete",
-) -> StreamingResponse:
+    stream_cursor: bool = False,
+) -> tuple[AgentRequest, bool, str]:
     new_conversation_data: Optional[Dict[str, Any]] = None
     try:
         if metadata is not None:
@@ -437,6 +352,7 @@ async def start_streaming_chat(
             version_no=latest_version_no,
             metadata=metadata,
             enable_automation_tool=False,
+            stream_cursor=stream_cursor,
         )
         agent_request.__dict__["_runtime_metadata_entrypoint"] = "northbound"
         await idempotency_start(composed_key)
@@ -449,6 +365,28 @@ async def start_streaming_chat(
     except Exception as exc:
         raise Exception(f"Failed to start streaming chat for conversation_id {conversation_id}: {exc}") from exc
 
+    return agent_request, new_conversation_data is not None, composed_key
+
+
+async def start_streaming_chat(
+    ctx: NorthboundContext,
+    conversation_id: Optional[int],
+    agent_name: str,
+    query: str,
+    attachments: Optional[List[Any]] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+    meta_data: Optional[Dict[str, Any]] = None,
+    tool_params: Optional[ToolParamsRequest] = None,
+    model_id: Optional[int] = None,
+    idempotency_key: Optional[str] = None,
+    final_answer_mode: Literal["complete", "delta"] = "complete",
+    stream_cursor: bool = False,
+) -> StreamingResponse:
+    agent_request, created, composed_key = await prepare_streaming_chat(
+        ctx, conversation_id, agent_name, query, attachments=attachments, metadata=metadata,
+        tool_params=tool_params, model_id=model_id, idempotency_key=idempotency_key, stream_cursor=stream_cursor,
+    )
+    conversation_id = agent_request.conversation_id
     try:
         response = await forward_northbound_run(
             agent_request, ctx.user_id, ctx.tenant_id, final_answer_mode=final_answer_mode,
@@ -470,22 +408,21 @@ async def start_streaming_chat(
         except Exception as e:
             logger.warning(f"Failed to log token usage: {str(e)}")
 
-    # Attach northbound response headers used by streaming clients and proxies.
-    response.headers["X-Request-Id"] = ctx.request_id
-    response.headers["conversation_id"] = str(conversation_id)
-    response.headers["X-Accel-Buffering"] = "no"
+    if created:
+        announce_chat_creation(response, conversation_id)
 
-    if new_conversation_data is not None and response.status_code < 400:
-        original_body_iterator = response.body_iterator
+    return _finish_chat_response(response, ctx.request_id, conversation_id)
 
-        async def body_iterator_with_conversation_created():
-            yield ("data: " + json.dumps({"type": "conversation_created", "content": {"conversation_id": conversation_id}}, ensure_ascii=False) + "\n\n").encode("utf-8")
-            async for chunk in original_body_iterator:
-                yield chunk
 
-        response.body_iterator = body_iterator_with_conversation_created()
-
-    return response
+async def resume_streaming_chat(ctx: NorthboundContext, conversation_id: int | None, replay_cursor: str):
+    if conversation_id is None or conversation_id <= 0:
+        raise ValueError("Replay requires an existing conversation ID")
+    cursor = AgentResume(
+        conversation_id=conversation_id, run_id=replay_cursor.partition(":")[0], after_event_id=replay_cursor,
+    )
+    await check_and_consume_rate_limit(ctx.tenant_id)
+    response = await forward_conversation_resume(cursor, ctx.user_id, ctx.tenant_id)
+    return _finish_chat_response(response, ctx.request_id, conversation_id)
 
 
 async def stop_chat(ctx: NorthboundContext, conversation_id: int, meta_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -510,6 +447,7 @@ async def stop_chat(ctx: NorthboundContext, conversation_id: int, meta_data: Opt
 
         return {"message": stop_result.get("message", "success"), "data": conversation_id, "requestId": ctx.request_id}
     except (
+        NorthboundStopInProgressError,
         RuntimeServiceTimeoutError,
         RuntimeServiceUnavailableError,
         RuntimeUpstreamError,
@@ -529,7 +467,7 @@ async def list_conversations(ctx: NorthboundContext) -> Dict[str, Any]:
 async def list_configured_models(ctx: NorthboundContext) -> Dict[str, Any]:
     """List the models configured for the authenticated tenant."""
     models = await list_models_for_tenant(ctx.tenant_id)
-    return {"message": "success", "data": models, "requestId": ctx.request_id}
+    return {"message": "success", "data": sanitize_model_credentials(models), "requestId": ctx.request_id}
 
 
 async def get_conversation_history_internal(ctx: NorthboundContext, conversation_id: int) -> Dict[str, Any]:

@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AssistantRuntime } from "@assistant-ui/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import Home from "@/app/newchat/page";
+import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import { conversationService } from "@/services/conversationService";
 import type { ApiConversationDetail } from "@/types/conversation";
 
@@ -178,6 +179,100 @@ it("shares route, actual history, metadata, scope and late resume reads per Agen
   expect(conversationService.getById).toHaveBeenCalledTimes(4);
   expect(fixture.router.replace).not.toHaveBeenCalled();
 });
+
+it("keeps successive Agent drafts distinct in the real thread runtime", async () => {
+  window.history.replaceState({}, "", "/zh/newchat");
+  mount();
+  await waitFor(() => expect(chat.readOnly).toBe(false));
+  const firstAgent = {
+    ...fixture.agents[0],
+    description: "Test agent",
+    model: "test-model",
+    max_step: 1,
+    provide_run_summary: false,
+    tools: [],
+  } satisfies NonNullable<typeof chat.selectedAgent>;
+  const secondAgent = { ...firstAgent, id: "8", name: "Researcher" };
+  await act(async () => {
+    await chat.onAgentSelected?.(firstAgent);
+  });
+  const first = runtime.threads.mainItem.getState();
+  expect(first.custom).toMatchObject({ agentId: 7 });
+
+  await act(async () => {
+    await chat.onBack?.();
+  });
+  expect(chat.selectedAgent).toBeNull();
+  await act(async () => {
+    await chat.onAgentSelected?.(secondAgent);
+  });
+  const second = runtime.threads.mainItem.getState();
+  expect(second.id).not.toBe(first.id);
+  expect(second.remoteId).not.toBe(first.remoteId);
+  expect(second.custom).toMatchObject({ agentId: 8 });
+  expect(chat.selectedAgent?.id).toBe("8");
+  expect(chat.conversationId).toBeUndefined();
+  expect(conversationService.getById).not.toHaveBeenCalled();
+  expect(conversationService.getDetail).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  "sets the automation entry for a new Agent draft and its follow-up only when requested (%s)",
+  async (isAutomation) => {
+    window.history.replaceState(
+      {},
+      "",
+      isAutomation ? "/zh/newchat?entry=automation" : "/zh/newchat"
+    );
+    mount();
+    await waitFor(() => expect(chat.readOnly).toBe(false));
+    await act(async () => {
+      await chat.onAgentSelected?.({
+        ...fixture.agents[0],
+        description: "Test agent",
+        model: "test-model",
+        max_step: 1,
+        provide_run_summary: false,
+        tools: [],
+      });
+    });
+    expect(runtime.threads.mainItem.getState().remoteId).toMatch(
+      /^agent-draft:/
+    );
+
+    const run = vi.mocked(remoteChatModelAdapter.run);
+    run.mockClear();
+    const send = async (text: string) => {
+      await act(async () => {
+        runtime.thread.composer.setText(text);
+        runtime.thread.composer.send();
+      });
+    };
+    await send("Remind me every hour");
+    expect(run).toHaveBeenCalledTimes(1);
+    const custom = run.mock.calls[0][0].runConfig.custom as {
+      automationEntry: boolean;
+      onServerConversationId: (id: string, query: string) => void;
+    };
+    expect(custom.automationEntry).toBe(isAutomation);
+    await act(async () => custom.onServerConversationId("61", ""));
+    await waitFor(() => expect(chat.conversationId).toBe(61));
+
+    await send("Yes");
+    expect(run.mock.calls[1][0].runConfig.custom).toMatchObject({
+      threadId: "61",
+      automationEntry: isAutomation,
+    });
+
+    await act(async () => runtime.threads.switchToThread("42"));
+    await restored("42");
+    await send("Continue this conversation");
+    expect(run.mock.calls[2][0].runConfig.custom).toMatchObject({
+      threadId: "42",
+      automationEntry: false,
+    });
+  }
+);
 
 it("refreshes visibility and invalidates a saved knowledge change before later restoration", async () => {
   const get = vi.mocked(conversationService.getById);

@@ -7,7 +7,7 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import or_, update as sa_update
+from sqlalchemy import or_, select, update as sa_update
 from sqlalchemy.orm import defer
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
@@ -16,6 +16,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb.client import get_db_session
 from management.db.models import SkillInfo, SkillToolRelation, SkillInstance, ToolInfo
+from management.db.skill.catalog import retire_inactive_skill_listings
 from infrastructure.rdb.orm import filter_property, as_dict
 from management.utils.serialization import convert_list_to_string, convert_string_to_list
 from management.utils.skill_params import strip_params_comments_for_db
@@ -112,6 +113,18 @@ def create_or_update_skill_by_skill_info(
         )
         skill_instance = query.first()
 
+        if not allow_system and version_no == 0 and skill_info_dict.get("enabled", True) and (
+            skill_instance is None or not skill_instance.enabled
+        ):
+            from management.services.configuration.resource_denylist import require_skill_allowed
+
+            skill_name = session.scalar(select(SkillInfo.skill_name).where(
+                SkillInfo.skill_id == skill_info_dict.get("skill_id"),
+                SkillInfo.delete_flag != "Y",
+                or_(SkillInfo.tenant_id == tenant_id, SkillInfo.tenant_id.is_(None)),
+            ))
+            require_skill_allowed(tenant_id, skill_name, skill_info_dict.get("skill_id"), session=session)
+
         if skill_instance:
             for key, value in skill_info_dict.items():
                 if hasattr(skill_instance, key):
@@ -125,9 +138,9 @@ def create_or_update_skill_by_skill_info(
         return as_dict(skill_instance)
 
 
-def query_skill_instances_by_agent_id(agent_id: int, tenant_id: str, version_no: int = 0):
+def query_skill_instances_by_agent_id(agent_id: int, tenant_id: str, version_no: int = 0, *, db_session=None):
     """Query all SkillInstance for an agent (regardless of enabled status)."""
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         query = session.query(SkillInstance).filter(
             SkillInstance.tenant_id == tenant_id,
             SkillInstance.agent_id == agent_id,
@@ -136,6 +149,19 @@ def query_skill_instances_by_agent_id(agent_id: int, tenant_id: str, version_no:
         )
         skill_instances = query.all()
         return [as_dict(skill_instance) for skill_instance in skill_instances]
+
+
+def query_skill_names_by_ids(tenant_id: str, skill_ids: list[int]) -> list[dict]:
+    """Read only binding policy identities, including shared skill definitions."""
+    if not skill_ids:
+        return []
+    with get_db_session() as session:
+        return [dict(row) for row in session.execute(select(
+            SkillInfo.skill_id, SkillInfo.skill_name.label("name"),
+        ).where(
+            SkillInfo.skill_id.in_(skill_ids), SkillInfo.delete_flag != "Y",
+            or_(SkillInfo.tenant_id == tenant_id, SkillInfo.tenant_id.is_(None)),
+        )).mappings()]
 
 
 def get_valid_skill_ids(tenant_id: str, skill_ids: List[int]) -> set:
@@ -769,6 +795,7 @@ def delete_skill(skill_name: str, tenant_id: str, updated_by: Optional[str] = No
         skill = (
             session.query(SkillInfo)
             .filter(SkillInfo.skill_name == skill_name, SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y")
+            .with_for_update()
             .first()
         )
 
@@ -785,7 +812,9 @@ def delete_skill(skill_name: str, tenant_id: str, updated_by: Optional[str] = No
             SkillInstance.skill_id == skill_id, SkillInstance.delete_flag != "Y"
         ).update({SkillInstance.delete_flag: "Y", "updated_by": updated_by})
 
-        session.commit()
+        retire_inactive_skill_listings(
+            skill_id, tenant_id, user_id=updated_by, db_session=session, include_pending_review=True
+        )
         return True
 
 

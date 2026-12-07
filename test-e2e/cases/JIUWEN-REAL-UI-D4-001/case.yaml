@@ -17,34 +17,51 @@ case:
   status: active
   automation: automated
   objective: Prove actual browser upload, real configured model/tool execution, persisted
-    multi-turn and configuration-side Core switching with the same Nexent rendering.
+    multi-turn history and deployment Core switching with the same Nexent rendering.
   preconditions:
   - Authorized saved file assistant, owned reference image with known visual fact,
-    configured available real main/vision models, deployed unified Web and runtime;
-    machine-local fixture identity.
+    available real main/vision models, and an isolated deployment with the unified Web,
+    persistent database and a machine-local Core switch and fixture identity.
+  - The saved file assistant starts with context management disabled so the same owned
+    clone proves both passthrough and adaptive compression when the test turns it on.
   test_data:
     profile: real_smoke
     locale: zh
+    owned_document_child_min_steps: 10
     viewport:
       width: 1440
       height: 1000
+    deployment_phases:
+      local:
+        steps: [1]
+        preconditions: [Owned assistant and reference image are ready on smolagents with context management disabled.]
+        assertions: [The real image upload and historical follow-up complete and persist without replay.]
+      jiuwen:
+        steps: [2, 4]
+        preconditions: [Jiuwen is active and the owned Local conversation and image checkpoint were loaded.]
+        assertions: [Both image analyses are retained and the actual Jiuwen document is downloaded and verified.]
+      restore-local:
+        steps: [3]
+        preconditions: [Smolagents is restored and the same owned Jiuwen conversation checkpoint was loaded.]
+        assertions: [The preserved ten turns render consistently and the original tool work is never replayed.]
   steps:
   - order: 1
     action: Clone the saved file assistant with equivalent model, prompts, policies
-      and tool bindings. Publish smolagents, upload the owned image through the Composer
+      and tool bindings. Set the owned document child to at least ten steps for generation, upload and final response.
+      Publish the clone on the smolagents deployment, upload the owned image through the Composer
       and ask for actual analysis and a fresh marker, then follow up from saved history.
     expected: Real upload and analyze_image occur, successful visual result and one
       substantive final are rendered by original components; follow-up recalls the
       fact and marker without replaying analysis.
   - order: 2
-    action: Change the owned assistant Core to Jiuwen in the configuration page, publish,
-      reopen the same history and continue; upload again as an explicit new task and
+    action: In the Jiuwen deployment group, reopen the same assistant and
+      history and continue. Upload again as an explicit new task and
       follow up.
     expected: Original messages and attachments remain unchanged, actual Jiuwen execution
       recalls saved facts and marker without old tool replay; new analysis succeeds
       and uses the same process/tool/final components.
   - order: 3
-    action: Switch the owned assistant back to smolagents, publish, reopen and continue
+    action: After the runner restores smolagents, reopen and continue
       the same history. Reload the finished conversation and compare Core presentation.
     expected: Both Core directions continue the same conversation, final content is
       not duplicated, persisted display agrees with live display and no Agent run
@@ -53,8 +70,8 @@ case:
       configured CM threshold; CM off retains capacity and CM on retains adaptive
       mode.
   - order: 4
-    action: Switch the owned assistant back to Jiuwen, request a docx through its
-      configured file-generation child, follow up and reload history.
+    action: Before restoring Local, enable context management on the owned assistant in the Jiuwen group.
+      Verify history and then request a docx through the configured file-generation child, follow up and reload history.
     expected: The actual child generates and uploads a docx containing the random
       marker; downloaded document content verifies, follow-up does not replay tools,
       live and reloaded final answers contain no internal history or final protocol
@@ -62,7 +79,7 @@ case:
   expected_results:
   - Real browser uploads and both Core image analyses use configured real models and
     return known visual facts, with completed persisted turns.
-  - Multi-turn and bidirectional configuration changes preserve history and recall
+  - Multi-turn and bidirectional deployment Core changes preserve history and recall
     marker/fact without replay on follow-ups; common original UI components render
     both Core outputs. Usage presentation retains shared capacity with CM off/on,
       and legacy unknown history stays compatible. Live and reloaded reasoning step
@@ -80,7 +97,7 @@ case:
   actor: Authorized Agent development user
   journey:
   - Upload and analyze with smolagents and follow up.
-  - Switch configuration to Jiuwen, continue history, analyze a new upload and follow
+  - Switch deployment to Jiuwen, continue history, analyze a new upload and follow
     up.
   - Switch back to smolagents and continue, reload and verify common presentation.
   final_business_result:

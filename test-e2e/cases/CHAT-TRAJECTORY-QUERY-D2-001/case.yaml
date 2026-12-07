@@ -5,6 +5,8 @@ case:
   case_id: CHAT-TRAJECTORY-QUERY-D2-001
   feature_id: CHAT-TRAJECTORY
   requirement_ids:
+  - CHAT-TRAJECTORY-SQL-PAGINATION-20261202
+  - CHAT-TRAJECTORY-FRESH-QUERIES-20261202
   - CHAT-TRAJECTORY-RETAIN-SUMMARY-20261117
   - CHAT-TRAJECTORY-CLEANUP-SCOPE-20261117
   - CHAT-TRAJECTORY-CODE-DISPLAY-20261117
@@ -35,7 +37,7 @@ case:
   - 使用隔离测试会话、租户和独占轨迹根目录；记录被测提交、配置快照和本用例资源清单。
   - 读取使用可信OPS/SU身份，目标会话由独立普通用户创建；actor与owner区分，非管理员读取应拒绝。
   - 业务trace_id直接复用现有conversation_id；菜单按用户→最近根智能体→会话，打开后读取整个会话范围；PG新增执行摘要与统计快照，文件保存执行清单与节点正文。
-  - 基于现有MonitoringManager，通过MONITORING_PROVIDER选择互斥的local_file/otlp及远端提供方；本地业务正文为正文内嵌的标准OTLP JSONL，会话meta.json保存归属、执行清单和确认进度。
+  - 基于现有MonitoringManager，本地采集独立于MONITORING_PROVIDER指定的远端提供方，两路可同时开启；本地业务正文为正文内嵌的标准OTLP JSONL，会话meta.json保存归属、执行清单和确认进度。
   - 目录使用tenant/user/agent/conversation业务ID，agent_id固定为首次采集根Agent；首次PG行锁登记，后续会话目录.lock互斥。会话切换根Agent仍读写同一物理目录。
   - 所有正文内嵌OTLP Span属性/Events；256KiB为批量刷盘阈值，单行可更大。读写须处理大型字符串的增量编码/解码，正文API按解码后的UTF-8区间返回。
   - 清理服务具备可控UTC时钟与独占文件夹具；定期默认30天/3600秒，可关闭；主动POST /trajectory/cleanup固定可信租户和首次截止时间。
@@ -66,23 +68,32 @@ case:
     expected: 直接复用用户分页搜索并保持原message/data/pagination；两个会话路由默认查询登录用户，权限/包装/512字符游标及置顶保持。view=trajectory时只准OPS/SU，target_user_id必填且先核验可信租户；agent:ID/other及普通/工作台分类正确，items默认20最多100，pinned/included为空，游标在服务端绑定actor/tenant/owner/分类/组/搜索且上限2048。非轨迹请求传target_user_id拒绝，跨用户/租户游标不可复用；meta归属不符候选不泄漏，短页按已检查位置推进。
   - order: 7
     action: 以多租户、多用户、同会话多次执行以及嵌套/并行模型构造集合；遍历分页和facet，改变排序、刷新、撤权、到期及超预算，核对全量指标和分段子树指标。
-    expected: 集合在OPS当前租户/SU授权全部范围先授权再筛选，按历史root_agent_id、模型、状态、UTC闭区间及会话ID筛选；分页排序基于固定查询成员；四卡只读授权租户或全局的全量统计快照，新执行仅刷新纳入、撤权立即失效；文件清理保留数据库耗时样本，TTFT仍按可读文件统计。后台生成全量去重会话数、根耗时均值/线性插值分位数及有效模型TTFT（含0），接口返回computed_at和统计范围；空值最后，超预算503而非部分总数。facet候选授权、搜索分页及上下级范围正确，SU租户候选过滤NULL、空字符串和纯空格ID，合法无名称租户保留，全部无效成员返回空列表；智能体Token/调用次数按完整子树计算，与节点分页无关，fragment/重复Span不重复计数，未知保留null。
+    expected: 集合在OPS当前租户/SU授权全部范围先授权再筛选，按历史root_agent_id、模型、状态、UTC闭区间及会话ID筛选；各页按当前授权数据排序和分页；四卡只读授权租户或全局的全量统计快照，新执行在下一次请求纳入、撤权立即失效；文件清理保留数据库耗时样本，TTFT仍按可读文件统计。后台生成全量去重会话数、根耗时均值/线性插值分位数及有效模型TTFT（含0），接口返回computed_at和统计范围；空值最后，超预算503而非部分总数。facet候选授权、搜索分页及上下级范围正确，SU租户候选过滤NULL、空字符串和纯空格ID，合法无名称租户保留，全部无效成员返回空列表；智能体Token/调用次数按完整子树计算，与节点分页无关，fragment/重复Span不重复计数，未知保留null。
   - order: 8
     action: 不配置轨迹密钥，获取节点正文引用并读取；改动引用ID、错用快照作为正文、换管理员后读取，再重建引用缓存并重新查询。
     expected: 引用为服务端随机ID，成功正文与原值一致；未知/错类型/跨身份及缓存失效引用422且不返回正文，重新查询的新引用可读取；普通角色仍403。
   - order: 9
     action: 准备同会话失败后成功及过期/未采集数据，筛选历史执行并翻页打开多轮详情，期间新增执行/清理并切换会话。
-    expected: view=conversation每会话一行，最新执行状态优先于历史模型/ID条件；累计指标与命中执行汇总分开；四态可筛选且未知不填零。查询快照固定成员和最新状态，详情按顺序分页返回round_no、版本和匹配标记，清理与撤权仍即时失效；省略view保留逐执行合同。
+    expected: view=conversation每会话一行，最新执行状态优先于历史模型/ID条件；累计指标与命中执行汇总分开；四态可筛选且未知不填零。列表每次读取当前最新状态，打开详情后固定该详情的归档成员，按顺序分页返回round_no和版本，清理与撤权仍即时失效；省略view保留逐执行合同。
   - order: 10
-    action: 通过HTTP查询两页PG执行摘要、切换会话ID及模型筛选，打开详情；禁止列表和候选调用文件读取。新增执行后复用query_id，再清理、删除或撤权。
-    expected: records与facet仅调用PG，摘要按会话聚合且NULL累计不冒充完整；搜索不匹配子Trace ID。同一执行同时命中模型/Agent/时间；最新状态先确定。query_id固定成员与顺序，更新仅新查询纳入；撤权/清理使旧快照失效。顶部统计不随列表筛选重算，读取完整统计行及computed_at；详情仍按需读取OTLP。
-      PostgreSQL累计Token按NUMERIC/Decimal边界输入，HTTP返回JSON整数，null与零保持，查询快照可继续翻页。清理只删除文件，已清理执行的数据库摘要和已知耗时、Token保持，列表零文件读取且usage.complete不受文件清理影响。
+    action: 通过HTTP查询两页PG执行摘要、切换会话ID及模型筛选，打开详情；禁止列表和候选调用文件读取。新增执行后重新查询列表并提交过时的query_id，再清理、删除或撤权。
+    expected: records与facet仅调用PG，摘要按会话聚合且NULL累计不冒充完整；搜索不匹配子Trace ID。同一执行同时命中模型/Agent/时间；最新状态先确定。列表每次重读当前PG摘要，无query_id返回，旧参数不影响读取；撤权和清理仍即时生效。顶部统计不随列表筛选重算，读取完整统计行及computed_at；详情仍按需读取OTLP。
+      PostgreSQL累计Token按NUMERIC/Decimal边界输入，HTTP返回JSON整数，null与零保持，普通列表可继续翻页。清理只删除文件，已清理执行的数据库摘要和已知耗时、Token保持，列表零文件读取且usage.complete不受文件清理影响。
   - order: 11
     action: 打开定时清理设置，修改并保存每日零点清理策略，重读并覆盖非SU、非法参数及故障。
     expected: OPS/SU通过GET/PUT /trajectory/cleanup/schedule读取和持久化租户清理开关及1至30天天数，返回固定北京时间00:00，重读保留新值；SU可all_tenants=true读取统一/混合配置并在单事务同步所有现有有效租户，OPS全量请求403且仍限本租户；普通角色403、越权404，非法或冲突范围/未知字段422，数据库故障503；配置请求保持private,no-store且不访问轨迹文件。
   - order: 12
     action: 以受信内置身份查询已有草稿/发布版本记录，对比普通同名智能体及文件归档。
     expected: 内置智能体在列表、执行摘要和节点详情统一显示1/V1；普通同名智能体、草稿和未知版本保留原值，模型/工具无版本；归档文件及实际版本不变，列表只查PG。
+  - order: 13
+    action: 通过PG列表获取尚未归档的会话，发布真实轨迹文件后打开详情，并带上过时query_id重试。再发布一轮，比较旧详情快照与新打开详情。
+    expected: 同一列表行打开的新详情能立即读取已归档执行，旧query_id不阻止读取。第一次详情的快照游标保持初次打开的上界；再次打开可以读取新归档轮次。
+  - order: 14
+    action: 用多个 OTLP 批次归档一个包含大量大正文的 Jiuwen 执行，以默认预算冷读详情、分页遍历节点，并通过最后一个模型节点的正文引用分块读取。
+    expected: 首次载入和分页均成功，节点顺序、父节点及完整子树指标一致。大正文的预览标注不完整，分块正文与归档中的原始模型响应逐字节一致。
+  - order: 15
+    action: 在受控PG摘要边界准备超过过去候选上限的匹配总数，分别请求逐执行和会话列表的第二页与超尾页，并覆盖越权租户。
+    expected: PG调用接收当前页大小、偏移、排序与筛选。HTTP返回当前页及完整匹配总数，超尾页仍返回正确总数。租户名、智能体名及版本与当前页有关，空页无需补齐展示信息。越权请求不访问PG执行摘要。
   expected_results:
   - 授权目录默认20最多100，用户/最近agent_id/会话不匹配404，普通创建者403；actor与target_user区分，HTTP包装不变。分组只用现有agent_id，切换后仅在最近组，子Agent不入根组，未知不造ID；后台核验归属冲突后撤销可读摘要，候选只查PG且无跨权限标题/聊天泄漏，允许短页并按已检查候选返回游标，不扫描正文或无界追读凑页。
     物理目录按tenant/user/首次根Agent/conversation组织，meta各层一致；最近Agent筛选不要求其等于agent_id，切换和删除Agent后仍可读取全部保留执行。
@@ -92,13 +103,16 @@ case:
   - 工具结果和大正文共用contents且每块至多1MiB，通过普通HTTP读取；非白名单来源422、跨会话引用404。轨迹读取GET保持4条，另增设置GET/PUT，三级选择直接复用用户POST并扩展2个会话GET，未知指标为null，新归档仅在新查询中出现；页面的网络请求及交互均对应静态历史查看。
   - 仅新增1个清理POST，轨迹读取GET保持4条，另增设置GET/PUT、2个会话GET的原分支保持兼容，用户POST直接复用；成功沿用code/message/data，逐批返回固定cutoff_at、scanned_runs/deleted_runs/deleted_bytes/skipped_active/pending_runs/failed_runs/next_cursor/done。统计为本批，done表示扫描及待删项均完成，失败或待处理明确展示；每批重新授权。非法参数/游标422、普通角色403、占用409且有Retry-After、挂载失败503；客户端传天数/游标及可选tenant_id；SU必须显式选择授权租户，OPS省略时使用本租户且不能越权，游标不可跨租户复用，无法指定路径。
   - 直接复用用户分页搜索并保持原message/data/pagination；两个会话路由默认查询登录用户，权限/包装/512字符游标及置顶保持。view=trajectory时只准OPS/SU，target_user_id必填且先核验可信租户；agent:ID/other及普通/工作台分类正确，items默认20最多100，pinned/included为空，游标在服务端绑定actor/tenant/owner/分类/组/搜索且上限2048。非轨迹请求传target_user_id拒绝，跨用户/租户游标不可复用；meta归属不符候选不泄漏，短页按已检查位置推进。
-  - 集合在OPS当前租户/SU授权全部范围先授权再筛选，按历史root_agent_id、模型、状态、UTC闭区间及会话ID筛选；分页排序基于固定查询成员；四卡只读授权租户或全局的全量统计快照，新执行仅刷新纳入、撤权立即失效；文件清理保留数据库耗时样本，TTFT仍按可读文件统计。后台生成全量去重会话数、根耗时均值/线性插值分位数及有效模型TTFT（含0），接口返回computed_at和统计范围；空值最后，超预算503而非部分总数。facet候选授权、搜索分页及上下级范围正确，SU租户候选过滤NULL、空字符串和纯空格ID，合法无名称租户保留，全部无效成员返回空列表；智能体Token/调用次数按完整子树计算，与节点分页无关，fragment/重复Span不重复计数，未知保留null。
+  - 集合在OPS当前租户/SU授权全部范围先授权再筛选，按历史root_agent_id、模型、状态、UTC闭区间及会话ID筛选；各页按当前授权数据排序和分页；四卡只读授权租户或全局的全量统计快照，新执行在下一次请求纳入、撤权立即失效；文件清理保留数据库耗时样本，TTFT仍按可读文件统计。后台生成全量去重会话数、根耗时均值/线性插值分位数及有效模型TTFT（含0），接口返回computed_at和统计范围；空值最后，超预算503而非部分总数。facet候选授权、搜索分页及上下级范围正确，SU租户候选过滤NULL、空字符串和纯空格ID，合法无名称租户保留，全部无效成员返回空列表；智能体Token/调用次数按完整子树计算，与节点分页无关，fragment/重复Span不重复计数，未知保留null。
   - 引用为服务端随机ID，成功正文与原值一致；未知/错类型/跨身份及缓存失效引用422且不返回正文，重新查询的新引用可读取；普通角色仍403。
-  - view=conversation每会话一行，最新执行状态优先于历史模型/ID条件；累计指标与命中执行汇总分开；四态可筛选且未知不填零。查询快照固定成员和最新状态，详情按顺序分页返回round_no、版本和匹配标记，清理与撤权仍即时失效；省略view保留逐执行合同。
-  - records与facet仅调用PG，摘要按会话聚合且NULL累计不冒充完整；搜索不匹配子Trace ID。同一执行同时命中模型/Agent/时间；最新状态先确定。query_id固定成员与顺序，更新仅新查询纳入；撤权/清理使旧快照失效。顶部统计不随列表筛选重算，读取完整统计行及computed_at；详情仍按需读取OTLP。
-    PostgreSQL累计Token按NUMERIC/Decimal边界输入，HTTP返回JSON整数，null与零保持，查询快照可继续翻页。
+  - view=conversation每会话一行，最新执行状态优先于历史模型/ID条件；累计指标与命中执行汇总分开；四态可筛选且未知不填零。列表每次读取当前最新状态，打开详情后固定该详情的归档成员，按顺序分页返回round_no和版本，清理与撤权仍即时失效；省略view保留逐执行合同。
+  - records与facet仅调用PG，摘要按会话聚合且NULL累计不冒充完整；搜索不匹配子Trace ID。同一执行同时命中模型/Agent/时间；最新状态先确定。列表每次重读当前PG摘要，无query_id返回，旧参数不影响读取；撤权和清理仍即时生效。顶部统计不随列表筛选重算，读取完整统计行及computed_at；详情仍按需读取OTLP。
+    PostgreSQL累计Token按NUMERIC/Decimal边界输入，HTTP返回JSON整数，null与零保持，普通列表可继续翻页。
   - OPS/SU通过GET/PUT /trajectory/cleanup/schedule读取和持久化租户清理开关及1至30天天数，返回固定北京时间00:00，重读保留新值；SU可all_tenants=true读取统一/混合配置并在单事务同步所有现有有效租户，OPS全量请求403且仍限本租户；普通角色403、越权404，非法或冲突范围/未知字段422，数据库故障503；配置请求保持private,no-store且不访问轨迹文件。
   - 内置智能体在列表、执行摘要和节点详情统一显示1/V1；普通同名智能体、草稿和未知版本保留原值，模型/工具无版本；归档文件及实际版本不变，列表只查PG。
+  - 列表仍显示unarchived时，首次打开详情可查看最新归档和根节点。新的归档只出现在新打开的详情。
+  - 多个大正文的冷读返回有界节点页，稳定分页遍历全部节点，正文引用保留原始 UTF-8 内容和范围。
+  - 带完整匹配总数的列表分页只取回当前页，再补齐页内记录。空页不返回其他记录，越权请求被拒绝。
   forbidden_side_effects:
   - 不得因查询、重新查询或历史分段调用模型/工具或改变聊天。
   - 不得泄漏凭证、绝对路径、范围外用户数据，也不得将预览伪称全文。
@@ -145,7 +159,7 @@ case:
     expected_results:
     - 6
   - id: AC-07
-    description: 集合在OPS当前租户/SU授权全部范围先授权再筛选，按历史root_agent_id、模型、状态、UTC闭区间及会话ID筛选；分页排序基于固定查询成员；四卡只读授权租户或全局的全量统计快照，新执行仅刷新纳入、撤权立即失效；文件清理保留数据库耗时样本，TTFT仍按可读文件统计。后台生成全量去重会话数、根耗时均值/线性插值分位数及有效模型TTFT（含0），接口返回computed_at和统计范围；空值最后，超预算503而非部分总数。facet候选授权、搜索分页及上下级范围正确，SU租户候选过滤NULL、空字符串和纯空格ID，合法无名称租户保留，全部无效成员返回空列表；智能体Token/调用次数按完整子树计算，与节点分页无关，fragment/重复Span不重复计数，未知保留null。
+    description: 集合在OPS当前租户/SU授权全部范围先授权再筛选，按历史root_agent_id、模型、状态、UTC闭区间及会话ID筛选；各页按当前授权数据排序和分页；四卡只读授权租户或全局的全量统计快照，新执行在下一次请求纳入、撤权立即失效；文件清理保留数据库耗时样本，TTFT仍按可读文件统计。后台生成全量去重会话数、根耗时均值/线性插值分位数及有效模型TTFT（含0），接口返回computed_at和统计范围；空值最后，超预算503而非部分总数。facet候选授权、搜索分页及上下级范围正确，SU租户候选过滤NULL、空字符串和纯空格ID，合法无名称租户保留，全部无效成员返回空列表；智能体Token/调用次数按完整子树计算，与节点分页无关，fragment/重复Span不重复计数，未知保留null。
       cancelled在PG列表及状态筛选独立保留、正文仍可读且列表不打开文件，累计指标保持。
     steps:
     - 7
@@ -158,14 +172,14 @@ case:
     expected_results:
     - 8
   - id: AC-09
-    description: view=conversation每会话一行，最新执行状态优先于历史模型/ID条件；累计指标与命中执行汇总分开；四态可筛选且未知不填零。查询快照固定成员和最新状态，详情按顺序分页返回round_no、版本和匹配标记，清理与撤权仍即时失效；省略view保留逐执行合同。
+    description: view=conversation每会话一行，最新执行状态优先于历史模型/ID条件；累计指标与命中执行汇总分开；四态可筛选且未知不填零。列表每次读取当前最新状态，打开详情后固定该详情的归档成员，按顺序分页返回round_no和版本，清理与撤权仍即时失效；省略view保留逐执行合同。
     steps:
     - 9
     expected_results:
     - 9
   - id: AC-10
-    description: records与facet仅调用PG，摘要按会话聚合且NULL累计不冒充完整；搜索不匹配子Trace ID。同一执行同时命中模型/Agent/时间；最新状态先确定。query_id固定成员与顺序，更新仅新查询纳入；撤权/清理使旧快照失效。顶部统计不随列表筛选重算，读取完整统计行及computed_at；详情仍按需读取OTLP。
-      PostgreSQL累计Token按NUMERIC/Decimal边界输入，HTTP返回JSON整数，null与零保持，查询快照可继续翻页。
+    description: records与facet仅调用PG，摘要按会话聚合且NULL累计不冒充完整；搜索不匹配子Trace ID。同一执行同时命中模型/Agent/时间；最新状态先确定。列表每次重读当前PG摘要，无query_id返回，旧参数不影响读取；撤权和清理仍即时生效。顶部统计不随列表筛选重算，读取完整统计行及computed_at；详情仍按需读取OTLP。
+      PostgreSQL累计Token按NUMERIC/Decimal边界输入，HTTP返回JSON整数，null与零保持，普通列表可继续翻页。
     steps:
     - 10
     expected_results:
@@ -182,6 +196,18 @@ case:
     - 12
     expected_results:
     - 12
+  - id: AC-13
+    description: PG列表与归档详情分别读取当前状态，旧query_id不会阻止列表及详情查看。详情自身的快照仍固定归档上界。
+    steps: [13]
+    expected_results: [13]
+  - id: AC-14
+    description: 默认预算内的真实多批次归档采用有界正文预览和静态节点分页。大正文的完整 UTF-8 内容可通过授权引用分块读取。
+    steps: [14]
+    expected_results: [14]
+  - id: AC-15
+    description: 两种列表视图只读取并补齐当前页，超尾页仍返回完整匹配总数，全部查询受租户权限约束。
+    steps: [15]
+    expected_results: [15]
   source:
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md
     acceptance_criteria:

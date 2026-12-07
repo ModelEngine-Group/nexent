@@ -13,18 +13,18 @@ SPLIT_MODULES = (
         "management.services.file.service", "management.services.file.access",
         "management.services.file.preview", "management.services.file.image_proxy",
         "management.services.file.upload", "management.services.model.media",
-        "data_process.services.conversion",
+        "infrastructure.office_conversion",
     ),
     (
         "management.services.permission.identity.session", "management.services.permission.identity.northbound",
         "management.services.permission.identity.provider",
-        "gateway.downstream.internal_tokens", "management.services.permission.identity.signatures",
-        "gateway.security.token_codec", "gateway.security.service_tokens",
+        "gateway.identity.internal_tokens", "management.services.permission.identity.signatures",
+        "gateway.identity.token_codec", "gateway.identity.service_tokens",
     ),
     ("management.services.monitor.audit", "management.utils.request_context"),
     ("management.services.notification.service", "management.services.repository.review_notifications"),
     tuple("management.services.evaluation." + name for name in (
-        "runs", "execution", "scoring", "case_generation", "analysis", "queries", "common")),
+        "runs", "execution", "scoring", "case_generation", "analysis", "queries", "common")) + ("infrastructure.evaluation_scoring",),
     tuple("management.services.repository.agent." + name for name in (
         "listing", "icons", "publishing", "installation", "common")),
     tuple("management.services.mcp." + name for name in (

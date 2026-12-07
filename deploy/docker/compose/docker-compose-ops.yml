@@ -1,6 +1,6 @@
 services:
   nexent-ops:
-    image: ${NEXENT_IMAGE:?Set NEXENT_IMAGE to a backend image containing ops_service.py}
+    image: ${NEXENT_OPS_IMAGE:-nexent/nexent-ops:latest}
     container_name: nexent-ops
     restart: unless-stopped
     ports:
@@ -18,11 +18,13 @@ services:
       OPS_PORT: "${OPS_PORT:-5016}"
       LOG_DIR: "/mnt/nexent-data/logs"
       NEXENT_SQL_STARTUP_MODE: "off"
+      TRAJECTORY_ROOT_DIR: /mnt/nexent-data/trajectory
       PYTHON_DOTENV_DISABLED: "1"
     entrypoint:
-      - /opt/nexent/scripts/start-backend.sh
+      - /opt/nexent/scripts/start-ops.sh
       - python
-      - backend/http/ops_service.py
+      - -m
+      - backend.http.ops_service
     healthcheck:
       test:
         - CMD

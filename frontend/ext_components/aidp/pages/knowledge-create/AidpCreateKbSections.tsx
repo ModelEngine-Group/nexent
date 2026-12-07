@@ -258,6 +258,7 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
                 t={t}
                 groupOptions={groupOptions}
                 ingroupPermission={ingroupPermission}
+                showSearch
                 groupsLoading={groupsLoading}
                 groupsUnavailable={groupsUnavailable}
               />

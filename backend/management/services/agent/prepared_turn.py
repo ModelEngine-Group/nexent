@@ -1,19 +1,20 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Own prepared public turns and reconcile Runtime output through signed AgentOS."""
 
-import asyncio
 import json
 import logging
-from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from fastapi import HTTPException
 from starlette.responses import JSONResponse
 
-from contracts.agentos import REPLAY_COUNT_HEADER, AgentMessageRunLookup, AgentResume, AgentRunLookup, AgentRunReference, AgentStop
+from contracts.agentos import REPLAY_COUNT_HEADER, AgentMessageRunLookup, AgentResume, AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
 from contracts.conversation import MessageSource
+from contracts.knowledge import ResolvedKnowledgeScope
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
@@ -28,7 +29,11 @@ from management.services.agent.agentos_events import knowledge_scope_event_conte
 from management.services.agent.context import strip_current_time_prefix
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot, prepare_native_knowledge
 from management.services.agent.prepared_projection import acknowledge_projection, resume_assistant_projection
+from management.services.automation.confirmation import route_chat_confirmation
 from nexent.core.concurrency import run_blocking
+
+if TYPE_CHECKING:
+    from management.services.agent.workbench import PreparedWorkbench
 
 logger = logging.getLogger(__name__)
 _STAGED_TIMEOUT = timedelta(minutes=1)
@@ -43,7 +48,7 @@ async def _io(name, fn, *args, **kwargs):
 def is_prepared_candidate(payload, request):
     return bool(
         not payload.resume and not request.is_debug
-        and (request.entrypoint == "workbench" or (request.agent_id and not request.entrypoint))
+        and (request.entrypoint == "workbench" or request.agent_id)
         and (request.conversation_id is None or request.conversation_id > 0)
     )
 
@@ -94,7 +99,10 @@ def _definitive_rejection(error):
     if error.status_code == 503:
         try:
             payload = json.loads(error.content)
-            return payload["detail"]["code"] == "AGENTOS_EVENT_STORE_UNAVAILABLE"
+            return payload["detail"]["code"] in {
+                "AGENTOS_EVENT_STORE_UNAVAILABLE",
+                "AGENTOS_SANDBOX_OWNERSHIP_UNKNOWN",
+            }
         except (TypeError, ValueError, KeyError):
             pass
     return False
@@ -106,12 +114,21 @@ async def reject_unstaged_turn(payload, user_id, tenant_id):
               conversation_id=None, journal_available=False)
 
 
-async def start_turn(
-    payload, request, user_id, tenant_id, client, *, include_journal_controls=True, metadata_from_northbound=False,
+@dataclass(frozen=True)
+class StagedConversationTurn:
+    turn: store.PreparedTurn
+    snapshot: PreparedAgentRun
+    created: bool
+    workbench: "PreparedWorkbench | None"
+    knowledge: ResolvedKnowledgeScope | None
+
+
+async def stage_conversation_turn(
+    payload, request, user_id, tenant_id, *, find_active_run, metadata_from_northbound=False,
     saved_user: store.SavedUserTurn | None = None,
     omitted_user: bool = False,
-    complete_answer: bool = False,
-):
+) -> StagedConversationTurn | None:
+    """Authorize and stage a conversation without admitting its execution."""
     if omitted_user and (request.conversation_id is not None or request.is_debug or saved_user is not None):
         raise ValueError("Only an internal new conversation can omit its user message")
     run_id = payload.claimed_run_id
@@ -119,6 +136,13 @@ async def start_turn(
     initial_title = None
     try:
         conversation_id = request.conversation_id
+        retry_user = saved_user is None and request.retry_user_message_id is not None
+        if retry_user:
+            saved_user = await _io(
+                "prepared-turn-retry-source", store.read_retry_user_turn,
+                conversation_id, user_id, tenant_id, request.retry_user_message_id, request.retry_message_index,
+                strip_current_time_prefix(request.query), request.minio_files,
+            )
         if conversation_id is None and request.clarification_response is not None and not omitted_user:
             raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Clarification requires an existing conversation")
         workbench = None
@@ -165,6 +189,18 @@ async def start_turn(
             options["workbench"] = workbench
         if native_knowledge is not None:
             options["native_knowledge"] = native_knowledge
+        chat_confirmation = None
+        if (
+            initial_title is None and request.enable_automation_tool and not request.minio_files
+            and not request.annotations and request.clarification_response is None
+            and (saved_user is None or saved_user.message_source == MessageSource.CHAT)
+        ):
+            selected_model_id = request.model_id or (native_conversation or {}).get("selected_model_id")
+            chat_confirmation = await route_chat_confirmation(
+                request.query, conversation_id, tenant_id, user_id, boundary, selected_model_id,
+            )
+        if chat_confirmation:
+            options["automation_confirmation"] = True
         reference = AgentRunReference(conversation_id=conversation_id, run_id=run_id)
         snapshot = await prepare_conversation_snapshot(
             request, reference, user_id, tenant_id, language=payload.language, timezone=payload.timezone, **options,
@@ -172,7 +208,7 @@ async def start_turn(
         if snapshot is None:
             return None
         if (initial_title is None
-                and await client.find_active_run(reference.conversation_id, user_id, tenant_id) is not None):
+                and await find_active_run(reference.conversation_id, user_id, tenant_id) is not None):
             raise active_turn_conflict()
         knowledge = workbench.knowledge if workbench is not None else (
             native_knowledge.resolution if native_knowledge is not None else None
@@ -185,10 +221,16 @@ async def start_turn(
             automation = {
                 "agent_id": snapshot.resource.agent_id,
                 "agent_version_no": snapshot.resource.version_no,
-                "model_id": (workbench.config.model_id if workbench is not None else None) or request.model_id,
+                "model_id": snapshot.models.llm.model_id if workbench is not None else request.model_id,
                 "tool_params": tool_params.model_dump(mode="json") if tool_params else None,
                 "has_attachments": bool(request.minio_files),
             }
+            if chat_confirmation:
+                automation["confirm_from_chat"] = True
+                automation["confirmation_action"] = chat_confirmation.action
+                automation["confirmation_proposal_id"] = chat_confirmation.proposal_id
+        if (request.entrypoint == "automation" or chat_confirmation) and automation is None:
+            raise HTTPException(status_code=422, detail={"code": "AUTOMATION_PROPOSAL_UNAVAILABLE"})
         creation = {"initial_title": initial_title} if initial_title is not None else {}
         if initial_title is not None:
             if request.model_id is not None:
@@ -199,6 +241,8 @@ async def start_turn(
             creation["omitted_user"] = True
         if saved_user is not None:
             creation["saved_user"] = saved_user
+        if retry_user:
+            creation["retry_user"] = True
         user_turn = {
             "query": strip_current_time_prefix(request.query), "minio_files": request.minio_files,
             "chat_mode": "planning" if request.enable_plan else "execution",
@@ -245,22 +289,49 @@ async def start_turn(
         if isinstance(exc, WorkbenchError):
             raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
         if isinstance(exc, RunModelControlsError):
-            status = {"model_not_available": 404, "model_unavailable": 409, "model_type_invalid": 400}.get(exc.code, 422)
-            raise HTTPException(status_code=status, detail={"code": exc.code}) from exc
+            raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
         if isinstance(exc, ValidationError):
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         raise
 
+    return StagedConversationTurn(
+        turn=turn, snapshot=snapshot, created=initial_title is not None, workbench=workbench, knowledge=knowledge,
+    )
+
+
+async def start_turn(
+    payload, request, user_id, tenant_id, client, *, include_journal_controls=True, metadata_from_northbound=False,
+    saved_user: store.SavedUserTurn | None = None,
+    omitted_user: bool = False,
+    complete_answer: bool = False,
+):
+    staged = await stage_conversation_turn(
+        payload, request, user_id, tenant_id, find_active_run=client.find_active_run,
+        metadata_from_northbound=metadata_from_northbound, saved_user=saved_user, omitted_user=omitted_user,
+    )
+    if staged is None:
+        return None
+    turn = staged.turn
     try:
-        admitted = await client.start_prepared_run(snapshot, user_id, tenant_id)
+        admitted = await client.start_prepared_run(staged.snapshot, user_id, tenant_id)
     except RuntimeUpstreamError as exc:
         if _definitive_rejection(exc):
             await _io("prepared-turn-rejected", store.close_turn, turn)
         if exc.status_code == 409:
             exc.headers["X-Stream-Status"] = "conflict"
         raise
-    if admitted != reference:
+    if admitted != turn.reference:
         raise RuntimeServiceUnavailableError("AgentOS returned a different conversation run")
+    confirmed = await confirm_conversation_turn(turn, client)
+    return await _stream_turn(
+        confirmed, client, metadata_version=staged.snapshot.runtime_metadata_version, created=staged.created,
+        include_journal_controls=include_journal_controls, workbench=staged.workbench, knowledge=staged.knowledge,
+        complete_answer=complete_answer,
+    )
+
+
+async def confirm_conversation_turn(turn: store.PreparedTurn, client) -> store.PreparedTurn:
+    """Commit the staged conversation after Runtime acknowledges admission."""
     try:
         confirmed = await _io("prepared-turn-confirm", store.confirm_turn, turn)
     except (AdmissionScopeError, store.PreparedTurnConflict, RuntimeMetadataVersionConflict,
@@ -277,11 +348,7 @@ async def start_turn(
         raise active_turn_conflict() from exc
     if confirmed is None:
         raise RuntimeServiceUnavailableError("Prepared conversation admission is no longer pending")
-    return await _stream_turn(
-        confirmed, client, metadata_version=snapshot.runtime_metadata_version, created=initial_title is not None,
-        include_journal_controls=include_journal_controls, workbench=workbench, knowledge=knowledge,
-        complete_answer=complete_answer,
-    )
+    return confirmed
 
 
 async def _cancel_unbound_turn(client, turn):
@@ -295,23 +362,7 @@ async def _cancel_unbound_turn(client, turn):
     await _io("prepared-turn-unbound", store.close_turn, turn)
 
 
-async def _stream_turn(
-    turn, client, *, metadata_version=None, resumed=False, created=False, include_journal_controls=True,
-    workbench=None, knowledge=None, complete_answer=False,
-):
-    reference = turn.reference
-    cursor = AgentResume(**reference.model_dump())
-    upstream = await client.resume(cursor, turn.user_id, turn.tenant_id)
-
-    async def on_terminal():
-        try:
-            await _finish_projection(turn, client)
-        except Exception as exc:
-            logger.warning("Deferred terminal conversation projection run_id=%s error=%s",
-                           reference.run_id, type(exc).__name__)
-            return False
-        return True
-
+def conversation_opening_events(workbench, knowledge):
     opening_events = []
     if workbench is not None:
         opening_events.append({"type": "workbench_config_resolved", "content": {
@@ -322,6 +373,27 @@ async def _stream_turn(
         }})
     if knowledge is not None:
         opening_events.append({"type": "knowledge_scope_resolved", "content": knowledge_scope_event_content(knowledge)})
+    return opening_events
+
+
+async def _stream_turn(
+    turn, client, *, metadata_version=None, resumed=False, created=False, include_journal_controls=True,
+    workbench=None, knowledge=None, complete_answer=False,
+):
+    reference = turn.reference
+    cursor = AgentResume(**reference.model_dump())
+    upstream = await client.resume(cursor, turn.user_id, turn.tenant_id)
+
+    async def on_terminal():
+        try:
+            await finish_conversation_projection(turn, client)
+        except Exception as exc:
+            logger.warning("Deferred terminal conversation projection run_id=%s error=%s",
+                           reference.run_id, type(exc).__name__)
+            return False
+        return True
+
+    opening_events = conversation_opening_events(workbench, knowledge)
     response = present_public_resume(
         upstream, cursor, turn.user_id, on_terminal=on_terminal, created=created,
         include_journal_controls=include_journal_controls, opening_events=opening_events,
@@ -330,6 +402,10 @@ async def _stream_turn(
     if workbench is not None:
         response.headers["X-Workbench-Config-Version"] = str(workbench.version)
     response.headers["conversation_id"] = str(reference.conversation_id)
+    source_user_message_id = getattr(turn, "source_user_message_id", None)
+    if source_user_message_id is not None:
+        response.headers["X-User-Message-Id"] = str(source_user_message_id)
+        response.headers["X-User-Message-Index"] = str(turn.message_index - 1)
     if include_journal_controls:
         response.headers["run_id"] = reference.run_id
     if metadata_version is not None:
@@ -347,7 +423,7 @@ async def find_pending_turn(conversation_id, user_id, tenant_id):
         return None
 
 
-async def resume_cursorless(conversation_id, user_id, tenant_id, client):
+async def resolve_cursorless_resume(conversation_id, user_id, tenant_id, client):
     try:
         current = await _io("prepared-turn-cursorless-resume", store.read_cursorless_resume,
                             conversation_id, user_id, tenant_id)
@@ -355,8 +431,6 @@ async def resume_cursorless(conversation_id, user_id, tenant_id, client):
         raise HTTPException(status_code=403, detail="Conversation is not accessible to the current identity") from exc
     except WorkbenchError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
-    if current == store.NO_ASSISTANT_MESSAGE:
-        return JSONResponse({"status": None, "message": "Stream already None: no_assistant_message"})
     if isinstance(current, store.LegacyResumeReceipt):
         state = await _inspect_legacy_run(conversation_id, current.run_id, user_id, tenant_id, client)
         current = _confirmed_legacy_status(conversation_id, current, state)
@@ -369,6 +443,13 @@ async def resume_cursorless(conversation_id, user_id, tenant_id, client):
                 raise
             state = None
         current = _confirmed_legacy_status(conversation_id, current, state)
+    return current
+
+
+async def resume_cursorless(conversation_id, user_id, tenant_id, client):
+    current = await resolve_cursorless_resume(conversation_id, user_id, tenant_id, client)
+    if current == store.NO_ASSISTANT_MESSAGE:
+        return JSONResponse({"status": None, "message": "Stream already None: no_assistant_message"})
     if isinstance(current, str):
         return JSONResponse({"status": current, "message": f"Stream already {current}: backend_{current}"})
     if current is not None:
@@ -396,7 +477,7 @@ async def _inspect_legacy_run(conversation_id, run_id, user_id, tenant_id, clien
     return state
 
 
-async def _resume_tracked_legacy(conversation_id, user_id, tenant_id, client):
+async def find_legacy_resume_cursor(conversation_id, user_id, tenant_id, client):
     try:
         run_id = await client.find_active_run(conversation_id, user_id, tenant_id)
     except RuntimeUpstreamError as exc:
@@ -416,7 +497,16 @@ async def _resume_tracked_legacy(conversation_id, user_id, tenant_id, client):
     if last_unit is None:
         return None
 
-    response = await client.resume(AgentResume(conversation_id=conversation_id, run_id=run_id), user_id, tenant_id)
+    return AgentResume(conversation_id=conversation_id, run_id=run_id), last_unit
+
+
+async def _resume_tracked_legacy(conversation_id, user_id, tenant_id, client):
+    replay = await find_legacy_resume_cursor(conversation_id, user_id, tenant_id, client)
+    if replay is None:
+        return None
+    cursor, last_unit = replay
+    run_id = cursor.run_id
+    response = await client.resume(cursor, user_id, tenant_id)
     if response.status_code not in {200, 404, 410, 503}:
         return response
     try:
@@ -436,7 +526,7 @@ async def resume_turn(turn, client):
     return await _stream_turn(turn, client, resumed=True)
 
 
-async def _finish_projection(turn, client):
+async def finish_conversation_projection(turn, client):
     reference = turn.reference
     source = MessageSource(getattr(turn, "message_source", MessageSource.CHAT))
     receipt = await _io(
@@ -502,44 +592,9 @@ async def reconcile_turn(turn, client):
     if state.status in _ACTIVE:
         return
     try:
-        await _finish_projection(turn, client)
+        await finish_conversation_projection(turn, client)
     except RuntimeUpstreamError as exc:
         if exc.status_code not in {404, 410}:
             raise
         failure_status = "stopped" if state.status == "stopped" else "failed"
         await _io("prepared-turn-log-expired", store.close_turn, turn, failure_status=failure_status)
-
-
-async def _recover_pending_turns():
-    from management.services.agent.runtime_client import _agentos_client
-
-    async def recover(turn):
-        try:
-            await asyncio.wait_for(reconcile_turn(turn, _agentos_client()), timeout=30)
-        except Exception as exc:
-            logger.warning("Deferred conversation recovery run_id=%s error=%s",
-                           turn.reference.run_id, type(exc).__name__)
-
-    after_run_id = ""
-    while True:
-        try:
-            turns = await _io("prepared-turn-recovery-list", store.pending_turns, after_run_id, 4)
-            after_run_id = turns[-1].reference.run_id if turns else ""
-            await asyncio.gather(*(recover(turn) for turn in turns))
-        except Exception as exc:
-            logger.warning("Unable to read pending conversation turns error=%s", type(exc).__name__)
-        await asyncio.sleep(1 if after_run_id else 3)
-
-
-@asynccontextmanager
-async def prepared_turn_lifespan():
-    from management.services.memory.prepared_completion import recover_memory_jobs
-
-    recovery = asyncio.create_task(_recover_pending_turns(), name="prepared-public-turn-recovery")
-    memory = asyncio.create_task(recover_memory_jobs(), name="prepared-memory-recovery")
-    try:
-        yield
-    finally:
-        recovery.cancel()
-        memory.cancel()
-        await asyncio.gather(recovery, memory, return_exceptions=True)

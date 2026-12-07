@@ -5,7 +5,7 @@
   "properties": {
     "schema_version": {"const": 1},
     "profiles": {"type": "object", "minProperties": 1,
-      "propertyNames": {"pattern": "^[a-z][a-z0-9-]*$", "not": {"enum": ["local", "restore-local"]}},
+      "propertyNames": {"pattern": "^[a-z][a-z0-9-]*$", "not": {"enum": ["local", "restore-local", "isolated-core"]}},
       "additionalProperties": {"type": "object", "additionalProperties": false,
         "required": ["environment"], "properties": {
           "environment": {"type": "object", "minProperties": 1, "additionalProperties": false,
@@ -14,13 +14,25 @@
               "MODEL_ENGINE_ENABLED": {"enum": ["true", "false"]},
               "AIDP_SERVER_URL": {"const": "{mock_product_url}"},
               "AIDP_API_KEY": {"const": "{mock_aidp_key}"},
-              "AIDP_TENANT_ID": {"const": "aidp"}
+              "AIDP_TENANT_ID": {"const": "aidp"},
+              "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": {"const": "3"},
+              "NEXENT_AGENT_CORE": {"enum": ["smolagents", "jiuwen"]},
+              "NEXENT_SANDBOX_DEFAULT_SCOPE": {"const": "session"},
+              "NEXENT_SANDBOX_WORKSPACE_MODE": {"const": "bind"},
+              "NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT": {"const": "/mnt/nexent/workdir"},
+              "NEXENT_SANDBOX_FAILURE_POLICY": {"const": "error"},
+              "NEXENT_TOOL_FASTPATH_ENABLED": {"const": "true"},
+              "NEXENT_TOOL_FASTPATH_ALLOWED_TOOLS": {"const": "ReadSkillConfigTool"}
             }
           }
         }
       }
     },
     "cases": {"type": "object", "additionalProperties": {"type": "string"}},
+    "isolated_core_cases": {"type": "array", "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}},
+    "dual_core_cases": {"type": "object",
+      "additionalProperties": {"type": "string", "enum": ["both", "roundtrip"]}},
     "recovery_cases": {"type": "array", "deprecated": true, "uniqueItems": true,
       "items": {"type": "string", "minLength": 1}}
   }

@@ -7,15 +7,19 @@ from dataclasses import asdict
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from httpx import ASGITransport, AsyncClient
 from starlette.responses import StreamingResponse
 
+from infrastructure.agentos_identity import ServicePrincipal
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.agentos import CompatibilityConversationRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.knowledge import ResolvedKnowledgeScope
 from contracts.tool import ToolParamsRequest
+from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
+from management.api.agent import conversation_run
 from management.services.agent import conversation_submission, prepared_turn, runtime_client, workbench
 from management.services.agent.preparation import evaluation_snapshot
 from management.services.knowledge_base import mount, scope
@@ -49,7 +53,7 @@ async def test_workbench_compiler_receives_authorized_resources_and_pins_paramet
         desired_scope=config.knowledge_scope.model_dump(mode="json"), local_disabled=True, tool_params=ToolParamsRequest(),
     )
     mocker.patch.object(workbench, "ENABLE_AGENT_WORKBENCH", True)
-    resolve = mocker.patch.object(workbench, "resolve_workbench_config", return_value=(config, plan))
+    resolve = mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
     mocker.patch.object(run_controls, "validate_agent_model_selection")
     mocker.patch.object(run_controls, "preflight_agent_turn_controls")
     tree = mocker.patch.object(scope, "snapshot_runtime_knowledge_tree", return_value=[
@@ -62,7 +66,7 @@ async def test_workbench_compiler_receives_authorized_resources_and_pins_paramet
         request.model_parameter_preferences = settings
         result = await evaluation_snapshot.prepare_debug_snapshot(request, *ACTOR, language="en", timezone=None)
         assert result.workbench == config and result.knowledge is knowledge
-        resolve.assert_called_once_with(config, tenant_id=ACTOR[1], user_id=ACTOR[0], is_debug=True)
+        resolve.assert_called_once_with(config, ServicePrincipal(*ACTOR), is_debug=True)
     else:
         request.conversation_id = REFERENCE.conversation_id
         mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=False)
@@ -71,7 +75,7 @@ async def test_workbench_compiler_receives_authorized_resources_and_pins_paramet
             request, REFERENCE, *ACTOR, workbench=portable, new_conversation=True,
             owned_conversation={"model_parameter_preferences": settings},
         )
-        resolve.assert_called_once_with(config, tenant_id=ACTOR[1], user_id=ACTOR[0])
+        resolve.assert_called_once_with(config, ServicePrincipal(*ACTOR))
     tree.assert_called_once_with(7, ACTOR[1], 2)
     records.assert_called_once_with([], config.knowledge_scope, ACTOR[1])
     assert authorize.call_args.kwargs["runtime_agent_tree"] == [{"agent_id": 7, "tools": tools}]
@@ -104,7 +108,7 @@ def existing_workbench(flow, plan, mocker):
     compile_snapshot.return_value.runtime_metadata_version = 4
     mocker.patch.object(workbench, "ENABLE_AGENT_WORKBENCH", True)
     mocker.patch.object(runtime_client, "ENABLE_AGENT_WORKBENCH", True)
-    resolve = mocker.patch.object(workbench, "resolve_workbench_config", return_value=(canonical, plan))
+    resolve = mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(canonical, plan))
     reject = mocker.patch.object(prepared_turn, "reject_unstaged_turn")
     return SimpleNamespace(**locals())
 
@@ -116,7 +120,7 @@ async def test_existing_workbench_returns_the_confirmed_config_and_metadata_vers
     response = await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, state.client)
     chunks = [chunk async for chunk in response.body_iterator]
 
-    state.resolve.assert_called_once_with(state.stored, tenant_id=ACTOR[1], user_id=ACTOR[0])
+    state.resolve.assert_called_once_with(state.stored, ServicePrincipal(*ACTOR))
     assert state.operations == ["stage", "start", "confirm"]
     turn = prepared_turn.store.stage_turn.call_args.args[5]
     assert turn["workbench_update"] == {"config": state.canonical.model_dump(mode="json"), "expected_version": 2, "version": 3}
@@ -124,6 +128,43 @@ async def test_existing_workbench_returns_the_confirmed_config_and_metadata_vers
     assert response.headers["x-runtime-metadata-version"] == "4"
     assert response.headers["x-workbench-config-version"] == "3"
     assert any(json.loads(chunk[6:])["type"] == "workbench_config_resolved" for chunk in chunks if chunk.startswith(b'data: {'))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model_id", [11, None])
+async def test_workbench_send_stages_automation_with_resolved_model(existing_workbench, mocker, model_id):
+    state = existing_workbench
+    snapshot = state.compile_snapshot.return_value
+    snapshot.resource.tools = [SimpleNamespace(tool_id=AUTOMATION_PROPOSAL_TOOL)]
+    snapshot.models = SimpleNamespace(llm=SimpleNamespace(model_id=22))
+    mocker.patch.object(run_controls, "get_model_by_model_id", return_value={"model_type": "llm"})
+    mocker.patch.object(conversation_run, "get_current_user_id", return_value=ACTOR)
+    mocker.patch.object(runtime_client, "_agentos_client", return_value=state.client)
+
+    async def submit(payload, user_id, tenant_id, dispatch, **_options):
+        claimed = payload.model_copy(update={"claimed_run_id": REFERENCE.run_id})
+        return await dispatch(claimed, user_id, tenant_id)
+
+    mocker.patch.object(conversation_submission, "submit_conversation", side_effect=submit)
+    request = {
+        **PAYLOAD.request, "entrypoint": "workbench", "expected_workbench_config_version": 2,
+        "enable_automation_tool": True,
+    }
+    if model_id is not None:
+        request["model_id"] = model_id
+
+    app = FastAPI()
+    app.include_router(conversation_run.router, prefix="/api")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://management") as http:
+        response = await http.post("/api/agent/run", json=request, headers={"Idempotency-Key": "once"})
+
+    assert response.status_code == 200
+    assert state.operations == ["stage", "start", "confirm"]
+    assert prepared_turn.store.stage_turn.call_args.args[5]["automation"] == {
+        "agent_id": 7, "agent_version_no": 2, "model_id": 22, "tool_params": None, "has_attachments": False,
+    }
+    state.client.start_prepared_run.assert_awaited_once_with(snapshot, *ACTOR)
+    state.reject.assert_not_awaited()
 
 
 @pytest.mark.asyncio

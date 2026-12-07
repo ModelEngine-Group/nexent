@@ -1,6 +1,9 @@
 # Only deployment-sensitive exceptions belong here; ordinary Cases are unchanged.
 schema_version: 1
 profiles:
+  a2a-retry-timeout:
+    environment:
+      A2A_AGENT_INVOCATION_TIMEOUT_SECONDS: '3'
   modelengine:
     environment:
       MODEL_ENGINE_ENABLED: 'true'
@@ -10,7 +13,21 @@ profiles:
       AIDP_SERVER_URL: '{mock_product_url}'
       AIDP_API_KEY: '{mock_aidp_key}'
       AIDP_TENANT_ID: aidp
+  jiuwen:
+    environment:
+      NEXENT_AGENT_CORE: jiuwen
+  tfp:
+    environment:
+      NEXENT_AGENT_CORE: smolagents
+      NEXENT_SANDBOX_DEFAULT_SCOPE: session
+      NEXENT_SANDBOX_WORKSPACE_MODE: bind
+      NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT: /mnt/nexent/workdir
+      NEXENT_SANDBOX_FAILURE_POLICY: error
+      NEXENT_TOOL_FASTPATH_ENABLED: 'true'
+      NEXENT_TOOL_FASTPATH_ALLOWED_TOOLS: ReadSkillConfigTool
 cases:
+  CTR-038: a2a-retry-timeout
+  CTR-043: a2a-retry-timeout
   CTR-047: modelengine
   PW-KB-AIDP-01: aidp
   API-AUTO-0210A73052FA9CE0: aidp
@@ -19,3 +36,20 @@ cases:
   API-AUTO-FECE331C989B771F: aidp
   AGT-AUTO-7A2120E630C381C7: aidp
   API-AUTO-7513FEF9904B9F3F: aidp
+  V5-BASELINE-AIDP-CHUNK-D2-001: aidp
+  V5-BASELINE-KB-AIDP-CHUNK-D4-001: aidp
+  TFP-D3-001: tfp
+  TFP-D4-001: tfp
+  JIUWEN-CONCURRENCY-D3-001: jiuwen
+  JIUWEN-IMAGE-D3-001: jiuwen
+  JIUWEN-RESOURCES-D3-003: jiuwen
+  JIUWEN-CLARIFICATION-D4-001: jiuwen
+  JIUWEN-CREATOR-RESOURCES-D4-001: jiuwen
+  JIUWEN-SKILL-CREATOR-D4-001: jiuwen
+  JIUWEN-SKILL-FILES-D4-001: jiuwen
+  JIUWEN-WORKBENCH-HITL-D4-001: jiuwen
+dual_core_cases:
+  CHAT-RETRY-HISTORY-D4-001: both
+  JIUWEN-DELEGATION-D4-001: both
+  JIUWEN-RELEASE-D3-001: roundtrip
+  JIUWEN-REAL-UI-D4-001: roundtrip

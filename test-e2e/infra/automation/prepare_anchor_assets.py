@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Prepare and verify long-lived, non-secret test anchor assets.
 
 The script uses supported Nexent APIs for tenant/user/group/model creation. It
@@ -17,6 +18,7 @@ import tempfile
 from typing import Any
 from uuid import uuid4
 
+import httpx
 import yaml
 
 from shared.auth import configured_user, sign_in
@@ -163,7 +165,11 @@ async def _ensure_users(
         try:
             identity = await sign_in(identity_id)
             action = "UNCHANGED"
-        except AssertionError:
+        except (AssertionError, httpx.HTTPStatusError) as exc:
+            # request_session raises HTTPStatusError on 401; a missing anchor
+            # must fall through to signup, while other HTTP failures propagate.
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code != 401:
+                raise
             _, password = configured_user(identity_id)
             await _signup_missing_user(api, record, password, tenant_id, group_ids[configured_tenant])
             identity = await sign_in(identity_id)
@@ -254,6 +260,10 @@ async def _ensure_models(identity, actions: list[dict[str, str]]) -> dict[str, i
                     "model_repo": model_repo,
                     "model_name": normalized_name,
                 }
+                if target["model_type"] == "llm":
+                    # LLM and VLM anchors share this stored type. Keep the existing outlet's
+                    # output limit; only embedding updates need the legacy dimension field.
+                    update_request.pop("max_tokens")
                 updated = await api.post(
                     "/model/update",
                     params={"display_name": target["display_name"]},

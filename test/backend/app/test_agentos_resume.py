@@ -1,5 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from datetime import datetime, timezone
+from threading import Event
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -99,6 +102,45 @@ async def test_signed_inspect_supports_owned_terminal_message_reference(mocker):
     with pytest.raises(RuntimeUpstreamError) as denied:
         await agentos.inspect_run(message, ACTOR.user_id, "other")
     assert denied.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_scheduler_reads_recovery_cutoff_through_the_signed_route(mocker):
+    import httpx
+    from fastapi import FastAPI
+
+    from contracts.agentos import AgentOperation
+    from contracts.constants import environment
+    from contracts.errors.exceptions import RuntimeUpstreamError
+    from infrastructure.agentos_identity import sign_call
+    from management.clients.agentos import AgentOSClient
+    from runtime.agentos.middleware import AgentOSMiddleware
+
+    mocker.patch.object(environment, "JWT_SECRET", "synthetic-recovery-status-key")
+    app = FastAPI(root_path="/api")
+    app.add_middleware(AgentOSMiddleware)
+    app.include_router(resume.create_run_lifecycle_router())
+    transport = httpx.ASGITransport(app=app)
+    agentos = AgentOSClient("http://runtime", lambda **kwargs: httpx.AsyncClient(transport=transport, **kwargs))
+    lost = Event()
+    app.state.sandbox_coordinator = SimpleNamespace(lost_coordination=lost)
+    app.state.sandbox_restart_cutoff = None
+    assert (await agentos.recovery_status()).restart_cutoff is None
+
+    cutoff = datetime(2026, 11, 20, tzinfo=timezone.utc)
+    app.state.sandbox_restart_cutoff = cutoff
+    assert (await agentos.recovery_status()).restart_cutoff == cutoff
+
+    operation = AgentOperation.RECOVERY_STATUS
+    token = sign_call(operation, b"{}", ACTOR)
+    async with httpx.AsyncClient(transport=transport, base_url="http://runtime") as client:
+        denied = await client.post(f"/api{operation.value}", content=b"{}", headers={"Authorization": f"Bearer {token}"})
+    assert denied.status_code == 401
+
+    lost.set()
+    with pytest.raises(RuntimeUpstreamError) as unavailable:
+        await agentos.recovery_status()
+    assert unavailable.value.status_code == 503
 
 
 @pytest.mark.asyncio
@@ -222,7 +264,7 @@ async def test_replay_rejects_missing_or_discontinuous_snapshot_before_streaming
     ([("2-0", {"kind": "chunk", "data": "data: skipped\n\n"})], "AGENTOS_CURSOR_UNAVAILABLE"),
     (ConnectionError("unavailable"), "AGENTOS_EVENT_STORE_UNAVAILABLE"),
 ])
-async def test_resume_reports_errors_after_keepalive_as_sse(journal, follow, code):
+async def test_resume_reports_errors_after_an_idle_poll_as_sse(journal, follow, code):
     start = ("0-1", {"kind": "start"})
     journal.replay.return_value = ([start], [], [start])
     journal.wait.side_effect = [[], follow]
@@ -230,7 +272,6 @@ async def test_resume_reports_errors_after_keepalive_as_sse(journal, follow, cod
     response = await resume.resume_run(AgentResume(conversation_id=42, run_id=RUN_ID), ACTOR)
 
     assert [chunk async for chunk in response.body_iterator] == [
-        ": keep-alive\n\n",
         f'event: agentos_error\ndata: {{"code": "{code}"}}\n\n',
     ]
     assert [call.args for call in journal.wait.call_args_list] == [("0-1",), ("0-1",)]
@@ -256,7 +297,7 @@ async def test_resume_replays_after_cursor_then_follows(journal):
         [("2-0", {"kind": "chunk", "data": "data: replay\n\n"})],
         [("2-0", {"kind": "chunk", "data": "data: replay\n\n"})],
     )
-    journal.wait.return_value = [("3-0", {"kind": "terminal", "status": "completed"})]
+    journal.wait.side_effect = [[], [], [("3-0", {"kind": "terminal", "status": "completed"})]]
     result = await resume.resume_run(
         AgentResume(conversation_id=42, run_id=RUN_ID, after_event_id=f"{RUN_ID}:1"), ACTOR,
     )
@@ -265,7 +306,7 @@ async def test_resume_replays_after_cursor_then_follows(journal):
         f'id: {RUN_ID}:3\nevent: agentos_terminal\ndata: {{"status": "completed"}}\n\n',
     ]
     journal.replay.assert_called_once_with("1-0")
-    journal.wait.assert_called_once_with("2-0")
+    assert [call.args for call in journal.wait.call_args_list] == [("2-0",)] * 3
     resume.conversation_belongs_to.assert_called_once_with(42, user_id="actor", tenant_id="tenant")
 
 

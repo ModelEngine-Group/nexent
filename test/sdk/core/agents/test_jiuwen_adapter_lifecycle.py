@@ -11,8 +11,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from openjiuwen.core.foundation.tool import ToolCard
 
 from nexent.core.agents.contracts.config import AgentConfig
+from nexent.core.agents.contracts.run import AgentRunInfo
+from nexent.core.agents.cores.jiuwen import a2a
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.concurrency.cancellation import RunTerminated
@@ -21,15 +24,18 @@ from nexent.core.utils.observer import MessageObserver, ProcessType
 
 @pytest.fixture
 def adapter():
-    info = SimpleNamespace(agent_config=AgentConfig(name="fixture", description="Fixture", model_name="model", tools=[],
+    info = AgentRunInfo(query="Latest request", model_config_list=[],
+        agent_config=AgentConfig(name="fixture", description="Fixture", model_name="model", tools=[],
         pre_run_tool_events=[{"type": "tool", "content": "prepared"}]), observer=MessageObserver(),
-        stop_event=Event(), mcp_close_timeout_seconds=2, run_result=None)
+        stop_event=Event(), mcp_close_timeout_seconds=2)
     instance = JiuwenAdapter(info)
     instance.scope = RunCancellationScope(info.stop_event)
     instance.query = "Latest request"
     instance.manager = Mock()
     instance.native_agent = SimpleNamespace(ability_manager=Mock())
-    instance.native_agent.ability_manager.list.return_value = [SimpleNamespace(id="owned-tool")]
+    instance.native_agent.ability_manager.list.return_value = [
+        ToolCard(id="owned-tool", name="owned-tool", description="Owned fixture tool"),
+    ]
     return instance
 
 
@@ -66,6 +72,10 @@ async def test_stream_exit_always_closes_stream_session_and_owned_tools(adapter,
             if ending == "stop_event":
                 adapter.run_info.stop_event.set()
                 await asyncio.sleep(.2)
+            if ending == "release_error":
+                adapter._tool_result_rail_enabled = True
+                with adapter._observe_tool("owned-tool", {}, provider_call_id="provider-failure"):
+                    adapter._resource_result('{"error": "Tool output before session release"}')
             yield {"type": "answer", "content": "Completed"}
         finally:
             closed.append(True)
@@ -93,6 +103,12 @@ async def test_stream_exit_always_closes_stream_session_and_owned_tools(adapter,
     queued = [json.loads(event) for event in adapter.run_info.observer.message_query]
     assert queued[0]["type"] == ProcessType.AGENT_NEW_RUN.value
     assert queued[1]["type"] == ProcessType.OTHER.value
+    if ending == "release_error":
+        result, = [event for event in queued if event["type"] == ProcessType.TOOL_RESULT.value]
+        assert result["provider_call_id"] == "provider-failure"
+        assert result["is_error"] is True
+        assert json.loads(result["result"]) == {"error": "Tool output before session release"}
+        assert not adapter._pending_tool_results
 
 
 @pytest.mark.parametrize("state,expected", [("completed", "completed"), ("failed", "failed"),
@@ -140,6 +156,122 @@ def test_mcp_close_failure_still_closes_resources_and_reports_failure(adapter, m
     adapter.resources.close.assert_called_once()
     finish.assert_called_once_with("failed")
     assert adapter.run_info.run_result == "failed-result"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parallel", [False, True])
+@pytest.mark.parametrize("outcome,status,category", [
+    ("answer", "completed", None),
+    ("cancelled", "stopped", None),
+    ("timeout", "failed", "a2a_timeout"),
+    ("expired", "failed", "a2a_timeout"),
+    ("error", "failed", "a2a_execution_error"),
+])
+async def test_remote_delegate_emits_public_terminal_and_uses_owned_settings(adapter, mocker, caplog,
+                                                                     outcome, status, category, parallel):
+    external = SimpleNamespace(name="External", timeout=9, agent_id="remote-id", to_a2a_agent_info=Mock())
+    info = adapter.run_info
+    info.runtime_metadata = {"trace": "parent-id"}
+    info.user_context = {"user_id": "authorized"}
+    adapter.manager = Mock()
+    slots = asyncio.Semaphore(4)
+    mocker.patch("nexent.core.agents.cores.jiuwen.collaboration.current_a2a_batch_slots", return_value=slots)
+    clock = mocker.patch("nexent.core.agents.cores.jiuwen.adapter.time")
+    clock.monotonic.return_value = 100
+    mocker.patch.object(adapter, "_collaboration_deadline", return_value=99 if outcome == "expired" else 103)
+
+    async def invoke_observed(forward, *, task):
+        return await forward(task)
+
+    tool = SimpleNamespace(name="remote_lookup", invoke_async=AsyncMock(side_effect=invoke_observed))
+    error = {
+        "cancelled": asyncio.CancelledError(), "timeout": TimeoutError("private response"),
+        "error": RuntimeError("private response"),
+    }.get(outcome)
+    native = mocker.patch.object(a2a, "invoke_native_a2a", side_effect=error,
+                                 return_value="<final_answer>Public reply</final_answer>")
+    invoke = adapter._remote_handler(tool, external, parallel=parallel)
+    if outcome == "answer":
+        assert await invoke("search") == "Public reply"
+    elif outcome == "cancelled":
+        with pytest.raises(asyncio.CancelledError):
+            await invoke("search")
+    elif category == "a2a_timeout":
+        with pytest.raises(TimeoutError, match="^A2A request timed out$"):
+            await invoke("search")
+    else:
+        with pytest.raises(RuntimeError, match="^A2A request failed$"):
+            await invoke("search")
+
+    tool.invoke_async.assert_awaited_once()
+    assert tool.invoke_async.await_args.kwargs == {"task": "search"}
+    if outcome == "expired":
+        native.assert_not_awaited()
+        external.to_a2a_agent_info.assert_not_called()
+    else:
+        native.assert_awaited_once_with(
+            external.to_a2a_agent_info.return_value, "search", scope=adapter.scope,
+            runtime_metadata=info.runtime_metadata, user_context=info.user_context,
+            timeout=3, close_timeout=info.mcp_close_timeout_seconds, batch_slots=slots if parallel else None,
+            manager=adapter.manager if parallel else None,
+        )
+    events = [json.loads(item) for item in info.observer.message_query]
+    terminal, = [event for event in events if event["type"] == ProcessType.RUN_TERMINAL.value]
+    assert terminal["status"] == status
+    assert terminal["final_content"] == ("Public reply" if outcome == "answer" else "")
+    assert (terminal["error"]["category"] if terminal.get("error") else None) == category
+    assert "private response" not in json.dumps(events) and "private response" not in caplog.text
+
+
+@pytest.mark.parametrize("mode,completed,stopped,stuck", [
+    ("read_only", True, False, False), ("sandbox", True, False, False),
+    ("sandbox", False, False, False), ("sandbox", True, True, False), ("sandbox", False, False, True),
+])
+def test_parallel_child_cleanup_leaves_shared_outputs_to_parent(adapter, mode, completed, stopped, stuck):
+    adapter.run_info.parallel_child_mode = mode
+    adapter._run_completed = completed
+    adapter.native_agent.ability_manager.list.return_value = []
+    adapter.resources = Mock()
+    parent = SimpleNamespace(_retain_workspace=False)
+    adapter.run_info._parallel_workspace_parent = parent
+    adapter._tool_executions = [SimpleNamespace(execution_id="owned", future=Future())]
+    adapter.manager.cancel.return_value.stuck = stuck
+    if stopped:
+        adapter.scope.cancel()
+    if stuck:
+        with pytest.raises(RuntimeError, match="retaining its owned resources"):
+            adapter._close_resources()
+        adapter.resources.close.assert_not_called()
+        assert parent._retain_workspace
+    else:
+        adapter._close_resources()
+        adapter.resources.close.assert_called_once_with(publish_outputs=False)
+        assert not parent._retain_workspace
+    assert adapter.manager.cancel.call_args.args == ("owned",)
+
+
+@pytest.mark.parametrize("operation,message", [
+    ("workspace", "Workspace still has an active operation"),
+    ("skill", "Sandbox still has an active operation"),
+])
+def test_shutdown_retains_owned_resources_when_parallel_operation_cannot_stop(adapter, operation, message):
+    adapter.native_agent.ability_manager.list.return_value = []
+    adapter.resources = Mock()
+    execution = SimpleNamespace(execution_id="still-running", future=Future())
+    adapter._tool_executions = [execution]
+    if operation == "workspace":
+        adapter._interrupted_workspace_executions.add(execution.execution_id)
+    else:
+        adapter._shared_workspace_executions.add(execution.execution_id)
+    adapter.manager.cancel.return_value.stuck = True
+
+    with pytest.raises(RuntimeError, match=message):
+        adapter._close_resources()
+
+    assert adapter.manager.cancel.call_args.args == (execution.execution_id,)
+    assert adapter.manager.cancel.call_args.kwargs["mark_stuck_on_timeout"] is True
+    adapter.resources.close.assert_not_called()
+    assert adapter.run_info._retain_workspace
 
 
 @pytest.mark.parametrize("ending", ["answer", "missing_terminal", "boundary", "cancel", "cancel_at_boundary"])

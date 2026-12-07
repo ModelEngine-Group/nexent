@@ -88,7 +88,8 @@ journey("PW-A2A-DISCOVERY-01", async (context) => {
         return "selected the discovered Agent through the current Add-as-sub-Agent UI";
       },
       async () => {
-        await modal().getByRole("button", { name: "Close", exact: true }).click();
+        if (await modal().isVisible()) await page.keyboard.press("Escape");
+        await expect(modal()).toBeHidden();
         await page.reload({ waitUntil: "domcontentloaded" }); await agents.select(display);
         await agents.openAdvanced(); await agents.openSection("协作智能体管理");
         await expect(page.getByText(externalName, { exact: true }).first()).toBeVisible();
