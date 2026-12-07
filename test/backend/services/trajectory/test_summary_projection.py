@@ -32,12 +32,14 @@ def test_projection_keeps_zero_and_unknown_categories_separate():
             "kind": "model",
             "model": "m",
             "usage": {"input": 0, "output": 2, "total": 2},
+            "ttft_ms": 0,
         },
         {
             "id": "b",
             "kind": "model",
             "model": "m",
             "usage": {"input": None, "output": 3, "total": None},
+            "ttft_ms": None,
         },
     ]
     result = execution_values("1", run, nodes, "root")
@@ -48,8 +50,23 @@ def test_projection_keeps_zero_and_unknown_categories_separate():
         and result["total_tokens"] is None
     )
     assert result["duration_ms"] == 1000 and result["agent_version_no"] == 0
+    assert result["ttft_samples"] == [{"model": "m", "ms": 0}]
     run["capture_state"] = "expired"
     assert execution_values("1", run, nodes, "root")["status"] == "expired"
+
+
+@pytest.mark.parametrize("value", [None, -1, float("inf"), float("nan"), True, "bad"])
+def test_projection_excludes_unmeasured_ttft_without_inventing_zero(value):
+    from ops.services.trajectory.projection import execution_values
+
+    run = {
+        "trajectory_id": "00000000-0000-0000-0000-000000000001", "turn_no": 1,
+        "root_agent_id": "7", "capture_state": "ready", "business_status": "completed",
+        "started_at": None, "finished_at": None, "publication_no": 1,
+    }
+    node = {"id": "m", "kind": "model", "model": "m", "ttft_ms": value}
+    assert execution_values("1", run, [node])["ttft_samples"] == []
+    assert execution_values("1", run)["ttft_samples"] == []
 
 
 def test_projection_rejects_model_overflow():
@@ -173,7 +190,9 @@ def test_current_records_never_open_files():
     service.archive.manifest.assert_not_called()
     service.load.assert_not_called()
     assert service.execution_catalog.list_records.call_count == 2
-    service.execution_catalog.statistics.assert_called_with(["t"], global_scope=False)
+    service.execution_catalog.statistics.assert_called_with(
+        ["t"], {}, view="conversation", global_scope=False,
+    )
 
 
 @pytest.mark.parametrize("values", [[], [0], [0, 10, 20], list(range(1000))])
@@ -223,11 +242,14 @@ def test_projection_schema_only_has_approved_business_fields():
         "started_at",
         "finished_at",
         "duration_ms",
+        "ttft_samples",
         "input_tokens",
         "output_tokens",
         "total_tokens",
     }
     assert len(TrajectoryExecution.__table__.primary_key.columns) == 1
+    assert str(TrajectoryExecution.__table__.columns.ttft_samples.type) == "JSONB"
+    assert TrajectoryExecution.__table__.columns.ttft_samples.nullable
     assert "ttft_sample_count" in TrajectoryStatistics.__table__.columns
     assert not any(index.unique for index in TrajectoryExecution.__table__.indexes)
 

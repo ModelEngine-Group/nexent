@@ -80,7 +80,7 @@ export interface Percentiles {
   sample_count: number;
 }
 export interface TrajectorySummary {
-  scope_type?: "tenant" | "global";
+  scope_type?: "tenant" | "global" | "filtered";
   scope_id?: string;
   computed_at?: string | null;
   source_revision?: number;

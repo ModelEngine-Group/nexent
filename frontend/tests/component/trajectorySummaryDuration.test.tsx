@@ -54,6 +54,23 @@ describe("trajectory execution duration summary", () => {
     expect(card.getByText("trajectory.samples:40")).toBeVisible();
   });
 
+  it("labels filtered totals and explains incomplete historical TTFT projection", () => {
+    const summary = recordsPage().summary;
+    summary.scope_type = "filtered";
+    summary.coverage = {
+      complete: false,
+      reasons: ["ttft_projection_pending"],
+    };
+    render(<TrajectorySummary summary={summary} />);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "trajectory.statisticsFiltered"
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "trajectory.statisticsTtftPreparing"
+    );
+    expect(executionCard().getByText("4 s")).toBeVisible();
+  });
+
   it("keeps zero and missing execution values distinct without conversation fallback", () => {
     const summary = recordsPage().summary;
     summary.duration = {

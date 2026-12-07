@@ -1,0 +1,14 @@
+schema_version: '1.0'
+case_id: CHAT-TRAJECTORY-FILTERED-STATS-D3-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_filtered_statistics_real_postgres
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Uses the configured product PostgreSQL connection. Owns a random private schema and an outer rollback-only transaction. No shared product rows, accounts, models or services are provisioned. Finally rolls back the schema and data, verifies its removal and closes the connection. No external preparation families are required.
+acceptance_bindings:
+  AC-01: [test_filtered_statistics_real_postgres]

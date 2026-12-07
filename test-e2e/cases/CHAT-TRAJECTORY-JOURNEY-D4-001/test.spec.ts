@@ -74,9 +74,13 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(
       page.getByText("完整轨迹保留 30 天", { exact: true }),
     ).toHaveCount(0);
-    await expect(page.getByText("当前租户统计", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("当前筛选统计（全部匹配数据，不受分页影响）", {
+        exact: true,
+      }),
+    ).toBeVisible();
     const statisticsTime = page.getByText(/^统计时间：/);
-    const originalStatisticsTime = await statisticsTime.innerText();
+    await expect(statisticsTime).toBeVisible();
 
     for (const [label, option] of [
       ["用户", "Owner"],
@@ -87,9 +91,11 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
       await selectVisibleOption(option);
     }
     await expect(
-      page.locator(".trajectory-summary").getByText("20", { exact: true }),
+      page.locator(".trajectory-summary").getByText("1", { exact: true }),
     ).toBeVisible();
-    await expect(statisticsTime).toHaveText(originalStatisticsTime);
+    await expect(
+      page.getByText("当前筛选统计（全部匹配数据，不受分页影响）"),
+    ).toBeVisible();
     const timeHeader = table.getByRole("columnheader", {
       name: /最后执行时间/,
     });
@@ -130,7 +136,9 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect.poll(() => lastListParams()?.get("page")).toBe("2");
     expect(lastListParams()?.has("query_id")).toBe(false);
     await expect(table.getByText("Newly archived execution")).toBeVisible();
-    await expect(statisticsTime).toHaveText(originalStatisticsTime);
+    await expect(
+      page.getByText("当前筛选统计（全部匹配数据，不受分页影响）"),
+    ).toBeVisible();
     state.archived = false;
     await page.getByRole("button", { name: "刷新", exact: true }).click();
     await expect.poll(() => lastListParams()?.get("page")).toBe("1");

@@ -237,4 +237,10 @@ if grep -R -n 'nexent-migration-' "$DEPLOY_ROOT/common/run-sql-migrations.sh" >/
   fail "migration runner should not parse nexent-migration marker comments"
 fi
 
+trajectory_baseline="v2.9.0_merged_migrations.sql"
+trajectory_ttft_patch="v2.9.0_post_001_trajectory_ttft_samples.sql"
+first_trajectory_migration="$(printf '%s\n' "$trajectory_ttft_patch" "$trajectory_baseline" | sort -V | head -n 1)"
+[ "$first_trajectory_migration" = "$trajectory_baseline" ] || fail "TTFT migration must follow execution table creation"
+[ -f "$DEPLOY_ROOT/sql/migrations/$trajectory_ttft_patch" ] || fail "TTFT post-baseline migration must exist"
+
 echo "All SQL migration tests passed."
