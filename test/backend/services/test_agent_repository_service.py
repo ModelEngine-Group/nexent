@@ -27,6 +27,7 @@ sys.modules.setdefault("sqlalchemy", _sqlalchemy_mock)
 sys.modules.setdefault("sqlalchemy.orm", MagicMock())
 sys.modules.setdefault("sqlalchemy.dialects", MagicMock())
 sys.modules.setdefault("sqlalchemy.dialects.postgresql", MagicMock())
+sys.modules.setdefault("infrastructure.rdb.model_bindings", MagicMock())
 
 _agent_repo_db_mock = MagicMock()
 _agent_repo_db_mock.get_agent_repository_by_id = MagicMock()

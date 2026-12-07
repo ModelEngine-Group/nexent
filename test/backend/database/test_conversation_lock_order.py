@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 # isort: split
+from infrastructure.rdb import conversation_projection
 from management.db.conversation import repository as db
 
 
@@ -22,6 +23,7 @@ def session(monkeypatch):
         yield value
 
     monkeypatch.setattr(db, "get_db_session", sessions)
+    monkeypatch.setattr(conversation_projection, "get_db_session", sessions)
     return value
 
 

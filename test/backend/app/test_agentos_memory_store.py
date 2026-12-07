@@ -1,5 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from infrastructure import agent_snapshot
+
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, Mock
 
@@ -201,7 +203,7 @@ def test_long_term_memory_survives_presearch_failure_in_a_persistent_snapshot():
         agent_id=8, version_no=1, name="child", description="", model_name="model",
         context_items=[item], pre_run_tool_events=[], tools=[],
     )
-    resource = evaluation_snapshot._export_resource(
+    resource = agent_snapshot._export_resource(
         config, {}, "tenant-a", "en", None, {}, allow_memory=True,
     )
     assert resource.memory_search is None
@@ -211,7 +213,7 @@ def test_long_term_memory_survives_presearch_failure_in_a_persistent_snapshot():
     with pytest.raises(ValueError, match="persistent conversation"):
         prepared_memory.materialize_memory(resource, actor, None)
     with pytest.raises(ValueError, match="Unsupported evaluation context"):
-        evaluation_snapshot._export_resource(config, {}, "tenant-a", "en", None, {})
+        agent_snapshot._export_resource(config, {}, "tenant-a", "en", None, {})
 
 
 def test_short_term_memory_still_requires_search_binding():
@@ -396,3 +398,28 @@ async def test_revoked_policy_stops_before_embedding_and_mutation(store):
     store.model.invoke.assert_not_awaited()
     store.write.assert_not_called()
     store.mirror.assert_not_called()
+
+
+
+@pytest.mark.parametrize("authorized", [True, False])
+def test_provider_delivery_rechecks_scope_and_policy_before_loading_content(mocker, authorized):
+    from contextlib import nullcontext
+
+    from infrastructure.rdb import memory_store
+
+    session = Mock()
+    scope = mocker.patch.object(memory_store, "_require_scope")
+    policy = mocker.patch.object(memory_store, "_require_automatic_memory",
+                                 side_effect=None if authorized else memory_store.MemoryStoreScopeError)
+    mocker.patch.object(memory_store, "get_db_session", return_value=nullcontext(session))
+    session.scalar.return_value = None
+
+    assert memory_store.read_owned_stored_memory("tenant", "user", 7, 42, 19, agent_version_no=3) is None
+
+    scope.assert_called_once_with(session, "tenant", "user", 7, 42)
+    policy.assert_called_once_with(session, "tenant", "user", 7, 3)
+    if authorized:
+        statement = session.scalar.call_args.args[0]
+        assert {"tenant", "user", "7", 19, "agent", "short_term", "active", "N"} <= set(statement.compile().params.values())
+    else:
+        session.scalar.assert_not_called()

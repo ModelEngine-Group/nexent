@@ -1,28 +1,27 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from management.db.base import (
+    _MCP_NAME_DOC,
+    _PUBLISHER_TENANT_ID_DOC,
+    _PUBLISHER_USER_ID_DOC,
+    SCHEMA,
+    TableBase,
+)
 from sqlalchemy import (
     JSON,
-    BigInteger,
-    Boolean,
     Column,
     Integer,
     Sequence,
     String,
     Text,
 )
-
-
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
-
-from infrastructure.rdb.mcp_execution_records import McpRecord as McpRecord
-from management.db.base import (
-    SCHEMA,
-    TableBase,
-    _MCP_NAME_DOC,
-    _PUBLISHER_TENANT_ID_DOC,
-    _PUBLISHER_USER_ID_DOC,
-    _TENANT_ID_DOC,
+from infrastructure.rdb.mcp_execution_records import (
+    McpMarketRecord as McpMarketRecord,
+)
+from infrastructure.rdb.mcp_execution_records import (
+    McpRecord as McpRecord,
 )
 
 
@@ -54,39 +53,3 @@ class McpCommunityRecord(TableBase):
         String(30), default="initial_listing", doc="Review submission type: initial_listing/update")
     tags = Column(ARRAY(Text), doc="Tags")
     description = Column(Text, doc="Description")
-
-
-class McpMarketRecord(TableBase):
-    """MCP market (community) record — single table covering all listing states."""
-
-    __tablename__ = "mcp_market_record_t"
-    __table_args__ = {"schema": SCHEMA}
-
-    market_id = Column(
-        BigInteger,
-        Sequence("mcp_market_record_t_market_id_seq", schema=SCHEMA),
-        primary_key=True,
-        nullable=False,
-        doc="Market record ID, unique primary key",
-    )
-    tenant_id = Column(String(100), nullable=False, doc=_TENANT_ID_DOC)
-    user_id = Column(String(100), nullable=False, doc="Publisher user ID")
-    mcp_name = Column(String(100), doc=_MCP_NAME_DOC)
-    mcp_server = Column(String(500), doc="MCP server URL")
-    source = Column(String(30), doc="Source type, fixed to community")
-    registry_json = Column(JSONB, doc="Full MCP metadata JSON")
-    transport_type = Column(String(30), doc="Transport type: http/sse/container")
-    config_json = Column(JSON, doc="Public-shareable MCP configuration JSON")
-    tags = Column(ARRAY(Text), doc="Tags")
-    description = Column(Text, doc="Description")
-    content = Column(Text, doc="Listing note on submit or review opinion on approve/reject")
-    download_count = Column(Integer, default=0, doc="Cumulative download/install count")
-    review_status = Column(String(30), default="not_shared",
-                           doc="Listing status: not_shared / pending_review / rejected / shared")
-    submitted_by = Column(String(100), doc="Submitter email when listing enters pending_review")
-    source_mcp_id = Column(Integer, doc="Local MCP record ID that created this market record")
-    group_ids = Column(String, doc="Comma-separated group IDs that can access this MCP")
-    ingroup_permission = Column(String(30), default="READ_ONLY",
-                                 doc="In-group permission: EDIT, READ_ONLY, PRIVATE")
-    shared_fields = Column(JSON, default=None,
-                           doc="Snapshot of shared_fields at submission time")

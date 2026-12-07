@@ -45,12 +45,20 @@ async def nl2agent_run_api(
     resume: bool = False,
 ):
     """Run NL2Agent through its shared creator history and AgentOS execution."""
+    try:
+        user_id, tenant_id, language = get_current_user_info(authorization, http_request)
+    except UnauthorizedError as exc:
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc)) from exc
+    return await open_nl2agent_response(nl2agent_request, ServicePrincipal(user_id, tenant_id), language, resume=resume)
+
+
+async def open_nl2agent_response(nl2agent_request, actor: ServicePrincipal, language: str, *, resume, open_response=None, apply_prompt=None):
     if nl2agent_request.workbench_config is not None and not ENABLE_AGENT_WORKBENCH:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail={"code": "WORKBENCH_DISABLED"})
 
     try:
-        user_id, tenant_id, language = get_current_user_info(authorization, http_request)
-        actor = ServicePrincipal(user_id, tenant_id)
+        user_id, tenant_id = actor.user_id, actor.tenant_id
+        stream_options = {"open_response": open_response} if open_response is not None else {}
         async def prepare_stream(effective, ref=None):
             payload = await prepare_nl2agent_snapshot(effective, actor, language)
             if ref is not None:
@@ -70,8 +78,9 @@ async def nl2agent_run_api(
             )
             if subtype == "prompt_generation":
                 # Save once before SSE headers commit the HTTP status.
-                payload, frames = await _apply_card_action(payload, actor, effective)
-                return create_nl2agent_stream(payload, actor, initial_frames=frames)
+                prompt_options = {"apply_prompt": apply_prompt} if apply_prompt is not None else {}
+                payload, frames = await _apply_card_action(payload, actor, effective, **prompt_options)
+                return create_nl2agent_stream(payload, actor, initial_frames=frames, **stream_options)
             if subtype in (
                 "requirement_resources", "installed_resource_binding", "local_mcp_recommendation",
                 "suggested_resource_installation",
@@ -80,7 +89,7 @@ async def nl2agent_run_api(
             async def stream():
                 if effective.conversation_id is not None:
                     payload.conversation_id = effective.conversation_id
-                async for chunk in create_nl2agent_stream(payload, actor, request=effective):
+                async for chunk in create_nl2agent_stream(payload, actor, request=effective, **stream_options):
                     yield chunk
             return stream()
 

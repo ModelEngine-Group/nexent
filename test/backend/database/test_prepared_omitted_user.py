@@ -8,7 +8,7 @@ from contracts.agentos import AgentRunReference
 from infrastructure.rdb.agent_execution import AgentExecution
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from management.db.conversation import prepared_turn as store
-from test.backend.database.test_prepared_saved_user import database
+from test.backend.database.test_prepared_saved_user import database as database
 
 
 def empty_conversation(database, mocker):
@@ -65,7 +65,7 @@ def test_memory_source_survives_projection_close_without_a_user_message(database
     from sqlalchemy import JSON, MetaData
     from sqlalchemy.dialects.postgresql import JSONB
     from infrastructure.rdb.agent_admission import ConversationRunAdmission
-    from management.db.conversation import memory_completion as queue
+    from infrastructure.rdb import conversation_memory_completion as queue
     from management.db.conversation.projection_receipt import ConversationProjectionReceipt
 
     if background:

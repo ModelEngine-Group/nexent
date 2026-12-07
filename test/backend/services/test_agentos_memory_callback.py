@@ -3,13 +3,12 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-import httpx
 import pytest
 
 from contracts.agentos import AgentMemoryReceipt, AgentMemoryStored, AgentResource, ToolBinding
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.memory import agentos_callback
-from runtime.agentos import prepared_memory
+from runtime.agentos import memory_delivery, prepared_memory
 
 ACTOR = ServicePrincipal("user-a", "tenant-a")
 NOTICE = AgentMemoryStored(memory_id=17, agent_id=7, agent_version_no=1, conversation_id=42)
@@ -64,14 +63,12 @@ async def test_invalid_record_does_not_ingest(callback, updates):
 
 
 @pytest.mark.asyncio
-async def test_callback_transport_failure_preserves_committed_tool_receipt(monkeypatch):
+async def test_external_delivery_failure_preserves_committed_tool_receipt(monkeypatch):
     store = AsyncMock(return_value=AgentMemoryReceipt(memory_id=17, event="ADD"))
-    post = AsyncMock(side_effect=httpx.ConnectError("offline"))
-    client = AsyncMock()
-    client.__aenter__.return_value = SimpleNamespace(post=post)
+    ingest = AsyncMock(side_effect=RuntimeError("offline"))
+    monkeypatch.setattr(memory_delivery, "run_blocking", AsyncMock(return_value={"layer": "agent", "content": "memo"}))
+    monkeypatch.setattr(memory_delivery, "ingestion_service", lambda: SimpleNamespace(send_ingest_all_enabled=ingest))
     monkeypatch.setattr(prepared_memory, "get_memory_store_service", lambda: SimpleNamespace(store=store))
-    monkeypatch.setattr(prepared_memory, "sign_call", Mock(return_value="signature"))
-    monkeypatch.setattr(prepared_memory.httpx, "AsyncClient", Mock(return_value=client))
     resource = AgentResource(
         agent_id=7, version_no=1, name="agent", description="", prompt_templates={},
         tools=[ToolBinding(tool_id="store_memory", version="1")],
@@ -83,8 +80,9 @@ async def test_callback_transport_failure_preserves_committed_tool_receipt(monke
     })
 
     assert result["event"] == "ADD" and result["memory_id"] == 17
-    post.assert_awaited_once()
-    assert AgentMemoryStored.model_validate_json(post.await_args.kwargs["content"]) == NOTICE
+    ingest.assert_awaited_once()
+    event = ingest.await_args.kwargs
+    assert (event["event_id"], event["conversation_id"], event["user_id"]) == ("17", "42", ACTOR.user_id)
 
 
 @pytest.mark.asyncio

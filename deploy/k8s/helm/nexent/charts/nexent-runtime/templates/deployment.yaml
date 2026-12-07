@@ -58,27 +58,15 @@ spec:
       annotations:
         checksum/nexent-env: {{ dig "rolloutChecksums" "env" "" .Values.global | quote }}
         checksum/nexent-secret: {{ dig "rolloutChecksums" "authSecret" "" .Values.global | quote }}
+        checksum/nexent-sql: {{ dig "rolloutChecksums" "sql" "" $global | quote }}
         checksum/nexent-backend-image: {{ dig "rolloutChecksums" "runtimeImage" "" .Values.global | quote }}
     spec:
       enableServiceLinks: false
 {{- if eq (default "docker" $global.sandboxProvider) "kubernetes" }}
       serviceAccountName: nexent-runtime-sandbox
 {{- end }}
-      initContainers:
-        - name: wait-for-management
-          image: "{{ .Values.images.backend.repository }}:{{ .Values.images.backend.tag }}"
-          imagePullPolicy: {{ .Values.images.backend.pullPolicy }}
-          command:
-            - /bin/sh
-            - -c
-            - until curl --noproxy '*' -fsS http://nexent-config:5010/health/ready >/dev/null; do sleep 2; done
-{{- if $mountSshKeys }}
-          volumeMounts:
-            - name: nexent-ssh-keys
-              mountPath: /opt/ssh-keys
-              readOnly: true
-{{- end }}
 {{- if $kubernetesSandbox }}
+      initContainers:
         - name: sandbox-workspace-permissions
           image: "{{ .Values.images.backend.repository }}:{{ .Values.images.backend.tag }}"
           imagePullPolicy: {{ .Values.images.backend.pullPolicy }}
@@ -170,7 +158,7 @@ spec:
             - name: NEXENT_SANDBOX_SINGLE_NODE_DEVELOPMENT
               value: {{ default false $global.sandboxSingleNodeDevelopment | toString | quote }}
             - name: NEXENT_SQL_STARTUP_MODE
-              value: "off"
+              value: "wait"
             - name: NEXENT_RECOVERY_MODE
               value: "fixed_replicas"
             - name: DEPLOYMENT_VERSION
@@ -200,6 +188,9 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 5
           volumeMounts:
+            - name: nexent-sql-files
+              mountPath: /opt/nexent/sql
+              readOnly: true
             - name: nexent-workspace
               mountPath: /mnt/nexent
 {{- if $mountSshKeys }}
@@ -223,6 +214,7 @@ spec:
               memory: {{ .Values.resources.backend.limits.memory }}
               cpu: {{ .Values.resources.backend.limits.cpu }}
       volumes:
+{{ include "nexent.sqlManifestVolume" $global | indent 8 }}
         - name: nexent-workspace
           persistentVolumeClaim:
             claimName: {{ default "nexent-workspace" $workspaceStorage.existingClaim }}
