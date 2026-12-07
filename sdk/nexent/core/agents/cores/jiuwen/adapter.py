@@ -1123,6 +1123,7 @@ class JiuwenAdapter(AgentCoreAdapter):
             self.mcp = JiuwenMCPCollection(
                 authorized_tools=mcp_tools, observe=self._observe_tool, manager=self.manager,
                 emit_result=self._resource_result, user_context=info.user_context,
+                observer=info.observer,
                 server_parameters=info.mcp_host, cancellation_scope=self.scope,
                 tool_timeout_seconds=info.mcp_tool_timeout_seconds,
                 close_timeout_seconds=info.mcp_close_timeout_seconds,
