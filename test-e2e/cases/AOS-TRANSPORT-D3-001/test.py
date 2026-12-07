@@ -1407,6 +1407,21 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         assert "AGENTOS_KNOWLEDGE_FORBIDDEN" in revoked_knowledge.value.content.decode()
         groups.append(42)
         assert len(knowledge_queries) == 1
+        # The v2 projection treats credentials as environment configuration:
+        # rotation no longer fails v2-frozen bindings (covered by the revision
+        # unit tests). Re-freeze the direct binding under the legacy v1 rule
+        # so the legacy rotation 409 stays covered end-to-end.
+        from infrastructure.mcp_execution import build_mcp_tool, mcp_binding_identity, mcp_execution_revision, select_mcp_server
+
+        legacy_tool = build_mcp_tool(mcp_tool)
+        legacy_server_id, legacy_host = select_mcp_server([mcp_server], legacy_tool.usage, "tenant-a")
+        direct_binding = next(
+            tool for tool in prepared.resource.tools if tool.tool_id == "mcp" and tool.version == "1"
+        )
+        direct_binding.parameters["revision"] = mcp_execution_revision(
+            "tenant-a", 7, 2, mcp_binding_identity(mcp_tool), legacy_tool,
+            mcp_tool["origin_name"], legacy_server_id, legacy_host, projection="v1",
+        )
         mcp_server["authorization_token"] = "rotated-mcp-token"
         with pytest.raises(RuntimeUpstreamError) as changed_mcp:
             await agentos.run_prepared_evaluation(prepared, "user-a", "tenant-a")

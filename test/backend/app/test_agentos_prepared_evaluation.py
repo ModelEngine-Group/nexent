@@ -385,8 +385,8 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
 
 
 @pytest.mark.parametrize(("change", "status"), [
-    ("remote", None), ("local", None), ("revoked", 404), ("disabled", 404), ("rotated", 409), ("params", 409),
-    ("override", None), ("override_rotated", 409), ("override_params", 409), ("unknown_override", None),
+    ("remote", None), ("local", None), ("revoked", 404), ("disabled", 404), ("rotated", None), ("params", 409),
+    ("override", None), ("override_rotated", None), ("override_params", 409), ("unknown_override", None),
     ("wire_unknown_override", 422), ("ssl_verify_off", None),
 ])
 @pytest.mark.asyncio
@@ -490,7 +490,11 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
             assert host["headers"] == {"X-Tenant-ID": "tenant-a", "X-Nexent-Internal-Token": "runtime-internal-token"}
             assert callable(host["httpx_client_factory"])
         else:
-            assert host["headers"] == {"Authorization": "remote-token", "X-Key": "remote-key"}
+            # Rotating the server token no longer invalidates the pinned
+            # revision (credentials are environment config under the v2
+            # projection); the run connects with the freshly read token.
+            authorization = "new-token" if change in {"rotated", "override_rotated"} else "remote-token"
+            assert host["headers"] == {"Authorization": authorization, "X-Key": "remote-key"}
             if change == "ssl_verify_off":
                 assert callable(host["httpx_client_factory"])
             else:

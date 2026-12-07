@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Materialize MCP bindings for a prepared AgentOS execution."""
 
+import logging
 from hmac import compare_digest
 
 from fastapi import HTTPException
@@ -13,6 +14,9 @@ from infrastructure.mcp_execution import (
 from infrastructure.rdb.mcp_execution_records import (
     read_bound_mcp_tools, read_mcp_execution_servers, read_skill_derived_mcp_tools,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class PreparedMCP:
@@ -68,12 +72,28 @@ class PreparedMCP:
                 server_id, host = select_mcp_server(self._servers, tool.usage, tenant_id)
             except LookupError as exc:
                 raise HTTPException(status_code=404, detail={"code": "AGENTOS_MCP_SERVER_NOT_FOUND"}) from exc
+            if server_id != binding.server_id:
+                raise HTTPException(status_code=409, detail={"code": "AGENTOS_MCP_REVISION_MISMATCH"})
+            # Dual-rule verification window: bindings frozen before the v2
+            # projection (identity allowlist + credential-free host signature)
+            # verify under the legacy v1 rule. Key domains are disjoint, so a
+            # binding matches exactly one rule; republishing freezes the v2
+            # revision and retires the legacy path for that binding.
             revision = mcp_execution_revision(
                 tenant_id, resource.agent_id, resource.version_no, mcp_binding_identity(row),
-                tool, origin_name, server_id, host,
+                tool, origin_name, server_id, host, projection="v2",
             )
-            if server_id != binding.server_id or not compare_digest(revision, binding.revision):
-                raise HTTPException(status_code=409, detail={"code": "AGENTOS_MCP_REVISION_MISMATCH"})
+            if not compare_digest(revision, binding.revision):
+                legacy = mcp_execution_revision(
+                    tenant_id, resource.agent_id, resource.version_no, mcp_binding_identity(row),
+                    tool, origin_name, server_id, host, projection="v1",
+                )
+                if not compare_digest(legacy, binding.revision):
+                    raise HTTPException(status_code=409, detail={"code": "AGENTOS_MCP_REVISION_MISMATCH"})
+                logger.warning(
+                    "event=mcp_binding_legacy_projection agent_id=%s version_no=%s tool=%s server_id=%s",
+                    resource.agent_id, resource.version_no, binding.tool_name, server_id,
+                )
             target = (server_id, origin_name)
             if self._tool_servers.setdefault(tool.class_name, target) != target:
                 raise ValueError("Ambiguous MCP callable")

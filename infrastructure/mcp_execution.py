@@ -79,11 +79,58 @@ def mcp_binding_identity(row: dict) -> int | list[int | str]:
     return row["tool_instance_id"]
 
 
+# Binding-identity projections for MCP execution revisions. The projection,
+# not the model shape, defines what the revision signs, so adding a ToolConfig
+# field no longer invalidates every stored binding. V1 must stay
+# byte-identical to the pre-projection formula: it names the complete field
+# set the model had before "origin_name" existed, letting revisions frozen by
+# older code recompute exactly. V2 additionally signs "origin_name" and a
+# credential-free host signature. New model fields stay OUT of both until a
+# deliberate projection bump (v3) decides otherwise.
+IDENTITY_PROJECTION_V1 = frozenset({
+    "class_name", "name", "description", "description_zh", "inputs",
+    "output_type", "params", "source", "usage", "metadata", "labels",
+})
+IDENTITY_PROJECTION_V2 = IDENTITY_PROJECTION_V1 | {"origin_name"}
+
+# The projection version also selects the HMAC key domain; distinct domains
+# keep the two hash spaces disjoint, so a binding matches exactly one rule
+# and dual-rule verification (see prepared_mcp) stays deterministic.
+_KEY_DOMAIN_V1 = b"nexent/agentos/mcp-execution/v1"
+_KEY_DOMAIN_V2 = b"nexent/agentos/mcp-execution/v2"
+
+
+def _host_signature(host: dict, projection: str) -> dict:
+    """Return the host dict the revision signs for one projection version."""
+    if projection != "v2":
+        # Legacy rule signs the host verbatim, Authorization included.
+        return host
+    signature = dict(host)
+    headers = signature.get("headers")
+    if isinstance(headers, dict):
+        # Credentials are environment configuration, not binding identity:
+        # run-time connections always use the freshly read server record, so
+        # rotating a token must not invalidate every published binding.
+        signature["headers"] = {
+            name: value for name, value in headers.items() if name.lower() != "authorization"
+        }
+    return signature
+
+
 def mcp_execution_revision(tenant_id: str, agent_id: int, version_no: int, binding_identity: int | list[int | str],
-                           tool: ToolConfig, origin_name: str, server_id: int | None, host: dict) -> str:
+                           tool: ToolConfig, origin_name: str, server_id: int | None, host: dict,
+                           projection: str = "v2") -> str:
     if not environment.JWT_SECRET:
         raise ValueError("AgentOS signing is not configured")
-    key = hmac.digest(environment.JWT_SECRET.encode(), b"nexent/agentos/mcp-execution/v1", "sha256")
-    values = [tenant_id, agent_id, version_no, binding_identity, tool.model_dump(mode="json"), origin_name, server_id, host]
+    if projection == "v1":
+        key_domain, fields = _KEY_DOMAIN_V1, IDENTITY_PROJECTION_V1
+    elif projection == "v2":
+        key_domain, fields = _KEY_DOMAIN_V2, IDENTITY_PROJECTION_V2
+    else:
+        raise ValueError(f"Unknown binding revision projection: {projection}")
+    key = hmac.digest(environment.JWT_SECRET.encode(), key_domain, "sha256")
+    values = [tenant_id, agent_id, version_no, binding_identity,
+              tool.model_dump(mode="json", include=fields),
+              origin_name, server_id, _host_signature(host, projection)]
     payload = json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hmac.digest(key, payload, "sha256").hex()
