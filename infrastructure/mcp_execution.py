@@ -80,18 +80,22 @@ def select_mcp_server(records: list[dict], usage: str, tenant_id: str) -> tuple[
     # Safety invariant: one pinned MCP execution binding must map to exactly
     # one endpoint. Each failure mode raises its own self-describing error so
     # logs can pinpoint the offending registration; the ValueError contract
-    # (snapshot "resource" stage, "contract" category) is unchanged.
+    # (snapshot "resource" stage, "contract" category) is unchanged. Server
+    # URLs (and their query parameters) are deliberately kept out of the
+    # messages: name and id are enough to locate the registration, and the
+    # Runtime re-resolves prepared runs through this same guard, so messages
+    # end up verbatim in run-failure logs.
     if not url:
         raise ValueError(f"MCP server {usage!r} is registered without a server URL")
     if server_id is not None and url == local_url:
         raise ValueError(
-            f"MCP server {usage!r} points at the local MCP endpoint {url!r}; "
+            f"MCP server {usage!r} points at the local MCP endpoint; "
             "third-party registrations must use their own URL"
         )
     for record in records:
         if record["mcp_server"] == url and record["mcp_id"] != server_id:
             raise ValueError(
-                f"Ambiguous MCP endpoint {url!r}: record {record['mcp_name']!r} "
+                f"Ambiguous MCP endpoint: record {record['mcp_name']!r} "
                 f"(id {record['mcp_id']}) duplicates the binding for {usage!r}; "
                 "remove the duplicate registration"
             )

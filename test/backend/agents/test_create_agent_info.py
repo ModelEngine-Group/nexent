@@ -4658,8 +4658,25 @@ def test_runtime_reports_self_describing_mcp_endpoint_ambiguity(records, usage, 
     # Regression: the ambiguity guard used to raise a bare "Ambiguous MCP
     # endpoint" ValueError; each failure mode now names the offending
     # registration so operators can locate and delete the duplicate record.
-    with pytest.raises(ValueError, match=match):
+    with pytest.raises(ValueError, match=match) as excinfo:
         mcp_execution.select_mcp_server(records, usage, "tenant-a")
+    # The guard re-runs when the Runtime re-resolves prepared runs, so the
+    # message lands verbatim in run-failure logs: it must not carry server
+    # URLs, whose query parameters may embed credentials.
+    assert "fixture.invalid" not in str(excinfo.value)
+
+
+def test_runtime_rejects_third_party_registration_pointing_at_local_endpoint(monkeypatch):
+    monkeypatch.setattr(mcp_execution.environment, "LOCAL_MCP_SERVER", "http://local-mcp.invalid")
+    records = [{
+        "mcp_id": 7, "mcp_name": "fixture",
+        "mcp_server": mcp_execution.get_tenant_local_mcp_server("tenant-a"),
+        "enabled": True, "authorization_token": None, "custom_headers": None,
+    }]
+
+    with pytest.raises(ValueError, match="points at the local MCP endpoint") as excinfo:
+        mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
+    assert "local-mcp.invalid" not in str(excinfo.value)
 
 
 class TestJoinMinioFileDescriptionToQuery:
