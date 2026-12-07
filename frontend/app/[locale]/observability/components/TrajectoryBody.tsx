@@ -101,23 +101,34 @@ function TrajectoryBodyContent({
   const text = chunk?.text ?? reference.text ?? reference.preview ?? "";
   const complete = chunk?.complete ?? reference.complete;
   const offset = chunk?.offset ?? 0;
-  const table = useMemo(() => {
+  const tableState = useMemo(() => {
     if (!model || !complete || reference.availability !== "available")
       return null;
     if (slot === "input") {
-      const rows = modelInputRows(text);
-      return rows && <TrajectoryModelInput rows={rows} />;
+      const result = modelInputRows(text);
+      return "rows" in result
+        ? { preview: <TrajectoryModelInput rows={result.rows} /> }
+        : result;
     }
     if (slot === "output" || slot === "reasoning") {
-      const rows = modelResultRows(text, slot);
-      return (
-        rows && (
-          <TrajectoryModelResult rows={rows} name={t(`trajectory.${slot}`)} />
-        )
-      );
+      const result = modelResultRows(text, slot);
+      return "rows" in result
+        ? {
+            preview: (
+              <TrajectoryModelResult
+                rows={result.rows}
+                name={t(`trajectory.${slot}`)}
+              />
+            ),
+          }
+        : result;
     }
     return null;
   }, [complete, model, reference.availability, slot, t, text]);
+  const table =
+    tableState && "preview" in tableState ? tableState.preview : null;
+  const tableUnavailable =
+    tableState && "unavailable" in tableState ? tableState.unavailable : null;
   const mode = preferredMode === "table" && !table ? "json" : preferredMode;
   const changeMode = (value: BodyMode) => {
     if (model && value !== mode) {
@@ -399,6 +410,23 @@ function TrajectoryBodyContent({
                   <Spin size="small" />
                   {t("trajectory.loadingContent")}
                 </div>
+              )}
+              {model &&
+                chunk &&
+                !complete &&
+                !showLoading &&
+                error === null && (
+                  <div className="flex flex-wrap items-center gap-2 p-2 text-xs text-gray-500">
+                    <span>{t("trajectory.tableAwaitingContent")}</span>
+                    <Button size="small" onClick={() => void load(chunk.next)}>
+                      {t("trajectory.loadRemainingContent")}
+                    </Button>
+                  </div>
+                )}
+              {tableUnavailable && (
+                <p className="p-2 text-xs text-gray-500">
+                  {t(`trajectory.${tableUnavailable}`)}
+                </p>
               )}
             </>
           )}

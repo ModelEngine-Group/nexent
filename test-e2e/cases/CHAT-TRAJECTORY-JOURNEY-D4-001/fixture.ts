@@ -5,15 +5,17 @@ import type { Page, Request } from "playwright/test";
 export const bodyChunkBytes = 64 * 1024;
 export const archivedConversationId = "9223372036854775807";
 
-export const modelInput = JSON.stringify({
-  model: "DeepSeek",
-  enable_thinking: false,
-  temperature: 0,
-  messages: [
-    { role: "system", content: "### Storage instructions" },
-    { role: "user", content: "| Policy |\n| --- |\n| Retention |" },
-  ],
-});
+export const modelInput = JSON.stringify(
+  JSON.stringify({
+    model: "DeepSeek",
+    enable_thinking: false,
+    temperature: 0,
+    messages: [
+      { role: "system", content: "### Storage instructions" },
+      { role: "user", content: "| Policy |\\n| --- |\\n| Retention |" },
+    ],
+  }),
+);
 
 export const modelOutput = JSON.stringify({
   model: "DeepSeek",
@@ -22,8 +24,13 @@ export const modelOutput = JSON.stringify({
       index: 0,
       message: {
         role: "assistant",
-        content:
-          "### Storage recommendation\n\nKeep the records for **30 days**.",
+        content: [
+          "### Storage recommendation",
+          "",
+          "| Policy | Days |",
+          "| --- | --- |",
+          "| Keep records | 30 |",
+        ].join("\\n"),
       },
       finish_reason: "stop",
     },

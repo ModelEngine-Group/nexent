@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-TABLE-ESCAPING-20261207
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-TABLE-ESCAPING-20261207
+  title: 恢复轨迹模型表格预览并解释回退原因
+  description: 在模型表格预览中识别额外一层 JSON 字符串和整段转义换行的 Markdown 表格，为未读完、格式不支持和超限提供提示。
+  observed_behavior: 多序列化一层的模型输入会回退到 JSON 视图，只有字面换行转义的 Markdown 表格不会渲染。模型正文未读完或超过预览限制时没有表格状态说明。
+  expected_behavior: 表格解析兼容一次额外 JSON 包装和可识别的单行转义表格。未读完正文可继续分页加载，无法生成表格时提示格式或上限，文本与原文复制保持归档内容。
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: 现有模型组件测试和 D4 旅程验证正常 JSON、Markdown 表格和分块读取，未覆盖额外一层 JSON、字面换行或回退状态。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-JOURNEY-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 模型输入和输出预览可解析一层额外 JSON，文本与原文复制保留源内容。
+    - 仅在能识别 GFM 表格时恢复单行转义换行，普通文本、代码和正常多行 Markdown 保持原样。
+    - 缺少后续分块时显示继续加载入口，正文完整时区分不支持的格式与预览超限。
+    reason: React 组件测试使用受控正文响应覆盖解析、交互和回退边界。D4 复用真实页面、节点选择和模式切换。
+    test_selectors:
+    - frontend/tests/component/trajectoryModelInput.test.tsx
+    - frontend/tests/component/trajectoryModelResult.test.tsx
+  notes: >-
+    设计见 nexent-doc/docs/Developing/chat-local-file-trajectory/design.md 模型节点正文部分。
+    D4 由可观测性负责，沿用隔离浏览器上下文和 HTTP 夹具。该用例原有整体验收阻塞保持。

@@ -5,6 +5,7 @@ import {
   TrajectoryModelTable,
   TrajectoryModelText,
 } from "./TrajectoryModelTable";
+import { parseModelBodyJson, type ModelTableRows } from "./trajectoryModelBody";
 
 type ModelInputMessage = {
   key: number;
@@ -28,24 +29,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export function modelInputRows(source: string): ModelInputRow[] | null {
-  if (source.length > MAX_REQUEST_LENGTH) return null;
+export function modelInputRows(source: string): ModelTableRows<ModelInputRow> {
+  if (source.length > MAX_REQUEST_LENGTH)
+    return { unavailable: "tablePreviewLimit" };
   let request: unknown;
   try {
-    request = JSON.parse(source);
+    request = parseModelBodyJson(source);
   } catch {
-    return null;
+    return { unavailable: "tableUnsupportedFormat" };
   }
-  if (!isRecord(request)) return null;
+  if (!isRecord(request)) return { unavailable: "tableUnsupportedFormat" };
   const { messages, ...parameters } = request;
   const parameterEntries = Object.entries(parameters);
+  if (!Array.isArray(messages) || !messages.length)
+    return { unavailable: "tableUnsupportedFormat" };
   if (
-    !Array.isArray(messages) ||
-    !messages.length ||
     messages.length > MAX_MESSAGES ||
     parameterEntries.length > MAX_PARAMETERS
   )
-    return null;
+    return { unavailable: "tablePreviewLimit" };
 
   const messageRows: ModelInputMessage[] = [];
   let previewLength = 0;
@@ -55,7 +57,7 @@ export function modelInputRows(source: string): ModelInputRow[] | null {
       typeof message.role !== "string" ||
       !message.role.trim()
     )
-      return null;
+      return { unavailable: "tableUnsupportedFormat" };
     let content = "";
     let nonTextParts = 0;
     if (typeof message.content === "string") {
@@ -63,9 +65,11 @@ export function modelInputRows(source: string): ModelInputRow[] | null {
     } else if (Array.isArray(message.content)) {
       const textParts: string[] = [];
       for (const part of message.content as unknown[]) {
-        if (!isRecord(part) || typeof part.type !== "string") return null;
+        if (!isRecord(part) || typeof part.type !== "string")
+          return { unavailable: "tableUnsupportedFormat" };
         if (part.type === "text" || part.type === "input_text") {
-          if (typeof part.text !== "string") return null;
+          if (typeof part.text !== "string")
+            return { unavailable: "tableUnsupportedFormat" };
           textParts.push(part.text);
         } else {
           nonTextParts += 1;
@@ -73,10 +77,11 @@ export function modelInputRows(source: string): ModelInputRow[] | null {
       }
       content = textParts.join("\n\n");
     } else if (message.content != null) {
-      return null;
+      return { unavailable: "tableUnsupportedFormat" };
     }
     previewLength += message.role.length + content.length;
-    if (previewLength > MAX_CONTENT_LENGTH) return null;
+    if (previewLength > MAX_CONTENT_LENGTH)
+      return { unavailable: "tablePreviewLimit" };
     messageRows.push({
       key: messageRows.length,
       label: message.role,
@@ -105,9 +110,9 @@ export function modelInputRows(source: string): ModelInputRow[] | null {
       });
     }
   } catch {
-    return null;
+    return { unavailable: "tableUnsupportedFormat" };
   }
-  return rows;
+  return { rows };
 }
 
 function ModelInputMessages({ messages }: { messages: ModelInputMessage[] }) {

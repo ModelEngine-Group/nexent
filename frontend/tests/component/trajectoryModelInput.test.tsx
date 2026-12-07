@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { App } from "antd";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { TrajectoryNodeDetail } from "@/app/observability/components/TrajectoryNodeDetail";
@@ -134,7 +134,8 @@ it("nests ordered Markdown messages under messages and keeps parameters in the r
   ).toBeVisible();
 });
 
-it("waits for all chunks before rendering an input table", async () => {
+it("loads the remaining input chunk on demand before rendering a table", async () => {
+  const user = userEvent.setup();
   const source = JSON.stringify({
     messages: [{ role: "user", content: "**Full input**" }],
   });
@@ -163,20 +164,70 @@ it("waits for all chunks before rendering an input table", async () => {
   expect(
     within(input).queryByRole("radio", { name: "trajectory.table" })
   ).toBeNull();
-  fireEvent.wheel(input.querySelector("pre")!, { deltaY: 10 });
+  expect(
+    within(input).getByText("trajectory.tableAwaitingContent")
+  ).toBeVisible();
+  await user.click(
+    within(input).getByRole("button", {
+      name: "trajectory.loadRemainingContent",
+    })
+  );
   expect((await within(input).findByText("Full input")).tagName).toBe("STRONG");
+  expect(
+    within(input).queryByText("trajectory.tableAwaitingContent")
+  ).toBeNull();
+  expect(vi.mocked(trajectoryService.content).mock.lastCall?.[2]).toBe(splitAt);
+});
+
+it("previews a request wrapped in one extra JSON string and retains its source", async () => {
+  const user = userEvent.setup();
+  const source = JSON.stringify(
+    JSON.stringify({
+      messages: [{ role: "user", content: "**Quoted request**" }],
+    })
+  );
+  const input = renderInput(body(source));
+  expect(within(input).getByText("Quoted request").tagName).toBe("STRONG");
+  await user.click(
+    within(input).getByRole("button", { name: "trajectory.copy" })
+  );
+  expect(await navigator.clipboard.readText()).toBe(source);
+  await user.click(
+    within(within(input).getByRole("radiogroup")).getByText("trajectory.text")
+  );
+  expect(input.querySelector("pre code")?.textContent).toBe(source);
 });
 
 it.each([
-  ["model", '{"messages":[]}'],
-  ["model", '{"messages":[{"content":"unknown role"}]}'],
-  ["model", '{"messages":[{"role":"user","content":{}}]}'],
-  ["model", '{"messages":'],
+  ["model", '{"messages":[]}', "tableUnsupportedFormat"],
+  [
+    "model",
+    '{"messages":[{"content":"unknown role"}]}',
+    "tableUnsupportedFormat",
+  ],
+  [
+    "model",
+    '{"messages":[{"role":"user","content":{}}]}',
+    "tableUnsupportedFormat",
+  ],
+  ["model", '{"messages":', "tableUnsupportedFormat"],
+  [
+    "model",
+    JSON.stringify(
+      JSON.stringify(
+        JSON.stringify({
+          messages: [{ role: "user", content: "three layers" }],
+        })
+      )
+    ),
+    "tableUnsupportedFormat",
+  ],
   [
     "model",
     JSON.stringify({
       messages: [{ role: "user", content: "x".repeat(128 * 1024) }],
     }),
+    "tablePreviewLimit",
   ],
   [
     "model",
@@ -186,16 +237,22 @@ it.each([
         Array.from({ length: 201 }, (_, index) => [`parameter_${index}`, index])
       ),
     }),
+    "tablePreviewLimit",
   ],
-  ["tool", '{"messages":[{"role":"user","content":"same shape"}]}'],
-])("keeps the original view for unsupported %s input", (kind, source) => {
-  const input = renderInput(body(source), kind);
-  expect(within(input).queryByRole("table")).toBeNull();
-  expect(
-    within(input).queryByRole("radio", { name: "trajectory.table" })
-  ).toBeNull();
-  expect(input.querySelector("pre code")).toBeVisible();
-});
+  ["tool", '{"messages":[{"role":"user","content":"same shape"}]}', null],
+])(
+  "keeps the original view for unsupported %s input",
+  (kind, source, reason) => {
+    const input = renderInput(body(source), kind);
+    expect(within(input).queryByRole("table")).toBeNull();
+    expect(
+      within(input).queryByRole("radio", { name: "trajectory.table" })
+    ).toBeNull();
+    expect(input.querySelector("pre code")).toBeVisible();
+    if (reason)
+      expect(within(input).getByText("trajectory." + reason)).toBeVisible();
+  }
+);
 
 it("does not interpret HTML or fetch Markdown images from an input", () => {
   const input = renderInput(

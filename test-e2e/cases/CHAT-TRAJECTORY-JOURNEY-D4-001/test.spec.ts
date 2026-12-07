@@ -238,6 +238,9 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
         .getByRole("table", { name: "choices", exact: true })
         .getByRole("heading", { name: "Storage recommendation" }),
     ).toBeVisible();
+    await expect(
+      response.getByRole("cell", { name: "Keep records", exact: true }),
+    ).toBeVisible();
     const outputModes = output.getByRole("radiogroup");
     await nodeDetail.evaluate((detail) => {
       detail.scrollTop = detail.scrollHeight;

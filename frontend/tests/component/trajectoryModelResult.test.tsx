@@ -137,6 +137,62 @@ it("renders merged output only after its final chunk is loaded", async () => {
   expect(content.mock.calls.map((call) => call[2])).toEqual([0, first.length]);
 });
 
+it.each(["\\n", "\\r\\n"])(
+  "previews a wrapped response with escaped table lines while preserving inline code and source",
+  async (separator) => {
+    const user = userEvent.setup();
+    const text = [
+      "### Inventory",
+      "",
+      "| Item | Count |",
+      "| --- | --- |",
+      "| `literal\\n` | 2 |",
+    ].join(separator);
+    const source = JSON.stringify(
+      JSON.stringify({ choices: [{ message: { content: text } }] })
+    );
+    renderNode({ output: body(source) });
+    const output = section("output");
+    const choices = within(output).getByRole("table", { name: "choices" });
+    expect(
+      within(choices).getByRole("heading", { name: "Inventory" })
+    ).toBeVisible();
+    const table = within(choices).getByRole("table");
+    expect(within(table).getByText("literal\\n").tagName).toBe("CODE");
+    expect(within(table).getByRole("cell", { name: "2" })).toBeVisible();
+    await user.click(
+      within(output).getByRole("button", { name: "trajectory.copy" })
+    );
+    expect(await navigator.clipboard.readText()).toBe(source);
+    await user.click(
+      within(within(output).getByRole("radiogroup")).getByText(
+        "trajectory.text"
+      )
+    );
+    expect(output.querySelector("pre code")?.textContent).toBe(source);
+  }
+);
+
+it.each([
+  [
+    "A literal\\nsequence | outside a table",
+    "A literal\\nsequence | outside a table",
+  ],
+  [
+    "| Label |\\n| Invalid separator |\\n| Value |",
+    "| Label |\\n| Invalid separator |\\n| Value |",
+  ],
+  ["| Label |\\\\n| --- |\\\\n| Value |", "| Label |\\n| --- |\\n| Value |"],
+] as const)(
+  "keeps literal escapes without a recoverable table",
+  (value, visible) => {
+    renderNode({ output: body(value) });
+    const output = section("output");
+    expect(within(output).getAllByRole("table")).toHaveLength(1);
+    expect(within(output).getByText(visible)).toBeVisible();
+  }
+);
+
 it("renders stored text parts for model thinking and preserves the raw text view", async () => {
   const user = userEvent.setup();
   const reasoning = JSON.stringify([
@@ -212,15 +268,20 @@ it("displays the unavailable state for missing model thinking", () => {
   ).toBeNull();
 });
 
-it.each(["{}", "null", JSON.stringify("x".repeat(128 * 1024 + 1))])(
+it.each([
+  ["{}", "tableUnsupportedFormat"],
+  ["null", "tableUnsupportedFormat"],
+  [JSON.stringify("x".repeat(128 * 1024 + 1)), "tablePreviewLimit"],
+])(
   "falls back to JSON when the model response is empty or beyond the preview limit",
-  (raw) => {
+  (raw, reason) => {
     renderNode({ output: body(raw) });
     const output = section("output");
     expect(
       within(output).queryByRole("radio", { name: "trajectory.table" })
     ).toBeNull();
     expect(output.querySelector("pre code")?.textContent).toBe(raw);
+    expect(within(output).getByText("trajectory." + reason)).toBeVisible();
   }
 );
 
