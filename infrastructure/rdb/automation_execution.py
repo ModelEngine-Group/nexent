@@ -129,6 +129,19 @@ def get_run(run_id: int, tenant_id: str, user_id: str) -> Optional[Dict[str, Any
         return as_dict(run) if run else None
 
 
+def list_pending_manual_projections(after_run_id: int, limit: int) -> list[dict]:
+    run, task = AgentAutomationRun, AgentAutomationTask
+    with get_db_session() as session:
+        rows = session.scalars(select(run).join(task, task.task_id == run.task_id).where(
+            run.run_id > after_run_id, run.trigger_type == "MANUAL",
+            run.runtime_run_id.is_not(None), run.projection_message_index.is_not(None),
+            run.delete_flag == "N", task.delete_flag == "N",
+            task.tenant_id == run.tenant_id, task.user_id == run.user_id,
+            task.conversation_id == run.conversation_id,
+        ).order_by(run.run_id).limit(limit))
+        return [as_dict(row) for row in rows]
+
+
 def cancel_run(run_id: int, tenant_id: str, user_id: str, reason: str) -> Optional[Dict[str, Any]]:
     with get_db_session() as session:
         run = session.execute(

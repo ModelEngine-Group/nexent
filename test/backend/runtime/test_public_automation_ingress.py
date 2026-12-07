@@ -34,6 +34,7 @@ from runtime.agentos import (
 from runtime.api import agent_automation
 from sqlalchemy import JSON, Integer, MetaData, create_engine
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -357,6 +358,68 @@ async def test_manual_completion_updates_local_state_with_an_owned_receipt(
     else:
         receipt.assert_not_called()
         ack.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["interrupted_projection", "another_replica_projected", "expired", "still_running"])
+async def test_runtime_recovers_pending_manual_projection(mocker, cancellation_database, scenario):
+    now = datetime.now(timezone.utc)
+    started = now - timedelta(minutes=5) if scenario == "expired" else now
+    with cancellation_database() as session:
+        session.add(AgentAutomationTask(
+            task_id=8, tenant_id="tenant", user_id="actor", conversation_id=7, agent_id=5,
+            title="test", instruction="run", status="PAUSED", source="MANUAL",
+            schedule_mode="ONCE", schedule_rule_type="AT", timezone="UTC", schedule_config={},
+            fire_count=7, timeout_seconds=60, overlap_policy="SKIP", misfire_policy="SKIP",
+        ))
+        session.add(AgentAutomationRun(
+            run_id=42, task_id=8, tenant_id="tenant", user_id="actor", conversation_id=7,
+            runtime_run_id=RUN_ID, projection_message_index=2, scheduled_fire_at=started,
+            started_at=started, trigger_type="MANUAL", status="RUNNING",
+        ))
+
+    async def inline(_task, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    mocker.patch.object(automation_completion, "_io", side_effect=inline)
+    completed = scenario in {"interrupted_projection", "another_replica_projected"}
+    mocker.patch.object(automation_completion, "inspect_run",
+                        return_value=SimpleNamespace(status="completed" if completed else "running"))
+    stop = mocker.patch.object(automation_completion, "stop_run", return_value=SimpleNamespace(status="stopped"))
+    receipt = mocker.patch.object(automation_completion, "get_prepared_projection_receipt")
+    ack = mocker.patch.object(automation_completion, "acknowledge_projection")
+    resume = mocker.patch.object(automation_completion, "resume_run", side_effect=HTTPException(404))
+    reference = AgentRunReference(run_id=RUN_ID, conversation_id=7)
+    if scenario == "interrupted_projection":
+        receipt.side_effect = [OperationalError(None, None, RuntimeError("storage unavailable")), (32, "completed")]
+        completion = AutomationManualCompletion(run_id=42, reference=reference, outcome="project")
+        assert (await automation_completion.complete_manual_run(completion, ACTOR))["status"] == "RUNNING"
+    elif scenario == "another_replica_projected":
+        receipt.side_effect = [None, (32, "completed")]
+    else:
+        receipt.return_value = None
+
+    run, = store.list_pending_manual_projections(0, 4)
+    await automation_completion.reconcile_manual_projection(run)
+    updated = store.get_run(42, ACTOR.tenant_id, ACTOR.user_id)
+    if completed:
+        stop.assert_not_awaited()
+        assert resume.await_count == int(scenario == "another_replica_projected")
+        ack.assert_awaited_once_with(reference, ACTOR)
+        assert updated["status"] == "SUCCEEDED"
+        assert updated["assistant_message_id"] == 32
+    elif scenario == "expired":
+        stop.assert_awaited_once_with(AgentStop(**reference.model_dump(), prevent_start=True), ACTOR)
+        assert updated["status"] == "TIMEOUT"
+        assert updated["error_code"] == "AUTOMATION_RUN_TIMEOUT"
+    else:
+        stop.assert_not_awaited()
+        receipt.assert_not_called()
+        assert updated["status"] == "RUNNING"
+        assert store.has_active_run_for_conversation(7, ACTOR.user_id, ACTOR.tenant_id)
+        return
+    assert store.list_pending_manual_projections(0, 4) == []
+    assert not store.has_active_run_for_conversation(7, ACTOR.user_id, ACTOR.tenant_id)
 
 
 @pytest.mark.asyncio

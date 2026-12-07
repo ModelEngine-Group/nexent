@@ -39,6 +39,10 @@ from contracts.runtime_metadata import (
 )
 from fastapi import HTTPException
 from nexent.core.concurrency import run_blocking
+from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
+from nexent.core.model_service.profiles.protocol_parameters import OUTLET_TOKEN_LIMIT_KEYS
+from nexent.core.model_service.profiles.runtime_parameters import merge_conversation_parameters, merge_runtime_parameters
+from nexent.core.model_service.registry import model_service_references
 from runtime.agentos.automation_models import classify_reply
 from runtime.agentos.memory_preparation import prepare_snapshot_memory
 from runtime.agentos.persisted_agent_preparation import (
@@ -59,6 +63,7 @@ from infrastructure.agent_knowledge_scope import (
     resolve_root_version,
     resolve_runtime_workbench_knowledge,
 )
+from infrastructure.agent_model_config import validate_selected_record
 from infrastructure.agent_output.agentos_events import knowledge_scope_event_content
 from infrastructure.agent_snapshot_input import (
     build_evaluation_input,
@@ -85,6 +90,7 @@ from infrastructure.rdb.conversation_history import (
     read_historical_context,
     read_northbound_input_history,
 )
+from infrastructure.rdb.model_records import get_model_by_model_id, get_resolved_model_record
 from infrastructure.workbench_plan import resolve_runtime_workbench_plan
 
 
@@ -151,6 +157,29 @@ class ConversationSnapshot:
     previous_workbench_version: int
 
 
+def _validate_explicit_preferences(preferences, tenant_id, *, agent=None):
+    allowed = (agent or {}).get("model_ids") or []
+    overrides = (agent or {}).get("model_params_override") or {}
+    references = model_service_references()
+    for key, values in preferences.items():
+        if not key.isascii() or not key.isdecimal() or len(key) > 19 or key.startswith("0") or int(key) > 2**63 - 1:
+            raise RunModelControlsError("model_controls_invalid")
+        outlet_id = int(key)
+        if allowed and outlet_id not in allowed:
+            raise ForbiddenError("The selected model is not configured for this Agent")
+        validate_selected_record(get_model_by_model_id(outlet_id, tenant_id))
+        profile = get_resolved_model_record(outlet_id, tenant_id, registered_references=references)
+        if profile is None or profile.identity.model_type != "llm" or values.keys() & OUTLET_TOKEN_LIMIT_KEYS:
+            raise RunModelControlsError("model_controls_invalid")
+        try:
+            if entry := overrides.get(key):
+                merge_runtime_parameters(profile, entry, values)
+            else:
+                merge_conversation_parameters(profile, values)
+        except ParameterValidationError as error:
+            raise RunModelControlsError("model_controls_invalid") from error
+
+
 def _compile_turn(payload, request, reference, actor, *, conversation, boundary, confirmation, northbound=False, saved_user=None):
     user, tenant = actor.user_id, actor.tenant_id
     model_id = request.model_id if request.model_id is not None else conversation.get("selected_model_id")
@@ -201,6 +230,9 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
                                  if item["code"] == "KNOWLEDGE_SCOPE_ITEM_UNAVAILABLE"})
                 if denied:
                     raise ValidationError(f"Some selected knowledge bases are unavailable or inaccessible: {', '.join(denied)}.")
+    if request.model_parameter_preferences:
+        agent = None if workbench is not None else search_agent_info_by_agent_id(request.agent_id, tenant, version)
+        _validate_explicit_preferences(request.model_parameter_preferences, tenant, agent=agent)
     metadata, metadata_version = _metadata(request, conversation, policy=policy, northbound=northbound)
     scope = PreparedConversationScope(
         **reference.model_dump(), automation_proposal_only=True if confirmation or request.entrypoint == "automation" else None,

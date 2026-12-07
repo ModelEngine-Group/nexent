@@ -138,6 +138,7 @@ def compile_portable_tool_records(
             class_name=class_name, name=name, description=record.get("description"),
             description_zh=record.get("description_zh"), inputs=record.get("inputs"),
             output_type=record.get("output_type"), params=parameters, source=source, usage=record.get("usage"),
+            origin_name=record.get("origin_name") if source == "mcp" else None,
         )
         if effective_override and source == "mcp":
             tool.metadata = {MCP_ARGUMENT_OVERRIDES: effective_override}

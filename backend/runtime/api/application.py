@@ -6,6 +6,7 @@ import time
 from contextlib import asynccontextmanager
 
 from backend.http.server.app_factory import create_app
+from runtime.agentos.automation_completion import recover_pending_manual_projections
 from runtime.agentos.memory import create_memory_store_router
 from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.api.agent_stop import router as agent_stop_router
@@ -118,14 +119,16 @@ async def runtime_lifespan(_app):
         )
         recovery = asyncio.create_task(recover_pending_turns(), name="prepared-public-turn-recovery")
         memory_recovery = asyncio.create_task(recover_memory_jobs(), name="prepared-memory-recovery")
+        automation_recovery = asyncio.create_task(recover_pending_manual_projections(), name="manual-automation-recovery")
         reconciler = asyncio.create_task(watch_executions(runtime_thread_manager))
         try:
             yield
         finally:
             recovery.cancel()
             memory_recovery.cancel()
+            automation_recovery.cancel()
             reconciler.cancel()
-            await asyncio.gather(recovery, memory_recovery, reconciler, return_exceptions=True)
+            await asyncio.gather(recovery, memory_recovery, automation_recovery, reconciler, return_exceptions=True)
     finally:
         shutdown_deadline = time.monotonic() + RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
 

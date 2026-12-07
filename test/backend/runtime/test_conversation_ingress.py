@@ -24,9 +24,11 @@ from contracts.agentos import (
     WorkbenchDebugSkillLookup,
 )
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError, RuntimeServiceUnavailableError
+from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_admission_state import SavedUserTurn
 from runtime.agentos import conversation_ingress, conversation_preparation
+from test.backend.services.model_profile_helpers import canonical_record, legacy_record
 
 ACTOR = ServicePrincipal("owner", "tenant")
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
@@ -120,6 +122,50 @@ async def test_runtime_retry_stages_original_user_and_returns_its_message_header
     response = await conversation_ingress.open_staged_conversation(staged, ACTOR)
     assert response.headers["X-User-Message-Id"] == "23"
     assert response.headers["X-User-Message-Index"] == "0"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("temperature", [-1, 0.4])
+async def test_first_turn_validates_unselected_model_preferences_before_staging(mocker, temperature):
+    preparation = conversation_preparation
+    request = AgentRequest(
+        agent_id=7, query="hello", model_id=11,
+        model_parameter_preferences={"11": {"temperature": 0.55}, "12": {"temperature": temperature}},
+    )
+    payload = CompatibilityConversationRun(request=request.model_dump(mode="json"), claimed_run_id=REFERENCE.run_id)
+
+    async def inline(_task, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    records = {model_id: canonical_record(legacy_record(model_id=model_id)) for model_id in (11, 12)}
+    profiles = {model_id: create_model_config_from_record(row).resolved_profile for model_id, row in records.items()}
+    get_profile = mocker.patch.object(
+        preparation, "get_resolved_model_record", side_effect=lambda model_id, *_args, **_kwargs: profiles[model_id],
+    )
+    mocker.patch.object(preparation, "get_model_by_model_id", side_effect=lambda model_id, tenant_id: records[model_id])
+    mocker.patch.object(preparation, "_io", side_effect=inline)
+    mocker.patch.object(preparation.store, "allocate_conversation_id", return_value=REFERENCE.conversation_id)
+    mocker.patch.object(preparation, "resolve_root_version", return_value=2)
+    mocker.patch.object(preparation, "search_agent_info_by_agent_id", return_value={"model_ids": [11, 12]})
+    mocker.patch.object(preparation, "build_evaluation_input", return_value=SNAPSHOT.input)
+    compile_snapshot = mocker.patch.object(preparation, "compile_native_conversation_snapshot", return_value=SNAPSHOT)
+    mocker.patch.object(preparation, "prepare_runtime_monitoring_catalog", return_value=None)
+    mocker.patch.object(preparation, "prepare_snapshot_memory", return_value=SNAPSHOT)
+    mocker.patch.object(preparation, "_turn_record", return_value=({"query": "hello"}, []))
+    cleanup = mocker.patch.object(preparation, "set_conversation_admission")
+    stage = mocker.patch.object(preparation.store, "stage_turn")
+
+    if temperature < 0:
+        with pytest.raises(HTTPException) as exc:
+            await preparation._stage_claimed(payload, request, ACTOR)
+        assert (exc.value.status_code, exc.value.detail) == (422, {"code": "model_controls_invalid"})
+        stage.assert_not_called()
+        compile_snapshot.assert_not_called()
+        cleanup.assert_called_once()
+    else:
+        await preparation._stage_claimed(payload, request, ACTOR)
+        assert stage.call_args.kwargs["model_parameter_preferences"] == request.model_parameter_preferences
+    assert [call.args[:2] for call in get_profile.call_args_list] == [(11, "tenant"), (12, "tenant")]
 
 
 @pytest.mark.asyncio

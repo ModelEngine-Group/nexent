@@ -184,6 +184,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     )
 
     memory_events = []
+    automation_events = []
 
     async def recover_memory_jobs():
         memory_events.append("started")
@@ -192,9 +193,20 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         finally:
             memory_events.append("stopped")
 
+    async def recover_pending_manual_projections():
+        automation_events.append("started")
+        try:
+            await asyncio.Future()
+        finally:
+            automation_events.append("stopped")
+
     monkeypatch.setitem(
         sys.modules, "runtime.agentos.memory_completion",
         _module("runtime.agentos.memory_completion", recover_memory_jobs=recover_memory_jobs),
+    )
+    monkeypatch.setitem(
+        sys.modules, "runtime.agentos.automation_completion",
+        _module("runtime.agentos.automation_completion", recover_pending_manual_projections=recover_pending_manual_projections),
     )
     monkeypatch.setitem(
         sys.modules, "runtime.agentos.conversation_projection",
@@ -234,11 +246,13 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         async with application.runtime_lifespan(application.app):
             await asyncio.sleep(0)
             assert memory_events == ["started"]
+            assert automation_events == ["started"]
 
     asyncio.run(exercise())
 
     assert manager.started
     assert memory_events == ["started", "stopped"]
+    assert automation_events == ["started", "stopped"]
     set_default.assert_called_once_with(manager)
     runtime_state.set_thread_manager.assert_called_once_with(manager)
     start_configuration.assert_awaited_once()
