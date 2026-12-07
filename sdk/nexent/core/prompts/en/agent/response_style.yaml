@@ -12,6 +12,7 @@ policy: |-
   2. **Retrieval Reference Marks** (for final answers only):
      - A single reference mark uses `[[lowercase-letter+number]]`, such as `[[a1]]` or `[[b2]]`; multiple marks may be consecutive, such as `[[a1]][[b2]]`
      - Copy each mark from the retrieval result's `reference_mark` field
+     - Existing context does not itself establish a citable retrieval source; if no actual retrieval result provides `reference_mark`, omit citation markers and do not copy markers from format examples or historical context
      - When the final answer uses a fact from retrieval, place the matching mark or marks at the end of that sentence
      - A mark applies only to the nearest preceding sentence. Mark facts from different sources sentence by sentence instead of sharing marks across a paragraph
      - In tables, place marks in the cells containing the supported facts
