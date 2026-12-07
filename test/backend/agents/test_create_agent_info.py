@@ -1318,7 +1318,9 @@ class TestCreateToolConfigList:
                 output_type="string",
                 params={"param1": "value1"},
                 source="local",
-                usage=None
+                usage=None,
+                # Raw wire name for lazy MCP invocation; absent for local tools.
+                origin_name=None
             )
 
     @pytest.mark.asyncio
@@ -4639,6 +4641,51 @@ def test_runtime_mcp_endpoint_materializes_static_headers_from_its_record(suffix
 def test_runtime_rejects_unavailable_bound_mcp_server(records):
     with pytest.raises(LookupError, match="MCP server is not available"):
         mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
+
+
+@pytest.mark.parametrize(("records", "usage", "match"), [
+    (
+        [
+            {"mcp_id": 7, "mcp_name": "fixture", "mcp_server": "https://fixture.invalid/mcp",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+            {"mcp_id": 9, "mcp_name": "fixture-clone", "mcp_server": "https://fixture.invalid/mcp",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+        ],
+        "fixture",
+        r"'fixture-clone' \(id 9\)",
+    ),
+    (
+        [
+            {"mcp_id": 7, "mcp_name": "fixture", "mcp_server": "",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+        ],
+        "fixture",
+        "without a server URL",
+    ),
+])
+def test_runtime_reports_self_describing_mcp_endpoint_ambiguity(records, usage, match):
+    # Regression: the ambiguity guard used to raise a bare "Ambiguous MCP
+    # endpoint" ValueError; each failure mode now names the offending
+    # registration so operators can locate and delete the duplicate record.
+    with pytest.raises(ValueError, match=match) as excinfo:
+        mcp_execution.select_mcp_server(records, usage, "tenant-a")
+    # The guard re-runs when the Runtime re-resolves prepared runs, so the
+    # message lands verbatim in run-failure logs: it must not carry server
+    # URLs, whose query parameters may embed credentials.
+    assert "fixture.invalid" not in str(excinfo.value)
+
+
+def test_runtime_rejects_third_party_registration_pointing_at_local_endpoint(monkeypatch):
+    monkeypatch.setattr(mcp_execution.environment, "LOCAL_MCP_SERVER", "http://local-mcp.invalid")
+    records = [{
+        "mcp_id": 7, "mcp_name": "fixture",
+        "mcp_server": mcp_execution.get_tenant_local_mcp_server("tenant-a"),
+        "enabled": True, "authorization_token": None, "custom_headers": None,
+    }]
+
+    with pytest.raises(ValueError, match="points at the local MCP endpoint") as excinfo:
+        mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
+    assert "local-mcp.invalid" not in str(excinfo.value)
 
 
 class TestJoinMinioFileDescriptionToQuery:
