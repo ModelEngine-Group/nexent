@@ -110,6 +110,13 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         ("runtime.model.service", "ModelService"),
         ("runtime.agentos.middleware", "AgentOSMiddleware"),
         ("runtime.agentos.debug", "stop_agentos_debug"),
+        ("runtime.api.agent_stop", "router"),
+        ("runtime.api.agent_automation", "router"),
+        ("runtime.api.conversation_run", "router"),
+        ("runtime.api.creator_ingress", "router"),
+        ("runtime.api.evaluation_trial", "router"),
+        ("runtime.api.northbound_a2a", "router"),
+        ("runtime.api.northbound_chat", "router"),
         ("runtime.api.voice.streaming", "voice_runtime_router"),
         ("runtime.api.sandbox", "router"),
         ("infrastructure.model_adapter", "get_adapter_from_config"),
@@ -180,6 +187,35 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         ),
     )
 
+    memory_events = []
+    automation_events = []
+
+    async def recover_memory_jobs():
+        memory_events.append("started")
+        try:
+            await asyncio.Future()
+        finally:
+            memory_events.append("stopped")
+
+    async def recover_pending_manual_projections():
+        automation_events.append("started")
+        try:
+            await asyncio.Future()
+        finally:
+            automation_events.append("stopped")
+
+    monkeypatch.setitem(
+        sys.modules, "runtime.agentos.memory_completion",
+        _module("runtime.agentos.memory_completion", recover_memory_jobs=recover_memory_jobs),
+    )
+    monkeypatch.setitem(
+        sys.modules, "runtime.agentos.automation_completion",
+        _module("runtime.agentos.automation_completion", recover_pending_manual_projections=recover_pending_manual_projections),
+    )
+    monkeypatch.setitem(
+        sys.modules, "runtime.agentos.conversation_projection",
+        _module("runtime.agentos.conversation_projection", recover_pending_turns=AsyncMock()),
+    )
     recover = MagicMock()
     watch = AsyncMock()
     monkeypatch.setitem(
@@ -219,16 +255,24 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
                 ("control-io", "sandbox-owner-startup"),
                 ("control-io", "agent-core-warmup"),
             ]
+            await asyncio.sleep(0)
+            assert memory_events == ["started"]
+            assert automation_events == ["started"]
 
     if warmup_fails:
         with pytest.raises(ImportError, match="missing native dependency"):
             asyncio.run(exercise())
         warmup.assert_called_once_with(core)
+        application.recover_pending_turns.assert_not_called()
         watch.assert_not_called()
     else:
         asyncio.run(exercise())
+        application.recover_pending_turns.assert_awaited_once()
 
     assert manager.started
+    expected_recovery_events = [] if warmup_fails else ["started", "stopped"]
+    assert memory_events == expected_recovery_events
+    assert automation_events == expected_recovery_events
     set_default.assert_called_once_with(manager)
     runtime_state.set_thread_manager.assert_called_once_with(manager)
     start_configuration.assert_awaited_once()

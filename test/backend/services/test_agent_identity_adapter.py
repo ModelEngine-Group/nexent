@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 from types import SimpleNamespace
 
-from management.services.automation import agent_identity as agent_identity_adapter
+from infrastructure.rdb import automation_agent_identity as agent_identity_adapter
 
 
 def _stub_session(monkeypatch, rows):

@@ -8,14 +8,14 @@ Includes external agent discovery, server agent registration, and task managemen
 from management.utils.a2a import (
     _configured_security_scheme_ids,
     _extract_base_url,
-    _extract_primary_interface,
+    _extract_primary_interface as _extract_primary_interface,
     _extract_protocol_type,
     _find_interface_by_protocol_type,
     _generate_endpoint_id,
     _generate_message_id,
     _generate_task_id,
-    _get_interface_by_protocol,
-    _get_protocol_binding_mapping,
+    _get_interface_by_protocol as _get_interface_by_protocol,
+    _get_protocol_binding_mapping as _get_protocol_binding_mapping,
     _make_default_interfaces,
 )
 from contracts.constants.constants import DEFAULT_CACHE_TTL_HOURS, PROTOCOL_GRPC, PROTOCOL_HTTP_JSON, PROTOCOL_JSONRPC
@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from contracts.errors.exceptions import AgentNotFoundError
+from infrastructure.rdb.a2a_task_records import finish_task_in_session
 from infrastructure.rdb.a2a_execution_records import active_external_agent_filters
 from management.db.models import (
     AgentInfo,
@@ -1408,6 +1409,11 @@ def update_task_state(task_id: str, task_state: str, result_data: Optional[Dict[
             task.completed_at = now
 
         return True
+
+
+def finish_task(task_id: str, endpoint_id: str, tenant_id: str, user_id: str, text: str, *, failed: bool) -> bool:
+    with _get_db_session() as session:
+        return finish_task_in_session(session, task_id, endpoint_id, tenant_id, user_id, text, failed=failed)
 
 
 def fail_active_tasks_on_startup() -> int:

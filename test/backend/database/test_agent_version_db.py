@@ -447,10 +447,7 @@ def test_query_current_version_no_found(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    # Mock the functions directly in the imported module
-    # This is needed because agent_version_db imports get_db_session and as_dict at module level
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
+    monkeypatch.setattr("infrastructure.rdb.agent_snapshot_records.get_db_session", lambda: mock_ctx)
 
     result = query_current_version_no(agent_id=1, tenant_id="tenant1")
 
@@ -468,10 +465,7 @@ def test_query_current_version_no_not_found(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    # Mock the functions directly in the imported module
-    # This is needed because agent_version_db imports get_db_session and as_dict at module level
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
+    monkeypatch.setattr("infrastructure.rdb.agent_snapshot_records.get_db_session", lambda: mock_ctx)
 
     result = query_current_version_no(agent_id=999, tenant_id="tenant1")
 

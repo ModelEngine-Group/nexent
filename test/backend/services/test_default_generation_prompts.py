@@ -5,6 +5,7 @@
 import pytest
 
 from contracts import agent as model
+from infrastructure import agent_prompt_catalog
 from management.db.models import AgentInfo, TableBase
 from management.services.agent import naming, prompt
 
@@ -25,7 +26,7 @@ def test_unknown_language_uses_chinese_defaults(language):
 
 def test_default_generation_keeps_string_fields_without_mutating_resource(mocker):
     raw = {"DUTY_SYSTEM_PROMPT": "Duty", "USER_PROMPT": "Task", "metadata": {"version": 1}}
-    load = mocker.patch.object(prompt, "load_generation_template", return_value=raw)
+    load = mocker.patch.object(agent_prompt_catalog, "load_generation_template", return_value=raw)
 
     assert prompt.load_default_generation_prompt("en") == {"duty_system_prompt": "Duty", "user_prompt": "Task"}
     load.assert_called_once_with("en")
@@ -34,7 +35,7 @@ def test_default_generation_keeps_string_fields_without_mutating_resource(mocker
 
 
 def test_missing_default_resource_is_reported(mocker):
-    mocker.patch.object(prompt, "load_generation_template", side_effect=FileNotFoundError("missing default resource"))
+    mocker.patch.object(agent_prompt_catalog, "load_generation_template", side_effect=FileNotFoundError("missing default resource"))
 
     with pytest.raises(FileNotFoundError, match="missing default resource"):
         prompt.load_default_generation_prompt("zh")

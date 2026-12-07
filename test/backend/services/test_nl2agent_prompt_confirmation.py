@@ -30,16 +30,16 @@ def fixture(mocker):
     async def snapshot(_scope):
         return {"prompt": draft["prompt"], "bindings": prompts.revision(facts)}
 
-    def save(*, agent_id, tenant_id, fields, expected_fields):
-        if draft["prompt"] != expected_fields["prompt"]:
+    def save(*, agent_id, tenant_id, user_id, value, expected):
+        if draft["prompt"] != expected:
             return 0
-        draft.update({key: value for key, value in fields.items() if key != "updated_by"})
+        draft["prompt"] = value
         return 1
 
     mocker.patch.object(prompts, "read_resource_state", side_effect=read)
     mocker.patch.object(prompts, "update_resource_state", side_effect=update)
     mocker.patch.object(prompts, "snapshot", side_effect=snapshot)
-    writer = mocker.patch.object(prompts, "update_agent_draft_fields", side_effect=save)
+    writer = mocker.patch.object(prompts, "write_creator_prompt", side_effect=save)
     async def blocking(_name, fn, *args, **kwargs):
         return await _call(fn, args, kwargs)
     mocker.patch.object(prompts, "run_blocking", new=blocking)

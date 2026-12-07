@@ -799,7 +799,13 @@ def test_create_tool_mcp_branch_applies_citation_wrapper():
         inputs={"query": {}},
         forward=lambda query: json.dumps(RAG_RESULTS),
     )
-    agent.mcp_tool_collection = SimpleNamespace(tools=[template])
+
+    def create_lazy_tool(tool_config):
+        # Lazy MCP collections build a fresh tool from the cached schema per
+        # create_tool call; runs never share tool instances.
+        return SimpleNamespace(name=template.name, inputs=dict(template.inputs), forward=template.forward)
+
+    agent.mcp_tool_collection = SimpleNamespace(create_tool=create_lazy_tool)
     config = ToolConfig(
         class_name="rag_search", name="rag_search", description="RAG search",
         inputs="{}", output_type="string", params={}, source="mcp", metadata={},
@@ -825,7 +831,13 @@ def test_create_tool_mcp_branch_wires_metadata_image_url_builder():
         inputs={"query": {}},
         forward=lambda query: json.dumps([IMAGE_CHUNK]),
     )
-    agent.mcp_tool_collection = SimpleNamespace(tools=[template])
+
+    def create_lazy_tool(tool_config):
+        # Lazy MCP collections build a fresh tool from the cached schema per
+        # create_tool call; runs never share tool instances.
+        return SimpleNamespace(name=template.name, inputs=dict(template.inputs), forward=template.forward)
+
+    agent.mcp_tool_collection = SimpleNamespace(create_tool=create_lazy_tool)
     config = ToolConfig(
         class_name="rag_search", name="rag_search", description="RAG search",
         inputs="{}", output_type="string", params={}, source="mcp",

@@ -10372,14 +10372,10 @@ def test_transform_skill_files_to_standard_format_missing_fields():
 
 def test_safe_agent_stream_error_chunk():
     """_safe_agent_stream_error_chunk should return sanitized error message."""
-    from management.services.agent.stream import (
-        safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
-    )
-    from management.services.agent.stream import (
-        SAFE_AGENT_STREAM_ERROR_MESSAGE,
-    )
+    from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
+    from infrastructure.agent_output.stream import safe_agent_stream_error_chunk
 
-    result = _safe_agent_stream_error_chunk()
+    result = safe_agent_stream_error_chunk()
     assert SAFE_AGENT_STREAM_ERROR_MESSAGE in result
     assert "data:" in result
     assert "\n\n" in result
@@ -10929,12 +10925,10 @@ def test_extract_json_objects_from_text_empty_after_parse():
 # Test for _safe_agent_stream_error_chunk
 def test_safe_agent_stream_error_chunk_format():
     """_safe_agent_stream_error_chunk should return properly formatted SSE error."""
-    from management.services.agent.stream import (
-        safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
-        SAFE_AGENT_STREAM_ERROR_MESSAGE,
-    )
+    from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
+    from infrastructure.agent_output.stream import safe_agent_stream_error_chunk
 
-    result = _safe_agent_stream_error_chunk()
+    result = safe_agent_stream_error_chunk()
 
     # Should be formatted as SSE data
     assert result.startswith("data: ")
@@ -13072,7 +13066,7 @@ def test_inject_user_timezone_time_with_valid_timezone():
 
     request = MagicMock()
     request.headers = {"x-user-timezone": "Asia/Shanghai"}
-    with patch("management.services.agent.context.ZoneInfo", return_value=timezone.utc):
+    with patch("infrastructure.agent_context_inputs.ZoneInfo", return_value=timezone.utc):
         result = prepend_current_time(
             "What time is it?", request.headers.get("x-user-timezone")
         )

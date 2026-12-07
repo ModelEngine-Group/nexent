@@ -3,18 +3,31 @@
 
 from contextlib import nullcontext
 
-from sqlalchemy import select, text, tuple_
-
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from sqlalchemy import select, text, tuple_
+from sqlalchemy.orm import aliased
+
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.rdb.account_access import get_user_role_by_tenant, query_group_ids_by_user_in_tenant
+from infrastructure.rdb.account_access import (
+    get_user_role_by_tenant,
+    query_group_ids_by_user_in_tenant,
+)
+from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.rdb.mcp_execution_records import ToolInfo, ToolInstance
-from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
+from infrastructure.rdb.orm import as_dict
+from infrastructure.rdb.skill_execution_records import (
+    SkillInfo,
+    SkillInstance,
+    SkillToolRelation,
+)
 from infrastructure.skill_execution import merge_skill_tool_parameters
-from infrastructure.workbench_skill_execution import can_view_skill, resolve_skill_config, select_workbench_skill_ids
-
+from infrastructure.workbench_skill_execution import (
+    can_view_skill,
+    resolve_skill_config,
+    select_workbench_skill_ids,
+)
 
 _PUBLISHED_WORKBENCH = text("""
     SELECT 1 FROM nexent.ag_tenant_agent_t
@@ -24,17 +37,52 @@ _PUBLISHED_WORKBENCH = text("""
 """)
 
 
+def read_published_workbench_main() -> dict | None:
+    """Read the platform release named by the draft's current version pointer in one query."""
+    draft, published = aliased(AgentInfo), aliased(AgentInfo)
+    statement = select(published).join(draft, draft.agent_id == published.agent_id).where(
+        draft.tenant_id == ASSET_OWNER_TENANT_ID, draft.system_key == "workbench_main",
+        draft.agent_origin == "SYSTEM", draft.version_no == 0, draft.delete_flag == "N",
+        draft.enabled.is_not(False),
+        published.tenant_id == ASSET_OWNER_TENANT_ID, published.system_key == draft.system_key,
+        published.agent_origin == "SYSTEM", published.version_no == draft.current_version_no,
+        published.version_no > 0, published.delete_flag == "N", published.enabled.is_not(False),
+    )
+    with get_db_session() as session:
+        row = session.scalar(statement)
+        return as_dict(row) if row is not None else None
+
+
+def read_workbench_tool_definitions(tool_ids: list[int], tenant_id: str) -> list[dict]:
+    """Read current definitions only for this tenant and the platform catalog."""
+    tool = ToolInfo
+    with get_db_session() as session:
+        rows = session.scalars(select(tool).where(
+            tool.tool_id.in_(tool_ids), tool.author.in_((tenant_id, ASSET_OWNER_TENANT_ID)),
+            tool.delete_flag == "N", tool.is_available.is_(True),
+        ))
+        return [as_dict(row) for row in rows]
+
+
 def read_workbench_skill_rows(
     agent_id: int, agent_version: int, actor: ServicePrincipal, mounts: dict[int, dict], ids: set[int] | None = None,
 ) -> dict[int, dict]:
     """Recompute the root Skill configuration for the exact signed Workbench revision."""
+    return resolve_workbench_skill_rows(agent_id, agent_version, actor, mounts, expected_ids=ids) or {}
+
+
+def resolve_workbench_skill_rows(
+    agent_id: int, agent_version: int, actor: ServicePrincipal, mounts: dict[int, dict], *,
+    expected_ids: set[int] | None = None,
+) -> dict[int, dict] | None:
+    """Resolve an authorized plan, distinguishing an empty selection from a denied mount."""
     with get_db_session() as session:
         if not tenant_membership_matches(session, actor.user_id, actor.tenant_id):
-            return {}
+            return None
         if session.scalar(_PUBLISHED_WORKBENCH, {
             "agent_id": agent_id, "version_no": agent_version, "owner": ASSET_OWNER_TENANT_ID,
         }) is None:
-            return {}
+            return None
         published = {}
         for skill_id, values in session.execute(select(SkillInstance.skill_id, SkillInstance.config_values).where(
             SkillInstance.agent_id == agent_id, SkillInstance.version_no == agent_version,
@@ -42,7 +90,7 @@ def read_workbench_skill_rows(
             SkillInstance.delete_flag != "Y",
         )):
             if skill_id in published:
-                return {}
+                return None
             published[skill_id] = values or {}
         owners = {skill_id: actor.tenant_id for skill_id in mounts}
         owners.update(dict.fromkeys(published, ASSET_OWNER_TENANT_ID))
@@ -52,7 +100,7 @@ def read_workbench_skill_rows(
             tuple_(SkillInfo.skill_id, SkillInfo.tenant_id).in_(list(owners.items())), SkillInfo.delete_flag != "Y",
         ))}
         if catalog.keys() != owners.keys():
-            return {}
+            return None
 
         tenant_mount_ids = mounts.keys() - published.keys()
         if tenant_mount_ids:
@@ -67,12 +115,12 @@ def read_workbench_skill_rows(
                            "ingroup_permission": skill.ingroup_permission},
                     user_id=actor.user_id, user_role=role, user_group_ids=groups,
                 ):
-                    return {}
+                    return None
 
         names = {skill_id: catalog[skill_id].skill_name for skill_id in dict.fromkeys([*published, *mounts])}
         selected = select_workbench_skill_ids(names, mounts)
-        if ids is not None and ids != set(selected):
-            return {}
+        if expected_ids is not None and expected_ids != set(selected):
+            return None
         dependencies = {skill_id: [] for skill_id in selected}
         for skill_id, tool_id in session.execute(select(SkillToolRelation.skill_id, SkillToolRelation.tool_id).where(
             SkillToolRelation.skill_id.in_(selected), SkillToolRelation.delete_flag != "Y",
