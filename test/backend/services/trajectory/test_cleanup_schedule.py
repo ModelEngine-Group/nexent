@@ -21,7 +21,7 @@ def repository(mocker):
     return mocker.patch.object(schedule, "CleanupScheduleRepository").return_value
 
 
-@pytest.mark.parametrize("value", [1, 7, 30])
+@pytest.mark.parametrize("value", [1, 30, 31, 365])
 def test_schedule_accepts_days_and_persists_actual_actor(repository, value):
     actor = Actor("operator", "tenant", "SU")
     request = CleanupScheduleRequest(enabled=True, retention_days=value)
@@ -32,7 +32,7 @@ def test_schedule_accepts_days_and_persists_actual_actor(repository, value):
     assert result["retention_days"] == value
 
 
-@pytest.mark.parametrize("value", [31, 0, -1, 3650, 1.5, "7", True, None])
+@pytest.mark.parametrize("value", [366, 0, -1, 3650, 1.5, "7", True, None])
 def test_schedule_rejects_non_integer_and_out_of_bounds_values(value):
     with pytest.raises(ValidationError):
         CleanupScheduleRequest(enabled=True, retention_days=value)
@@ -65,15 +65,16 @@ def test_revoked_su_cannot_change_schedule(repository):
     repository.save.assert_not_called()
 
 
-def test_schedule_reads_default_and_tenant_override(repository, mocker):
+@pytest.mark.parametrize("configured,expected", [(30, 30), (90, 90), (3650, 365)])
+def test_schedule_reads_default_and_tenant_override(repository, mocker, configured, expected):
     mocker.patch.object(schedule.config, "TRAJECTORY_CLEANUP_ENABLED", False)
-    mocker.patch.object(schedule.config, "TRAJECTORY_RETENTION_DAYS", 90)
+    mocker.patch.object(schedule.config, "TRAJECTORY_RETENTION_DAYS", configured)
     repository.read.return_value = None
     actor = Actor("operator", "tenant", "SU")
     assert schedule.read_schedule(actor) == {
         "tenant_id": "tenant",
         "enabled": False,
-        "retention_days": 30,
+        "retention_days": expected,
         "cleanup_time": "00:00",
         "timezone": "Asia/Shanghai",
     }

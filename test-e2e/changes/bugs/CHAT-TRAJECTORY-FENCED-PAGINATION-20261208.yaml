@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-FENCED-PAGINATION-20261208
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-FENCED-PAGINATION-20261208
+  title: 保留模型轨迹分页预览中代码围栏的语义
+  description: 模型节点正文的代码围栏跨越展示页预算时，续页保留围栏内的字面文本，闭合后恢复 Markdown 排版。
+  observed_behavior: 续页会把代码中的标题识别为真实标题，也可能把原文的闭合围栏当作起始围栏，吞掉此后的标题。
+  expected_behavior: 代码块中类似标题或表格的字符在分页后仍为代码；闭合围栏后的标题正常显示。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: 现有首屏和续读旅程仅验证跨 HTTP 分块的表格行，未检查预览翻页后的围栏语义。PR 审查发现该问题。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-PROGRESSIVE-TABLE-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 反引号及波浪号围栏跨页时保留代码字面字符，闭合后恢复标题语义；已读页面切换不重复请求。
+    - 无序列表、有序列表和引用内的围栏可以跨页；显式闭合或容器结束后，后续标题正常显示。
+    reason: React 组件测试覆盖不同围栏与表格语法的组合，浏览器旅程验证用户实际续读、前后翻页和已读块复用。
+    test_selectors:
+    - frontend/tests/component/trajectoryProgressiveTable.test.tsx
+  notes: >-
+    D4 由可观测性负责，既有用例的浏览器路由、登录 cookie 和合成正文自包含，
+    不需要共享准备资源。用例清理移除路由和 cookie，保留原分块读数与零写入检查。

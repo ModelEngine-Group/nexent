@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Business-database adapter for trusted trajectory capture and deletion checks."""
+"""Business-database adapter for trusted trajectory capture."""
 
 from contextlib import contextmanager
 
@@ -77,10 +77,6 @@ class CaptureCatalog:
             .first()
             is None
         )
-
-    def conversation_deleted(self, conversation_id, owner):
-        with _session() as session:
-            return self._conversation_deleted(session, conversation_id, owner)
 
     def source_messages(
         self, tenant_id, user_id, conversation_id, *, upper=None, limit=10_000

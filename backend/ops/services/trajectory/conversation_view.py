@@ -46,7 +46,7 @@ def project(
     latest_execution=None,
     execution_count=None,
 ):
-    executions, ttfts, durations, read_ids = [], [], [], []
+    executions, ttfts, durations = [], [], []
     matched_count = 0
     execution_filters = {
         key: value for key, value in filters.items() if key != "status"
@@ -59,7 +59,6 @@ def project(
             nodes, root, coverage = service.load(
                 actor, row, run["trajectory_id"], budget
             )
-            read_ids.append(run["trajectory_id"])
         item = row_factory(service, row, meta, run, nodes, root, coverage)
         executions.append(item)
         if matches(item, nodes, execution_filters):
@@ -130,10 +129,10 @@ def project(
         latest["status"] = None
     state = latest["status"] or latest["availability"]
     if filters.get("status") and filters["status"] != state:
-        return None, [], [], read_ids
+        return None, [], []
     # Missing archives only match predicates proven by their retained metadata.
     if not matched_count and not matches(latest, [], execution_filters):
-        return None, [], [], read_ids
+        return None, [], []
     reasons = list(service.coverage(meta).get("reasons", []))
     for execution in executions:
         reasons.extend(execution["coverage"].get("reasons", []))
@@ -171,4 +170,4 @@ def project(
             "scope": "conversation",
         },
     )
-    return latest, durations, ttfts, read_ids
+    return latest, durations, ttfts

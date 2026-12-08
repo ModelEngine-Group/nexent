@@ -146,7 +146,7 @@ def records(
     )
     names = service.catalog.names(tenants)
     result, ttfts, durations = [], [], []
-    validations, read_ids, conversation_durations = [], set(), []
+    validations, conversation_durations = [], []
     for candidate in candidates:
         budget.check(nodes=1)
         if candidate["tenant_id"] not in tenants:
@@ -176,7 +176,7 @@ def records(
                 manifest.get("source_coverage_verified") is True
                 and manifest.get("latest_source_captured") is False
             )
-            item, samples, model_samples, loaded = project(
+            item, samples, model_samples = project(
                 service,
                 actor,
                 row,
@@ -190,7 +190,6 @@ def records(
                 latest_execution=manifest.get("latest_execution"),
                 execution_count=manifest.get("next_turn_no", len(runs) + 1) - 1,
             )
-            read_ids.update(loaded)
             if item is not None:
                 result.append(item)
                 durations.extend(samples)
@@ -264,25 +263,12 @@ def records(
             if _matches(placeholder, [], filters):
                 result.append(placeholder)
         validations.append((row, manifest.get("cleanup_version", 0)))
-    # Revalidate every owner and expiry before emitting a previously assembled aggregate.
-    now = service.archive.store.clock()
-    result_ids = (
-        read_ids
-        if view == "conversation"
-        else {item["trajectory_id"] for item in result if item["trajectory_id"]}
-    )
+    # Revalidate ownership and detect cleanup that ran while assembling the result.
     for row, cleanup in validations:
         service.recheck(actor, row)
         meta = service.archive.manifest(row)
         if (meta or {}).get("cleanup_version", 0) != cleanup:
             raise QueryError("snapshot_reset", 409)
-        for run in (meta or {}).get("runs", []):
-            if (
-                run.get("expires_at")
-                and parse_time(run["expires_at"]) <= now
-                and run["trajectory_id"] in result_ids
-            ):
-                raise QueryError("snapshot_reset", 409)
         budget.check()
 
     agent_ids = {str(item["root_agent_id"]) for item in result if item["root_agent_id"]}

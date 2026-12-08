@@ -61,12 +61,28 @@ def test_invalid_store_configuration_does_not_create_root(tmp_path, kwargs, erro
     assert not root.exists()
 
 
-def test_notification_failure_does_not_change_durable_publication(store, identity):
-    store.on_publish = Mock(side_effect=RuntimeError("worker unavailable"))
+@pytest.mark.parametrize("recover", [False, True])
+def test_notification_failure_does_not_change_durable_publication(store, identity, recover):
+    def unavailable(owner, run_id):
+        with store._session(owner, blocking=False) as directory:
+            manifest = directory.read_json("meta.json")
+            run = store._run(manifest, run_id)
+            assert manifest["publication_no"] == run["publication_no"] == 1
+            assert run["capture_state"] == ("incomplete" if recover else "ready")
+        observed.append(run_id)
+        raise RuntimeError("worker unavailable")
+
+    observed = []
+    store.on_publish = Mock(side_effect=unavailable)
     with fixtures.start(store, identity) as writer:
-        writer.finish("completed")
+        run_id = writer.trajectory_id
+        if not recover:
+            writer.finish("completed")
+    if recover:
+        store.recover(identity, run_id)
     assert store.manifest(identity)["publication_no"] == 1
-    store.on_publish.assert_called_once_with(identity)
+    assert observed == [run_id]
+    store.on_publish.assert_called_once_with(identity, run_id)
 
 
 def test_reconcile_removes_temporary_and_empty_orphans_but_preserves_locked_and_nonempty(

@@ -106,11 +106,12 @@ export class BodyCache {
     this.entries.set(key, value);
     return value.text;
   }
-  set(key: string, text: string): boolean {
-    const size = Math.max(
-      text.length * 2,
-      new TextEncoder().encode(text).length
-    );
+  set(
+    key: string,
+    text: string,
+    utf8Bytes = new TextEncoder().encode(text).length
+  ): boolean {
+    const size = Math.max(text.length * 2, utf8Bytes);
     if (size > this.limit) return false;
     const old = this.entries.get(key);
     if (old) {

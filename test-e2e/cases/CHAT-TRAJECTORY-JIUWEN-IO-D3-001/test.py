@@ -8,7 +8,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from time import time_ns
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from jiuwen_bridge_fixture import provider as tool_provider
@@ -22,6 +24,7 @@ from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFil
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.orchestration.entry import agent_run
+from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, SandboxScope
 from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
 from nexent.core.utils.observer import MessageObserver
 from nexent.monitor import (
@@ -64,7 +67,7 @@ def archive(tmp_path, monkeypatch):
     assert not root.exists()
 
 
-async def run(archive, url, *, tool=None, delegate=False, cancel_at=None):
+async def run(archive, url, *, tool=None, delegate=False, cancel_at=None, workspace=None):
     children = [AgentConfig(name="child", agent_core="jiuwen", agent_id=8, description="Delegate task",
                             model_name="child", tools=[], max_steps=3)] if delegate else []
     config = AgentConfig(agent_core="jiuwen", name="root", agent_id=7, description="Solve the request",
@@ -75,6 +78,10 @@ async def run(archive, url, *, tool=None, delegate=False, cancel_at=None):
     info = AgentRunInfo(query="Delegate twice and then answer" if delegate else "Compute 2 plus 3",
                         agent_config=config, model_config_list=models, history=[], observer=MessageObserver(lang="en"),
                         stop_event=Event(), conversation_id=123, user_id="owner", tenant_id="source")
+    if workspace is not None:
+        info.sandbox_config = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM)
+        info.workspace_path = str(workspace)
+        info.workspace_run_id = workspace.name
     metadata = AgentRunMetadata(agent_id=7, conversation_id=123, user_id="owner", tenant_id="source")
     output = []
 
@@ -161,12 +168,38 @@ def final_answer(info, events):
     return answer
 
 
-def test_jiuwen_root_and_local_tool(archive, monkeypatch):
+@pytest.mark.parametrize("sandbox", [False, True], ids=["local", "docker"])
+def test_jiuwen_root_and_local_tool(archive, monkeypatch, sandbox):
     calls = []
+    tool_setup = []
+    allocation, workspace_setup, releases = [], [], []
+    workspace = archive.root.parent / "workspaces" / uuid4().hex if sandbox else None
+
+    class Executor:
+        _nexent_backend = "docker"
+
+        def __call__(self, code):
+            assert "NEXENT_WORKSPACE" in code
+            workspace_setup.append(time_ns())
+
+    executor = Executor()
+
+    def acquire(*args, **kwargs):
+        allocation.append(time_ns())
+        return executor
+
+    if sandbox:
+        from nexent.core.agents.sandbox.execution import SandboxPoolManager
+
+        pool = SimpleNamespace(acquire=acquire, release=lambda owned, _: releases.append(owned))
+        monkeypatch.setattr(SandboxPoolManager, "get_instance", lambda: pool)
 
     class AddTool:
         name, description = "add", "Add two integers"
         inputs = {"a": {"type": "integer"}, "b": {"type": "integer"}}
+
+        def __init__(self):
+            tool_setup.append(time_ns())
 
         def forward(self, a, b):
             calls.append((a, b))
@@ -177,7 +210,7 @@ def test_jiuwen_root_and_local_tool(archive, monkeypatch):
 
     async def execute():
         async with tool_provider("echo_history", "native") as (base, state):
-            info, events = await run(archive, base, tool=tool)
+            info, events = await run(archive, base, tool=tool, workspace=workspace)
         assert not state["server_errors"]
         assert len(state["requests"]) == 2 and calls == [(2, 3)]
         return final_answer(info, events)
@@ -191,6 +224,33 @@ def test_jiuwen_root_and_local_tool(archive, monkeypatch):
         assert json.loads(body(client, add, "input")) == {"a": 2, "b": 3}
         assert body(client, add, "output") == "5"
         assert body(client, root, "output") == answer
+        prepare, = [node for node in nodes if node["name"] == "agent.runtime.prepare"]
+        initialize, = [node for node in nodes if node["name"] == "agent.sandbox.initialize"]
+        assert prepare["kind"] == "phase" and prepare["parent_id"] == root["id"]
+        assert root["started_at"] <= prepare["started_at"] <= prepare["finished_at"] <= initialize["started_at"]
+        manifest = json.loads(next(archive.root.rglob("meta.json")).read_bytes())
+        saved = {span["spanId"]: span for span in assert_ended_spans(archive, manifest["runs"][0]["trajectory_id"])}
+        phases = [(prepare, tool_setup)]
+        if not sandbox:
+            assert not any(node["name"] == "agent.sandbox.workspace" for node in nodes)
+            assert json.loads(body(client, initialize, "output")) == {"backend": "local", "fallback": False}
+        else:
+            work, = [node for node in nodes if node["name"] == "agent.sandbox.workspace"]
+            model = next(node for node in nodes if node["kind"] == "model")
+            assert initialize["kind"] == work["kind"] == "phase"
+            assert initialize["parent_id"] == work["parent_id"] == root["id"]
+            assert initialize["started_at"] <= initialize["finished_at"] <= work["started_at"]
+            assert work["started_at"] <= work["finished_at"] <= model["started_at"]
+            assert json.loads(body(client, initialize, "output")) == {"backend": "docker", "fallback": False}
+            phases.extend([(initialize, allocation), (work, workspace_setup)])
+            assert releases == [executor] and not workspace.exists()
+        for phase, times in phases:
+            activity, = times
+            source = saved[phase["source"]["span_id"]]
+            assert int(source["startTimeUnixNano"]) <= activity <= int(source["endTimeUnixNano"])
+            duration = next(next(iter(item["value"].values())) for item in source["attributes"]
+                            if item["key"] == "nexent.duration_ms")
+            assert phase["duration_ms"] == pytest.approx(float(duration))
 
 
 def test_jiuwen_delegated_tool_bodies(archive):
