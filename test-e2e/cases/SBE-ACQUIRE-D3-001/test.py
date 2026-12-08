@@ -4,7 +4,10 @@
 
 import logging
 import os
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, ThreadPoolExecutor
+from dataclasses import replace
+from threading import Barrier
+from time import monotonic, sleep
 from uuid import uuid4
 
 import docker
@@ -30,6 +33,7 @@ def owned_pool(monkeypatch):
             pytest.skip("The configured local Nexent sandbox fixture image is unavailable")
 
         monkeypatch.setattr(docker, "from_env", lambda: client)
+        monkeypatch.setattr(sandbox.SandboxPoolManager, "get_instance", lambda: pool)
         monkeypatch.setattr(sandbox, "SANDBOX_CONTAINER_NAME", prefix + "-system")
         monkeypatch.setattr(sandbox, "SANDBOX_SESSION_CONTAINER_PREFIX", prefix + "-session")
         # Use the test runner's local published control port and avoid shared network changes.
@@ -112,3 +116,126 @@ def test_cancelled_or_denied_docker_borrow_preserves_existing_owner(owned_pool):
             assert kernel_ids(owner) == set()
 
     assert [container.id for container in owned_containers(client, prefix)] == [owner.container.id]
+
+
+@pytest.mark.parametrize("order", ["python-first", "environment-first", "concurrent"])
+def test_python_and_direct_execution_share_the_session(owned_pool, order):
+    pool, client, image, prefix = owned_pool
+    config = sandbox.SandboxConfig(
+        level=sandbox.SandboxLevel.DOCKER, scope=sandbox.SandboxScope.SESSION, docker_image=image,
+        failure_policy="error", network_disabled=False, timeout_seconds=30,
+    )
+    session = sandbox.SandboxSession()
+    leases = []
+    kernels = []
+
+    def borrow():
+        lease = pool.acquire_environment(config, LOGGER, session=session)
+        leases.append(lease)
+        return lease
+
+    def start_kernel():
+        kernel = sandbox.build_python_executor(config, LOGGER, session=session)
+        kernels.append(kernel)
+        return kernel
+
+    gate = Barrier(2)
+
+    def start_together(action):
+        gate.wait(timeout=5)
+        return action()
+
+    try:
+        if order == "python-first":
+            kernel, lease = start_kernel(), borrow()
+        elif order == "environment-first":
+            lease = borrow()
+            assert kernel_ids(lease.connection) == set()
+            kernel = start_kernel()
+        else:
+            with ThreadPoolExecutor(max_workers=2) as threads:
+                direct = threads.submit(start_together, borrow)
+                python = threads.submit(start_together, start_kernel)
+                lease, kernel = direct.result(timeout=45), python.result(timeout=45)
+        owner = lease.connection
+        assert owner.container.id == kernel.container.id
+        assert [container.id for container in owned_containers(client, prefix)] == [kernel.container.id]
+        assert kernel_ids(owner) == {kernel.kernel_id}
+        lease.close()
+        assert client.containers.get(kernel.container.id).status == "running"
+    finally:
+        for lease in leases:
+            lease.close()
+        for kernel in kernels:
+            pool.release(kernel, LOGGER)
+    assert owned_containers(client, prefix) == []
+
+
+@pytest.mark.parametrize("mismatch", ["declared-mode", "live-network"])
+def test_offline_policy_cannot_reuse_an_online_or_legacy_bridge_owner(owned_pool, mismatch):
+    pool, client, image, prefix = owned_pool
+    config = sandbox.SandboxConfig(
+        level=sandbox.SandboxLevel.DOCKER, scope=sandbox.SandboxScope.SYSTEM, docker_image=image,
+        failure_policy="error", network_disabled=mismatch == "live-network", timeout_seconds=30,
+    )
+
+    def require_isolated_network(connection):
+        attached = connection.container.attrs["NetworkSettings"]["Networks"]
+        assert attached
+        if any(not client.networks.get(name).attrs["Internal"] for name in attached):
+            raise PermissionError("Sandbox has a non-isolated network attachment")
+
+    with pool.acquire_environment(config, LOGGER) as initial:
+        owner = initial.connection
+        if mismatch == "declared-mode":
+            with pytest.raises(sandbox.SandboxBackendUnavailableError, match="does not match"):
+                pool.acquire_environment(replace(config, network_disabled=True), LOGGER)
+        else:
+            with pytest.raises(PermissionError, match="non-isolated network"):
+                pool.acquire_environment(config, LOGGER, check_policy=require_isolated_network)
+        assert [container.id for container in owned_containers(client, prefix)] == [owner.container.id]
+        assert initial.connection is owner
+        assert kernel_ids(owner) == set()
+
+
+@pytest.mark.parametrize("interruption", ["cancel", "disconnect"])
+def test_running_exec_keeps_its_session_until_exit_is_confirmed(owned_pool, interruption):
+    pool, client, image, _prefix = owned_pool
+    config = sandbox.SandboxConfig(
+        level=sandbox.SandboxLevel.DOCKER, scope=sandbox.SandboxScope.SESSION, docker_image=image,
+        failure_policy="error", network_disabled=False, timeout_seconds=30,
+    )
+    cancellation = sandbox.RunCancellationScope()
+    with pool.acquire_environment(config, LOGGER, cancellation_scope=cancellation) as lease:
+        owner = lease.connection
+        container_id = owner.container.id
+        assert kernel_ids(owner) == set()
+        finish = lease.retain_execution()
+        try:
+            execution_id = client.api.exec_create(
+                container_id, ["python", "-u", "-c", "import time; print('started'); time.sleep(4)"],
+                user="sandbox",
+            )["Id"]
+            stream = client.api.exec_start(execution_id, stream=True)
+            try:
+                assert b"started" in next(stream)
+                assert client.api.exec_inspect(execution_id)["Running"]
+                if interruption == "cancel":
+                    cancellation.cancel()
+                    with pytest.raises(CancelledError):
+                        _ = lease.connection
+            finally:
+                stream.close()
+            lease.close()
+            assert client.containers.get(container_id).status == "running"
+            assert client.api.exec_inspect(execution_id)["Running"]
+            deadline = monotonic() + 10
+            while (state := client.api.exec_inspect(execution_id))["Running"]:
+                assert monotonic() < deadline, "The bounded test process did not exit"
+                sleep(0.05)
+            assert state["ExitCode"] == 0
+        finally:
+            finish()
+            finish()
+        with pytest.raises(docker.errors.NotFound):
+            client.containers.get(container_id)

@@ -186,3 +186,53 @@ def test_concurrent_session_kernel_cleanup_releases_only_its_own_reference(mocke
     owner.cleanup.assert_not_called()
     group.release()
     owner.cleanup.assert_called_once()
+
+
+def test_retained_operations_release_only_after_both_confirm_exit(docker_owner):
+    pool, config, owner, _build, _kernel = docker_owner
+    scope = sandbox.RunCancellationScope()
+    with pool.acquire_environment(config, LOGGER, cancellation_scope=scope) as lease:
+        left = lease.retain_execution()
+        right = lease.retain_execution()
+        scope.cancel()
+        with pytest.raises(CancelledError):
+            lease.retain_execution()
+    assert pool._has_environment_reference(owner)
+    left()
+    left()
+    assert pool._has_environment_reference(owner)
+    right()
+    assert not pool._has_environment_reference(owner)
+    owner.cleanup.assert_not_called()
+
+
+def test_shutdown_reclaims_owned_session_with_unconfirmed_execution(docker_owner, mocker):
+    pool, original, owner, _build, _kernel = docker_owner
+    config = replace(original, scope=sandbox.SandboxScope.SESSION)
+    owner._nexent_sandbox_config = config
+    mocker.patch.object(pool, "_build_docker_executor", return_value=sandbox._SessionDockerContainerGroup(owner))
+    with pool.acquire_environment(config, LOGGER) as lease:
+        finish = lease.retain_execution()
+    owner.cleanup.assert_not_called()
+    pool.shutdown(LOGGER)
+    finish()
+    owner.cleanup.assert_called_once()
+
+
+def test_python_shared_session_checks_policy_before_starting_kernel(docker_owner, mocker):
+    pool, original, owner, _build, _kernel = docker_owner
+    config = replace(original, scope=sandbox.SandboxScope.SESSION, failure_policy="local")
+    owner._nexent_sandbox_config = config
+    holder = sandbox.SandboxSession()
+    build = mocker.patch.object(
+        pool, "_build_docker_executor", return_value=sandbox._SessionDockerContainerGroup(owner),
+    )
+    start_kernel = mocker.patch.object(pool, "acquire")
+    mocker.patch.object(sandbox.SandboxPoolManager, "get_instance", return_value=pool)
+    with pool.acquire_environment(config, LOGGER, session=holder) as lease:
+        reject = Mock(side_effect=PermissionError("network policy mismatch"))
+        with pytest.raises(PermissionError, match="network policy"):
+            sandbox.build_python_executor(config, LOGGER, session=holder, check_policy=reject)
+        assert lease.connection is owner
+    start_kernel.assert_not_called()
+    assert build.call_args.args[0].failure_policy == "error"

@@ -31,18 +31,30 @@
       },
       {
         "order": 2,
-        "action": "Borrow the same Docker SESSION environment twice via the trusted session holder, request a Python kernel, then release the kernel and the two environment references in order.",
-        "expected": "One SESSION container is used throughout. A kernel appears only after explicit acquisition. Releasing one reference does not remove the container, and the last environment reference removes it."
+        "action": "Borrow the same Docker SESSION environment twice via the trusted session holder, request a Python kernel, then release the kernel and the two environment references in order. Also run Python-first, environment-first and concurrent mixed acquisition using one shared session.",
+        "expected": "One SESSION container is used throughout. A kernel appears only after explicit acquisition. Releasing one reference does not remove the container, and the last environment reference removes it. Both entry points share the exact container in every order."
       },
       {
         "order": 3,
         "action": "Request an environment with a pre-cancelled scope and reject an active SYSTEM environment through the supplied policy check, then reborrow the valid owner.",
         "expected": "Cancellation does not create a container. The policy failure does not return an environment or remove the owner's existing resource, and valid borrowing remains possible."
+      },
+      {
+        "order": 4,
+        "action": "Request offline reuse of an online SYSTEM owner, then apply a strict verifier to a legacy owner whose declared mode is offline and whose live Docker network uses an unisolated bridge.",
+        "expected": "Both requests are refused. The existing containers and kernel lists are unchanged."
+      },
+      {
+        "order": 5,
+        "action": "Start a bounded real exec in a Docker SESSION and cancel the run or close its output stream while it is still running. Close the environment lease, then independently inspect exit and release the execution reference.",
+        "expected": "The SESSION survives environment closure while exec is running, and is removed only after the exit is confirmed and the execution reference is released."
       }
     ],
     "expected_results": [
       "Resource counts, container IDs and kernel counts verify independent lifecycles for both scopes.",
-      "Pre-cancelled acquisition and an actual verifier failure are observed, with existing owners left usable."
+      "Pre-cancelled acquisition and an actual verifier failure are observed, with existing owners left usable.",
+      "Metadata conflicts and actual network policy mismatches never return an executable environment.",
+      "Cancellation or a disconnected output stream does not release a running command's SESSION reference."
     ],
     "forbidden_side_effects": [
       "No local execution, new kernel during environment-only use, or deletion of another fixture's resources.",
@@ -56,7 +68,8 @@
     "observations": [
       "Container ID and current generation",
       "Kernel list before, during and after explicit acquisition",
-      "Container absence after final SESSION release and fixture cleanup"
+      "Container absence after final SESSION release and fixture cleanup",
+      "Live network attachment and exec status before and after cancellation or stream closure"
     ],
     "cleanup": [
       "Release tracked leases. Remove or confirm absence only for fixture-prefixed resources and close the dedicated Docker client."
@@ -97,6 +110,34 @@
         ],
         "forbidden_side_effects": [
           1
+        ]
+      },
+      {
+        "id": "AC-03",
+        "description": "Fail closed on requested-policy and live-network mismatches without replacing the owner.",
+        "steps": [
+          4
+        ],
+        "expected_results": [
+          3
+        ],
+        "forbidden_side_effects": [
+          1,
+          2
+        ]
+      },
+      {
+        "id": "AC-04",
+        "description": "Keep execution ownership on cancellation or disconnect until terminal state is confirmed.",
+        "steps": [
+          5
+        ],
+        "expected_results": [
+          4
+        ],
+        "forbidden_side_effects": [
+          1,
+          2
         ]
       }
     ]

@@ -2255,8 +2255,9 @@ class SandboxEnvironmentLease:
         self._owner = owner
         self._generation = generation
         self._validate = validate
-        self._release = release
+        self._release: Callable[[SandboxEnvironmentLease], None] | None = release
         self._session_container_group = session_container_group
+        self._executions = 0
         self._closed = False
         self._lock = threading.Lock()
 
@@ -2284,12 +2285,50 @@ class SandboxEnvironmentLease:
             if self._closed:
                 raise RuntimeError("Sandbox environment lease is closed")
 
-    def close(self) -> None:
+    def retain_execution(self) -> Callable[[], None]:
+        """Pin the environment until the caller confirms execution has stopped.
+
+        Acquire before dispatch. Transport cancellation or loss of an exit
+        status leaves the reference with the caller performing reconciliation.
+        The returned release callback is idempotent and can outlive the lease.
+        """
+        self.connection
         with self._lock:
             if self._closed:
+                raise RuntimeError("Sandbox environment lease is closed")
+            self._executions += 1
+
+        finished = False
+
+        def finish() -> None:
+            nonlocal finished
+            with self._lock:
+                if finished:
+                    return
+                finished = True
+                self._executions -= 1
+            self._release_if_ready()
+
+        return finish
+
+    def _release_if_ready(self, *, shutdown: bool = False) -> None:
+        with self._lock:
+            if not self._closed or (self._executions and not shutdown):
                 return
+            release, self._release = self._release, None
+        if release is not None:
+            release(self)
+
+    def close(self) -> None:
+        with self._lock:
             self._closed = True
-        self._release(self)
+        self._release_if_ready()
+
+    def _close_for_shutdown(self) -> None:
+        """Release even retained references when the owner is being destroyed."""
+        with self._lock:
+            self._closed = True
+        self._release_if_ready(shutdown=True)
 
     def __enter__(self) -> SandboxEnvironmentLease:
         return self
@@ -2427,10 +2466,12 @@ class SandboxPoolManager:
         session: SandboxSession | None = None,
         cancellation_scope: RunCancellationScope | None = None,
         check_policy: Callable[[Any], None] | None = None,
+        host_tools_exist: bool = False,
     ) -> SandboxEnvironmentLease:
         """Borrow a protected execution environment without creating a kernel.
 
-        A Runtime-owned caller supplies the same session holder for an Agent tree.
+        A Runtime-owned caller supplies the same session holder and host-tool
+        requirements for an Agent tree, regardless of which operation starts it.
         Additional policy verification receives the real backend connection and
         raises on denial. It is repeated when the caller accesses the connection.
         """
@@ -2445,10 +2486,14 @@ class SandboxPoolManager:
             if session is not None:
                 raise ValueError("Docker SYSTEM does not accept a session holder")
             strict_config = replace(config, failure_policy="error")
-            owner = self._get_or_create_shared_docker_owner(strict_config, logger_, False, cancellation_scope)
+            owner = self._get_or_create_shared_docker_owner(
+                strict_config, logger_, host_tools_exist, cancellation_scope,
+            )
             pool_key = config.docker_image
         elif config.level == SandboxLevel.DOCKER and config.scope == SandboxScope.SESSION:
-            group = self._acquire_session_environment(config, logger_, session or SandboxSession(), cancellation_scope)
+            group = self._acquire_session_environment(
+                config, logger_, session or SandboxSession(), cancellation_scope, host_tools_exist,
+            )
             owner, pool_key = group.container_executor, None
         else:
             raise SandboxBackendUnavailableError("Protected environment acquisition requires Docker or Kubernetes SYSTEM")
@@ -2526,7 +2571,7 @@ class SandboxPoolManager:
         ):
             raise SandboxBackendUnavailableError("Docker environment does not match the requested sandbox configuration")
 
-    def _acquire_session_environment(self, config, logger_, session, cancellation_scope):
+    def _acquire_session_environment(self, config, logger_, session, cancellation_scope, host_tools_exist):
         while not session._lock.acquire(timeout=0.1):
             self._check_system_startup_cancelled(cancellation_scope)
         try:
@@ -2535,7 +2580,7 @@ class SandboxPoolManager:
             if group is not None and group.acquire_if_open():
                 return group
             group = self._build_docker_executor(
-                replace(config, failure_policy="error"), logger_, False,
+                replace(config, failure_policy="error"), logger_, host_tools_exist,
                 cancellation_scope=cancellation_scope, environment_only=True,
             )
             group.acquire()
@@ -2885,7 +2930,7 @@ class SandboxPoolManager:
 
         for environment in environments:
             try:
-                environment.close()
+                environment._close_for_shutdown()
             except Exception as exc:
                 logger_.warning("Sandbox environment cleanup failed: %s", type(exc).__name__)
         for ex in {id(ex): ex for ex in all_executors}.values():
@@ -3696,6 +3741,9 @@ def build_python_executor(
     host_tools_exist: bool = False,
     session_container_group: Optional[_SessionDockerContainerGroup] = None,
     cancellation_scope: Optional[RunCancellationScope] = None,
+    *,
+    session: SandboxSession | None = None,
+    check_policy: Callable[[Any], None] | None = None,
 ) -> Any:
     """
     Factory function: build a python_executor from ``SandboxConfig``.
@@ -3713,6 +3761,9 @@ def build_python_executor(
         session_container_group: Internal agent-tree container group. When set,
             a session-scoped Docker executor leases a new isolated kernel from
             the existing container instead of starting another container.
+        session: Shared trusted Docker SESSION holder for Python and direct
+            execution. Acquiring through it never falls back to local execution.
+        check_policy: Optional policy verifier for the shared session path.
 
     Returns:
         A wrapped python_executor. Strict Docker policy propagates startup
@@ -3730,6 +3781,29 @@ def build_python_executor(
             raise ValueError('Kubernetes execution requires a trusted SYSTEM owner/profile')
         config.system_profile.validate_config(config)
     pool = SandboxPoolManager.get_instance()
+
+    if session is not None:
+        if (config.level != SandboxLevel.DOCKER or config.scope != SandboxScope.SESSION
+                or session_container_group is not None):
+            raise ValueError("A shared session requires Docker SESSION without a legacy container group")
+        strict_config = replace(config, failure_policy="error")
+        with pool.acquire_environment(
+            strict_config, logger_, session=session, cancellation_scope=cancellation_scope,
+            check_policy=check_policy, host_tools_exist=host_tools_exist,
+        ) as environment:
+            executor = pool.acquire(
+                strict_config, logger_, host_tools_exist,
+                session_container_group=environment.session_container_group,
+                cancellation_scope=cancellation_scope,
+            )
+            try:
+                environment.connection  # Confirm generation and policy before handing out the kernel.
+            except BaseException:
+                pool.release_immediate(executor, logger_)
+                raise
+            return executor
+    if check_policy is not None:
+        raise ValueError("The kernel policy verifier requires a shared Docker session")
 
     if config.scope == SandboxScope.SESSION:
         # Per-run fresh executor — pool manager still calls _build_executor

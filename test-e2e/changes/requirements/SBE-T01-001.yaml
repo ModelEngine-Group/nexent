@@ -5,7 +5,7 @@
     "change_type": "requirement",
     "requirement_id": "LAZY-R02",
     "title": "Separate sandbox environment acquisition from kernels in LAZY-T01",
-    "description": "Add the shared SDK interface and verifier handoff. Agent core scheduling, network rules and Shell entry points are subsequent changes.",
+    "description": "Add the shared SDK interface and verifier handoff. Agent core scheduling, network rules and Shell entry points are subsequent changes. Cross-feature smoke covers shared-session startup order, real network verifier rejection, and process reference retention. Product command dispatch remains a later change.",
     "affected_features": {
       "existing": [
         "TFP-001",
@@ -35,7 +35,9 @@
       "behaviors": [
         "Environment initialization and lease release are independent of kernel acquisition. Concurrent matching scopes reuse their owner.",
         "Cancellation, stale generation, unsupported backends, mismatched scope and policy failures deny the borrow.",
-        "Existing Python paths and exact trusted-tool identity are preserved."
+        "Existing Python paths and exact trusted-tool identity are preserved.",
+        "Reject a shared Python SESSION policy before allocating a kernel.",
+        "An execution hold survives an environment close and cancellation; confirmed exit releases just that hold."
       ],
       "reason": "Use UT for cancellation/generation/ownership failure branches and real Docker D3 for resource and kernel behavior.",
       "test_selectors": [

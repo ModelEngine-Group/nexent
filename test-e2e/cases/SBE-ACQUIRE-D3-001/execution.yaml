@@ -13,5 +13,7 @@ preparation:
   special_assets: false
   d4_groups: []
 acceptance_bindings:
-  AC-01: [test_docker_environment_lease_lifecycle]
+  AC-01: [test_docker_environment_lease_lifecycle, test_python_and_direct_execution_share_the_session]
   AC-02: [test_cancelled_or_denied_docker_borrow_preserves_existing_owner]
+  AC-03: [test_offline_policy_cannot_reuse_an_online_or_legacy_bridge_owner]
+  AC-04: [test_running_exec_keeps_its_session_until_exit_is_confirmed]

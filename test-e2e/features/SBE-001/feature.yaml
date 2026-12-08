@@ -16,11 +16,11 @@
       },
       {
         "rule_id": "SBE-R02",
-        "description": "SYSTEM keeps shared ownership and SESSION holds its container until all environment and kernel references close."
+        "description": "SYSTEM keeps shared ownership and SESSION holds its container until all environment and kernel references close. Both Python and direct execution may initialize the same session. An in-flight execution retains its environment until terminal state is confirmed."
       },
       {
         "rule_id": "SBE-R03",
-        "description": "Cancellation, stale identity, and policy rejection do not fall back or return a usable lease."
+        "description": "Cancellation, stale identity, and policy rejection do not fall back or return a usable lease. Reject incompatible requested settings and a failed live network verifier without replacing the existing owner."
       }
     ],
     "required_test_stages": [
