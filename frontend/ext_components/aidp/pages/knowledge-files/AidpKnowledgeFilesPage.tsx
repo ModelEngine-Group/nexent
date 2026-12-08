@@ -56,6 +56,7 @@ import AidpImportDrawer from "@/ext_components/aidp/features/file-import/AidpImp
 import AidpUpdateKbModal from "@/ext_components/aidp/pages/knowledge-files/AidpUpdateKbModal";
 import AidpGroupNamesDisplay from "@/ext_components/aidp/shared/components/AidpGroupNamesDisplay";
 import { FilePreviewDrawer } from "@/components/common/filePreviewDrawer";
+import { useFilePreviewDisabled } from "@/hooks/useFilePreviewDisabled";
 import AidpResizableTitle from "@/ext_components/aidp/pages/knowledge-list/AidpResizableTitle";
 import { AidpDetailField } from "@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeDetailInformation";
 import AidpKnowledgeTasksTab from "@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeTasksTab";
@@ -97,6 +98,8 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
 }) => {
   const { t, i18n } = useTranslation();
   const { message, modal } = App.useApp();
+  // Deployments that cannot render previews download documents instead.
+  const filePreviewDisabled = useFilePreviewDisabled();
   const {
     groupOptions,
     canReadGroups,
@@ -400,11 +403,21 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
       // file clicks its name, while the action column keeps the operations
       // that change the file.
       render: (value: string, record) => (
-        <Tooltip title={t("common.preview")}>
+        <Tooltip
+          title={
+            filePreviewDisabled
+              ? t("aidpKnowledge.download")
+              : t("common.preview")
+          }
+        >
           <button
             type="button"
             className="max-w-full truncate text-left text-blue-600 hover:text-blue-700 hover:underline"
-            onClick={() => setPreviewFile(record)}
+            onClick={() =>
+              filePreviewDisabled
+                ? void handleDownload(record)
+                : setPreviewFile(record)
+            }
           >
             {value || UNKNOWN}
           </button>

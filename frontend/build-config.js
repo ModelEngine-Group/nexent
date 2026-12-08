@@ -21,6 +21,11 @@ if (!Number.isInteger(Number(fileUploadSizeLimit))) {
   fileUploadSizeLimit = Math.min(100, Math.max(10, fileUploadSizeLimit));
 }
 
+// Only an explicit "true" turns file previews into downloads; anything else,
+// including an unset variable, keeps the default preview behaviour.
+const disableFilePreview =
+  (process.env.DISABLE_FILE_PREVIEW || "").trim().toLowerCase() === "true";
+
 export function ensureDir(dir) {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -63,5 +68,6 @@ for (const lang of langMap) {
   const customData = readLocaleConfig(lang);
   customData.homeTitle ??= customData.tabTitle ?? "Nexent";
   customData["FILE_UPLOAD_SIZE_LIMIT"] = fileUploadSizeLimit;
+  customData["DISABLE_FILE_PREVIEW"] = disableFilePreview;
   saveLocaleConfig(JSON.stringify(customData, null, 2), lang);
 }

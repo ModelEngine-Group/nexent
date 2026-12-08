@@ -20,6 +20,7 @@ import log from "@/lib/logger";
 import { useTranslation } from "react-i18next";
 import { getFileIcon, triggerUrlDownload } from "./attachment";
 import { useConversationArtifactsEntry } from "./conversation-artifacts-context";
+import { useFilePreviewDisabled } from "@/hooks/useFilePreviewDisabled";
 import type {
   ConversationArtifact,
   ArtifactAttachmentLike,
@@ -73,6 +74,7 @@ export const ConversationArtifactsPanel: FC<
   // Serialize additions across entries. The ref also blocks clicks before React flushes state.
   const [addingKey, setAddingKey] = useState<string | null>(null);
   const addingRef = useRef(false);
+  const filePreviewDisabled = useFilePreviewDisabled();
 
   if (!open) return null;
 
@@ -189,17 +191,22 @@ export const ConversationArtifactsPanel: FC<
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                      <TooltipIconButton
-                        tooltip={t("chat.artifacts.preview")}
-                        type="button"
-                        onClick={() =>
-                          onPreview
-                            ? onPreview(artifact)
-                            : setPreviewing(attachment)
-                        }
-                      >
-                        <EyeIcon className="size-4" />
-                      </TooltipIconButton>
+                      {/* Images preview without the document engine, so they
+                          keep their preview action. */}
+                      {(!filePreviewDisabled ||
+                        isImageAttachment(name, contentType)) && (
+                        <TooltipIconButton
+                          tooltip={t("chat.artifacts.preview")}
+                          type="button"
+                          onClick={() =>
+                            onPreview
+                              ? onPreview(artifact)
+                              : setPreviewing(attachment)
+                          }
+                        >
+                          <EyeIcon className="size-4" />
+                        </TooltipIconButton>
+                      )}
                       <TooltipIconButton
                         tooltip={t("chat.artifacts.download")}
                         type="button"
