@@ -114,7 +114,8 @@ async def _consume_projection(resume, reference, user_id, tenant_id, projection,
 def _collect_checkpoint(checkpoints, content):
     try:
         content = json.loads(content) if isinstance(content, str) else content
-        if not isinstance(content, dict) or content.get("status") != "accepted":
+        if (not isinstance(content, dict) or content.get("status") != "accepted"
+                or content.get("provisional") is True):
             return
         if content.get("persist_status") != "not_configured":
             return

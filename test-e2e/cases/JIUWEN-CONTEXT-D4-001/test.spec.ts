@@ -88,7 +88,7 @@ journey("JIUWEN-CONTEXT-D4-001", async ({ page, contract, expect }) => {
           summaryEvent(previousSummary),
           summaryEvent({ ...currentSummary, status: "compacting", summary: undefined }),
           { type: "summary-ready-gate" },
-          summaryEvent({ ...currentSummary, status: "ready" }),
+          summaryEvent({ ...currentSummary, provisional: true }),
           { type: "summary-response-gate" },
         ] : []),
         { type: "final_answer", content: answer },

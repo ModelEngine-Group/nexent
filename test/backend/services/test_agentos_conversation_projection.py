@@ -48,6 +48,7 @@ def test_deferred_summary_receipt_and_next_turn_checkpoint_project_independently
                         "covered_through_message_id": 4, "summary": {"markdown": "Prior facts"},
                         "persist_status": "not_configured", "trigger": "deferred_completed_turn"}
     prepared_projection._collect_checkpoint(checkpoints, deferred)
+    prepared_projection._collect_checkpoint(checkpoints, {**deferred_summary, "provisional": True})
     prepared_projection._collect_checkpoint(checkpoints, deferred_summary)
     assert checkpoints == [{"covered_through_message_id": 4, "summary": {"markdown": "Prior facts"},
                             "trigger": "deferred_completed_turn"}]
@@ -57,14 +58,15 @@ def test_deferred_summary_receipt_and_next_turn_checkpoint_project_independently
 def test_summary_keeps_progress_position_in_persisted_assistant_units(status):
     projection = AssistantMessageProjection(persist_units=True, next_unit_index=4)
 
-    def summary(phase):
+    def summary(phase, **fields):
         return projection.project(json.dumps({
             "type": "history_summary",
-            "content": json.dumps({"status": phase, "display_scope": "run", "display_id": "recovery:a"}),
+            "content": json.dumps({"status": phase, "display_scope": "run", "display_id": "recovery:a", **fields}),
         }))[1]["unit_index"]
 
     progress_index = summary("compacting")
     assert summary("ready") == progress_index
+    assert summary("accepted", provisional=True) == progress_index
     assert projection.units == []
     projection.project(json.dumps({"type": "final_answer", "content": "Text already streamed"}))
     assert summary(status) == progress_index
