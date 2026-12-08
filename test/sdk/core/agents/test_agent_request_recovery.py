@@ -150,8 +150,8 @@ def test_recovery_summarizes_only_one_exact_history_span(context_setup, monkeypa
     old = convert_history(manager.build_context_messages(items))
     calls = []
 
-    def generate(payload, _model, **_kwargs):
-        calls.append(payload)
+    def generate(payload, _model, *, source_messages, **_kwargs):
+        calls.append(source_messages)
         if scenario == "empty":
             return SummaryResult()
         if scenario == "cancel":
@@ -170,8 +170,9 @@ def test_recovery_summarizes_only_one_exact_history_span(context_setup, monkeypa
     if scenario == "split":
         rebuilt = recovery.rebuild(request, OVERFLOW, convert_history)
         assert len(calls) == 4
-        assert "OLD_HISTORY_TASK" in calls[2]
-        assert "ordered_partial_summaries" in calls[-1]
+        assert "OLD_HISTORY_TASK" in str(calls[1])
+        assert "OLD_HISTORY_ANSWER" in str(calls[2])
+        assert calls[-1] == [{"role": "assistant", "content": "Recovered history"}] * 2
         assert len(rebuilt.messages) == 2 and rebuilt.messages[-1] == CURRENT
         assert "Recovered history" in rebuilt.messages[0].content_parts[0]["text"]
         assert not recovery.accept(completion(recovery, "unrelated"))
@@ -256,9 +257,27 @@ def test_native_summary_splits_at_completed_tool_boundary_and_merges_as_prose(co
 
     monkeypatch.setattr(manager._llm, "generate_summary", summarize)
     source = [user, assistant, result]
-    text, attempts = summarize_history(manager, {"messages": source}, lambda: [], model, lambda: False,
-                                       native_messages=source)
+    text, attempts = summarize_history(manager, source, model, lambda: False)
     assert (text, attempts) == ("summary 4", 4)
     assert calls[:3] == [("", source), ("", [user]), ("", [assistant, result])]
-    assert "ordered_partial_summaries" in calls[-1][0]
-    assert calls[-1][1] is None
+    assert calls[-1] == ("", [{"role": "assistant", "content": text} for text in ("summary 2", "summary 3")])
+
+
+def test_codeagent_summary_splits_complete_steps_without_reformatting(context_setup, monkeypatch):
+    manager, _ = context_setup
+    user = {"role": "user", "content": "Earlier question"}
+    code = {"role": "assistant", "content": "<code>search()</code>"}
+    result = {"role": "tool-response", "content": "<RESULT>Verified result</RESULT>"}
+    batches = []
+
+    def generate(text, _model, *, source_messages, **_kwargs):
+        assert text == ""
+        batches.append(source_messages)
+        if len(batches) == 1:
+            return SummaryResult(failure_category="MODEL_CONTEXT_EXCEEDED")
+        return SummaryResult(summary_text=f"piece {len(batches)}")
+
+    monkeypatch.setattr(manager._llm, "generate_summary", generate)
+    assert summarize_history(manager, [user, code, result], object(), lambda: False) == ("piece 4", 4)
+    assert batches[:3] == [[user, code, result], [user], [code, result]]
+    assert [message["content"] for message in batches[-1]] == ["piece 2", "piece 3"]

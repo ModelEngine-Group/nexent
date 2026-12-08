@@ -403,7 +403,6 @@ class SmolagentsMemoryAdapter:
                         metadata={
                             "layout_order": action_index,
                             "run_order": index,
-                            "use_result_observations": self._manager.use_result_observations,
                         },
                     )
                 )

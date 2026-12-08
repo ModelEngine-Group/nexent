@@ -246,7 +246,8 @@ def test_native_history_facts_survive_authorized_database_and_prepared_roundtrip
     messages = ContextManager(message_format="openai_chat_completions").build_context_messages([item])
     assert messages[1]["tool_calls"][0]["function"]["name"] == "lookup"
     assert messages[2] == {"role": "tool", "tool_call_id": "provider", "content": "real error"}
-    assert "read_only" in str(messages[3])
+    assert messages[3:] == [{"role": "assistant", "content": "finished"}]
+    assert "<completed_action_history" not in str(messages)
 
 
 def test_fix01_closed_action_preserves_raw_storage_and_authorized_roundtrip(history_db):

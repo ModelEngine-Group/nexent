@@ -211,7 +211,7 @@ class LLMSummary:
         ):
             response = model(messages, stop_sequences=[], **call_kwargs)
 
-        if call_type.startswith("history_summary"):
+        if call_type.startswith(("history_summary", "history_incremental")):
             from nexent.core.model_service.contracts import AssistantMessage
 
             canonical = getattr(response, "raw", None)

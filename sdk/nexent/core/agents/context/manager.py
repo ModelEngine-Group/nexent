@@ -55,8 +55,7 @@ class ContextManager:
                         ContextItemType.CURRENT_ACTION: render_chat_action}
         self._request_token_estimator = request_token_estimator
         self.config = config or ContextManagerConfig()
-        self._item_renderer = ContextItemRenderer(handlers, execution_result_role=self.config.execution_result_role)
-        self.use_result_observations = False
+        self._item_renderer = ContextItemRenderer(handlers)
         if max_steps is not None:
             self.config.keep_recent_steps = min(self.config.keep_recent_steps, max_steps)
         if self.config.max_summary_input_tokens <= 0:
@@ -312,11 +311,10 @@ class ContextManager:
                 for _ in range(remaining_attempts if should_compress_history else 0):
                     self._run_compaction_attempts += 1
                     attempt = self._run_compaction_attempts
-                    native_options = {}
-                    if getattr(model, "supports_native_summary", False) is True:
-                        source_items = ([current_summary] if current_summary is not None else []) + list(current_turns)
-                        native_options["history_messages"] = self.build_context_messages(source_items)
-                    result = self._history_compressor.compress(current_summary, current_turns, model, **native_options)
+                    source_items = ([current_summary] if current_summary is not None else []) + list(current_turns)
+                    result = self._history_compressor.compress(
+                        current_summary, current_turns, model, history_messages=self.build_context_messages(source_items),
+                    )
                     attempts = attempt
                     self._record_compression(result.records)
                     candidate = result.candidate

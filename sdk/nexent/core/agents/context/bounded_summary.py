@@ -80,15 +80,6 @@ def _partition_native_calls(messages):
             [{"messages": [{**assistant, "content": None}, {**result, "content": output[cut:]}]}])
 
 
-def native_summary_source(model, messages):
-    """Use native transport only for Jiuwen outlets that can carry tool history."""
-    if getattr(model, "supports_native_summary", False) is not True:
-        return None
-    if not any(message.get("tool_calls") or message.get("role") == "tool" for message in messages):
-        return None
-    return [message for message in messages if message.get("role") not in {"system", "developer"}]
-
-
 def validate_native_summary_pairs(messages):
     """Reject incomplete or ambiguous provider tool transactions before dispatch."""
     for block in ordered_message_blocks(messages):
@@ -97,17 +88,24 @@ def validate_native_summary_pairs(messages):
         if not calls and first.get("role") != "tool":
             continue
         expected = {call["id"] for call in calls}
-        observed = {result.get("tool_call_id") for result in rest}
+        observed = {result.get("tool_call_id") for result in rest if result.get("role") == "tool"}
         if not expected or expected != observed or len(calls) != len(expected) or len(rest) != len(expected):
             raise ValueError("Native summary tool calls must have exactly one matching result")
 
 
 def ordered_message_blocks(messages):
-    """Group each native assistant tool call with its following tool observations."""
+    """Keep native call groups and CodeAgent actions with their observations."""
     blocks = []
     for message in messages:
-        if (message.get("role") == "tool" and blocks
-                and blocks[-1]["messages"][0].get("tool_calls")):
+        previous = blocks[-1]["messages"][0] if blocks else {}
+        content = message.get("content")
+        if isinstance(content, list):
+            content = "".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
+        code_result = message.get("role") == "tool-response" or (
+            message.get("role") == "user" and isinstance(content, str) and content.lstrip().startswith("<RESULT>")
+        )
+        if ((message.get("role") == "tool" and previous.get("tool_calls"))
+                or (code_result and previous.get("role") == "assistant" and not previous.get("tool_calls"))):
             blocks[-1]["messages"].append(message)
         else:
             blocks.append({"messages": [message]})
@@ -159,3 +157,22 @@ def summarize_with_splits(material, source_blocks, summarize, *, cancelled=lambd
         return None
     merged, _ = call({"ordered_partial_summaries": summaries})
     return merged
+
+
+def summarize_messages(messages, generate, *, cancelled=lambda: False, deadline=None):
+    """Summarize conversation messages without serializing them into prompt text."""
+    source = [message for message in messages if message.get("role") not in {"system", "developer"}]
+    if not source:
+        return None
+
+    def summarize(value, _deadline):
+        if "ordered_partial_summaries" in value:
+            batch = [{"role": "assistant", "content": text} for text in value["ordered_partial_summaries"]]
+        elif "messages" in value:
+            batch = value["messages"]
+        else:
+            batch = [message for block in value["ordered_source"] for message in block["messages"]]
+        return generate(batch)
+
+    return summarize_with_splits({"messages": source}, lambda: ordered_message_blocks(source), summarize,
+                                 cancelled=cancelled, deadline=deadline, native=True)

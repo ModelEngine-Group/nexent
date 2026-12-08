@@ -83,11 +83,7 @@ class AgentRequestRecovery:
             self.clear()
             raise ModelServiceError(error)
 
-        def blocks():
-            return [{"messages": self.manager.build_context_messages([item])} for item in items]
-
-        text, _ = summarize_history(self.manager, {"messages": rendered}, blocks, self.model,
-                                    lambda: not self._valid(), deadline=stop)
+        text, _ = summarize_history(self.manager, rendered, self.model, lambda: not self._valid(), deadline=stop)
         if not text or not self._valid():
             self.clear()
             raise ModelServiceError(error)

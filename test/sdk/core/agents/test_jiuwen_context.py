@@ -57,7 +57,7 @@ def test_passthrough_uses_real_cm_and_keeps_current_call_ids_without_compaction(
     assert str(result).count("CURRENT_TASK") == 1
     assert result[-1]["tool_call_id"] == "active-call"
     assert result[-2]["tool_calls"][0]["id"] == "active-call"
-    assert "old-call" in str(result) and "Saved error" in str(result) and "HIDDEN" not in str(result)
+    assert all(marker not in str(result) for marker in ("old-call", "Saved error", "HIDDEN"))
     assert "s3://files/old.txt" in str(result)
     assert bridge.last_evidence.processing_mode == "passthrough"
     assert not bridge.last_evidence.compression_attempted
@@ -118,15 +118,16 @@ def test_empty_or_nontext_summary_does_not_persist_checkpoint(content):
     assert bridge.last_evidence.new_summary_coverage is None
 
 
-def test_historical_records_and_attachments_enter_summary_as_facts():
+def test_attachments_survive_projection_and_unbound_logs_do_not():
     rendered = ContextItemRenderer().render([turn()])
     source = HistorySummaryInput.from_items(None, [turn()]).render()
-    assert rendered[1]["role"] == "user"
+    assert rendered[1]["role"] == "assistant"
     from nexent.core.agents.context import ContextManager
     native = ContextManager(message_format="openai_chat_completions").build_context_messages([turn()])
     assert native[1]["role"] == "assistant"
     for text in (str(rendered), source):
-        assert "s3://files/old.txt" in text and "old-call" in text and "Saved error" in text
+        assert "s3://files/old.txt" in text
+        assert "old-call" not in text and "Saved error" not in text
         assert "read_only" in text and "HIDDEN" not in text
 
 
