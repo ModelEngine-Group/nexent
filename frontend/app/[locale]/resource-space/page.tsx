@@ -198,7 +198,11 @@ export default function ResourceRepositoryPage() {
           }))}
         />
         {target.tab !== "review" && (
-          <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-1 gap-y-2">
+          // Keep 24px between visible texts across the row: the view tabs use a
+          // 24px gutter; small round buttons carry 7px inline padding on each
+          // side, so the filter gap is 10px (7 + 10 + 7) and the divider sits in
+          // the middle of a 24px gap (12px + 1px + 4px + 7px).
+          <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
             {showViewTabs && (
               <Tabs
                 // The nav is content-sized, so an overflow "more" button widens it,
@@ -221,7 +225,7 @@ export default function ResourceRepositoryPage() {
               />
             )}
             <div
-              className={`flex flex-wrap gap-1 ${showViewTabs ? "border-s border-border ps-1" : ""}`}
+              className={`flex flex-wrap gap-2.5 ${showViewTabs ? "border-s border-border ps-1" : ""}`}
               role="group"
               aria-label={t(
                 target.tab === "mcp"
