@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from starlette.responses import JSONResponse
 
 from contracts.agentos import AgentLegacyResume, AgentResume
@@ -115,6 +116,7 @@ def test_invalid_or_disabled_resume_and_workbench_requests_do_not_dispatch(clien
 @pytest.mark.parametrize(("failure", "status", "detail"), [
     (ForbiddenError("forbidden"), 403, "forbidden"),
     (ValidationError("invalid"), 422, "invalid"),
+    (ProviderCapabilityUnknown("private provider metadata"), 422, {"code": "model_capacity_not_configured"}),
     (RuntimeServiceTimeoutError("offline"), 504, "Management service timed out"),
     (RuntimeServiceUnavailableError("offline"), 503, "Conversation service is unavailable"),
     (RuntimeUpstreamError(401, b"internal authorization", {}), 503, "Conversation service is unavailable"),

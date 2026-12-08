@@ -447,6 +447,7 @@ def list_skill_mount_summaries(tenant_id: str) -> List[Dict[str, Any]]:
             .order_by(SkillInfo.create_time.desc(), SkillInfo.skill_id.desc())
             .all()
         )
+        # Omitting the deferred content here avoids a lazy query per Skill.
         return [_to_dict(skill, include_content=False) for skill in skills]
 
 

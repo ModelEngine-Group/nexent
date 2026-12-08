@@ -1772,6 +1772,22 @@ const waitForServerConversationId = async (
   }
 };
 
+function visibleHistory(
+  items: ConversationListItem[],
+  prefetchedIds: ReadonlySet<string>
+): RemoteThreadMetadata[] {
+  const seen = new Set<ConversationListItem["conversation_id"]>();
+  const visible: RemoteThreadMetadata[] = [];
+  for (const item of items) {
+    const id = item.conversation_id;
+    // Keep the first row in page order, including at overlapping page boundaries.
+    if (seen.has(id) || prefetchedIds.has(String(id))) continue;
+    seen.add(id);
+    visible.push(toRemoteThreadMetadata(item));
+  }
+  return visible;
+}
+
 export const createConversationThreadListAdapter = (
   conversationType: "agent_chat" | "workbench",
   pinStorageKey?: string,
@@ -1783,6 +1799,21 @@ export const createConversationThreadListAdapter = (
   const prefetchedConversationIds = new Set<string>();
   let loadedCount = INITIAL_CONVERSATION_PAGE_SIZE;
   let generation = 0;
+
+  function unlistedPins(
+    items: ConversationListItem[],
+    pins: WorkbenchPins
+  ): RemoteThreadMetadata[] {
+    const loadedIds = new Set(items.map((item) => String(item.conversation_id)));
+    return pins.items
+      .filter(
+        (item) =>
+          (item.conversation_type ?? "workbench") === conversationType &&
+          !loadedIds.has(String(item.conversation_id))
+      )
+      .map(toRemoteThreadMetadata);
+  }
+
   return {
     unstable_Provider: createHistoryProvider(detailLoader?.load),
 
@@ -1837,43 +1868,23 @@ export const createConversationThreadListAdapter = (
       if (after === undefined) {
         prefetchedConversationIds.clear();
         if (pinStorageKey) {
-          const loadedIds = new Set(
-            items.map((item) => String(item.conversation_id))
-          );
           try {
             const pins = await loadPins();
             if (currentGeneration !== generation) return { threads: [] };
-            pinnedMetadata = pins.items
-              .filter(
-                (item) =>
-                  (item.conversation_type ?? "workbench") === conversationType
-              )
-              .filter((item) => !loadedIds.has(String(item.conversation_id)))
-              .map(toRemoteThreadMetadata);
-            for (const item of pinnedMetadata)
+            // Apply the pin snapshot and publish this generation in the same turn.
+            pinnedMetadata = unlistedPins(items, pins);
+            for (const item of pinnedMetadata) {
               prefetchedConversationIds.add(item.remoteId);
+            }
           } catch (error) {
             // Pin availability must not block ordinary conversation history.
             log.error("Failed to preload Workbench pins", error);
           }
         }
       }
-
       return {
         threads: [
-          ...items
-            .filter(
-              (item, index) =>
-                items.findIndex(
-                  (candidate) =>
-                    candidate.conversation_id === item.conversation_id
-                ) === index
-            )
-            .filter(
-              (item) =>
-                !prefetchedConversationIds.has(String(item.conversation_id))
-            )
-            .map(toRemoteThreadMetadata),
+          ...visibleHistory(items, prefetchedConversationIds),
           ...pinnedMetadata,
         ],
         nextCursor,

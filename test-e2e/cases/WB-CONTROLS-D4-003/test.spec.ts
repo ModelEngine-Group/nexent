@@ -96,7 +96,11 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
         ),
       )
       .toBe(0);
-    return (await locator.boundingBox())!;
+    return locator.evaluate((element: HTMLElement) => {
+      const { x, y, height } = element.getBoundingClientRect();
+      // The entrance animation can scale the painted bounds, not the layout width.
+      return { x, y, height, width: element.offsetWidth };
+    });
   };
   const choose = async (label: string, verifyLayout = false) => {
     await open();
@@ -112,10 +116,8 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
     const popupBefore = verifyLayout
       ? await settledBounds(dropdown)
       : undefined;
-    const actualLabel =
-      label === "自动" && !(await selectOption(label).count()) ? "auto" : label;
-    await selectOption(actualLabel).click();
-    await expect(effortValue).toHaveText(actualLabel);
+    await selectOption(label).click();
+    await expect(effortValue).toHaveText(label);
     if (!panelBefore || !popupBefore) return;
     const surplusWidth = await effort.evaluate((element) => {
       const value = element.querySelector(".ant-select-content[title]")!;
@@ -139,11 +141,14 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
           ].reduce((total, entry) => total + (Number.parseFloat(entry) || 0), 0)
         );
       }, 0);
+      // Ant Design uses an inline margin for its standard label-to-arrow gap.
+      const arrowGap = Number.parseFloat(getComputedStyle(value).marginInlineEnd) || 0;
       return (
         element.getBoundingClientRect().width -
         range.getBoundingClientRect().width -
         arrow.getBoundingClientRect().width -
-        spacing
+        spacing -
+        arrowGap
       );
     });
     check(
@@ -154,9 +159,10 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
     await effort.click();
     await expect(popup).toBeVisible();
     const selected = popupOptions.filter({
-      has: page.getByText(actualLabel, { exact: true }),
+      has: page.getByText(label, { exact: true }),
     });
     await expect(selected).toHaveClass(/ant-select-item-option-selected/);
+    const popupAfter = await settledBounds(dropdown);
     const separation = await selected.evaluate((element) => {
       const range = document.createRange();
       range.selectNodeContents(
@@ -175,7 +181,6 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
         separation,
     );
     const panelAfter = await settledBounds(settings);
-    const popupAfter = await settledBounds(dropdown);
     for (const dimension of ["x", "y", "width"] as const) {
       check(
         Math.abs(panelAfter[dimension] - panelBefore[dimension]) <= 1,
@@ -187,6 +192,8 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
       );
     }
     await selected.click();
+    // Let the nested Select finish closing before Escape targets the model menu.
+    await expect(popup).toBeHidden();
   };
   const closeSettings = async () => {
     const advanced = page.getByRole("region", {
@@ -235,18 +242,14 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
     await open();
     await effort.click();
     await expect(popup).toBeVisible();
-    const labels = await popupOptions
-      .locator(".ant-select-item-option-content")
-      .allTextContents();
-    expect(labels.map((label) => (label === "auto" ? "自动" : label))).toEqual([
+    const optionLabels = popupOptions.locator(".ant-select-item-option-content");
+    await expect(optionLabels).toHaveText([
       "自动",
       ...options.map(([, label]) => label),
     ]);
-    check(
-      labels[0] === "自动",
-      "automatic effort label should be localized, got " + labels[0],
-    );
+    const labels = await optionLabels.allTextContents();
     await selectOption("低").click();
+    await expect(popup).toBeHidden();
     await choose("自动", true);
     await choose("低", true);
     return labels;
@@ -264,6 +267,26 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
     },
   );
   await contract.step(contract.expectedIds("steps")[0], async () => {
+    const editor = page.getByRole("textbox", { name: "对话输入", exact: true });
+    for (const width of [1441, 679, 390]) {
+      await page.setViewportSize({ width, height: 1244 });
+      await open();
+      const menu = await settledBounds(settings);
+      const input = await editor.boundingBox();
+      expect(input).not.toBeNull();
+      expect(
+        menu.y + menu.height,
+        "The model menu stays above the editor at " + width + "px",
+      ).toBeLessThanOrEqual(input!.y + 1);
+      await editor.click();
+      await expect(editor).toBeFocused();
+      await page.keyboard.type("Editor accepts input");
+      await expect(editor).toHaveValue("Editor accepts input");
+      await expect(settings).toBeHidden();
+      await expect(trigger).toContainText("Fixture Model");
+      await editor.fill("");
+    }
+    await page.setViewportSize({ width: 1441, height: 1244 });
     await setThinking(true);
     await expect(effortValue).toHaveText("中");
     await expect
@@ -540,9 +563,13 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
         const pending = new Promise<void>((resolve) => {
           releaseHistory = resolve;
         });
+        let targetReads = 0;
         await page.route(/\/api\/conversation\/90[12]$/, async (route) => {
           const id = Number(route.request().url().split("/").at(-1));
-          if (id === 902) await pending;
+          if (id === 902) {
+            targetReads += 1;
+            await pending;
+          }
           await route.fulfill({
             json: {
               code: 0,
@@ -614,26 +641,22 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
         const beforeWrites = writes.length;
         const beforePreferenceWrites = preferenceWrites.length;
         const composerNode = await input.elementHandle();
-        await historyRow("Model history 902").click();
         try {
-          await expect(
-            page.locator('[data-agent-chat-page] [aria-busy="true"]'),
-          ).toBeVisible();
-          await expect(
-            page.getByRole("status").filter({ hasText: "正在加载对话" }),
-          ).toBeVisible();
-          expect(
-            await composerNode!.evaluate(
-              (element) =>
-                element.isConnected && Boolean(element.closest("[inert]")),
-            ),
-          ).toBe(true);
+          await historyRow("Model history 902").click();
+          await expect.poll(() => targetReads).toBe(1);
+          // The current thread remains visible until the target history is available.
+          await expect(page.getByText("Saved input 901", { exact: true })).toBeVisible();
+          await expect(page.getByText("Saved input 902", { exact: true })).toHaveCount(0);
+          await expect(trigger).toContainText("Automatic Model");
+          expect(await composerNode!.evaluate((element) => element.isConnected)).toBe(true);
           expect(requests).toHaveLength(beforeRequests);
           expect(writes).toHaveLength(beforeWrites);
           expect(preferenceWrites).toHaveLength(beforePreferenceWrites);
         } finally {
           releaseHistory();
         }
+        await expect(page.getByText("Saved input 902", { exact: true })).toBeVisible();
+        await expect(page.getByText("Saved input 901", { exact: true })).toHaveCount(0);
         await expect(trigger).toContainText("Fixture Model");
         await open();
         await settings

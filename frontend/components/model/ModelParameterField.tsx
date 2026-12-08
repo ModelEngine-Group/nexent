@@ -56,7 +56,7 @@ export function ModelParameterField({
       <Select
         className={
           inModelSelector
-            ? "!w-auto min-w-28 max-w-full [&.ant-select-disabled]:!bg-transparent"
+            ? "!w-fit !min-w-0 max-w-full [&.ant-select-disabled]:!bg-transparent"
             : undefined
         }
         variant={inModelSelector ? "borderless" : "outlined"}
@@ -77,7 +77,7 @@ export function ModelParameterField({
                 popup: {
                   root: {
                     zIndex: 1200,
-                    minWidth: 112,
+                    width: 128,
                     maxWidth: "calc(100vw - 24px)",
                   },
                 },
