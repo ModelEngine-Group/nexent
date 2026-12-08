@@ -644,11 +644,18 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
         try {
           await historyRow("Model history 902").click();
           await expect.poll(() => targetReads).toBe(1);
-          // The current thread remains visible until the target history is available.
-          await expect(page.getByText("Saved input 901", { exact: true })).toBeVisible();
-          await expect(page.getByText("Saved input 902", { exact: true })).toHaveCount(0);
-          await expect(trigger).toContainText("Automatic Model");
-          expect(await composerNode!.evaluate((element) => element.isConnected)).toBe(true);
+          await expect(
+            page.locator('[data-agent-chat-page] [aria-busy="true"]'),
+          ).toBeVisible();
+          await expect(
+            page.getByRole("status").filter({ hasText: "正在加载对话" }),
+          ).toBeVisible();
+          expect(
+            await composerNode!.evaluate(
+              (element) =>
+                element.isConnected && Boolean(element.closest("[inert]")),
+            ),
+          ).toBe(true);
           expect(requests).toHaveLength(beforeRequests);
           expect(writes).toHaveLength(beforeWrites);
           expect(preferenceWrites).toHaveLength(beforePreferenceWrites);

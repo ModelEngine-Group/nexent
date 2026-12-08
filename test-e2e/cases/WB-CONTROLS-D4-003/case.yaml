@@ -56,10 +56,7 @@ case:
       model text, selector and send action remain visible, contained and usable; layout checks do not submit messages.
   - order: 5
     action: In Agent chat send with the default model, switch to a non-default model with explicit thinking and sampling, then open another history whose response is deliberately deferred. Return after loading and send again.
-    expected: While the target history request is pending, the current conversation, composer and selected model remain visible
-      and the target conversation does not appear. After loading, the other session uses its own controls. Returning restores the
-      last model, thinking effort and explicit sampling, and the next request carries those same values. Earlier captured requests
-      remain unchanged and switching alone never submits or writes configuration.
+    expected: Loading blocks composer interactions without unmounting its subtree. The other session uses its own controls. Returning restores the last model, thinking effort and explicit sampling, and the next request carries those same values. Earlier captured requests remain unchanged and switching alone never submits or writes configuration.
   - order: 6
     action: Start a blank Agent chat with no server conversation ID. Send once using the default model and accept the returned conversation_id header; change to a non-default model and explicit reasoning/sampling and send again. Open another history, then return through the newly listed server conversation and send once more.
     expected: The first request omits conversation_id and later requests reuse the returned ID. The local draft and server history share the last selected model and controls without leaking into another draft/history. The final request matches the restored UI, earlier requests remain unchanged, and switching alone produces no run or configuration write.
