@@ -171,3 +171,37 @@ def test_legacy_current_boundary_is_saved_only_after_parent_completion(history_d
     project({"summary": {"markdown": "LEGACY_CURRENT"}, "covered_through_message_id": 63,
              "previous_summary_unit_id": 1})
     assert len(checkpoints(history_db)) == 2
+
+
+@pytest.mark.parametrize("terminal_status, previous_summary, covered_message, persists", [
+    ("completed", 1, 67, True),
+    ("failed", 1, 67, False),
+    ("stopped", 1, 67, False),
+    ("completed", None, 67, False),
+    ("completed", 1, 61, False),
+])
+def test_recovery_checkpoint_saves_only_the_current_completed_prefix(
+    history_db, terminal_status, previous_summary, covered_message, persists,
+):
+    with history_db() as session:
+        session.get(ConversationMessage, 62).message_index = 4
+        session.get(ConversationMessage, 63).message_index = 5
+        session.add_all([
+            ConversationMessage(message_id=66, conversation_id=42, message_index=2,
+                message_role="user", message_content="COVERED_USER", status="completed",
+                created_by="actor", updated_by="actor", delete_flag="N"),
+            ConversationMessage(message_id=67, conversation_id=42, message_index=3,
+                message_role="assistant", message_content="COVERED_ANSWER", status="completed",
+                created_by="actor", updated_by="actor", delete_flag="N"),
+        ])
+    candidate = {"summary": {"markdown": "RECOVERED_PREFIX"}, "covered_through_message_id": covered_message,
+                 "previous_summary_unit_id": previous_summary, "trigger": "provider_overflow_recovery"}
+    project(candidate, terminal_status=terminal_status)
+    rows = checkpoints(history_db)
+    assert len(rows) == (2 if persists else 1)
+    if persists:
+        assert rows[-1].message_id == 67
+        history = repository.get_historical_context(42, None, "actor", "tenant", before_message_index=6)
+        assert history["history_summary"]["summary"] == {"markdown": "RECOVERED_PREFIX"}
+        assert [turn["assistant_message_id"] for turn in history["conversation_turns"]] == [63]
+        assert history["conversation_turns"][0]["user_message"] == "CURRENT_TASK"

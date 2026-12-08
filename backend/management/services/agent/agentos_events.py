@@ -129,6 +129,19 @@ def debug_preparation_events(prepared) -> list[dict]:
     return events
 
 
+def _public_summary_event(event):
+    """Translate an uncommitted summary into the established card display status."""
+    if event.get("type") != "history_summary":
+        return event
+    try:
+        summary = json.loads(event.get("content", ""))
+    except (TypeError, ValueError):
+        return event
+    if not isinstance(summary, dict) or summary.get("status") != "ready":
+        return event
+    return {**event, "content": json.dumps({**summary, "status": "accepted", "provisional": True}, ensure_ascii=False)}
+
+
 def present_ephemeral_stream(
     response: StreamingResponse, user_id: str, run_id: str, *, opening_events: Sequence[dict] = (),
 ) -> StreamingResponse:
@@ -158,7 +171,8 @@ def present_ephemeral_stream(
                 except (TypeError, ValueError):
                     continue
                 for projected in native_output.push(event):
-                    yield frame + b"\n\n" if projected is event else _public_sse(projected)
+                    public = _public_summary_event(projected)
+                    yield frame + b"\n\n" if public is event else _public_sse(public)
 
         for projected in native_output.close():
             yield _public_sse(projected)
@@ -336,8 +350,8 @@ def _project_observer(data, native_output):
     payload = json.loads(data[6:])
     if not isinstance(payload, dict):
         raise ValueError("Invalid AgentOS observer data")
-    return [(data if event is payload else _public_sse(event)[:-2], event)
-            for event in native_output.push(payload)]
+    events = (_public_summary_event(event) for event in native_output.push(payload))
+    return [(data if event is payload else _public_sse(event)[:-2], event) for event in events]
 
 
 def _public_group(data, cursor=None):

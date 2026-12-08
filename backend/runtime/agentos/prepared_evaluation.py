@@ -496,6 +496,13 @@ def prepare_run_snapshot(
             info.runtime_metadata = strip_reserved_runtime_metadata_fields(payload.runtime_metadata)
         if isinstance(payload, PreparedAgentRun):
             info.runtime_metadata_version = payload.runtime_metadata_version
+            context_config = info.agent_config.context_manager_config
+            if context_config is not None and not payload.automation_proposal_only:
+                context_config.defer_completed_turn_compaction = True
+                if payload.historical_context is not None:
+                    context_config.pending_history_summary_message_id = (
+                        payload.historical_context.pending_history_summary_message_id
+                    )
         if lifecycle is not None:
             info.__dict__["_runtime_run_lifecycle"] = lifecycle
         info.context_input = build_authorized_context_input(info, historical_context)

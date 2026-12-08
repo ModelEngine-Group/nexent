@@ -83,9 +83,13 @@ class ContextManager:
         self._agent_history = None
         self._agent_covered = set()
         self._selected_agent_history = ()
+        self._selected_recovery_items = ()
+        self._agent_continuation_used = False
         self._selected_agent_executions = ()
         self._agent_completions = set()
         self._agent_triggered = False
+        self._defer_next_turn_summary = False
+        self._pending_summary_checked = False
         self._agent_checkpoint_finished = False
         self._agent_summary_current = ()
         self._selected_agent_current = ()
@@ -131,9 +135,13 @@ class ContextManager:
         self._agent_history = None
         self._agent_covered = set()
         self._selected_agent_history = ()
+        self._selected_recovery_items = ()
+        self._agent_continuation_used = False
         self._selected_agent_executions = ()
         self._agent_completions = set()
         self._agent_triggered = False
+        self._defer_next_turn_summary = False
+        self._pending_summary_checked = False
         self._agent_checkpoint_finished = False
         self._agent_summary_current = ()
         self._selected_agent_current = ()
@@ -197,6 +205,11 @@ class ContextManager:
         if purpose != "step" and (request_system_messages or request_tail_messages):
             raise ValueError("Request-only action messages require step purpose")
         run_context = run_context or self.prepare_items_context("")
+        if self.config.pending_history_summary_message_id is not None and not self._pending_summary_checked:
+            from .maintenance import compact_deferred_history
+
+            self._pending_summary_checked = True
+            compact_deferred_history(self, run_context, model)
         policy = resolve_policy(self.config.policy_layers)
         persisted_items = list(run_context.items)
         if self._history_candidate is not None:
@@ -299,7 +312,11 @@ class ContextManager:
                 for _ in range(remaining_attempts if should_compress_history else 0):
                     self._run_compaction_attempts += 1
                     attempt = self._run_compaction_attempts
-                    result = self._history_compressor.compress(current_summary, current_turns, model)
+                    native_options = {}
+                    if getattr(model, "supports_native_summary", False) is True:
+                        source_items = ([current_summary] if current_summary is not None else []) + list(current_turns)
+                        native_options["history_messages"] = self.build_context_messages(source_items)
+                    result = self._history_compressor.compress(current_summary, current_turns, model, **native_options)
                     attempts = attempt
                     self._record_compression(result.records)
                     candidate = result.candidate
@@ -372,8 +389,10 @@ class ContextManager:
                 if original is not None and item is not original:
                     self._representation_overrides[item.id] = (self._fingerprint(original.content), item)
         final_items.sort(key=lambda item: item.layout_key)
-        self._selected_agent_history = tuple((item.id, self._fingerprint(item.content)) for item in final_items
+        self._selected_recovery_items = tuple(item for item in final_items
             if item.type in {ContextItemType.HISTORY_SUMMARY, ContextItemType.CONVERSATION_TURN})
+        self._selected_agent_history = tuple((item.id, self._fingerprint(item.content))
+                                             for item in self._selected_recovery_items)
         self._selected_agent_current = tuple((item.id, self._fingerprint(item.content)) for item in final_items
             if item.type not in {ContextItemType.SYSTEM, ContextItemType.HISTORY_SUMMARY,
                                  ContextItemType.CONVERSATION_TURN})
@@ -476,12 +495,12 @@ class ContextManager:
         self._pending_history_summary_event = None
         return deepcopy(event) if event is not None else None
 
-    def _emit_history_summary_status(self, status: str) -> None:
+    def _emit_history_summary_status(self, status: str, **presentation) -> None:
         sink = self.config.history_summary_status_sink
         if sink is None:
             return
         try:
-            sink({"status": status})
+            sink({"status": status, **presentation})
         except Exception:
             logger.exception("History summary status sink failed")
 

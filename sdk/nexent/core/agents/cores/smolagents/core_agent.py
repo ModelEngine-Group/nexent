@@ -2747,6 +2747,7 @@ Additional Args:
         final_memory_step.action_output = model_output
 
         self._finalize_step(final_memory_step)
+        final_memory_step.is_final_answer = True
         final_memory_step.model_output = model_output
         if strict_envelope:
             final_memory_step.model_output_message = accepted_context_response

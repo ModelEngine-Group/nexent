@@ -8,6 +8,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Sequence
 
+from .bounded_summary import native_summary_source
 from .history_facts import turn_execution_text, turn_user_text
 from .llm_summary import LLMSummary
 from .models import ContextItem, ContextItemInput, ContextItemType
@@ -131,6 +132,7 @@ class HistoryCompressor:
         summary: ContextItem | None,
         turns: Sequence[ContextItem],
         model: Any,
+        *, history_messages: list[dict] | None = None,
     ) -> HistoryCompressionResult:
         if not turns and summary is None:
             return HistoryCompressionResult()
@@ -147,11 +149,13 @@ class HistoryCompressor:
                 self._llm.config.max_summary_reduce_tokens or max(64, input_tokens // 2),
             ),
         )
+        native_messages = native_summary_source(model, history_messages or [])
+        native_options = {"source_messages": native_messages} if native_messages is not None else {}
         generated = self._llm.generate_summary(
-            summary_input.render(), model,
+            "" if native_messages is not None else summary_input.render(), model,
             call_type="history_incremental" if summary else "history_summary",
             prompt_type="incremental" if summary else "initial",
-            max_output_tokens=max_output_tokens,
+            max_output_tokens=max_output_tokens, **native_options,
         )
         validated = (
             _validate_summary_contract(

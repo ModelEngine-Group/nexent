@@ -629,6 +629,7 @@ class CompletedTurnHistoryCheckpointCandidate(RunSpecModel):
 
 class PreparedHistoryCheckpoint(HistoryCheckpointCandidate):
     unit_id: PositiveInt
+    display_in_next_turn: Literal[True] | None = None
 
 
 class PreparedHistoryExecutionRecord(RunSpecModel):
@@ -667,6 +668,8 @@ class PreparedHistoryTurn(RunSpecModel):
 class PreparedConversationHistory(RunSpecModel):
     history_summary: PreparedHistoryCheckpoint | None = None
     conversation_turns: list[PreparedHistoryTurn] = Field(default_factory=list)
+    display_previous_summary: Literal[True] | None = None
+    pending_history_summary_message_id: PositiveInt | None = None
 
 
 class PreparedConversationScope(AgentRunReference):
