@@ -20,22 +20,50 @@ vi.mock("react-i18next", () => ({
 const definitions: TagDefinition[] = [
   {
     definition_id: 10,
+    bucket_id: 1,
     definition_key: "topic",
     definition_name: "Topic",
     selection_mode: "multi_select",
+    sort_order: 0,
     status: "active",
+    active_value_count: 2,
+    value_capacity: 10,
     values: [
-      { value_id: 11, display_value: "Engineering", status: "active" },
-      { value_id: 12, display_value: "Finance", status: "active" },
+      {
+        value_id: 11,
+        display_value: "Engineering",
+        normalized_value: "engineering",
+        sort_order: 0,
+        status: "active",
+      },
+      {
+        value_id: 12,
+        display_value: "Finance",
+        normalized_value: "finance",
+        sort_order: 1,
+        status: "active",
+      },
     ],
   },
   {
     definition_id: 20,
+    bucket_id: 1,
     definition_key: "sector",
     definition_name: "Sector",
     selection_mode: "single_select",
+    sort_order: 1,
     status: "active",
-    values: [{ value_id: 21, display_value: "Health", status: "active" }],
+    active_value_count: 1,
+    value_capacity: 10,
+    values: [
+      {
+        value_id: 21,
+        display_value: "Health",
+        normalized_value: "health",
+        sort_order: 0,
+        status: "active",
+      },
+    ],
   },
 ];
 
