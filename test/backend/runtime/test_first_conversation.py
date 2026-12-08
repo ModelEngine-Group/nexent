@@ -2,15 +2,20 @@
 
 import asyncio
 import json
-from unittest.mock import AsyncMock, Mock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, sentinel
 
 import pytest
 from fastapi import HTTPException
+from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.responses import StreamingResponse
 
-from contracts.agent import AgentRequest
-from contracts.agentos import CompatibilityConversationRun
+from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.agentos import AgentResume, CompatibilityConversationRun
+from contracts.constants.constants import DEFAULT_EN_TITLE
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.rdb.agent_admission import AdmissionRequestConflict
+from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
 from runtime.agentos import first_conversation
 
 ACTOR = ServicePrincipal("owner", "tenant")
@@ -101,13 +106,212 @@ async def test_first_message_rejects_key_reuse_with_different_body(store):
 
 
 @pytest.mark.asyncio
-async def test_first_stream_keeps_the_receipt_when_preparation_fails(store, monkeypatch):
-    receipt = {"conversation_id": 7, "run_id": RUN_ID, "status": "failed"}
+@pytest.mark.parametrize("code", [None, "model_capacity_not_configured"])
+async def test_first_stream_keeps_the_receipt_when_preparation_fails(store, monkeypatch, code):
+    receipt = {"conversation_id": 7, "run_id": RUN_ID, "status": "failed", "error_code": code}
     resumed = AsyncMock()
     monkeypatch.setattr(first_conversation, "resume_run", resumed)
 
     frames = [frame async for frame in first_conversation._first_events(receipt, ACTOR, KEY)]
 
     assert "conversation_created" in frames[0]
-    assert json.loads(frames[1].removeprefix("data: "))["type"] == "error"
+    expected = {"type": "error", "content": first_conversation.SAFE_AGENT_STREAM_ERROR_MESSAGE}
+    if code is not None:
+        expected["code"] = code
+    assert json.loads(frames[1].removeprefix("data: ")) == expected
     resumed.assert_not_awaited()
+
+
+def test_first_workbench_turn_uses_the_published_agent(monkeypatch):
+    published = Mock(side_effect=[{"agent_id": 23}, None])
+    monkeypatch.setattr(first_conversation, "read_published_workbench_main", published)
+    request = AgentRequest(query="question", entrypoint="workbench", workbench=WorkbenchSessionConfig(mode="generic_chat"))
+
+    assert first_conversation._first_agent_id(request, ACTOR) == 23
+    with pytest.raises(HTTPException) as failure:
+        first_conversation._first_agent_id(request, ACTOR)
+    assert (failure.value.status_code, failure.value.detail["code"]) == (404, "WORKBENCH_MAIN_UNAVAILABLE")
+
+
+def test_first_ordinary_turn_validates_the_requested_agent_version(monkeypatch):
+    resolve = Mock()
+    monkeypatch.setattr(first_conversation, "resolve_root_version", resolve)
+
+    with pytest.raises(HTTPException) as failure:
+        first_conversation._first_agent_id(AgentRequest(query="question"), ACTOR)
+    assert failure.value.status_code == 422
+    resolve.assert_not_called()
+
+    request = AgentRequest(query="question", agent_id=23, version_no=3)
+    assert first_conversation._first_agent_id(request, ACTOR) == 23
+    resolve.assert_called_once_with(23, ACTOR.tenant_id, 3, is_debug=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("effect", "status"), [(None, 404), (AdmissionScopeError(), 404), (SQLAlchemyError(), 503)])
+async def test_read_receipt_maps_missing_foreign_and_unavailable_records(monkeypatch, effect, status):
+    read = Mock(return_value=None, side_effect=effect)
+    monkeypatch.setattr(first_conversation, "read_submission", read)
+
+    async def execute(_task, call, *args, **kwargs):
+        return call(*args)
+
+    blocking = AsyncMock(side_effect=execute)
+    monkeypatch.setattr(first_conversation, "run_blocking", blocking)
+
+    with pytest.raises(HTTPException) as failure:
+        await first_conversation.first_submission_status(ACTOR, KEY)
+
+    assert failure.value.status_code == status
+    code = "AGENTOS_SUBMISSION_NOT_FOUND" if status == 404 else "AGENTOS_ADMISSION_UNAVAILABLE"
+    assert failure.value.detail == {"code": code}
+    read.assert_called_once_with(ACTOR, KEY)
+    blocking.assert_awaited_once_with("first-conversation-status", read, ACTOR, KEY, lane="control-io", owner="runtime")
+
+
+@pytest.mark.asyncio
+async def test_queued_stream_replays_and_projects_the_admitted_run(store, monkeypatch):
+    _, _, receipt = store
+    opening = {"type": "workbench_config_resolved", "content": {"config_version": 1}}
+    read = Mock(return_value={**receipt, "status": "admitted", "opening_events": [opening]})
+    monkeypatch.setattr(first_conversation, "read_submission", read)
+    monkeypatch.setattr(first_conversation, "QUEUE_POLL_SECONDS", 0)
+    project = AsyncMock(return_value=True)
+    monkeypatch.setattr(first_conversation, "project_conversation", project)
+
+    async def events():
+        yield f'id: {RUN_ID}:1\nevent: agentos_observer\ndata: {{"type":"text","content":"answer"}}\n\n'
+        yield f'id: {RUN_ID}:2\nevent: agentos_terminal\ndata: {{"status":"completed"}}\n\n'
+
+    resume = AsyncMock(return_value=StreamingResponse(events(), headers={"X-AgentOS-Run-ID": RUN_ID}))
+    monkeypatch.setattr(first_conversation, "resume_run", resume)
+    frames = [frame async for frame in first_conversation._first_events(receipt, ACTOR, KEY)]
+    content = "".join(frame.decode() if isinstance(frame, bytes) else frame for frame in frames)
+
+    assert frames[0].startswith('data: {"type": "conversation_created"')
+    assert "workbench_config_resolved" in content
+    assert '{"type":"text","content":"answer"}' in content
+    assert "agentos_terminal" in content
+    read.assert_called_once_with(ACTOR, KEY)
+    cursor = AgentResume(conversation_id=7, run_id=RUN_ID)
+    resume.assert_awaited_once_with(cursor, ACTOR)
+    project.assert_awaited_once_with(cursor, ACTOR)
+
+
+@pytest.mark.asyncio
+async def test_stopped_first_stream_reports_stop_without_opening_replay(store, monkeypatch):
+    _, _, receipt = store
+    resume = AsyncMock()
+    monkeypatch.setattr(first_conversation, "resume_run", resume)
+
+    frames = [frame async for frame in first_conversation._first_events({**receipt, "status": "stopped"}, ACTOR, KEY)]
+
+    assert len(frames) == 2
+    assert frames[1] == 'event: stream_status\ndata: {"status":"stopped"}\n\n'
+    resume.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, HTTPException(503)])
+async def test_rejected_replay_returns_safe_stream_error(store, monkeypatch, failure):
+    _, _, receipt = store
+    resume = AsyncMock(side_effect=failure, return_value=StreamingResponse(iter(()), status_code=503))
+    monkeypatch.setattr(first_conversation, "resume_run", resume)
+    frames = [frame async for frame in first_conversation._first_events({**receipt, "status": "admitted"}, ACTOR, KEY)]
+
+    assert len(frames) == 2
+    assert json.loads(frames[1].removeprefix("data: ")) == {
+        "type": "error", "content": first_conversation.SAFE_AGENT_STREAM_ERROR_MESSAGE,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("failure", "status", "code"), [
+    (AdmissionScopeError(), 404, "AGENTOS_RUN_NOT_FOUND"),
+    (SQLAlchemyError(), 503, "AGENTOS_ADMISSION_UNAVAILABLE"),
+])
+async def test_first_turn_rejects_failed_admission_without_scheduling_title(store, failure, status, code):
+    enqueue, _, _ = store
+    enqueue.side_effect = failure
+    request = AgentRequest(query="question", agent_id=9)
+    payload = CompatibilityConversationRun(request=request.model_dump(mode="json"), idempotency_key=KEY)
+
+    with pytest.raises(HTTPException) as rejected:
+        await first_conversation.open_first_conversation(payload, request, ACTOR)
+
+    assert (rejected.value.status_code, rejected.value.detail) == (status, {"code": code})
+    first_conversation.generate_first_title.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_first_turn_validates_before_enqueueing(store, monkeypatch):
+    enqueue, _, _ = store
+    request = AgentRequest(query="question", agent_id=9)
+    payload = CompatibilityConversationRun(request=request.model_dump(mode="json"), idempotency_key=KEY)
+    with pytest.raises(HTTPException) as existing:
+        await first_conversation.open_first_conversation(payload, request.model_copy(update={"conversation_id": 7}), ACTOR)
+    assert existing.value.status_code == 422
+
+    monkeypatch.setattr(first_conversation, "MAX_REQUEST_BYTES", 1)
+    with pytest.raises(HTTPException) as oversized:
+        await first_conversation.open_first_conversation(payload, request, ACTOR)
+    assert oversized.value.status_code == 413
+    enqueue.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_first_receipt_omits_missing_message_header_and_uses_english_title(store):
+    enqueue, _, receipt = store
+    enqueue.return_value = ({**receipt, "user_message_id": None}, None)
+    request = AgentRequest(query="question", agent_id=9)
+    payload = CompatibilityConversationRun(request=request.model_dump(mode="json"), language="en", idempotency_key=KEY)
+    response = await first_conversation.open_first_conversation(payload, request, ACTOR)
+
+    assert response.headers["conversation_id"] == "7"
+    assert "X-User-Message-Id" not in response.headers
+    enqueue.assert_called_once_with(payload, request, ACTOR, 9, DEFAULT_EN_TITLE)
+    await response.body_iterator.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("failure", "code"), [
+    (None, None),
+    (ProviderCapabilityUnknown("private"), "model_capacity_not_configured"),
+    (HTTPException(422, detail={"code": "model_capacity_not_configured"}), "model_capacity_not_configured"),
+    (HTTPException(422, detail={"code": "another_error"}), None),
+    (HTTPException(503, detail="private"), None),
+])
+async def test_preparation_admits_or_records_safe_first_turn_failure(store, monkeypatch, failure, code):
+    _, prepare, _ = store
+    prepare.return_value = sentinel.prepared
+    admit = AsyncMock(side_effect=failure)
+    fail = Mock()
+    monkeypatch.setattr(first_conversation, "admit_staged_conversation", admit)
+    monkeypatch.setattr(first_conversation, "fail_queued_turn", fail)
+    payload = CompatibilityConversationRun(request={"query": "question", "agent_id": 9}, idempotency_key=KEY)
+    job = SimpleNamespace(payload=payload, actor=ACTOR, reference=SimpleNamespace(run_id=RUN_ID))
+
+    await first_conversation._prepare_job(job)
+
+    prepare.assert_awaited_once_with(payload, AgentRequest(query="question", agent_id=9), ACTOR, first_job=job)
+    admit.assert_awaited_once_with(sentinel.prepared, ACTOR)
+    if failure is None:
+        fail.assert_not_called()
+    else:
+        fail.assert_called_once_with(job, code)
+
+
+@pytest.mark.asyncio
+async def test_recovery_keeps_processing_after_a_transient_claim_error(store, monkeypatch, caplog):
+    claim = Mock(side_effect=[SQLAlchemyError(), [sentinel.job], asyncio.CancelledError()])
+    prepare = AsyncMock()
+    monkeypatch.setattr(first_conversation, "take_queued_turns", claim)
+    monkeypatch.setattr(first_conversation, "_prepare_job", prepare)
+    monkeypatch.setattr(first_conversation, "QUEUE_POLL_SECONDS", 0)
+
+    with pytest.raises(asyncio.CancelledError):
+        await first_conversation.recover_first_turns()
+
+    assert claim.call_count == 3
+    prepare.assert_awaited_once_with(sentinel.job)
+    assert "Could not recover first conversation turns" in caplog.text

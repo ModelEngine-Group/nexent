@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from contracts.constants.constants import DEFAULT_ZH_TITLE
@@ -72,6 +73,29 @@ async def test_title_falls_back_when_no_model_is_configured(title_services):
 
     model.assert_not_awaited()
     save.assert_called_once_with(42, QUESTION, ACTOR.user_id, ACTOR.tenant_id)
+
+
+@pytest.mark.asyncio
+async def test_blank_title_without_a_question_does_not_write(title_services):
+    _, model, save = title_services
+    model.return_value = ""
+
+    await conversation_title.generate_first_title(42, " \x00 ", "zh", ACTOR)
+
+    save.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_background_title_write_error_is_logged_without_retrying(title_services, caplog):
+    _, model, save = title_services
+    save.side_effect = SQLAlchemyError("private database details")
+
+    await conversation_title.generate_first_title(42, QUESTION, "zh", ACTOR)
+
+    model.assert_awaited_once()
+    save.assert_called_once_with(42, "阳台迷迭香补光", ACTOR.user_id, ACTOR.tenant_id)
+    assert "Title save failed conversation_id=42 error=SQLAlchemyError" in caplog.text
+    assert "private database details" not in caplog.text
 
 
 @pytest.mark.parametrize(
