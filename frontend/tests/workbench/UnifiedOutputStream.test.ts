@@ -20,6 +20,7 @@ import {
   buildToolCallPart,
   parseStepTokenCount,
 } from "@/app/newchat/adapter/remote-chat-model-adapter";
+import { collectConversationArtifacts } from "@/app/newchat/utils/conversation-artifacts";
 
 async function consume(
   events: Record<string, unknown>[] | null,
@@ -67,6 +68,99 @@ async function consume(
   else results.push(await run);
   return results;
 }
+
+it.each([false, true])(
+  "updates one live file card per object key (tail=%s)",
+  async (bufferedTail) => {
+    const objectName = "workspace/user/run/outputs/report.docx";
+    const first = {
+      name: "report.docx",
+      object_name: objectName,
+      download_url: "/download/old",
+      size: 100,
+    };
+    const latest = { ...first, download_url: "/download/new", size: 200 };
+    const results = await consume(
+      [
+        {
+          type: "subagent_start",
+          content: JSON.stringify({ invocation_id: "earlier-child" }),
+        },
+        {
+          type: "subagent_start",
+          content: JSON.stringify({ invocation_id: "later-child" }),
+        },
+        { type: "files", content: JSON.stringify({ file_uploads: [first] }) },
+        {
+          type: "subagent_end",
+          content: JSON.stringify({ invocation_id: "later-child" }),
+        },
+        {
+          type: "skill_files",
+          content: JSON.stringify({ skill_file_uploads: [latest] }),
+        },
+      ],
+      bufferedTail
+    );
+    const artifacts = (result: ChatModelRunResult) =>
+      collectConversationArtifacts([
+        { id: "assistant", role: "assistant", content: result.content },
+      ]);
+    const initial = results.map(artifacts).find((files) => files.length > 0);
+    const updated = artifacts(results.at(-1)!);
+    expect(initial).toHaveLength(1);
+    expect(updated).toHaveLength(1);
+    expect(updated[0]?.key).toBe(initial?.[0]?.key);
+    expect(updated[0]?.attachment).toMatchObject({
+      object_name: objectName,
+      download_url: "/download/new",
+      size: 200,
+    });
+  }
+);
+
+it("retains distinct live file cards and ignores an invalid artifact payload", async () => {
+  const name = "report.docx";
+  const first = { name, object_name: "first/report.docx", size: 100 };
+  const second = { name, object_name: "second/report.docx", size: 200 };
+  const results = await consume([
+    {
+      type: "files",
+      content: JSON.stringify({ file_uploads: [first, second, { name }] }),
+    },
+    {
+      type: "files",
+      content: JSON.stringify({
+        file_uploads: [
+          { ...first, size: 300 },
+          { ...first, size: 400 },
+          { name },
+        ],
+      }),
+    },
+    { type: "files", content: "invalid" },
+  ]);
+  const artifacts = collectConversationArtifacts([
+    { id: "assistant", role: "assistant", content: results.at(-1)?.content },
+  ]);
+  expect(artifacts.map(({ attachment }) => attachment)).toEqual([
+    expect.objectContaining({
+      name,
+      object_name: first.object_name,
+      size: 400,
+    }),
+    expect.objectContaining({
+      name,
+      object_name: second.object_name,
+      size: 200,
+    }),
+    expect.objectContaining({ name, object_name: undefined }),
+    expect.objectContaining({ name, object_name: undefined }),
+  ]);
+  expect(new Set(artifacts.map(({ attachment }) => attachment.id)).size).toBe(
+    4
+  );
+});
 
 it.each(["json", "sse", "sse-tail"])(
   "replaces incomplete %s replay with the persisted answer exactly once",
