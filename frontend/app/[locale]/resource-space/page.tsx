@@ -201,7 +201,11 @@ export default function ResourceRepositoryPage() {
           <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-1 gap-y-2">
             {showViewTabs && (
               <Tabs
-                className="shrink-0 [&>.ant-tabs-nav]:!mb-0 [&_.ant-tabs-tab+.ant-tabs-tab]:!ml-6"
+                // The nav is content-sized, so an overflow "more" button widens it,
+                // which makes the next measure decide nothing overflows and hide it
+                // again (visible flicker). Two short tabs in a non-shrinking nav can
+                // never overflow, so keep the overflow node out of the layout.
+                className="shrink-0 [&_.ant-tabs-nav-operations]:!hidden [&>.ant-tabs-nav]:!mb-0 [&_.ant-tabs-tab+.ant-tabs-tab]:!ml-6"
                 size="small"
                 activeKey={view}
                 onChange={(value) =>
