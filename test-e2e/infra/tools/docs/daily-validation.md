@@ -131,7 +131,11 @@ The freshly synchronized worker verifies its inherited locks and revision before
 checking owner exit, complete backup index/checksums, exact
 owned paths, Local baseline and absence of unrelated configuration edits. A failed
 check prevents recovery, deployment and Case execution; it does not undo the code
-update or delete any marker. Legacy journals require a terminal prior-batch receipt.
+update or delete any marker. If execution aborts before Local restoration, the
+campaign records that abort before starting restoration. When restoration is
+interrupted, the next Daily can use that record after verifying the recorded
+owner has exited. A stale `RUNNING` status without abort evidence still blocks
+automatic recovery. Legacy journals require a terminal prior-batch receipt.
 The worker saves the old journal and current configuration privately under
 `runtime/daily-recovery/`, then restores only the four owned configuration files.
 It can also revalidate a before-image already prepared by an older supervisor
@@ -139,7 +143,7 @@ without creating another backup. Prior reports, original backups and
 business data/volumes remain intact. Historical business-result files are not
 deployment-recovery authority and may be missing or damaged without blocking a
 validated redeploy. Their original evidence remains untouched. Active locks,
-validated configuration backups and the prior owner's terminal status
+validated configuration backups and prior-batch terminal or abort evidence
 remain mandatory. The legacy `recovery_cases` catalog field is optional and no longer
 participates in scheduling or Case-reference validation.
 
