@@ -179,3 +179,29 @@ test("Skill author appears once under the name, above the description", () => {
   expect(screen.getAllByText("author@example.test")).toHaveLength(1);
   expect(screen.getByRole("heading", { name: "Skill" }).parentElement).toContainElement(author);
 });
+
+test("Skill card mirrors the mine tab's updated-at chip from listing.updated_at", () => {
+  const withDate = show(
+    <SkillRepositoryCard
+      listing={{
+        skill_repository_id: 7,
+        name: "Skill",
+        status: "shared",
+        updated_at: "2026-12-08T10:00:00",
+      }}
+    />,
+    "skill",
+    "cards"
+  );
+  expect(screen.getByText("agentConfig.list.updatedAt")).toBeInTheDocument();
+  withDate.unmount();
+
+  show(
+    <SkillRepositoryCard
+      listing={{ skill_repository_id: 8, name: "Skill 2", status: "shared" }}
+    />,
+    "skill",
+    "cards"
+  );
+  expect(screen.queryByText("agentConfig.list.updatedAt")).toBeNull();
+});

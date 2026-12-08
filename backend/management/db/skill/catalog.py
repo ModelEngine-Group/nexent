@@ -262,6 +262,7 @@ def list_skill_repository_summaries(
             SkillRepository.content,
             SkillRepository.published_at,
             SkillRepository.create_time,
+            SkillRepository.update_time,
         )
         query = _apply_skill_repository_filters(
             query,
@@ -311,6 +312,7 @@ def list_skill_repository_summaries(
             "content": row.content,
             "published_at": getattr(row, "published_at", None).isoformat() if getattr(row, "published_at", None) else None,
             "created_at": row.create_time.isoformat() if row.create_time else None,
+            "update_time": row.update_time.isoformat() if row.update_time else None,
         }
         for row in rows
     ]

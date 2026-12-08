@@ -248,6 +248,7 @@ def test_retire_inactive_snapshots_updates_only_audit_fields(
 def test_list_repository_summaries_with_filters(monkeypatch, mock_session):
     session, query = mock_session
     created_at = datetime(2026, 1, 2, 3, 4, 5)
+    updated_at = datetime(2026, 2, 3, 4, 5, 6)
     row = MagicMock(
         skill_repository_id=1,
         skill_id=8,
@@ -262,6 +263,7 @@ def test_list_repository_summaries_with_filters(monkeypatch, mock_session):
         downloads=4,
         content="please review",
         create_time=created_at,
+        update_time=updated_at,
     )
     query.filter.return_value = query
     query.count.return_value = 1
@@ -284,6 +286,7 @@ def test_list_repository_summaries_with_filters(monkeypatch, mock_session):
     )
 
     assert result["items"][0]["created_at"] == created_at.isoformat()
+    assert result["items"][0]["update_time"] == updated_at.isoformat()
     assert result["items"][0]["content"] == "please review"
     assert result["pagination"] == {
         "page": 2,

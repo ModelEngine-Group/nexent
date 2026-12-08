@@ -316,6 +316,17 @@ def _repository_record(
     }
 
 
+def test_summary_item_carries_update_time_as_updated_at():
+    """The repository card's 更新于 chip reads item.updated_at; the summary
+    mapping must surface the DB update_time (falling back to None) for it."""
+    record = _repository_record(status="shared")
+    record["update_time"] = "2026-12-08T10:00:00"
+    assert srs._to_summary_item(record)["updated_at"] == "2026-12-08T10:00:00"
+
+    missing = srs._to_summary_item(_repository_record(status="shared"))
+    assert missing["updated_at"] is None
+
+
 def test_create_skill_repository_listing_inserts_new_record():
     service = types.ModuleType("management.services.repository.reviews")
     service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})

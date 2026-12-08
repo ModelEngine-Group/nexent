@@ -19,6 +19,7 @@ export interface SkillRepositoryListingItem {
   }[];
   installation_state?: "installed" | "not_installed" | "unknown";
   published_at?: string | null;
+  updated_at?: string | null;
   skill_repository_id: number;
   skill_id?: number;
   name: string;

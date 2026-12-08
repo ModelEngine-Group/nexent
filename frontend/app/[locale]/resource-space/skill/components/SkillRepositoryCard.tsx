@@ -5,10 +5,11 @@
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 import RepositoryCardActions from "@/app/resource-space/components/RepositoryCardActions";
 import ResourcePublishedAt from "@/app/resource-space/components/ResourcePublishedAt";
+import { formatRegistryDate } from "@/lib/mcpTools";
 import type { ReactNode } from "react";
 import type { MenuProps } from "antd";
 import { Button, Dropdown, Tag } from "antd";
-import { Bot, Download, MoreHorizontal, Trash2 } from "lucide-react";
+import { Bot, Clock, Download, MoreHorizontal, Trash2 } from "lucide-react";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useTranslation } from "react-i18next";
 
@@ -162,9 +163,17 @@ export function SkillRepositoryCard({
             </span>
           ) : undefined}{" "}
           {presentation && (
-            <span>
+            <span className="shrink-0">
               {t("resourceCenter.skillInstalls", {
                 count: listing.downloads ?? 0,
+              })}
+            </span>
+          )}
+          {presentation && listing.updated_at && (
+            <span className="inline-flex items-center gap-1">
+              <Clock size={12} aria-hidden />
+              {t("agentConfig.list.updatedAt", {
+                date: formatRegistryDate(listing.updated_at),
               })}
             </span>
           )}
