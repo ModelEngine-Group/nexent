@@ -3,6 +3,7 @@
 """Keep the released creator, per-request tools, and edited draft separate."""
 
 import json
+from contextvars import ContextVar
 from copy import deepcopy
 from unittest.mock import Mock
 
@@ -11,6 +12,7 @@ import pytest
 from contracts.agent import NL2AgentRunRequest, SystemAgentRef
 from contracts.agentos import AgentVersionReference
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from infrastructure.agent_output import creator_stream
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.agent_model_config import create_model_config_from_record
 from management.api.agent import creator
@@ -24,6 +26,24 @@ from services import nl2agent_prompt_service, nl2agent_resource_flow
 from services.nl2agent_state_service import ResourceScope
 from test.common.creator_runtime_boundary import isolate_creator_runtime
 from ..app.test_agentos_prepared_evaluation import model_record
+
+
+@pytest.mark.asyncio
+async def test_creator_progress_keeps_source_context_until_close(mocker):
+    context = ContextVar("creator_observer", default=None)
+
+    async def observe():
+        token = context.set("observing")
+        try:
+            yield b"first"
+            assert context.get() == "observing"
+            yield b"second"
+        finally:
+            context.reset(token)
+
+    mocker.patch.object(creator_stream, "run_blocking", return_value=[])
+    frames = creator_stream.with_creator_progress(observe(), ResourceScope("tenant", "user", 11, "22", "run"), owner="runtime")
+    assert [frame async for frame in frames] == [b"first", b"second"]
 
 
 @pytest.fixture

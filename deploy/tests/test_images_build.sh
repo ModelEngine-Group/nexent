@@ -77,6 +77,21 @@ assert_contains "$output" "nexent/nexent-data-process:latest" "image list should
 assert_not_contains "$output" "nexent/nexent-ubuntu-terminal:latest" "terminal image should not be built when terminal image is absent"
 assert_not_contains "$output" "--platform" "default build should use local architecture"
 
+for registry in general mainland; do
+  case "$registry" in
+    general) tiktoken_endpoint=https://huggingface.co ;;
+    mainland) tiktoken_endpoint=https://hf-mirror.com ;;
+  esac
+  output="$(bash "$BUILD_SCRIPT" --images management,runtime,data-process,web --version latest --registry "$registry" --dry-run)"
+  for image in management runtime data-process; do
+    build_line="$(grep -F "nexent/nexent-$image:latest" <<< "$output" | grep -F 'docker build')"
+    assert_contains "$build_line" "--build-arg TIKTOKEN_HF_ENDPOINT=$tiktoken_endpoint" \
+      "$registry should select the tiktoken endpoint for $image"
+  done
+  assert_not_contains "$(grep -F 'nexent/nexent-web:latest' <<< "$output")" 'TIKTOKEN_HF_ENDPOINT' \
+    'web should not receive the tiktoken build argument'
+done
+
 output="$(bash "$BUILD_SCRIPT" --management --version latest --platform linux/amd64 --dry-run)"
 assert_contains "$output" "--platform linux/amd64" "explicit platform should be forwarded"
 assert_contains "$output" "nexent/nexent-management:latest" "explicit platform build should still build selected image"

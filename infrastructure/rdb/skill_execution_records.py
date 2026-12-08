@@ -1,9 +1,23 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Skill persistence and read-only authorization for Runtime execution."""
 
-from sqlalchemy import JSON, BigInteger, Boolean, Column, Index, Integer, Sequence, String, Text, select, text
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Column,
+    Index,
+    Integer,
+    Sequence,
+    String,
+    Text,
+    select,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from infrastructure.rdb.base import SCHEMA, TableBase
+from infrastructure.rdb.repository_review_fields import RepositoryReviewFields
 
 
 class SkillInfo(TableBase):
@@ -131,3 +145,61 @@ def read_bound_skills(agent_id: int, version_no: int, tenant_id: str) -> list[di
              "config": {**(defaults or {}), **(overrides or {})}}
             for instance_id, skill_id, name, description, defaults, overrides in session.execute(statement)
         ]
+
+
+def read_tool_skill_pairs(agent_id: int, version_no: int, tenant_id: str) -> list[tuple[dict, dict]]:
+    """Load skill tool dependencies from enabled tenant or platform-bound skill instances."""
+    from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+
+    from infrastructure.rdb.client import get_db_session
+
+    statement = select(
+        SkillInstance.config_values, SkillInfo.skill_id, SkillInfo.skill_name, SkillInfo.config_values,
+        SkillToolRelation.tool_id,
+    ).join(
+        SkillInfo, (SkillInfo.skill_id == SkillInstance.skill_id) &
+        (SkillInfo.tenant_id == SkillInstance.tenant_id) & (SkillInfo.delete_flag != "Y"),
+    ).outerjoin(SkillToolRelation, SkillToolRelation.skill_id == SkillInfo.skill_id).where(
+        SkillInstance.agent_id == agent_id,
+        SkillInstance.version_no == version_no,
+        SkillInstance.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)),
+        SkillInstance.enabled.is_(True),
+        SkillInstance.delete_flag != "Y",
+    ).add_columns(SkillInstance.skill_instance_id)
+    pairs = {}
+    with get_db_session() as session:
+        for overrides, skill_id, name, config, tool_id, instance_id in session.execute(statement):
+            _, skill = pairs.setdefault(instance_id, (
+                {"config_values": overrides},
+                {"skill_id": skill_id, "name": name, "config_values": config, "tool_ids": []},
+            ))
+            if tool_id is not None:
+                skill["tool_ids"].append(tool_id)
+    return list(pairs.values())
+
+
+class SkillRepository(RepositoryReviewFields, TableBase):
+    """
+    Skill repository (marketplace) table. Frozen snapshot of a shared skill for installation.
+    """
+    __tablename__ = "ag_skill_repository_t"
+    __table_args__ = {"schema": SCHEMA}
+
+    skill_repository_id = Column(BigInteger, Sequence("ag_skill_repository_t_skill_repository_id_seq", schema=SCHEMA),
+                                 primary_key=True, nullable=False, doc="Skill repository listing ID, unique primary key")
+    publisher_tenant_id = Column(String(100), nullable=False, doc="Publisher tenant ID")
+    publisher_user_id = Column(String(100), nullable=False, doc="Publisher user ID")
+    skill_id = Column(Integer, nullable=False, doc="Source skill ID from ag_skill_info_t")
+    name = Column(String(100), nullable=False, doc="Skill name for display and search")
+    description = Column(Text, doc="Skill description")
+    source = Column(String(30), doc="Skill source")
+    submitted_by = Column(String(100), doc="Submitter email when listing enters pending_review")
+    category_id = Column(Integer, doc="Optional marketplace category ID")
+    tags = Column(ARRAY(Text), doc="Marketplace tags")
+    icon = Column(String(100), doc="Marketplace card icon (emoji or URL)")
+    downloads = Column(Integer, default=0, doc="Marketplace install count for card display")
+    skill_info_json = Column(JSONB, nullable=False, doc="Frozen skill metadata snapshot")
+    skill_zip_base64 = Column(Text, nullable=False, doc="Frozen skill ZIP payload encoded as base64")
+    status = Column(String(30), default="not_shared",
+                    doc="Listing status: not_shared / pending_review / rejected / shared")
+    content = Column(Text, doc="Listing note on submit or review opinion on approve/reject")

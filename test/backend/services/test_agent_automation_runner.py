@@ -889,8 +889,7 @@ async def test_runner_keeps_workbench_error_when_agent_is_not_deleted(monkeypatc
 
 
 def test_bound_agent_deleted_query_targets_owned_draft_rows(monkeypatch):
-    # Use the real module so the actual query helper is exercised, not the loader stub.
-    from management.services.automation import runner as runner_module
+    from infrastructure.rdb import automation_agent_identity
 
     captured = {}
 
@@ -911,9 +910,9 @@ def test_bound_agent_deleted_query_targets_owned_draft_rows(monkeypatch):
     def fake_get_db_session():
         yield FakeSession()
 
-    monkeypatch.setattr(runner_module, "get_db_session", fake_get_db_session)
+    monkeypatch.setattr(automation_agent_identity, "get_db_session", fake_get_db_session)
 
-    assert runner_module._bound_agent_deleted(2, "tenant") is True
+    assert automation_agent_identity.bound_agent_deleted(2, "tenant") is True
     sql = str(captured["statement"].compile(
         dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
     ))

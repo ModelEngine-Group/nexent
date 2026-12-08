@@ -26,7 +26,11 @@ _original_exports = {
 def install_business_contract_stubs(source):
     """Install configured request doubles without replacing unrelated types."""
     for name, exports in MODEL_EXPORTS.items():
-        _register_business_module(name, _BusinessContractStub(name, source, exports))
+        # Tool request types also appear in real Pydantic schemas imported by other
+        # components. An unconfigured MagicMock is not a valid field type.
+        _register_business_module(
+            name, _BusinessContractStub(name, source, exports, explicit=name == "contracts.tool")
+        )
 
 
 def install_business_constant_stubs(source):

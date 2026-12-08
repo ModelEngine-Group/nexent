@@ -12,9 +12,9 @@ from sqlalchemy.dialects import postgresql
 
 from infrastructure.rdb.agent_execution import AgentExecution
 from infrastructure.rdb.conversation_record import ConversationMessage
-from management.db.conversation import memory_completion as queue
-from test.backend.database.test_prepared_saved_user import database
-from test.backend.database.test_prepared_turn_resume import add_assistant, add_receipt, receipt_table
+from infrastructure.rdb import conversation_memory_completion as queue
+from test.backend.database.test_prepared_saved_user import database as database
+from test.backend.database.test_prepared_turn_resume import add_assistant, add_receipt, receipt_table as receipt_table
 
 RUN_ID = "a" * 32
 TOKEN = "b" * 32

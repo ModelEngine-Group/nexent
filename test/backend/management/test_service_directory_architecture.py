@@ -13,7 +13,6 @@ MANAGEMENT_SERVICES = BACKEND_ROOT / "management" / "services"
 
 MIGRATED_MODULES = {
     'agent/nl2agent_receipts.py',
-    'conversation/nl2agent_resource_index.py',
     'agent/a2a/adapter.py',
     'agent/a2a/catalog.py',
     'agent/a2a/http_client.py',
@@ -77,7 +76,6 @@ MIGRATED_MODULES = {
     'agent/transfer.py',
     'agent/versions.py',
     'agent/workbench.py',
-    'agent/workbench_debug_grant.py',
     'automation/agent_identity.py',
     'automation/agentos_callback.py',
     'automation/capabilities.py',
@@ -184,7 +182,6 @@ MIGRATED_MODULES = {
     'memory/index.py',
     'memory/ingestion.py',
     'memory/long_term.py',
-    'memory/prepared_completion.py',
     'memory/provider.py',
     'memory/providers/configuration.py',
     'memory/providers/plugins.py',

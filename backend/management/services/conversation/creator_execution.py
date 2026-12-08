@@ -3,14 +3,18 @@
 """Shared runtime/history orchestration for editor and Workbench creator entrypoints."""
 
 import asyncio
-import json
 import logging
 import re
 from contextlib import suppress
 
 from contracts.constants.environment import APP_VERSION, RUNTIME_RUN_TTL_SECONDS
-from contracts.conversation import ConversationTarget, HistoryItem, MessageRequest
+from contracts.conversation import ConversationTarget, MessageRequest
 from contracts.errors.exceptions import AgentRunAlreadyActiveError, ForbiddenError, RuntimeCoordinationUnavailableError
+from infrastructure.agent_output.creator_history import (
+    creator_history_context as creator_history_context,
+    validate_creator_card_action as validate_creator_card_action,
+)
+from infrastructure.agent_output.creator_stream import CreatorStream as _CreationStream
 from infrastructure.rdb.agent_execution import ACTIVE
 from infrastructure.redis.run_state import creator_runtime_state_service as runtime_state_service
 from management.db.conversation.repository import get_conversation_history
@@ -41,106 +45,9 @@ from management.services.conversation.nexent_output import adapt_nexent_stream
 from management.services.conversation.service import get_conversation_service, save_message, update_message_status
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadManagerDraining, ThreadManagerNotRunning
-from nexent.monitor import AgentRunMetadata, agent_monitoring_context
+from nexent.monitor import AgentRunMetadata
 
 logger = logging.getLogger(__name__)
-
-
-class _CreationStream:
-    """Bind saved identity around runtime advances without coupling HTTP lifetime."""
-
-    def __init__(self, stream, metadata):
-        self._runtime = stream
-        self._metadata = metadata
-        self._closed = False
-
-    async def __aiter__(self):
-        try:
-            while True:
-                try:
-                    event = await self.__anext__()
-                except StopAsyncIteration:
-                    return
-                yield event
-        finally:
-            await self.aclose()
-
-    async def __anext__(self):
-        if self._closed:
-            raise StopAsyncIteration
-        try:
-            with agent_monitoring_context(self._metadata):
-                return await anext(self._runtime)
-        except BaseException:
-            await self.aclose()
-            raise
-
-    async def aclose(self):
-        if self._closed:
-            return
-        self._closed = True
-        with agent_monitoring_context(self._metadata):
-            await self._runtime.aclose()
-
-
-def creator_history_context(history, retry_index=None):
-    """Keep the selected answer branch and its structured questions model-visible."""
-    selected = {}
-    for message in history.get("message_records", []):
-        index = message.get("message_index", 0)
-        if retry_index is None or index < retry_index:
-            selected[index] = message
-    result = []
-    for _, message in sorted(selected.items()):
-        content = message.get("message_content") or ""
-        if message.get("role") == "assistant":
-            card = next(
-                (
-                    unit
-                    for unit in message.get("units", [])
-                    if unit.get("unit_type") == "nl2a"
-                ),
-                None,
-            )
-            if card:
-                content = card["unit_content"]
-        result.append(HistoryItem(role=message["role"], content=content))
-    return result
-
-
-def validate_creator_card_action(history, query):
-    try:
-        action = json.loads(query)
-    except (TypeError, json.JSONDecodeError):
-        return
-    if (
-        not isinstance(action, dict)
-        or action.get("type") != "nl2agent_card_action"
-        or not action.get("card_id")
-    ):
-        return
-    messages = history.get("message_records", [])
-    latest = max(
-        (m for m in messages if m.get("role") == "assistant"),
-        key=lambda m: m["message_id"],
-        default=None,
-    )
-    if latest is None:
-        raise ValueError("Card action has no originating answer")
-    cards = [
-        json.loads(unit["unit_content"])
-        for unit in latest.get("units", [])
-        if unit.get("unit_type") == "nl2a"
-    ]
-    if not any(
-        card.get("card_id") == action["card_id"]
-        and card.get("agent_id") == action.get("agent_id")
-        and card.get("subtype") == action.get("subtype")
-        for card in cards
-    ):
-        raise ValueError(
-            "Card action is stale or does not belong to the current answer"
-        )
 
 
 def _creator_target(request, history, *, kind, user_id, tenant_id, resume=False):

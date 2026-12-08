@@ -4,11 +4,27 @@
 from itertools import groupby
 from typing import Literal
 
-from sqlalchemy import JSON, Boolean, Column, Integer, Sequence, String, Text, select
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Column,
+    Integer,
+    Sequence,
+    String,
+    Text,
+    select,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from infrastructure.rdb.base import SCHEMA, TableBase
-from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation, bound_skill_predicates
+from infrastructure.rdb.repository_review_fields import RepositoryReviewFields
+from infrastructure.rdb.skill_execution_records import (
+    SkillInfo,
+    SkillInstance,
+    SkillToolRelation,
+    bound_skill_predicates,
+)
 from infrastructure.skill_execution import merge_skill_tool_parameters
 
 _MCP_NAME_DOC = "MCP name"
@@ -209,3 +225,39 @@ def read_mcp_execution_servers(tenant_id: str) -> list[dict]:
             server.tenant_id == tenant_id, server.delete_flag != "Y", server.status.is_(True),
         )).mappings()
         return [dict(row) for row in rows]
+
+
+class McpMarketRecord(RepositoryReviewFields, TableBase):
+    """MCP market (community) record — single table covering all listing states."""
+
+    __tablename__ = "mcp_market_record_t"
+    __table_args__ = {"schema": SCHEMA}
+
+    market_id = Column(
+        BigInteger,
+        Sequence("mcp_market_record_t_market_id_seq", schema=SCHEMA),
+        primary_key=True,
+        nullable=False,
+        doc="Market record ID, unique primary key",
+    )
+    tenant_id = Column(String(100), nullable=False, doc="Tenant ID for multi-tenancy isolation")
+    user_id = Column(String(100), nullable=False, doc="Publisher user ID")
+    mcp_name = Column(String(100), doc=_MCP_NAME_DOC)
+    mcp_server = Column(String(500), doc="MCP server URL")
+    source = Column(String(30), doc="Source type, fixed to community")
+    registry_json = Column(JSONB, doc="Full MCP metadata JSON")
+    transport_type = Column(String(30), doc="Transport type: http/sse/container")
+    config_json = Column(JSON, doc="Public-shareable MCP configuration JSON")
+    tags = Column(ARRAY(Text), doc="Tags")
+    description = Column(Text, doc="Description")
+    content = Column(Text, doc="Listing note on submit or review opinion on approve/reject")
+    download_count = Column(Integer, default=0, doc="Cumulative download/install count")
+    review_status = Column(String(30), default="not_shared",
+                           doc="Listing status: not_shared / pending_review / rejected / shared")
+    submitted_by = Column(String(100), doc="Submitter email when listing enters pending_review")
+    source_mcp_id = Column(Integer, doc="Local MCP record ID that created this market record")
+    group_ids = Column(String, doc="Comma-separated group IDs that can access this MCP")
+    ingroup_permission = Column(String(30), default="READ_ONLY",
+                                 doc="In-group permission: EDIT, READ_ONLY, PRIVATE")
+    shared_fields = Column(JSON, default=None,
+                           doc="Snapshot of shared_fields at submission time")

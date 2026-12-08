@@ -190,7 +190,7 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
         )],
         context_manager_config=ContextManagerConfig(token_threshold=1234),
     )
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[record])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=record)
 
@@ -349,7 +349,7 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
         agent_id=8, version_no=1, name="root", description="", tools=[], model_name=model.cite_name,
         worker_agents=[child],
     )
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[model_row])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model_row])
     stub_resolved_model_catalog(mocker, model_row)
     snapshot = export_snapshot(root, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
     assert snapshot is not None
@@ -386,8 +386,8 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
 
 
 @pytest.mark.parametrize(("change", "status"), [
-    ("remote", None), ("local", None), ("revoked", 404), ("disabled", 404), ("rotated", 409), ("params", 409),
-    ("override", None), ("override_rotated", 409), ("override_params", 409), ("unknown_override", None),
+    ("remote", None), ("local", None), ("revoked", 404), ("disabled", 404), ("rotated", None), ("params", 409),
+    ("override", None), ("override_rotated", None), ("override_params", 409), ("unknown_override", None),
     ("wire_unknown_override", 422), ("ssl_verify_off", None),
     ("override_discovered", None), ("override_discovered_json", None),
     ("override_invalid_inputs", None), ("unknown_override_invalid_inputs", None),
@@ -443,13 +443,13 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
         agent_id=7, version_no=2, name="agent", description="", model_name=model.cite_name,
         tools=compiled,
     )
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[model_row])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model_row])
     stub_resolved_model_catalog(mocker, model_row)
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.read_bound_mcp_tools", return_value=[tool_row])
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.read_mcp_execution_servers", return_value=[server])
-    mocker.patch("management.services.agent.tool_identity.resolve_tool_user_context", return_value={
-        "tenant_name": "Tenant A", "user_groups": ["Support"], "tenant_id": "ignored", "user_id": "ignored",
-    })
+    mocker.patch("infrastructure.agent_snapshot.read_bound_mcp_tools", return_value=[tool_row])
+    mocker.patch("infrastructure.agent_snapshot.read_mcp_execution_servers", return_value=[server])
+    mocker.patch("infrastructure.tool_caller_identity._read_tenant_name", return_value="Tenant A")
+    mocker.patch("infrastructure.tool_caller_identity._read_user_email", return_value="user@example.invalid")
+    mocker.patch("infrastructure.tool_caller_identity._read_group_names", return_value=["Support"])
     snapshot = export_snapshot(config, [model], "hello", None, tenant_id="tenant-a",
                                user_id="user-a", conversation_id=-42, language="en")
     if change.startswith("unknown_override"):
@@ -504,7 +504,11 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
             assert host["headers"] == {"X-Tenant-ID": "tenant-a", "X-Nexent-Internal-Token": "runtime-internal-token"}
             assert callable(host["httpx_client_factory"])
         else:
-            assert host["headers"] == {"Authorization": "remote-token", "X-Key": "remote-key"}
+            # Rotating the server token no longer invalidates the pinned
+            # revision (credentials are environment config under the v2
+            # projection); the run connects with the freshly read token.
+            authorization = "new-token" if change in {"rotated", "override_rotated"} else "remote-token"
+            assert host["headers"] == {"Authorization": authorization, "X-Key": "remote-key"}
             if change == "ssl_verify_off":
                 assert callable(host["httpx_client_factory"])
             else:
@@ -544,7 +548,7 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
             "metadata": {"authority": "platform", "layout_order": 32},
         }],
     )
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[record])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=record)
     mocker.patch("runtime.agentos.prepared_evaluation.AGENT_WORKSPACE_ROOT", str(tmp_path))

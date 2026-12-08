@@ -35,12 +35,15 @@ def adapter():
 
 
 def capture_registration(adapter, mocker):
+    from nexent.core.agents.cores.jiuwen import native_dependencies
+
     def local_function(card, fn):
         wrapper = Mock(wraps=fn)
         wrapper.card = card
         return wrapper
 
     mocker.patch("openjiuwen.core.foundation.tool.LocalFunction", side_effect=local_function)
+    mocker.patch.object(native_dependencies, "LocalFunction", side_effect=local_function)
     handler = mocker.patch.object(adapter, "_business_handler", side_effect=lambda name, fn, **kwargs: fn)
     return handler
 
@@ -50,7 +53,7 @@ def capture_registration(adapter, mocker):
 def test_prepare_registers_agent_cards_separately_from_tools(adapter, mocker, text_protocol, retriever):
     from openjiuwen.core.single_agent import AgentCard
 
-    from nexent.core.agents.cores.jiuwen import collaboration
+    from nexent.core.agents.cores.jiuwen import native_dependencies
 
     child = AgentConfig(name="child", description="Child", model_name="child-model", tools=[])
     tools = [ToolConfig(name="lookup", class_name="Lookup", source="local"),
@@ -84,7 +87,7 @@ def test_prepare_registers_agent_cards_separately_from_tools(adapter, mocker, te
     resource_type = mocker.patch("nexent.core.agents.cores.jiuwen.adapter.AgentResources", return_value=resources)
     capture_registration(adapter, mocker)
     native = adapter.native_agent
-    factory = mocker.patch.object(collaboration, "create_collaboration_host", return_value=native)
+    factory = mocker.patch.object(native_dependencies, "create_collaboration_host", return_value=native)
     context_type = mocker.patch("nexent.core.agents.cores.jiuwen.context.JiuwenContextBridge")
     model = SimpleNamespace()
     mocker.patch.object(adapter, "_create_model", return_value=model)
@@ -169,7 +172,7 @@ def test_cancelled_prepare_does_not_allocate_resources(adapter, mocker):
 
 @pytest.mark.parametrize(("configured_name", "enabled"), [(None, True), ("render_skill", True), (None, False)])
 def test_prepare_registers_tool_result_rail(adapter, mocker, configured_name, enabled):
-    from nexent.core.agents.cores.jiuwen import collaboration
+    from nexent.core.agents.cores.jiuwen import native_dependencies
     from nexent.core.agents.cores.jiuwen.tool_results import ToolResultRail
 
     name = configured_name or "run_skill_script"
@@ -183,7 +186,7 @@ def test_prepare_registers_tool_result_rail(adapter, mocker, configured_name, en
     resources.create_tool.return_value = tool
     resources._prepare_file_workspace.return_value = "Latest task"
     capture_registration(adapter, mocker)
-    factory = mocker.patch.object(collaboration, "create_collaboration_host", return_value=adapter.native_agent)
+    factory = mocker.patch.object(native_dependencies, "create_collaboration_host", return_value=adapter.native_agent)
     mocker.patch("nexent.core.agents.cores.jiuwen.context.JiuwenContextBridge")
     mocker.patch.object(adapter, "_create_model", return_value=SimpleNamespace())
     mocker.patch.object(adapter, "_compile_context", return_value="Instructions")
@@ -257,8 +260,10 @@ def test_parallel_registration_limits_calls_to_authorized_bindings(adapter, mock
 def test_mcp_connection_uses_only_visible_authorized_tools_and_resolved_deadlines(
     adapter, mocker, visible, parallel_access, text_protocol,
 ):
-    allowed = ToolConfig(name="lookup", class_name="Lookup", source="mcp")
-    hidden = ToolConfig(name="hidden", class_name="Hidden", source="mcp")
+    allowed = ToolConfig(name="lookup", class_name="Lookup", source="mcp",
+                         inputs='{"provider": {"type": "string"}}', usage="fixture-server")
+    hidden = ToolConfig(name="hidden", class_name="Hidden", source="mcp",
+                        inputs='{"provider": {"type": "string"}}', usage="fixture-server")
     adapter.tool_configs, adapter.visible_tool_names = [allowed, hidden], {"lookup"} if visible else set()
     adapter.text_protocol = text_protocol
     abilities = adapter.native_agent.ability_manager
@@ -266,9 +271,11 @@ def test_mcp_connection_uses_only_visible_authorized_tools_and_resolved_deadline
     adapter.run_info.mcp_host = ["http://fixture.invalid/mcp"]
     adapter.run_info.user_context = {"user_id": "captured", "tenant_id": "tenant"}
     collection = MagicMock()
+    entered = collection.__enter__.return_value
     from openjiuwen.core.foundation.tool import ToolCard
     card = ToolCard(name="lookup", description="Remote lookup", properties={"provider": "fixture"})
-    collection.__enter__.return_value.tools = [SimpleNamespace(card=card, parallel_access=parallel_access)]
+    lazy_tool = SimpleNamespace(card=card, parallel_access=parallel_access)
+    entered.create_tool.return_value = lazy_tool
     adapter.run_info.tool_call_timeout_seconds = 900
     owner = mocker.patch("nexent.core.agents.cores.jiuwen.mcp.JiuwenMCPCollection", return_value=collection)
     adapter._connect_mcp()
@@ -277,10 +284,13 @@ def test_mcp_connection_uses_only_visible_authorized_tools_and_resolved_deadline
         adapter.native_agent.ability_manager.add_ability.assert_not_called()
         return
     values = owner.call_args.kwargs
-    assert values["authorized_tools"] == [allowed] and values["user_context"] == adapter.run_info.user_context
+    assert "authorized_tools" not in values, "lazy tools are created per config after enter"
+    assert values["user_context"] == adapter.run_info.user_context
     assert values["server_parameters"] == adapter.run_info.mcp_host
     assert values["cancellation_scope"] is adapter.scope and values["connect_timeout_seconds"] == 10.0
-    abilities.add_ability.assert_called_once_with(card, collection.__enter__.return_value.tools[0])
+    entered.create_tool.assert_called_once_with(allowed)
+    abilities.add_ability.assert_called_once_with(card, lazy_tool)
+    # The real timeout setter annotated the lazy tool's card.
     assert card.properties == {"provider": "fixture", "resilience": {"timeout_s": 900}}
     allowed_to_overlap = not text_protocol and parallel_access is not None
     assert card.parallel_safe is allowed_to_overlap
@@ -318,3 +328,37 @@ async def test_message_preparation_never_retries_a_terminal_mcp_error(adapter, p
             await adapter._prepare_model_messages([], [])
         assert caught.value is error
         assert adapter.context_bridge.prepare_messages.await_count == (phase == "during")
+
+
+def test_resource_access_resolver_reads_parallel_access_lazily(adapter, mocker):
+    """The scheduler resolver re-reads parallel_access at each batch.
+
+    Registration used to capture ``tool.parallel_access`` once through a
+    default argument, so the first-connect read-only backfill never reached
+    the scheduler: two read-only tools on one endpoint stayed serialized.
+    Bind the tool object and read the property at call time — unknown
+    annotations still serialize, backfilled hints restore batching.
+    """
+    allowed = ToolConfig(name="lookup", class_name="Lookup", source="mcp",
+                         inputs='{"provider": {"type": "string"}}', usage="fixture-server")
+    adapter.tool_configs, adapter.visible_tool_names = [allowed], {"lookup"}
+    adapter.text_protocol = False
+    abilities = adapter.native_agent.ability_manager
+    abilities.resource_accesses = {}
+    adapter.run_info.mcp_host = ["http://fixture.invalid/mcp"]
+    collection = MagicMock()
+    entered = collection.__enter__.return_value
+    from openjiuwen.core.foundation.tool import ToolCard
+    card = ToolCard(name="lookup", description="Remote lookup", properties={"provider": "fixture"})
+    lazy_tool = SimpleNamespace(card=card, parallel_access=ResourceAccess("remote", "fixture", write=True))
+    entered.create_tool.return_value = lazy_tool
+    mocker.patch("nexent.core.agents.cores.jiuwen.mcp.JiuwenMCPCollection", return_value=collection)
+    adapter.run_info.tool_call_timeout_seconds = 900
+    adapter._connect_mcp()
+    resolver = abilities.resource_accesses["lookup"]
+    # Before the first connect the cache carries no hint: write access.
+    assert resolver({}) == (ResourceAccess("remote", "fixture", write=True),)
+    # The lazy collection backfills mcp_read_only at first connect; the
+    # property re-evaluates and the resolver must observe the new value.
+    lazy_tool.parallel_access = ResourceAccess("remote", "fixture", write=False)
+    assert resolver({}) == (ResourceAccess("remote", "fixture", write=False),)

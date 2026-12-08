@@ -301,6 +301,7 @@ feature_overrides:
   RESOURCE-CENTER-LIFECYCLE: system
   RESOURCE-CENTER-MANAGE: system
 case_overrides:
+  AGENT-CORE-WARMUP-D3-001: runtime
   NEXENT-CONFIG-JOBS-D3-001: system
   NEXENT-CONFIG-STATE-D3-001: system
   NEXENT-NORTHBOUND-STATE-D3-001: runtime

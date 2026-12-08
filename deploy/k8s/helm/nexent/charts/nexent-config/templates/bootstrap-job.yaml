@@ -1,10 +1,11 @@
 {{- if default false .Values.global.businessPaused }}
-{{- $pod := include "nexent-config.podSpec" (dict "context" . "skipCurrentMigrations" false) | fromYaml -}}
+{{- $pod := include "nexent-config.podSpec" (dict "context" . "migrationMode" "migrate") | fromYaml -}}
 {{- $_ := set $pod "restartPolicy" "Never" -}}
 {{- $container := index $pod.containers 0 -}}
 {{- range $key := list "ports" "startupProbe" "livenessProbe" "readinessProbe" -}}
 {{- $_ := unset $container $key -}}
 {{- end -}}
+{{- $_ := set $container "env" (append $container.env (dict "name" "NEXENT_SQL_SKIP_IF_CURRENT" "value" "false")) -}}
 {{- $_ := set $container "command" (list "sh" "-c" "set -eu\ncd /opt/backend\ntest -r management/services/agent/system_initialize.py\ntest -r management/services/agent/system_release.py\ntouch /tmp/nexent-bootstrap-ready\nwhile [ ! -f /tmp/nexent-bootstrap-start ]; do sleep 1; done\nexec /opt/nexent/scripts/start-backend.sh sh -c 'python -m management.services.agent.system_initialize && python -m management.services.agent.system_release'") -}}
 {{- $_ := set $container "readinessProbe" (dict "exec" (dict "command" (list "sh" "-c" "test -f /tmp/nexent-bootstrap-ready")) "periodSeconds" 1) -}}
 apiVersion: batch/v1

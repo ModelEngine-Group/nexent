@@ -31,6 +31,7 @@ from contracts.errors.exceptions import (
 from contracts.roles import has_any_role, roles_from_record
 from contracts.tool import MCPConfigRequest
 from backend.http.client import create_httpx_client
+from infrastructure.mcp_visibility import filter_visible_mcp_records
 from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.user_tenant import get_user_email_map, get_user_tenant_by_user_id
 from management.db.mcp.market import (
@@ -605,27 +606,7 @@ def list_visible_mcp_records(
             user_groups = []
 
     if user_groups is not None:
-        filtered_records = []
-        for record in mcp_records:
-            # NULL group_ids means public (backward compatible with pre-PR data)
-            if record.get("group_ids") is None:
-                filtered_records.append(record)
-                continue
-            record_group_ids = (record.get("group_ids") or "").strip()
-            # User can see MCPs they created
-            if str(record.get("created_by") or record.get("user_id") or "") == user_id:
-                filtered_records.append(record)
-                continue
-            # User can see MCPs where they belong to at least one allowed group
-            if user_groups:
-                allowed = [g.strip() for g in record_group_ids.split(",") if g.strip()]
-                if any(g in allowed for g in user_groups):
-                    # Hide PRIVATE MCPs from non-creator group members (like agent behavior)
-                    ingroup_perm = (record.get("ingroup_permission") or "").upper()
-                    if ingroup_perm == "PRIVATE":
-                        continue
-                    filtered_records.append(record)
-                    continue
+        filtered_records = filter_visible_mcp_records(mcp_records, user_id, user_groups)
         logger.info(
             f"[MCP group filter] user_id={user_id}, groups={user_groups}, "
             f"total={len(mcp_records)}, filtered={len(filtered_records)}"

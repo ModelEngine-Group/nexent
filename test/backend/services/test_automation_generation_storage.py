@@ -59,7 +59,7 @@ def test_run_message_adapter_uses_atomic_creator_and_preserves_history(monkeypat
     result = adapter.append_run_prompt(9, "scheduled question", "owner", "tenant", run_id=77)
     assert result["user_message_id"] == 101
     assert [item.content for item in result["history"]] == ["old question", "old answer"]
-    create.assert_called_with(77, {"conversation_id": 9, "message_idx": 2,
+    create.assert_called_with(77, {"conversation_id": 9,
                                    "role": "user", "content": "scheduled question"}, "owner", "tenant")
     request = MessageRequest(conversation_id=9, message_idx=3, role="assistant", message=[])
     assert adapter.append_run_assistant(request, run_id=77, user_id="owner", tenant_id="tenant") == 102

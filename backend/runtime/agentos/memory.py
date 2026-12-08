@@ -6,27 +6,40 @@ import logging
 import math
 from functools import cache, partial
 
-from fastapi import APIRouter, Request
-from pydantic import ValidationError
-from starlette.responses import JSONResponse
-
 from contracts.agentos import (
-    BODY_KEY, PRINCIPAL_KEY, AgentMemoryReceipt, AgentMemoryStore, EmbeddingInvocation, MemoryOperation,
+    BODY_KEY,
+    PRINCIPAL_KEY,
+    AgentMemoryReceipt,
+    AgentMemoryStore,
+    EmbeddingInvocation,
+    MemoryOperation,
 )
 from contracts.constants import environment
+from fastapi import APIRouter, Request
+from nexent.memory.embedding_model import EmbeddingModelInfo
+from pydantic import ValidationError
+from runtime.model.service import ModelService
+from starlette.responses import JSONResponse
+
 from infrastructure.agent_model_config import model_record_revision
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.memory_io import memory_write_deadline, remaining_time, run_memory_io
+from infrastructure.memory_io import (
+    memory_write_deadline,
+    remaining_time,
+    run_memory_io,
+)
 from infrastructure.model_adapter import get_adapter_from_config
 from infrastructure.rdb.memory_store import (
-    MemoryStoreConflictError, MemoryStoreScopeError, find_existing_memory, mirror_current_memory,
-    read_memory_embedding_model_id, write_agent_memory,
+    MemoryStoreConflictError,
+    MemoryStoreScopeError,
+    find_existing_memory,
+    mirror_current_memory,
+    read_memory_embedding_model_id,
+    write_agent_memory,
 )
 from infrastructure.rdb.model_records import get_model_by_model_id
 from infrastructure.vdb.client import create_elasticsearch_core
 from infrastructure.vdb.memory_index import MemoryIndexService
-from nexent.memory.embedding_model import EmbeddingModelInfo
-from runtime.model.service import ModelService
 
 logger = logging.getLogger(__name__)
 
@@ -56,10 +69,10 @@ class AgentMemoryStoreService:
         self.model_service = model_service
         self.index_service = index_service
 
-    async def _embed(self, payload, model, actor, deadline):
+    async def embed_text(self, content, model, actor, deadline):
         try:
             result = await self.model_service.invoke(EmbeddingInvocation(
-                model_id=model.model_id, expected_revision=model.revision, input=[payload.content],
+                model_id=model.model_id, expected_revision=model.revision, input=[content],
                 memory_timeout_seconds=max(0.001, remaining_time(deadline) - 0.1),
             ), actor)
             output = result.output
@@ -98,7 +111,10 @@ class AgentMemoryStoreService:
         if payload.embedding is not None and len(payload.embedding) != model.dimension:
             raise MemoryStoreModelError("MEMORY_EMBEDDING_DIMENSION_MISMATCH")
 
-        embedding = payload.embedding if payload.embedding is not None else await self._embed(payload, model, actor, deadline)
+        embedding = (
+            payload.embedding if payload.embedding is not None
+            else await self.embed_text(payload.content, model, actor, deadline)
+        )
         index_name = model.get_index_name()
         memory_id, event = await control("memory-write-record", partial(write_agent_memory, agent_version_no=payload.agent_version_no), *scope, payload.content, index_name, store_deadline=deadline)
         indexed = False
