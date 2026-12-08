@@ -12,14 +12,23 @@ from nexent.core.prompts import load_prompt
     "language,role",
     [(language, role) for language in ("zh", "en") for role in ("manager", "managed")],
 )
-def test_ut_sdk_fps_025_role_resource_factory_and_override(language, role):
-    """UT-SDK-FPS-025: SDK loads and validates the complete role resource."""
+@pytest.mark.parametrize("portable", [False, True], ids=["compatibility", "portable"])
+def test_ut_sdk_fps_025_role_resource_factory_and_override(language, role, portable):
+    """UT-SDK-FPS-025: SDK assembles and validates the selected role and protocol."""
     resource = "agent/agent_manager" if role == "manager" else "agent/agent_worker"
-    expected = load_prompt(language, resource)
-    bundle = AgentPromptBundle.from_resource(role=role, language=language)
-    assert bundle.template["system_sections"]["header"] == expected["system_sections"]["header"]
+    expected = {**load_prompt(language, "agent/common_system"), **load_prompt(language, resource)}
+    if not portable:
+        code = load_prompt(language, "core/smolagents")
+        expected["system_sections"].update(load_prompt(language, "agent/execution_environment"))
+        expected["system_sections"].update(code["system_sections"])
+        if role == "managed":
+            expected["system_sections"].update(code["worker_sections"])
+        expected["final_answer"] = code["final_answer"]
+
+    bundle = AgentPromptBundle.from_resource(role=role, language=language, portable=portable)
+    assert bundle.template == expected
     assert AgentPromptBundle.from_resource(
-        role=role, language=language, template_override=expected,
+        role=role, language=language, template_override=expected, portable=portable,
     ).digest == bundle.digest
 
 

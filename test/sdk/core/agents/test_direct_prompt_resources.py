@@ -13,8 +13,8 @@ import yaml
 ROOT = Path(__file__).parents[4]
 PROMPTS = ROOT / "sdk/nexent/core/prompts"
 POLICY_HASHES = {
-    "zh/agent/human_interaction.yaml": "8f673def7c71710ce284c895abf4b386f498baed21120ab7f6a313fbf683ed4e",
-    "en/agent/human_interaction.yaml": "a8d88e1b9311b6f576ca8e2d7f004ffa04d1e5ffd5b7c02f89fa8f78e8ecee26",
+    "zh/agent/human_interaction.yaml": "57204527431a3a4ece91a3754ba0386acb7b7f7998696406a50cdb5f5c641768",
+    "en/agent/human_interaction.yaml": "2f05eba8b7b86353984fb5a3b862b3c204418a7e391b93562b26e13e567279c3",
     "en/agent/context_summary.yaml": "dd689841e3e4f03809ea6d198121688dbbb8531234fc90e2dc0107ae0939543b",
     "en/agent/answer_verifier.yaml": "0232a3c067ebff27194ea6d9abe9f4bfb2005aea678e18281a91742077d0ac15",
 }
