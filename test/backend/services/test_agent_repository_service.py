@@ -361,7 +361,8 @@ def test_list_repository_listings_searches_structured_tags():
     assert [item["agent_repository_id"] for item in result["items"]] == [2]
 
 
-def test_list_repository_listings_filters_all_matching_structured_tags():
+def test_list_repository_listings_filters_all_matching_structured_tags(monkeypatch):
+    monkeypatch.setattr(ars, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
     records = [
         _repository_record(agent_repository_id=1, agent_id=10, status="shared"),
         _repository_record(agent_repository_id=2, agent_id=11, status="shared"),
@@ -383,6 +384,64 @@ def test_list_repository_listings_filters_all_matching_structured_tags():
 
     mock_filter.assert_called_once_with("tenant_a", ["10", "11"], [predicate])
     assert [item["agent_repository_id"] for item in result["items"]] == [1, 2]
+
+
+def test_cross_tenant_repository_tag_filter_uses_each_publisher_scope_before_pagination(
+    monkeypatch,
+):
+    monkeypatch.setattr(ars, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    records = [
+        _repository_record(
+            agent_repository_id=1,
+            agent_id=10,
+            status="shared",
+            publisher_tenant_id="tenant_a",
+        ),
+        _repository_record(
+            agent_repository_id=2,
+            agent_id=10,
+            status="shared",
+            publisher_tenant_id="tenant_b",
+        ),
+        _repository_record(
+            agent_repository_id=3,
+            agent_id=11,
+            status="shared",
+            publisher_tenant_id="tenant_b",
+        ),
+    ]
+    predicate = object()
+
+    def filter_by_publisher(publisher_tenant_id, agent_ids, predicates):
+        assert predicates == [predicate]
+        return {"10"} if publisher_tenant_id == "tenant_a" else {"11"}
+
+    with patch_import_object_context(
+        ars, "list_agent_repository_summaries", return_value=records
+    ), patch_import_object_context(
+        ars,
+        "_filter_agent_ids_by_tag_predicates",
+        side_effect=filter_by_publisher,
+    ) as mock_filter:
+        result = ars.list_agent_repository_listings_impl(
+            "tenant_current",
+            status="shared",
+            page=1,
+            page_size=1,
+            tag_predicates=[predicate],
+        )
+
+    assert [item["agent_repository_id"] for item in result["items"]] == [1]
+    assert result["pagination"] == {
+        "page": 1,
+        "page_size": 1,
+        "total": 2,
+        "total_pages": 2,
+    }
+    assert mock_filter.call_args_list == [
+        call("tenant_a", ["10"], [predicate]),
+        call("tenant_b", ["10", "11"], [predicate]),
+    ]
 
 
 def test_tag_predicate_helpers_delegate_to_authorized_resource_filter(monkeypatch):

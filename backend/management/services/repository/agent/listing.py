@@ -110,6 +110,72 @@ def _filter_agent_ids_by_tag_predicates(
     )
 
 
+def _filter_repository_records_by_tag_predicates(
+    records: Collection[Dict[str, Any]],
+    predicates: Collection[Any],
+) -> List[Dict[str, Any]]:
+    """Filter repository records using each record's publisher tenant scope."""
+    if not predicates:
+        return list(records)
+
+    records_by_publisher: Dict[str, List[Dict[str, Any]]] = {}
+    for record in records:
+        publisher_tenant_id = str(record.get("publisher_tenant_id") or "")
+        records_by_publisher.setdefault(publisher_tenant_id, []).append(record)
+
+    filtered_records: List[Dict[str, Any]] = []
+    for publisher_tenant_id, publisher_records in records_by_publisher.items():
+        agent_ids = [
+            str(record["agent_id"])
+            for record in publisher_records
+            if record.get("agent_id") is not None
+        ]
+        matched_agent_ids = _filter_agent_ids_by_tag_predicates(
+            publisher_tenant_id,
+            agent_ids,
+            predicates,
+        )
+        filtered_records.extend(
+            record
+            for record in publisher_records
+            if str(record.get("agent_id")) in matched_agent_ids
+        )
+    return filtered_records
+
+
+def _find_repository_record_keys_matching_any_tag_predicate(
+    records: Collection[Dict[str, Any]],
+    predicates: Collection[Any],
+) -> set[tuple[str, str]]:
+    """Return (publisher tenant, agent ID) keys matching any search predicate."""
+    if not predicates:
+        return set()
+
+    records_by_publisher: Dict[str, List[Dict[str, Any]]] = {}
+    for record in records:
+        publisher_tenant_id = str(record.get("publisher_tenant_id") or "")
+        records_by_publisher.setdefault(publisher_tenant_id, []).append(record)
+
+    matched_keys: set[tuple[str, str]] = set()
+    for publisher_tenant_id, publisher_records in records_by_publisher.items():
+        agent_ids = [
+            int(record["agent_id"])
+            for record in publisher_records
+            if record.get("agent_id") is not None
+        ]
+        matched_agent_ids = _find_agent_ids_matching_any_tag_predicate(
+            publisher_tenant_id,
+            agent_ids,
+            predicates,
+        )
+        matched_keys.update(
+            (publisher_tenant_id, str(record["agent_id"]))
+            for record in publisher_records
+            if str(record.get("agent_id")) in matched_agent_ids
+        )
+    return matched_keys
+
+
 _TENANT_SCOPED_REPOSITORY_STATUSES = frozenset(
     {STATUS_NOT_SHARED, STATUS_PENDING_REVIEW, STATUS_REJECTED}
 )
@@ -170,35 +236,22 @@ def list_agent_repository_listings_impl(
         for record in records:
             unique_records[record.get("agent_repository_id")] = record
         records = list(unique_records.values())
-    if tag_predicates and not ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY:
-        record_agent_ids = [
-            str(record["agent_id"])
-            for record in records
-            if record.get("agent_id") is not None
-        ]
-        matched_agent_ids = _filter_agent_ids_by_tag_predicates(
-            tenant_id,
-            record_agent_ids,
-            tag_predicates,
-        )
-        records = [
-            record
-            for record in records
-            if str(record.get("agent_id")) in matched_agent_ids
-        ]
-    search_matched_agent_ids = set()
-    if not ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY:
-        search_matched_agent_ids = _find_agent_ids_matching_any_tag_predicate(
-            tenant_id,
-            [int(record["agent_id"]) for record in records if record.get("agent_id") is not None],
-            search_tag_predicates or [],
-        )
+    if tag_predicates:
+        records = _filter_repository_records_by_tag_predicates(records, tag_predicates)
+    search_matched_record_keys = _find_repository_record_keys_matching_any_tag_predicate(
+        records,
+        search_tag_predicates or [],
+    )
     if search and search.strip():
         records = [
             record
             for record in records
             if _matches_repository_listing_search_filter(record, search)
-            or str(record.get("agent_id")) in search_matched_agent_ids
+            or (
+                str(record.get("publisher_tenant_id") or ""),
+                str(record.get("agent_id")),
+            )
+            in search_matched_record_keys
         ]
     if tag and tag.strip():
         records = [
