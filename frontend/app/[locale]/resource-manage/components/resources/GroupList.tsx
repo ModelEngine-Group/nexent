@@ -75,10 +75,28 @@ const ROW_MAX_HEIGHT = "calc(100vh - 360px)";
  *
  * The brand theme sets Input to 28px while Button inherits the 32px global
  * control height, so a search box next to a button ends up 4px shorter and the
- * button looks pushed up. Matching both at the global height makes the row
- * align without touching the Input token used by the rest of the product.
+ * button looks pushed up. Both sides are raised to the same value here so the
+ * row aligns without touching the tokens used by the rest of the product.
+ *
+ * The value is deliberately above the bare 32px minimum: antd derives
+ * `paddingBlock = (controlHeight - lineHeight) / 2`, so at 32px only ~5px is
+ * left above and below the 14px text and the box still reads as cramped. 36px
+ * gives the placeholder room to breathe.
  */
-const TOOLBAR_CONTROL_HEIGHT = 32;
+const TOOLBAR_CONTROL_HEIGHT = 36;
+
+/**
+ * Theme override for the toolbar row.
+ *
+ * Both Input and Button are raised together; overriding only Input would
+ * re-introduce the height mismatch this constant exists to remove.
+ */
+const TOOLBAR_THEME = {
+  components: {
+    Input: { controlHeight: TOOLBAR_CONTROL_HEIGHT },
+    Button: { controlHeight: TOOLBAR_CONTROL_HEIGHT },
+  },
+};
 
 /**
  * Tree container rendered inside DndContext so its root droppable (blank area
@@ -370,26 +388,23 @@ export default function GroupList({
   return (
     <div className="flex w-full flex-col">
       <div className="mb-4 flex flex-shrink-0 items-center justify-between gap-3">
-        <ConfigProvider
-          theme={{ components: { Input: { controlHeight: TOOLBAR_CONTROL_HEIGHT } } }}
-        >
+        <ConfigProvider theme={TOOLBAR_THEME}>
           <Input.Search
             allowClear
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
             placeholder={t("tenantResources.groups.searchPlaceholder")}
-            className="w-56"
           />
+          {canManage && (
+            <Button
+              type="primary"
+              icon={<Plus className="h-4 w-4" />}
+              onClick={() => setCreateState({ open: true, parentId: null })}
+            >
+              {t("tenantResources.groups.createNew")}
+            </Button>
+          )}
         </ConfigProvider>
-        {canManage && (
-          <Button
-            type="primary"
-            icon={<Plus className="h-4 w-4" />}
-            onClick={() => setCreateState({ open: true, parentId: null })}
-          >
-            {t("tenantResources.groups.createNew")}
-          </Button>
-        )}
       </div>
 
       <div

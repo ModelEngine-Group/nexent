@@ -51,6 +51,16 @@ const ADD_MEMBERS_PAGE_SIZE = 10;
 const ADD_MEMBERS_MODAL_WIDTH = 720;
 
 /**
+ * Width of the picker search box, in px.
+ *
+ * Inline rather than a Tailwind `w-*` class: antd injects
+ * `.ant-input-search { width: 100% }` through cssinjs without a cascade layer,
+ * and unlayered styles beat Tailwind v4's `@layer utilities`, so a `w-64`
+ * class is silently dropped and the box fills the whole row.
+ */
+const ADD_MEMBERS_SEARCH_WIDTH = 320;
+
+/**
  * Direct-membership tab of the group detail pane: lists users who directly
  * joined this group (child-group members are excluded by the backend), with
  * add/remove operations reusing the existing member endpoints. No pagination,
@@ -309,7 +319,7 @@ export default function GroupMembersPanel({
         <div className="mb-3 flex items-center justify-between gap-3">
           <Input.Search
             allowClear
-            className="w-64"
+            style={{ width: ADD_MEMBERS_SEARCH_WIDTH }}
             placeholder={t("tenantResources.groups.searchEmailOrName")}
             value={userSearch}
             onChange={(event) => {
