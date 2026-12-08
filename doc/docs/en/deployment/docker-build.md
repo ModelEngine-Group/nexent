@@ -36,7 +36,7 @@ The root `build.sh` forwards image builds to `deploy/images/build.sh`. Use `bash
 
 `--platform` and `--no-cache` are command-line only. Omit `--platform` to build for the local architecture. Web builds using either `general` or `mainland` reuse Docker layers by default. When only frontend source files change, Docker reuses the dependency installation layer and recompiles the frontend. Pass `--no-cache` to rebuild every layer.
 
-On the same BuildKit builder, npm and Alpine packages can still be installed from their download caches. The Web PR workflow also saves intermediate build layers in GitHub Actions, with a separate cache for each architecture.
+On the same BuildKit builder, npm and Alpine packages can still be installed from their download caches.
 
 Variant options:
 - `--dependency-variant cpu|gpu` controls data-process dependencies and defaults to `cpu`. `gpu` builds GPU/CUDA dependencies and uses the `-gpu` image-name suffix.

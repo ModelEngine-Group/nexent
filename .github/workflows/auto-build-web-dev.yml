@@ -25,33 +25,15 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build web image (amd64) and load locally
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: deploy/images/dockerfiles/web/Dockerfile
-          platforms: linux/amd64
-          tags: nexent/nexent-web:dev-amd64
-          load: true
-          cache-from: type=gha,scope=nexent-web-amd64
-          cache-to: type=gha,scope=nexent-web-amd64,mode=max
+        run: |
+          docker build --platform linux/amd64 -t nexent/nexent-web:dev-amd64 -f deploy/images/dockerfiles/web/Dockerfile .
 
   build-web-arm64:
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build web image (arm64) and load locally
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: deploy/images/dockerfiles/web/Dockerfile
-          platforms: linux/arm64
-          tags: nexent/nexent-web:dev-arm64
-          load: true
-          cache-from: type=gha,scope=nexent-web-arm64
-          cache-to: type=gha,scope=nexent-web-arm64,mode=max
+        run: |
+          docker build --platform linux/arm64 -t nexent/nexent-web:dev-arm64 -f deploy/images/dockerfiles/web/Dockerfile .

@@ -37,7 +37,7 @@ bash build.sh --web --version v2.5.0 --no-cache
 
 `--platform` 和 `--no-cache` 通过命令行传入，默认按本机架构构建。使用 `general` 或 `mainland` 构建 Web 镜像时，Docker 默认复用镜像层。只修改前端源码时，Docker 会复用依赖安装层，再重新编译前端。传入 `--no-cache` 可以重新构建所有层。
 
-使用同一个 BuildKit 构建器时，npm 和 Alpine 仍可复用已下载的软件包。Web PR 检查还会按架构分别保存中间构建层，供后续工作流运行复用。
+使用同一个 BuildKit 构建器时，npm 和 Alpine 仍可复用已下载的软件包。
 
 变体选项：
 - `--dependency-variant cpu|gpu` 控制数据处理依赖，默认 `cpu`。`gpu` 会构建带 GPU/CUDA 依赖的镜像，并使用 `-gpu` 镜像名后缀。
