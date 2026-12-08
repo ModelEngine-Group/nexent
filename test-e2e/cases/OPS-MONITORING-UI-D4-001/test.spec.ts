@@ -1524,9 +1524,9 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
     overview.getByText(title, { exact: true }).locator("..").locator("dd");
   const trend = page.getByRole("region", { name: "调用趋势", exact: true });
   const table = page.getByRole("region", { name: "智能体明细", exact: true });
-  const displayNameSearch = "搜索展示名称或内部名称";
+  const displayNameSearch = "搜索智能体名称或智能体变量名";
   const searchTrigger = table
-    .getByRole("columnheader", { name: /展示名称/ })
+    .getByRole("columnheader", { name: /智能体名称/ })
     .getByRole("button", { name: displayNameSearch });
   const detailSearch = page.getByRole("searchbox", { name: displayNameSearch });
   const openDetailSearch = async () => {
