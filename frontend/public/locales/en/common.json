@@ -485,6 +485,7 @@
   "chat.thread.conversation": "Conversation",
   "chat.thread.conversationId": "Conversation ID",
   "chat.thread.copyConversationId": "Copy conversation ID {{id}}",
+  "chat.thread.copyConversationIdMenu": "Copy conversation ID",
   "chat.thread.conversationIdCopied": "Conversation ID copied",
   "chat.thread.conversationIdCopyFailed": "Failed to copy the conversation ID",
   "chat.thread.helloAgent": "Hello, I am {{agent}}",

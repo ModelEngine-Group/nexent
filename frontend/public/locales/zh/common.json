@@ -483,6 +483,7 @@
   "chat.thread.conversation": "对话",
   "chat.thread.conversationId": "会话 ID",
   "chat.thread.copyConversationId": "复制会话 ID {{id}}",
+  "chat.thread.copyConversationIdMenu": "复制会话 ID",
   "chat.thread.conversationIdCopied": "已复制会话 ID",
   "chat.thread.conversationIdCopyFailed": "复制会话 ID 失败",
   "chat.thread.helloAgent": "你好，我是{{agent}}",
