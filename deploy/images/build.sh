@@ -386,11 +386,13 @@ case "$REGISTRY" in
     PY_MIRROR_ARGS=()
     WEB_MIRROR_ARGS=()
     NPM_MIRROR_ARGS=()
+    TIKTOKEN_HF_ENDPOINT=https://huggingface.co
     ;;
   mainland)
     PY_MIRROR_ARGS=(--build-arg MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple --build-arg APT_MIRROR=tsinghua)
     WEB_MIRROR_ARGS=(--build-arg MIRROR=https://repo.huaweicloud.com/repository/npm/ --build-arg APK_MIRROR=tsinghua)
     NPM_MIRROR_ARGS=(--build-arg NPM_MIRROR=https://repo.huaweicloud.com/repository/npm/)
+    TIKTOKEN_HF_ENDPOINT=https://hf-mirror.com
     ;;
   *)
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
@@ -524,8 +526,8 @@ build_one() {
 build_selected_image() {
   case "$1" in
     gateway) build_one nexent-gateway "$DOCKERFILE_DIR/gateway/Dockerfile" "${PY_MIRROR_ARGS[@]}" ;;
-    management) build_one nexent-management "$DOCKERFILE_DIR/main/Dockerfile" --target management "${PY_MIRROR_ARGS[@]}" ;;
-    runtime) build_one nexent-runtime "$DOCKERFILE_DIR/main/Dockerfile" --target runtime "${PY_MIRROR_ARGS[@]}" ;;
+    management|runtime) build_one "nexent-$1" "$DOCKERFILE_DIR/main/Dockerfile" --target "$1" \
+      --build-arg TIKTOKEN_HF_ENDPOINT="$TIKTOKEN_HF_ENDPOINT" "${PY_MIRROR_ARGS[@]}" ;;
     ops) build_one "nexent-$1" "$DOCKERFILE_DIR/$1/Dockerfile" "${PY_MIRROR_ARGS[@]}" ;;
     web) build_one nexent-web "$DOCKERFILE_DIR/web/Dockerfile" \
       --build-arg MAX_KNOWLEDGE_FILE_SIZE_MB="${MAX_KNOWLEDGE_FILE_SIZE_MB:-100}" \
@@ -537,6 +539,7 @@ build_selected_image() {
       prepare_model_assets
       build_one "$image_name" "$DOCKERFILE_DIR/data-process/Dockerfile" \
         --build-arg DATA_PROCESS_DEPENDENCY_VARIANT="$DEPENDENCY_VARIANT" \
+        --build-arg TIKTOKEN_HF_ENDPOINT="$TIKTOKEN_HF_ENDPOINT" \
         "${PY_MIRROR_ARGS[@]}"
       ;;
     mcp) build_one nexent-mcp "$DOCKERFILE_DIR/mcp/Dockerfile" "${PY_MIRROR_ARGS[@]}" ;;
