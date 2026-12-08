@@ -52,6 +52,24 @@ def test_native_system_uses_actual_dynamic_port(system):
     s.get.assert_called_once_with("https://127.0.0.1:49173/api/kernels", timeout=1)
 
 
+def test_native_session_environment_mounts_legacy_host_workspace_without_kernel(system, tmp_path):
+    root = tmp_path.resolve() / "workspace"
+    config = replace(
+        system.config, scope=sb.SandboxScope.SESSION, extra_kwargs={"workspace_root": str(root)},
+    )
+    system.container.id = "session-id"
+    system.container.attrs["State"] = {"StartedAt": "session-generation"}
+    with system.pool.acquire_environment(config, system.logger) as lease:
+        assert lease.connection.container is system.container
+        assert lease.generation == ("session-id", "session-generation")
+        assert root.is_dir()
+        assert system.run.call_args.kwargs["volumes"] == {str(root): {"bind": str(root), "mode": "rw"}}
+        system.container.remove.assert_not_called()
+
+    system.get.assert_called_once_with("https://127.0.0.1:49173/api/kernels", timeout=1)
+    system.container.remove.assert_called_once_with(force=True)
+
+
 def test_recovery_reads_dynamic_mapping_on_bridge(system):
     s = system
     owner = s.pool._recover_docker_container(s.config, s.logger, False)
