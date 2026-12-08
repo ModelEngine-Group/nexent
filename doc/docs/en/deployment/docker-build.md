@@ -28,13 +28,15 @@ bash build.sh \
 # Build one or more explicit images when needed
 bash build.sh --web --docs --version v2.5.0 --dry-run
 
-# Build without Docker cache
+# Rebuild all Web image layers
 bash build.sh --web --version v2.5.0 --no-cache
 ```
 
 The root `build.sh` forwards image builds to `deploy/images/build.sh`. Use `bash build.sh --package ...` to forward to the offline package builder. When run in a terminal without arguments, `build.sh` prompts for images, image version (`latest` or root `VERSION`), and image source. The interactive defaults are images `management,runtime,ops,gateway,web` and version `latest`. Use `--interactive` to force the same prompts.
 
-`--platform` and `--no-cache` are command-line only. Omit `--platform` to build for the local architecture. The `mainland` web build also uses `--no-cache` automatically to avoid stale frontend dependency caches.
+`--platform` and `--no-cache` are command-line only. Omit `--platform` to build for the local architecture. Web builds using either `general` or `mainland` reuse Docker layers by default. When only frontend source files change, Docker reuses the dependency installation layer and recompiles the frontend. Pass `--no-cache` to rebuild every layer.
+
+On the same BuildKit builder, npm and Alpine packages can still be installed from their download caches. The Web PR workflow also saves intermediate build layers in GitHub Actions, with a separate cache for each architecture.
 
 Variant options:
 - `--dependency-variant cpu|gpu` controls data-process dependencies and defaults to `cpu`. `gpu` builds GPU/CUDA dependencies and uses the `-gpu` image-name suffix.

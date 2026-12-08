@@ -1,21 +1,25 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 FROM node:22-alpine AS builder
-ARG MIRROR
-ARG MAX_KNOWLEDGE_FILE_SIZE_MB=100
-ENV NEXT_PUBLIC_KNOWLEDGE_BASE_MAX_FILE_SIZE_MB=${MAX_KNOWLEDGE_FILE_SIZE_MB}
 WORKDIR /opt/frontend
 COPY frontend/package.json frontend/package-lock.json ./
-RUN if [ -n "$MIRROR" ]; then npm config set registry "$MIRROR"; fi && \
-    npm ci --legacy-peer-deps
+ARG MIRROR
+ARG TARGETARCH
+RUN --mount=type=cache,id=nexent-web-npm-${TARGETARCH},target=/root/.npm,sharing=locked \
+    if [ -n "$MIRROR" ]; then npm config set registry "$MIRROR"; fi && \
+    npm ci --legacy-peer-deps --prefer-offline
 COPY frontend .
+ARG MAX_KNOWLEDGE_FILE_SIZE_MB=100
+ENV NEXT_PUBLIC_KNOWLEDGE_BASE_MAX_FILE_SIZE_MB=${MAX_KNOWLEDGE_FILE_SIZE_MB}
 RUN npm run build && \
     mv dist/.nginx /web-metadata && mv dist /site
 
 FROM nginx:stable-alpine AS runtime-files
 ARG APK_MIRROR
+ARG TARGETARCH
 ENV TZ=Asia/Shanghai
-RUN if [ "$APK_MIRROR" = tsinghua ]; then sed -i 's|dl-cdn.alpinelinux.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apk/repositories; fi && \
-    apk add --no-cache bash curl jq tzdata openssl logrotate vim && \
+RUN --mount=type=cache,id=nexent-web-apk-${TARGETARCH},target=/var/cache/apk,sharing=locked \
+    if [ "$APK_MIRROR" = tsinghua ]; then sed -i 's|dl-cdn.alpinelinux.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apk/repositories; fi && \
+    apk add --cache-dir /var/cache/apk --cache-packages --update-cache bash curl jq tzdata openssl logrotate vim && \
     mkdir -p /etc/nexent-web/routes.d && \
     ln -sf /run/nexent-web/site.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder /site /opt/web
