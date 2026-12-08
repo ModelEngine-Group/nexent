@@ -218,10 +218,6 @@ def test_ac008_shared_run_preparation(monkeypatch, debug):
 
 @pytest.fixture
 def model_resolver(monkeypatch):
-    status = types.SimpleNamespace(
-        AVAILABLE=types.SimpleNamespace(value="available"), get_value=lambda value: value or "not_detected"
-    )
-    dependency(monkeypatch, "contracts.constants.constants", ModelConnectStatusEnum=status)
     dependency(
         monkeypatch, "management.db.model.repository",
         get_model_by_model_id=lambda *args: None, get_model_records=lambda *args: [],

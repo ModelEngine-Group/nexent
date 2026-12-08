@@ -32,7 +32,9 @@ _MODULE_ROOTS = (
     "boto3",
     "botocore",
     "consts",
+    "contracts",
     "database",
+    "infrastructure",
     "management",
     "nexent",
     "openjiuwen",
@@ -597,6 +599,10 @@ def service_module(monkeypatch):
     previous_module_state = _capture_module_state()
     _apply_module_state(_STUB_MODULE_STATE)
     try:
+        sys.modules.pop("infrastructure.evaluation_scoring", None)
+        infrastructure = sys.modules.get("infrastructure")
+        if infrastructure is not None and "evaluation_scoring" in vars(infrastructure):
+            delattr(infrastructure, "evaluation_scoring")
         for name in ("runs", "execution", "scoring", "case_generation", "analysis", "queries", "common"):
             sys.modules.pop("management.services.evaluation." + name, None)
             package = sys.modules.get("management.services.evaluation")

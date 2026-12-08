@@ -3,11 +3,12 @@
 """Strict sampling is checked once against canonical outlet rules."""
 
 import pytest
-from contracts.errors.exceptions import ModelOutletValidationError
+
+from contracts.errors.exceptions import ModelOutletValidationError, sampling_configuration_error_payload
+from infrastructure.agent_output.stream import safe_agent_stream_error_chunk
 from management.services.conversation.model_preferences import merge_model_preferences
 from management.services.model.profiles import build_outlet_draft
 from test.backend.services.test_model_profile_service import draft_request
-from management.services.agent.stream import sampling_configuration_error_payload, safe_agent_stream_error_chunk
 
 
 @pytest.mark.parametrize("field,maximum", [("temperature", 2), ("top_p", 1)])

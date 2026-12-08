@@ -35,7 +35,6 @@ NL2AGENT_KNOWLEDGE_MIN_SIMILARITY = parse_similarity_threshold(os.getenv('NL2AGE
 # Data Processing Service Configuration
 DATA_PROCESS_SERVICE = os.getenv('DATA_PROCESS_SERVICE')
 RUNTIME_SERVICE_URL = os.getenv('RUNTIME_SERVICE_URL', 'http://localhost:5014').rstrip('/')
-MANAGEMENT_AGENTOS_URL = os.getenv('MANAGEMENT_AGENTOS_URL', 'http://nexent-config:5010').rstrip('/')
 AGENTOS_STREAM_OPEN_TIMEOUT_SECONDS = parse_positive_float(os.getenv('AGENTOS_STREAM_OPEN_TIMEOUT_SECONDS'), 'AGENTOS_STREAM_OPEN_TIMEOUT_SECONDS', 60.0)
 # Downstream verification settings; Gateway owns its upstream configuration.
 # Staged compatibility flag; shipped deployment and the standalone image enable it.

@@ -6,7 +6,12 @@ import json
 import logging
 import os
 
-from management.db.file.attachment import _build_mcp_presigned_url, get_file_url, upload_fileobj
+from infrastructure.agent_output.artifacts import (
+    enrich_file_uploads_with_presigned_urls as enrich_file_uploads_with_presigned_urls,
+    is_run_output_object as is_run_output_object,
+    transform_skill_files_to_standard_format as transform_skill_files_to_standard_format,
+)
+from management.db.file.attachment import upload_fileobj
 from management.services.file.service import is_allowed_skill_upload_path
 
 logger = logging.getLogger(__name__)
@@ -46,65 +51,6 @@ def extract_skill_file_upload_payloads(content: str) -> list[dict]:
         for payload in extract_json_objects_from_text(content)
         if payload.get("absolute_path")
     ]
-
-
-def transform_skill_files_to_standard_format(upload_results: list[dict]) -> list[dict]:
-    """Transform skill upload results to the frontend attachment format."""
-    attachments = []
-    for result in upload_results:
-        attachment = {
-            "object_name": result.get("object_name", ""),
-            "name": result.get("file_name", result.get("name", "")),
-            "type": "file",
-            "size": result.get("file_size", result.get("size", 0)),
-            "url": result.get("url", ""),
-            "description": "",
-        }
-        if result.get("presigned_url"):
-            attachment["presigned_url"] = result["presigned_url"]
-        attachments.append(attachment)
-    return attachments
-
-
-def is_run_output_object(object_name: str | None, user_id: str, run_id: str) -> bool:
-    """Match a canonical object produced in this signed run's output prefix."""
-    if not isinstance(object_name, str) or "\\" in object_name:
-        return False
-    parts = object_name.split("/")
-    return len(parts) > 4 and parts[:4] == ["workspace", user_id.strip(), run_id, "outputs"] and all(
-        part not in ("", ".", "..") for part in parts
-    )
-
-
-def enrich_file_uploads_with_presigned_urls(
-    upload_results: list[dict],
-    expires: int = 86400,
-) -> list[dict]:
-    """Add short-lived northbound URLs to response metadata without mutating tool results."""
-    enriched_results: list[dict] = []
-    for result in upload_results:
-        enriched_result = dict(result)
-        object_name = str(result.get("object_name") or "").strip()
-        if object_name and not enriched_result.get("presigned_url"):
-            try:
-                url_result = get_file_url(object_name=object_name, expires=expires)
-                if url_result.get("success") and url_result.get("url"):
-                    enriched_result["presigned_url"] = _build_mcp_presigned_url(
-                        url_result["url"]
-                    )
-                else:
-                    logger.warning(
-                        "Failed to generate presigned URL object_name=%s error=%s",
-                        object_name,
-                        url_result.get("error"),
-                    )
-            except Exception:
-                logger.exception(
-                    "Failed to enrich file upload with presigned URL object_name=%s",
-                    object_name,
-                )
-        enriched_results.append(enriched_result)
-    return enriched_results
 
 
 async def process_skill_file_uploads(

@@ -49,7 +49,7 @@ def stream_capture(monkeypatch):
                 message_index=3, message_source=MessageSource.CHAT,
             )
 
-        monkeypatch.setattr(prepared_turn, "_finish_projection", project)
+        monkeypatch.setattr(prepared_turn, "finish_conversation_projection", project)
         client = SimpleNamespace(resume=AsyncMock(return_value=StreamingResponse(source())))
         public = await prepared_turn._stream_turn(
             turn, client, include_journal_controls=False, complete_answer=final_answer_mode == "complete",

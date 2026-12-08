@@ -150,6 +150,10 @@ class JiuwenAdapter(AgentCoreAdapter):
         ) else None
 
     @classmethod
+    def warmup(cls) -> None:
+        import_module("nexent.core.agents.cores.jiuwen.native_dependencies")
+
+    @classmethod
     def capabilities(cls):
         return frozenset({"tools", "mcp", "skills", "streaming", "history", "cancellation", "workers", "a2a",
                           "human_interaction"})
@@ -427,11 +431,13 @@ class JiuwenAdapter(AgentCoreAdapter):
 
     def prepare(self):
         with trace_phase("agent.runtime.prepare"):
-            from openjiuwen.core.foundation.tool import LocalFunction
-            from openjiuwen.core.single_agent import AgentCard
-            from openjiuwen.harness.factory import create_deep_agent
-
-            from nexent.core.agents.cores.jiuwen.collaboration import CollaborationAgent, create_collaboration_host
+            from nexent.core.agents.cores.jiuwen.native_dependencies import (
+                AgentCard,
+                CollaborationAgent,
+                LocalFunction,
+                create_collaboration_host,
+                create_deep_agent,
+            )
             from nexent.core.agents.orchestration.children import child_invocation_factory
             from nexent.core.agents.orchestration.execution import _get_default_agent_thread_manager
 
@@ -1118,7 +1124,12 @@ class JiuwenAdapter(AgentCoreAdapter):
         return prepared
 
     def _connect_mcp(self):
-        """Establish blocking session owners on the admitted Agent worker."""
+        """Establish the blocking session owner on the admitted Agent worker.
+
+        Entering the collection does not contact any server: tools are built
+        from the cached ToolConfig schemas and each server connects lazily on
+        the first invocation of one of its tools.
+        """
         from nexent.core.agents.cores.jiuwen.mcp import JiuwenMCPCollection
 
         info = self.run_info
@@ -1126,18 +1137,25 @@ class JiuwenAdapter(AgentCoreAdapter):
                      (tool.name or tool.class_name) in self.visible_tool_names]
         if mcp_tools:
             self.mcp = JiuwenMCPCollection(
-                authorized_tools=mcp_tools, observe=self._observe_tool, manager=self.manager,
+                observe=self._observe_tool, manager=self.manager,
                 emit_result=self._resource_result, user_context=info.user_context,
                 server_parameters=info.mcp_host, cancellation_scope=self.scope,
                 tool_timeout_seconds=info.mcp_tool_timeout_seconds,
                 close_timeout_seconds=info.mcp_close_timeout_seconds,
                 connect_timeout_seconds=info.mcp_request_timeout_seconds or 10.0,
             )
-            for tool in self.mcp.__enter__().tools:
+            collection = self.mcp.__enter__()
+            for tool_config in mcp_tools:
+                tool = collection.create_tool(tool_config)
                 tool.card.parallel_safe = self.native_parallel and tool.parallel_access is not None
                 if tool.card.parallel_safe:
+                    # Bind the tool object, not its parallel_access value: the
+                    # scheduler calls this resolver per batch, and the lazy
+                    # collection backfills mcp_read_only onto the card at the
+                    # first connect — a registration-time snapshot would keep
+                    # serializing read-only tools even after the backfill.
                     self.native_agent.ability_manager.resource_accesses[tool.card.name] = (
-                        lambda _, access=tool.parallel_access: (access,)
+                        lambda _, tool=tool: (tool.parallel_access,)
                     )
                     self.native_agent.ability_manager.dispatch_tools.add(tool.card.name)
                 self._set_tool_timeout(tool.card)

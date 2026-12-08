@@ -1,0 +1,50 @@
+{{- $runtime := index .Values "nexent-runtime" -}}
+{{- $config := index .Values "nexent-config" -}}
+{{- if and (not .Values.global.businessPaused) (or $runtime.enabled $config.enabled) -}}
+{{- $image := (ternary $runtime $config $runtime.enabled).images.backend -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-sql-migrate-%d" (.Release.Name | trunc 36 | trimSuffix "-") (int .Release.Revision) }}
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: nexent-sql-migrate
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: {{ default 1800 .Values.global.systemBootstrapTimeoutSeconds }}
+  template:
+    metadata:
+      labels:
+        app: nexent-sql-migrate
+        app.kubernetes.io/instance: {{ .Release.Name | quote }}
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: "{{ $image.repository }}:{{ $image.tag }}"
+          imagePullPolicy: {{ $image.pullPolicy }}
+          command: ["/opt/nexent/scripts/run-sql-migrations.sh", "--migrate"]
+          env:
+{{- range $key := list "POSTGRES_HOST" "POSTGRES_PORT" "POSTGRES_USER" "POSTGRES_DB" }}
+            - name: {{ $key }}
+              valueFrom:
+                configMapKeyRef:
+                  name: nexent-config
+                  key: {{ $key }}
+{{- end }}
+            - name: NEXENT_POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexent-secrets
+                  key: NEXENT_POSTGRES_PASSWORD
+            - name: NEXENT_SQL_SKIP_IF_CURRENT
+              value: "true"
+          volumeMounts:
+            - name: nexent-sql-files
+              mountPath: /opt/nexent/sql
+              readOnly: true
+      volumes:
+{{ include "nexent.sqlManifestVolume" .Values.global | indent 8 }}
+{{- end }}

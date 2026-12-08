@@ -289,12 +289,26 @@ def test_capability_preview_rejects_disabled_agent(monkeypatch):
         )
 
 
-def test_capability_preview_returns_authorized_defaults(monkeypatch):
+@pytest.mark.parametrize(
+    "display_name, name, expected_display_name",
+    [
+        ("Published Agent", "internal", "Published Agent"),
+        ("", "fallback", "fallback"),
+        (None, None, ""),
+    ],
+)
+def test_capability_preview_returns_authorized_defaults(monkeypatch, display_name, name, expected_display_name):
     monkeypatch.setattr(workbench_service, "resolve_root_version", lambda *_args: 3)
     monkeypatch.setattr(
         workbench_service,
         "search_agent_info_by_agent_id",
-        lambda *_args: {"agent_id": 7, "created_by": "user-a", "enabled": True},
+        lambda *_args: {
+            "agent_id": 7,
+            "created_by": "user-a",
+            "enabled": True,
+            "display_name": display_name,
+            "name": name,
+        },
     )
     monkeypatch.setattr(
         workbench_service,
@@ -315,6 +329,7 @@ def test_capability_preview_returns_authorized_defaults(monkeypatch):
 
     assert result["agent_id"] == 7
     assert result["version_no"] == 3
+    assert result["display_name"] == expected_display_name
     assert result["default_skill_mounts"] == []
     assert result["knowledge"]["local"]["enabled"] is True
 
@@ -413,7 +428,7 @@ def test_portable_workbench_keeps_tools_required_by_mounted_skills(monkeypatch):
         root_skills=(SimpleNamespace(tool_ids=(19,)),),
     )
     monkeypatch.setattr(workbench_service, "ENABLE_AGENT_WORKBENCH", True)
-    monkeypatch.setattr(workbench_service, "resolve_workbench_config", lambda *_args, **_kwargs: (config, plan))
+    monkeypatch.setattr(workbench_service, "resolve_runtime_workbench_plan", lambda *_args, **_kwargs: (config, plan))
 
     result = workbench_service.prepare_portable_workbench(request, None, "actor", "tenant")
 

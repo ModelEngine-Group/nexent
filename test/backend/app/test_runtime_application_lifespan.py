@@ -50,12 +50,14 @@ class RuntimeThreadManager:
         self.state = "created"
         self.started = False
         self.shutdown = AsyncMock()
+        self.tasks = []
 
     def start(self):
         self.started = True
         self.state = "running"
 
-    async def run(self, _lane, _spec, function, *args, **kwargs):
+    async def run(self, lane, spec, function, *args, **kwargs):
+        self.tasks.append((lane, spec.task_name))
         return function(*args, **kwargs)
 
     def snapshot(self):
@@ -64,7 +66,9 @@ class RuntimeThreadManager:
 
 @pytest.mark.parametrize("distributed", [False, True])
 @pytest.mark.parametrize("recovery_mode", ["startup", "fixed_replicas"])
-def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, recovery_mode, distributed):
+@pytest.mark.parametrize("core, warmup_fails", [("smolagents", False), ("jiuwen", False), ("jiuwen", True)])
+def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, recovery_mode, distributed,
+                                                                   core, warmup_fails):
     monkeypatch.setitem(sys.modules, "runtime.identity",
                         _module("runtime.identity", uses_distributed_runtime=lambda: distributed))
     start_configuration = AsyncMock()
@@ -83,7 +87,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         "contracts.constants.environment",
         _module(
             "contracts.constants.environment", RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS=1,
-            NEXENT_RECOVERY_MODE=recovery_mode,
+            NEXENT_RECOVERY_MODE=recovery_mode, NEXENT_AGENT_CORE=core,
         ),
     )
     manager = RuntimeThreadManager()
@@ -106,6 +110,13 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         ("runtime.model.service", "ModelService"),
         ("runtime.agentos.middleware", "AgentOSMiddleware"),
         ("runtime.agentos.debug", "stop_agentos_debug"),
+        ("runtime.api.agent_stop", "router"),
+        ("runtime.api.agent_automation", "router"),
+        ("runtime.api.conversation_run", "router"),
+        ("runtime.api.creator_ingress", "router"),
+        ("runtime.api.evaluation_trial", "router"),
+        ("runtime.api.northbound_a2a", "router"),
+        ("runtime.api.northbound_chat", "router"),
         ("runtime.api.voice.streaming", "voice_runtime_router"),
         ("runtime.api.sandbox", "router"),
         ("infrastructure.model_adapter", "get_adapter_from_config"),
@@ -149,7 +160,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         "nexent.core.concurrency",
         _module(
             "nexent.core.concurrency",
-            ManagedTaskSpec=lambda *args, **kwargs: SimpleNamespace(**kwargs),
+            ManagedTaskSpec=lambda task_name, owner, **kwargs: SimpleNamespace(task_name=task_name, owner=owner, **kwargs),
             ManagedThreadSpec=lambda **kwargs: SimpleNamespace(**kwargs),
             ManagerState=manager_state,
             set_default_thread_manager=set_default,
@@ -176,6 +187,35 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         ),
     )
 
+    memory_events = []
+    automation_events = []
+
+    async def recover_memory_jobs():
+        memory_events.append("started")
+        try:
+            await asyncio.Future()
+        finally:
+            memory_events.append("stopped")
+
+    async def recover_pending_manual_projections():
+        automation_events.append("started")
+        try:
+            await asyncio.Future()
+        finally:
+            automation_events.append("stopped")
+
+    monkeypatch.setitem(
+        sys.modules, "runtime.agentos.memory_completion",
+        _module("runtime.agentos.memory_completion", recover_memory_jobs=recover_memory_jobs),
+    )
+    monkeypatch.setitem(
+        sys.modules, "runtime.agentos.automation_completion",
+        _module("runtime.agentos.automation_completion", recover_pending_manual_projections=recover_pending_manual_projections),
+    )
+    monkeypatch.setitem(
+        sys.modules, "runtime.agentos.conversation_projection",
+        _module("runtime.agentos.conversation_projection", recover_pending_turns=AsyncMock()),
+    )
     recover = MagicMock()
     watch = AsyncMock()
     monkeypatch.setitem(
@@ -199,6 +239,8 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     spec = importlib.util.spec_from_file_location("isolated_runtime_application", module_path)
     application = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(application)
+    warmup = MagicMock(side_effect=ImportError("missing native dependency") if warmup_fails else None)
+    monkeypatch.setattr(application.AgentCoreFactory, "warmup", warmup)
 
     shutdown_order = MagicMock()
     shutdown_order.attach_mock(shutdown_streams, "agents")
@@ -208,11 +250,29 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
 
     async def exercise():
         async with application.runtime_lifespan(application.app):
-            pass
+            warmup.assert_called_once_with(core)
+            assert manager.tasks[-2:] == [
+                ("control-io", "sandbox-owner-startup"),
+                ("control-io", "agent-core-warmup"),
+            ]
+            await asyncio.sleep(0)
+            assert memory_events == ["started"]
+            assert automation_events == ["started"]
 
-    asyncio.run(exercise())
+    if warmup_fails:
+        with pytest.raises(ImportError, match="missing native dependency"):
+            asyncio.run(exercise())
+        warmup.assert_called_once_with(core)
+        application.recover_pending_turns.assert_not_called()
+        watch.assert_not_called()
+    else:
+        asyncio.run(exercise())
+        application.recover_pending_turns.assert_awaited_once()
 
     assert manager.started
+    expected_recovery_events = [] if warmup_fails else ["started", "stopped"]
+    assert memory_events == expected_recovery_events
+    assert automation_events == expected_recovery_events
     set_default.assert_called_once_with(manager)
     runtime_state.set_thread_manager.assert_called_once_with(manager)
     start_configuration.assert_awaited_once()

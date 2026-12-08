@@ -13,21 +13,15 @@ from redis.exceptions import ResponseError
 
 from backend.http import logging as service_logging
 from contracts.agentos import (
-    AgentMemoryStored,
     AgentOperation,
-    ManagementOperation,
     RunSpecModel,
-    WorkbenchDebugSkillLookup,
 )
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeUpstreamError
 from infrastructure.agentos_client import AgentOSClient
-from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis.kv import RedisKeyValueConfig, RedisKeyValueStore
 from nexent.storage.errors import OutcomeUnknown, Unavailable
 from nexent.storage.models import TTL, OperationContext, Revision, StorageScope, TTLMode
-from runtime.agentos import prepared_agent_creator, prepared_memory, prepared_workbench
-from runtime.agentos.prepared_automation import _proposal_response
 
 _ERROR_TEXT = "upstream failure\n" + "原始错误正文\n" * 500 + "end of original error"
 
@@ -176,71 +170,6 @@ async def test_error_body_read_failure_is_logged_and_forwarded(agentos_client, i
     assert stream.closed
     contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
     assert "partial error body" in contents and "httpx.ReadError: peer disconnected" in contents
-
-
-def test_management_callback_error_logs_full_response(interface_logs):
-    request = httpx.Request("POST", "http://management.test")
-    response = httpx.Response(409, content=_ERROR_TEXT.encode(), request=request)
-    with pytest.raises(httpx.HTTPStatusError):
-        _proposal_response(response)
-    contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
-    assert "status=409" in contents and "in _proposal_response" in contents
-    assert _ERROR_TEXT in contents
-
-
-@pytest.fixture
-def callback_actor(monkeypatch):
-    monkeypatch.setattr(environment, "JWT_SECRET", "local-callback-error-test-secret")
-    monkeypatch.setattr(environment, "MANAGEMENT_AGENTOS_URL", "http://management.test")
-    monkeypatch.setattr(prepared_agent_creator, "MANAGEMENT_AGENTOS_URL", "http://management.test")
-    return ServicePrincipal("owner", "tenant")
-
-
-def test_creator_callback_logs_before_wrapping_http_error(interface_logs, callback_actor, monkeypatch):
-    def reject(request):
-        assert request.url.path == f"/api{ManagementOperation.NL2AGENT_TOOL.value}"
-        return httpx.Response(503, content=_ERROR_TEXT.encode())
-
-    client = httpx.Client(transport=httpx.MockTransport(reject), trust_env=False)
-    monkeypatch.setattr(prepared_agent_creator.httpx, "Client", lambda **kwargs: client)
-    with pytest.raises(RuntimeError, match="request was rejected by Management") as caught:
-        prepared_agent_creator._invoke_tool("a" * 32, callback_actor, "read_generation_context", 7)
-    assert isinstance(caught.value.__cause__, httpx.HTTPStatusError)
-    contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
-    assert f"operation={ManagementOperation.NL2AGENT_TOOL.value} status=503" in contents
-    assert _ERROR_TEXT in contents
-
-
-@pytest.mark.asyncio
-async def test_memory_callback_logs_failed_notification(interface_logs, callback_actor, monkeypatch):
-    def reject(request):
-        assert request.url.path == f"/api{ManagementOperation.MEMORY_STORED.value}"
-        return httpx.Response(503, content=_ERROR_TEXT.encode())
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(reject), trust_env=False)
-    monkeypatch.setattr(prepared_memory.httpx, "AsyncClient", lambda **kwargs: client)
-    notice = AgentMemoryStored(memory_id=4, agent_id=7, conversation_id=9)
-    await prepared_memory.notify_memory_stored(notice, callback_actor)
-    contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
-    assert f"operation={ManagementOperation.MEMORY_STORED.value} status=503" in contents
-    assert _ERROR_TEXT in contents
-
-
-def test_workbench_callback_logs_status_before_special_error_mapping(interface_logs, callback_actor, monkeypatch):
-    def reject(request):
-        assert request.url.path == f"/api{ManagementOperation.WORKBENCH_DEBUG_SKILL_MOUNTS.value}"
-        return httpx.Response(409, content=_ERROR_TEXT.encode())
-
-    client = httpx.Client(transport=httpx.MockTransport(reject), trust_env=False)
-    monkeypatch.setattr(prepared_workbench.httpx, "Client", lambda **kwargs: client)
-    lookup = WorkbenchDebugSkillLookup(run_id="a" * 32, agent_id=7, agent_version=2)
-    with pytest.raises(prepared_workbench.HTTPException) as caught:
-        prepared_workbench.fetch_workbench_skill_mounts(lookup, callback_actor)
-    assert caught.value.status_code == 409
-    assert caught.value.detail == {"code": "AGENTOS_SKILL_REVISION_MISMATCH"}
-    contents = (interface_logs / "agentos" / "nexent_runtime.log").read_text(encoding="utf-8")
-    assert f"operation={ManagementOperation.WORKBENCH_DEBUG_SKILL_MOUNTS.value} status=409" in contents
-    assert _ERROR_TEXT in contents
 
 
 @pytest.mark.parametrize("command, exception", [("hmget", Unavailable), ("eval", OutcomeUnknown)])

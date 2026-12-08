@@ -33,14 +33,16 @@ def test_creator_redis_claim_lease_and_stale_generation_fences(monkeypatch):
     assert state.append_stream_event("user", 91, "old-event", generation="old")
     # Expiry represents the old runtime process losing ownership.
     state.client.delete(state._run_key("user", 91) + ":creator-lease")
+    assert state.cancel_creator_run("user", 91) is None
     assert state.claim_creator_run("user", 91, "new")
     assert not state.creator_lease("user", 91, "old", renew=True)
     assert state.append_stream_event("user", 91, "late-event", generation="old") is None
     state.mark_stream_completed("user", 91, "failed", generation="old")
     state.mark_run_finished("user", 91, "stopped", generation="old")
     assert not state.set_cancel_signal("user", 91, expected_generation="old")
-    assert not state.cancel_creator_run("user", 91, expected_generation="old")
+    assert state.cancel_creator_run("user", 91, expected_generation="old") is False
     assert state.cancel_creator_run("user", 91, expected_generation="new")
+    assert state.client.get(state._cancel_key("user", 91)) == "new"
     assert state.is_cancelled("user", 91)
     assert state.get_run_state("user", 91)["generation"] == "new"
     assert state.get_run_state("user", 91)["status"] == "running"
@@ -51,7 +53,7 @@ def test_creator_redis_claim_lease_and_stale_generation_fences(monkeypatch):
     state.mark_run_finished("user", 91, "completed", generation="new")
     assert state.get_stream_status("user", 91)["status"] == "completed"
     assert state.get_run_state("user", 91)["status"] == "completed"
-    assert not state.cancel_creator_run("user", 91, expected_generation="new")
+    assert state.cancel_creator_run("user", 91, expected_generation="new") is None
 
 
 def test_durable_creator_owner_replaces_obsolete_lease_without_waiting_for_redis_expiry(monkeypatch):
