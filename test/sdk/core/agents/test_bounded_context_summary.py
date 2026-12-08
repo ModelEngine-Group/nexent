@@ -5,7 +5,7 @@ from collections import deque
 
 import pytest
 
-from nexent.core.agents.context.bounded_summary import summarize_with_splits
+from nexent.core.agents.context.bounded_summary import summarize_with_splits, validate_native_summary_pairs
 from nexent.core.agents.context.llm_summary import SummaryResult
 
 
@@ -72,17 +72,17 @@ def test_large_tool_output_is_split_without_losing_content_or_call_id():
     assert [fragment["tool_call_id"] for fragment in fragments] == ["call-1", "call-1"]
 
 
-@pytest.mark.parametrize("multiple", [False, True])
-def test_native_split_preserves_order_and_original_call_pair(multiple):
-    from nexent.core.agents.context.bounded_summary import validate_native_summary_pairs
-
+@pytest.mark.parametrize("format", ["plain", "parts", "multiple"])
+def test_native_split_preserves_order_and_original_call_pair(format):
     outputs = {"a": "abc😀\nxyz"}
-    if multiple:
+    if format == "multiple":
         outputs["b"] = "second"
     calls = [{"id": key, "type": "function", "function": {"name": "lookup", "arguments": "{}"}}
              for key in outputs]
     messages = [{"role": "assistant", "content": "calling", "tool_calls": calls}]
-    messages.extend({"role": "tool", "tool_call_id": key, "content": output} for key, output in outputs.items())
+    messages.extend({"role": "tool", "tool_call_id": key,
+                     "content": [{"type": "text", "text": output}] if format == "parts" else output}
+                    for key, output in outputs.items())
     outcomes = iter([OVERFLOW, SummaryResult(summary_text="first"), SummaryResult(summary_text="second"),
                      SummaryResult(summary_text="merged")])
     requests = []
@@ -100,3 +100,39 @@ def test_native_split_preserves_order_and_original_call_pair(multiple):
     results = [message for fragment in fragments for message in fragment if message["role"] == "tool"]
     assert "".join(result["content"] for result in results) == "".join(outputs.values())
     assert requests[-1]["ordered_partial_summaries"] == ["first", "second"]
+
+
+@pytest.mark.parametrize(("native", "messages"), [
+    (False, []),
+    (False, [{"role": "user", "content": "Preserve this message"}]),
+    (True, [{"role": "user", "content": "Preserve this message"}]),
+    (True, [{"role": "assistant", "tool_calls": [{"id": "a"}]},
+            {"role": "tool", "tool_call_id": "a", "content": "x"}]),
+])
+def test_indivisible_input_is_never_truncated_for_another_summary(native, messages):
+    requests = []
+
+    def reject(payload, _deadline):
+        requests.append(payload)
+        return OVERFLOW
+
+    blocks = [{"messages": messages}] if messages else []
+    assert summarize_with_splits({"messages": messages}, lambda: blocks, reject, native=native) is None
+    assert len(requests) == 1
+
+
+def test_always_overflowing_result_stops_at_split_depth_without_merging():
+    summary, requests = run_summary([OVERFLOW] * 3, blocks=[
+        {"messages": [{"role": "tool", "tool_call_id": "original", "content": "abcdefgh"}]},
+    ])
+    assert summary is None
+    assert len(requests) == 3
+    assert requests[-1]["ordered_source"][0]["messages"][0]["content"] == "ab"
+
+
+@pytest.mark.parametrize("ids", [[], ["other"], ["call", "call"]])
+def test_incomplete_or_ambiguous_native_tool_pairs_are_rejected(ids):
+    messages = [{"role": "assistant", "tool_calls": [{"id": "call"}]}]
+    messages += [{"role": "tool", "tool_call_id": tool_id, "content": "result"} for tool_id in ids]
+    with pytest.raises(ValueError, match="exactly one matching result"):
+        validate_native_summary_pairs(messages)
