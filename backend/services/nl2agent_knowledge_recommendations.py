@@ -8,7 +8,7 @@ from management.services.configuration.tenant.settings import tenant_config_mana
 from management.services.knowledge_base.recommendation import load_visible_knowledge, rank_knowledge, selection_values
 from management.services.model.resolver import resolve_model_record
 from nexent.core.concurrency import run_blocking
-from services import nl2agent_semantic_retrieval as semantic
+from infrastructure import nl2agent_semantic_retrieval as semantic
 from services.nl2agent_state_service import ResourceStateError, read_resource_state, require_current_card
 
 

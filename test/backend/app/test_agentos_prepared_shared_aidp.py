@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import sys
+from infrastructure import agent_snapshot
+
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
@@ -26,7 +28,8 @@ def test_shared_aidp_permissions_import_without_management(monkeypatch):
 @pytest.mark.parametrize("mode", ["allowed", "revoked", "unavailable"])
 async def test_shared_aidp_rechecks_actor_and_configured_scope(mocker, mode):
     from ext_components.aidp.services import aidp_access_service
-    from management.services.agent.preparation import local_tool, tools
+    from infrastructure import agent_snapshot_local_tool as local_tool
+    from management.services.agent.preparation import tools
     from runtime.agentos import prepared_local_tool
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-signing-key")
@@ -87,7 +90,8 @@ async def test_workbench_mounts_tenant_catalog_aidp_with_signed_scope(mocker, mo
     from contracts.agent import AgentRequest, WorkbenchSessionConfig
     from ext_components.aidp.services import aidp_access_service
     from management.services.agent import workbench
-    from management.services.agent.preparation import local_tool, tools
+    from infrastructure import agent_snapshot_local_tool as local_tool
+    from management.services.agent.preparation import tools
     from management.services.knowledge_base import mount, scope
     from runtime.agentos import prepared_local_tool
 
@@ -109,7 +113,7 @@ async def test_workbench_mounts_tenant_catalog_aidp_with_signed_scope(mocker, mo
         "aidp": {"mode": "override", "kds_ids": ["kb1", "kb2", "private"]},
     })
     plan = SimpleNamespace(root=SimpleNamespace(identity=SimpleNamespace(agent_id=8, version_no=3)), root_skills=())
-    mocker.patch.object(workbench, "resolve_workbench_config", return_value=(config, plan))
+    mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
     mocker.patch.object(mount, "query_all_tools", return_value=[row])
     mocker.patch.object(scope, "snapshot_runtime_knowledge_tree", return_value=[
         {"agent_name": "root", "tools": []}, {"agent_name": "child", "tools": [row]},
@@ -183,7 +187,8 @@ async def test_native_scope_exports_only_authorized_child_aidp_and_runtime_reche
     from contracts.errors.exceptions import ValidationError
     from ext_components.aidp.services import aidp_access_service
     from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation import evaluation_snapshot, local_tool, tools
+    from infrastructure import agent_snapshot_local_tool as local_tool
+    from management.services.agent.preparation import evaluation_snapshot, tools
     from management.services.knowledge_base import scope
     from nexent.core.agents.contracts.config import AgentConfig
     from runtime.agentos import prepared_evaluation, prepared_local_tool
@@ -232,7 +237,7 @@ async def test_native_scope_exports_only_authorized_child_aidp_and_runtime_reche
         accessible_id_set={"kb1", "outside"}, name_to_id={"One": "kb1"}, tenant_name_to_id={},
     ))
     model = model_record(model_id=11)
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[model])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model])
     stub_resolved_model_catalog(mocker, model)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=model)
     selected = create_model_config_from_record(model)
@@ -297,9 +302,9 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
     resource = SimpleNamespace(agent_id=8, version_no=3, origin=origin, tools=[binding])
     actor = ServicePrincipal("user-a", "tenant-a")
     tenant_rows = [row] if tenant_binding else []
-    catalog = mocker.patch.object(evaluation_snapshot, "read_bound_local_tools", side_effect=lambda *_: tenant_rows.copy())
+    catalog = mocker.patch("infrastructure.agent_snapshot.read_bound_local_tools", side_effect=lambda *_: tenant_rows.copy())
     export_platform = mocker.patch.object(
-        evaluation_snapshot, "read_workbench_default_aidp_tools", return_value=[row],
+        agent_snapshot, "read_workbench_default_aidp_tools", return_value=[row],
     )
     mocker.patch.object(prepared_local_tool, "read_bound_local_tools", side_effect=lambda *_: tenant_rows.copy())
     platform = mocker.patch.object(prepared_local_tool, "read_workbench_default_aidp_tools", return_value=[row])
@@ -311,7 +316,7 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
     can_use_platform = platform_allowed and origin == "SYSTEM"
 
     def export_resource():
-        return evaluation_snapshot._export_resource(
+        return agent_snapshot._export_resource(
             agent, {}, actor.tenant_id, "en", lambda _tenant: [], {},
             allow_workbench_default_aidp=platform_allowed,
         )
@@ -357,7 +362,7 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
 def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform_binding):
     from infrastructure.local_tool_execution import build_local_tool
     from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
-    from management.services.agent.preparation import local_tool
+    from infrastructure import agent_snapshot_local_tool as local_tool
     from runtime.agentos import prepared_local_tool
 
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
@@ -427,7 +432,8 @@ async def test_scoped_aidp_accepts_catalog_localization_only(mocker):
     from contextlib import nullcontext
 
     from management.db.tool import repository
-    from management.services.agent.preparation import local_tool, tools
+    from infrastructure import agent_snapshot_local_tool as local_tool
+    from management.services.agent.preparation import tools
 
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
     row = {
@@ -465,7 +471,7 @@ def test_scoped_aidp_rejects_untrusted_catalog_options(mocker, mode):
 
     from infrastructure.local_tool_execution import build_local_tool
     from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
-    from management.services.agent.preparation import local_tool
+    from infrastructure import agent_snapshot_local_tool as local_tool
 
     row = {
         "tool_id": 7, "name": "aidp_search", "class_name": "AidpSearchTool", "source": "local",

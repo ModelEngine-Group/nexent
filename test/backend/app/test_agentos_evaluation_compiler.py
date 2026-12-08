@@ -59,7 +59,7 @@ def test_root_sandbox_policy_crosses_agentos_and_is_resolved_in_runtime(mocker, 
         agent_id=7, version_no=2, name="agent", description="", tools=[],
         model_name=model.cite_name, sandbox_policy=policy,
     )
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[record])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=record)
     mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "docker")
@@ -101,7 +101,7 @@ def test_snapshot_keeps_catalog_model_identity_across_duplicate_reordering(mocke
     second = model_record(model_id=12, model_name="second")
     models = [create_model_config_from_record(record) for record in [first, second]]
     current = {**first, "update_time": "revision-2"} if changed else first
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[second, current])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[second, current])
     stub_resolved_model_catalog(mocker, second, current)
     resource = SimpleNamespace(agent_id=7, version_no=2, model_alias="Evaluation")
     aliases = {"Evaluation": (11, "revision-1")}
@@ -155,7 +155,7 @@ async def test_workbench_debug_runs_through_agentos(mocker, mode, child_ids, sco
         workbench.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
         child_mounts=children,
     )
-    resolve = mocker.patch.object(workbench, "resolve_workbench_config", return_value=(config, plan))
+    resolve = mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
     if scoped:
         from management.services.knowledge_base import mount, scope
 
@@ -207,7 +207,7 @@ async def test_workbench_debug_runs_through_agentos(mocker, mode, child_ids, sco
         CompatibilityConversationRun(request=request.model_dump(mode="json")), "actor", "tenant-a",
     )
     client.run_conversation.assert_not_awaited()
-    resolve.assert_called_once_with(config, tenant_id="tenant-a", is_debug=True, user_id="actor")
+    resolve.assert_called_once_with(config, ServicePrincipal("actor", "tenant-a"), is_debug=True)
     options = compile_run.await_args.kwargs
     assert options["prepared_workbench"].plan == plan
     assert options["override_version_no"] == 2
@@ -264,7 +264,7 @@ async def test_workbench_debug_rejects_creation_modes_without_dispatch(mocker, m
 @pytest.mark.asyncio
 async def test_workbench_debug_denies_mount_without_dispatch(mocker):
     mocker.patch.object(runtime_client, "ENABLE_AGENT_WORKBENCH", True)
-    mocker.patch.object(workbench, "resolve_workbench_config", side_effect=WorkbenchError("AGENT_NOT_RUNNABLE", 403))
+    mocker.patch.object(workbench, "resolve_runtime_workbench_plan", side_effect=WorkbenchError("AGENT_NOT_RUNNABLE", 403))
     client = mocker.patch.object(runtime_client, "_agentos_client").return_value
     payload = CompatibilityConversationRun(request={
         "query": "hello", "is_debug": True, "entrypoint": "workbench",
@@ -288,7 +288,7 @@ async def test_workbench_debug_checks_root_metadata_policy_before_dispatch(mocke
         workbench.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
     )
     config = WorkbenchSessionConfig(mode="generic_chat")
-    mocker.patch.object(workbench, "resolve_workbench_config", return_value=(config, plan))
+    mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
     policy = mocker.patch(
         "management.db.agent.repository.search_agent_info_by_agent_id", return_value={"allow_chat_metadata": False},
     )
@@ -339,7 +339,8 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     mocker.patch("management.db.model.outlets.get_resolved_model_record", return_value=model.resolved_profile)
     if legacy_default:
         model = create_tenant_default_model_config(record, "main_model", include_logprobs=True)
-        mocker.patch.object(evaluation_snapshot.tenant_config_manager, "get_model_config", return_value=record)
+        mocker.patch("infrastructure.agent_snapshot_models.get_bound_model", return_value=record)
+        mocker.patch.object(compiler.tenant_config_manager, "get_model_config", return_value=record)
 
     agent_model_overrides = {"11": {"parameter_values": {"temperature": 0.2}}}
 
@@ -360,7 +361,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     compile_builtin_tools = mocker.patch.object(compiler, "_get_skill_script_tools", wraps=compiler._get_skill_script_tools)
     mocker.patch.object(compiler, "get_model_by_model_id", return_value=record)
     mocker.patch.object(compiler, "_resolve_context_budget", return_value=None)
-    mocker.patch.object(compiler.tenant_config_manager, "get_context_policy", return_value=None)
+    mocker.patch.object(compiler, "read_tenant_context_policy", return_value=None)
     mocker.patch.object(compiler, "build_memory_context", return_value=SimpleNamespace(
         user_config=SimpleNamespace(memory_switch=False),
     ))
@@ -370,7 +371,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     mocker.patch.object(run, "create_model_config_list", return_value=[model])
     if persisted_parameters:
         mocker.patch.object(run, "get_model_by_model_id", return_value=record)
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[] if legacy_default else [record])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[] if legacy_default else [record])
     mocker.patch("management.services.agent.tool_identity.resolve_tool_user_context", return_value=None)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=record)
     stub_resolved_model_catalog(mocker, record)
@@ -379,7 +380,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
         assert tenant_id == "tenant-a"
         return agent_model_overrides if persisted_parameters and agent_id == 7 else {}
 
-    mocker.patch("management.services.agent.preparation.model_bindings.read_agent_model_overrides", side_effect=read_overrides)
+    mocker.patch("infrastructure.agent_snapshot_models.read_agent_model_overrides", side_effect=read_overrides)
     mocker.patch("runtime.model.parameters.read_agent_model_overrides", side_effect=read_overrides)
     mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
     mocker.patch("contracts.constants.environment.JWT_SECRET", "synthetic-compiler-signing-key")
@@ -882,13 +883,13 @@ async def test_debug_snapshot_uses_the_tenant_group_and_version_before_compilati
     mocker, version, member_group, permission, allowed, scoped, correlation_id,
 ):
     from contracts.errors.exceptions import ForbiddenError
-    from management.services.agent import authorization
+    from infrastructure import agent_debug_access
     from test.backend.app.test_agentos_prepared_evaluation import evaluation_payload
 
     draft = {"tenant_id": "tenant-a", "created_by": "someone-else", "group_ids": "9", "ingroup_permission": permission}
-    read = mocker.patch.object(authorization, "search_agent_info_by_agent_id", return_value=draft)
-    mocker.patch.object(authorization, "get_user_role_by_tenant", return_value="MEMBER")
-    groups = mocker.patch.object(authorization, "query_group_ids_by_user_in_tenant", return_value=[member_group])
+    read = mocker.patch.object(agent_debug_access, "search_agent_info_by_agent_id", return_value=draft)
+    mocker.patch.object(agent_debug_access, "get_user_role_by_tenant", return_value="MEMBER")
+    groups = mocker.patch.object(agent_debug_access, "query_group_ids_by_user_in_tenant", return_value=[member_group])
     memory = mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=True)
     conversation = mocker.patch.object(evaluation_snapshot, "get_conversation")
     mocker.patch("management.services.model.run_controls.preflight_turn_controls")

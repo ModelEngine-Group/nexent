@@ -1,9 +1,8 @@
 {{/* Shared environment and volumes for the API Deployment and deployment Job. */}}
 {{- define "nexent-config.podSpec" -}}
-{{- $skipCurrentMigrations := .skipCurrentMigrations -}}
+{{- $migrationMode := .migrationMode -}}
 {{- with .context -}}
 {{- $global := default dict .Values.global -}}
-{{- $sqlFileNames := default dict $global.sqlFileNames -}}
 {{- $sharedStorage := default dict $global.sharedStorage -}}
 {{- $workspaceStorage := default dict $sharedStorage.workspace -}}
 {{- $skillsStorage := default dict $sharedStorage.skills -}}
@@ -39,9 +38,7 @@ containers:
         value: "true"
 {{ include "nexent.backendPlatformEnv" . | indent 6 }}
       - name: NEXENT_SQL_STARTUP_MODE
-        value: "migrate"
-      - name: NEXENT_SQL_SKIP_IF_CURRENT
-        value: {{ $skipCurrentMigrations | quote }}
+        value: {{ $migrationMode | quote }}
       - name: NEXENT_RECOVERY_MODE
         value: "fixed_replicas"
       - name: DEPLOYMENT_VERSION
@@ -97,18 +94,7 @@ containers:
         memory: {{ .Values.resources.backend.limits.memory }}
         cpu: {{ .Values.resources.backend.limits.cpu }}
 volumes:
-  - name: nexent-sql-files
-    configMap:
-      name: nexent-sql-files
-      items:
-        - key: init.sql
-          path: init.sql
-        - key: migrations-.keep
-          path: migrations/.keep
-{{ range $name := default (list) $sqlFileNames.migrations }}
-        - key: {{ printf "migrations-%s" $name | quote }}
-          path: {{ printf "migrations/%s" $name | quote }}
-{{ end }}
+{{ include "nexent.sqlManifestVolume" $global | indent 2 }}
 {{- if $mountSshKeys }}
   - name: nexent-ssh-keys
     persistentVolumeClaim:

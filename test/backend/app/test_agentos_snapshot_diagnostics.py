@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Locate snapshot failures without exposing secrets or hiding service errors."""
 
+from infrastructure import agent_snapshot
+
 from types import SimpleNamespace
 
 import pytest
@@ -21,7 +23,7 @@ def compile_args():
     (ValueError("private setting"), "contract"),
 ])
 def test_strict_export_preserves_cause_and_safe_stage(mocker, caplog, error, category):
-    mocker.patch.object(subject, "_export_resource", side_effect=error)
+    mocker.patch("infrastructure.agent_snapshot._export_resource", side_effect=error)
     with pytest.raises(subject.SnapshotCompilationError) as result:
         subject.compile_snapshot(**compile_args())
     assert result.value.stage == "resource"
@@ -38,9 +40,9 @@ def test_strict_export_locates_model_failure(mocker):
     def resource(_agent, aliases, *args, **kwargs):
         aliases["fixture"] = None
         return SimpleNamespace()
-    mocker.patch.object(subject, "_export_resource", side_effect=resource)
+    mocker.patch("infrastructure.agent_snapshot._export_resource", side_effect=resource)
     error = ValueError("private model config")
-    mocker.patch.object(subject, "_export_model", side_effect=error)
+    mocker.patch("infrastructure.agent_snapshot.export_model_binding", side_effect=error)
     with pytest.raises(subject.SnapshotCompilationError) as result:
         subject.compile_snapshot(**compile_args())
     assert result.value.stage == "model" and result.value.__cause__ is error
@@ -48,7 +50,7 @@ def test_strict_export_locates_model_failure(mocker):
 
 def test_http_permission_and_version_errors_are_not_compatibility_failures(mocker):
     error = HTTPException(status_code=403, detail={"code": "DENIED"})
-    mocker.patch.object(subject, "_export_resource", side_effect=error)
+    mocker.patch("infrastructure.agent_snapshot._export_resource", side_effect=error)
     with pytest.raises(HTTPException) as result:
         subject.export_snapshot(**compile_args())
     assert result.value is error

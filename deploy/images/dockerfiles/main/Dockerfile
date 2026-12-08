@@ -132,8 +132,6 @@ COPY backend/services/__init__.py \
     backend/services/nl2agent_knowledge_recommendations.py \
     backend/services/nl2agent_prompt_service.py \
     backend/services/nl2agent_resource_flow.py \
-    backend/services/nl2agent_retrieval_progress.py \
-    backend/services/nl2agent_semantic_retrieval.py \
     backend/services/nl2agent_state_service.py /opt/backend/services/
 COPY backend/tool_collection/mcp /opt/backend/tool_collection/mcp
 COPY backend/mcp /opt/backend/mcp
@@ -154,6 +152,7 @@ ENV NEXENT_SQL_STARTUP_MODE=off
 
 COPY backend/__init__.py /opt/backend/
 COPY backend/runtime /opt/backend/runtime
+COPY backend/memory_provider_plugins /opt/backend/memory_provider_plugins
 COPY backend/tool_collection/langchain /opt/backend/tool_collection/langchain
 COPY backend/contracts /opt/backend/contracts
 COPY backend/configs /opt/backend/configs

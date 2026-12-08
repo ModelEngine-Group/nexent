@@ -12,7 +12,8 @@ from contracts.agentos import AgentOperation, AgentRunReference
 from contracts.constants import environment
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from infrastructure.rdb.agent_admission import AdmissionClaim
-from management.services.agent import conversation_submission, prepared_turn, runtime_client
+from backend.http.server import conversation_submission
+from management.services.agent import prepared_turn, runtime_client
 from runtime.agentos import prepared_run
 from runtime.agentos.middleware import AgentOSMiddleware
 from test.backend.app.test_agentos_prepared_run import payload
@@ -28,10 +29,10 @@ ACTOR = ServicePrincipal("actor", "tenant")
 async def test_public_claim_reaches_preparation_once_and_retains_id(public_client, mocker, rejected):
     client, _ = public_client
 
-    async def direct(_task, function, *args, **kwargs):
+    async def direct(_task, function, *args, lane, owner, **kwargs):
         return function(*args, **kwargs)
 
-    mocker.patch.object(conversation_submission, "_control_io", side_effect=direct)
+    mocker.patch.object(conversation_submission, "run_blocking", side_effect=direct)
     mocker.patch.object(conversation_submission, "conversation_belongs_to", return_value=True)
     claim = mocker.patch.object(conversation_submission, "claim_conversation_run", side_effect=[
         AdmissionClaim(RUN_ID, "pending", None, False, True),

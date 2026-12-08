@@ -14,9 +14,11 @@ from contracts.agentos import AgentRunReference
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb.agent_execution import AgentExecution
+from infrastructure.rdb import conversation_admission_state as shared_admission
+from infrastructure.rdb import conversation_staging
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
-from management.db.conversation import prepared_turn as store, repository
+from management.db.conversation import prepared_turn as store
 
 
 @pytest.fixture
@@ -40,12 +42,18 @@ def database(mocker):
 
     mocker.patch.object(store, "get_db_session", sessions)
     mocker.patch.object(store, "tenant_membership_matches", side_effect=lambda session, user, tenant: (user, tenant) == ("actor", "tenant"))
-    quota = mocker.patch.object(store, "_enforce_conversation_turn_limit")
+    mocker.patch.object(shared_admission, "get_db_session", sessions)
+    mocker.patch.object(shared_admission, "tenant_membership_matches", store.tenant_membership_matches)
+    mocker.patch.object(conversation_staging, "get_db_session", sessions)
+    mocker.patch.object(conversation_staging, "tenant_membership_matches", store.tenant_membership_matches)
+    quota = mocker.patch.object(conversation_staging, "_enforce_conversation_turn_limit")
+    mocker.patch.object(conversation_staging, "_lock_conversation_limit_scope")
     mocker.patch.object(store, "_lock_conversation_limit_scope")
-    clarification = mocker.patch.object(store, "_resolve_clarification_response", side_effect=AssertionError("saved twice"))
+    clarification = mocker.patch.object(conversation_staging, "_resolve_clarification_response",
+                                        side_effect=AssertionError("saved twice"))
     creates = []
 
-    def create(message, user, *, db_session, status, streaming_owner, message_source="CHAT"):
+    def create(db_session, message, user, *, status, streaming_owner, message_source="CHAT"):
         assert message["role"] == "assistant" and status == "streaming" and streaming_owner == "management"
         creates.append(message)
         db_session.add(ConversationMessage(
@@ -56,7 +64,7 @@ def database(mocker):
         db_session.flush()
         return 61
 
-    mocker.patch.object(store, "create_conversation_message", side_effect=create)
+    mocker.patch.object(shared_admission, "insert_conversation_message", side_effect=create)
     with sessions() as session:
         session.add(ConversationRecord(conversation_id=42, created_by="actor", delete_flag="N"))
         session.add(ConversationMessage(
@@ -179,7 +187,7 @@ def test_source_id_resolves_its_actual_position_and_enforces_scope(database):
 
 @pytest.fixture
 def answered_source(database, mocker):
-    mocker.patch.object(repository, "_lock_conversation_limit_scope")
+    mocker.patch.object(shared_admission, "lock_conversation_limit_scope")
     with database.sessions() as session:
         session.add_all([
             ConversationMessage(
@@ -250,7 +258,7 @@ def test_explicit_retry_rechecks_the_source_before_confirming(answered_source, f
 def test_explicit_retry_does_not_convert_unexpected_resolver_errors_to_conflicts(answered_source, mocker):
     turn = stage_retry(explicit_retry())
     error = AppException(ErrorCode.COMMON_EXTERNAL_SERVICE_ERROR, "Retry lookup unavailable")
-    mocker.patch.object(store, "resolve_conversation_retry_user", side_effect=error)
+    mocker.patch.object(shared_admission, "resolve_conversation_retry_user", side_effect=error)
 
     with pytest.raises(AppException) as exc:
         store.confirm_turn(turn)

@@ -1,111 +1,35 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Export authorized AgentOS snapshots from the Management compiler."""
 
-import json
 import logging
 from dataclasses import asdict, dataclass
-from functools import cache, wraps
+from functools import wraps
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from fastapi import HTTPException
-from pydantic_core import PydanticSerializationError
-
-from contracts.errors.exceptions import SnapshotCompilationError
 from contracts.conversation import format_annotations_for_llm
-from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
-from infrastructure.local_tool_execution import is_catalog_local_tool
-
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.agentos import (
-    ANALYSIS_TOOL_BINDING_PREFIX,
-    KNOWLEDGE_TOOL_BINDING_PREFIX,
-    AgentResource, AgentRunReference, AnalysisToolBinding, EvaluationAgentOptions, EvaluationAnalysisTool, EvaluationAgentRun, EvaluationFileTool, EvaluationSkillTool,
-    ExternalA2AExecutionBinding, FileToolDescription, KnowledgeSearchBinding, MCPExecutionBinding, ModelBindings, ParallelExecutorBinding,
-    PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun, PreparedEvaluationRun, PreparedHistoryCheckpoint, RunAttachment, RunAttachmentHistory, RunHistoryMessage, RunInput, RunModelBinding, RunModelOverrides,
-    PreparedMemorySearch, SkillDerivedMCPBinding, SkillExecutionBinding, ToolBinding, ToolCallerContext, TurnModelGeneration,
-    WorkbenchSkillBinding, memory_context_requires_search,
+    AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun,
 )
-from contracts.constants import environment
-from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
-    AppException, ForbiddenError, RuntimeMetadataValidationError, RuntimeMetadataVersionConflict, ValidationError,
+    AppException, ForbiddenError, RuntimeMetadataValidationError, RuntimeMetadataVersionConflict, SnapshotCompilationError, ValidationError,
 )
 from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields, validate_runtime_metadata
-from infrastructure.a2a_execution import external_agent_execution_revision
-from infrastructure.agent_attachments import _build_internal_s3_url, validate_attachment_references
-from infrastructure.agent_model_config import (
-    create_model_config_from_record, create_tenant_default_model_config, model_record_revision, normalize_model_revision,
-)
-from infrastructure.agent_model_overrides import (
-    apply_run_model_generation, get_provider_body_patch, merge_provider_body, provider_body_revision,
-)
-from infrastructure.agent_tool_config import (
-    AUTOMATION_PROPOSAL_TOOL, PLAN_TOOL_NAMES, STORE_MEMORY_TOOL, build_automation_proposal_tool,
-    build_parallel_executor_tool_config, build_plan_tool_configs, build_store_memory_tool,
-)
-from infrastructure.langchain_plugins import (
-    discover_langchain_plugin_refs, read_bound_langchain_tools, read_skill_derived_langchain_tools,
-)
-from infrastructure.mcp_execution import (
-    MCP_ARGUMENT_OVERRIDES, apply_mcp_argument_overrides, build_mcp_tool, mcp_binding_identity,
-    mcp_execution_revision, select_mcp_server,
-)
-from infrastructure.rdb.local_tool_records import (
-    read_bound_local_tools, read_skill_derived_local_tools, read_workbench_default_aidp_tools,
-)
-from infrastructure.rdb.mcp_execution_records import (
-    read_bound_mcp_tools, read_mcp_execution_servers, read_skill_derived_mcp_tools,
-)
-from infrastructure.rdb.model_records import get_model_records
-from infrastructure.rdb.skill_execution_records import read_bound_skills
-from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools
-from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
-from infrastructure.skill_execution import capture_skill_files, skill_execution_revision, validate_skill_context
+from infrastructure.agent_attachments import validate_attachment_references
+from infrastructure.agent_snapshot import compile_snapshot as compile_snapshot
+from infrastructure.agent_snapshot_input import build_evaluation_input as build_evaluation_input
+from infrastructure.agent_snapshot_input import export_conversation_history
+from infrastructure.agent_snapshot_models import export_model_binding as _export_model
 from management.db.conversation.repository import get_conversation, get_historical_context
 from management.services.agent.context import prepend_current_time
-from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.configuration.user.memory import get_memory_switch
-from management.services.agent.preparation.langchain_tool import export_langchain_tool
-from management.services.agent.preparation.local_tool import export_local_tool, export_scoped_shared_aidp
-from nexent.core.agents.prompt.composer import EXECUTOR_CONTEXT_IDS
 from nexent.core.concurrency import run_blocking
-from nexent.multi_modal.utils import parse_s3_url
 
 if TYPE_CHECKING:
     from management.services.agent.workbench import PreparedWorkbench
-
-
-def _export_attachments(files):
-    refs = []
-    for file in (files or []):
-        if not isinstance(file, dict) or not file.get("name") or not (url := _build_internal_s3_url(file)):
-            continue
-        bucket, key = parse_s3_url(url)
-        refs.append(RunAttachment(
-            name=file["name"], url=f"s3://{bucket}/{key}", presign=bool(file.get("presigned_url")),
-        ))
-    return refs
-
-
-def build_evaluation_input(query, minio_files, history, user_id, tenant_id) -> RunInput:
-    turns = []
-    for item in history or []:
-        refs = _export_attachments(item.minio_files)
-        if item.role in {"user", "assistant"}:
-            turns.append(RunHistoryMessage(role=item.role, content=item.content, attachment_refs=refs))
-        elif refs:
-            turns.append(RunAttachmentHistory(role="attachment", attachment_refs=refs))
-    request = RunInput(
-        query=query, attachment_refs=_export_attachments(minio_files),
-        history=turns,
-    )
-    urls = {file.url for file in request.attachment_refs}
-    urls.update(file.url for message in request.history for file in message.attachment_refs)
-    validate_attachment_references(list(urls), user_id, tenant_id)
-    return request
 
 
 async def prepare_evaluation_snapshot(request: EvaluationAgentRun, user_id: str, tenant_id: str):
@@ -178,8 +102,9 @@ async def _prepare_workbench_debug_snapshot(request, user_id, tenant_id, *, lang
     from management.db.agent.repository import search_agent_info_by_agent_id
     from management.services.agent.preparation.run import create_agent_run_info
     from management.services.agent.workbench import (
-        PreparedWorkbench, resolve_workbench_config, resolve_workbench_knowledge, runtime_skill_snapshot,
+        PreparedWorkbench, resolve_runtime_workbench_plan, resolve_workbench_knowledge, runtime_skill_snapshot,
     )
+    from infrastructure.agentos_identity import ServicePrincipal
     from management.services.model.run_controls import preflight_agent_turn_controls, validate_agent_model_selection
 
     config = request.workbench
@@ -191,8 +116,8 @@ async def _prepare_workbench_debug_snapshot(request, user_id, tenant_id, *, lang
         search_agent_info_by_agent_id, lane="control-io", owner="management",
     )
     config, plan = await run_blocking(
-        "snapshot-debug-workbench", resolve_workbench_config, config, tenant_id=tenant_id,
-        is_debug=True, user_id=user_id, lane="control-io", owner="management",
+        "snapshot-debug-workbench", resolve_runtime_workbench_plan, config, ServicePrincipal(user_id, tenant_id),
+        is_debug=True, lane="control-io", owner="management",
     )
     root = plan.root.identity
     generation = None
@@ -311,27 +236,7 @@ async def prepare_debug_snapshot(
 
 
 def _prepare_conversation_history(history, user_id, tenant_id) -> PreparedConversationHistory:
-    summary = history.get("history_summary")
-    checkpoint = None
-    if summary is not None:
-        checkpoint = PreparedHistoryCheckpoint.model_validate({
-            name: summary[name] for name in PreparedHistoryCheckpoint.model_fields if name in summary
-        })
-
-    turns = []
-    for turn in history["conversation_turns"]:
-        attachments = turn.get("attachments")
-        if isinstance(attachments, str):
-            try:
-                attachments = json.loads(attachments)
-            except ValueError:
-                attachments = None
-        refs = _export_attachments(attachments if isinstance(attachments, list) else None)
-        turns.append({key: value for key, value in turn.items() if key != "attachments"} | {"attachment_refs": refs})
-    snapshot = PreparedConversationHistory(history_summary=checkpoint, conversation_turns=turns)
-    urls = {ref.url for turn in snapshot.conversation_turns for ref in turn.attachment_refs}
-    validate_attachment_references(list(urls), user_id, tenant_id)
-    return snapshot
+    return export_conversation_history(history, user_id, tenant_id, validate_attachments=validate_attachment_references)
 
 
 @dataclass(frozen=True)
@@ -533,448 +438,6 @@ async def prepare_conversation_snapshot(
             if catalog is not None:
                 snapshot = snapshot.model_copy(update={"monitoring_mcp_servers": catalog})
     return snapshot
-
-
-def _file_tool_binding(tool):
-    builtin = next((item for item in EvaluationFileTool if item.value == tool.name), None)
-    if builtin is None or tool.class_name != builtin.class_name or tool.source != "builtin":
-        return None
-    if (set(tool.params or {}) - {"workspace_path"}) or (set(tool.metadata or {}) - {
-        "workspace_path", "minio_client", "user_id", "tenant_id", "run_id", "validate_url_access",
-    }):
-        return None
-    return _builtin_binding(tool)
-
-
-def _builtin_binding(tool):
-    description = FileToolDescription(
-        description=tool.description, description_zh=tool.description_zh,
-        inputs=tool.inputs, output_type=tool.output_type,
-    )
-    return ToolBinding(tool_id=tool.name, version="1", parameters=description.model_dump(mode="json"))
-
-
-def _export_analysis_binding(tool):
-    builtin = EvaluationAnalysisTool.for_class_name(tool.class_name)
-    if builtin is None or tool.source != "local":
-        raise ValueError("Unsupported analysis tool configuration")
-    descriptor = AnalysisToolBinding.model_validate((tool.metadata or {}).get("prepared_analysis"))
-    tool_id = builtin.value if tool.name == builtin.value else f"{ANALYSIS_TOOL_BINDING_PREFIX}{builtin.value}/{tool.name}"
-    return ToolBinding(tool_id=tool_id, version="1", parameters=descriptor.model_dump(mode="json"))
-
-
-def _export_parallel_executor_binding(tool):
-    binding = ParallelExecutorBinding.model_validate(tool.params)
-    if tool != build_parallel_executor_tool_config(binding.default_timeout_seconds):
-        raise ValueError("Unsupported parallel executor configuration")
-    return ToolBinding(tool_id="parallel_executor", version="1", parameters=binding.model_dump())
-
-
-def _export_mcp_binding(tool, candidates, servers, agent, tenant_id, tool_servers):
-    matching = [row for row in candidates if row["name"] == tool.name]
-    if len(matching) != 1:
-        raise ValueError("MCP tool differs from its persisted binding")
-    row = matching[0]
-    persisted = build_mcp_tool(row)
-    metadata = tool.metadata or {}
-    overrides = metadata.get(MCP_ARGUMENT_OVERRIDES)
-    if (metadata.keys() - {MCP_ARGUMENT_OVERRIDES}
-            or apply_mcp_argument_overrides(persisted, overrides) != tool.model_copy(update={"metadata": None})):
-        raise ValueError("MCP tool differs from its persisted binding")
-    server_id, host = select_mcp_server(servers, persisted.usage, tenant_id)
-    origin_name = row["origin_name"] or persisted.class_name
-    target = (server_id, origin_name)
-    if tool_servers.setdefault(tool.class_name, target) != target:
-        raise ValueError("Ambiguous MCP callable")
-    revision = mcp_execution_revision(
-        tenant_id, agent.agent_id, agent.version_no, mcp_binding_identity(row), persisted,
-        origin_name, server_id, host,
-    )
-    common = {"tool_name": tool.name, "server_id": server_id, "revision": revision}
-    if overrides:
-        common["argument_overrides"] = overrides
-    if "workbench_skill_ids" in row or "skill_instance_ids" in row:
-        reference = SkillDerivedMCPBinding(tool_id=row["tool_id"], **common)
-        version = "3" if "workbench_skill_ids" in row else "2"
-    else:
-        reference = MCPExecutionBinding(instance_id=row["tool_instance_id"], **common)
-        version = "1"
-    return ToolBinding(tool_id="mcp", version=version, parameters=reference.model_dump(mode="json", exclude_unset=True))
-
-
-def _workbench_skill_row(skill):
-    return {"skill_id": skill.skill_id, "name": skill.name, "description": skill.description,
-            "config": dict(skill.config_values), "tool_ids": sorted(skill.tool_ids)}
-
-
-def _export_skill_bindings(agent, tenant_id, context_items, workbench_skills=()):
-    tools = [tool for tool in agent.tools if tool.name in set(EvaluationSkillTool)]
-    if not tools and not workbench_skills:
-        validate_skill_context(context_items, [])
-        return []
-    if {tool.name for tool in tools} != set(EvaluationSkillTool) or len(tools) != len(EvaluationSkillTool):
-        raise ValueError("Incomplete evaluation skill tools")
-
-    if workbench_skills:
-        rows = [_workbench_skill_row(skill) for skill in workbench_skills]
-    else:
-        rows = read_bound_skills(agent.agent_id, agent.version_no, tenant_id)
-    configs = {row["name"]: row["config"] for row in rows}
-    skill_name_to_id = {
-        row["name"]: row["skill_id"]
-        for row in rows
-        if row.get("name") and row.get("skill_id") is not None
-    }
-    if not rows or len(configs) != len(rows):
-        raise ValueError("Ambiguous evaluation skill bindings")
-    validate_skill_context(context_items, rows)
-
-    metadata = {"agent_id": agent.agent_id, "tenant_id": tenant_id, "version_no": agent.version_no}
-    for tool in tools:
-        builtin = EvaluationSkillTool(tool.name)
-        expected = {
-            "local_skills_dir": environment.CONTAINER_SKILLS_PATH,
-            "authorized_skill_names": sorted(configs),
-        }
-        actual = dict(tool.params or {})
-        if builtin is EvaluationSkillTool.SCRIPT:
-            actual.pop("workspace_path", None)
-        if builtin in (EvaluationSkillTool.SCRIPT, EvaluationSkillTool.GUIDE):
-            expected["isolated_skills_root"] = False
-        else:
-            expected["config_overrides"] = configs
-        if builtin in {EvaluationSkillTool.SCRIPT, EvaluationSkillTool.GUIDE} and "skill_name_to_id" in actual:
-            expected["skill_name_to_id"] = skill_name_to_id if actual["skill_name_to_id"] else {}
-        if (tool.class_name != builtin.class_name or tool.source != "builtin" or tool.usage != "builtin"
-                or tool.metadata != metadata or actual != expected):
-            raise ValueError("Unsupported evaluation skill tool configuration")
-
-    if workbench_skills:
-        return [
-            WorkbenchSkillBinding(
-                skill_id=row["skill_id"], revision=skill_execution_revision(
-                    tenant_id, agent.agent_id, agent.version_no, row, dict(skill.files),
-                ),
-            )
-            for row, skill in zip(rows, workbench_skills)
-        ]
-    return [
-        SkillExecutionBinding(
-            instance_id=row["instance_id"],
-            revision=skill_execution_revision(
-                tenant_id, agent.agent_id, agent.version_no, row, capture_skill_files(tenant_id, row["name"]),
-            ),
-        )
-        for row in rows
-    ]
-
-
-def _export_memory_search(agent, allow_memory):
-    events = agent.pre_run_tool_events
-    if not events:
-        return None
-    if not allow_memory or len(events) != 2:
-        raise ValueError("Unsupported prepared resource")
-    tool, result = events
-    arguments = tool.get("tool_arguments")
-    if not isinstance(arguments, dict):
-        raise ValueError("Invalid prepared Memory search")
-    search = PreparedMemorySearch(query=arguments.get("query"), result=result.get("content"))
-    if events != search.observer_events():
-        raise ValueError("Invalid prepared Memory search")
-    return search
-
-
-def _export_resource(
-    agent, aliases, tenant_id, language, read_servers, tool_servers, *, allow_public_tools=False, allow_memory=False,
-    allow_debug_planning=False, workbench_skills=(), workbench_knowledge_tools=None, allow_sandbox_policy=False,
-    user_id=None, northbound_run=False, allow_workbench_default_aidp=False,
-):
-    allow_workbench_default_aidp = allow_workbench_default_aidp and agent.origin == "SYSTEM"
-    if agent.sandbox_policy and not allow_sandbox_policy:
-        raise ValueError("Unsupported prepared resource")
-    memory_search = _export_memory_search(agent, allow_memory)
-    plan_tools = [tool for tool in agent.tools if tool.name in PLAN_TOOL_NAMES]
-    if plan_tools or agent.enable_planning:
-        if not ((allow_public_tools or allow_debug_planning) and agent.enable_planning
-                and len(plan_tools) == len(PLAN_TOOL_NAMES)):
-            raise ValueError("Unsupported prepared planning scope")
-        expected = {tool.name: tool.class_name for tool in build_plan_tool_configs()}
-        if set(expected) != {tool.name for tool in plan_tools} or any(
-            tool.class_name != expected[tool.name] or tool.source != "builtin" or tool.params or tool.metadata
-            for tool in plan_tools
-        ):
-            raise ValueError("Unsupported prepared planning tools")
-
-    proposal_tools = [tool for tool in agent.tools if tool.name == AUTOMATION_PROPOSAL_TOOL]
-    if proposal_tools and (not allow_public_tools or proposal_tools != [build_automation_proposal_tool()]):
-        raise ValueError("Unsupported prepared automation proposal binding")
-
-    profile = agent.model_dump(mode="json", include=set(EvaluationAgentOptions.model_fields))
-    context_items = profile.get("context_items")
-    if context_items is not None:
-        portable_items = [item for item in context_items if item["id"] not in EXECUTOR_CONTEXT_IDS]
-        if len(portable_items) != len(context_items):
-            profile.update(context_items=portable_items, render_executor_context=True)
-    refs = _export_skill_bindings(agent, tenant_id, profile.get("context_items"), workbench_skills)
-    skill_refs = [] if workbench_skills else refs
-    local_scope = (agent.agent_id, agent.version_no, tenant_id)
-    try:
-        mounted_tools = read_workbench_derived_tools(
-            *local_scope, [_workbench_skill_row(skill) for skill in workbench_skills],
-        ) if workbench_skills else []
-    except ValidationError as exc:
-        raise ValueError("Workbench Skill tool configuration changed") from exc
-    if workbench_knowledge_tools is not None:
-        from management.services.knowledge_base.mount import MANAGED_CLASSES
-
-        selected = {
-            (row["source"], row["name"]) for row in workbench_knowledge_tools if row.get("class_name") in MANAGED_CLASSES
-        }
-        mounted_tools = [
-            row for row in mounted_tools
-            if row["class_name"] not in MANAGED_CLASSES or (row["source"], row["name"]) in selected
-        ]
-    compiled_tools = {(tool.source, tool.name) for tool in agent.tools}
-    if any((row["source"], row["name"]) not in compiled_tools for row in mounted_tools):
-        raise ValueError("Workbench Skill tool was omitted by the compiled scope")
-    tools = []
-    mcp_names = [tool.name for tool in agent.tools if tool.source == "mcp"]
-    candidates = read_bound_mcp_tools(agent.agent_id, agent.version_no, tenant_id, mcp_names) if mcp_names else []
-    unresolved = sorted(set(mcp_names) - {row["name"] for row in candidates})
-    authorized = {ref.instance_id for ref in skill_refs}
-    if unresolved and authorized:
-        candidates.extend(
-            row for row in read_skill_derived_mcp_tools(agent.agent_id, agent.version_no, tenant_id, unresolved)
-            if set(row["skill_instance_ids"]) <= authorized
-        )
-    candidates.extend(row for row in mounted_tools if row["source"] == "mcp" and row["name"] in mcp_names)
-    mcp_servers = read_servers(tenant_id) if mcp_names else []
-    local_names = [
-        tool.name for tool in agent.tools
-        if is_catalog_local_tool(tool)
-        and SCOPED_SHARED_AIDP_CATALOG_ID not in (tool.metadata or {})
-    ]
-    local_candidates = read_bound_local_tools(*local_scope, local_names) if local_names else []
-    if (allow_workbench_default_aidp and "aidp_search" in local_names
-            and not any(row["name"] == "aidp_search" for row in local_candidates)):
-        local_candidates.extend(read_workbench_default_aidp_tools(agent.agent_id, agent.version_no))
-    unresolved_local = sorted(set(local_names) - {row["name"] for row in local_candidates})
-    if unresolved_local and authorized:
-        local_candidates.extend(
-            row for row in read_skill_derived_local_tools(*local_scope, unresolved_local)
-            if set(row["skill_instance_ids"]) <= authorized
-        )
-    local_candidates.extend(row for row in mounted_tools if row["source"] == "local" and row["name"] in local_names)
-    langchain_names = [tool.name for tool in agent.tools if tool.source == "langchain"]
-    langchain_candidates = read_bound_langchain_tools(*local_scope, langchain_names) if langchain_names else []
-    unresolved_langchain = sorted(set(langchain_names) - {row["name"] for row in langchain_candidates})
-    if unresolved_langchain and authorized:
-        langchain_candidates.extend(
-            row for row in read_skill_derived_langchain_tools(*local_scope, unresolved_langchain)
-            if set(row["skill_instance_ids"]) <= authorized
-        )
-    langchain_candidates.extend(
-        row for row in mounted_tools if row["source"] == "langchain" and row["name"] in langchain_names
-    )
-    plugins = discover_langchain_plugin_refs(set(langchain_names)) if langchain_names else {}
-    for tool in agent.tools:
-        if tool.source == "mcp":
-            binding = _export_mcp_binding(tool, candidates, mcp_servers, agent, tenant_id, tool_servers)
-        elif tool.source == "langchain":
-            binding = export_langchain_tool(tool, langchain_candidates, plugins, *local_scope)
-        elif tool.class_name == "KnowledgeBaseSearchTool" and tool.source == "local":
-            descriptor = KnowledgeSearchBinding.model_validate((tool.metadata or {}).get("prepared_knowledge_search"))
-            tool_id = tool.name if tool.name == "knowledge_base_search" else KNOWLEDGE_TOOL_BINDING_PREFIX + tool.name
-            binding = ToolBinding(tool_id=tool_id, version="1", parameters=descriptor.model_dump(mode="json"))
-        elif tool.name == "aidp_search" and SCOPED_SHARED_AIDP_CATALOG_ID in (tool.metadata or {}):
-            binding = export_scoped_shared_aidp(
-                tool, agent.agent_id, agent.version_no, tenant_id, language,
-                allow_workbench_default_aidp=allow_workbench_default_aidp,
-            )
-        elif is_catalog_local_tool(tool):
-            binding = export_local_tool(tool, local_candidates, agent.agent_id, agent.version_no, tenant_id, language, user_id=user_id)
-        elif EvaluationAnalysisTool.for_class_name(tool.class_name) is not None:
-            binding = _export_analysis_binding(tool)
-        elif tool.name == "parallel_executor":
-            binding = _export_parallel_executor_binding(tool)
-        elif tool.name in PLAN_TOOL_NAMES or tool.name == AUTOMATION_PROPOSAL_TOOL:
-            binding = ToolBinding(tool_id=tool.name, version="1")
-        elif tool.name == STORE_MEMORY_TOOL and allow_memory and tool == build_store_memory_tool(tool.metadata):
-            binding = ToolBinding(tool_id=STORE_MEMORY_TOOL, version="1")
-        elif tool.name in set(EvaluationSkillTool):
-            binding = _builtin_binding(tool)
-        else:
-            binding = _file_tool_binding(tool)
-        if binding is None:
-            raise ValueError("Unsupported evaluation tool")
-        tools.append(binding)
-
-    context_config = profile.get("context_manager_config")
-    if context_config is not None:
-        for key in ("history_summary_sink", "history_summary_status_sink"):
-            if context_config.pop(key, None) is not None:
-                raise ValueError("Unsupported evaluation callback")
-    memory_items = [
-        item for item in profile.get("context_items") or [] if item["type"] in {"memory", "long_term_memory"}
-    ]
-    if memory_items and (not allow_memory or (
-        memory_search is None and any(memory_context_requires_search(item) for item in memory_items)
-    )):
-        raise ValueError("Unsupported evaluation context")
-
-    aliases.setdefault(agent.model_name, None)
-    return AgentResource(
-        agent_id=agent.agent_id, version_no=agent.version_no, name=agent.name,
-        description=agent.description, prompt_templates=agent.prompt_templates or {},
-        max_steps=agent.max_steps, tools=tools, skill_refs=skill_refs, model_alias=agent.model_name,
-        workbench_skill_refs=refs if workbench_skills else [],
-        invocation_name=agent.invocation_name, runtime_ref=agent.runtime_ref, origin=agent.origin,
-        northbound_run=northbound_run,
-        memory_search=memory_search,
-        sandbox_policy=agent.sandbox_policy or None,
-        evaluation_options=EvaluationAgentOptions(**profile),
-        subagents=[
-            _export_resource(
-                child, aliases, tenant_id, language, read_servers, tool_servers, allow_memory=allow_memory, user_id=user_id,
-                allow_sandbox_policy=allow_sandbox_policy, northbound_run=northbound_run,
-            )
-            for child in agent.worker_agents
-        ],
-        external_a2a=[
-            ExternalA2AExecutionBinding(
-                agent_id=int(external.agent_id), invocation_name=external.invocation_name,
-                revision=external_agent_execution_revision(external, tenant_id, agent.agent_id),
-            )
-            for external in agent.external_a2a_agents
-        ],
-    )
-
-
-def _export_model(
-    alias, models, tenant_id, resource, agent_model_overrides, *, root_generation=None, turn_generation=None,
-    source_alias=None, catalog_model_versions=None, model_parameter_preferences=None,
-):
-    selected = next((model for model in models if model.cite_name == alias), None)
-    if (selected is not None and isinstance(selected.resolved_profile, ResolvedModelProfile)
-            and root_generation is None and turn_generation is None):
-        from management.services.agent.preparation.model_bindings import export_resolved_model
-
-        return export_resolved_model(alias, selected, tenant_id, resource,
-                                     model_parameter_preferences, catalog_model_versions)
-    record_alias = source_alias if root_generation is not None or turn_generation is not None else alias
-    candidates = get_model_records({"display_name": record_alias, "model_type": "llm"}, tenant_id)
-    effective = [model for model in models if model.cite_name == record_alias]
-    reserved = record_alias in {"main_model", "sub_model"}
-    profile = None
-    pinned = (catalog_model_versions or {}).get(record_alias)
-    if pinned is not None:
-        model_id, revision = pinned
-        record = next((row for row in candidates if row["model_id"] == model_id), None)
-        if record is None or not effective or model_record_revision(record) != normalize_model_revision(revision):
-            raise HTTPException(status_code=409, detail={"code": "MODEL_REVISION_MISMATCH"})
-        selected = effective[0]
-        base = create_model_config_from_record(record)
-    elif candidates and (len(effective) == len(candidates) or (reserved and len(effective) == len(candidates) + 1)):
-        # Both catalog reads use the same order. The SDK selects the first matching alias.
-        # Full configuration comparison below rejects a binding that changed between reads.
-        record = candidates[0]
-        selected = effective[0]
-        base = create_model_config_from_record(record)
-    elif reserved and not candidates and len(effective) == 1:
-        record = tenant_config_manager.get_model_config(MODEL_CONFIG_MAPPING["llm"], tenant_id=tenant_id)
-        if (not record or record.get("tenant_id") != tenant_id or record.get("model_type") != "llm"
-                or record.get("delete_flag") != "N"):
-            raise ValueError("Tenant default LLM is unavailable")
-        selected = effective[0]
-        include_logprobs = selected.extra_body == {"logprobs": True}
-        base = create_tenant_default_model_config(record, record_alias, include_logprobs=include_logprobs)
-        profile = "logprobs" if include_logprobs else "standard"
-    else:
-        raise ValueError("Evaluation requires an unambiguous model binding")
-    if root_generation is not None or turn_generation is not None:
-        overlay = apply_run_model_generation(selected, alias, root_generation, turn_generation)
-        if [model for model in models if model.cite_name == alias] != [overlay]:
-            raise ValueError("Unsupported root model overlay")
-    changes = {
-        name: getattr(selected, name) for name in RunModelOverrides.model_fields
-        if getattr(selected, name) != getattr(base, name)
-    }
-    model_id = record["model_id"]
-    body_revision = None
-    if base.extra_body != selected.extra_body:
-        patch = get_provider_body_patch(agent_model_overrides, model_id)
-        if profile is not None or patch is None or merge_provider_body(base.extra_body, patch) != selected.extra_body:
-            raise ValueError("Unsupported evaluation provider body")
-        body_revision = provider_body_revision(
-            (tenant_id, resource.agent_id, resource.version_no, model_id), selected.extra_body,
-        )
-    if base.model_copy(update={**changes, "extra_body": selected.extra_body}) != selected:
-        raise ValueError("Unsupported evaluation model override")
-    return RunModelBinding(
-        model_id=model_id, alias=alias, revision=model_record_revision(record),
-        overrides=RunModelOverrides(**changes) if changes else None, provider_body_revision=body_revision,
-        tenant_default_profile=profile, root_generation=root_generation, turn_generation=turn_generation,
-    )
-
-
-def compile_snapshot(
-    agent, models, query, history, *, tenant_id, conversation_id, language, user_id=None, run_input=None,
-    agent_model_overrides=None, prepared_conversation: PreparedConversationScope | None = None,
-    root_generation=None, turn_generation=None, source_model_alias=None, workbench_skills=(),
-    allow_debug_planning=False, workbench_knowledge_tools=None, catalog_model_versions=None,
-    model_parameter_preferences=None, northbound_run=False,
-):
-    from management.services.agent.tool_identity import resolve_tool_user_context
-
-    stage = "resource"
-    try:
-        aliases = {}
-        resource = _export_resource(
-            agent, aliases, tenant_id, language, cache(read_mcp_execution_servers), {},
-            allow_public_tools=prepared_conversation is not None,
-            allow_memory=prepared_conversation is not None,
-            allow_debug_planning=allow_debug_planning,
-            workbench_skills=workbench_skills,
-            workbench_knowledge_tools=workbench_knowledge_tools,
-            allow_sandbox_policy=True, user_id=user_id,
-            northbound_run=northbound_run,
-            allow_workbench_default_aidp=(
-                prepared_conversation is not None and prepared_conversation.workbench_config_version is not None
-            ),
-        )
-        stage = "model"
-        bindings = [
-            _export_model(
-                alias, models, tenant_id, resource, agent_model_overrides,
-                root_generation=root_generation if alias == agent.model_name else None,
-                turn_generation=turn_generation if alias == agent.model_name else None, source_alias=source_model_alias,
-                catalog_model_versions=catalog_model_versions,
-                model_parameter_preferences=model_parameter_preferences if alias == agent.model_name else None,
-            )
-            for alias in aliases
-        ]
-        stage = "identity"
-        identity = resolve_tool_user_context(agent, user_id, tenant_id) if user_id is not None else None
-        tool_caller = ToolCallerContext(**{
-            key: identity[key] for key in ToolCallerContext.model_fields if key in identity
-        }) if identity is not None else None
-        stage = "input"
-        fields = dict(
-            mode="nexent", language=language, resource=resource, tool_caller=tool_caller,
-            models=ModelBindings(llm=bindings[0], additional_llms=bindings[1:]),
-            input=run_input or RunInput(
-                query=query, history=[RunHistoryMessage(role=item.role, content=item.content) for item in (history or [])],
-            ),
-        )
-        if prepared_conversation is not None:
-            conversation = prepared_conversation.model_dump()
-            if not getattr(agent, "automatic_memory_enabled", True):
-                conversation["memory_enabled"] = None
-            return PreparedAgentRun(**fields, **conversation)
-        return PreparedEvaluationRun(**fields, conversation_id=conversation_id if conversation_id is not None else 0)
-    except (LookupError, OSError, TypeError, ValueError, PydanticSerializationError) as exc:
-        raise SnapshotCompilationError(stage, exc) from exc
 
 
 @wraps(compile_snapshot)

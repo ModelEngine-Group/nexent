@@ -289,12 +289,14 @@ def _mock_telemetry(monkeypatch):
         "accepted": MagicMock(),
         "rejected": MagicMock(),
     }
-    monkeypatch.setattr(service_module, "_tracer", tracer)
-    monkeypatch.setattr(service_module, "_provider_requests_total", instruments["requests"])
-    monkeypatch.setattr(service_module, "_provider_duration", instruments["duration"])
-    monkeypatch.setattr(service_module, "_provider_search_results", instruments["results"])
-    monkeypatch.setattr(service_module, "_provider_ingest_accepted", instruments["accepted"])
-    monkeypatch.setattr(service_module, "_provider_ingest_rejected", instruments["rejected"])
+    from infrastructure.memory import provider as provider_adapter
+
+    monkeypatch.setattr(provider_adapter, "_tracer", tracer)
+    monkeypatch.setattr(provider_adapter, "_provider_requests_total", instruments["requests"])
+    monkeypatch.setattr(provider_adapter, "_provider_duration", instruments["duration"])
+    monkeypatch.setattr(provider_adapter, "_provider_search_results", instruments["results"])
+    monkeypatch.setattr(provider_adapter, "_provider_ingest_accepted", instruments["accepted"])
+    monkeypatch.setattr(provider_adapter, "_provider_ingest_rejected", instruments["rejected"])
     return tracer, span, instruments
 
 

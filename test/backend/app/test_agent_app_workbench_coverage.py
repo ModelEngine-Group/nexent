@@ -138,6 +138,9 @@ async def test_agent_run_maps_workbench_errors(monkeypatch, error, status, detai
 @pytest.mark.asyncio
 async def test_nl2agent_history_is_hidden_when_workbench_disabled(monkeypatch):
     monkeypatch.setattr(creator_api, "ENABLE_AGENT_WORKBENCH", False)
+    monkeypatch.setattr(
+        creator_api, "get_current_user_info", lambda _token, _request: ("user-a", "tenant-a", "en"),
+    )
     request = creator_api.NL2AgentRunRequest(
         query="Create an agent", agent_id=7, persist_history=True, workbench_config={"mode": "agent_create"},
     )
@@ -150,6 +153,7 @@ async def test_nl2agent_history_is_hidden_when_workbench_disabled(monkeypatch):
             None,
         )
     assert caught.value.status_code == 404
+    assert caught.value.detail == {"code": "WORKBENCH_DISABLED"}
 
 
 @pytest.mark.asyncio

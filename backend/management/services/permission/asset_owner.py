@@ -6,14 +6,14 @@ from typing import Any, Dict, List, Optional
 
 from contracts.constants.constants import (
     AGENT_PROMPTS_HIDDEN_FLAG,
-    ASSET_OWNER_ROLE,
     ASSET_OWNER_TENANT_ID,
-    PERMISSION_EDIT,
-    PERMISSION_READ,
 )
 from contracts.constants.environment import ENABLE_ASSET_OWNER_ROLE
 from contracts.errors.exceptions import ValidationError
-from contracts.roles import has_any_role
+
+from infrastructure.agent_debug_access import (
+    resolve_agent_list_permission as resolve_agent_list_permission,
+)
 
 _PROMPT_FIELDS = ("prompt",)
 
@@ -58,27 +58,6 @@ def can_view_skill(caller_tenant_id: Optional[str], skill_tenant_id: Optional[st
     if skill_tenant_id == ASSET_OWNER_TENANT_ID:
         return caller_tenant_id == ASSET_OWNER_TENANT_ID
     return True
-
-
-def resolve_agent_list_permission(
-    user_role: str,
-    agent: Dict[str, Any],
-    user_id: str,
-    can_edit_all: bool,
-) -> str:
-    """
-    Resolve list-item permission for an agent.
-
-    Highest priority: ASSET_OWNER-scoped agents are READ_ONLY for callers whose
-    user_role is not ASSET_OWNER (overrides can_edit_all, creator, ingroup_permission).
-    """
-    role = user_role
-    if agent.get("tenant_id") == ASSET_OWNER_TENANT_ID and not has_any_role(role, {ASSET_OWNER_ROLE}):
-        return PERMISSION_READ
-    if can_edit_all or str(agent.get("created_by")) == str(user_id):
-        return PERMISSION_EDIT
-    ingroup_permission = agent.get("ingroup_permission")
-    return ingroup_permission if ingroup_permission is not None else PERMISSION_READ
 
 
 def apply_agent_detail_prompt_visibility(

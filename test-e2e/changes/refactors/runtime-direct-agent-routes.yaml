@@ -1,0 +1,39 @@
+schema_version: '1.0'
+change:
+  change_id: RUNTIME-DIRECT-AGENT-ROUTES-20261202
+  change_type: refactor
+  title: Route public Agent execution and control to Runtime
+  description: Move execution ingress while preserving externally visible request, response, identity, and lifecycle contracts.
+  affected_features:
+    existing: [AOS-TRANSPORT, RUNTIME-REPLICAS, F-146]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [AOS-TRANSPORT-D3-001, RUNTIME-STREAM-CONTROL-D3-001, JIUWEN-WORKBENCH-HITL-D4-001, JIUWEN-AGENT-CREATOR-D4-001, JIUWEN-SKILL-CREATOR-D4-001, NEXENT-NORTHBOUND-STATE-D3-001, NB-CHAT-HEARTBEAT-D3-001, PW-EVAL-RUN-01, PW-A2A-PUBLISH-01]
+    added: []
+    modified: [AOS-TRANSPORT-D3-001, NB-CHAT-HEARTBEAT-D3-001, JIUWEN-WORKBENCH-HITL-D4-001, PW-EVAL-RUN-01, PW-A2A-PUBLISH-01]
+    retired: []
+  feature_contract_changed: false
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Route public execution and control to the Runtime audience with exact credential matching.
+    - Keep signed, scoped cancellation for ordinary, debug, and creator runs.
+    - Open inbound REST and JSON-RPC A2A runs in Runtime and scope task callbacks by endpoint, tenant and user.
+    reason: Router and lifecycle behavior require unit checks alongside the signed service transport and existing browser journeys.
+    test_selectors:
+    - test/backend/gateway/test_exposure.py
+    - test/backend/runtime/test_public_agent_stop.py
+    - test/backend/app/test_agentos_creator_stop_callback.py
+    - test/backend/app/test_agentos_conversation_ingress.py
+    - test/backend/runtime/test_conversation_ingress.py
+    - test/backend/services/test_agentos_public_artifacts.py
+    - test/backend/runtime/test_public_conversation_run.py
+    - test/backend/runtime/test_public_northbound_chat.py
+    - test/backend/app/test_agentos_northbound_ingress.py
+    - test/backend/runtime/test_public_northbound_a2a.py
+    - test/backend/app/test_agentos_a2a_ingress.py
+    - test/backend/runtime/test_public_evaluation_trial.py
+    - test/backend/runtime/test_public_automation_ingress.py
+    - test/backend/runtime/test_public_creator_ingress.py

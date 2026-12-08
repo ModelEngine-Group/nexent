@@ -7,7 +7,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from services import nl2agent_semantic_retrieval as retrieval
+from infrastructure import nl2agent_resource_flow as shared_flow
+from infrastructure import nl2agent_semantic_retrieval as retrieval
 from services.nl2agent_state_service import ResourceScope
 
 
@@ -37,7 +38,7 @@ async def test_es_ranking_threshold_excludes_names_and_caps_ties(environment):
     assert "tool:79" not in [row[1]["candidate_ref"] for row in ranked]
     assert ranked[0][1]["candidate_ref"] == "tool:0"
     assert len({row[1]["candidate_ref"] for row in ranked}) == 3
-    from services.nl2agent_resource_flow import _candidate
+    from infrastructure.nl2agent_resource_flow import _candidate
     assert _candidate(catalog[-1], -1.0)["retrieval_score"] == 0.0
 
 
@@ -82,7 +83,7 @@ def environment(mocker):
         return client
     mocker.patch.object(retrieval, "AsyncResourceSearch", side_effect=async_index_factory)
     config = {"model_id": 7, "model_name": "embedding", "model_type": "embedding", "api_key": "private"}
-    mocker.patch.object(retrieval.tenant_config_manager, "get_model_config", return_value=config)
+    mocker.patch.object(retrieval, "get_bound_model", return_value=config)
     adapter = MagicMock()
     adapter.get_embeddings.side_effect = lambda inputs, **kw: [[1.0, 0.0] for _ in inputs]
     mocker.patch.object(retrieval, "create_embedding_model", return_value=adapter)
@@ -108,7 +109,7 @@ async def test_cache_reuses_resources_but_query_is_fresh(environment):
 
 
 async def test_no_model_does_not_build_adapter(environment, mocker):
-    mocker.patch.object(retrieval.tenant_config_manager, "get_model_config", return_value={})
+    mocker.patch.object(retrieval, "get_bound_model", return_value={})
     builder = mocker.patch.object(retrieval, "create_embedding_model")
     assert await retrieval.resolve_model("tenant") is None
     builder.assert_not_called()
@@ -123,10 +124,10 @@ async def test_provider_error_is_not_silently_empty(environment):
 
 
 def test_progress_is_scoped_bounded_and_safe(mocker):
-    from services.nl2agent_retrieval_progress import ProgressPublisher, read_progress
+    from infrastructure.redis.nl2agent_retrieval_progress import ProgressPublisher, read_progress
     client = MagicMock()
     client.incr.return_value = 1
-    mocker.patch("services.nl2agent_retrieval_progress.get_redis_client", return_value=client)
+    mocker.patch("infrastructure.redis.nl2agent_retrieval_progress.get_redis_client", return_value=client)
     scope = ResourceScope("tenant", "user", 1, "2", "run")
     publisher = ProgressPublisher(scope)
     publisher.publish("preparing_embeddings", 1, 4)
@@ -159,9 +160,9 @@ def workflow(mocker):
         state.clear()
         state.update(value)
         return state.copy()
-    mocker.patch.object(flow, "update_resource_state", side_effect=update)
-    mocker.patch.object(flow, "read_resource_state", side_effect=lambda _: state.copy())
-    mocker.patch.object(flow, "_progress", new=AsyncMock())
+    mocker.patch.object(shared_flow, "update_resource_state", side_effect=update)
+    mocker.patch.object(shared_flow, "read_resource_state", side_effect=lambda _: state.copy())
+    mocker.patch.object(shared_flow, "_progress", new=AsyncMock())
     mocker.patch.object(flow.legacy, "_load_installed_resource_catalog", return_value=[resource(i) for i in range(20)])
     mocker.patch.object(flow.legacy, "_load_internal_uninstalled_resource_catalog", return_value=[])
     return flow, state, scope
@@ -170,11 +171,11 @@ def workflow(mocker):
 async def test_hybrid_union_is_not_truncated_after_each_route(workflow, mocker):
     from contracts.nl2agent_resources import RequirementDiscoveryInput
     flow, state, scope = workflow
-    mocker.patch.object(flow.semantic, "resolve_model", return_value=object())
+    mocker.patch.object(shared_flow.semantic, "resolve_model", return_value=object())
     candidates = [(0.8, resource(i)) for i in range(6)]
-    mocker.patch.object(flow.semantic, "retrieve", return_value={"r1": {"installed": candidates, "installable": []}})
-    lexical = flow._candidate(resource(19), 0.9)
-    mocker.patch.object(flow, "_rank", side_effect=lambda *args, **kw: [lexical] if args[2] else [])
+    mocker.patch.object(shared_flow.semantic, "retrieve", return_value={"r1": {"installed": candidates, "installable": []}})
+    lexical = shared_flow._candidate(resource(19), 0.9)
+    mocker.patch.object(shared_flow, "_rank", side_effect=lambda *args, **kw: [lexical] if args[2] else [])
     result = await flow.discover(scope, [RequirementDiscoveryInput(
         query="联网搜索", search_queries={"zh": "联网搜索", "en": "web search"})], "recommend")
     assert result["verification_batch_id"]
@@ -188,8 +189,8 @@ async def test_hybrid_union_is_not_truncated_after_each_route(workflow, mocker):
 async def test_embedding_failure_resumes_text_without_retrying_embedding(workflow, mocker):
     from contracts.nl2agent_resources import RequirementDiscoveryInput
     flow, state, scope = workflow
-    resolver = mocker.patch.object(flow.semantic, "resolve_model", return_value=object())
-    provider = mocker.patch.object(flow.semantic, "retrieve", side_effect=TimeoutError("private"))
+    resolver = mocker.patch.object(shared_flow.semantic, "resolve_model", return_value=object())
+    provider = mocker.patch.object(shared_flow.semantic, "retrieve", side_effect=TimeoutError("private"))
     result = await flow.discover(scope, [RequirementDiscoveryInput(query="联网搜索")], "recommend")
     assert result["next_step"] == "prepare_search_queries"
     provider.assert_not_called()
@@ -202,18 +203,18 @@ async def test_embedding_failure_resumes_text_without_retrying_embedding(workflo
 def test_name_fragment_does_not_bypass_threshold(workflow, mocker):
     flow, _, _ = workflow
     catalog = [resource(i, f"deepseek_tool_{i}") for i in range(14)]
-    mocker.patch.object(flow.legacy, "_score_resource_requirement", return_value=0.01)
-    result = flow._rank("r1", "用DeepSeek检索公开网页", catalog)
+    mocker.patch.object(shared_flow, "_score_resource_requirement", return_value=0.01)
+    result = shared_flow._rank("r1", "用DeepSeek检索公开网页", catalog)
     assert result == []
-    assert flow._rank("r1", "search", [resource(1, "research_helper")]) == []
+    assert shared_flow._rank("r1", "search", [resource(1, "research_helper")]) == []
 
 
 async def test_hybrid_deduplicates_without_comparing_scores(workflow, mocker):
     from contracts.nl2agent_resources import RequirementDiscoveryInput
     flow, state, scope = workflow
-    mocker.patch.object(flow.semantic, "resolve_model", return_value=object())
-    mocker.patch.object(flow, "_rank", side_effect=lambda *a, **kw: [flow._candidate(resource(1), .51)] if a[2] else [])
-    mocker.patch.object(flow.semantic, "retrieve", return_value={"r1": {
+    mocker.patch.object(shared_flow.semantic, "resolve_model", return_value=object())
+    mocker.patch.object(shared_flow, "_rank", side_effect=lambda *a, **kw: [shared_flow._candidate(resource(1), .51)] if a[2] else [])
+    mocker.patch.object(shared_flow.semantic, "retrieve", return_value={"r1": {
         "installed": [(0.99, resource(1)), (0.7, resource(2))], "installable": []}})
     await flow.discover(scope, [RequirementDiscoveryInput(
         query="search", search_queries={"zh": "搜索", "en": "search"})], "recommend")
@@ -225,27 +226,27 @@ async def test_hybrid_deduplicates_without_comparing_scores(workflow, mocker):
 async def test_no_model_flow_never_calls_vector_path(workflow, mocker):
     from contracts.nl2agent_resources import RequirementDiscoveryInput
     flow, state, scope = workflow
-    mocker.patch.object(flow.semantic, "resolve_model", return_value=None)
-    provider = mocker.patch.object(flow.semantic, "retrieve")
-    cache = mocker.patch.object(flow.semantic, "ResourceIndex")
+    mocker.patch.object(shared_flow.semantic, "resolve_model", return_value=None)
+    provider = mocker.patch.object(shared_flow.semantic, "retrieve")
+    cache = mocker.patch.object(shared_flow.semantic, "ResourceIndex")
     await flow.discover(scope, [RequirementDiscoveryInput(
         query="search", search_queries={"zh": "搜索", "en": "search"})], "recommend")
     provider.assert_not_called()
     cache.assert_not_called()
     assert state["requirements"]["r1"]["retrieval_method"] == "text"
-    assert "fallback_to_text" not in [call.args[1] for call in flow._progress.call_args_list]
-    assert "searching_text" in [call.args[1] for call in flow._progress.call_args_list]
+    assert "fallback_to_text" not in [call.args[1] for call in shared_flow._progress.call_args_list]
+    assert "searching_text" in [call.args[1] for call in shared_flow._progress.call_args_list]
 
 
 async def test_resolution_error_does_not_claim_configured_semantic_failure(workflow, mocker):
     from contracts.nl2agent_resources import RequirementDiscoveryInput
     flow, state, scope = workflow
-    mocker.patch.object(flow.semantic, "resolve_model", side_effect=RuntimeError("model config unreadable"))
-    provider = mocker.patch.object(flow.semantic, "retrieve")
+    mocker.patch.object(shared_flow.semantic, "resolve_model", side_effect=RuntimeError("model config unreadable"))
+    provider = mocker.patch.object(shared_flow.semantic, "retrieve")
     await flow.discover(scope, [RequirementDiscoveryInput(
         query="search", search_queries={"zh": "搜索", "en": "search"})], "recommend")
     provider.assert_not_called()
-    assert "fallback_to_text" not in [call.args[1] for call in flow._progress.call_args_list]
+    assert "fallback_to_text" not in [call.args[1] for call in shared_flow._progress.call_args_list]
     assert state["requirements"]["r1"]["retrieval_method"] == "text"
 
 
@@ -474,8 +475,8 @@ async def test_candidate_revoked_during_es_search_is_not_disclosed(workflow, moc
     flow, state, scope = workflow
     initial = [resource(1)]
     mocker.patch.object(flow.legacy, "_load_installed_resource_catalog", side_effect=[initial, []])
-    mocker.patch.object(flow.semantic, "resolve_model", return_value=object())
-    mocker.patch.object(flow.semantic, "retrieve", return_value={"r1": {
+    mocker.patch.object(shared_flow.semantic, "resolve_model", return_value=object())
+    mocker.patch.object(shared_flow.semantic, "retrieve", return_value={"r1": {
         "installed": [(1., resource(1))], "installable": []}})
     with pytest.raises(ResourceStateError, match="resource_evidence_changed"):
         await flow.discover(scope, [RequirementDiscoveryInput(
