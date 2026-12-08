@@ -17,6 +17,7 @@ from test_jiuwen_model_service import saved_profile as saved_profile
 from nexent.core.agents.context import ContextItem, ContextItemInput, ContextManager, ContextManagerConfig
 from nexent.core.agents.cores.jiuwen.context import SummaryModel
 from nexent.core.agents.cores.jiuwen.model import JiuwenServiceModel
+from nexent.core.agents.cores.jiuwen.protocol import PROTOCOL_INSTRUCTION
 from nexent.core.agents.cores.smolagents.context import ManagedContextRuntime
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.model_service.compatibility.legacy_chat_model import LegacyChatModel
@@ -119,8 +120,17 @@ def setup_core(core, profile, counts, *, retry=False, history=True):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
-async def test_explicit_overflow_rebuilds_the_same_step_with_current_task_intact(saved_profile, core, monkeypatch):
+@pytest.mark.parametrize("core, text_protocol", [
+    ("jiuwen", False), ("jiuwen", True), ("smolagents", False),
+], ids=["jiuwen-native", "jiuwen-text", "smolagents"])
+async def test_explicit_overflow_rebuilds_the_same_step_with_current_task_intact(
+    saved_profile, core, text_protocol, monkeypatch
+):
+    if text_protocol:
+        caps = saved_profile.capabilities
+        saved_profile = saved_profile.model_copy(update={
+            "capabilities": caps.model_copy(update={"tools": caps.tools.model_copy(update={"status": "unsupported"})}),
+        })
     sender, runtime, model, state = setup_core(core, saved_profile, (1, 1))
     original = sender.invoke
 
@@ -134,6 +144,7 @@ async def test_explicit_overflow_rebuilds_the_same_step_with_current_task_intact
 
     monkeypatch.setattr(sender, "invoke", invoke)
     if core == "jiuwen":
+        model.text_protocol = text_protocol
         model.context_recovery = runtime
         await model.invoke([{"role": "system", "content": "FIXED_POLICY"},
                             {"role": "user", "content": state.query}])
@@ -147,6 +158,8 @@ async def test_explicit_overflow_rebuilds_the_same_step_with_current_task_intact
     assert sender.summary_count == 1
     final = json.dumps(sender.bodies[-1], ensure_ascii=False)
     assert all(text in final for text in ("LOCAL_COMPACT_VIEW", "CURRENT_TASK", "FIXED_POLICY"))
+    if text_protocol:
+        assert PROTOCOL_INSTRUCTION in str(sender.bodies[-1]["messages"][0]["content"])
     assert "OLD_HISTORY_TASK" not in final
     assert runtime.context_manager._agent_history.content["summary"]["markdown"] == "LOCAL_COMPACT_VIEW"
 

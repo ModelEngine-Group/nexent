@@ -218,7 +218,9 @@ class JiuwenContextBridge:
             return None
 
         def convert_history(messages):
-            view = resource_view(messages, [], text_protocol=model.text_protocol)
+            # The full request owns the text protocol instructions. The history
+            # match must contain only the messages that recovery may replace.
+            view = resource_view(messages, [])
             return model.converter.convert(view, model.profile, run_id=model.run_id).request.messages
 
         async def rebuild(error):
