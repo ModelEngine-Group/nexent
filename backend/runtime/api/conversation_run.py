@@ -56,7 +56,7 @@ async def read_first_submission(
         ServicePrincipal(identity["user_id"], identity["tenant_id"]), idempotency_key,
     )
     return JSONResponse(
-        {key: receipt[key] for key in ("conversation_id", "run_id", "status", "title_pending", "title") if key in receipt},
+        {key: receipt[key] for key in ("conversation_id", "run_id", "status", "title") if key in receipt},
         headers={"Cache-Control": "no-store"},
     )
 

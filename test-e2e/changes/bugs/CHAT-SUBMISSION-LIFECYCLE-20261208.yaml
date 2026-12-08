@@ -27,11 +27,11 @@ change:
     behaviors:
     - Return the durable first-turn receipt before preparing the agent, and reject reusing its key for a different request.
     - Preserve the original receipt after an asynchronous failure and stop a queued first turn without dispatching it.
-    - Generate a title from the saved first message with bounded retries and preserve explicit renames.
+    - Start one background title attempt after accepting the first message, continue after the stream closes, and preserve explicit renames.
     test_selectors:
     - test/backend/runtime/test_first_conversation.py
     - test/backend/runtime/test_public_agent_stop.py
-    - test/backend/services/title_observability/test_persistent_title_jobs.py
+    - test/backend/runtime/test_first_conversation_title.py
     - test/backend/services/title_observability/test_title_rename_race.py
     - frontend/tests/workbench/FirstSubmissionTitle.test.tsx
     reason: Runtime UT verifies acceptance, failure, and stop boundaries. The existing browser cases verify interaction and history recovery.

@@ -25,12 +25,14 @@ from nexent.core.concurrency import run_blocking
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from runtime.agentos.conversation_ingress import admit_staged_conversation, project_conversation, sign_outputs
 from runtime.agentos.conversation_preparation import _stage_claimed
+from runtime.agentos.conversation_title import generate_first_title
 from runtime.agentos.resume import resume_run
 from contracts.constants.environment import NEXENT_AGENT_CORE
 
 logger = logging.getLogger(__name__)
 FIRST_KEY = re.compile(r"first-[0-9a-f]{32}")
 QUEUE_POLL_SECONDS = 0.5
+_title_tasks: set[asyncio.Task[None]] = set()
 
 
 def is_first_key(value):
@@ -114,13 +116,20 @@ async def open_first_conversation(payload, request, actor):
     try:
         agent_id = await _io("first-conversation-agent", _first_agent_id, request, actor)
         title = DEFAULT_EN_TITLE if payload.language == "en" else DEFAULT_ZH_TITLE
-        receipt = await _io("first-conversation-enqueue", enqueue_first_turn, payload, request, actor, agent_id, title)
+        receipt, question = await _io(
+            "first-conversation-enqueue", enqueue_first_turn, payload, request, actor, agent_id, title,
+        )
     except AdmissionScopeError as exc:
         raise HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"}) from exc
     except AdmissionRequestConflict as exc:
         raise HTTPException(status_code=409, detail={"code": "AGENTOS_IDEMPOTENCY_CONFLICT"}) from exc
     except SQLAlchemyError as exc:
         raise HTTPException(status_code=503, detail={"code": "AGENTOS_ADMISSION_UNAVAILABLE"}) from exc
+    if question and question.strip():
+        # The title belongs to the conversation, even if the browser closes its stream.
+        task = asyncio.create_task(generate_first_title(receipt["conversation_id"], question, payload.language, actor))
+        _title_tasks.add(task)
+        task.add_done_callback(_title_tasks.discard)
     headers = {
         "conversation_id": str(receipt["conversation_id"]), "run_id": receipt["run_id"],
         "X-AgentOS-Run-ID": receipt["run_id"], "Cache-Control": "no-store", "X-Accel-Buffering": "no",

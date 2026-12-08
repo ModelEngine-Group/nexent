@@ -103,19 +103,20 @@ export function useFirstConversationSubmission({
     if (!titleReceipt) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = Date.now() + 180_000;
+    const deadline = Date.now() + 60_000;
     const refreshTitle = async () => {
       const receipt = await conversationService.getFirstSubmission(titleReceipt.id);
       if (stopped) return;
-      if (receipt && String(receipt.conversation_id) === titleReceipt.conversationId && !receipt.title_pending) {
-        if (receipt.title) onTitle(titleReceipt.conversationId, receipt.title);
+      const title = receipt && String(receipt.conversation_id) === titleReceipt.conversationId ? receipt.title : null;
+      if (title) onTitle(titleReceipt.conversationId, title);
+      if (title || Date.now() >= deadline) {
         const linkedId = new URLSearchParams(window.location.search).get("conversation_id");
         if (linkedId === titleReceipt.conversationId && readPending(storageKey)?.id === titleReceipt.id) {
           writePending(storageKey);
         }
         return;
       }
-      if (Date.now() < deadline) timer = setTimeout(refreshTitle, 2000);
+      timer = setTimeout(refreshTitle, 2000);
     };
     void refreshTitle();
     return () => {

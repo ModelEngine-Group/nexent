@@ -1293,7 +1293,6 @@ export const conversationService = {
     conversation_id: number;
     run_id: string;
     status: "queued" | "admitted" | "failed" | "stopped";
-    title_pending?: boolean;
     title?: string | null;
   } | null> {
     try {

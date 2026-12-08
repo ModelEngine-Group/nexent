@@ -25,7 +25,6 @@ from infrastructure.rdb.conversation_message_write import insert_conversation_me
 from infrastructure.rdb.conversation_staging import _create_staged_conversation
 from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.rdb.conversation_state import tenant_membership_matches
-from infrastructure.rdb.conversation_title_jobs import ConversationTitleJob, enqueue_conversation_title
 
 FIRST_QUEUED = "first_queued"
 FIRST_PREPARING = "first_preparing"
@@ -73,22 +72,17 @@ def read_submission(actor, key):
         row = session.scalar(select(admission).where(*_scope(actor, key)))
         if row is None:
             return None
-        pending = select(ConversationTitleJob.conversation_id).where(
-            ConversationTitleJob.conversation_id == ConversationRecord.conversation_id,
-        ).exists()
-        owned = session.execute(select(ConversationRecord.conversation_title, ConversationRecord.title_version,
-                                       pending.label("title_pending")).where(
+        owned = session.execute(select(ConversationRecord.conversation_title, ConversationRecord.title_version).where(
             ConversationRecord.conversation_id == row.conversation_id,
             ConversationRecord.created_by == actor.user_id, ConversationRecord.delete_flag == "N",
         )).one_or_none()
         if owned is None:
             return None
-        return {**_receipt(row), "title_pending": owned.title_pending,
-                "title": owned.conversation_title if owned.title_version > 0 else None}
+        return {**_receipt(row), "title": owned.conversation_title if owned.title_version > 0 else None}
 
 
 def enqueue_first_turn(payload, request, actor, agent_id, title):
-    """Commit the first message and its recoverable work item in one transaction."""
+    """Commit the first turn and return its question only for a new submission."""
     key = payload.idempotency_key
     user, tenant = actor.user_id, actor.tenant_id
     normalized = payload.model_dump(mode="json", exclude={"idempotency_key", "claimed_run_id"})
@@ -107,7 +101,7 @@ def enqueue_first_turn(payload, request, actor, agent_id, title):
         if row.request_sha256 != fingerprint:
             raise AdmissionRequestConflict
         if acquired is None:
-            return _receipt(row)
+            return _receipt(row), None
 
         conversation_id = session.scalar(select(ConversationRecord.__table__.c.conversation_id.default.next_value()))
         mode = "planning" if request.enable_plan else "execution"
@@ -124,14 +118,12 @@ def enqueue_first_turn(payload, request, actor, agent_id, title):
         if request.annotations is not None:
             first_message["annotations"] = [value.model_dump(mode="json") for value in request.annotations]
         message_id = insert_conversation_message(session, first_message, user)
-        if first_message["content"].strip():
-            enqueue_conversation_title(session, conversation_id, message_id, actor, payload.language)
         row.conversation_id = conversation_id
         row.prepared_user_turn = {
             "first_payload": payload.model_dump(mode="json"),
             "first_user_message_id": message_id,
         }
-        return _receipt(row)
+        return _receipt(row), first_message["content"]
 
 
 def take_queued_turns(limit):
