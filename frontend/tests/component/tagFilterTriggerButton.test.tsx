@@ -27,13 +27,16 @@ describe("TagFilterTriggerButton", () => {
     expect(onKeyDown).toHaveBeenCalled();
   });
 
-  it("uses an outlined primary state with a static count pill when active", () => {
+  it("uses a light filled state with a solid count pill when active", () => {
     render(<TagFilterTriggerButton open label="filter" selectedCount={2} />);
     const button = screen.getByRole("button", { name: /filter/ });
     expect(button).toHaveClass("ant-btn-color-primary");
-    expect(button).toHaveClass("ant-btn-variant-outlined");
+    expect(button).toHaveClass("ant-btn-variant-filled");
     expect(button).not.toHaveClass("ant-btn-variant-solid");
-    expect(screen.getByText("2")).toBeInTheDocument();
+    // Design: light brand fill plus a light brand border.
+    expect(button.style.borderColor).not.toBe("");
+    const pill = screen.getByText("2");
+    expect(pill.style.backgroundColor).not.toBe("");
     // antd Badge scrolls the number on change; the pill must stay static.
     expect(document.querySelector(".ant-badge")).toBeNull();
   });

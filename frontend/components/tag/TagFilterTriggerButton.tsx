@@ -17,9 +17,9 @@ type TagFilterTriggerButtonProps = ButtonProps & {
 } & RefAttributes<HTMLButtonElement>;
 
 /**
- * Shared trigger button for grouped tag filter popovers. Active state is an
- * outlined primary button carrying a light brand-tinted count pill, matching
- * the resource tag filter design.
+ * Shared trigger button for grouped tag filter popovers. Active state is a
+ * light brand-filled button carrying a solid brand count pill, matching the
+ * resource tag filter design.
  *
  * Must stay props-transparent: Popover clones its child and injects the
  * anchoring ref plus trigger event handlers, so every unrecognized prop is
@@ -30,6 +30,7 @@ export default function TagFilterTriggerButton({
   open,
   label,
   className,
+  style,
   ...rest
 }: TagFilterTriggerButtonProps) {
   const { token } = theme.useToken();
@@ -37,10 +38,13 @@ export default function TagFilterTriggerButton({
   return (
     <Button
       className={className}
+      style={
+        active ? { borderColor: token.colorPrimaryBorder, ...style } : style
+      }
       icon={<FilterOutlined aria-hidden />}
       aria-expanded={open}
       color={active ? "primary" : "default"}
-      variant="outlined"
+      variant={active ? "filled" : "outlined"}
       {...rest}
     >
       <span className="inline-flex items-center gap-1.5">
@@ -50,8 +54,8 @@ export default function TagFilterTriggerButton({
           <span
             className="inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-xs font-medium leading-5 tabular-nums"
             style={{
-              backgroundColor: token.colorPrimaryBg,
-              color: token.colorPrimary,
+              backgroundColor: token.colorPrimary,
+              color: token.colorTextLightSolid,
             }}
           >
             {selectedCount > 99 ? "99+" : selectedCount}
