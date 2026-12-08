@@ -159,9 +159,12 @@ doctor. A new deployment campaign then adopts responsibility with its own backup
 and pending journal. It builds/deploys the latest synchronized revision, requires
 preflight and runtime-mode verification before starting ordinary Cases. Final Local
 restoration, service readiness and deployment-mode checks must pass before clearing
-that campaign's unchanged journal. Business Cases are never recovery gates: they run
-once in their normal group, and FAIL/TIMEOUT/CLEANUP_FAILED remains a failed result
-without suppressing independent Cases. A fault-injection pending journal is retained
+that campaign's unchanged journal. After a Jiuwen or TFP switch, the dedicated Local
+smoke must pass with successful cleanup and a successful execution summary.
+`DERIVED_VIEW_STALE` warnings remain in the campaign report and are outside the
+scope of that smoke. Ordinary business Cases run once in their normal group, and
+FAIL/TIMEOUT/CLEANUP_FAILED remains a failed result without suppressing independent
+Cases. A fault-injection pending journal is retained
 as evidence, not used as an admission or continuation gate by the launcher, Case
 coordinator or deployment campaign. It does not block build, redeploy, later groups
 or completion of Local configuration restoration. Existing service/mode preflight

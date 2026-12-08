@@ -736,8 +736,16 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
                         raise RuntimeError("Managed Core fixture cleanup failed: " + ", ".join(sorted(failed_cleanup)))
                 if switch.tfp_switched or switch.jiuwen_switched:
                     smoke_dir = directory / "restore-local" / "business-smoke"
+                    smoke_options = {}
+                    if validation_report is not None and validation_report["status"] == "INCOMPLETE":
+                        # Derived views are campaign metadata, not evidence of Local service recovery.
+                        issues = [issue for issue in validation_report["issues"]
+                                  if (issue["code"], issue["severity"]) != ("DERIVED_VIEW_STALE", "WARNING")]
+                        if len(issues) != len(validation_report["issues"]):
+                            smoke_options["validation_report"] = {
+                                **validation_report, "issues": issues, "status": "INCOMPLETE" if issues else "VALID"}
                     code = execute_one(repo, home, [recovery_case], {**settings, "notify": False}, directory=smoke_dir,
-                                       on_result=lambda _: None)
+                                       on_result=lambda _: None, **smoke_options)
                     receipt = smoke_dir / "cases" / TFP_LOCAL_SMOKE / "receipt.json"
                     smoke = json.loads(receipt.read_text(encoding="utf-8")) if receipt.is_file() else {}
                     passed = code == 0 and smoke.get("result") == "PASS" and smoke.get("cleanup_exit_code") == 0
