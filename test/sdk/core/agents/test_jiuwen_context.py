@@ -64,6 +64,30 @@ def test_passthrough_uses_real_cm_and_keeps_current_call_ids_without_compaction(
     forbidden.assert_not_called()
 
 
+@pytest.mark.parametrize("mode", ["passthrough", "adaptive_compact"])
+def test_runtime_metadata_is_scoped_to_the_current_model_message(mode):
+    bridge, info = make_bridge(mode, [turn()])
+    info.runtime_metadata = {
+        "project_id": "fixture-project", "payload": [{"visible": True, "_private": "nested-secret"}],
+        "_mcp_headers_by_server": {"https://fixture.invalid/mcp": {"Cookie": "header-secret"}},
+    }
+
+    model_messages = bridge._assemble([{"role": "user", "content": info.query}], [])
+    current_message = model_messages[-1]
+    assert current_message["role"] == "user"
+    text = current_message["content"][0]["text"]
+    assert text.startswith("CURRENT_TASK")
+    assert text.count('<runtime_metadata trust="untrusted-data">') == 1
+    assert '{"payload":[{"visible":true}],"project_id":"fixture-project"}' in text
+    assert "fixture-project" not in str(model_messages[:-1])
+    assert "nested-secret" not in str(model_messages) and "header-secret" not in str(model_messages)
+    assert info.runtime_metadata["payload"][0]["_private"] == "nested-secret"
+    assert info.query == "CURRENT_TASK"
+
+    info.runtime_metadata = {}
+    assert "runtime_metadata" not in str(bridge._assemble([{"role": "user", "content": info.query}], []))
+
+
 def test_response_without_physical_snapshot_cannot_create_a_checkpoint():
     sink = Mock()
     bridge, info = make_bridge("adaptive_compact", [turn()], sink)

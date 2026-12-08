@@ -17,6 +17,7 @@ from nexent.core.agents.context.usage import ContextUsageBaseline
 from nexent.core.agents.contracts.context import ContextItemInput
 from nexent.core.agents.contracts.output import ContextCapacityObservation
 from nexent.core.agents.cores.jiuwen.messages import _mapping, resource_view
+from nexent.core.agents.prompt.user_context import render_runtime_metadata
 from nexent.core.concurrency import ManagedTaskSpec
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.concurrency.errors import ThreadCapacityExceeded
@@ -152,8 +153,11 @@ class JiuwenContextBridge:
                     )))
             elif value["role"] == "user" and not task_seen:
                 task_seen = True
+                task = self.info.query
+                if self.info.runtime_metadata:
+                    task += render_runtime_metadata(self.info.observer.lang, self.info.runtime_metadata)
                 current.append(ContextItem.from_input(ContextItemInput(
-                    id="jiuwen-current-task", type="current_task", content={"text": self.info.query},
+                    id="jiuwen-current-task", type="current_task", content={"text": task},
                     source=("current_user_request",),
                 )))
             else:
