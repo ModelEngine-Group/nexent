@@ -7,12 +7,15 @@ spec:
   type: {{ .Values.services.web.type }}
   {{- if eq .Values.services.web.type "LoadBalancer" }}
   allocateLoadBalancerNodePorts: {{ .Values.services.web.allocateLoadBalancerNodePorts }}
-  {{- else if ne .Values.services.web.type "ClusterIP" }}
-  {{- fail "The Web service uses LoadBalancer or ClusterIP with L4 forwarding on port 3000" }}
+  {{- else if not (has .Values.services.web.type (list "NodePort" "ClusterIP")) }}
+  {{- fail "The Web service type must be NodePort, LoadBalancer or ClusterIP" }}
   {{- end }}
   ports:
     - port: 3000
       targetPort: 3000
+      {{- if eq .Values.services.web.type "NodePort" }}
+      nodePort: 30000
+      {{- end }}
       name: web
   selector:
     app: nexent-web

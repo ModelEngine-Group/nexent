@@ -5,27 +5,27 @@ case:
   case_id: DEPLOY-WEB-STATIC-D5-001
   feature_id: F-173
   business_rule_ids: [F-173-RULE-09, F-173-RULE-10, F-173-RULE-11, F-173-RULE-12, F-173-RULE-13, F-173-RULE-14]
-  requirement_ids: [WEB-NGINX-STATIC-20261202, WEB-HELM-LOG-PERSISTENCE-20261203, WEB-ERROR-LOG-PERSISTENCE-20261203, WEB-ACCESS-LOG-PATH-20261204, WEB-CROND-LOG-20261204, WEB-CUSTOM-NGINX-ROUTES-20261207]
-  title: 使用当前离线包部署 Web，在 3000 端口验证单一协议
+  requirement_ids: [WEB-NGINX-STATIC-20261202, WEB-HELM-LOG-PERSISTENCE-20261203, WEB-ERROR-LOG-PERSISTENCE-20261203, WEB-ACCESS-LOG-PATH-20261204, WEB-CROND-LOG-20261204, WEB-CUSTOM-NGINX-ROUTES-20261207, WEB-K8S-NODEPORT-20261208]
+  title: 使用当前离线包部署 Web，验证 Docker 3000 和 Kubernetes NodePort 30000 的单协议入口
   type: DEPLOYMENT
   priority: P0
   status: active
   automation: automated
   objective: 在未安装 Nexent 的 Docker 和 Kubernetes 环境部署当前版本，验证页面、WebSocket、探针和证书使用选定协议。
   preconditions:
-  - 专用离线 Docker 主机或单节点 Kubernetes 测试集群已具备所需工具和存储。测试控制机能访问 Web 入口，Kubernetes 提供可达的四层负载均衡地址。
+  - 专用离线 Docker 主机或单节点 Kubernetes 测试集群已具备所需工具和存储。测试控制机能访问 Web 入口，测试控制机可访问 Kubernetes 节点的 TCP 30000 端口。
   - 当前架构的离线包包含所选应用和基础设施镜像。测试账号密码及数据目录仅供本次测试使用。
   test_data:
-    entry: Web 容器和公开端口均为 3000。Docker 映射 3000 到 3000；Kubernetes Service 将 TCP 3000 流量转发至 Web 的 3000 端口。
+    entry: Docker 将宿主机 3000 映射到容器 3000。Kubernetes 的 NodePort 为 30000，Service 端口、目标端口和 Pod 监听端口均为 3000。
     http_setting: disabled
     https_certificate_settings: [self-signed, custom]
     invalid_certificates: [证书文件缺失, 证书格式错误, 证书与私钥不匹配]
   steps:
   - order: 1
     action: 检查专用环境没有 Nexent 实例，确认公共仓库不可访问。从当前离线包加载镜像，分别用开发 Compose、生产 Compose 和 Helm 的正式部署命令安装 HTTP 服务。
-    expected: 安装成功且仅部署一个 Web 服务。Web 镜像中没有 Python 或 Node.js 解释器，PID 1 为 Nginx，公网 Web 只使用 3000。访问日志写入 /mnt/nexent-data/logs/web/nexent_web.log，容器内 crond 负责调度轮转。
+    expected: 安装成功且仅部署一个 Web 服务。Web 镜像中没有 Python 或 Node.js 解释器，PID 1 为 Nginx，Docker 通过 3000 访问，Kubernetes 通过节点的 30000 访问。访问日志写入 /mnt/nexent-data/logs/web/nexent_web.log，容器内 crond 负责调度轮转。
   - order: 2
-    action: 检查 HTTP 页面、静态资源、登录账户和语音 WebSocket。核对真实端口映射或 Service、Web Pod 探针和内部 Gateway 可用性。使用相同参数重新部署并复验。
+    action: 检查 HTTP 页面、静态资源、账号登录、同源会话刷新和语音 WebSocket。核对真实端口映射或 Service、Web Pod 探针和内部 Gateway 可用性。使用相同参数重新部署并复验。
     expected: 已选择的 HTTP 和 ws 可用，HTTPS 和 wss 无法访问应用。重复部署后服务仍就绪，应用入口保持唯一。单镜像用例检查根路径和子路径，并验证 IPv4 和 IPv6 的 3000 端口均按所选协议提供健康探针。
   - order: 3
     action: 保持当前协议的一条 WebSocket 连接，以同一个包在 HTTP、自签证书 HTTPS、HTTP 和自有证书 HTTPS 之间依次切换。切换期间采样两个协议，部署完成后检查页面、WebSocket、探针和 TLS 证书指纹。Helm 在第一次切换前发出 HEAD 健康请求，从访问日志读取记录，切换后核对 Pod UID 和同一条记录。
@@ -50,7 +50,7 @@ case:
     expected: 空目录时内置路径可用。新增路径可代理到上游并保留查询参数，重叠规则按 Nginx 优先级命中。重复 location 校验失败，已加载规则继续提供服务。
   expected_results:
   - 当前离线包可在无 Nexent 实例的环境下完成安装和重复部署。Docker 安装与协议切换期间未发生公共镜像拉取。
-  - 一个 Nginx Web 服务在容器和公开地址的 3000 端口提供所选协议，探针协议匹配，独立 Gateway 可用。
+  - Docker 的 3000 和 Kubernetes 的 NodePort 30000 均转发到容器的 3000，探针使用选定协议，同源会话可刷新。
   - 两种证书来源均由 Web Nginx 处理，切换先释放原协议，错误证书拒绝启动，更正后可正常提供 HTTPS。
   - Helm 的 Web Pod 替换后可在访问日志或轮转归档中找到替换前记录的请求。
   - HTTP 和 HTTPS 均保存独立的错误日志和归档，替换容器后仍可读取。
@@ -66,7 +66,7 @@ case:
   - 校验失败后替换运行中的转发规则。
   acceptance:
   - id: AC-01
-    description: 验证单 Nginx 服务、固定 3000 的协议互斥、WebSocket、探针、协议切换和证书处理。
+    description: 验证单 Nginx 服务、Docker 3000 和 NodePort 30000 的协议互斥、WebSocket、探针、协议切换和证书处理。
     steps: [1, 2, 3, 4]
     expected_results: [2, 3]
     forbidden_side_effects: [2]
@@ -104,7 +104,7 @@ case:
   risk: 离线交付缺少镜像、端口或探针配置错误、证书未生效。
   condition: [环境只属于本次测试且无法访问公共镜像仓库。]
   metrics: [Web 进程与监听端口、部署退出码、协议切换采样、证书指纹、资源回收收据。]
-  thresholds: [部署退出码为零，Web 对外仅使用 3000，协议同时可用次数为零，无效证书对应的就绪后端数为零。]
+  thresholds: [部署退出码为零，Docker 对外仅使用 3000，Kubernetes 对外仅使用 30000，协议同时可用次数为零，无效证书对应的就绪后端数为零。]
   recovery_expectations: [修正测试证书后，当前版本能重新提供选定协议的服务；完成或失败后均释放本次测试实例。]
   source:
     spec_path: nexent-doc/docs/Developing/deploy-nginx-static-web/proposal.md

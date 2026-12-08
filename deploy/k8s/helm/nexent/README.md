@@ -256,8 +256,8 @@ The deployment script uses Bash TUI menus when running interactively. It first s
 
 | Policy | Kubernetes behavior |
 |--------|---------------------|
-| `development` | Publishes Web on TCP 3000 through a layer-four load balancer and uses NodePort for selected debug services |
-| `production` | Keeps internal services as ClusterIP and exposes the Web and northbound entrypoints |
+| `development` | Publishes Web on NodePort 30000 and exposes selected debug services through NodePorts |
+| `production` | Publishes Web on NodePort 30000, exposes the northbound entrypoint and keeps internal services as ClusterIP |
 
 ## Deployment Workflow
 
@@ -314,19 +314,20 @@ After successful deployment:
 
 | Service | Default Address |
 |---------|-----------------|
-| Web Application | http://<web-load-balancer>:3000 |
+| Web Application | `http://<node-ip>:30000` |
 | SSH Terminal | localhost:30022 (if enabled) |
 | Langfuse | http://localhost:30001 |
 | Phoenix | http://localhost:30006 |
 
 ### Web protocol
 
-The Web service exposes TCP 3000. Select HTTP with `--https-mode disabled`, or HTTPS in Nginx with `--https-mode self-signed` or `--https-mode custom`. Set the public OAuth/CAS callbacks and share links to the selected scheme, reachable hostname and port 3000. Set `NEXT_PUBLIC_BASE_PATH` at deployment, or set `global.webBasePath` directly in Helm. Use the root (`/` or empty) or a subpath such as `/team_1/web-v2~x`. Each slash-delimited segment accepts only ASCII letters, digits, underscores, hyphens, and tildes.
+The default Web Service forwards NodePort 30000 to Nginx on port 3000. Select HTTP with `--https-mode disabled`, or HTTPS in Nginx with `--https-mode self-signed` or `--https-mode custom`. For HTTPS, open `https://<hostname-on-certificate>:30000`. Configure public OAuth/CAS callbacks and share links with the same scheme, hostname and external port as the browser URL. Set `NEXT_PUBLIC_BASE_PATH` at deployment, or set `global.webBasePath` directly in Helm. Use the root (`/` or empty) or a subpath such as `/team_1/web-v2~x`. Each slash-delimited segment accepts only ASCII letters, digits, underscores, hyphens, and tildes.
 
-Use a load balancer that supports routing to Pods, or select a private ClusterIP and supply equivalent layer-four forwarding to TCP 3000. A provider that needs backend NodePorts can enable `nexent-web.services.web.allocateLoadBalancerNodePorts` with node-level firewall rules limiting those ports to load balancer traffic. A protocol switch stops the old listener and disconnects existing streams before publishing the new listener. Use this command to find the assigned address:
+Run the following commands to find a reachable node IP and check the Web service port mapping, `3000:30000/TCP`. To use a private Service or an external TCP load balancer instead, set `nexent-web.services.web.type` to `ClusterIP` or `LoadBalancer`. Both use Service port 3000. A load balancer that requires backend NodePorts can enable `nexent-web.services.web.allocateLoadBalancerNodePorts`. Switching the Web protocol disconnects existing streams.
 
 ```shell
-kubectl get service nexent-web -n nexent -o wide
+kubectl get nodes -o wide
+kubectl get service nexent-web -n nexent
 ```
 
 ## Data Persistence

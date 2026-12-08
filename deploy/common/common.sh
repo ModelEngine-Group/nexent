@@ -156,7 +156,7 @@ deployment_i18n_format() {
       tui.monitoring.langfuse) printf '本地自托管 Langfuse；生产环境请替换默认密钥' ;;
       tui.monitoring.langsmith) printf '转发 traces 到托管 LangSmith；需要 LANGSMITH_API_KEY' ;;
       tui.https.title) printf '选择 HTTPS 模式' ;;
-      tui.https.subtitle) printf '%s' 'Web 固定使用 3000。选择 HTTP 或由 Web 容器中的 Nginx 提供 HTTPS。切换协议时现有连接将关闭。' ;;
+      tui.https.subtitle) printf '%s' 'Web 容器监听 3000，Kubernetes 节点端口为 30000。选择 HTTP 或由 Nginx 提供 HTTPS。切换协议时现有连接将关闭。' ;;
       tui.https.description) printf '自签证书自动生成（SAN 自动探测，无需输入）；custom 模式使用你自己的证书与私钥。' ;;
       tui.https.disabled) printf '不启用 HTTPS（默认，行为与现状一致）' ;;
       tui.https.self_signed) printf '自动生成自签证书（99 年有效期，浏览器会显示告警）' ;;
@@ -247,7 +247,7 @@ deployment_i18n_format() {
       tui.monitoring.langfuse) printf 'local self-hosted Langfuse stack; replace default secrets for production' ;;
       tui.monitoring.langsmith) printf 'forward traces to hosted LangSmith; requires LANGSMITH_API_KEY' ;;
       tui.https.title) printf 'Select HTTPS mode' ;;
-      tui.https.subtitle) printf '%s' 'Web listens on port 3000 using either HTTP or HTTPS. The Web container terminates TLS. Changing protocols closes existing connections.' ;;
+      tui.https.subtitle) printf '%s' 'Web listens on container port 3000 and uses node port 30000 on Kubernetes. Choose HTTP or HTTPS terminated by Nginx. Changing protocols closes existing connections.' ;;
       tui.https.description) printf 'Self-signed certificates are generated automatically (SAN auto-detected, no input needed); custom mode uses your own certificate and key.' ;;
       tui.https.disabled) printf 'Keep HTTP only (default, same as before)' ;;
       tui.https.self_signed) printf 'Generate a self-signed certificate (99-year validity; browsers will warn)' ;;
@@ -2530,7 +2530,7 @@ deployment_render_k8s_port_values() {
   fi
 
   deployment_validate_web_ports || return 1
-  printf 'nexent-web:\n  services:\n    web:\n      type: "LoadBalancer"\n'
+  printf 'nexent-web:\n  services:\n    web:\n      type: "NodePort"\n'
   printf 'nexent-gateway:\n'
   printf '  services:\n    northbound:\n      type: "%s"\n      nodePort: 30013\n' "$northbound_type"
   printf 'nexent-ops:\n'
@@ -2597,7 +2597,7 @@ deployment_render_helm_chart_values() {
   printf 'nexent-web:\n'
   printf '  enabled: %s\n' "$(deployment_chart_enabled application)"
   printf '  images:\n    web:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_WEB_IMAGE")" "$(deployment_image_tag "$NEXENT_WEB_IMAGE")" "$local_pull_policy"
-  printf '  services:\n    web:\n      type: "LoadBalancer"\n'
+  printf '  services:\n    web:\n      type: "NodePort"\n'
   if [ "$DEPLOYMENT_HTTPS_MODE" != "disabled" ] && [ -r "${DEPLOYMENT_HTTPS_CERT_PATH:-}" ] && [ -r "${DEPLOYMENT_HTTPS_KEY_PATH:-}" ]; then
     printf '  tls:\n    cert: |\n'
     sed 's/^/      /' "$DEPLOYMENT_HTTPS_CERT_PATH"
@@ -2846,7 +2846,11 @@ deployment_print_summary() {
       [ -n "${DEPLOYMENT_HTTPS_SAN_RESOLVED:-}" ] && deployment_log "$(deployment_i18n summary.https_san "$DEPLOYMENT_HTTPS_SAN_RESOLVED")"
       deployment_log "$(deployment_i18n summary.https_self_signed_warning)"
     fi
-    deployment_log "$(deployment_i18n summary.https_entry "https://<host>:3000")"
+    local web_entry="https://<host>:3000"
+    if [[ "$target" == k8s || "$target" == helm ]]; then
+      web_entry="https://<node-ip>:30000"
+    fi
+    deployment_log "$(deployment_i18n summary.https_entry "$web_entry")"
   fi
   case "$target" in
     docker)

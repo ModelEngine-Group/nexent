@@ -96,7 +96,7 @@ nexent-common:
       enabled: "false"
       serverUrl: ""
       validatePath: "/p3/serviceValidate"
-      callbackBaseUrl: "http://localhost:3000"
+      callbackBaseUrl: ""
       # Supported values:
       # - disabled: disable CAS login entry and automatic CAS redirects.
       # - button: show CAS as an optional login entry.

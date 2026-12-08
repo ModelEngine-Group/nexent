@@ -55,7 +55,8 @@ def _same_origin(request, settings):
         return False
     try:
         origin = urlsplit(origins[0])
-        return (origin.scheme == settings.web_scheme and origin.port == 3000 and origin.hostname
+        # Docker and the cluster Service use 3000. Kubernetes also exposes Web on NodePort 30000.
+        return (origin.scheme == settings.web_scheme and origin.port in {3000, 30000} and origin.hostname
                 and origin.netloc.lower() == hosts[0].lower() and origin.username is None
                 and not origin.path and not origin.query and not origin.fragment)
     except ValueError:

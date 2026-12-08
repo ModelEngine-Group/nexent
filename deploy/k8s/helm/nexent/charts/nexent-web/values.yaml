@@ -31,7 +31,7 @@ config:
 
 services:
   web:
-    type: LoadBalancer
+    type: NodePort
     allocateLoadBalancerNodePorts: false
 
 tls:

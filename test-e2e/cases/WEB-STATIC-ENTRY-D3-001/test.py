@@ -43,7 +43,7 @@ def release(request):
         config = yaml.safe_load((home / "config/web-static-entry.yaml").read_text())["releases"][request.param]
         prefix = "/nexent" if request.param.endswith("-subpath") else ""
         origin = urlsplit(config["entry"])
-        assert origin.port == 3000 and origin.path == prefix
+        assert origin.port in {3000, 30000} and origin.path == prefix
         assert origin.scheme == request.param.split("-", 1)[0] and not origin.username
         root = (home / config["owned_directory"]).resolve()
         assert root.is_relative_to(home.resolve()) and root != home.resolve()

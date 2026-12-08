@@ -222,7 +222,7 @@ PRODUCTION_HELM_VALUES="$TMP_DIR/production-generated-values.yaml"
 deployment_render_helm_values "$PRODUCTION_HELM_VALUES"
 PRODUCTION_HELM_CONTENT="$(cat "$PRODUCTION_HELM_VALUES")"
 assert_contains "$PRODUCTION_HELM_CONTENT" $'services:\n    northbound:\n      type: "NodePort"\n      nodePort: 30013' "production k8s should expose northbound as NodePort"
-assert_contains "$PRODUCTION_HELM_CONTENT" $'services:\n    web:\n      type: "LoadBalancer"' "production k8s should expose Web through layer four"
+assert_contains "$PRODUCTION_HELM_CONTENT" $'services:\n    web:\n      type: "NodePort"' "production k8s should expose Web through NodePort"
 
 unset NEXENT_IMAGE NEXENT_WEB_IMAGE NEXENT_DATA_PROCESS_IMAGE NEXENT_MCP_DOCKER_IMAGE
 unset ELASTICSEARCH_IMAGE POSTGRESQL_IMAGE REDIS_IMAGE MINIO_IMAGE OPENSSH_SERVER_IMAGE
@@ -1215,12 +1215,18 @@ unset ROOT_DIR
   assert_eq disabled "$DEPLOYMENT_SANDBOX_MODE" "do not pull an omitted optional sandbox image"
 )
 
-# Both protocols publish the same Web service on 3000.
-for mode in disabled self-signed; do
-  deployment_prepare_config --components infrastructure,application --port-policy production --https-mode "$mode" --app-version latest
-  ports="$(deployment_render_k8s_port_values)"
-  assert_contains "$ports" $'nexent-web:\n  services:\n    web:\n      type: "LoadBalancer"' "Web must use the fixed L4 entry"
-  assert_not_contains "$ports" 'nexent-nginx' "TLS must not create a second frontend service"
+# Both port policies publish HTTP and HTTPS through the same Web NodePort.
+for policy in development production; do
+  for mode in disabled self-signed; do
+    deployment_prepare_config --components infrastructure,application --port-policy "$policy" --https-mode "$mode" --app-version latest
+    ports="$(deployment_render_k8s_port_values)"
+    assert_contains "$ports" $'nexent-web:\n  services:\n    web:\n      type: "NodePort"' "Web must use NodePort"
+    assert_not_contains "$ports" 'nexent-nginx' "TLS must not create a second frontend service"
+    if [ "$mode" = self-signed ]; then
+      assert_contains "$(deployment_print_summary k8s)" 'https://<node-ip>:30000' "Kubernetes summary should show the node port"
+      assert_contains "$(deployment_print_summary docker)" 'https://<host>:3000' "Docker summary should show the published port"
+    fi
+  done
 done
 if NEXENT_WEB_PORT=30000 deployment_validate_web_ports >/dev/null 2>&1; then
   echo "FAIL: a legacy port override was silently accepted"

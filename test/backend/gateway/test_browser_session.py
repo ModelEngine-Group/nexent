@@ -48,11 +48,11 @@ async def principal(query):
 
 
 @asynccontextmanager
-async def edge(upstream, **settings):
-    settings = GatewaySettings(jwt_secret=KEY, signing_secret=KEY, web_scheme="https", **settings)
+async def edge(upstream, *, base_url=ORIGIN, **settings):
+    settings = GatewaySettings(jwt_secret=KEY, signing_secret=KEY, web_scheme=httpx.URL(base_url).scheme, **settings)
     app = create_gateway_app(settings=settings, transport=httpx.MockTransport(upstream), identity_lookup=principal)
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base_url) as client:
             yield client
 
 
@@ -221,6 +221,26 @@ async def test_refresh_only_forwards_cookie_credential_on_matching_public_origin
     assert bool(requests) == (expected == 200)
     if expected != 200:
         assert result.content == b""
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+@pytest.mark.parametrize("request_port,origin_port,expected", [
+    (30000, 30000, 200),
+    (30000, 3000, 403),
+    (3000, 30000, 403),
+    (30013, 30013, 403),
+])
+async def test_browser_refresh_requires_the_same_web_entry_port(scheme, request_port, origin_port, expected):
+    def upstream(request):
+        assert expected == 200
+        assert json.loads(request.content) == {"refresh_token": "cookie-secret"}
+        return httpx.Response(200, json={"data": {"session": session()}})
+
+    async with edge(upstream, base_url=f"{scheme}://192.0.2.1:{request_port}") as client:
+        client.cookies.set(REFRESH, "cookie-secret")
+        response = await client.post(WEB + "refresh_token", headers={"origin": f"{scheme}://192.0.2.1:{origin_port}"})
+    assert response.status_code == expected
+    assert response.headers["cache-control"] == "no-store"
 
 
 async def test_native_refresh_uses_caller_body_and_does_not_emit_browser_cookies():

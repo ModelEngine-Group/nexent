@@ -6,8 +6,8 @@
 # package below. No Nexent stack is installed in the baseline snapshot.
 # Configure the package with lab-only database credentials, a JWT secret,
 # and the dedicated super administrator password.
-# The fixture host needs a route to the cloned VM and the Service address.
-# The default K8s API, PVC provisioner and load balancer must be ready in the VM.
+# The fixture host must reach the cloned VM on Docker port 3000 or Kubernetes NodePort 30000.
+# The Kubernetes API and PVC provisioner must be ready in the single-node VM.
 # Set NEXENT_WEB_D5_IMAGE to the locally loaded candidate Web image, and set
 # the test administrator password through the named environment variable.
 enabled: false
@@ -31,5 +31,3 @@ labs:
     persistence_mode: dynamic
     # Match the node's CRI driver if ctr imports use a different snapshotter.
     # containerd_snapshotter: native
-    # Only needed for a dedicated L4 forwarder without a LoadBalancer status address.
-    l4_host: ''

@@ -1,4 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import base64
 import os
 import shlex
 import shutil
@@ -884,7 +885,7 @@ def test_web_chart_declares_delayed_startup_probe() -> None:
 
 @pytest.mark.parametrize("mode,scheme", [("disabled", "HTTP"), ("self-signed", "HTTPS"), ("custom", "HTTPS")])
 def test_web_exposes_one_port_and_matching_probes(chart_dirs, mode, scheme):
-    args = [*_application_dynamic_args(), "--set", f"global.webHttpsMode={mode}"]
+    args = [*_application_dynamic_args(), "--set", f"global.webHttpsMode={mode}", "--set", "global.webBasePath=/team/web"]
     if scheme == "HTTPS":
         args.extend(["--set", "nexent-web.tls.cert=test-cert,nexent-web.tls.key=test-key"])
     rendered = _template(chart_dirs["application"], "nexent", args)
@@ -893,8 +894,10 @@ def test_web_exposes_one_port_and_matching_probes(chart_dirs, mode, scheme):
     assert ("Deployment", "nexent-nginx") not in resources
     assert all(kind != "Ingress" for kind, _ in resources)
     service = resources["Service", "nexent-web"]["spec"]
-    assert service["type"] == "LoadBalancer" and service["allocateLoadBalancerNodePorts"] is False
-    assert service["ports"] == [{"port": 3000, "targetPort": 3000, "name": "web"}]
+    assert service["type"] == "NodePort" and "allocateLoadBalancerNodePorts" not in service
+    assert service["ports"] == [{"port": 3000, "targetPort": 3000, "nodePort": 30000, "name": "web"}]
+    config = resources["ConfigMap", "nexent-config"]["data"]
+    assert config["CAS_CALLBACK_BASE_URL"] == config["OAUTH_CALLBACK_BASE_URL"] == f"{scheme.lower()}://localhost:30000/team/web"
     deployment = resources["Deployment", "nexent-web"]["spec"]
     assert deployment["strategy"] == {"type": "Recreate"}
     web = deployment["template"]["spec"]["containers"][0]
@@ -912,6 +915,27 @@ def test_web_exposes_one_port_and_matching_probes(chart_dirs, mode, scheme):
     gateway = resources["Deployment", "nexent-gateway"]["spec"]["template"]["spec"]["containers"][0]
     env = {item["name"]: item["value"] for item in gateway["env"] if "value" in item}
     assert env["NEXENT_AUTH_COOKIE_SECURE"] == str(scheme == "HTTPS").lower()
+
+
+@pytest.mark.parametrize("service_type", ["ClusterIP", "LoadBalancer"])
+def test_explicit_web_service_types_keep_the_cluster_port(chart_dirs, service_type):
+    rendered = _template(chart_dirs["application"], "nexent", [
+        *_application_dynamic_args(), "--set", f"nexent-web.services.web.type={service_type}",
+        "--set", "nexent-common.config.oauth.callbackBaseUrl=https://oauth.example.test:3000",
+        "--set", "nexent-common.config.cas.callbackBaseUrl=https://cas.example.test:3000",
+    ])
+    assert rendered.returncode == 0, rendered.stderr
+    resources = {(doc["kind"], doc["metadata"]["name"]): doc for doc in _documents(rendered.stdout)}
+    config = resources["ConfigMap", "nexent-config"]["data"]
+    assert config["OAUTH_CALLBACK_BASE_URL"] == "https://oauth.example.test:3000"
+    assert config["CAS_CALLBACK_BASE_URL"] == "https://cas.example.test:3000"
+    service = resources["Service", "nexent-web"]["spec"]
+    assert service["type"] == service_type
+    assert service["ports"] == [{"port": 3000, "targetPort": 3000, "name": "web"}]
+    if service_type == "LoadBalancer":
+        assert service["allocateLoadBalancerNodePorts"] is False
+    else:
+        assert "allocateLoadBalancerNodePorts" not in service
 
 
 def test_management_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]) -> None:
@@ -1080,8 +1104,14 @@ def test_default_deploy_bootstraps_while_paused_then_activates_application(
     isolated_k8s_project: tuple[Path, dict[str, str], Path],
 ) -> None:
     project, env, mock_log = isolated_k8s_project
+    with (project / "deploy/env/.env").open("a", encoding="utf-8") as config:
+        config.write("OAUTH_CALLBACK_BASE_URL=https://identity.example.test/web\n")
     result = _run(_deploy_command(project), check=False, env=env)
     assert result.returncode == 0, result.stdout + result.stderr
+    secrets_path = project / "deploy/k8s/helm/nexent/generated-secrets-values.yaml"
+    root_data = yaml.safe_load(secrets_path.read_text(encoding="utf-8"))["nexent-common"]["envFiles"]["rootData"]
+    assert base64.b64decode(root_data["CAS_CALLBACK_BASE_URL"]).decode() == "http://localhost:30000"
+    assert base64.b64decode(root_data["OAUTH_CALLBACK_BASE_URL"]).decode() == "https://identity.example.test/web"
     commands = mock_log.read_text(encoding="utf-8").splitlines()
 
     infrastructure_helm = next(

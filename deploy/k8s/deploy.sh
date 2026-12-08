@@ -1528,7 +1528,14 @@ render_runtime_secret_values() {
     local monitoring_env_data="      {}"
     local monitoring_env_file
 
-    root_env_data="$(k8s_env_file_data "$ROOT_ENV_FILE" 6)" || return 1
+    local web_scheme=http
+    if [ "${DEPLOYMENT_HTTPS_MODE:-disabled}" != disabled ]; then
+        web_scheme=https
+    fi
+    local web_prefix="${NEXT_PUBLIC_BASE_PATH:-}"
+    local web_callback_base="${web_scheme}://localhost:30000${web_prefix%/}"
+    root_env_data="$(OAUTH_CALLBACK_BASE_URL="$web_callback_base" CAS_CALLBACK_BASE_URL="$web_callback_base" \
+        k8s_env_file_data "$ROOT_ENV_FILE" 6)" || return 1
     monitoring_env_file="$(deployment_monitoring_env_file)"
     if [ -f "$monitoring_env_file" ]; then
         monitoring_env_data="$(k8s_env_file_data "$monitoring_env_file" 6)" || return 1
@@ -1800,9 +1807,9 @@ apply() {
     pull_sandbox_image
 
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-        deployment_log "应用端口为 3000。使用选定的协议访问 nexent-web 的负载均衡地址。"
+        deployment_log "请使用选定的协议，通过节点 IP 的 30000 端口访问 nexent-web。"
     else
-        deployment_log "Use the nexent-web load balancer address on port 3000 with the selected protocol."
+        deployment_log "Access nexent-web on port 30000 of a cluster node using the selected protocol."
     fi
     if [ "$ENABLE_OPENSSH" = "true" ]; then
         if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then

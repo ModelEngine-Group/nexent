@@ -115,7 +115,7 @@ def assert_redacted_access_paths(client, origin, identifier):
 @pytest.mark.parametrize("mode", ["disabled", "self-signed", "custom", "missing", "invalid", "mismatch"])
 @pytest.mark.parametrize("prefix", ["", "/team_1/web-v2~x"], ids=["root", "subpath"])
 def test_candidate_image_listener_and_certificate(tmp_path, mode, prefix):
-    """Use an ephemeral host mapping here; the full rollout test checks the published 3000."""
+    """Use an ephemeral host mapping here. The rollout test checks each deployment's public port."""
     image = os.environ.get("NEXENT_WEB_D5_IMAGE", "").strip()
     if not image or not shutil.which("docker"):
         raise AssetDependencyError("deployment", "web_static_image", CASE_ID, detail="Set NEXENT_WEB_D5_IMAGE to the loaded candidate Web image")

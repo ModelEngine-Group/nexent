@@ -4,6 +4,8 @@
 {{- fail "Use global.monitoring.localFileEnabled for local trace capture" -}}
 {{- end -}}
 {{- $localCapture := ternary (get $monitoring "localFileEnabled") true (hasKey $monitoring "localFileEnabled") | toString | lower -}}
+{{- $webScheme := ternary "http" "https" (eq (default "disabled" .Values.global.webHttpsMode) "disabled") -}}
+{{- $webCallbackBase := printf "%s://localhost:30000%s" $webScheme (trimSuffix "/" (default "" .Values.global.webBasePath)) -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -164,17 +166,16 @@ data:
   ENABLE_WECHAT_OAUTH: {{ .Values.config.oauth.enableWechat | quote }}
   WECHAT_OAUTH_APP_ID: {{ .Values.config.oauth.wechatClientId | quote }}
   WECHAT_OAUTH_APP_SECRET: {{ .Values.config.oauth.wechatClientSecret | quote }}
-  # Base URL for OAuth callback (e.g., http://localhost:3000 for local dev)
   OAUTH_SSL_VERIFY: {{ .Values.config.oauth.sslVerify | quote }}
   OAUTH_CA_BUNDLE: {{ .Values.config.oauth.caBundle | quote }}
-  OAUTH_CALLBACK_BASE_URL: {{ .Values.config.oauth.callbackBaseUrl | quote }}
+  OAUTH_CALLBACK_BASE_URL: {{ default $webCallbackBase .Values.config.oauth.callbackBaseUrl | quote }}
   OAUTH_LOGIN_MODE: {{ .Values.config.oauth.loginMode | quote }}
 
   # ===== CAS SSO Configuration =====
   CAS_ENABLED: {{ .Values.config.cas.enabled | quote }}
   CAS_SERVER_URL: {{ .Values.config.cas.serverUrl | quote }}
   CAS_VALIDATE_PATH: {{ .Values.config.cas.validatePath | quote }}
-  CAS_CALLBACK_BASE_URL: {{ .Values.config.cas.callbackBaseUrl | quote }}
+  CAS_CALLBACK_BASE_URL: {{ default $webCallbackBase .Values.config.cas.callbackBaseUrl | quote }}
   CAS_LOGIN_MODE: {{ .Values.config.cas.loginMode | quote }}
   CAS_USER_ATTRIBUTE: {{ .Values.config.cas.userAttribute | quote }}
   CAS_EMAIL_ATTRIBUTE: {{ .Values.config.cas.emailAttribute | quote }}

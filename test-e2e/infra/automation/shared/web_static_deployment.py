@@ -262,16 +262,22 @@ class Release:
             namespaces = json.loads(self.guest("kubectl", "get", "namespaces", "-o", "json").stdout)["items"]
             if any(row["metadata"]["name"] == "nexent" for row in namespaces):
                 raise missing("The VM snapshot must start without a Nexent installation")
-            if len(json.loads(self.guest("kubectl", "get", "nodes", "-o", "json").stdout)["items"]) != 1:
+            nodes = json.loads(self.guest("kubectl", "get", "nodes", "-o", "json").stdout)["items"]
+            if len(nodes) != 1:
                 raise missing("This offline VM fixture imports its bundle on the single guest Kubernetes node")
+            node_ips = [item["address"] for item in nodes[0]["status"]["addresses"] if item["type"] == "InternalIP"]
+            if not node_ips:
+                raise missing("The offline Kubernetes node needs a reachable InternalIP")
+            self.host = node_ips[0]
         elif self.guest("docker", "ps", "-aq", "--filter", "name=nexent-").stdout.strip():
             raise missing("The cloned Docker fixture already contains a Nexent stack")
+        else:
+            self.host = local_addresses[0]
         self.guest("test", "-x", self.bundle / "deploy.sh")
         self.guest("test", "-s", self.bundle / "manifest.yaml")
         self.guest("mkdir", "-p", self.root)
         self.guest("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
                    "-subj", "/CN=web-static-d5", "-keyout", self.root + "/custom.key", "-out", self.root + "/custom.pem")
-        self.host = local_addresses[0]
         if ":" in self.host:
             self.host = "[" + self.host + "]"
 
@@ -327,18 +333,8 @@ class Release:
                      "sh", WEB_ACCESS_LOG, log_entry)
 
     def origin(self, scheme):
-        if self.kubernetes:
-            def address():
-                ingresses = self.resource("service", "nexent-web").get("status", {}).get("loadBalancer", {}).get("ingress", [])
-                if ingresses:
-                    return ingresses[0].get("ip") or ingresses[0].get("hostname")
-                return self.profile.get("l4_host")
-            host = eventually(address)
-        else:
-            host = self.host
-        if ":" in host and not host.startswith("["):
-            host = "[" + host + "]"
-        return f"{scheme}://{host}:3000"
+        port = 30000 if self.kubernetes else 3000
+        return f"{scheme}://{self.host}:{port}"
 
     def inspect_web(self, scheme, origin, mode):
         if self.kubernetes:
@@ -349,7 +345,7 @@ class Release:
             assert [p["containerPort"] for p in web["ports"]] == [3000]
             port, = service["ports"]
             assert port["port"] == 3000 and port["targetPort"] in {3000, web["ports"][0]["name"]}
-            assert service["type"] in {"LoadBalancer", "ClusterIP"} and not port.get("nodePort")
+            assert service["type"] == "NodePort" and port["nodePort"] == 30000
             assert web["imagePullPolicy"] == "Never"
             for key in ("startupProbe", "livenessProbe", "readinessProbe"):
                 probe = web[key]["httpGet"]
@@ -368,9 +364,9 @@ class Release:
                 pem = self.guest("docker", "exec", "nexent-web", "cat", "/etc/nginx/ssl/server.pem").stdout
             custom = self.guest("cat", self.root + "/custom.pem").stdout
             assert (ssl.PEM_cert_to_DER_cert(custom) == ssl.PEM_cert_to_DER_cert(pem)) == (mode == "custom")
-            host = httpx.URL(origin).host
-            with socket.create_connection((host, 3000), timeout=3) as sock:
-                with tls_context().wrap_socket(sock, server_hostname=host) as secure:
+            url = urlsplit(origin)
+            with socket.create_connection((url.hostname, url.port), timeout=3) as sock:
+                with tls_context().wrap_socket(sock, server_hostname=url.hostname) as secure:
                     assert secure.getpeercert(True) == ssl.PEM_cert_to_DER_cert(pem)
         self.exec_management("python", "-c", "from urllib.request import urlopen; "
                              "assert urlopen('http://nexent-gateway:5013/health/ready',timeout=5).status==200; "
@@ -392,6 +388,8 @@ def sign_in(client, origin, profile):
 
     response = eventually(authenticate, seconds=60)
     assert response.status_code == 200, f"Fresh deployment sign-in returned HTTP {response.status_code}"
+    refresh = client.post(origin + "/api/user/refresh_token", headers={"Origin": origin, "X-Refresh-Request-Id": uuid4().hex})
+    assert refresh.status_code == 200, f"Same-origin session refresh returned HTTP {refresh.status_code}"
     return response.json()["data"]["user"]["id"]
 
 
