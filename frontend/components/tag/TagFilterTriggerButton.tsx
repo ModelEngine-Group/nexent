@@ -2,7 +2,7 @@
 
 "use client";
 
-import { Badge, Button } from "antd";
+import { Button, theme } from "antd";
 import type { ButtonProps } from "antd";
 import { FilterOutlined } from "@ant-design/icons";
 import type { RefAttributes } from "react";
@@ -17,9 +17,9 @@ type TagFilterTriggerButtonProps = ButtonProps & {
 } & RefAttributes<HTMLButtonElement>;
 
 /**
- * Shared trigger button for grouped tag filter popovers. Turns primary while
- * predicates are active and renders the selected value count as an inverted
- * badge, matching the assignment modal's badge styling.
+ * Shared trigger button for grouped tag filter popovers. Active state is an
+ * outlined primary button carrying a light brand-tinted count pill, matching
+ * the resource tag filter design.
  *
  * Must stay props-transparent: Popover clones its child and injects the
  * anchoring ref plus trigger event handlers, so every unrecognized prop is
@@ -32,23 +32,32 @@ export default function TagFilterTriggerButton({
   className,
   ...rest
 }: TagFilterTriggerButtonProps) {
+  const { token } = theme.useToken();
+  const active = selectedCount > 0;
   return (
     <Button
       className={className}
       icon={<FilterOutlined aria-hidden />}
       aria-expanded={open}
-      type={selectedCount > 0 ? "primary" : "default"}
+      color={active ? "primary" : "default"}
+      variant="outlined"
       {...rest}
     >
-      {label}
-      {selectedCount > 0 && (
-        <Badge
-          count={selectedCount}
-          overflowCount={99}
-          color="#ffffff"
-          className="[&_.ant-badge-count]:!text-blue-600"
-        />
-      )}
+      <span className="inline-flex items-center gap-1.5">
+        {label}
+        {active && (
+          // Static pill on purpose: antd Badge animates count changes.
+          <span
+            className="inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-xs font-medium leading-5 tabular-nums"
+            style={{
+              backgroundColor: token.colorPrimaryBg,
+              color: token.colorPrimary,
+            }}
+          >
+            {selectedCount > 99 ? "99+" : selectedCount}
+          </span>
+        )}
+      </span>
     </Button>
   );
 }

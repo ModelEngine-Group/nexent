@@ -27,19 +27,28 @@ describe("TagFilterTriggerButton", () => {
     expect(onKeyDown).toHaveBeenCalled();
   });
 
-  it("turns primary and shows the selected count badge", () => {
+  it("uses an outlined primary state with a static count pill when active", () => {
     render(<TagFilterTriggerButton open label="filter" selectedCount={2} />);
     const button = screen.getByRole("button", { name: /filter/ });
-    expect(button.className).toContain("ant-btn-primary");
+    expect(button).toHaveClass("ant-btn-color-primary");
+    expect(button).toHaveClass("ant-btn-variant-outlined");
+    expect(button).not.toHaveClass("ant-btn-variant-solid");
     expect(screen.getByText("2")).toBeInTheDocument();
+    // antd Badge scrolls the number on change; the pill must stay static.
+    expect(document.querySelector(".ant-badge")).toBeNull();
   });
 
-  it("stays default and hides the badge without any selection", () => {
+  it("caps the count pill at 99+", () => {
+    render(<TagFilterTriggerButton open label="filter" selectedCount={120} />);
+    expect(screen.getByText("99+")).toBeInTheDocument();
+  });
+
+  it("stays a plain default button and hides the pill without any selection", () => {
     render(
       <TagFilterTriggerButton open={false} label="filter" selectedCount={0} />
     );
     const button = screen.getByRole("button", { name: "filter" });
-    expect(button.className).not.toContain("ant-btn-primary");
+    expect(button).not.toHaveClass("ant-btn-color-primary");
     expect(screen.queryByText("0")).not.toBeInTheDocument();
   });
 });
