@@ -428,6 +428,11 @@ describe("local knowledge catalog", () => {
       within(summary).getByText("knowledgeBase.tagFilter.resultCount")
     ).toBeInTheDocument();
     expect(container.querySelectorAll("article")).toHaveLength(1);
+    // Chips share the light-blue selected style of the filter trigger.
+    expect(
+      within(summary).getByText("knowledgeBase.tagFilter.dimensionValues")
+        .parentElement
+    ).toHaveClass("bg-[var(--color-select)]", "text-[var(--color-brand)]");
 
     // No-value dimensions render as a bare chip without a value list.
     fireEvent.click(screen.getByRole("checkbox", { name: "Featured" }));
@@ -462,6 +467,31 @@ describe("local knowledge catalog", () => {
         screen.queryByTestId("knowledge-tag-filter-summary")
       ).not.toBeInTheDocument()
     );
+    expect(await screen.findByText("Knowledge 2")).toBeVisible();
+
+    // "Clear all" drops every dimension at once and resets paging.
+    if (!screen.queryByRole("checkbox", { name: "Engineering" })) {
+      fireEvent.click(
+        screen.getByRole("button", { name: "knowledgeBase.tagFilter.button" })
+      );
+    }
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Engineering" })
+    );
+    const restoredSummary = await screen.findByTestId(
+      "knowledge-tag-filter-summary"
+    );
+    fireEvent.click(
+      within(restoredSummary).getByRole("button", {
+        name: "knowledgeBase.tagFilter.clearAll",
+      })
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("knowledge-tag-filter-summary")
+      ).not.toBeInTheDocument()
+    );
+    expect(props.onPageChange).toHaveBeenCalledWith(1);
     expect(await screen.findByText("Knowledge 2")).toBeVisible();
   });
 

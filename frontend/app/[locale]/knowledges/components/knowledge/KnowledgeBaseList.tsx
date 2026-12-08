@@ -613,6 +613,10 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
     );
     onPageChange?.(1);
   };
+  const clearTagFilters = () => {
+    setTagPredicates([]);
+    onPageChange?.(1);
+  };
   const pageCount = Math.max(1, Math.ceil(filteredTotal / pageSize));
   const currentPage = Math.min(page, pageCount);
   const pagedKnowledgeBases =
@@ -799,7 +803,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
             ({ definitionId, definitionLabel, valueLabels }) => (
               <span
                 key={definitionId}
-                className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--color-border-separator)] px-2 py-0.5 text-[var(--color-text-primary)]"
+                className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--palette-brand-20)] bg-[var(--color-select)] px-2 py-0.5 text-[var(--color-brand)]"
               >
                 <span className="truncate">
                   {valueLabels.length
@@ -813,7 +817,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                 </span>
                 <button
                   type="button"
-                  className="inline-flex shrink-0 items-center justify-center rounded p-0.5 hover:bg-[var(--color-select)]"
+                  className="inline-flex shrink-0 items-center justify-center rounded p-0.5 hover:bg-[var(--palette-brand-10)]"
                   aria-label={t("knowledgeBase.tagFilter.removeDimension", {
                     dimension: definitionLabel,
                   })}
@@ -824,6 +828,13 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
               </span>
             )
           )}
+          <button
+            type="button"
+            className="shrink-0 text-[var(--color-text-primary)] hover:text-[var(--color-brand)]"
+            onClick={clearTagFilters}
+          >
+            {t("knowledgeBase.tagFilter.clearAll")}
+          </button>
           <span className="text-[var(--color-text-secondary)]">
             {t("knowledgeBase.tagFilter.resultCount", {
               filtered: filteredTotal,

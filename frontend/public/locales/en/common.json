@@ -5333,6 +5333,7 @@
   "knowledgeBase.tagFilter.valueSeparator": ", ",
   "knowledgeBase.tagFilter.resultCount": "{{filtered}} / {{total}} knowledge bases",
   "knowledgeBase.tagFilter.removeDimension": "Remove {{dimension}} filter",
+  "knowledgeBase.tagFilter.clearAll": "Clear all",
   "tagManagement.groupedFilter.search": "Search dimensions or tags",
   "tagManagement.groupedFilter.noValue": "Standalone tags",
   "tagManagement.groupedFilter.matchRule": "Match any value within a dimension and every selected dimension",

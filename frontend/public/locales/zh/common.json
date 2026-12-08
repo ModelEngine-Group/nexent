@@ -5263,6 +5263,7 @@
   "knowledgeBase.tagFilter.valueSeparator": "、",
   "knowledgeBase.tagFilter.resultCount": "{{filtered}} / {{total}} 个知识库",
   "knowledgeBase.tagFilter.removeDimension": "移除{{dimension}}筛选",
+  "knowledgeBase.tagFilter.clearAll": "清除全部",
   "tagManagement.groupedFilter.search": "搜索维度或标签",
   "tagManagement.groupedFilter.noValue": "无值标签",
   "tagManagement.groupedFilter.matchRule": "同一维度内满足任一，不同维度需同时满足",
