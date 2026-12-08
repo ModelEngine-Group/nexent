@@ -9,10 +9,12 @@ from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select
 
 from contracts.constants.constants import (
+    ADMIN_INVITE_CODE_TYPE,
     ASSET_OWNER_INVITE_CODE_TYPE,
     ASSET_OWNER_ROLE,
     ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL,
     ASSET_OWNER_TENANT_ID,
+    INVITATION_REGISTRATION_DISABLED_DETAIL,
 )
 from contracts.constants.environment import INVITE_CODE, JWT_SECRET
 from contracts.errors.codes import ErrorCode
@@ -74,6 +76,7 @@ from management.services.permission.identity.groups import add_user_to_groups
 from management.services.permission.identity.invitations import (
     check_invitation_available,
     get_invitation_by_code,
+    is_invitation_enabled,
     use_invitation_code,
 )
 from management.services.permission.identity.registration import (
@@ -130,6 +133,8 @@ async def signup_user_with_invitation(email: EmailStr, password: str,
     invitation = get_invitation_by_code(invite_code.strip().upper())
     if not invitation:
         raise IncorrectInviteCodeException("Invitation is unavailable")
+    if not is_invitation_enabled() and invitation.get("code_type") != ADMIN_INVITE_CODE_TYPE:
+        raise ValidationError(INVITATION_REGISTRATION_DISABLED_DETAIL)
     if "ASSET_OWNER" in invitation_roles(invitation):
         require_asset_owner_enabled()
         raise ValidationError(ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL)
