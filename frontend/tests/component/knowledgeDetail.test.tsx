@@ -278,6 +278,44 @@ it("shows create settings, applies the copy dropdown, and clears selected groups
   ).not.toBeChecked();
 });
 
+it("highlights selected access options and user groups with the lighter blue row", () => {
+  render(<CreateFields onQuotaChange={vi.fn()} />);
+
+  const privateRadio = screen.getByRole("radio", {
+    name: /knowledgeBase.create.access.PRIVATE/,
+  });
+  const privateRow = privateRadio.closest("label");
+  const editRow = screen
+    .getByRole("radio", { name: /knowledgeBase.create.access.EDIT/ })
+    .closest("label");
+  fireEvent.click(
+    screen.getByRole("radio", { name: /knowledgeBase.create.access.EDIT/ })
+  );
+  expect(editRow).toHaveClass("bg-[#f2f8fe]");
+  expect(privateRow).not.toHaveClass("bg-[#f2f8fe]");
+
+  fireEvent.click(privateRadio);
+  expect(privateRow).toHaveClass("bg-[#f2f8fe]");
+  expect(editRow).not.toHaveClass("bg-[#f2f8fe]");
+
+  // Selected user groups share the same lighter blue row background.
+  fireEvent.click(
+    screen.getByRole("radio", { name: /knowledgeBase.create.access.EDIT/ })
+  );
+  fireEvent.click(screen.getByRole("button", { name: "common.selectAll" }));
+  for (const name of ["Default Group", "Engineering"]) {
+    expect(screen.getByRole("checkbox", { name }).closest("label")).toHaveClass(
+      "bg-[#f2f8fe]"
+    );
+  }
+  fireEvent.click(screen.getByRole("button", { name: "common.deselectAll" }));
+  for (const name of ["Default Group", "Engineering"]) {
+    expect(
+      screen.getByRole("checkbox", { name }).closest("label")
+    ).not.toHaveClass("bg-[#f2f8fe]");
+  }
+});
+
 it("preserves the storage limit when changing units and clears it when the field is empty", () => {
   const onQuotaChange = vi.fn();
   render(<CreateFields onQuotaChange={onQuotaChange} />);

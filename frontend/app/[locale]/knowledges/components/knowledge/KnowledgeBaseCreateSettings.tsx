@@ -18,6 +18,9 @@ const optionListClassName =
   "!flex w-full flex-col !gap-0 divide-y divide-[var(--color-border-separator)] overflow-hidden rounded-lg border border-[var(--color-border-separator)]";
 const optionRowClassName =
   "!m-0 h-14 w-full shrink-0 !items-center !gap-2 !px-3 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1";
+// Selected rows use a lighter tint than the brand selection blue
+// (`--color-select`, #E6F2FD) so the highlight reads as a soft light blue.
+const selectedOptionRowClassName = "bg-[#f2f8fe]";
 
 interface KnowledgeBaseCreateSettingsProps {
   preserveSourceFile: boolean;
@@ -165,7 +168,7 @@ export default function KnowledgeBaseCreateSettings({
               <Radio
                 key={value}
                 value={value}
-                className={`${optionRowClassName} ${permission === value ? "bg-[var(--color-select)]" : ""}`}
+                className={`${optionRowClassName} ${permission === value ? selectedOptionRowClassName : ""}`}
               >
                 <span className="flex items-center gap-3">
                   <Icon
@@ -224,7 +227,7 @@ export default function KnowledgeBaseCreateSettings({
                     <Checkbox
                       key={group.group_id}
                       value={group.group_id}
-                      className={`${optionRowClassName} ${selectedGroupIds.includes(group.group_id) ? "bg-[var(--color-select)]" : ""}`}
+                      className={`${optionRowClassName} ${selectedGroupIds.includes(group.group_id) ? selectedOptionRowClassName : ""}`}
                     >
                       <span className="flex items-center justify-between gap-3">
                         <span className="min-w-0">
