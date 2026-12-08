@@ -531,6 +531,7 @@ describe("node details and bounded body reads", () => {
         max_tokens: 1024,
         messages: [{ role: "user", content: "你好" }],
       });
+      await waitFor(() => expect(api.content).toHaveBeenCalledOnce());
       await act(async () =>
         resolve({
           text,
@@ -570,12 +571,13 @@ describe("node details and bounded body reads", () => {
     );
     expect(view.container.querySelector("pre code")).toBeNull();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    const text = JSON.stringify({ max_tokens: 2048 });
     api.content.mockResolvedValueOnce({
-      text: '{"max_tokens":2048}',
+      text,
       offset: 0,
-      next_offset: 18,
-      byte_count: 18,
-      char_count: 18,
+      next_offset: text.length,
+      byte_count: text.length,
+      char_count: text.length,
       complete: true,
       offset_unit: "utf8_bytes",
     });
@@ -775,7 +777,11 @@ describe("summary, facets and drawer", () => {
     });
     render(
       <TrajectoryDrawer
-        row={{ ...record, root_agent_name: "Removed Agent", root_agent_deleted: true }}
+        row={{
+          ...record,
+          root_agent_name: "Removed Agent",
+          root_agent_deleted: true,
+        }}
         onClose={vi.fn()}
       />,
       { wrapper }

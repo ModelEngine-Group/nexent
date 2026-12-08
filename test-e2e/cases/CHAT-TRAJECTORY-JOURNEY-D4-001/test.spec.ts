@@ -8,7 +8,7 @@ import {
   installTrajectoryFixture,
   modelInput,
   modelOutput,
-} from "./fixture";
+} from "../../infra/automation/d4/fixtures/trajectory";
 
 journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
   const state = await installTrajectoryFixture(page, (request, status) =>

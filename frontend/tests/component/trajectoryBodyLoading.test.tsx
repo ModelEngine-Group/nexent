@@ -183,6 +183,18 @@ describe("automatic trajectory body loading", () => {
     expect(content).toHaveBeenCalledTimes(1);
   });
 
+  it("rejects a next offset that counts UTF-16 characters instead of UTF-8 bytes", async () => {
+    content.mockResolvedValueOnce({ ...chunk("中文", 0), next_offset: 2 });
+    const cache = new BodyCache();
+    const view = mount(undefined, cache);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "trajectory.errors.invalid_parameters"
+    );
+    expect(view.pre()).toBeNull();
+    expect(cache.bytes).toBe(0);
+    expect(content).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the accepted prefix and stops when the body reaches its byte budget", async () => {
     content
       .mockResolvedValueOnce(chunk("中文", 0))
@@ -208,6 +220,7 @@ describe("automatic trajectory body loading", () => {
     );
     const cache = new BodyCache();
     const view = mount(undefined, cache);
+    await waitFor(() => expect(content).toHaveBeenCalledOnce());
     const signal = content.mock.calls[0][3]!;
     view.unmount();
     expect(signal.aborted).toBe(true);
@@ -238,6 +251,7 @@ describe("automatic trajectory body loading", () => {
         <TrajectoryBody {...props} nodeId="old" />
       </App>
     );
+    await waitFor(() => expect(content).toHaveBeenCalledOnce());
     const signal = content.mock.calls[0][3]!;
     view.rerender(
       <App>

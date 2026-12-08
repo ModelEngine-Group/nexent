@@ -29,6 +29,46 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+export function modelInputMessage(
+  message: unknown,
+  index: number
+): ModelInputMessage | null {
+  if (
+    !isRecord(message) ||
+    typeof message.role !== "string" ||
+    !message.role.trim()
+  )
+    return null;
+  let content = "";
+  let nonTextParts = 0;
+  if (typeof message.content === "string") {
+    content = message.content;
+  } else if (Array.isArray(message.content)) {
+    const textParts: string[] = [];
+    for (const part of message.content as unknown[]) {
+      if (!isRecord(part) || typeof part.type !== "string") return null;
+      if (part.type === "text" || part.type === "input_text") {
+        if (typeof part.text !== "string") return null;
+        textParts.push(part.text);
+      } else {
+        nonTextParts += 1;
+      }
+    }
+    content = textParts.join("\n\n");
+  } else if (message.content != null) {
+    return null;
+  }
+  return {
+    key: index,
+    label: message.role,
+    content,
+    nonTextParts,
+    toolCalls: Array.isArray(message.tool_calls)
+      ? message.tool_calls.length
+      : 0,
+  };
+}
+
 export function modelInputRows(source: string): ModelTableRows<ModelInputRow> {
   if (source.length > MAX_REQUEST_LENGTH)
     return { unavailable: "tablePreviewLimit" };
@@ -52,45 +92,12 @@ export function modelInputRows(source: string): ModelTableRows<ModelInputRow> {
   const messageRows: ModelInputMessage[] = [];
   let previewLength = 0;
   for (const message of messages as unknown[]) {
-    if (
-      !isRecord(message) ||
-      typeof message.role !== "string" ||
-      !message.role.trim()
-    )
-      return { unavailable: "tableUnsupportedFormat" };
-    let content = "";
-    let nonTextParts = 0;
-    if (typeof message.content === "string") {
-      content = message.content;
-    } else if (Array.isArray(message.content)) {
-      const textParts: string[] = [];
-      for (const part of message.content as unknown[]) {
-        if (!isRecord(part) || typeof part.type !== "string")
-          return { unavailable: "tableUnsupportedFormat" };
-        if (part.type === "text" || part.type === "input_text") {
-          if (typeof part.text !== "string")
-            return { unavailable: "tableUnsupportedFormat" };
-          textParts.push(part.text);
-        } else {
-          nonTextParts += 1;
-        }
-      }
-      content = textParts.join("\n\n");
-    } else if (message.content != null) {
-      return { unavailable: "tableUnsupportedFormat" };
-    }
-    previewLength += message.role.length + content.length;
+    const row = modelInputMessage(message, messageRows.length);
+    if (!row) return { unavailable: "tableUnsupportedFormat" };
+    previewLength += row.label.length + row.content.length;
     if (previewLength > MAX_CONTENT_LENGTH)
       return { unavailable: "tablePreviewLimit" };
-    messageRows.push({
-      key: messageRows.length,
-      label: message.role,
-      content,
-      nonTextParts,
-      toolCalls: Array.isArray(message.tool_calls)
-        ? message.tool_calls.length
-        : 0,
-    });
+    messageRows.push(row);
   }
   const rows: ModelInputRow[] = [
     {

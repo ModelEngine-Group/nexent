@@ -15,7 +15,7 @@ type ModelResultRow = ResultRow<
 const MAX_RESULT_LENGTH = 1024 * 1024;
 const MAX_TEXT_LENGTH = 128 * 1024;
 const MAX_ROWS = 200;
-const TEXT_FIELDS = new Set([
+export const TEXT_FIELDS = new Set([
   "content",
   "content_parts",
   "reasoning",
@@ -43,7 +43,7 @@ function responseText(value: unknown): string {
     .join("");
 }
 
-function fieldValue(field: string, value: unknown): ResultValue {
+export function fieldValue(field: string, value: unknown): ResultValue {
   const text = TEXT_FIELDS.has(field) ? responseText(value) : "";
   return text.trim()
     ? { kind: "markdown", text }

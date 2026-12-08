@@ -763,6 +763,10 @@
 .trajectory-code-scroll {
   overflow: auto;
 }
+.trajectory-table-scroll {
+  max-height: 60vh;
+  overflow: auto;
+}
 .trajectory-code-scroll > pre {
   display: flex;
   margin: 0;

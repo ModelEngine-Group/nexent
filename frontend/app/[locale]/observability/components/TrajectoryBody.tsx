@@ -27,6 +27,8 @@ import {
   modelResultRows,
   TrajectoryModelResult,
 } from "./TrajectoryModelResult";
+import { ModelBodyPreview } from "./modelBodyPreview";
+import { TrajectoryModelPreview } from "./TrajectoryModelPreview";
 
 type BodyMode = "text" | "json" | "table";
 
@@ -73,14 +75,17 @@ function TrajectoryBodyContent({
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [preferredMode, setMode] = useState<BodyMode>(model ? "table" : "json");
+  const [requestedPage, setPageIndex] = useState(0);
+  const tableScroll = useRef<HTMLDivElement>(null);
   const [wordWrap, setWordWrap] = useState(false);
   const section = useRef<HTMLElement>(null);
   const modeScroll = useRef<{ detail: HTMLElement; top: number } | null>(null);
   const [chunk, setChunk] = useState<{
-    offset: number;
+    lastOffset: number;
     next: number;
     complete: boolean;
     text: string;
+    projection?: ModelBodyPreview;
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -100,7 +105,8 @@ function TrajectoryBodyContent({
   const showLoading = loading || (awaitingFirstChunk && error === null);
   const text = chunk?.text ?? reference.text ?? reference.preview ?? "";
   const complete = chunk?.complete ?? reference.complete;
-  const offset = chunk?.offset ?? 0;
+  const modelSlot =
+    model && (slot === "input" || slot === "output" || slot === "reasoning");
   const tableState = useMemo(() => {
     if (!model || !complete || reference.availability !== "available")
       return null;
@@ -125,11 +131,54 @@ function TrajectoryBodyContent({
     }
     return null;
   }, [complete, model, reference.availability, slot, t, text]);
-  const table =
+  const fullTable =
     tableState && "preview" in tableState ? tableState.preview : null;
-  const tableUnavailable =
+  const fullTableUnavailable =
     tableState && "unavailable" in tableState ? tableState.unavailable : null;
-  const mode = preferredMode === "table" && !table ? "json" : preferredMode;
+  const canPageComplete =
+    !!tableState && fullTableUnavailable !== "tableUnsupportedFormat";
+  const inlineProjection = useMemo(() => {
+    if (chunk?.projection || !canPageComplete) return null;
+    const preview = new ModelBodyPreview(slot);
+    preview.append(text, true);
+    return preview;
+  }, [chunk?.projection, canPageComplete, slot, text]);
+  const page = useMemo(() => {
+    const projection = chunk?.projection ?? inlineProjection;
+    if (!projection) return null;
+    const selected = projection.page(requestedPage);
+    const index = Math.max(0, Math.min(requestedPage, selected.pageCount - 1));
+    return {
+      ...(index === requestedPage ? selected : projection.page(index)),
+      index,
+    };
+  }, [chunk, inlineProjection, requestedPage]);
+  const pageIndex = page?.index ?? 0;
+  const usePage =
+    !!page?.rows.length &&
+    fullTableUnavailable !== "tableUnsupportedFormat" &&
+    (!fullTable ||
+      page.pageCount > 1 ||
+      (chunk?.next ?? reference.byte_count ?? 0) > 1024 * 1024);
+  const table = usePage ? (
+    <TrajectoryModelPreview
+      rows={page.rows}
+      name={t(
+        slot === "input" ? "trajectory.modelInput" : `trajectory.${slot}`
+      )}
+    />
+  ) : (
+    fullTable
+  );
+  const pendingTable =
+    modelSlot &&
+    !complete &&
+    !!reference.content_id &&
+    reference.availability === "available";
+  const mode =
+    preferredMode === "table" && !table && !pendingTable
+      ? "json"
+      : preferredMode;
   const changeMode = (value: BodyMode) => {
     if (model && value !== mode) {
       const detail = section.current?.closest<HTMLElement>(
@@ -165,6 +214,9 @@ function TrajectoryBodyContent({
     detail.scrollTop = top;
   }, [mode]);
   const tablePreview = mode === "table" ? table : null;
+  useLayoutEffect(() => {
+    if (tableScroll.current) tableScroll.current.scrollTop = 0;
+  }, [pageIndex]);
   const formatted = useMemo(() => {
     if (mode !== "json") return text;
     try {
@@ -175,13 +227,13 @@ function TrajectoryBodyContent({
   }, [text, mode]);
   const lineNumbers = useMemo(
     () =>
-      tablePreview
+      mode === "table"
         ? ""
         : Array.from(
             { length: Math.min(formatted.split("\n").length, 10000) },
             (_, index) => index + 1
           ).join("\n"),
-    [formatted, tablePreview]
+    [formatted, mode]
   );
   const load = useCallback(
     async (offset: number) => {
@@ -204,7 +256,8 @@ function TrajectoryBodyContent({
         if (
           value.offset !== offset ||
           !Number.isSafeInteger(value.next_offset) ||
-          value.next_offset < offset ||
+          value.next_offset !==
+            offset + new TextEncoder().encode(value.text).length ||
           (!value.complete && value.next_offset === offset)
         )
           throw { code: "invalid_parameters" };
@@ -212,19 +265,19 @@ function TrajectoryBodyContent({
           offset === 0
             ? value.text
             : (progress.current?.text ?? "") + value.text;
-        if (
-          Math.max(
-            accumulated.length * 2,
-            new TextEncoder().encode(accumulated).length
-          ) > cache.limit
-        )
+        if (!cache.set(key, accumulated, value.next_offset))
           throw { code: "body_budget_exceeded" };
-        cache.set(key, accumulated);
+        let projection =
+          offset === 0 ? undefined : progress.current?.projection;
+        if (modelSlot && !value.complete)
+          projection ??= new ModelBodyPreview(slot);
+        projection?.append(value.text, value.complete);
         const next = {
-          offset: 0,
+          lastOffset: offset,
           next: value.next_offset,
           text: accumulated,
           complete: value.complete,
+          projection,
         };
         progress.current = next;
         failed.current = false;
@@ -234,6 +287,9 @@ function TrajectoryBodyContent({
         if (!controller.signal.aborted) {
           if (invalidatesTrajectory(cause)) {
             cache.clear();
+            progress.current = null;
+            retryOffset.current = 0;
+            setChunk(null);
             callbacks.current.onInvalidated?.(cause);
           }
           failed.current = true;
@@ -246,16 +302,34 @@ function TrajectoryBodyContent({
         }
       }
     },
-    [reference.content_id, conversationId, nodeId, slot, cache]
+    [reference.content_id, conversationId, nodeId, slot, cache, modelSlot]
   );
   useEffect(() => {
-    if (reference.availability === "available" && !reference.complete)
-      void load(0);
+    let active = true;
+    if (reference.availability === "available" && !reference.complete) {
+      // Strict Mode can clean up and re-run this effect in the same task.
+      queueMicrotask(() => {
+        if (active) void load(0);
+      });
+    }
     return () => {
+      active = false;
       request.current?.abort();
       request.current = null;
     };
   }, [load, reference.availability, reference.complete]);
+  useEffect(() => {
+    if (
+      pendingTable &&
+      preferredMode === "table" &&
+      !collapsed &&
+      !error &&
+      chunk?.lastOffset === 0 &&
+      !page?.rows.length
+    ) {
+      void load(chunk.next);
+    }
+  }, [pendingTable, preferredMode, collapsed, error, chunk, page, load]);
   const loadAtBottom = (element: HTMLElement) => {
     const current = progress.current;
     if (
@@ -294,6 +368,11 @@ function TrajectoryBodyContent({
           {t(`trajectory.${slot}`)}
         </button>
         <div className="flex flex-wrap items-center gap-1">
+          {!collapsed && tablePreview && !complete && (
+            <span className="text-xs text-gray-500">
+              {t("trajectory.partialContent")}
+            </span>
+          )}
           <Segmented<BodyMode>
             size="small"
             value={mode}
@@ -301,7 +380,7 @@ function TrajectoryBodyContent({
             options={[
               { label: t("trajectory.text"), value: "text" },
               { label: "JSON", value: "json" },
-              ...(table
+              ...(table || pendingTable
                 ? [{ label: t("trajectory.table"), value: "table" as const }]
                 : []),
             ]}
@@ -309,8 +388,28 @@ function TrajectoryBodyContent({
           {!collapsed && tablePreview && copyButton}
         </div>
       </header>
-      {!collapsed && tablePreview}
-      {!collapsed && !tablePreview && (
+      {!collapsed &&
+        tablePreview &&
+        (usePage ? (
+          <div
+            className="trajectory-table-scroll"
+            ref={tableScroll}
+            tabIndex={0}
+            onScroll={(event) => {
+              if (pageIndex + 1 === page.pageCount)
+                loadAtBottom(event.currentTarget);
+            }}
+            onWheel={(event) => {
+              if (event.deltaY > 0 && pageIndex + 1 === page.pageCount)
+                loadAtBottom(event.currentTarget);
+            }}
+          >
+            {tablePreview}
+          </div>
+        ) : (
+          tablePreview
+        ))}
+      {!collapsed && mode !== "table" && (
         <>
           {reference.availability !== "available" ? (
             <p className="p-3 text-xs text-gray-500">
@@ -327,11 +426,11 @@ function TrajectoryBodyContent({
                     <span
                       className="trajectory-code-meta"
                       title={t(
-                        offset === 0 && complete
+                        complete
                           ? "trajectory.fullContent"
                           : "trajectory.contentRange",
                         {
-                          start: offset,
+                          start: 0,
                           end:
                             chunk?.next ??
                             new TextEncoder().encode(text).length,
@@ -402,41 +501,65 @@ function TrajectoryBodyContent({
                   </div>
                 </div>
               )}
-              {showLoading && (
-                <div
-                  role="status"
-                  className="flex items-center gap-2 p-2 text-xs text-gray-500"
-                >
-                  <Spin size="small" />
-                  {t("trajectory.loadingContent")}
-                </div>
-              )}
-              {model &&
-                chunk &&
-                !complete &&
-                !showLoading &&
-                error === null && (
-                  <div className="flex flex-wrap items-center gap-2 p-2 text-xs text-gray-500">
-                    <span>{t("trajectory.tableAwaitingContent")}</span>
-                    <Button size="small" onClick={() => void load(chunk.next)}>
-                      {t("trajectory.loadRemainingContent")}
-                    </Button>
-                  </div>
-                )}
-              {tableUnavailable && (
+              {!table && fullTableUnavailable && (
                 <p className="p-2 text-xs text-gray-500">
-                  {t(`trajectory.${tableUnavailable}`)}
+                  {t(`trajectory.${fullTableUnavailable}`)}
                 </p>
               )}
             </>
           )}
-          {error != null && (
-            <TrajectoryError
-              error={error}
-              retry={() => void load(retryOffset.current)}
-            />
-          )}
         </>
+      )}
+      {!collapsed && showLoading && (
+        <div
+          role="status"
+          className="flex items-center gap-2 p-2 text-xs text-gray-500"
+        >
+          <Spin size="small" />
+          {t("trajectory.loadingContent")}
+        </div>
+      )}
+      {!collapsed && mode === "table" && page && page.pageCount > 1 && (
+        <div className="flex items-center gap-2 p-2 text-xs">
+          <Button
+            size="small"
+            disabled={pageIndex === 0}
+            onClick={() => setPageIndex(pageIndex - 1)}
+          >
+            {t("trajectory.previousTablePage")}
+          </Button>
+          {t("trajectory.tablePage", {
+            page: pageIndex + 1,
+            pages: page.pageCount,
+          })}
+          <Button
+            size="small"
+            disabled={pageIndex + 1 >= page.pageCount}
+            onClick={() => setPageIndex(pageIndex + 1)}
+          >
+            {t("trajectory.nextTablePage")}
+          </Button>
+        </div>
+      )}
+      {!collapsed && pendingTable && chunk && (
+        <div className="flex flex-wrap items-center gap-2 p-2 text-xs text-gray-500">
+          {mode === "table" && !table && (
+            <span>{t("trajectory.tableAwaitingContent")}</span>
+          )}
+          {!loading &&
+            !error &&
+            (!tablePreview || pageIndex + 1 >= (page?.pageCount ?? 0)) && (
+              <Button size="small" onClick={() => void load(chunk.next)}>
+                {t("trajectory.loadRemainingContent")}
+              </Button>
+            )}
+        </div>
+      )}
+      {!collapsed && error != null && (
+        <TrajectoryError
+          error={error}
+          retry={() => void load(retryOffset.current)}
+        />
       )}
     </section>
   );

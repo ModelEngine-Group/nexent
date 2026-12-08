@@ -134,12 +134,12 @@ it("nests ordered Markdown messages under messages and keeps parameters in the r
   ).toBeVisible();
 });
 
-it("loads the remaining input chunk on demand before rendering a table", async () => {
+it("shows a message prefix before the user loads its final chunk", async () => {
   const user = userEvent.setup();
   const source = JSON.stringify({
-    messages: [{ role: "user", content: "**Full input**" }],
+    messages: [{ role: "user", content: "First line\n\n**Full input**" }],
   });
-  const splitAt = 25;
+  const splitAt = source.indexOf("**Full input");
   vi.mocked(trajectoryService.content)
     .mockResolvedValueOnce({
       text: source.slice(0, splitAt),
@@ -160,22 +160,17 @@ it("loads the remaining input chunk on demand before rendering a table", async (
       char_count: source.length,
     });
   const input = renderInput(body(source.slice(0, splitAt), false));
-  await within(input).findByText((_, node) => node?.tagName === "CODE");
-  expect(
-    within(input).queryByRole("radio", { name: "trajectory.table" })
-  ).toBeNull();
-  expect(
-    within(input).getByText("trajectory.tableAwaitingContent")
-  ).toBeVisible();
+  expect(await within(input).findByText("First line")).toBeVisible();
+  expect(within(input).getByText("trajectory.partialContent")).toBeVisible();
+  expect(within(input).queryByText("Full input")).toBeNull();
+  expect(vi.mocked(trajectoryService.content).mock.lastCall?.[2]).toBe(0);
   await user.click(
     within(input).getByRole("button", {
       name: "trajectory.loadRemainingContent",
     })
   );
   expect((await within(input).findByText("Full input")).tagName).toBe("STRONG");
-  expect(
-    within(input).queryByText("trajectory.tableAwaitingContent")
-  ).toBeNull();
+  expect(within(input).queryByText("trajectory.partialContent")).toBeNull();
   expect(vi.mocked(trajectoryService.content).mock.lastCall?.[2]).toBe(splitAt);
 });
 
@@ -221,23 +216,6 @@ it.each([
       )
     ),
     "tableUnsupportedFormat",
-  ],
-  [
-    "model",
-    JSON.stringify({
-      messages: [{ role: "user", content: "x".repeat(128 * 1024) }],
-    }),
-    "tablePreviewLimit",
-  ],
-  [
-    "model",
-    JSON.stringify({
-      messages: [{ role: "user", content: "Input" }],
-      ...Object.fromEntries(
-        Array.from({ length: 201 }, (_, index) => [`parameter_${index}`, index])
-      ),
-    }),
-    "tablePreviewLimit",
   ],
   ["tool", '{"messages":[{"role":"user","content":"same shape"}]}', null],
 ])(

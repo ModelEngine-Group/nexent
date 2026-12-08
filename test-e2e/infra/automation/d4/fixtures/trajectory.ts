@@ -42,6 +42,17 @@ export async function installTrajectoryFixture(
   page: Page,
   expectMock5xx: (request: Request, status: number) => void,
   base = process.env.NEXENT_BASE_URL || "http://localhost:3000",
+  modelReferences?: Record<
+    "input" | "output",
+    {
+      availability: "available";
+      text: null;
+      complete: false;
+      content_id: string;
+      byte_count: number;
+      char_count: number;
+    }
+  >,
 ) {
   const state = {
     role: "OPS",
@@ -142,8 +153,8 @@ export async function installTrajectoryFixture(
     makeNode("storage", "root", "agent", "存储设计", 500),
     {
       ...makeNode("model", "storage", "model", "DeepSeek", 700),
-      input: body(modelInput),
-      output: body(modelOutput),
+      input: modelReferences?.input ?? body(modelInput),
+      output: modelReferences?.output ?? body(modelOutput),
       reasoning: body(
         JSON.stringify([
           { type: "text", text: "**Compare retention policies**" },
