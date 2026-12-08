@@ -24,7 +24,7 @@ def test_tfp_d1_004(monkeypatch):
     """TFP-D1-004: exact official identity and trusted factory source are required."""
     wrapper, ordinary, _, acquisitions, _ = make_wrapper(monkeypatch, execute=False)
     official = wrapper._tools["read_skill_config"]
-    from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
+    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
     from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
 
     for tool in (
@@ -32,6 +32,9 @@ def test_tfp_d1_004(monkeypatch):
         KnowledgeBaseSearchTool(index_names=[], observer=MessageObserver()),
     ):
         trusted = ToolConfig(class_name=type(tool).__name__, name=tool.name, source="local")
+        if type(tool) is KnowledgeBaseSearchTool:
+            assert official_fastpath_tools([trusted], [tool], [trusted.class_name]) == {}
+            trusted._knowledge_tool_class = KnowledgeBaseSearchTool
         assert official_fastpath_tools([trusted], [tool], [trusted.class_name]) == {tool.name: tool}
     config = ToolConfig(class_name="ReadSkillConfigTool", name=official.name, source="builtin")
     assert official_fastpath_tools([config], [official], [config.class_name]) == {official.name: official}

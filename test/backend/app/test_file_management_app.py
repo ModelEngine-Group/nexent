@@ -760,8 +760,8 @@ async def test_get_storage_file_stream(monkeypatch):
 
         async def gen():
             yield b'chunk1'
-        return (b'chunk1', 'text/plain')
-    monkeypatch.setattr(file_management_app, 'read_download', fake_get_stream)
+        return (gen(), 'text/plain')
+    monkeypatch.setattr(file_management_app, 'open_download', fake_get_stream)
     resp = await file_management_app.get_storage_file(object_name='attachments/user1/a.txt', download='stream', expires=60, filename='a.txt', authorization=MOCK_AUTH, http_request=make_download_request())
     assert resp.headers['content-type'].startswith('text/plain')
     assert resp.media_type == 'text/plain'
@@ -1115,8 +1115,8 @@ async def test_get_storage_file_stream_with_filename(monkeypatch):
 
         async def gen():
             yield b'chunk1'
-        return (b'chunk1', 'application/pdf')
-    monkeypatch.setattr(file_management_app, 'read_download', fake_get_stream)
+        return (gen(), 'application/pdf')
+    monkeypatch.setattr(file_management_app, 'open_download', fake_get_stream)
     resp = await file_management_app.get_storage_file(object_name='attachments/user1/file.pdf', download='stream', expires=60, filename='原始文件名.pdf', authorization=MOCK_AUTH, http_request=make_download_request())
     assert resp.media_type == 'application/pdf'
     content_disposition = resp.headers.get('content-disposition', '')
@@ -1131,8 +1131,8 @@ async def test_get_storage_file_stream_without_filename(monkeypatch):
 
         async def gen():
             yield b'chunk1'
-        return (b'chunk1', 'text/plain')
-    monkeypatch.setattr(file_management_app, 'read_download', fake_get_stream)
+        return (gen(), 'text/plain')
+    monkeypatch.setattr(file_management_app, 'open_download', fake_get_stream)
     resp = await file_management_app.get_storage_file(object_name='attachments/user1/test.txt', download='stream', expires=60, filename=None, authorization=MOCK_AUTH, http_request=make_download_request())
     assert resp.media_type == 'text/plain'
     content_disposition = resp.headers.get('content-disposition', '')
@@ -1149,8 +1149,8 @@ async def test_get_storage_file_stream_chinese_object_name_has_ascii_headers(mon
 
         async def gen():
             yield b'docx-content'
-        return (b'docx-content', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-    monkeypatch.setattr(file_management_app, 'read_download', fake_get_stream)
+        return (gen(), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+    monkeypatch.setattr(file_management_app, 'open_download', fake_get_stream)
     resp = await file_management_app.get_storage_file(object_name=chinese_object_name, download='stream', expires=60, filename=None, authorization=MOCK_AUTH, http_request=make_download_request())
     content_disposition = resp.headers.get('content-disposition', '')
     etag = resp.headers.get('etag', '')
@@ -1166,7 +1166,7 @@ async def test_get_storage_file_stream_error(monkeypatch):
 
     async def fake_get_stream(object_name, request):
         raise RuntimeError('Stream error')
-    monkeypatch.setattr(file_management_app, 'read_download', fake_get_stream)
+    monkeypatch.setattr(file_management_app, 'open_download', fake_get_stream)
     with pytest.raises(Exception) as ei:
         await file_management_app.get_storage_file(object_name='attachments/user1/test.txt', download='stream', expires=60, filename='test.txt', authorization=MOCK_AUTH, http_request=make_download_request())
     assert 'Failed to get file information' in str(ei.value) or 'Failed to get file' in str(ei.value)
@@ -1178,7 +1178,8 @@ async def test_missing_storage_download_returns_404(monkeypatch, download):
 
     async def missing(object_name, request):
         raise file_management_app.NotFoundException('Storage object does not exist')
-    monkeypatch.setattr(file_management_app, 'read_download', missing)
+    read_method = "open_download" if download == "stream" else "read_download"
+    monkeypatch.setattr(file_management_app, read_method, missing)
     with pytest.raises(HTTPException) as caught:
         await file_management_app.get_storage_file(object_name='attachments/user1/missing.txt', download=download, expires=60, filename=None, authorization=MOCK_AUTH, http_request=make_download_request())
     assert caught.value.status_code == 404

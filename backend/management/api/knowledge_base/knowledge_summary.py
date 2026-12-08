@@ -29,7 +29,8 @@ def _summary_response(summary):
                 await asyncio.sleep(0.01)
             yield 'data: {"status": "completed"}\n\n'
         except Exception as error:  # noqa: BLE001 - Preserve the public SSE error boundary.
-            yield 'data: ' + json.dumps({'status': 'error', 'message': str(error)}, ensure_ascii=False) + '\n\n'
+            logger.warning('knowledge_summary_stream_failed exception_type=%s', type(error).__name__)
+            yield 'data: ' + json.dumps({'status': 'error', 'message': 'Failed to generate knowledge base summary'}, ensure_ascii=False) + '\n\n'
     return StreamingResponse(events(), media_type='text/event-stream')
 
 

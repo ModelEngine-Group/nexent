@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Domain-specific CAS journal; child submission ownership precedes every side effect."""
 
+import logging
 import re
 from datetime import datetime, timezone
 
@@ -10,6 +11,7 @@ from contracts.agentos_knowledge import (
     knowledge_job_id,
 )
 from contracts.knowledge_cleanse import KnowledgeCleanseState, cleanse_job_id
+from contracts.knowledge_deletion import KnowledgeDeletionIntent
 from contracts.knowledge_ingestion import (
     INGESTION_DATASET,
     KnowledgeIngestionIntent,
@@ -17,6 +19,7 @@ from contracts.knowledge_ingestion import (
     LegacyIngestionSnapshot,
     LegacySourceState,
 )
+from management.services.knowledge_base.deletion_journal import DeletionJournal
 from nexent.storage.errors import (
     Conflict,
     InvalidInput,
@@ -25,6 +28,10 @@ from nexent.storage.errors import (
     ScopeDenied,
 )
 from nexent.storage.models import FieldPatch, Revision, WriteOutcome
+
+
+logger = logging.getLogger(__name__)
+MODEL_CHANGED = "INGESTION_EMBEDDING_MODEL_CHANGED"
 
 
 class IngestionPhaseChanged(Conflict):
@@ -145,15 +152,21 @@ class IngestionJournal:
         prior = self.request(row)
         if intent.legacy_snapshot != prior.legacy_snapshot: raise Conflict()
         if (row['status'] != 'FAILED' or row['stage'] != 'FAILED'
-                or prior.attempt != row['processing_attempt'] or intent.attempt != prior.attempt + 1
-                or row['process_task_id'] != cleanse_job_id(prior.cleanse_request(), row['tenant_id'], prior.user_id)):
+                or prior.attempt != row['processing_attempt'] or intent.attempt != prior.attempt + 1):
             raise Conflict()
+        model_changed = row["error_code"] == MODEL_CHANGED
+        if row["process_task_id"] != cleanse_job_id(prior.cleanse_request(), row["tenant_id"], prior.user_id):
+            raise Conflict()
+        if model_changed and row["cleanse_status"] is None:
+            if cleanse is not None or runtime is not None or row["forward_task_id"] is not None:
+                raise Conflict()
+            return self._accept(intent, row, context)
         self._child(row, cleanse, KnowledgeCleanseState, 'process_task_id')
         if (cleanse.execution_ended is not True or cleanse.reconcile_required is not False
                 or cleanse.artifact_ownership_known is not True):
             raise Conflict()
         if row['forward_task_id'] is None:
-            if runtime is not None or cleanse.status not in {'failed', 'cancelled'}:
+            if runtime is not None or cleanse.status not in ({'completed'} if model_changed else {'failed', 'cancelled'}):
                 raise Conflict()
         else:
             self._child(row, runtime, KnowledgeJobState, 'forward_task_id')
@@ -272,6 +285,21 @@ class IngestionJournal:
             context,
         )
 
+    def fail_model_binding(self, row, cleanse=None, *, context):
+        if cleanse is None:
+            self._phase(row, {"INGEST_ACCEPTED"}, "UPLOADED")
+        else:
+            self._phase(row, {"CLEANSE_SUBMITTING", "CLEANSE_PENDING"}, "PROCESSING")
+            self._child(row, cleanse, KnowledgeCleanseState, "process_task_id")
+            if cleanse.status != "completed":
+                raise Conflict()
+        return self._patch(row, {
+            "status": "FAILED", "stage": "FAILED", "error_code": MODEL_CHANGED,
+            "error_message": None, "error_stage": "FORWARD",
+            "failed_at": datetime.now(timezone.utc).isoformat(),
+            **({"cleanse_status": "completed"} if cleanse is not None else {}),
+        }, context)
+
     def observe_cleanse(self, row, state, *, context):
         self._phase(row, {"CLEANSE_SUBMITTING", "CLEANSE_PENDING"}, "PROCESSING")
         self._child(row, state, KnowledgeCleanseState, "process_task_id")
@@ -354,8 +382,8 @@ class IngestionJournal:
             raise InvalidInput()
         return values
 
-    def observe_runtime(self, row, state, *, context):
-        self._phase(row, {"RUNTIME_SUBMITTING", "RUNTIME_PENDING"}, "FORWARDING")
+    def observe_runtime(self, row, state, *, context, preserve_source_file=True):
+        intent = self._phase(row, {"RUNTIME_SUBMITTING", "RUNTIME_PENDING"}, "FORWARDING")
         self._child(row, state, KnowledgeJobState, "forward_task_id")
         if row["runtime_status"] == "running" and state.status == "queued":
             raise Conflict()
@@ -363,17 +391,26 @@ class IngestionJournal:
         if state.status in {"failed", "cancelled"}:
             return self._failed(row, state, "FORWARD", context)
         if state.status == "completed":
-            return self._patch(
-                row,
-                {
-                    "status": "COMPLETED",
-                    "stage": "COMPLETE",
-                    "completed_at": datetime.now(timezone.utc).isoformat(),
-                    "runtime_status": state.status,
-                    **progress,
-                },
-                context,
-            )
+            values = {
+                "status": "COMPLETED",
+                "stage": "COMPLETE",
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+                "runtime_status": state.status,
+                **progress,
+            }
+            if preserve_source_file is False and row["object_name"] is not None:
+                try:
+                    source = DeletionJournal._published_source(row, historical_intent=intent)
+                except Conflict:
+                    logger.warning("ingestion_source_cleanup_unverified file_id=%s", row["file_id"])
+                else:
+                    cleanup = KnowledgeDeletionIntent(
+                        **intent._reference(), user_id=intent.user_id, scope="source_only",
+                        index_name=row["index_name"], filename=row["original_filename"],
+                        object_name=row["object_name"], source=source,
+                    )
+                    values.update(stage="DELETE_ACCEPTED", deletion_request=cleanup.model_dump(mode="json"))
+            return self._patch(row, values, context)
         if state.status not in {"queued", "running"}:
             raise InvalidInput()
         return (

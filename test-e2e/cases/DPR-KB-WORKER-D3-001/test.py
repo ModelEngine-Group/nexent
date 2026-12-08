@@ -52,7 +52,7 @@ def test_runtime_knowledge_upload(record_property):
         "legacy_preserved",
         "revocation_before_write",
         "lifespan_discovery",
-        "failed_readiness",
+        "ready_after_revocation",
         "physical_cleanup",
         "newer_version_preserved",
         "other_scope_preserved",

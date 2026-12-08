@@ -76,7 +76,7 @@ def prepare_content(engine, source, policy, actor, context):
     assert policy.transition(
         handle, status="completed", artifact=artifact, context=context()
     )
-    from contracts.agentos_knowledge import KnowledgeFileGrant
+    from contracts.agentos_knowledge import KnowledgeFileGrant, KnowledgeFileSourceDisplay
 
     grant = KnowledgeFileGrant(
         knowledge_id=1,
@@ -84,6 +84,7 @@ def prepare_content(engine, source, policy, actor, context):
         file_version=0,
         action="execute",
         source=source,
+        source_display=KnowledgeFileSourceDisplay(size_bytes=None, created_at=None),
         artifact=artifact,
         parser_version="v2",
         filename="source.txt",

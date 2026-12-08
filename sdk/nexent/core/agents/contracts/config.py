@@ -6,7 +6,7 @@ from copy import deepcopy
 from dataclasses import fields, is_dataclass
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, ValidationInfo, field_validator, model_validator
 
 from nexent.core.agents.contracts.context import ContextItemInput
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
@@ -159,6 +159,8 @@ class ModelConfig(BaseModel):
 
 
 class ToolConfig(BaseModel):
+    _knowledge_tool_class: type | None = PrivateAttr(default=None)
+
     class_name: str = Field(description="Tool class name")
     name: Optional[str] = Field(description="Tool name")
     description: Optional[str] = Field(description="Tool description", default=None)

@@ -21,7 +21,11 @@ def api(mocker):
     context = SimpleNamespace(user_id='publisher', tenant_id=ASSET_OWNER_TENANT_ID)
     mocker.patch.object(northbound, '_require_asset_owner_context', new_callable=AsyncMock, return_value=context)
     permission = mocker.patch.object(northbound, 'check_file_access', return_value=True)
-    read = mocker.patch.object(northbound, 'read_download', new_callable=AsyncMock, return_value=(b'owned', 'text/plain'))
+    async def chunks():
+        yield b"owned"
+
+    read = mocker.patch.object(northbound, 'open_download', new_callable=AsyncMock, return_value=(chunks(), 'text/plain'))
+    mocker.patch.object(northbound, 'read_download', new_callable=AsyncMock, return_value=(b'owned', 'text/plain'))
     app = FastAPI()
     app.include_router(northbound.router)
     with TestClient(app) as client:

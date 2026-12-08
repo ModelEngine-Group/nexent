@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from contracts.object_tickets import InvalidObjectTicket, issue_download_url
 from management.api.file.http import ObjectStreamingResponse
-from management.services.file.download import byte_chunks, open_preview, read_download
+from management.services.file.download import open_download, open_preview, read_download
 
 from contracts.errors.exceptions import AppException, FileTooLargeException, NotFoundException, QuotaExceededError, UnauthorizedError, UnsupportedFileTypeException
 from management.api.file.http import _build_datamate_url_from_parts, _build_object_etag, _normalize_datamate_download_url, _parse_range_header, build_content_disposition_header
@@ -242,22 +242,21 @@ async def get_storage_file(
             result = await get_file_url_impl(object_name=object_name, expires=expires)
             return RedirectResponse(url=result["url"])
         elif download == "stream":
-            file_data, content_type = await read_download(object_name, http_request)
-            logger.info(f"Streaming file: object_name={object_name}, content_type={content_type}")
-
             download_filename = filename
             if not download_filename:
                 download_filename = object_name.split("/")[-1] if "/" in object_name else object_name
 
             content_disposition = build_content_disposition_header(download_filename)
 
-            return StreamingResponse(
-                byte_chunks(file_data),
+            etag = _build_object_etag(object_name)
+            stream, content_type = await open_download(object_name, http_request)
+            return ObjectStreamingResponse(
+                stream,
                 media_type=content_type,
                 headers={
                     "Content-Disposition": content_disposition,
                     "Cache-Control": "public, max-age=3600",
-                    "ETag": _build_object_etag(object_name),
+                    "ETag": etag,
                 },
             )
         elif download == "base64":

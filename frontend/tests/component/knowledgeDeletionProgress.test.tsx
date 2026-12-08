@@ -6,7 +6,12 @@ import { expect, it, vi } from "vitest";
 import { KnowledgeDeletionProgress } from "@/components/knowledge-base/KnowledgeDeletionProgress";
 import type { KnowledgeBaseDeletionProgress } from "@/types/knowledgeBase";
 
-const { query } = vi.hoisted(() => ({ query: vi.fn() }));
+const { query, emitQuotaUsageChanged } = vi.hoisted(() => ({
+  query: vi.fn(),
+  emitQuotaUsageChanged: vi.fn(),
+}));
+
+vi.mock("@/lib/quotaEvents", () => ({ emitQuotaUsageChanged }));
 
 vi.mock("@tanstack/react-query", () => ({ useQuery: query }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -34,9 +39,11 @@ it("shows a persisted blocked deletion on initial render and refreshes once it l
   expect(screen.getByText(/Knowledge 91 knowledgeBase.deletion.reason.reconciliation/)).toBeInTheDocument();
   expect(query.mock.calls[0][0].queryKey).toEqual(["knowledge-base-deletions", "tenant", "editor"]);
   expect(onCompleted).not.toHaveBeenCalled();
+  expect(emitQuotaUsageChanged).not.toHaveBeenCalled();
 
   query.mockReturnValue({ data: [] });
   rerender(<KnowledgeDeletionProgress onCompleted={onCompleted} />);
   expect(screen.queryByText(/Knowledge 91/)).not.toBeInTheDocument();
   expect(onCompleted).toHaveBeenCalledOnce();
+  expect(emitQuotaUsageChanged).toHaveBeenCalledOnce();
 });

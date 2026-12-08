@@ -1069,6 +1069,7 @@ def test_create_local_tool_knowledge_base_search_tool_success(nexent_agent_insta
     metadata = {"knowledge_searcher": searcher, "display_name_to_index_map": {"KB": "kb"}, "allowed_index_names": ["kb"]}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                         params={"index_names": ["kb"], "top_k": 5}, metadata=metadata)
+    config._knowledge_tool_class = KnowledgeBaseSearchTool
     result = nexent_agent_instance.create_local_tool(config)
     assert isinstance(result, KnowledgeBaseSearchTool) and result.top_k == 5
     assert result.observer is nexent_agent_instance.observer
@@ -1080,8 +1081,11 @@ def test_create_local_tool_knowledge_base_search_tool_success(nexent_agent_insta
 
 def test_create_local_tool_knowledge_base_search_tool_with_conflicting_params(nexent_agent_instance):
     """Retired model/storage constructor parameters are rejected."""
+    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                         params={"index_names": ["kb"], "vdb_core": object()})
+    config._knowledge_tool_class = KnowledgeBaseSearchTool
     with pytest.raises(TypeError):
         nexent_agent_instance.create_local_tool(config)
 
@@ -1092,6 +1096,7 @@ def test_create_local_tool_knowledge_base_search_tool_with_none_defaults(nexent_
     metadata = {}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                         params={"index_names": ["kb"], "top_k": 5}, metadata=metadata)
+    config._knowledge_tool_class = KnowledgeBaseSearchTool
     result = nexent_agent_instance.create_local_tool(config)
     assert isinstance(result, KnowledgeBaseSearchTool) and result.top_k == 5
     assert result.observer is nexent_agent_instance.observer
@@ -1109,6 +1114,7 @@ def test_create_local_tool_knowledge_base_with_display_name_map(nexent_agent_ins
     metadata = {"knowledge_searcher": searcher, "display_name_to_index_map": {"KB": "kb"}, "allowed_index_names": ["kb"]}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                         params={"index_names": ["kb"], "top_k": 5}, metadata=metadata)
+    config._knowledge_tool_class = KnowledgeBaseSearchTool
     result = nexent_agent_instance.create_local_tool(config)
     assert isinstance(result, KnowledgeBaseSearchTool) and result.top_k == 5
     assert result.observer is nexent_agent_instance.observer
@@ -1125,6 +1131,7 @@ def test_create_local_tool_knowledge_base_with_document_paths_from_metadata(nexe
     metadata = {"knowledge_searcher": searcher, "display_name_to_index_map": {"KB": "kb"}, "allowed_index_names": ["kb"]}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                         params={"index_names": ["kb"], "top_k": 5}, metadata=metadata)
+    config._knowledge_tool_class = KnowledgeBaseSearchTool
     result = nexent_agent_instance.create_local_tool(config)
     assert isinstance(result, KnowledgeBaseSearchTool) and result.top_k == 5
     assert result.observer is nexent_agent_instance.observer
@@ -1140,6 +1147,7 @@ def test_create_local_tool_knowledge_base_without_metadata_calls_set_document_pa
     metadata = {}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                         params={"index_names": ["kb"], "top_k": 5}, metadata=metadata)
+    config._knowledge_tool_class = KnowledgeBaseSearchTool
     result = nexent_agent_instance.create_local_tool(config)
     assert isinstance(result, KnowledgeBaseSearchTool) and result.top_k == 5
     assert result.observer is nexent_agent_instance.observer
@@ -1157,6 +1165,7 @@ def test_create_local_tool_knowledge_base_with_empty_display_name_map(nexent_age
     metadata = {"knowledge_searcher": searcher, "display_name_to_index_map": {}, "allowed_index_names": ["kb"]}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                         params={"index_names": ["kb"], "top_k": 5}, metadata=metadata)
+    config._knowledge_tool_class = KnowledgeBaseSearchTool
     result = nexent_agent_instance.create_local_tool(config)
     assert isinstance(result, KnowledgeBaseSearchTool) and result.top_k == 5
     assert result.observer is nexent_agent_instance.observer
@@ -1172,6 +1181,7 @@ def test_create_local_tool_knowledge_base_without_metadata(nexent_agent_instance
     metadata = {}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                         params={"index_names": ["kb"], "top_k": 5}, metadata=metadata)
+    config._knowledge_tool_class = KnowledgeBaseSearchTool
     result = nexent_agent_instance.create_local_tool(config)
     assert isinstance(result, KnowledgeBaseSearchTool) and result.top_k == 5
     assert result.observer is nexent_agent_instance.observer
@@ -3044,6 +3054,7 @@ class TestCreateLocalToolKnowledgeBase:
         metadata = {"knowledge_searcher": searcher, "display_name_to_index_map": {"KB": "kb"}, "allowed_index_names": ["kb"]}
         config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                             params={"index_names": ["kb"], "top_k": 5}, metadata=metadata)
+        config._knowledge_tool_class = KnowledgeBaseSearchTool
         result = nexent_agent_instance.create_local_tool(config)
         assert isinstance(result, KnowledgeBaseSearchTool) and result.top_k == 5
         assert result.observer is nexent_agent_instance.observer
@@ -3058,6 +3069,7 @@ class TestCreateLocalToolKnowledgeBase:
         metadata = {}
         config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                             params={"index_names": ["kb"], "top_k": 5}, metadata=metadata)
+        config._knowledge_tool_class = KnowledgeBaseSearchTool
         result = nexent_agent_instance.create_local_tool(config)
         assert isinstance(result, KnowledgeBaseSearchTool) and result.top_k == 5
         assert result.observer is nexent_agent_instance.observer

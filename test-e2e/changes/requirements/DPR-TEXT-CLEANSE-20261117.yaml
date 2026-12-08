@@ -42,8 +42,6 @@ change:
     - test/sdk/core/tools/test_analyze_text_file_tool.py
     - test/sdk/core/agents/test_nexent_agent.py
     - test/sdk/benchmark/test_agent_runner_tracking.py
-    - test/backend/app/test_data_process_app.py
-    - test/backend/services/test_data_process_service.py
     - test/backend/services/test_tool_configuration_service.py
     - test/backend/services/test_file_cleanse_boundary.py
     - test/backend/deploy/test_service_image_sources.py

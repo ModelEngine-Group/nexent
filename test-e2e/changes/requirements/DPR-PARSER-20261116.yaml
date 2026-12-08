@@ -29,5 +29,7 @@ change:
     test_selectors:
     - test/backend/infrastructure/test_document_parser.py
     - test/backend/services/test_cleanse_executor.py
-    - test/backend/data_process/test_parser_runtime_prefork.py
-    - test/backend/data_process/test_celery_prefork_coverage.py
+    - test/backend/services/test_cleanse_root.py
+    - test/backend/infrastructure/test_isolated_parser.py
+    - test/backend/services/test_cleanse_worker.py
+    - test/backend/services/test_cleanse_lifespan.py

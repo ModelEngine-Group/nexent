@@ -21,9 +21,10 @@ change:
   traditional_ut:
     decision: strengthen
     test_selectors:
-    - test/backend/data_process/test_tasks.py
+    - test/backend/services/test_knowledge_worker.py
     - test/sdk/data_process/test_core.py
-    - test/backend/test_data_process_service_entrypoint.py
+    - test/backend/deploy/test_backend_launchers.py
+    - test/backend/deploy/test_service_image_sources.py
     - test/backend/services/test_clarification_response.py
     - test/sdk/container/test_docker_client.py
     - test/sdk/monitor/test_monitoring.py

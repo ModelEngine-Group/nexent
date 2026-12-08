@@ -33,8 +33,10 @@ change:
     - test/backend/services/test_source_finalize.py
     - test/backend/infrastructure/test_record_sum.py
     - test/backend/services/test_source_recovery.py
-    - test/backend/services/test_quota_service.py
-    - test/backend/services/test_quota_cache_concurrency.py
+    - test/backend/services/test_platform_quota_read.py
+    - test/backend/services/test_upload_quota_read.py
+    - test/backend/services/test_quota_write.py
+    - test/backend/services/test_quota_cache_async.py
   notes: >-
     Existing Feature responsibility and self-contained preparation remain. The D3 owns ephemeral PostgreSQL,
     Redis and MinIO containers and anonymous volumes, closes ports and worker handles, and runs cleanup by

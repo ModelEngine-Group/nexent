@@ -437,6 +437,35 @@ def test_compose_sql_is_migrated_independently_of_management(filename: str) -> N
     assert not any("/opt/nexent/sql" in str(volume) for volume in mcp.get("volumes", []))
 
 
+@pytest.mark.parametrize(("configured", "expected"), [
+    (None, "http://nexent-config:5010"),
+    ("http://nexent-management:5010/", "http://nexent-config:5010"),
+    ("https://management.example.internal:5010", "https://management.example.internal:5010"),
+])
+def test_runtime_callback_uses_helm_service_or_explicit_override(chart_dirs, configured, expected):
+    import base64
+
+    args = [*_application_dynamic_args(), "--set", "global.sandboxProvider=docker"]
+    if configured is not None:
+        encoded = base64.b64encode(configured.encode()).decode()
+        args.extend(["--set-string", f"nexent-common.envFiles.rootData.MANAGEMENT_AGENTOS_URL={encoded}"])
+    rendered = _template(chart_dirs["application"], "nexent", args)
+    assert rendered.returncode == 0, rendered.stderr
+    documents = {(d["kind"], d["metadata"]["name"]): d for d in _documents(rendered.stdout)}
+    runtime = documents["Deployment", "nexent-runtime"]["spec"]["template"]["spec"]["containers"][0]
+    key = "MANAGEMENT_AGENTOS_URL"
+    effective = {}
+    for source in runtime["envFrom"]:
+        if "configMapRef" in source:
+            effective.update(documents["ConfigMap", source["configMapRef"]["name"]]["data"])
+        if "secretRef" in source:
+            data = documents["Secret", source["secretRef"]["name"]]["data"] or {}
+            if key in data:
+                effective[key] = base64.b64decode(data[key]).decode()
+    assert ("Service", "nexent-config") in documents
+    assert effective[key] == expected
+
+
 def test_helm_sql_is_migrated_independently_of_management(chart_dirs: dict[str, Path]) -> None:
     rendered = _template(chart_dirs["application"], "nexent", [
         *_application_dynamic_args(), "--set", "global.sandboxProvider=docker",

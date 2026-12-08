@@ -1341,6 +1341,17 @@ async def test_health_rejects_unknown_provider_before_any_operation():
     check.assert_not_awaited()
 
 
+def test_knowledge_health_hides_unexpected_provider_errors():
+    app = FastAPI()
+    app.include_router(router)
+    with patch("management.api.knowledge_base.vectordatabase.check_knowledge_health",
+               new_callable=AsyncMock, side_effect=RuntimeError("private provider failure")):
+        with TestClient(app) as client:
+            response = client.get("/indices/health")
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Health check failed"}
+
+
 @pytest.mark.asyncio
 async def test_reported_health_deadline_keeps_application_envelope_without_error_log(caplog):
     from backend.http.server.exception_handlers import register_exception_handlers
@@ -1780,8 +1791,8 @@ async def test_health_check_exception(vdb_core_mock):
         assert response.status_code == 500
 
         # Verify error response
-        expected_error_detail = "Elasticsearch connection failed"
-        assert response.json() == {"detail": expected_error_detail}
+        assert response.json() == {"detail": "Health check failed"}
+        assert "Elasticsearch connection failed" not in response.text
 
         # Verify health_check was called
         # Use ANY for the vdb_core parameter because the actual object may differ
@@ -1896,8 +1907,8 @@ async def test_health_check_timeout_exception(vdb_core_mock):
         assert response.status_code == 500
 
         # Verify error response
-        expected_error_detail = "Health check timed out"
-        assert response.json() == {"detail": expected_error_detail}
+        assert response.json() == {"detail": "Health check failed"}
+        assert "Health check timed out" not in response.text
 
         # Verify health_check was called
         mock_health.assert_awaited_once_with(VectorDatabaseType.ELASTICSEARCH, None)
@@ -1924,8 +1935,8 @@ async def test_health_check_connection_exception(vdb_core_mock):
         assert response.status_code == 500
 
         # Verify error response
-        expected_error_detail = "Unable to connect to Elasticsearch"
-        assert response.json() == {"detail": expected_error_detail}
+        assert response.json() == {"detail": "Health check failed"}
+        assert "Unable to connect to Elasticsearch" not in response.text
 
         # Verify health_check was called
         mock_health.assert_awaited_once_with(VectorDatabaseType.ELASTICSEARCH, None)
@@ -1952,8 +1963,8 @@ async def test_health_check_permission_exception(vdb_core_mock):
         assert response.status_code == 500
 
         # Verify error response
-        expected_error_detail = "Access denied to Elasticsearch"
-        assert response.json() == {"detail": expected_error_detail}
+        assert response.json() == {"detail": "Health check failed"}
+        assert "Access denied to Elasticsearch" not in response.text
 
         # Verify health_check was called
         mock_health.assert_awaited_once_with(VectorDatabaseType.ELASTICSEARCH, None)
@@ -1980,8 +1991,8 @@ async def test_health_check_validation_exception(vdb_core_mock):
         assert response.status_code == 500
 
         # Verify error response
-        expected_error_detail = "Invalid Elasticsearch configuration"
-        assert response.json() == {"detail": expected_error_detail}
+        assert response.json() == {"detail": "Health check failed"}
+        assert "Invalid Elasticsearch configuration" not in response.text
 
         # Verify health_check was called
         mock_health.assert_awaited_once_with(VectorDatabaseType.ELASTICSEARCH, None)

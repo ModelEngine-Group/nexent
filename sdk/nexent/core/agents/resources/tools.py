@@ -21,15 +21,15 @@ class ToolResources:
     """Create authorized bindings without owning an Agent decision loop."""
 
     def _resolve_tool_class(self, name):
-        if name == "KnowledgeBaseSearchTool":
-            from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
-            return KnowledgeBaseSearchTool
         return getattr(tool_types, name, None)
 
     def create_local_tool(self, tool_config: ToolConfig):
         class_name = tool_config.class_name
         params = tool_config.params
-        tool_class = self._resolve_tool_class(class_name)
+        tool_class = (
+            tool_config._knowledge_tool_class if class_name == "KnowledgeBaseSearchTool"
+            else self._resolve_tool_class(class_name)
+        )
         if tool_class is None:
             raise ValueError(f"{class_name} not found in local")
         else:

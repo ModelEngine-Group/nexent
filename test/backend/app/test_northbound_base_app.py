@@ -103,7 +103,7 @@ sys.modules["management.services.file.service"] = file_mgmt_module
 
 file_download_module = types.ModuleType("management.services.file.download")
 file_download_module.read_download = AsyncMock()
-file_download_module.byte_chunks = MagicMock()
+file_download_module.open_download = AsyncMock()
 sys.modules["management.services.file.download"] = file_download_module
 
 file_reads_module = types.ModuleType("infrastructure.file_reads")

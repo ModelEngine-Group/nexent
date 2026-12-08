@@ -32,12 +32,13 @@ change:
       functions have no product caller, and active creation is already covered by account/publish UT.
       Preserve all existing formal D1; extend D3 with actual PostgreSQL snapshots and release.
     test_selectors:
-    - test/backend/database/test_knowledge_storage_object_db.py
+    - test/backend/infrastructure/test_upload_records.py
     - test/backend/infrastructure/test_ledger_records.py
     - test/backend/infrastructure/test_record_composition.py
     - test/backend/infrastructure/test_record_sum.py
     - test/backend/services/test_source_recovery.py
-    - test/backend/services/test_knowledge_storage_service.py
+    - test/backend/services/test_storage_object_deletion.py
+    - test/backend/services/test_source_finalize_account.py
   notes: >-
     Existing Feature responsibility and self-contained preparation remain. D3 owns ephemeral PostgreSQL,
     Redis and MinIO, closes every handle and cleans only its own containers and volumes. Step 13 calls the

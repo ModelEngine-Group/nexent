@@ -46,6 +46,7 @@ knowledge = sa.Table(
     sa.Column('group_ids', sa.String),
     sa.Column('ingroup_permission', sa.String(30)),
     sa.Column('knowledge_sources', sa.String(300)),
+    sa.Column('preserve_source_file', sa.Boolean, comment='Existing policy for retaining uploaded originals'),
     sa.Column('summary_frequency', sa.String(10), comment='Existing automatic summary frequency; NULL disables scheduling'),
     sa.Column('last_summary_time', _LocalWallTime(), comment='Existing local wall time of the last saved summary'),
     sa.Column('knowledge_describe', sa.String(3000), comment='Existing user-visible knowledge summary'),

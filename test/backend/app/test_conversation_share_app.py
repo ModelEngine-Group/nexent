@@ -166,10 +166,14 @@ def test_download_share_asset_endpoint_success(mocker):
             "filename": "report.pdf",
         },
     )
+    async def chunks():
+        yield b"a"
+        yield b"bc"
+
     mocker.patch(
-        "management.api.conversation.conversation_share.read_download",
+        "management.api.conversation.conversation_share.open_download",
         new_callable=AsyncMock,
-        return_value=(b"abc", "application/pdf"),
+        return_value=(chunks(), "application/pdf"),
     )
 
     response = client.get("/share/share_token/assets/asset_1/download")

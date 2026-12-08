@@ -37,7 +37,6 @@ change:
     - test/backend/services/test_source_upload_managed.py
     - test/backend/services/test_source_upload_routing.py
     - test/backend/services/test_file_management_service.py
-    - test/backend/services/test_knowledge_storage_service.py
     - test/backend/infrastructure/test_source_upload_composition.py
   notes: >-
     Existing responsibility and self-contained preparation stay unchanged. D3 owns temporary PostgreSQL,

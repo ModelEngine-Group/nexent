@@ -265,17 +265,19 @@ async def test_unknown_upsert_never_publishes_or_marks_writer_ended(setup):
     assert row["processed_chunks"] == 0 and row["total_chunks"] == 1
 
 
-async def test_embedding_connection_failure_does_not_stop_next_upload(setup, monkeypatch, caplog):
+@pytest.mark.parametrize("invalid_dimensions", [False, True])
+async def test_embedding_failure_does_not_stop_next_upload(setup, monkeypatch, caplog, invalid_dimensions):
     s = setup
     later = s.request.model_copy(update={"file_id": "b" * 32, "idempotency_key": "later"})
     later_state = await s.db(s.policy.submit, later, context=s.context)
     s.client.authorize_knowledge.side_effect = lambda request, *_: s.grant.model_copy(
         update={"file_id": request.file_id}
     )
-    s.models.invoke.side_effect = [
-        RequestsConnectionError("private provider URL"),
-        s.models.invoke.return_value,
-    ]
+    valid = s.models.invoke.return_value
+    invalid = SimpleNamespace(revision=valid.revision, output=[[1.0]]) if invalid_dimensions else RequestsConnectionError(
+        "private provider URL"
+    )
+    s.models.invoke.side_effect = [invalid, valid]
     rows = tuple(
         {**state.model_dump(), "operation": "upload", "tenant_id": "tenant", "user_id": "user"}
         for state in (s.state, later_state)
@@ -283,7 +285,7 @@ async def test_embedding_connection_failure_does_not_stop_next_upload(setup, mon
 
     @contextmanager
     def discovery_ports(*, context):
-        yield Mock(query=Mock(return_value=SimpleNamespace(items=rows)))
+        yield Mock(query=Mock(return_value=SimpleNamespace(items=rows, next_cursor=None)))
 
     monkeypatch.setattr(dispatch, "knowledge_dispatch_ports", discovery_ports)
     assert await dispatch.dispatch_once({"upload": s.worker}, owner_id="owner", stop=Event()) == 2
@@ -294,8 +296,9 @@ async def test_embedding_connection_failure_does_not_stop_next_upload(setup, mon
     assert not failed["reconcile_required"] and not failed["processed_chunks"]
     assert completed["status"] == "completed"
     assert s.models.invoke.await_count == 2 and s.vectors.upsert.call_count == 1
-    assert "knowledge_embedding_connection_failed" in caplog.text
-    assert s.state.job_id in caplog.text and "model_id=2" in caplog.text
+    if not invalid_dimensions:
+        assert "knowledge_embedding_connection_failed" in caplog.text
+        assert s.state.job_id in caplog.text and "model_id=2" in caplog.text
     assert "private provider URL" not in caplog.text
 
 

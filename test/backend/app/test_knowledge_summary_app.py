@@ -400,3 +400,18 @@ class TestTokenExpired:
 
         assert response.status_code == 401
         assert "expired" in response.json()["detail"]
+
+@pytest.mark.asyncio
+async def test_summary_stream_hides_unexpected_exception_text():
+    from management.api.knowledge_base.knowledge_summary import _summary_response
+
+    def failed_summary():
+        yield "A"
+        raise RuntimeError("private provider failure")
+
+    response = _summary_response(failed_summary())
+    events = "".join([event async for event in response.body_iterator])
+    assert '"status": "success"' in events
+    assert '"status": "error"' in events
+    assert "Failed to generate knowledge base summary" in events
+    assert "private provider failure" not in events

@@ -1,11 +1,11 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Complete existing download reads before responding, with owned disconnect cleanup."""
+"""Open owned file streams and close reads on client disconnect."""
 
 import asyncio
 
 import anyio
 from contracts.file_types import get_content_type
-from management.services.file.streaming import CHUNK_SIZE, open_object_stream
+from management.services.file.streaming import open_object_stream
 
 
 async def _while_connected(request, operation):
@@ -54,6 +54,6 @@ async def open_preview(object_name, request, start=None, end=None, **stream_opti
         raise
 
 
-async def byte_chunks(data):
-    for position in range(0, len(data), CHUNK_SIZE):
-        yield data[position:position+CHUNK_SIZE]
+async def open_download(object_name, request):
+    content_type = get_content_type(object_name)
+    return await open_preview(object_name, request), content_type

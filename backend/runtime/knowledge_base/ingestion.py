@@ -69,9 +69,13 @@ def _scope(port, actor, namespace):
         raise ScopeDenied()
 
 
+class InvalidEmbeddingOutput(InvalidInput):
+    """The embedding response did not match the requested shape or values."""
+
+
 def embedding_vectors(output, count, dimensions):
     if not isinstance(output, list) or len(output) != count:
-        raise InvalidInput()
+        raise InvalidEmbeddingOutput()
     vectors = []
     for values in output:
         if (
@@ -79,17 +83,17 @@ def embedding_vectors(output, count, dimensions):
             or len(values) != dimensions
             or any(type(value) not in {int, float} for value in values)
         ):
-            raise InvalidInput()
+            raise InvalidEmbeddingOutput()
         try:
             vector = tuple(float(value) for value in values)
         except OverflowError as exc:
-            raise InvalidInput() from exc
+            raise InvalidEmbeddingOutput() from exc
         if (
             not any(vector)
             or not all(math.isfinite(value) for value in vector)
             or not math.isfinite(sum(value * value for value in vector))
         ):
-            raise InvalidInput()
+            raise InvalidEmbeddingOutput()
         vectors.append(vector)
     return vectors
 

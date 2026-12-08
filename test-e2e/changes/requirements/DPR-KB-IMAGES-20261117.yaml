@@ -38,5 +38,5 @@ change:
     - test/backend/infrastructure/test_source_upload_composition.py
     - test/backend/app/test_agentos_prepared_knowledge.py::test_knowledge_alias_shape_is_rejected_before_storage_access
     - test/backend/app/test_agentos_prepared_knowledge.py::test_distinct_knowledge_catalog_aliases_keep_independent_sdk_configuration
-    - test/backend/app/test_data_process_app.py
-    - test/backend/services/test_data_process_service.py
+    - test/backend/app/test_knowledge_content_api.py
+    - test/backend/services/test_knowledge_content_service.py

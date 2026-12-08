@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from management.api.file.http import ObjectStreamingResponse
-from management.services.file.download import byte_chunks, open_preview, read_download
+from management.services.file.download import open_download, open_preview
 from contracts.conversation import CreateConversationShareRequest
 from contracts.errors.exceptions import FileTooLargeException, NotFoundException, UnsupportedFileTypeException, TokenExpiredError
 import logging
@@ -116,10 +116,10 @@ async def download_share_asset_endpoint(
     try:
         asset = get_share_asset_service(share_token, asset_id)
         object_name = asset["object_name"]
-        file_data, content_type = await read_download(object_name, http_request)
         download_filename = filename or asset.get("filename") or object_name.rsplit("/", 1)[-1]
-        return StreamingResponse(
-            byte_chunks(file_data),
+        stream, content_type = await open_download(object_name, http_request)
+        return ObjectStreamingResponse(
+            stream,
             media_type=content_type,
             headers={
                 "Content-Disposition": build_content_disposition_header(download_filename),

@@ -29,9 +29,14 @@ def _owner(owner_id):
 
 
 async def dispatch_once(workers, *, owner_id, stop):
+    count, _ = await _dispatch_page(workers, owner_id=owner_id, stop=stop, cursor=None)
+    return count
+
+
+async def _dispatch_page(workers, *, owner_id, stop, cursor):
     _owner(owner_id)
     if stop.is_set():
-        return 0
+        return 0, cursor
     context = OperationContext("knowledge-discovery-" + uuid4().hex, monotonic() + 10, cancelled=stop)
 
     def discover():
@@ -39,15 +44,15 @@ async def dispatch_once(workers, *, owner_id, stop):
         with knowledge_dispatch_ports(context=context) as records:
             return records.query(
                 DATASET, RecordQuery(order_by=(Sort("create_time"),)),
-                PageRequest(limit=100), context=context,
-            ).items
+                PageRequest(limit=100, cursor=cursor), context=context,
+            )
 
     try:
-        rows = await run_blocking(
+        page = await run_blocking(
             "knowledge-discovery", discover, lane="data-process", owner="runtime.knowledge_base",
         )
     except (ThreadCapacityExceeded, ThreadQueueTimedOut):
-        return 0
+        return 0, cursor
 
     async def process(row):
         actor = ServicePrincipal(row["user_id"], row["tenant_id"])
@@ -76,7 +81,7 @@ async def dispatch_once(workers, *, owner_id, stop):
             return 0
         return 1
 
-    return await dispatch_knowledge_batch(rows, process, stop=stop)
+    return await dispatch_knowledge_batch(page.items, process, stop=stop), page.next_cursor
 
 
 async def serve(workers, *, owner_id, stop, poll_seconds=1):
@@ -84,8 +89,9 @@ async def serve(workers, *, owner_id, stop, poll_seconds=1):
     if (type(poll_seconds) not in {int, float} or not math.isfinite(poll_seconds)
             or not 0.01 <= poll_seconds <= 30):
         raise InvalidInput()
+    cursor = None
     while not stop.is_set():
-        await dispatch_once(workers, owner_id=owner_id, stop=stop)
+        _, cursor = await _dispatch_page(workers, owner_id=owner_id, stop=stop, cursor=cursor)
         if not stop.is_set():
             await asyncio.sleep(poll_seconds)
 

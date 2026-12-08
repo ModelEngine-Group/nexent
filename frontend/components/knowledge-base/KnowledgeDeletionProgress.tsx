@@ -8,6 +8,7 @@ import { Alert } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { emitQuotaUsageChanged } from "@/lib/quotaEvents";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 
 export const KNOWLEDGE_DELETIONS_QUERY_KEY = ["knowledge-base-deletions"] as const;
@@ -30,6 +31,7 @@ export function KnowledgeDeletionProgress({ onCompleted }: { onCompleted: () => 
     previous.current = { tenant: user?.tenantId, actor: user?.id, active };
     if (earlier?.tenant === user?.tenantId && earlier?.actor === user?.id &&
         earlier?.active.some((id) => !active.includes(id))) {
+      emitQuotaUsageChanged();
       onCompleted();
     }
   }, [data, onCompleted, user?.id, user?.tenantId]);

@@ -681,13 +681,15 @@ DOCKER_PREPARE_DATA_BLOCK="$(awk '/^prepare_directory_and_data\(\)/,/^deploy_cor
     esac
   }
   prepare_core_service_deployment nexent-management nexent-runtime nexent-management nexent-mcp
-  assert_eq "$NEXENT_MANAGEMENT_IMAGE $NEXENT_RUNTIME_IMAGE $NEXENT_IMAGE" "${inspected[*]}" "preflight must inspect each Compose role image exactly once"
+  assert_eq "$NEXENT_MANAGEMENT_IMAGE $NEXENT_RUNTIME_IMAGE" "${inspected[*]}" "preflight must inspect each Compose role image exactly once"
   assert_eq "${inspected[*]}" "${pulled[*]}" "preflight must pull each missing role image before recreation"
 
   inspected=()
   pulled=()
   DEPLOYMENT_IMAGE_SOURCE=local-latest
   unset NEXENT_MANAGEMENT_IMAGE NEXENT_RUNTIME_IMAGE
+  DEPLOYMENT_SANDBOX_MODE=disabled
+  deployment_apply_image_source
   if prepare_core_service_deployment nexent-runtime 2>"$TMP_DIR/runtime-image-error"; then
     echo "FAIL: preflight accepted a missing local Runtime image" >&2
     exit 1

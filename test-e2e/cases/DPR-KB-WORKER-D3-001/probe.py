@@ -29,6 +29,7 @@ from contracts.agentos_knowledge import (
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeUpstreamError
 from contracts.knowledge_cleanse import KnowledgeCleanseRequest
+from contracts.knowledge_deletion import KnowledgeDeletionIntent
 from deletion_probe import prove_deletion
 from fastapi import FastAPI
 from management.api.knowledge_base.agentos_authorization import (
@@ -509,11 +510,16 @@ def main(run_id, *, dispatch_only=False):
                 captured = []
                 tool_resources = ToolResources()
                 tool_resources.observer = SimpleNamespace(add_message=lambda *event: captured.append(event))
-                sdk = tool_resources.create_local_tool(
-                    ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
-                               params={"index_names": ["kb-worker"], "search_mode": "accurate", "top_k": 3},
-                               metadata={"knowledge_searcher": RuntimeKnowledgeTool(resolved_tool),
-                                         "allowed_index_names": ["kb-worker"]}))
+                from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+
+                tool_config = ToolConfig(
+                    class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
+                    params={"index_names": ["kb-worker"], "search_mode": "accurate", "top_k": 3},
+                    metadata={"knowledge_searcher": RuntimeKnowledgeTool(resolved_tool),
+                              "allowed_index_names": ["kb-worker"]},
+                )
+                tool_config._knowledge_tool_class = KnowledgeBaseSearchTool
+                sdk = tool_resources.create_local_tool(tool_config)
                 rendered = await db(sdk.forward, "worker")
                 assert content.decode() in rendered and not hasattr(sdk, "vdb_core") and not hasattr(sdk, "embedding_model")
                 event, = [event for event in captured if event[1] == ProcessType.SEARCH_CONTENT]
@@ -553,6 +559,21 @@ def main(run_id, *, dispatch_only=False):
                 except ScopeDenied:
                     pass
                 evidence["authorized_tool_files"] = True
+                # Model a Management deletion reservation after source-only cleanup.
+                with engine.begin() as connection:
+                    file_table = KnowledgeFileLifecycle.__table__
+                    deletion = KnowledgeDeletionIntent(
+                        knowledge_id=request.knowledge_id, file_id=request.file_id,
+                        file_version=request.file_version, user_id=actor.user_id,
+                        index_name="kb-worker", filename="source.txt", scope="full",
+                    )
+                    connection.execute(file_table.update().where(
+                        file_table.c.file_id == request.file_id,
+                    ).values(
+                        status="DELETE_REQUESTED", stage="DELETE_ACCEPTED",
+                        source_space=None, source_key=None, source_revision=None, source_sha256=None,
+                        deletion_request=deletion.model_dump(mode="json"),
+                    ))
                 evidence.update(await prove_deletion(
                     api, actor, request, vectors, vector, workers, db, owned, calls,
                 ))
@@ -562,13 +583,17 @@ def main(run_id, *, dispatch_only=False):
                 )
                 task, = health_app.state.required_background_tasks
                 async with asyncio.timeout(15):
-                    await asyncio.wait({task}, return_when=asyncio.ALL_COMPLETED)
-                error = task.exception()
-                assert isinstance(error, RuntimeUpstreamError) and error.status_code == 403
+                    while True:
+                        if task.done():
+                            await task
+                            raise AssertionError("Dispatch stopped after file authorization was revoked")
+                        failed = await db(records.get, JOBS, rejected.job_id, context=context())
+                        if failed["status"] == "failed":
+                            break
+                        await asyncio.sleep(0.02)
                 async with httpx.AsyncClient(trust_env=False) as health:
-                    assert (await health.get(health_url + "/health/ready")).status_code == 503
+                    assert (await health.get(health_url + "/health/ready")).status_code == 200
                     assert (await health.get(health_url + "/health/live")).status_code == 200
-                failed = await db(records.get, JOBS, rejected.job_id, context=context())
                 assert (
                     failed["status"] == "failed"
                     and failed["writer_ended"]
@@ -596,7 +621,7 @@ def main(run_id, *, dispatch_only=False):
                     duplicate_no_invoke=True,
                     revocation_before_write=True,
                     lifespan_discovery=True,
-                    failed_readiness=True,
+                    ready_after_revocation=True,
                 )
             finally:
                 try:

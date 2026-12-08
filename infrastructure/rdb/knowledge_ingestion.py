@@ -289,6 +289,8 @@ def ingestion_catalog():
         "source_key",
         "source_revision",
         "source_sha256",
+        "source_upload_sha256",
+        "upload_owner_service",
         "ingestion_request",
         "deletion_request",
         "processing_attempt",

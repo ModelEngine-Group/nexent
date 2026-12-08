@@ -550,3 +550,67 @@ async def test_native_layout_is_frozen_at_admission_through_restart(setup):
     assert submitted.native_documents is True
     assert submitted.idempotency_key == s.value.idempotency_key
     s.client.upload_knowledge_file.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_queued_model_revision_change_fails_only_file_and_allows_explicit_retry(setup):
+    s = setup
+    await s.coordinator.admit(s.value, s.actor, context=context())
+    s.client.get_model.return_value.revision = "model-v2"
+    failed = await s.coordinator.advance(s.value.file_id, s.actor, context=context())
+    assert (failed["status"], failed["stage"], failed["error_code"]) == (
+        "FAILED", "FAILED", "INGESTION_EMBEDDING_MODEL_CHANGED",
+    )
+    s.cleanse.submit.assert_not_called()
+    retried = await s.coordinator.accept(s.value.file_id, s.actor, context=context())
+    assert retried["stage"] == "INGEST_ACCEPTED"
+    assert retried["processing_attempt"] == 2
+    assert retried["ingestion_request"]["embedding_model"]["revision"] == "model-v2"
+    s.cleanse.inspect.assert_not_called()
+
+@pytest.mark.asyncio
+async def test_model_change_after_cleanse_blocks_runtime_and_allows_explicit_retry(setup):
+    s = setup
+    await s.coordinator.admit(s.value, s.actor, context=context())
+    s.cleanse.submit.side_effect = lambda *args, **kwargs: s.child()
+    pending = await s.coordinator.advance(s.value.file_id, s.actor, context=context())
+    assert pending["stage"] == "CLEANSE_PENDING"
+
+    s.client.get_model.return_value.revision = "model-v2"
+    s.cleanse.inspect.side_effect = lambda *args, **kwargs: s.child(
+        "completed", artifact=s.value.source, execution_ended=True,
+        reconcile_required=False, artifact_ownership_known=True,
+    )
+    failed = await s.coordinator.advance(s.value.file_id, s.actor, context=context())
+    assert failed["error_code"] == "INGESTION_EMBEDDING_MODEL_CHANGED"
+    assert failed["cleanse_status"] == "completed"
+    assert failed["forward_task_id"] is None
+    s.client.upload_knowledge_file.assert_not_awaited()
+
+    retried = await s.coordinator.accept(s.value.file_id, s.actor, context=context())
+    assert retried["stage"] == "INGEST_ACCEPTED"
+    assert retried["processing_attempt"] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("preserve", [False, True])
+async def test_publication_records_source_cleanup_in_same_lifecycle_write(setup, preserve):
+    s = setup
+    s.update("cleanse_knowledge", preserve_source_file=preserve)
+    with s.engine.begin() as connection:
+        connection.execute(s.table.update().values(
+            object_name=s.value.source.key, bucket_name="nexent", storage_object_id=1,
+            upload_owner_service="management", source_upload_sha256=s.value.source.sha256,
+        ))
+    await s.coordinator.admit(s.value, s.actor, context=context())
+    s.cleanse.submit.side_effect = lambda *args, **kwargs: s.child("completed", artifact=s.value.source)
+    s.client.upload_knowledge_file.side_effect = lambda *args, **kwargs: s.runtime("completed")
+    result = await s.coordinator.advance(s.value.file_id, s.actor, context=context())
+    assert result["status"] == "COMPLETED" and result["runtime_status"] == "completed"
+    assert result["stage"] == ("COMPLETE" if preserve else "DELETE_ACCEPTED")
+    cleanup = s.row()["deletion_request"]
+    if preserve:
+        assert cleanup is None
+    else:
+        assert cleanup["scope"] == "source_only"
+        assert cleanup["source"] == s.value.source.model_dump(mode="json")
+        assert cleanup["file_version"] == s.value.file_version

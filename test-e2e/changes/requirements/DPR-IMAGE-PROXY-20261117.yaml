@@ -22,7 +22,7 @@ change:
     - Verify source selection, exact read-only ObjectStore and actor propagation.
     - Bound the whole generic request and close images, sessions and storage on failure without retry.
     - Preserve AIDP credential isolation and loopback raw bytes, and reject private filesystem paths.
-    reason: Existing UT proves AIDP/loopback and old delegation; replace retired-hop assertions with the actual new boundary. D3 adds real protocols rather than another D1 copy. It owns its uniquely labelled MinIO, HTTP sockets and managed pool; no shared preparation factories are required.
+    reason: Current selectors prove AIDP/loopback and the active read-only image boundary; the retired HTTP-hop selectors no longer apply. D3 adds real protocols rather than another D1 copy. It owns its uniquely labelled MinIO, HTTP sockets and managed pool; no shared preparation factories are required.
     test_selectors:
     - test/sdk/multi_modal/test_image_codec.py
     - test/backend/services/test_image_content.py
@@ -31,5 +31,3 @@ change:
     - test/backend/services/test_image_aidp.py
     - test/backend/app/test_image_app.py
     - test/backend/app/test_image_proxy_errors.py
-    - test/backend/app/test_data_process_app.py
-    - test/backend/services/test_data_process_service.py

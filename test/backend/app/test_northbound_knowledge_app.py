@@ -214,7 +214,10 @@ northbound_app_module._get_northbound_context = AsyncMock()
 sys.modules["management.services.permission.identity.northbound"] = northbound_app_module
 northbound_app_module.get_northbound_context = northbound_app_module._get_northbound_context
 
+from management.api.file.http import ObjectStreamingResponse
+
 file_management_app_module = types.ModuleType("management.api.file.http")
+file_management_app_module.ObjectStreamingResponse = ObjectStreamingResponse
 file_management_app_module.build_storage_proxy_url = MagicMock()
 file_management_app_module.build_content_disposition_header = MagicMock(
     return_value='attachment; filename="file.txt"'
@@ -812,8 +815,12 @@ class TestUploadAndDownload:
 
     def test_download_stream_sets_filename_headers(self, client, mock_northbound_context, monkeypatch):
         mock_northbound_context.return_value = ASSET_CTX
-        monkeypatch.setattr("management.api.northbound.read_download",
-                            AsyncMock(return_value=(b"hello", "text/plain")))
+
+        async def chunks():
+            yield b"hello"
+
+        monkeypatch.setattr("management.api.northbound.open_download",
+                            AsyncMock(return_value=(chunks(), "text/plain")))
 
         response = client.get(
             "/nb/v1/knowledge/file/download/docs/guide.txt", params={"download": "stream"}

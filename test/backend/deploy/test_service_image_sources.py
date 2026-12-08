@@ -33,6 +33,14 @@ def test_backend_images_package_shared_file_rotation(image):
     )
 
 
+def test_main_context_includes_tiktoken_cache_script():
+    directory = ROOT / "deploy/images/dockerfiles/main"
+    script = "deploy/images/cache_tiktoken.py"
+    assert (ROOT / script).is_file()
+    assert f"source={script}," in (directory / "Dockerfile").read_text(encoding="utf-8")
+    assert f"!{script}" in (directory / "Dockerfile.dockerignore").read_text(encoding="utf-8").splitlines()
+
+
 def test_backend_images_do_not_declare_ssh_key_volumes():
     dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
     instructions = [line.split(maxsplit=1) for line in dockerfile.replace("\\\n", " ").splitlines()]

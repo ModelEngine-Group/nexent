@@ -919,8 +919,9 @@ async def health_check(db_type: VectorDatabaseType = VectorDatabaseType.ELASTICS
     except (DeadlineExceeded, RuntimeServiceTimeoutError) as error:
         # Preserve the application's 500 envelope without re-logging a reported timeout.
         return JSONResponse(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, content={'message': str(error)})
-    except Exception as e:
-        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"{str(e)}")
+    except Exception:
+        logger.exception("Knowledge health check failed")
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Health check failed") from None
 
 
 @router.post("/{index_name}/chunks")

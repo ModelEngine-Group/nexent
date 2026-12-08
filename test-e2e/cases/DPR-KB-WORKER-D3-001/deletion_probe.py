@@ -4,7 +4,8 @@
 import asyncio
 from time import monotonic
 
-from contracts.agentos_knowledge import KnowledgeFileDelete, KnowledgeJobLookup
+from contracts.agentos_knowledge import KnowledgeJobLookup
+from contracts.knowledge_deletion import runtime_file_delete_request
 from nexent.storage.models import (
     Comparison,
     OperationContext,
@@ -35,10 +36,7 @@ async def prove_deletion(api, actor, request, vectors, original, workers, db, ow
         VectorRecord(VectorKey("kb-worker", "same-file-other-tenant"), (1.0, 0.5),
                      original.payload, generation=Revision("other-tenant")),
     ), context=context())
-    deleting = await api.delete(KnowledgeFileDelete(
-        **request.model_dump(include={"knowledge_id", "file_id", "file_version"}),
-        idempotency_key="physical-delete",
-    ), actor)
+    deleting = await api.delete(runtime_file_delete_request(request), actor)
     lookup = KnowledgeJobLookup(**deleting.model_dump(include={"knowledge_id", "file_id", "file_version", "job_id"}))
     async with asyncio.timeout(15):
         while True:

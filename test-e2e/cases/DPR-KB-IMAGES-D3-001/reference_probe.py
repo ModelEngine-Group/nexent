@@ -31,8 +31,8 @@ from fastapi import FastAPI
 from management.api.knowledge_base.agentos_authorization import (
     create_knowledge_authorization_router,
 )
-from nexent.core.agents.agent_model import ToolConfig
-from nexent.core.agents.nexent_agent import NexentAgent
+from nexent.core.agents.contracts.config import ToolConfig
+from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from nexent.core.concurrency import LanePolicy, ManagedTaskSpec, ThreadManager
 from nexent.core.concurrency.cancellation import RunCancellationScope
 from nexent.core.utils.observer import ProcessType
@@ -199,6 +199,10 @@ async def scenario(endpoint):
             "image_filterer": service,
         },
     )
+
+    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+
+    config._knowledge_tool_class = KnowledgeBaseSearchTool
 
     def exercise():
         tool = NexentAgent.create_local_tool(

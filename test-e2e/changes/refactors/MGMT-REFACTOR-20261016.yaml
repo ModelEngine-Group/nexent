@@ -104,7 +104,8 @@ change:
     - test/backend/app/test_cas_app.py
     - test/backend/app/test_cas_app_audit.py
     - test/backend/app/test_config_app.py
-    - test/backend/app/test_data_process_app.py
+    - test/backend/services/test_knowledge_cleanse_service.py
+    - test/backend/app/test_knowledge_content_api.py
     - test/backend/app/test_dify_app.py
     - test/backend/app/test_evaluation_annotation_app.py
     - test/backend/app/test_evaluation_delete_app.py
@@ -133,8 +134,9 @@ change:
     - test/backend/apps/test_memory_record_app.py
     - test/backend/consts/test_const_mcp_url.py
     - test/backend/consts/test_workbench_deployment_defaults.py
-    - test/backend/data_process/test_celery_prefork_coverage.py
-    - test/backend/data_process/test_utils.py
+    - test/backend/services/test_cleanse_worker.py
+    - test/backend/services/test_cleanse_lifespan.py
+    - test/backend/infrastructure/test_document_parser.py
     - test/backend/database/test_agent_db.py
     - test/backend/database/test_agent_knowledge_bindings.py
     - test/backend/database/test_agent_repository_db.py
@@ -193,7 +195,8 @@ change:
     - test/backend/services/test_api_key_service.py
     - test/backend/services/test_asset_owner_visibility.py
     - test/backend/services/test_audit_service.py
-    - test/backend/services/test_auto_summary_scheduler.py
+    - test/backend/services/test_knowledge_summary_dispatch.py
+    - test/backend/services/test_knowledge_summary_coordinator.py
     - test/backend/services/test_cas_service.py
     - test/backend/services/test_config_sync_service.py
     - test/backend/services/test_config_sync_service_voice.py
@@ -202,7 +205,8 @@ change:
     - test/backend/services/test_conversation_share_service.py
     - test/backend/services/test_conversation_workbench_service_coverage.py
     - test/backend/services/test_core_service_slimming.py
-    - test/backend/services/test_data_process_service.py
+    - test/backend/infrastructure/test_agentos_knowledge_client.py
+    - test/backend/services/test_knowledge_ingestion_dispatch.py
     - test/backend/services/test_datamate_service.py
     - test/backend/services/test_dify_service.py
     - test/backend/services/test_evaluation_maintenance.py
@@ -217,10 +221,13 @@ change:
     - test/backend/services/test_image_service.py
     - test/backend/services/test_ind_aidp_service.py
     - test/backend/services/test_invitation_service.py
-    - test/backend/services/test_knowledge_base_deletion_bindings.py
+    - test/backend/services/test_knowledge_base_deletion_authorization.py
+    - test/backend/services/test_knowledge_base_deletion_parent.py
     - test/backend/services/test_knowledge_base_deletion_preview.py
     - test/backend/services/test_knowledge_scope_service.py
-    - test/backend/services/test_knowledge_storage_service.py
+    - test/backend/infrastructure/test_ledger_records.py
+    - test/backend/services/test_storage_object_deletion.py
+    - test/backend/services/test_source_finalize_account.py
     - test/backend/services/test_mcp_container_service.py
     - test/backend/services/test_mcp_internal_tool_search.py
     - test/backend/services/test_mcp_management_service.py
@@ -256,7 +263,9 @@ change:
     - test/backend/services/test_official_agent_service.py
     - test/backend/services/test_official_agent_sync_service.py
     - test/backend/services/test_prompt_service.py
-    - test/backend/services/test_quota_service.py
+    - test/backend/services/test_platform_quota_read.py
+    - test/backend/services/test_upload_quota_read.py
+    - test/backend/services/test_quota_write.py
     - test/backend/services/test_ragflow_service.py
     - test/backend/services/test_redis_service.py
     - test/backend/services/test_remote_mcp_service.py
@@ -299,7 +308,8 @@ change:
     - test/backend/services/test_workbench_service_coverage.py
     - test/backend/services/test_workbench_skill_snapshot.py
     - test/backend/services/test_workspace_cleanup_service.py
-    - test/backend/test_data_process_service_entrypoint.py
+    - test/backend/deploy/test_backend_launchers.py
+    - test/backend/deploy/test_service_image_sources.py
     - test/backend/test_runtime_service.py
     - test/backend/utils/test_a2a_http_client.py
     - test/backend/utils/test_agent_stream_utils.py

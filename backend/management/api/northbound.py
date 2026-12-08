@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from management.services.file.download import byte_chunks, read_download
+from management.api.file.http import ObjectStreamingResponse
+from management.services.file.download import open_download, read_download
 
 """Northbound chat, knowledge and A2A HTTP routes."""
 
@@ -1097,26 +1098,21 @@ async def get_storage_file(
             result = await get_file_url_impl(object_name=object_name, expires=expires)
             return RedirectResponse(url=result["url"])
         if download == "stream":
-            file_data, content_type = await read_download(object_name, request)
-            logger.info(
-                "Streaming file: object_name=%s, content_type=%s",
-                object_name,
-                content_type,
-            )
-
             download_filename = filename
             if not download_filename:
                 download_filename = object_name.split("/")[-1] if "/" in object_name else object_name
 
             content_disposition = build_content_disposition_header(download_filename)
 
-            return StreamingResponse(
-                byte_chunks(file_data),
+            etag = f'"{object_name}"'
+            stream, content_type = await open_download(object_name, request)
+            return ObjectStreamingResponse(
+                stream,
                 media_type=content_type,
                 headers={
                     "Content-Disposition": content_disposition,
                     "Cache-Control": "public, max-age=3600",
-                    "ETag": f'"{object_name}"',
+                    "ETag": etag,
                 },
             )
         if download == "base64":

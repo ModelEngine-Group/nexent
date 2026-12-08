@@ -16,6 +16,7 @@ from nexent.core.agents.contracts.config import ToolConfig
 from runtime.knowledge_base.composition import default_service
 from runtime.knowledge_base.sdk_tool import RuntimeKnowledgeTool
 from runtime.knowledge_base.search import KnowledgeSearchService
+from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
 from runtime.knowledge_base.tool_search import KnowledgeToolSearch
 from runtime.knowledge_images import KnowledgeImageFilter
 
@@ -126,7 +127,7 @@ def _materialize_knowledge_search_tool(binding, actor, catalog_name):
                  for resource in grant.knowledge_bases] if grant is not None else []
     backend = KnowledgeToolSearch(KnowledgeSearchService(service.client, service.models), actor, resources,
                                   file_refs=binding.file_refs, native_documents=binding.native_documents)
-    return ToolConfig(
+    config = ToolConfig(
         class_name="KnowledgeBaseSearchTool", name=catalog_name, source="local", usage=binding.usage,
         **binding.description.model_dump(),
         params=binding.model_dump(include={"index_names", "top_k", "search_mode"}),
@@ -138,3 +139,5 @@ def _materialize_knowledge_search_tool(binding, actor, catalog_name):
                 ModelVersion(**reranker.model_dump()) if reranker is not None else None)),
         },
     )
+    config._knowledge_tool_class = KnowledgeBaseSearchTool
+    return config

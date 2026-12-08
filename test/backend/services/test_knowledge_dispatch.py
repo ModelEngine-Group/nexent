@@ -24,6 +24,7 @@ def cycle(mocker):
     ]
     records = Mock()
     records.query.return_value.items = rows
+    records.query.return_value.next_cursor = None
 
     @contextmanager
     def ports(*, context):
@@ -233,3 +234,21 @@ def test_data_process_lanes_are_bounded_and_separate_from_control_io():
         assert lanes["data-process"].max_workers == 4
         assert lanes["data-process"].max_queue_size == 16
         assert lanes["control-io"].max_workers == 16
+
+async def test_serve_reaches_following_page_when_first_page_is_denied(cycle):
+    stop = Event()
+    cycle.records.query.side_effect = [
+        SimpleNamespace(items=[cycle.rows[0]] * 100, next_cursor="later"),
+        SimpleNamespace(items=[cycle.rows[1]], next_cursor=None),
+    ]
+
+    async def process(lookup, actor, **kwargs):
+        if actor.tenant_id == "tenant-a":
+            raise RuntimeUpstreamError(403, b"", {})
+        stop.set()
+
+    cycle.worker.process.side_effect = process
+    await dispatch.serve(cycle.workers, owner_id="owner", stop=stop, poll_seconds=0.01)
+    assert [call.args[2].cursor for call in cycle.records.query.call_args_list] == [None, "later"]
+    assert cycle.worker.process.await_count == 101
+    assert cycle.worker.process.await_args.args[1].tenant_id == "tenant-b"

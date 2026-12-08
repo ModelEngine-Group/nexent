@@ -27,7 +27,7 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import OperationContext, Revision
 from runtime.knowledge_base.composition import knowledge_jobs, require_knowledge_grant
-from runtime.knowledge_base.ingestion import KnowledgeEmbeddingConnectionError, KnowledgeIngestor
+from runtime.knowledge_base.ingestion import InvalidEmbeddingOutput, KnowledgeEmbeddingConnectionError, KnowledgeIngestor
 from runtime.knowledge_base.jobs import job_state
 
 from infrastructure.knowledge_objects import bind_knowledge_image_objects
@@ -297,7 +297,7 @@ class KnowledgeUploadWorker:
                         type(close_error).__name__,
                     )
                 else:
-                    if recorded and ended and embedding_connection_failed:
+                    if recorded and ended and (embedding_connection_failed or isinstance(error, InvalidEmbeddingOutput)):
                         return await self._job(actor, grant, "inspect", lookup, context=cleanup)
             if failure is not error:
                 raise failure from error

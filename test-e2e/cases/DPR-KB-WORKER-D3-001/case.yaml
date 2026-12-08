@@ -35,7 +35,7 @@ case:
     expected: The covered version is physically absent and the job confirms cleanup; newer and other scope vectors remain, and no model is called for deletion or completed redelivery. A subsequent signed search returns no deleted or unpublished generation.
   - order: 6
     action: Revoke membership after the controlled embedding returns but before its vector checkpoint, then query the running health server.
-    expected: No new vector is written or version published; the failed attempt confirms writer closure without replaying the model. The dispatch task exits once, readiness returns 503 and liveness stays 200.
+    expected: No new vector is written or version published; the failed attempt confirms writer closure without replaying the model. The dispatch task keeps running; readiness and liveness both return 200.
   - order: 7
     action: Stop the server, drain managed workers, close ports and remove owned containers and anonymous volumes.
     expected: No owned resource remains; application data, unrelated indexes and real model providers were not accessed.
@@ -72,7 +72,7 @@ case:
     expected_results: [4]
     forbidden_side_effects: [1]
   - id: AC-04
-    description: Lifespan discovers fresh queued uploads and unstarted eligible deletes, owns shutdown and exposes dispatch termination through local readiness without retry or restart.
+    description: Lifespan discovers fresh queued uploads and unstarted eligible deletes, owns shutdown and stays ready after a file-specific authorization revocation, without retrying or restarting the failed attempt.
     steps: [2, 5, 6, 7]
     expected_results: [2, 4]
     forbidden_side_effects: [1]

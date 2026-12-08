@@ -21,6 +21,7 @@ from contracts.knowledge_cleanse import KnowledgeCleanseLookup
 from contracts.knowledge_ingestion import KnowledgeIngestionIntent
 from management.services.file.cleanse_authorization import KnowledgeCleanseAuthorization
 from management.services.knowledge_base.ingestion_journal import (
+    MODEL_CHANGED,
     IngestionJournal,
     IngestionPhaseChanged,
 )
@@ -37,6 +38,10 @@ from nexent.storage.models import OperationContext
 from infrastructure.knowledge_ingestion import knowledge_ingestion_ports
 
 logger = logging.getLogger(__name__)
+
+
+class IngestionModelChanged(Conflict):
+    """The pinned embedding model is no longer compatible with this intent."""
 
 
 class IngestionCancellation:
@@ -104,7 +109,7 @@ class IngestionCoordinator:
         )
         if knowledge["embedding_model_id"] != intent.embedding_model.model_id:
             raise Conflict()
-        return journal, row, intent
+        return journal, row, intent, knowledge
 
     def _load(self, file_id, actor, context, intent=None):
         context.remaining()
@@ -112,7 +117,7 @@ class IngestionCoordinator:
             records,
             resources,
         ):
-            _, row, value = self._validated(
+            _, row, value, _ = self._validated(
                 records, resources, file_id, actor, context, intent
             )
             return row, value
@@ -126,7 +131,7 @@ class IngestionCoordinator:
             journal = IngestionJournal(records)
             row = journal.record(file_id, context=context)
             if row["ingestion_request"] is not None and row['status'] != 'FAILED':
-                _, row, intent = self._validated(
+                _, row, intent, _ = self._validated(
                     records, resources, file_id, actor, context
                 )
                 if intent.chunking_strategy != strategy:
@@ -167,6 +172,8 @@ class IngestionCoordinator:
             return row, values, knowledge["embedding_model_id"], prior
 
     async def _prior_children(self, row, prior, actor, context):
+        if row["error_code"] == MODEL_CHANGED and row["cleanse_status"] is None:
+            return None, None
         cleanse = await self._blocking(
             'inspect-prior-cleanse', self.cleanse.inspect,
             KnowledgeCleanseLookup(**prior._reference(), job_id=row['process_task_id']),
@@ -186,7 +193,7 @@ class IngestionCoordinator:
             records,
             resources,
         ):
-            journal, row, _ = self._validated(
+            journal, row, _, knowledge = self._validated(
                 records,
                 resources,
                 previous["file_id"],
@@ -196,11 +203,14 @@ class IngestionCoordinator:
             )
             if row["version"] != previous["version"]:
                 raise IngestionPhaseChanged()
-            result = (
-                getattr(journal, method)(*args, row, context=context)
-                if method == "admit"
-                else (getattr(journal, method)(row, *args, context=context))
-            )
+            if method == "observe_runtime":
+                result = journal.observe_runtime(
+                    row, *args, context=context, preserve_source_file=knowledge.get("preserve_source_file"),
+                )
+            elif method == "admit":
+                result = journal.admit(*args, row, context=context)
+            else:
+                result = getattr(journal, method)(row, *args, context=context)
             # A reread after a successful CAS may already observe another participant's write.
             updated = result[0] if isinstance(result, tuple) else result
             if updated["version"] > row["version"] + 1:
@@ -221,7 +231,7 @@ class IngestionCoordinator:
             or model.model_type not in {"embedding", "multi_embedding"}
             or intent.extract_images and model.model_type != "multi_embedding"
         ):
-            raise Conflict()
+            raise IngestionModelChanged()
         return model
 
     async def admit(self, intent, actor, *, context=None):
@@ -306,9 +316,14 @@ class IngestionCoordinator:
                 and not await self.client.runtime_ready()
             ):
                 return row
-            await self._model(intent, actor, operation)
             stage = row["stage"]
             if stage == "INGEST_ACCEPTED":
+                try:
+                    await self._model(intent, actor, operation)
+                except IngestionModelChanged:
+                    return await self._blocking(
+                        "record-model-change", self._change, row, actor, operation, "fail_model_binding",
+                    )
                 if intent.parser_version != self.cleanse.parser_version:
                     raise Conflict()
                 row = await self._blocking(
@@ -376,6 +391,12 @@ class IngestionCoordinator:
                     operation,
                     "observe_cleanse",
                     child,
+                )
+            try:
+                await self._model(intent, actor, operation)
+            except IngestionModelChanged:
+                return await self._blocking(
+                    "record-model-change", self._change, row, actor, operation, "fail_model_binding", child,
                 )
             row, payload = await self._blocking(
                 "reserve-runtime",

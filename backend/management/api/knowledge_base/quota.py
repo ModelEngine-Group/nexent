@@ -274,19 +274,19 @@ async def get_platform_overview(
     except ScopeDenied as exc:
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN,
                             detail="This operation requires SU or ASSET_OWNER role") from exc
-    except (TimeoutError, DeadlineExceeded) as exc:
+    except (TimeoutError, DeadlineExceeded):
         return JSONResponse(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-                            content={"message": f"Error getting platform overview: {exc}"})
+                            content={"message": "Error getting platform overview: operation timed out"})
     except HTTPException:
         raise
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
-    except Exception as exc:
+    except Exception:
         logger.exception("Error getting platform overview")
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error getting platform overview: {exc!s}",
+            detail="Error getting platform overview",
         )
 
 

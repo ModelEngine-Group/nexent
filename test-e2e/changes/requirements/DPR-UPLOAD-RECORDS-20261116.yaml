@@ -28,7 +28,7 @@ change:
     reason: Existing storage-ledger DAL mocks do not exercise two logical datasets in one actual adapter transaction. Existing D3 adds real PostgreSQL proof; a duplicate formal D1 is unnecessary.
     test_selectors:
     - test/backend/infrastructure/test_upload_records.py
-    - test/backend/database/test_knowledge_storage_object_db.py
+    - test/backend/infrastructure/test_ledger_records.py
   notes: >-
     Responsibility inherits the existing Feature routing. The D3 continues its declared self-contained
     PostgreSQL/Redis/MinIO preparation and owned container/volume cleanup on success or failure.

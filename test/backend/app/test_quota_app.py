@@ -476,12 +476,14 @@ class TestQuotaEndpointErrors:
         assert not [record for record in caplog.records if record.levelname == "ERROR" and record.name == quota_app.logger.name]
 
 
-    def test_platform_overview_maps_service_error(self, client, mock_auth_su, mock_platform_static):
-        mock_platform_static["get_platform_overview"].side_effect = RuntimeError("overview failed")
+    @pytest.mark.parametrize("failure", [RuntimeError("private upstream failure"), TimeoutError("private timeout")])
+    def test_platform_overview_maps_service_error(self, client, mock_auth_su, mock_platform_static, failure):
+        mock_platform_static["get_platform_overview"].side_effect = failure
         response = client.get("/api/platform/quota/overview")
 
         assert response.status_code == 500
-        assert "overview failed" in response.json()["message"]
+        assert "Error getting platform overview" in response.text
+        assert str(failure) not in response.text
 
 
 # ═══════════════════════════════════════════════════════════════════════

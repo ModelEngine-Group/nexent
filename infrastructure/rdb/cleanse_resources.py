@@ -53,7 +53,7 @@ TABLES = {
 }
 FIELDS = {
     "cleanse_files": "file_id tenant_id knowledge_id original_filename status stage source_generation source_space source_key source_revision source_sha256 bucket_name object_name local_source_path file_size uploaded_at create_time update_time created_by updated_by deletion_request delete_flag",
-    "cleanse_knowledge": "knowledge_id tenant_id index_name embedding_model_id created_by group_ids ingroup_permission knowledge_sources deletion_request delete_flag",
+    "cleanse_knowledge": "knowledge_id tenant_id index_name embedding_model_id created_by group_ids ingroup_permission knowledge_sources preserve_source_file deletion_request delete_flag",
     "cleanse_memberships": "user_tenant_id user_id tenant_id delete_flag",
     "cleanse_accounts": "account_id tenant_id user_id user_roles delete_flag",
     "cleanse_group_memberships": "group_user_id tenant_id user_id group_id delete_flag",
@@ -83,6 +83,8 @@ def bind_cleanse_resources(scope, engine):
                 field,
                 "integer"
                 if field in INTEGER_FIELDS
+                else "boolean"
+                if field == "preserve_source_file"
                 else "array"
                 if field == "user_roles"
                 else "object"
