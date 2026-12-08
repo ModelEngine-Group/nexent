@@ -3,32 +3,34 @@
 "use client";
 
 import { Badge, Button } from "antd";
+import type { ButtonProps } from "antd";
 import { FilterOutlined } from "@ant-design/icons";
+import type { RefAttributes } from "react";
 
-interface TagFilterTriggerButtonProps {
+type TagFilterTriggerButtonProps = ButtonProps & {
   /** Total number of selected tag values across all predicates. */
   selectedCount: number;
   /** Popover open state, mirrored to aria-expanded for assistive tech. */
   open: boolean;
   /** Localized button label. */
   label: string;
-  className?: string;
-  onClick?: React.MouseEventHandler<HTMLElement>;
-  onKeyDown?: React.KeyboardEventHandler<HTMLButtonElement>;
-}
+} & RefAttributes<HTMLButtonElement>;
 
 /**
  * Shared trigger button for grouped tag filter popovers. Turns primary while
  * predicates are active and renders the selected value count as an inverted
  * badge, matching the assignment modal's badge styling.
+ *
+ * Must stay props-transparent: Popover clones its child and injects the
+ * anchoring ref plus trigger event handlers, so every unrecognized prop is
+ * forwarded to the underlying Button untouched.
  */
 export default function TagFilterTriggerButton({
   selectedCount,
   open,
   label,
   className,
-  onClick,
-  onKeyDown,
+  ...rest
 }: TagFilterTriggerButtonProps) {
   return (
     <Button
@@ -36,8 +38,7 @@ export default function TagFilterTriggerButton({
       icon={<FilterOutlined aria-hidden />}
       aria-expanded={open}
       type={selectedCount > 0 ? "primary" : "default"}
-      onClick={onClick}
-      onKeyDown={onKeyDown}
+      {...rest}
     >
       {label}
       {selectedCount > 0 && (
