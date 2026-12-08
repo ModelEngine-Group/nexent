@@ -22,6 +22,7 @@ interface TextRun {
   text: string;
   tableHeader?: string;
   tableRows?: number;
+  fenced?: boolean;
   plain?: boolean;
 }
 
@@ -33,14 +34,79 @@ function isDelimiter(line: string) {
     .every((cell) => /^:?-+:?$/.test(cell.trim()));
 }
 
+// A list item continues at its content indent. A block quote repeats its marker.
+// Leaving either container also terminates a fence without an explicit closer.
+type Container = number | ">";
+const quotePrefix = /^ {0,3}> ?/;
+const listPrefix = /^ {0,3}(?:[-+*]|\d{1,9}[.)])( {1,4}(?! )| |(?=[\r\n]|$))/;
+
+function containerLine(line: string, containers: Container[]) {
+  // CommonMark measures container indentation in four-column tab stops.
+  if (line.includes("\t")) {
+    line = line.replace(/^[\t >+*\d.)-]+/, (prefix) =>
+      prefix
+        .split("\t")
+        .reduce(
+          (left, right) => left + " ".repeat(4 - (left.length % 4)) + right
+        )
+    );
+  }
+  let depth = 0;
+  for (const container of containers) {
+    if (container === ">") {
+      const quote = quotePrefix.exec(line);
+      if (!quote) break;
+      line = line.slice(quote[0].length);
+    } else {
+      if (!line.startsWith(" ".repeat(container)) && /[^ \t\r\n]/.test(line))
+        break;
+      line = line.slice(container);
+    }
+    depth++;
+  }
+  return { line, depth };
+}
+
+function* fencedBlocks(lines: string[]) {
+  const containers: Container[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const current = containerLine(lines[i], containers);
+    let line = current.line;
+    containers.length = current.depth;
+    let prefix;
+    while ((prefix = quotePrefix.exec(line) ?? listPrefix.exec(line))) {
+      const [marker, listPadding] = prefix;
+      if (listPadding === undefined) containers.push(">");
+      else containers.push(listPadding ? marker.length : marker.length + 1);
+      line = line.slice(marker.length);
+    }
+    const opening = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/.exec(line);
+    if (!opening || (opening[1][0] === "`" && opening[2].includes("`")))
+      continue;
+    const start = i;
+    while (i + 1 < lines.length) {
+      const next = containerLine(lines[i + 1], containers);
+      if (next.depth !== containers.length) break;
+      i++;
+      const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*(?:\r\n|\r|\n)?$/.exec(
+        next.line
+      );
+      if (closing?.[1].startsWith(opening[1])) break;
+    }
+    yield { start, end: i };
+  }
+}
+
 // All table rows except the last line of an open field have a known end.
 // A repeated header on a display-page boundary keeps its continuation a GFM table.
 function* markdownRuns(text: string, complete: boolean): Generator<TextRun> {
-  if (!text.includes("|")) {
+  const hasPipes = text.includes("|");
+  const hasFence = text.includes("```") || text.includes("~~~");
+  if (!hasPipes && !hasFence) {
     yield { text };
     return;
   }
-  if (!/[\n\r]/.test(text) && text.includes("\\n")) {
+  if (hasPipes && !/[\n\r]/.test(text) && text.includes("\\n")) {
     // Huge historical tables must not run the full GFM parser on every
     // accumulated prefix. Explicit, consistently framed rows can be paged
     // first; the normal Markdown renderer parses only the selected page.
@@ -76,19 +142,20 @@ function* markdownRuns(text: string, complete: boolean): Generator<TextRun> {
   const lines = text.match(/[^\n\r]*(?:\r\n|\n|\r)|[^\n\r]+$/g) ?? [];
   const ended = (index: number) =>
     complete || index < lines.length - 1 || /[\r\n]$/.test(lines[index]);
+  const fences = hasFence ? fencedBlocks(lines) : undefined;
+  let fence = fences?.next().value;
   let header = "";
-  let fence = "";
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (marker) {
-      if (!fence) fence = marker;
-      else if (marker.startsWith(fence)) fence = "";
+    if (fence && fence.start === i) {
+      yield { text: lines.slice(i, fence.end + 1).join(""), fenced: true };
+      i = fence.end;
+      fence = fences?.next().value;
       header = "";
+      continue;
     }
     if (!line.trim() || /^ {0,3}#{1,6}\s/.test(line)) header = "";
     if (
-      !fence &&
       !header &&
       line.includes("|") &&
       i + 1 < lines.length &&
@@ -107,7 +174,7 @@ function* markdownRuns(text: string, complete: boolean): Generator<TextRun> {
     } else if (header) {
       if (!ended(i) && line.length + header.length <= MODEL_PAGE_TEXT) return;
       yield { text: line, tableHeader: header, tableRows: 1 };
-    } else if (ended(i) || fence || !line.trimStart().startsWith("|")) {
+    } else if (ended(i) || !line.trimStart().startsWith("|")) {
       yield { text: line };
     }
   }
@@ -144,30 +211,31 @@ export function previewPages(rows: Iterable<SourceRow>): PreviewRow[][] {
         : [{ text }];
     for (const run of runs) {
       let position = 0;
-      const wholeRow =
-        run.tableRows &&
+      const keepTogether = run.fenced || run.tableRows;
+      const fitsPage =
+        keepTogether &&
         run.text.length +
           (run.tableHeader?.length ?? 0) +
           source.label.length <=
           MODEL_PAGE_TEXT;
-      // Rows that cannot fit on any page are shown as literal text slices.
-      // A cut through a large cell must never create a new Markdown row.
+      // Each page renders Markdown independently. Keep complete blocks together
+      // and render oversized fences or table rows literally across pages.
       const kind =
-        run.plain || (run.tableRows && !wholeRow) ? "plain" : source.kind;
+        run.plain || (keepTogether && !fitsPage) ? "plain" : source.kind;
       if (cell && cell.kind !== kind) newPage();
       do {
         const rowCost = run.tableRows ?? (cell ? 0 : 1);
         const labelCost = cell ? 0 : source.label.length;
         if (
           count + rowCost > MODEL_PAGE_ROWS ||
-          units + labelCost + (wholeRow ? run.text.length : 2) > MODEL_PAGE_TEXT
+          units + labelCost + (fitsPage ? run.text.length : 2) > MODEL_PAGE_TEXT
         )
           newPage();
         if (!cell) {
           cell = { ...source, text: "", kind };
           page.push(cell);
           units += cell.label.length;
-          if (run.tableHeader && wholeRow) {
+          if (run.tableHeader && fitsPage) {
             cell.text = run.tableHeader;
             units += run.tableHeader.length;
             count++;

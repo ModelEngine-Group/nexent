@@ -319,6 +319,102 @@ it("continues a Markdown table on its next page and preserves that page when the
   expect(content.mock.calls.map((call) => call[2])).toEqual([0, chunkSize]);
 });
 
+it("moves a short fenced code block intact to the next preview page", async () => {
+  const code = "const first = 1;\nconst second = 2;";
+  const markdown = ["x".repeat(128 * 1024 - 40), "", "```ts", code, "```"].join(
+    "\n"
+  );
+  render(modelBody("output", body(JSON.stringify({ content: markdown }))));
+  const table = () => screen.getByRole("table", { name: "trajectory.output" });
+  expect(table().querySelector("pre code")).toBeNull();
+  await userEvent.click(
+    screen.getByRole("button", { name: "trajectory.nextTablePage" })
+  );
+  const block = table().querySelector("pre code");
+  expect(block).toBeVisible();
+  expect(block).toHaveClass("language-ts");
+  expect(block?.textContent).toBe(code + "\n");
+});
+
+it.each(["`", "~"])(
+  "keeps a long %s fence literal across pages and resumes Markdown after the closing fence",
+  async (marker) => {
+    const user = userEvent.setup();
+    const fence = marker.repeat(4);
+    const literal = [
+      "# Literal heading",
+      "**literal emphasis**",
+      ...(marker === "~" ? ["", "| Example |", "| --- |", "| data |"] : []),
+      marker.repeat(3),
+      fence + " not a closer",
+      "still code",
+    ].join("\n");
+    const markdown = [
+      fence + "text",
+      "x".repeat(128 * 1024),
+      literal,
+      fence,
+      "",
+      "# After code",
+    ].join("\n");
+    const source = JSON.stringify({ content: markdown });
+    render(modelBody("output", body(source)));
+    await user.click(
+      screen.getByRole("button", { name: "trajectory.nextTablePage" })
+    );
+    const table = screen.getByRole("table", { name: "trajectory.output" });
+    expect(table.textContent).toContain(literal);
+    expect(table.querySelector("strong, td table")).toBeNull();
+    expect(
+      within(table).queryByRole("heading", { name: "Literal heading" })
+    ).toBeNull();
+    if (!screen.queryByRole("heading", { name: "After code" })) {
+      await user.click(
+        screen.getByRole("button", { name: "trajectory.nextTablePage" })
+      );
+    }
+    expect(screen.getByRole("heading", { name: "After code" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "trajectory.copy" }));
+    expect(await navigator.clipboard.readText()).toBe(source);
+    expect(content).not.toHaveBeenCalled();
+  }
+);
+
+it.each([
+  { container: "quote", opening: "> ~~~", prefix: "> ", closing: [] },
+  { container: "list", opening: "- ~~~", prefix: "  ", closing: ["  ~~~"] },
+  {
+    container: "tab-indented list",
+    opening: "10.\t~~~",
+    prefix: "\t",
+    closing: [],
+  },
+])(
+  "preserves a paged fence in a $container",
+  async ({ opening, prefix, closing }) => {
+    const markdown = [
+      opening,
+      prefix + "x".repeat(128 * 1024),
+      prefix + "# Literal",
+      ...closing,
+      "# Outside",
+    ].join("\n");
+    render(modelBody("output", body(JSON.stringify({ content: markdown }))));
+    const next = () =>
+      screen.getByRole("button", { name: "trajectory.nextTablePage" });
+    await userEvent.click(next());
+    expect(screen.queryByRole("heading", { name: "Literal" })).toBeNull();
+    expect(
+      screen.getByRole("table", { name: "trajectory.output" })
+    ).toHaveTextContent("# Literal");
+    if (!screen.queryByRole("heading", { name: "Outside" }))
+      await userEvent.click(next());
+    const outside = screen.getByRole("heading", { name: "Outside" });
+    expect(outside).toBeVisible();
+    expect(outside.closest("blockquote, li")).toBeNull();
+  }
+);
+
 it("clears an invalidated prefix and restarts an authorized retry at byte zero", async () => {
   const doc = archive(
     JSON.stringify({ content: "Protected text\n\n" + "x".repeat(chunkSize) })

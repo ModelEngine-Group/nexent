@@ -8,6 +8,7 @@ timeout_seconds: 120
 acceptance_bindings:
   AC-01: [CHAT-TRAJECTORY-PROGRESSIVE-TABLE-D4-001]
   AC-02: [CHAT-TRAJECTORY-PROGRESSIVE-TABLE-D4-001]
+  AC-03: [CHAT-TRAJECTORY-PROGRESSIVE-TABLE-D4-001]
 preparation:
   families: []
   anchors: false

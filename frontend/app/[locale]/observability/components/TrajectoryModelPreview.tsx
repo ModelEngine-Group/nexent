@@ -23,6 +23,10 @@ export function TrajectoryModelPreview({
         <>
           {row.kind === "markdown" ? (
             <TrajectoryModelText text={row.text} />
+          ) : row.kind === "plain" ? (
+            <pre className="whitespace-pre-wrap">
+              <code>{row.text}</code>
+            </pre>
           ) : (
             <code>{row.text}</code>
           )}

@@ -23,9 +23,13 @@ case:
   - order: 2
     action: 点击输出区的继续加载按钮。
     expected: 输出按服务端偏移读取下一块，跨块数据行补齐，原数据行只出现一次。
+  - order: 3
+    action: 继续读取含长代码围栏的输出，翻到后续预览页，查看围栏内外的标题，再返回首页。
+    expected: 围栏内的标题标记保留为字面代码，闭合后的真实标题恢复标题语义；返回首页仍可见原表。
   expected_results:
   - 输入和输出各读取一个 64 KiB 分块即可在首屏查看有效内容，页面明确提示部分内容。
   - 续读后用户可在原表中同时看到先前及新增数据行，各显示一次。
+  - 已读内容翻页时，代码行保留原有标记并且不会生成标题；围栏外的标题可以按标题角色定位。
   forbidden_side_effects:
   - 不触发持久化写入，首屏后不自动读取剩余块，续读输出不增加输入区请求。
   actor: 可观测中心管理员
@@ -43,4 +47,9 @@ case:
     description: 按需续读展示完整的跨块数据行，已显示行不重复，其他正文不额外发请求。
     steps: [2]
     expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: 代码围栏跨越展示页时，后页仍保留代码字面内容并正确解析闭合围栏后的 Markdown，翻页不读新块。
+    steps: [3]
+    expected_results: [3]
     forbidden_side_effects: [1]

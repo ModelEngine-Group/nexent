@@ -15,6 +15,14 @@ journey(
     const input = JSON.stringify({
       messages: [{ role: "user", content: "首屏输入\n" + padding }],
     });
+    const fencedOutput = [
+      "~~~text",
+      ("a".repeat(1024) + "\n").repeat(140),
+      "# Literal heading",
+      "~~~",
+      "# Published heading",
+      "",
+    ].join("\n");
     const output = (indent: number) =>
       " ".repeat(indent) +
       JSON.stringify({
@@ -23,6 +31,8 @@ journey(
             message: {
               content:
                 "| Item | State |\n| --- | --- |\n| Visible | ready |\n| Continued | complete |\n\n" +
+                fencedOutput +
+                "\n" +
                 padding,
             },
           },
@@ -109,8 +119,9 @@ journey(
         ).toBe("| Con");
       },
     );
-    const [first, more] = contract.expectedIds("steps");
-    const [firstResult, moreResult] = contract.expectedIds("assertions");
+    const [first, more, paginate] = contract.expectedIds("steps");
+    const [firstResult, moreResult, pageResult] =
+      contract.expectedIds("assertions");
     await contract.step(first, async () => {
       await records
         .getByRole("button", { name: "Friday", exact: true })
@@ -154,6 +165,48 @@ journey(
       await expect(visible).toHaveCount(1);
       await expect(continued).toHaveCount(1);
       expect(reads).toEqual({ input: [0], output: [0, bodyChunkBytes] });
+      expect(state.writes).toEqual([]);
+    });
+    await contract.step(paginate, async () => {
+      const load = result.getByRole("button", { name: /继续加载/ });
+      const next = result.getByRole("button", { name: "下一页" });
+      const previous = result.getByRole("button", { name: "上一页" });
+      for (const offset of [2 * bodyChunkBytes, 3 * bodyChunkBytes]) {
+        if (!(await load.isVisible())) await next.click();
+        await load.click();
+        await expect.poll(() => reads.output.at(-1)).toBe(offset);
+      }
+      const literalHeading = result.getByRole("heading", {
+        name: "Literal heading",
+      });
+      const published = result.getByRole("heading", {
+        name: "Published heading",
+      });
+      const code = result
+        .locator("pre code")
+        .filter({ hasText: "# Literal heading" });
+      // The continued code and following Markdown may occupy separate display pages.
+      while (await previous.isEnabled()) await previous.click();
+      await expect(visible).toBeVisible();
+      await next.click();
+      let sawCode = false;
+      do {
+        await expect(literalHeading).toHaveCount(0);
+        if (await code.isVisible()) sawCode = true;
+        if (await published.isVisible()) break;
+        if (!(await next.isEnabled())) break;
+        await next.click();
+      } while (true);
+      expect(sawCode).toBe(true);
+      await expect(published).toBeVisible();
+      while (await previous.isEnabled()) await previous.click();
+      await expect(visible).toBeVisible();
+    });
+    await contract.assertion(pageResult, async () => {
+      expect(reads).toEqual({
+        input: [0],
+        output: [0, bodyChunkBytes, 2 * bodyChunkBytes, 3 * bodyChunkBytes],
+      });
       expect(state.writes).toEqual([]);
     });
   },
