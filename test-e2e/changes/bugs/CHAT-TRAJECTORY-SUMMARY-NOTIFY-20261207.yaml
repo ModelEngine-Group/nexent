@@ -1,0 +1,47 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-SUMMARY-NOTIFY-20261207
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-SUMMARY-NOTIFY-20261207
+  title: Wake Ops summary projection when Runtime publishes an archive
+  description: Add a best-effort Redis wakeup after durable publication and keep periodic reconciliation.
+  observed_behavior: A published archive was readable while the PostgreSQL list row remained unarchived for 51.58 seconds until the next Ops scan.
+  expected_behavior: Ops prioritizes the notified execution and uses periodic reconciliation when delivery or projection fails. The next manual list refresh reads the latest committed summary.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: Existing list and archive cases do not exercise the Runtime-to-Ops notification over Redis or the summary latency before the next scan.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-QUERY-D2-001]
+    added: [CHAT-TRAJECTORY-SUMMARY-NOTIFY-D3-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Send the execution ID only after the file and manifest commit and leave the publication intact on notification failure.
+    - Validate and bound messages, coalesce duplicates, recover from Redis errors, and keep scanning after a targeted projection fails.
+    - Project only the published target and preserve file version and cleanup guards.
+    reason: The existing store, summary worker and projection suites cover local failure and reconciliation. The D3 case verifies the Redis and PostgreSQL boundaries and timing.
+    test_selectors:
+    - test/backend/utils/test_trajectory_store_failures.py::test_notification_failure_does_not_change_durable_publication
+    - test/backend/utils/test_trajectory_notifications.py::test_publish_and_decode_only_carry_archive_identity
+    - test/backend/utils/test_trajectory_notifications.py::test_invalid_notifications_are_discarded
+    - test/backend/utils/test_trajectory_notifications.py::test_subscription_bounds_polling_and_closes_on_disconnect
+    - test/backend/services/trajectory/test_statistics_refresh.py::test_summary_queue_limit_coalesces_by_run
+    - test/backend/services/trajectory/test_statistics_refresh.py::test_summary_prioritizes_notifications_and_scans_after_targeted_failure
+    - test/backend/services/trajectory/test_summary_projection.py::test_targeted_projection_bypasses_oversized_earlier_run
+    - test/backend/services/trajectory/test_summary_projection.py::test_targeted_projection_ignores_unknown_or_unpublished_execution
+    - test/backend/services/trajectory/test_summary_projection.py::test_scan_does_not_publish_metrics_from_an_unpublished_snapshot
+    - test/backend/services/trajectory/test_summary_lifecycle.py::test_delayed_parser_cannot_republish_after_file_cleanup
+  notes: >-
+    See section 3.5 of nexent-doc/docs/Developing/chat-local-file-trajectory/design.md.
+    Observability owns the D3 case. The case owns its Redis channel, temporary
+    PostgreSQL schema, archive root and worker lifetime. Query D2 remains a regression
+    for the current HTTP contract and does not prove cross-process notifications.

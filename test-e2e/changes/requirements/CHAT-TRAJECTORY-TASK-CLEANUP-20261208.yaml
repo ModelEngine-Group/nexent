@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-TASK-CLEANUP-20261208
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-TASK-CLEANUP-20261208
+  title: 仅由主动或定时清理任务回收轨迹
+  description: 删除会话继续撤权并软删业务摘要。巡检、业务数据库缺少会话、查询、导出及摘要补偿均保留归档。以任务的当前保留天数和范围选取终态归档，提交清理标记后拒绝正文读取。
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-QUERY-D2-001, CHAT-TRAJECTORY-TRACE-LOOKUP-D2-001, CHAT-TRAJECTORY-RETENTION-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 单个和批量删除的成功、失败均不清理归档。没有对应会话的启动巡检、过期读取及补偿、导出均保留文件和标记。
+    - 定时及手动任务使用当前截止时间和原有授权范围，保留活跃执行，重复清理保持幂等。
+    reason: 传统单测覆盖生命周期与保留策略分支；D2补充真实HTTP正文及引用验证，D5补充实际文件锁、重启、事务与跨租户定时清理证据。
+    test_selectors:
+    - test/backend/services/test_conversation_trajectory_cleanup.py
+    - test/backend/services/trajectory/test_query_stability.py
+    - test/backend/services/trajectory/test_conversation_view.py
+    - test/backend/services/trajectory/test_exchange.py
+    - test/backend/services/trajectory/test_cleanup.py
+    - test/backend/utils/test_trajectory_conversation_cleanup.py
+    - test/backend/utils/test_trajectory_cleanup_schedule.py
+    - test/backend/utils/test_trajectory_runtime.py
+    - test/backend/utils/test_trajectory_file_store.py
+  notes: >-
+    责任域为可观测性。沿用D2的独占HTTP客户端、临时目录及受管线程边界。TRACE-LOOKUP与RETENTION的数据库场景创建、校验、回收带所有权标记的临时数据库。
+    RETENTION-D5的历史完整附件、聊天导航及多批错误处理验收仍待补齐，其固定脚本只提供对应断言的执行证据。

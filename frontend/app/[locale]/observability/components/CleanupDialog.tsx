@@ -3,6 +3,7 @@
 import { Alert, InputNumber, Button, Modal } from "antd";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { MAX_TRAJECTORY_CLEANUP_DAYS } from "@/const/trajectory";
 import { useTrajectoryCleanup } from "@/hooks/trajectory/useTrajectoryCleanup";
 import { formatMetric, formatTraceTime } from "@/lib/trajectory";
 import { TrajectoryError } from "./TrajectoryFeedback";
@@ -21,6 +22,9 @@ export function CleanupDialog({
   selectTenant?: boolean;
 }) {
   const { t } = useTranslation();
+  const daysLabel = t("trajectory.beforeDays", {
+    maxDays: MAX_TRAJECTORY_CLEANUP_DAYS,
+  });
   const [days, setDays] = useState<number | null>(30);
   const [tenant, setTenant] = useState<DirectoryOption>();
   const target = selectTenant ? tenant?.id : tenantId;
@@ -33,7 +37,7 @@ export function CleanupDialog({
     days != null &&
     Number.isInteger(days) &&
     days >= 1 &&
-    days <= 30 &&
+    days <= MAX_TRAJECTORY_CLEANUP_DAYS &&
     (!selectTenant || !!target);
   const tenantLocked = cleanup.running || !!cleanup.result || !!cleanup.error;
   const partial =
@@ -101,11 +105,11 @@ export function CleanupDialog({
           </div>
         )}
         <label>
-          {t("trajectory.beforeDays")}{" "}
+          {daysLabel}{" "}
           <InputNumber
-            aria-label={t("trajectory.beforeDays")}
+            aria-label={daysLabel}
             min={1}
-            max={30}
+            max={MAX_TRAJECTORY_CLEANUP_DAYS}
             precision={0}
             value={days}
             disabled={cleanup.running || !!cleanup.error}

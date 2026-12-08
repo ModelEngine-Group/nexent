@@ -110,9 +110,6 @@ async def runtime_lifespan(_app):
         if _app is not None:
             _app.state.configuration_runtime = configuration_runtime
         if local_trajectory_processor is not None:
-            from infrastructure.trace.trajectory_runtime import conversation_deleted
-
-            local_trajectory_processor.deleted_conversation_check = conversation_deleted
             local_trajectory_processor.start(
                 runtime_thread_manager,
                 ManagedThreadSpec(
