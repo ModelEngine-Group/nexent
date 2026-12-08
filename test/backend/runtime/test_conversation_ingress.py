@@ -94,7 +94,9 @@ async def test_runtime_admits_locally_and_streams_with_existing_public_format(se
 @pytest.mark.asyncio
 async def test_runtime_retry_stages_original_user_and_returns_its_message_headers(services, mocker):
     request = AgentRequest(query="hello", agent_id=7, conversation_id=42, retry_user_message_id=23, retry_message_index=0)
-    payload = CompatibilityConversationRun(request=request.model_dump(mode="json"), claimed_run_id=REFERENCE.run_id)
+    payload = CompatibilityConversationRun(
+        request=request.model_dump(mode="json"), claimed_run_id=REFERENCE.run_id, metrics_started_ns=12345,
+    )
     saved_user = SavedUserTurn(23, 0, "CHAT")
 
     async def inline(_task, fn, *args, **kwargs):
@@ -117,6 +119,8 @@ async def test_runtime_retry_stages_original_user_and_returns_its_message_header
     assert compile_turn.call_args.kwargs["saved_user"] is saved_user
     assert compile_turn.call_args.kwargs["boundary"] == 0
     assert stage.call_args.args[4] == 0
+    assert stage.call_args.args[5]["metrics_started_ns"] == 12345
+    assert payload.model_dump()["metrics_started_ns"] == 12345
     assert stage.call_args.kwargs["saved_user"] is saved_user and stage.call_args.kwargs["retry_user"] is True
 
     response = await conversation_ingress.open_staged_conversation(staged, ACTOR)

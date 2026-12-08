@@ -178,7 +178,8 @@ def test_legacy_current_boundary_is_saved_only_after_parent_completion(history_d
 
 
 @pytest.mark.asyncio
-async def test_runtime_commits_terminal_output_once_and_reuses_receipt(history_db, mocker):
+@pytest.mark.parametrize("metrics_status", ["valid", "invalid", "absent"])
+async def test_runtime_commits_terminal_output_once_and_reuses_receipt(history_db, mocker, metrics_status):
     from datetime import datetime, timezone
 
     from starlette.responses import StreamingResponse
@@ -192,17 +193,17 @@ async def test_runtime_commits_terminal_output_once_and_reuses_receipt(history_d
     actor = ServicePrincipal("actor", "tenant")
     turn = PreparedTurn(reference, actor.user_id, actor.tenant_id, 3, 63, datetime.now(timezone.utc))
     mocker.patch.object(metrics_store, "get_db_session", side_effect=history_db)
-    pending = {
-        "schema_version": 1, "run_id": reference.run_id, "usage": {"coverage": {}},
-        "context": {}, "compaction": {},
-    }
+    pending = {"schema_version": 1, "run_id": reference.run_id, "usage": {"coverage": {}},
+               "context": {}, "compaction": {}} if metrics_status == "valid" else {"run_id": reference.run_id}
 
     async def frames():
         yield f"id: {reference.run_id}:1\nevent: agentos_observer\ndata: "
         yield '{"type":"final_answer","content":"complete"}\n\n'
-        yield f"id: {reference.run_id}:2\nevent: agentos_observer\ndata: "
-        yield json.dumps({"type": "turn_metrics_pending", "content": pending}) + "\n\n"
-        yield f"id: {reference.run_id}:3\nevent: agentos_terminal\ndata: "
+        if metrics_status != "absent":
+            yield f"id: {reference.run_id}:2\nevent: agentos_observer\ndata: "
+            yield json.dumps({"type": "turn_metrics_pending", "content": pending}) + "\n\n"
+        terminal_index = 2 if metrics_status == "absent" else 3
+        yield f"id: {reference.run_id}:{terminal_index}\nevent: agentos_terminal\ndata: "
         yield '{"status":"completed"}\n\n'
 
     async def storage(_name, function, *args, **kwargs):
@@ -214,11 +215,14 @@ async def test_runtime_commits_terminal_output_once_and_reuses_receipt(history_d
     ack = mocker.patch.object(conversation_projection, "acknowledge_projection")
 
     metrics = await conversation_projection.finish_projection(turn, actor)
-    assert metrics["run_id"] == reference.run_id
     assert await conversation_projection.finish_projection(turn, actor) == metrics
-    assert metrics_store.read_turn_metrics(reference, actor.user_id, actor.tenant_id) == {
-        "assistant_message_id": 63, "turn_metrics": metrics,
-    }
+    persisted = metrics_store.read_turn_metrics(reference, actor.user_id, actor.tenant_id)
+    if metrics_status == "valid":
+        assert metrics["run_id"] == reference.run_id
+        assert persisted == {"assistant_message_id": 63, "turn_metrics": metrics}
+    else:
+        assert metrics is None
+        assert persisted is (True if metrics_status == "absent" else None)
 
     with history_db() as session:
         parent = session.get(ConversationMessage, 63)

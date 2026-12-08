@@ -4,12 +4,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from nexent.core.model_service.adapters.openai_chat import record_openai_usage
+from nexent.core.model_service.adapters.openai_chat import OpenAIChatAdapter, record_openai_usage
+from nexent.core.model_service.http_contracts import RawHttpResponse
 from nexent.core.model_service.turn_usage import (
     TurnMetrics,
     chat_usage,
     record_chat_usage,
     register_attempt,
+    register_unreported_delegate,
+    root_turn_metrics,
     turn_usage_scope,
     usage_attempt,
 )
@@ -91,3 +94,61 @@ def test_total_only_and_missing_split_are_independent():
     assert data["input_tokens"] is None
     assert data["coverage"]["total"] == "complete"
     assert data["coverage"]["input"] == "unknown"
+
+
+@pytest.mark.parametrize("raw,expected", [
+    (None, {}),
+    ({"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 6},
+     {"input_tokens": None, "output_tokens": None, "total_tokens": 6,
+      "cached_input_tokens": None, "uncached_input_tokens": None}),
+])
+def test_invalid_usage_and_inconsistent_totals_preserve_only_known_values(raw, expected):
+    assert chat_usage(raw) == expected
+
+
+def test_unreported_delegate_and_partial_token_split_keep_totals_partial():
+    metrics = TurnMetrics("root")
+    with turn_usage_scope(metrics, "root"):
+        assert root_turn_metrics() is metrics
+        register_attempt()
+        record_chat_usage({"total_tokens": 999})
+        with usage_attempt("first", 1):
+            register_attempt()
+            record_chat_usage({"prompt_tokens": 7})
+        with turn_usage_scope(metrics, "subagent"):
+            assert root_turn_metrics() is None
+            register_unreported_delegate("delegated")
+    assert root_turn_metrics() is None
+    usage = metrics.finish()["usage"]
+    assert (usage["input_tokens"], usage["output_tokens"], usage["total_tokens"]) == (7, None, 7)
+    assert usage["coverage"] == {"input": "partial", "output": "unknown", "total": "partial", "cache": "unknown"}
+
+
+def test_non_comparable_compaction_counts_but_does_not_replace_the_latest_pair():
+    metrics = TurnMetrics("root")
+    metrics.update_context(used_tokens=25)
+    metrics.add_compaction(100, 25)
+    metrics.add_compaction(25, 30)
+    first = metrics.finish()
+    assert first["compaction"] == {"applied_count": 2, "latest": {"before_tokens": 100, "after_tokens": 25}}
+    metrics.start(("late", 1))
+    metrics.record(("late", 1), {"total_tokens": 30})
+    metrics.update_context(used_tokens=30)
+    metrics.add_compaction(25, 10)
+    assert metrics.finish() == first
+
+
+@pytest.mark.parametrize("body,expected", [
+    (b'{"usage":{"prompt_tokens":11,"completion_tokens":2}}', 13),
+    (b"not JSON", None),
+    (b"[]", None),
+])
+def test_http_error_counts_only_reported_usage(body, expected):
+    profile = SimpleNamespace(capabilities=SimpleNamespace(usage=SimpleNamespace(input_includes_cached="unknown")))
+    metrics = TurnMetrics("root")
+    with turn_usage_scope(metrics, "root"), usage_attempt("request", 1):
+        register_attempt()
+        OpenAIChatAdapter().observe_error_usage(RawHttpResponse(429, {}, body), profile)
+    usage = metrics.finish()["usage"]
+    assert usage["total_tokens"] == expected
+    assert usage["coverage"]["total"] == ("unknown" if expected is None else "complete")

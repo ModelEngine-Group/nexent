@@ -77,13 +77,14 @@ async def test_stage_conversation_returns_snapshot_before_runtime_admission(flow
     operations, compile_snapshot, client, turn = flow
     staged = await prepared_turn.stage_conversation_turn(
         PAYLOAD, AgentRequest.model_validate(PAYLOAD.request), *ACTOR,
-        find_active_run=client.find_active_run,
+        find_active_run=client.find_active_run, metrics_started_ns=12345,
     )
 
     assert staged.turn is turn
     assert staged.snapshot is compile_snapshot.return_value
     assert staged.created is False
     assert operations == ["stage"]
+    assert prepared_turn.store.stage_turn.call_args.args[5]["metrics_started_ns"] == 12345
     client.find_active_run.assert_awaited_once_with(REFERENCE.conversation_id, *ACTOR)
     client.start_prepared_run.assert_not_awaited()
     client.resume.assert_not_awaited()
