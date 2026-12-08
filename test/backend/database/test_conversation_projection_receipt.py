@@ -7,7 +7,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from management.db.conversation import projection_receipt, repository
+from infrastructure.rdb import conversation_projection as projection_store
+from infrastructure.rdb import conversation_projection_receipt as projection_receipt
 
 RUN_ID = "a" * 32
 
@@ -19,7 +20,7 @@ def project(**changes):
         "search_records": [], "image_urls": [], "skill_files": [], "automation_proposals": [],
         "user_id": "actor", "tenant_id": "tenant-a", "projection_run_id": RUN_ID,
     }
-    return repository.persist_assistant_run_batch(**(values | changes))
+    return projection_store.persist_assistant_run_batch(**(values | changes))
 
 
 @pytest.fixture
@@ -32,8 +33,8 @@ def projection_db(mocker):
     inserted_units = MagicMock()
     inserted_units.all.return_value = [SimpleNamespace(unit_index=1, unit_id=101)]
     session.execute.side_effect = [parent_query, inserted_units, MagicMock()]
-    mocker.patch.object(repository, "get_db_session", return_value=nullcontext(session))
-    membership = mocker.patch("infrastructure.rdb.conversation_state.tenant_membership_matches", return_value=True)
+    mocker.patch.object(projection_store, "get_db_session", return_value=nullcontext(session))
+    membership = mocker.patch("infrastructure.rdb.conversation_projection.tenant_membership_matches", return_value=True)
     receipts = mocker.patch.object(projection_receipt, "find_projection_receipts", return_value=[])
     return session, parent, membership, receipts
 
@@ -161,7 +162,7 @@ def test_projection_failure_fallback_only_updates_owned_streaming_message(projec
     from sqlalchemy.dialects import postgresql
 
     session, _, _, _ = projection_db
-    repository.fail_unfinished_assistant_projection(17, "failed", "actor", tenant_id="tenant-a")
+    projection_store.fail_unfinished_assistant_projection(17, "failed", "actor", tenant_id="tenant-a")
     statement = session.execute.call_args.args[0]
     compiled = statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
     sql = str(compiled)

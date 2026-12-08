@@ -157,7 +157,7 @@ async def test_browser_business_requests_choose_current_session_and_keep_stream_
     called = []
     def upstream(req):
         called.append(req)
-        ident = verify_identity(req.headers[IDENTITY_HEADER], "management", req.method, req.url.path, req.url.query,
+        ident = verify_identity(req.headers[IDENTITY_HEADER], "runtime", req.method, req.url.path, req.url.query,
                                 key=KEY)
         assert ident["user_id"] == expected
         assert req.headers["cookie"] == "NEXT_LOCALE=en"
@@ -303,7 +303,7 @@ def test_transport_configuration(mode, setting, scheme, secure):
 
 async def test_more_specific_cookie_path_precedes_a_root_cookie_with_the_same_name():
     def upstream(req):
-        ident = verify_identity(req.headers[IDENTITY_HEADER], "management", req.method, req.url.path, req.url.query, key=KEY)
+        ident = verify_identity(req.headers[IDENTITY_HEADER], "runtime", req.method, req.url.path, req.url.query, key=KEY)
         assert ident["user_id"] == "subpath" and req.headers["cookie"] == "NEXT_LOCALE=en"
         return httpx.Response(200, stream=httpx.ByteStream(b"ok"))
     other = "b" * 32

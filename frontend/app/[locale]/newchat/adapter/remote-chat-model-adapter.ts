@@ -16,6 +16,7 @@ import {
   persistModelDrafts,
   snapshotModelDrafts,
   acknowledgeModelDrafts,
+  waitForConversationPreferenceSaves,
 } from "@/lib/conversationModelDrafts";
 import type { TurnModelControls } from "@/features/model-controls/turnControls";
 import { rejectModelSelection } from "@/features/model-controls/rejectedSelection";
@@ -32,10 +33,14 @@ import { conversationService } from "@/services/conversationService";
 import { clearCachedAssignmentsByResource } from "@/services/tagAssignmentCache";
 import { createWorkbenchAgentDraft } from "@/features/workbench/agentCreationDraft";
 import { ApiError } from "@/services/api";
+import { STATUS_CODES } from "@/const/auth";
 import { notifyWorkbenchConfigResolved } from "@/features/workbench/runtimeEvents";
 import log from "@/lib/logger";
 import { safeUUID } from "@/lib/utils";
-import { acknowledgeConversationUser } from "@/lib/conversationRetry";
+import {
+  acknowledgeConversationUser,
+  getConversationRetryTarget,
+} from "@/lib/conversationRetry";
 import { completeTrailingToolCalls } from "@/lib/toolCallStatus";
 import type { SourceAttributes } from "@/types/source";
 import { getAidpImageMarkerKey, getSourceAttributes } from "@/lib/source";
@@ -436,6 +441,8 @@ interface NexentRunConfig {
   resumePreviouslyActive?: boolean;
   onRunId?: (runId: string) => void;
   onRunStarted?: () => void;
+  onMessageSubmitted?: (text: string, afterUserId: number) => void;
+  onMessageRejected?: (text: string) => void;
   onNl2AgentCardResult?: (card: Nl2aMessage | null) => void;
   onMessageAccepted?: (submittedText: string) => void;
   onRunRejected?: (error: unknown, message?: ThreadMessage) => void;
@@ -1711,6 +1718,8 @@ function buildTimingFromTokenCount(
  *   Each parsed chunk is yielded as a separate ChatModelRunResult update.
  *   Internal status/resume events are skipped (no UI surface).
  */
+const stoppingWorkbenchThreads = new Map<string, Promise<void>>();
+
 export const remoteChatModelAdapter: ChatModelAdapter = {
   async *run({
     messages,
@@ -1940,12 +1949,22 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       requestBody.model_id = Number(modelName);
     }
     const workbenchConfig = custom?.workbenchConfig;
+    const workbenchStart = !!workbenchConfig && !isResume && !isEphemeralRuntime;
+    const stopKey = workbenchStart ? (unstable_threadId ?? serverThreadId) : undefined;
+    if (stopKey) await stoppingWorkbenchThreads.get(stopKey);
     if (creatorTurn && (isNl2Agent || isNl2Skill))
       requestBody.model_id = creatorTurn.model_id;
     if (abortSignal?.aborted) return;
     if (!isResume && preferenceScope) {
       if (hasServerConversationId && !isAgentDebug) {
-        await persistModelDrafts(preferenceScope, numericServerThreadId);
+        try {
+          await waitForConversationPreferenceSaves(numericServerThreadId);
+          await persistModelDrafts(preferenceScope, numericServerThreadId);
+        } catch (error) {
+          if (!custom?.onRunRejected) throw error;
+          custom.onRunRejected(error, messages[lastUserIndex]);
+          return;
+        }
       } else {
         requestBody.model_parameter_preferences = draftSnapshot;
       }
@@ -1959,6 +1978,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     let backendStopPromise: Promise<void> | null = null;
     let abortHandled = false;
     let userAborted = false;
+    // Keep Workbench admission attached long enough to learn the exact run to stop.
+    const admission = workbenchStart ? new AbortController() : undefined;
+    let admissionTimeout: ReturnType<typeof setTimeout> | undefined;
+    let releaseStop: (() => void) | undefined;
     const stopBackendRun = async (runId: string | number) => {
       if (backendStopPromise) return;
       const stop =
@@ -1981,12 +2004,21 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       const abortReason = abortSignal?.reason as
         { detach?: boolean } | undefined;
       if (abortReason?.detach) {
+        admission?.abort();
         log.log(
           `[ChatModelAdapter] Local stream detached from conversation ${backendConversationId ?? "unknown"}`
         );
         return;
       }
       userAborted = true;
+      if (stopKey) {
+        const pending = new Promise<void>((resolve) => { releaseStop = resolve; });
+        stoppingWorkbenchThreads.set(stopKey, pending);
+        void pending.then(() => {
+          if (stoppingWorkbenchThreads.get(stopKey) === pending)
+            stoppingWorkbenchThreads.delete(stopKey);
+        });
+      }
       if (backendConversationId !== null) {
         custom?.onGenerationStopped?.(backendConversationId);
       }
@@ -1997,7 +2029,14 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       ) {
         custom?.onNl2AgentStopped?.(Number(nl2AgentId));
       }
-      if (backendConversationId !== null) {
+      if (admission && backendRunId === null) {
+        admissionTimeout = setTimeout(() => admission.abort(), 60_000);
+        return;
+      }
+      if (admission && backendRunId !== null) {
+        admission.abort();
+        void stopBackendRun(backendRunId).finally(() => releaseStop?.());
+      } else if (backendConversationId !== null) {
         void stopBackendRun(backendConversationId);
       } else if (backendRunId !== null) {
         void stopBackendRun(backendRunId);
@@ -2007,12 +2046,23 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     if (abortSignal?.aborted) handleAbort();
     const cleanupAbortHandler = () => {
       abortSignal?.removeEventListener("abort", handleAbort);
+      clearTimeout(admissionTimeout);
     };
 
     let agentResponse:
       ReadableStreamDefaultReader<Uint8Array> | { type: "json"; data: unknown };
     let returnedRuntimeMetadataVersion: number | undefined;
     try {
+      if (workbenchStart && !custom?.retry_user_message_id) {
+        const prior = messages.slice(0, lastUserIndex);
+        let afterUserId = 0;
+        for (const message of prior) {
+          if (message.role !== "user") continue;
+          const target = getConversationRetryTarget([message], message.id);
+          afterUserId = Math.max(afterUserId, target?.retry_user_message_id ?? 0);
+        }
+        custom?.onMessageSubmitted?.(visibleQuery, afterUserId);
+      }
       agentResponse = await conversationService.runAgent(
         {
           ...requestBody,
@@ -2073,19 +2123,19 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           workbench: workbenchConfig,
           expected_workbench_config_version: custom?.workbenchConfigVersion,
         },
-        abortSignal,
+        admission?.signal ?? abortSignal,
         (conversationId) => {
           const numericId = Number(conversationId);
           if (numericId > 0 && preferenceScope)
             acknowledgeModelDrafts(preferenceScope, draftSnapshot);
           if (!Number.isNaN(numericId) && numericId > 0) {
             backendConversationId = numericId;
-            if (userAborted) {
+            if (userAborted && !admission) {
               custom?.onGenerationStopped?.(numericId);
               void stopBackendRun(numericId);
             }
           }
-          if (!userAborted && numericId > 0 && onServerConversationId) {
+          if ((!userAborted || admission) && numericId > 0 && onServerConversationId) {
             onServerConversationId(
               String(numericId),
               !isResume && !hasServerConversationId ? query : undefined
@@ -2117,9 +2167,16 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         }
       );
       if (userAborted) {
-        if (!("type" in agentResponse)) await agentResponse.cancel();
+        if (!("type" in agentResponse)) {
+          custom?.onRunStarted?.();
+          if (!isResume) custom?.onMessageAccepted?.(query);
+          if (admission && backendRunId === null && backendConversationId !== null)
+            void stopBackendRun(backendConversationId);
+          await agentResponse.cancel();
+        }
         cleanupAbortHandler();
         await backendStopPromise;
+        releaseStop?.();
         return;
       }
       if (!("type" in agentResponse)) custom?.onRunStarted?.();
@@ -2129,6 +2186,23 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         custom.onRuntimeMetadataSent?.(returnedRuntimeMetadataVersion);
       }
     } catch (error: unknown) {
+      const detached = (abortSignal.reason as { detach?: boolean } | undefined)?.detach;
+      if (workbenchStart && detached) {
+        cleanupAbortHandler();
+        return;
+      }
+      // A transport failure after dispatch does not establish backend rejection.
+      const definiteRejection =
+        error instanceof ApiError &&
+        error.code !== STATUS_CODES.SERVER_ERROR &&
+        !(typeof error.code === "number" && error.code >= 500 && error.code < 600);
+      if (
+        workbenchStart &&
+        (definiteRejection ||
+          (error instanceof Error && error.message === "agent_run_conflict"))
+      ) {
+        custom?.onMessageRejected?.(visibleQuery);
+      }
       if (
         !userAborted &&
         error instanceof ApiError &&
@@ -2144,13 +2218,15 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       cleanupAbortHandler();
       if (
         error instanceof Error &&
-        (error.name === "AbortError" || error.message === "请求已被取消")
+        (userAborted || error.name === "AbortError" || error.message === "请求已被取消")
       ) {
         if (abortSignal?.aborted) handleAbort();
         await backendStopPromise;
+        releaseStop?.();
         log.log("[ChatModelAdapter] Request aborted by user");
         return;
       }
+      releaseStop?.();
       log.error("[ChatModelAdapter] Agent request failed:", error);
       if (
         error instanceof ApiError &&

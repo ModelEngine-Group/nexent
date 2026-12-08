@@ -119,6 +119,59 @@ class AgentPromptComposer:
             questions_description=questions,
         )
 
+    @staticmethod
+    def memory_tool_policy_item(language: str) -> ContextItemInput:
+        return ContextItemInput(
+            id="system:memory_tool_policy", type=ContextItemType.SYSTEM,
+            content={"text": load_prompt(language, "agent/memory_tool_policy")["policy"]},
+            source=("agent_prompt:memory_tool_policy",), priority=90,
+            metadata={"authority": "platform", "layout_order": 35},
+        )
+
+    @staticmethod
+    def memory_context_items(memory_list, memory_search_query, language: str) -> list[ContextItemInput]:
+        inputs = []
+        for index, memory in enumerate(memory_list):
+            if not isinstance(memory, (dict, str)):
+                raise ValueError(f"invalid memory payload at index {index}")
+            payload = memory if isinstance(memory, dict) else {"memory": memory, "memory_level": "user"}
+            inputs.append(ContextItemInput(
+                id=f"memory:{index}", type=ContextItemType.MEMORY, content=payload,
+                source=(f"memory:{memory_search_query or 'run'}",), priority=90,
+                metadata={
+                    "render_group": "memory",
+                    "language": language,
+                    "authority": "retrieved",
+                    **(
+                        {
+                            "version_id": payload.get("version_id") or payload.get("dreaming_version_id"),
+                            "memory_type": "long_term",
+                            "scope": payload.get("scope") or payload.get("memory_level"),
+                            "source": payload.get("source"),
+                        }
+                        if payload.get("version_id") is not None or payload.get("dreaming_version_id") is not None
+                        else {}
+                    ),
+                },
+            ))
+        return inputs
+
+    @staticmethod
+    def tool_context_item(name: str, tool, language: str, is_manager: bool) -> ContextItemInput:
+        payload = {
+            "name": name,
+            "description": getattr(tool, "description", None) if not isinstance(tool, dict) else tool.get("description", ""),
+            "description_zh": getattr(tool, "description_zh", None) if not isinstance(tool, dict) else tool.get("description_zh"),
+            "inputs": getattr(tool, "inputs", None) if not isinstance(tool, dict) else tool.get("inputs", ""),
+            "output_type": getattr(tool, "output_type", None) if not isinstance(tool, dict) else tool.get("output_type", ""),
+            "source": getattr(tool, "source", "local") if not isinstance(tool, dict) else tool.get("source", "local"),
+        }
+        return ContextItemInput(
+            id=f"tool:{name}", type=ContextItemType.TOOL, content=payload,
+            source=(f"tool:{name}",), priority=50,
+            metadata={"render_group": "tools", "language": language, "is_manager": is_manager, "authority": "agent"},
+        )
+
     def compose_context_inputs(
         self,
         prompt: Optional[str] = None,
@@ -187,8 +240,7 @@ class AgentPromptComposer:
             inputs.append(executor_context)
 
         if enable_memory_tool_policy:
-            policy = load_prompt(language, "agent/memory_tool_policy")["policy"]
-            add_system("memory_tool_policy", policy, 90, 35, "platform")
+            inputs.append(self.memory_tool_policy_item(language))
 
         if enable_automation_tool_policy:
             policy = load_prompt(language, "agent/automation_tool_policy")["policy"]
@@ -202,29 +254,7 @@ class AgentPromptComposer:
             memory_list = [*long_term_memory_items, *(memory_list or [])]
 
         if include_memory and memory_list:
-            for index, memory in enumerate(memory_list):
-                if not isinstance(memory, (dict, str)):
-                    raise ValueError(f"invalid memory payload at index {index}")
-                payload = memory if isinstance(memory, dict) else {"memory": memory, "memory_level": "user"}
-                inputs.append(ContextItemInput(
-                    id=f"memory:{index}", type=ContextItemType.MEMORY, content=payload,
-                    source=(f"memory:{memory_search_query or 'run'}",), priority=90,
-                    metadata={
-                        "render_group": "memory",
-                        "language": language,
-                        "authority": "retrieved",
-                        **(
-                            {
-                                "version_id": payload.get("version_id") or payload.get("dreaming_version_id"),
-                                "memory_type": "long_term",
-                                "scope": payload.get("scope") or payload.get("memory_level"),
-                                "source": payload.get("source"),
-                            }
-                            if payload.get("version_id") is not None or payload.get("dreaming_version_id") is not None
-                            else {}
-                        ),
-                    },
-                ))
+            inputs.extend(self.memory_context_items(memory_list, memory_search_query, language))
 
         if prompt:
             duty_text = composer.render_system_section("duty", prompt=prompt)
@@ -276,23 +306,7 @@ class AgentPromptComposer:
                 is_proposal_tool = "create_scheduled_task_proposal" in (name, tool_name)
                 if is_proposal_tool and not enable_automation_tool_policy:
                     continue
-                payload = {
-                    "name": name,
-                    "description": getattr(tool, "description", None) if not isinstance(tool, dict) else tool.get("description", ""),
-                    "description_zh": getattr(tool, "description_zh", None) if not isinstance(tool, dict) else tool.get("description_zh"),
-                    "inputs": getattr(tool, "inputs", None) if not isinstance(tool, dict) else tool.get("inputs", ""),
-                    "output_type": getattr(tool, "output_type", None) if not isinstance(tool, dict) else tool.get("output_type", ""),
-                    "source": getattr(tool, "source", "local") if not isinstance(tool, dict) else tool.get("source", "local"),
-                }
-                inputs.append(ContextItemInput(
-                    id=f"tool:{name}", type=ContextItemType.TOOL, content=payload,
-                    source=(f"tool:{name}",), priority=50,
-                    metadata={
-                        "render_group": "tools", "language": language,
-                        "is_manager": is_manager,
-                        "authority": "agent",
-                    },
-                ))
+                inputs.append(self.tool_context_item(name, tool, language, is_manager))
 
         summaries = knowledge_base_summaries or []
         if include_knowledge_base and (summaries or knowledge_base_no_indexes):

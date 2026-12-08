@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D3
+module: AGENT-CORE
+case:
+  case_id: AGENT-CORE-WARMUP-D3-001
+  feature_id: AGENT-CORE-CONFIG
+  requirement_ids: [JIUWEN-RUNTIME-WARMUP-20261207]
+  business_rule_ids: [AGENT-CORE-CONFIG-RULE-006]
+  title: Load required Jiuwen modules before Runtime accepts traffic
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Prove that Runtime uses the same startup warmup for either Core and loads Jiuwen dependencies only when selected.
+  preconditions:
+  - Start a fresh Runtime process per deployment-core variant with Runtime and the pinned OpenJiuwen package installed.
+  - Limit substitutes to unrelated external infrastructure and leave the Runtime startup and Python imports real.
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: Launch Runtime with Jiuwen, observe real module initialization and wait for the first successful readiness response.
+    expected: The adapter and its required native Harness imports finish in this process before readiness is served.
+  - order: 2
+    action: Launch a separate Runtime process with smolagents and observe initialization through its first successful readiness response.
+    expected: Runtime invokes the shared warmup with the smolagents adapter and becomes ready without loading Jiuwen.
+  expected_results:
+  - Jiuwen native dependencies are loaded before the first successful readiness response.
+  - The smolagents startup completes the shared warmup without loading Jiuwen.
+  forbidden_side_effects:
+  - Warmup opens no model or tool connection and creates no Agent run, native session, or run workspace.
+  acceptance:
+  - id: AC-01
+    description: The Jiuwen startup warms the real dependency graph before readiness without starting a run.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: The smolagents startup uses the default warmup without loading Jiuwen.
+    steps: [2]
+    expected_results: [2]
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+    timeout_seconds: 90
+  integration_boundary:
+  - Runtime process and ASGI application lifespan through the managed worker to the real OpenJiuwen imports and HTTP readiness.
+  observations:
+  - Process-specific module-load events and the first successful HTTP readiness response.
+  cleanup:
+  - Stop and reap each test process, release its loopback listener and remove temporary test data.

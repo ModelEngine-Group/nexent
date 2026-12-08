@@ -56,17 +56,23 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     registry = default_registry()
     public = [row for row in baseline if "internal" not in row[1].split("/")]
     assert len(public) == 30
+    runtime_paths = {
+        "/nb/v1/chat/run", "/nb/v1/chat/stop/{conversation_id}",
+        "/nb/a2a/{endpoint_id}/message:send", "/nb/a2a/{endpoint_id}/message:stream", "/nb/a2a/{endpoint_id}/v1",
+    }
     for method, path, _ in public:
         route = registry.match(method, path)
-        assert route and route.target == "management", (method, path)  # real owning service, alias retired
+        expected = "runtime" if path in runtime_paths else "management"
+        assert route and route.target == expected, (method, path)
 
 
 @pytest.mark.parametrize("method,path,target", [
     ("GET", "/api/model/list", "management"), ("POST", "/api/users/list", "management"),
-    ("POST", "/api/skills/nl2skill/run", "management"),
-    ("POST", "/api/agent/nl2agent/run", "management"),
-    ("POST", "/api/agent/run", "management"), ("GET", "/api/conversation/list", "management"),
-    ("GET", "/api/agent/stop/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "management"),
+    ("POST", "/api/skills/nl2skill/run", "runtime"),
+    ("POST", "/api/agent/nl2agent/run", "runtime"),
+    ("POST", "/api/agent-evaluations/trial-run", "runtime"),
+    ("POST", "/api/agent/run", "runtime"), ("GET", "/api/conversation/list", "management"),
+    ("GET", "/api/agent/stop/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "runtime"),
     ("GET", "/api/conversation/workbench_pins", "management"),
     ("PUT", "/api/conversation/42/workbench_pin", "management"),
     ("POST", "/api/share/conversation/42", "management"),
@@ -77,11 +83,17 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     ("POST", "/api/internal/agentos/v1/compat/agent/background", None),
     ("POST", "/api/internal/agentos/v1/compat/agent/inspect", None),
     ("POST", "/api/internal/agentos/v1/memory/stored", None),
-    ("POST", "/api/agent/automations/42/run", "management"),
-    ("POST", "/api/agent/automations/runs/42/cancel", "management"),
+    ("POST", "/api/agent/automations/42/run", "runtime"),
+    ("POST", "/api/agent/automations/runs/42/cancel", "runtime"),
     ("GET", "/api/conversation/42/automation", "management"),
     ("POST", "/api/file/storage", "management"), ("GET", "/api/file/storage", "management"),
-    ("POST", "/nb/v1/chat/run", "management"), ("GET", "/nb/v1/chat/run", None),
+    ("POST", "/nb/v1/chat/run", "runtime"), ("GET", "/nb/v1/chat/run", None),
+    ("POST", "/api/nb/v1/chat/run", "runtime"),
+    ("GET", "/nb/v1/chat/stop/42", "runtime"), ("GET", "/api/nb/v1/chat/stop/42", "runtime"),
+    ("POST", "/nb/a2a/agent/message:send", "runtime"), ("POST", "/api/nb/a2a/agent/message:send", "runtime"),
+    ("POST", "/nb/a2a/agent/message:stream", "runtime"), ("POST", "/api/nb/a2a/agent/message:stream", "runtime"),
+    ("POST", "/nb/a2a/agent/v1", "runtime"), ("POST", "/api/nb/a2a/agent/v1", "runtime"),
+    ("GET", "/nb/a2a/agent/tasks/task", "management"), ("GET", "/api/nb/a2a/agent/tasks/task", "management"),
     ("HEAD", "/api/model/list", None), ("GET", "/api/not-registered", None),
 ])
 def test_regular_backend_and_northbound_have_explicit_targets(method, path, target):

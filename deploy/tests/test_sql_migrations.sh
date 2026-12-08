@@ -43,6 +43,11 @@ prev=""
 capture_next_query=false
 for arg in "$@"; do
   if [ "$prev" = "-f" ]; then
+    if [ "$arg" = "-" ]; then
+      cat > "$CAPTURE_QUERY"
+      printf '%s\n' "${FAKE_WAIT_STATUS:-ready}"
+      exit 0
+    fi
     if [ -n "$CAPTURE_PLAN" ]; then
       cp "$arg" "$CAPTURE_PLAN"
     fi
@@ -211,13 +216,15 @@ NEXENT_SQL_MIGRATION_DIR="$SYMLINK_SQL_DIR" \
 NEXENT_SQL_WAIT_TIMEOUT_SECONDS=1 \
   bash "$MIGRATION_SCRIPT" --wait >/tmp/nexent-sql-migration-wait-test.log
 
-[ -f "$WAIT_TABLE_PLAN" ] || fail "wait mode should ensure migration table"
+[ ! -f "$WAIT_TABLE_PLAN" ] || fail "wait mode must not create or modify the migration table"
 [ -f "$WAIT_QUERY_FILE" ] || fail "wait mode should query migration target state"
 assert_file_contains "$WAIT_QUERY_FILE" "__init.sql" "wait query should include init migration target"
 assert_file_contains "$WAIT_QUERY_FILE" "v1_merged_migrations.sql" "wait query should include file-name migration target"
 assert_file_contains "$WAIT_QUERY_FILE" "v2_test.sql" "wait query should include all migration files"
-assert_file_contains "$WAIT_QUERY_FILE" "actual_checksum = expected_checksum" "wait query should wait for current checksums"
+assert_file_contains "$WAIT_QUERY_FILE" "recorded.checksum = expected.checksum" "wait query should wait for current checksums"
 assert_file_contains "$WAIT_QUERY_FILE" "status IN ('applied', 'baselined')" "wait query should accept applied and prior baselined records"
+assert_file_contains "$WAIT_QUERY_FILE" "to_regclass" "wait mode should handle empty or legacy databases"
+assert_file_not_contains "$WAIT_QUERY_FILE" "CREATE TABLE" "wait mode must be read-only"
 assert_file_not_contains "$WAIT_QUERY_FILE" "checksum_mismatch" "wait mode should allow migrator to reapply checksum changes"
 
 if grep -R -n '^-- nexent-migration-' "$DEPLOY_ROOT/sql/migrations" --include='*.sql' >/tmp/nexent-sql-marker-check.log; then

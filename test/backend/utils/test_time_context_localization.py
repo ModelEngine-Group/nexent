@@ -54,7 +54,7 @@ def time_context(monkeypatch):
         dependency.__dict__.update(values)
         monkeypatch.setitem(sys.modules, name, dependency)
 
-    spec = importlib.util.spec_from_file_location("_time_context_test_module", root / "backend/management/services/agent/context.py")
+    spec = importlib.util.spec_from_file_location("_time_context_test_module", root / "infrastructure/agent_context_inputs.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 
+from infrastructure.trace.trajectory_bodies import body_source, body_strings
 from infrastructure.trace.trajectory_io import TrajectoryCorrupt
 from infrastructure.trace.trajectory_reader import (
     PREVIEW_BYTES,
@@ -13,6 +15,7 @@ from infrastructure.trace.trajectory_reader import (
     Text,
     TrajectoryReadBudgetExceeded,
     read_text,
+    select_text,
 )
 from infrastructure.trace.trajectory_store import business_id
 
@@ -166,6 +169,7 @@ class TrajectoryService:
                 complete=run["capture_state"] == "ready",
                 check=budget.check,
                 defer_previews=True,
+                archived_bodies="body_blocks" in run,
             )
         except TrajectoryReadBudgetExceeded as error:
             raise QueryError("query_budget_exceeded", 503, retry_after=2) from error
@@ -189,7 +193,16 @@ class TrajectoryService:
         )
         return result
 
-    def _body(self, actor, row, meta, run, node, slot, value, fd, budget):
+    def _read_body(self, directory, fd, source, *, offset=0, limit, check):
+        if source.get("recipe"):
+            with closing(body_strings(
+                directory, fd, source, check, skip=offset, verify=self.archive.verify_file,
+            )) as strings:
+                body = select_text(strings, offset=0, limit=limit)
+            return {**body, "offset": offset, "next_offset": offset + body["next_offset"]}
+        return read_text(fd, source["start"], source["end"], offset=offset, limit=limit, check=check)
+
+    def _body(self, actor, row, meta, run, node, slot, value, fd, budget, directory=None):
         if value is None:
             return {
                 "availability": node.get("_availability", {}).get(slot, "not_returned"),
@@ -209,15 +222,14 @@ class TrajectoryService:
             **self.binding(actor, row, meta, run),
             "node": node["id"],
             "field": slot,
-            "start": value.start,
-            "end": value.end,
+            **body_source(value),
             "bytes": value.byte_count,
             "chars": value.char_count,
         }
         preview = str(value)
         if value.byte_count and not preview:
-            preview = read_text(
-                fd, value.start, value.end, limit=PREVIEW_BYTES, check=budget.check
+            preview = self._read_body(
+                directory, fd, data, limit=PREVIEW_BYTES, check=budget.check
             )["text"]
         return {
             "availability": "available",
@@ -230,12 +242,12 @@ class TrajectoryService:
             "content_id": self.references.issue("content", data),
         }
 
-    def _dto(self, actor, row, meta, run, node, fd, budget):
+    def _dto(self, actor, row, meta, run, node, fd, budget, directory):
         dto = {key: value for key, value in node.items() if not key.startswith("_")}
         dto.update(user=row["user_name"], user_id=row["user_id"])
         for slot in ("input", "output", "reasoning", "raw"):
             dto[slot] = self._body(
-                actor, row, meta, run, node, slot, node["_bodies"].get(slot), fd, budget
+                actor, row, meta, run, node, slot, node["_bodies"].get(slot), fd, budget, directory
             )
         return dto
 
@@ -282,12 +294,13 @@ class TrajectoryService:
                 )
                 if index is None:
                     raise QueryError("trajectory_not_found", 404)
-            selected, context, position = self._snapshot_page(
-                ordered,
-                index,
-                limit,
-                lambda node: self._dto(actor, row, meta, run, node, fd, budget),
-            )
+            with self.archive.body_directory(row, run) as directory:
+                selected, context, position = self._snapshot_page(
+                    ordered,
+                    index,
+                    limit,
+                    lambda node: self._dto(actor, row, meta, run, node, fd, budget, directory),
+                )
         selected_ids = {n["id"] for n in selected}
         current = self.archive.manifest(self.recheck(actor, row))
         self.archive.run(current, trajectory_id, state)
@@ -553,14 +566,10 @@ class TrajectoryService:
                     or offset > state["bytes"]
                 ):
                     raise QueryError("invalid_content_range")
-                result = read_text(
-                    fd,
-                    state["start"],
-                    state["end"],
-                    offset=offset,
-                    limit=limit,
-                    check=budget.check,
-                )
+                with self.archive.body_directory(row, run) as directory:
+                    result = self._read_body(
+                        directory, fd, state, offset=offset, limit=limit, check=budget.check
+                    )
                 result.update(
                     offset_unit="utf8_bytes",
                     byte_count=state["bytes"],

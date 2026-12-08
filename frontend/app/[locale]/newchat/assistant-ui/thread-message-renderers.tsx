@@ -17,6 +17,7 @@ interface UserRenderProps {
 
 interface AssistantRenderProps {
   agent: Agent | PublishedAgent;
+  conversationId?: number;
   showAgentCreationResult?: boolean;
   readOnly?: boolean;
   onSkillFileSelect?: (path: string) => void;
@@ -62,6 +63,7 @@ function StableAssistantMessage() {
   const {
     AssistantMessage,
     agent,
+    conversationId,
     readOnly,
     onSkillFileSelect,
     showAgentCreationResult,
@@ -69,6 +71,7 @@ function StableAssistantMessage() {
   return (
     <AssistantMessage
       agent={agent}
+      conversationId={conversationId}
       showAgentCreationResult={showAgentCreationResult}
       readOnly={readOnly}
       onSkillFileSelect={onSkillFileSelect}

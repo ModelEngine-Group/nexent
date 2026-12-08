@@ -2,12 +2,10 @@
 
 """Database-backed Agent resource descriptions, without SDK object construction."""
 
-import copy
 import logging
 from typing import Any, Dict, List, Optional
 
-from contracts.errors.exceptions import ValidationError
-from infrastructure.skill_execution import merge_skill_tool_parameters
+from infrastructure.agent_preparation_tools import merge_runtime_tool_records
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import query_tools_by_ids, search_tools_for_sub_agent
 
@@ -66,89 +64,21 @@ def _resolve_runtime_tool_records(
         tenant_id,
         version_no=version_no,
     )
-    explicit_tool_ids = {
-        tool.get("tool_id")
-        for tool in explicit_tools
-        if tool.get("tool_id") is not None
-    }
+    if runtime_skill_snapshot is None:
+        instances = skill_db.search_skills_for_agent(agent_id=agent_id, tenant_id=tenant_id, version_no=version_no)
+        pairs = ((instance, skill_db.get_skill_by_id(
+            instance.get("skill_id"), instance.get("tenant_id") or tenant_id,
+        )) for instance in instances)
+        return merge_runtime_tool_records(explicit_tools, pairs, query_tools_by_ids)
 
-    dependencies: Dict[int, list[tuple[str, dict]]] = {}
-    enabled_skill_instances = (
-        skill_db.search_skills_for_agent(
-            agent_id=agent_id,
-            tenant_id=tenant_id,
-            version_no=version_no,
-        )
-        if runtime_skill_snapshot is None
-        else runtime_skill_snapshot
-    )
-    for skill_instance in enabled_skill_instances:
-        skill = (
-            skill_db.get_skill_by_id(skill_instance.get("skill_id"), skill_instance.get("tenant_id") or tenant_id)
-            if runtime_skill_snapshot is None
-            else skill_instance
-        )
-        if not skill:
-            continue
-        effective_config = dict(skill.get("config_values") or {})
-        if runtime_skill_snapshot is None:
-            effective_config.update(skill_instance.get("config_values") or {})
-        skill_name = skill.get("name") or str(skill.get("skill_id"))
-        for tool_id in skill.get("tool_ids") or []:
-            if tool_id in explicit_tool_ids:
-                continue
-            runtime_definition = next(
-                (
-                    item
-                    for item in skill.get("tool_definitions") or []
-                    if item.get("tool_id") == tool_id
-                ),
-                {},
-            )
-            runtime_parameter_names = {
-                param.get("name") for param in runtime_definition.get("params") or []
-            }
-            config = {
-                name: value for name, value in effective_config.items()
-                if runtime_skill_snapshot is None or name in runtime_parameter_names
-            }
-            dependencies.setdefault(tool_id, []).append((skill_name, config))
-
-    dependency_values = {
-        tool_id: merge_skill_tool_parameters(tool_id, contributions) for tool_id, contributions in dependencies.items()
-    }
-    implicit_tool_ids = set(dependency_values)
-    if not implicit_tool_ids:
-        return explicit_tools
-
-    implicit_definitions = (
-        query_tools_by_ids(list(implicit_tool_ids))
-        if runtime_skill_snapshot is None
-        else [
+    def snapshot_definitions(_tool_ids):
+        return [
             definition
             for skill in runtime_skill_snapshot
             for definition in skill.get("tool_definitions") or []
         ]
+
+    pairs = ((skill, skill) for skill in runtime_skill_snapshot)
+    return merge_runtime_tool_records(
+        explicit_tools, pairs, snapshot_definitions, use_snapshot_definitions=True,
     )
-    definitions_by_id = {tool.get("tool_id"): tool for tool in implicit_definitions}
-    missing_tool_ids = implicit_tool_ids - set(definitions_by_id)
-    if missing_tool_ids:
-        raise ValidationError(
-            f"Enabled skills require missing tools: {sorted(missing_tool_ids)}"
-        )
-
-    implicit_tools = []
-    for tool_id in sorted(implicit_tool_ids):
-        tool = copy.deepcopy(definitions_by_id[tool_id])
-        if tool.get("is_available") is False:
-            raise ValidationError(
-                f"Enabled skills require unavailable tool '{tool.get('name') or tool_id}'."
-            )
-        configured_values = dependency_values[tool_id]
-        for param in tool.get("params") or []:
-            param_name = param.get("name")
-            if param_name in configured_values:
-                param["default"] = configured_values[param_name]
-        implicit_tools.append(tool)
-
-    return explicit_tools + implicit_tools

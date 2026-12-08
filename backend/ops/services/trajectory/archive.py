@@ -5,8 +5,7 @@ from __future__ import annotations
 
 import logging
 import os
-from contextlib import contextmanager
-from datetime import timedelta
+from contextlib import contextmanager, nullcontext
 
 from infrastructure.trace.trajectory_io import (
     TrajectoryConflict,
@@ -17,12 +16,7 @@ from infrastructure.trace.trajectory_sources import (
     unverified_sources,
     verified_sources,
 )
-from infrastructure.trace.trajectory_store import (
-    CaptureIdentity,
-    parse_time,
-    timestamp,
-    uuid_string,
-)
+from infrastructure.trace.trajectory_store import CaptureIdentity, uuid_string
 
 from .cache import ByteCache
 from .primitives import QueryError
@@ -59,18 +53,25 @@ class Archive:
         self.source_query = source_query
         self._checksums = ByteCache(1024 * 1024, ttl=60)
 
+    def body_directory(self, row, run):
+        if "body_blocks" in run:
+            return self.store._session(identity(row), read_only=True)
+        return nullcontext()
+
     def _verify(self, fd, run):
+        self.verify_file(fd, run["confirmed_bytes"], run["confirmed_sha256"])
+
+    def verify_file(self, fd, size, checksum, *, check=None):
         """Reuse verification only while the pinned regular file is unchanged."""
         info = os.fstat(fd)
-        size = run["confirmed_bytes"]
         if info.st_size != size:
             raise TrajectoryCorrupt("Published trajectory size differs")
         key = (
             info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
-            info.st_ctime_ns, run["confirmed_sha256"],
+            info.st_ctime_ns, checksum,
         )
         if self._checksums.get(key) is None:
-            if prefix_hash(fd, size).hexdigest() != run["confirmed_sha256"]:
+            if prefix_hash(fd, size, check=check).hexdigest() != checksum:
                 raise TrajectoryCorrupt("Published trajectory checksum differs")
             after = os.fstat(fd)
             if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (
@@ -79,8 +80,8 @@ class Archive:
                 raise TrajectoryCorrupt("Published trajectory changed during verification")
             self._checksums.put(key, True, 512)
 
-    def manifest(self, row, *, persist_retention=True):
-        meta = self._manifest(row, persist_retention=persist_retention)
+    def manifest(self, row):
+        meta = self._manifest(row)
         if (
             meta is not None
             and meta.get("source_coverage_version") == 1
@@ -98,37 +99,10 @@ class Archive:
                 )
         return meta
 
-    def _manifest(self, row, *, persist_retention=True):
+    def _manifest(self, row):
         try:
             with self.store._session(identity(row), read_only=True) as directory:
-                meta = directory.read_json("meta.json")
-                changed = False
-                for run in meta["runs"]:
-                    if run.get("expires_at") and run.get("finished_at"):
-                        expiry = min(
-                            parse_time(run["expires_at"]),
-                            parse_time(run["finished_at"])
-                            + timedelta(days=self.store.retention_days),
-                        )
-                        if expiry != parse_time(run["expires_at"]):
-                            run["expires_at"] = timestamp(expiry)
-                            changed = True
-            if changed and persist_retention:
-                # Persist a shorter retention period without making a historical GET
-                # wait for an unrelated writer. Maintenance also tightens these bounds.
-                try:
-                    with self.store._session(identity(row), blocking=False) as directory:
-                        current = directory.read_json("meta.json")
-                        expiries = {run["trajectory_id"]: run.get("expires_at") for run in meta["runs"]}
-                        for run in current["runs"]:
-                            expiry = expiries.get(run["trajectory_id"])
-                            if expiry and run.get("expires_at") and parse_time(expiry) < parse_time(run["expires_at"]):
-                                run["expires_at"] = expiry
-                        self.store._save_manifest(directory, current)
-                except TrajectoryConflict as error:
-                    if "already locked" not in str(error):
-                        raise
-            return meta
+                return directory.read_json("meta.json")
         except FileNotFoundError:
             # Verify the root separately; a lost mount is never reported as uncaptured.
             try:
@@ -142,12 +116,6 @@ class Archive:
     def available(self, run):
         if run.get("cleanup_reason") or run["capture_state"] == "expired":
             return "expired"
-        if run.get("expires_at"):
-            expiry = parse_time(run["expires_at"])
-            if run.get("finished_at"):
-                expiry = min(expiry, parse_time(run["finished_at"]) + timedelta(days=self.store.retention_days))
-            if expiry <= self.store.clock():
-                return "expired"
         if run["capture_state"] == "corrupt":
             return "corrupt"
         if run.get("publication_no") is None:
@@ -194,6 +162,10 @@ class Archive:
             budget.check(size=size)
             self._verify(fd, run)
         except FileNotFoundError as error:
+            if fd is not None:
+                current = self.manifest(row)
+                if current is None or current["cleanup_version"] != meta["cleanup_version"]:
+                    raise QueryError("snapshot_reset", 409) from error
             raise QueryError("trajectory_corrupt", 503) from error
         except (OSError, TrajectoryConflict, TrajectoryCorrupt) as error:
             raise storage_error(error) from error

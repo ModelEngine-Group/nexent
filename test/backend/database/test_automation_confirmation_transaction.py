@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from contracts.errors.exceptions import AutomationNotFoundError
+from infrastructure.rdb import automation_proposal_store
 from management.db.automation import repository
 from management.db.automation.models import AgentAutomationProposal
 
@@ -20,8 +21,8 @@ def confirmation_transaction(mocker):
     )
     session = mocker.Mock()
     session.scalar.return_value = proposal
-    mocker.patch.object(repository, "get_db_session", return_value=nullcontext(session))
-    mocker.patch.object(repository, "_utcnow", return_value=now)
+    mocker.patch.object(automation_proposal_store, "get_db_session", return_value=nullcontext(session))
+    mocker.patch.object(automation_proposal_store, "_utcnow", return_value=now)
     return session, proposal, now
 
 
@@ -39,7 +40,7 @@ def test_confirmation_claims_the_owned_proposal_and_writes_receipt_in_the_task_s
         assert proposal.status == "PENDING" and proposal.confirmed_task_id is None
         return task
 
-    create_task = mocker.patch.object(repository, "create_task", side_effect=create)
+    create_task = mocker.patch.object(automation_proposal_store, "create_task", side_effect=create)
 
     assert repository.create_task_from_proposal(TASK, DRAFT, "user") == task
 
@@ -58,8 +59,8 @@ def test_duplicate_confirmation_reuses_the_existing_owned_task(confirmation_tran
     session, proposal, _ = confirmation_transaction
     proposal.status, proposal.confirmed_task_id = "ACCEPTED", 19
     task = {"task_id": 19}
-    get_task = mocker.patch.object(repository, "get_task", return_value=task)
-    create_task = mocker.patch.object(repository, "create_task")
+    get_task = mocker.patch.object(automation_proposal_store, "get_task", return_value=task)
+    create_task = mocker.patch.object(automation_proposal_store, "create_task")
 
     assert repository.create_task_from_proposal(TASK, DRAFT, "user") == task
 
@@ -79,8 +80,8 @@ def test_confirmation_rejects_unavailable_or_edited_drafts(confirmation_transact
     if invalid_draft == "edited":
         proposal.proposed_task = {"title": "Edited after review"}
     original_status, original_receipt = proposal.status, proposal.confirmed_task_id
-    get_task = mocker.patch.object(repository, "get_task", return_value=None)
-    create_task = mocker.patch.object(repository, "create_task")
+    get_task = mocker.patch.object(automation_proposal_store, "get_task", return_value=None)
+    create_task = mocker.patch.object(automation_proposal_store, "create_task")
 
     message = "proposal changed" if invalid_draft == "edited" else "no longer pending"
     with pytest.raises(AutomationNotFoundError, match=message):
@@ -96,7 +97,7 @@ def test_confirmation_rejects_unavailable_or_edited_drafts(confirmation_transact
 
 def test_task_insert_failure_leaves_the_proposal_pending(confirmation_transaction, mocker):
     _, proposal, _ = confirmation_transaction
-    mocker.patch.object(repository, "create_task", side_effect=RuntimeError("task write failed"))
+    mocker.patch.object(automation_proposal_store, "create_task", side_effect=RuntimeError("task write failed"))
 
     with pytest.raises(RuntimeError, match="task write failed"):
         repository.create_task_from_proposal(TASK, DRAFT, "user")

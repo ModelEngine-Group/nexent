@@ -42,6 +42,7 @@ from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.tools.prompt_registry import PromptToolPolicySnapshot, filter_effective_prompt_tools
 from nexent.core.utils.observer import ProcessType
 from nexent.monitor import get_monitoring_manager
+from nexent.monitor.phase_capture import trace_phase
 
 
 logger = logging.getLogger(__name__)
@@ -147,6 +148,10 @@ class JiuwenAdapter(AgentCoreAdapter):
             root_clarification_allowed(run_info) and getattr(config, "response_mode", "chat") == "chat"
             and getattr(getattr(run_info, "observer", None), "enable_nl2a_wrapper", False) is not True
         ) else None
+
+    @classmethod
+    def warmup(cls) -> None:
+        import_module("nexent.core.agents.cores.jiuwen.native_dependencies")
 
     @classmethod
     def capabilities(cls):
@@ -425,53 +430,59 @@ class JiuwenAdapter(AgentCoreAdapter):
         self.run_info.observer.add_message(self.run_info.agent_config.name, ProcessType.EXECUTION_LOGS, log_text)
 
     def prepare(self):
-        from openjiuwen.core.foundation.tool import LocalFunction
-        from openjiuwen.core.single_agent import AgentCard
-        from openjiuwen.harness.factory import create_deep_agent
+        with trace_phase("agent.runtime.prepare"):
+            from nexent.core.agents.cores.jiuwen.native_dependencies import (
+                AgentCard,
+                CollaborationAgent,
+                LocalFunction,
+                create_collaboration_host,
+                create_deep_agent,
+            )
+            from nexent.core.agents.orchestration.children import child_invocation_factory
+            from nexent.core.agents.orchestration.execution import _get_default_agent_thread_manager
 
-        from nexent.core.agents.cores.jiuwen.collaboration import CollaborationAgent, create_collaboration_host
-        from nexent.core.agents.orchestration.children import child_invocation_factory
-        from nexent.core.agents.orchestration.execution import _get_default_agent_thread_manager
-
-        info = self.run_info
-        self.manager = info.thread_manager or _get_default_agent_thread_manager()
-        self.scope = info.cancellation_scope or RunCancellationScope(info.stop_event)
-        if self.scope.cancelled:
-            raise RunTerminated()
-        self.resources = AgentResources(
-            observer=info.observer, model_config_list=info.model_config_list, stop_event=info.stop_event,
-            redis_client=info.redis_client, sandbox_config=info.sandbox_config, minio_client=info.minio_client,
-            conversation_id=info.conversation_id, user_id=info.user_id, tenant_id=info.tenant_id,
-            workspace_path=info.workspace_path, workspace_run_id=info.workspace_run_id, minio_files=info.minio_files,
-            cancellation_scope=self.scope, user_context=info.user_context,
-            child_invocation_factory=child_invocation_factory(info, parallel_mode=lambda: self._child_context.get()[1]),
-            runtime_lifecycle=info.__dict__.get("_runtime_run_lifecycle"),
-        )
-        self.resources.core_run_info = info
-        native_tools, collaborators = [], []
-        resource_accesses = {}
-        for config in self.tool_configs:
-            if config.source == "mcp" or config.class_name == "ParallelExecutorTool":
-                continue
-            # The shared execution boundary owns one span for this actual call.
-            tool = self.resources.create_tool(config)
-            if _is_retriever_tool(tool):
-                # Retain the distinct retrieval phase, not a second TOOL span.
-                tool = _wrap_tool_with_monitoring(tool, info.agent_config.name, observer=info.observer)
-            name = config.name or tool.name
-            self.business_tools[name] = tool
-            if name in self.visible_tool_names:
-                file_tool = config.source in {"local", "builtin"} and config.class_name in FILE_TOOL_CLASSES
-                if self.native_parallel and file_tool:
-                    resource_accesses[name] = partial(file_accesses, config.class_name, tool, resources=self.resources)
-                native_tools.append(LocalFunction(
-                    self._tool_card(name=name, description=config.description or tool.description,
-                                    input_params=_tool_schema(tool.inputs),
-                                    parallel_safe=self.native_parallel and (file_tool or is_read_only_tool(config))),
-                    self._business_handler(name, tool.forward, workspace_operation=file_tool and self.native_parallel),
-                ))
-        # The actual backend determines whether a child can join the prepared Docker workspace.
-        self.resources.agent = SimpleNamespace(tools=self.business_tools, python_executor=None)
+            info = self.run_info
+            self.manager = info.thread_manager or _get_default_agent_thread_manager()
+            self.scope = info.cancellation_scope or RunCancellationScope(info.stop_event)
+            if self.scope.cancelled:
+                raise RunTerminated()
+            self.resources = AgentResources(
+                observer=info.observer, model_config_list=info.model_config_list, stop_event=info.stop_event,
+                redis_client=info.redis_client, sandbox_config=info.sandbox_config, minio_client=info.minio_client,
+                conversation_id=info.conversation_id, user_id=info.user_id, tenant_id=info.tenant_id,
+                workspace_path=info.workspace_path, workspace_run_id=info.workspace_run_id, minio_files=info.minio_files,
+                cancellation_scope=self.scope, user_context=info.user_context,
+                child_invocation_factory=child_invocation_factory(info, parallel_mode=lambda: self._child_context.get()[1]),
+                runtime_lifecycle=info.__dict__.get("_runtime_run_lifecycle"),
+            )
+            self.resources.core_run_info = info
+            native_tools, collaborators = [], []
+            resource_accesses = {}
+            for config in self.tool_configs:
+                if config.source == "mcp" or config.class_name == "ParallelExecutorTool":
+                    continue
+                # The shared execution boundary owns one span for this actual call.
+                tool = self.resources.create_tool(config)
+                if _is_retriever_tool(tool):
+                    # Retain the distinct retrieval phase, not a second TOOL span.
+                    tool = _wrap_tool_with_monitoring(tool, info.agent_config.name, observer=info.observer)
+                name = config.name or tool.name
+                self.business_tools[name] = tool
+                if name in self.visible_tool_names:
+                    file_tool = config.source in {"local", "builtin"} and config.class_name in FILE_TOOL_CLASSES
+                    if self.native_parallel and file_tool:
+                        resource_accesses[name] = partial(file_accesses, config.class_name, tool, resources=self.resources)
+                    card = self._tool_card(
+                        name=name, description=config.description or tool.description,
+                        input_params=_tool_schema(tool.inputs),
+                        parallel_safe=self.native_parallel and (file_tool or is_read_only_tool(config)),
+                    )
+                    handler = self._business_handler(
+                        name, tool.forward, workspace_operation=file_tool and self.native_parallel,
+                    )
+                    native_tools.append(LocalFunction(card, handler))
+            # The actual backend determines whether a child can join the prepared Docker workspace.
+            self.resources.agent = SimpleNamespace(tools=self.business_tools, python_executor=None)
         if info.parallel_child_mode != "read_only":
             self._bind_skill_sandbox()
         docker_workspace = getattr(self.resources.agent.python_executor, "_nexent_backend", None) == "docker"
@@ -1113,7 +1124,12 @@ class JiuwenAdapter(AgentCoreAdapter):
         return prepared
 
     def _connect_mcp(self):
-        """Establish blocking session owners on the admitted Agent worker."""
+        """Establish the blocking session owner on the admitted Agent worker.
+
+        Entering the collection does not contact any server: tools are built
+        from the cached ToolConfig schemas and each server connects lazily on
+        the first invocation of one of its tools.
+        """
         from nexent.core.agents.cores.jiuwen.mcp import JiuwenMCPCollection
 
         info = self.run_info
@@ -1121,18 +1137,25 @@ class JiuwenAdapter(AgentCoreAdapter):
                      (tool.name or tool.class_name) in self.visible_tool_names]
         if mcp_tools:
             self.mcp = JiuwenMCPCollection(
-                authorized_tools=mcp_tools, observe=self._observe_tool, manager=self.manager,
+                observe=self._observe_tool, manager=self.manager,
                 emit_result=self._resource_result, user_context=info.user_context,
                 server_parameters=info.mcp_host, cancellation_scope=self.scope,
                 tool_timeout_seconds=info.mcp_tool_timeout_seconds,
                 close_timeout_seconds=info.mcp_close_timeout_seconds,
                 connect_timeout_seconds=info.mcp_request_timeout_seconds or 10.0,
             )
-            for tool in self.mcp.__enter__().tools:
+            collection = self.mcp.__enter__()
+            for tool_config in mcp_tools:
+                tool = collection.create_tool(tool_config)
                 tool.card.parallel_safe = self.native_parallel and tool.parallel_access is not None
                 if tool.card.parallel_safe:
+                    # Bind the tool object, not its parallel_access value: the
+                    # scheduler calls this resolver per batch, and the lazy
+                    # collection backfills mcp_read_only onto the card at the
+                    # first connect — a registration-time snapshot would keep
+                    # serializing read-only tools even after the backfill.
                     self.native_agent.ability_manager.resource_accesses[tool.card.name] = (
-                        lambda _, access=tool.parallel_access: (access,)
+                        lambda _, tool=tool: (tool.parallel_access,)
                     )
                     self.native_agent.ability_manager.dispatch_tools.add(tool.card.name)
                 self._set_tool_timeout(tool.card)

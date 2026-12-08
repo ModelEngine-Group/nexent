@@ -65,16 +65,3 @@ def test_capture_source_budget_failure_stays_retryable(catalog):
         catalog[0].source_messages("t", "u", "123", limit=1)
     assert error.value.code == "source_coverage_budget_exceeded"
     assert error.value.status == 503 and error.value.retry_after == 2
-
-
-def test_deleted_conversation_check_is_owner_scoped_and_propagates_database_failure(
-    catalog, mocker
-):
-    service, _ = catalog
-    first = mocker.patch("sqlalchemy.orm.Query.first", return_value=None)
-    assert service.conversation_deleted("123", "u") is True
-    first.return_value = (123,)
-    assert service.conversation_deleted("123", "u") is False
-    first.side_effect = OSError("controlled database error")
-    with pytest.raises(OSError, match="controlled"):
-        service.conversation_deleted("123", "u")

@@ -57,23 +57,3 @@ def capture_sources(identity, upper=None):
     return CaptureCatalog().source_messages(
         identity.tenant_id, identity.owner_user_id, identity.conversation_id, upper=upper,
     )
-
-
-def conversation_deleted(identity):
-    """Only a confirmed PG absence permits maintenance to reclaim an orphan."""
-    from infrastructure.rdb.trajectory.capture import CaptureCatalog
-
-    return CaptureCatalog().conversation_deleted(identity.conversation_id, identity.owner_user_id)
-
-
-def request_conversation_cleanup(conversation_ids, owner_user_id):
-    """Submit confirmed deletions without doing filesystem work on the HTTP loop."""
-    from contracts.constants import environment as config
-
-    if not trajectory_storage_enabled(config):
-        return True
-    from .bootstrap import local_trajectory_processor
-
-    return local_trajectory_processor is not None and local_trajectory_processor.request_conversation_cleanup(
-        conversation_ids, owner_user_id,
-    )

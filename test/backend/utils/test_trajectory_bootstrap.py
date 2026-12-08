@@ -5,10 +5,36 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
-from infrastructure.trace.trajectory_store import TrajectoryFileStore
+from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+
+
+@pytest.mark.parametrize("redis_url", [None, "redis://trajectory-test"], ids=["disabled", "configured"])
+def test_runtime_binds_trajectory_publication_to_redis_only_when_configured(mocker, redis_url):
+    from runtime import trajectory
+
+    store = SimpleNamespace(on_publish=None)
+    processor = SimpleNamespace(store=store)
+    mocker.patch.object(trajectory.environment, "REDIS_BACKEND_URL", redis_url)
+    mocker.patch.object(trajectory, "create_local_processor", return_value=processor)
+    publish = mocker.patch.object(trajectory, "publish")
+    observer = mocker.patch("infrastructure.trace.trajectory_execution.execution_observer")
+    attach = mocker.patch("infrastructure.trace.bootstrap.configure_trajectory")
+
+    assert trajectory.configure_runtime_trajectory() is processor
+    attach.assert_called_once_with(processor, observer.return_value)
+    publish.assert_not_called()
+    if redis_url is None:
+        assert store.on_publish is None
+    else:
+        owner = CaptureIdentity("tenant", "user", "1", "7")
+        run_id = str(uuid4())
+        store.on_publish(owner, run_id)
+        publish.assert_called_once_with(redis_url, owner, run_id)
 
 
 @pytest.mark.parametrize(
@@ -60,6 +86,8 @@ begin_execution = patch.object(ExecutionRepository, "begin", return_value=1).sta
 patch.object(ExecutionRepository, "initialize", side_effect=lambda _: nullcontext()).start()
 patch.object(ExecutionRepository, "expire", return_value=None).start()
 from infrastructure.trace.bootstrap import monitoring_manager
+from infrastructure.trace.trajectory_bodies import inline_chunks
+from infrastructure.trace.trajectory_io import Directory
 from runtime.trajectory import configure_runtime_trajectory
 
 assert monitoring_manager.is_enabled is remote
@@ -102,7 +130,11 @@ try:
     assert local_trajectory_processor.force_flush(5000)
     begin_execution.assert_called_once()
     assert begin_execution.call_args.kwargs["capturing"] is local
-    documents = [json.loads(line) for path in local_trajectory_processor.store.root.rglob("*.otlp.jsonl") for line in path.read_text().splitlines()]
+    documents = []
+    for path in local_trajectory_processor.store.root.rglob("*.otlp.jsonl"):
+        with Directory.root(path.parent) as directory, path.open("rb") as stream:
+            data = b"".join(inline_chunks(directory, stream.fileno(), path.stat().st_size, lambda **_: None))
+        documents.extend(json.loads(line) for line in data.splitlines())
     spans = {span["name"]: span for doc in documents for resource in doc["resourceSpans"] for scope in resource["scopeSpans"] for span in scope["spans"]}
     assert bool(spans) is local
     def attributes(span):

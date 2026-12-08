@@ -62,7 +62,10 @@ import {
 } from "@assistant-ui/react";
 import { SourcesPanel } from "../ui/sources-panel";
 import { ConversationArtifactsPanel } from "../ui/artifacts-panel";
-import { ConversationToolbar } from "./conversation-toolbar";
+import {
+  ConversationIdMenuItem,
+  ConversationToolbar,
+} from "./conversation-toolbar";
 import { ConversationArtifactsEntryProvider } from "../ui/conversation-artifacts-context";
 import { QuestionDirectoryRail } from "../ui/question-directory-rail";
 import { useAutoArtifactPreview } from "../components/use-auto-artifact-preview";
@@ -839,6 +842,10 @@ const ThreadView: FC<ThreadViewProps> = ({
     !debugLayout
   );
   const aui = useAui();
+  const visibleConversationId =
+    !configurationLayout && !debugLayout && variant !== "embedded" && !isShareMode
+      ? conversationId
+      : undefined;
   const suggestions = deriveWelcomeSuggestions(
     welcomeSuggestions,
     agent.example_questions
@@ -987,16 +994,7 @@ const ThreadView: FC<ThreadViewProps> = ({
             </header>
           )}
 
-        <ConversationToolbar
-          conversationId={
-            !configurationLayout &&
-            !debugLayout &&
-            variant !== "embedded" &&
-            !isShareMode
-              ? conversationId
-              : undefined
-          }
-        />
+        <ConversationToolbar conversationId={visibleConversationId} />
         <QuestionDirectoryRail
           questions={questionDirectory}
           onJump={handleJumpToQuestion}
@@ -1039,6 +1037,7 @@ const ThreadView: FC<ThreadViewProps> = ({
           {hasMessages ? (
             <ThreadMessages
               agent={agent}
+              conversationId={visibleConversationId}
               showAgentCreationResult={showAgentCreationResult}
               readOnly={readOnly || isShareMode}
               enableSkillDirectives={Boolean(skillFiles)}
@@ -1282,6 +1281,7 @@ export const ReadOnlyConversation: FC<{
 
 export const ThreadMessages: FC<{
   agent: Agent | PublishedAgent;
+  conversationId?: number;
   showAgentCreationResult?: boolean;
   readOnly?: boolean;
   modelSelectionDisabled?: boolean;
@@ -1294,6 +1294,7 @@ export const ThreadMessages: FC<{
   onSkillFileSelect?: (path: string) => void;
 }> = ({
   agent,
+  conversationId,
   showAgentCreationResult = true,
   readOnly = false,
   shareMode = false,
@@ -1341,6 +1342,7 @@ export const ThreadMessages: FC<{
   );
   const renderState = {
     agent,
+    conversationId,
     showAgentCreationResult,
     readOnly,
     enableSkillDirectives,
@@ -1571,11 +1573,13 @@ const MessageDateSeparator: FC = () => {
 
 const AssistantMessage: FC<{
   agent: Agent | PublishedAgent;
+  conversationId?: number;
   showAgentCreationResult?: boolean;
   readOnly?: boolean;
   onSkillFileSelect?: (path: string) => void;
 }> = ({
   agent,
+  conversationId,
   readOnly = false,
   onSkillFileSelect,
   showAgentCreationResult = true,
@@ -2024,13 +2028,15 @@ const AssistantMessage: FC<{
         className={cn("ml-2 flex items-center", ACTION_BAR_HEIGHT)}
       >
         {!readOnly && <BranchPicker />}
-        {!readOnly && <AssistantActionBar />}
+        {!readOnly && <AssistantActionBar conversationId={conversationId} />}
       </div>
     </MessagePrimitive.Root>
   );
 };
 
-const AssistantActionBar: FC = () => {
+const AssistantActionBar: FC<{ conversationId?: number }> = ({
+  conversationId,
+}) => {
   const { t } = useTranslation();
   const aui = useAui();
   const creationMode = useAuiState((s) => {
@@ -2061,7 +2067,7 @@ const AssistantActionBar: FC = () => {
       aui.message.getState().parentId
     );
     if (!target) {
-      message.error(t("chat.thread.refresh"));
+      message.error(t("chat.thread.retryTargetMissing"));
       return;
     }
     aui.message.reload({
@@ -2117,6 +2123,7 @@ const AssistantActionBar: FC = () => {
                 {t("chat.thread.exportMarkdown")}
               </ActionBarMorePrimitive.Item>
             </ActionBarPrimitive.ExportMarkdown>
+            <ConversationIdMenuItem conversationId={conversationId} />
           </ActionBarMorePrimitive.Content>
         </ActionBarMorePrimitive.Root>
       </div>

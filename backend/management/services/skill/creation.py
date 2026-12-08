@@ -31,11 +31,14 @@ def prepare_nl2skill_snapshot(
     )
 
 
-def create_nl2skill_stream(payload: PreparedSkillCreatorRun, user_id: str, tenant_id: str) -> AsyncIterator[str]:
+def create_nl2skill_stream(
+    payload: PreparedSkillCreatorRun, user_id: str, tenant_id: str, *, open_response=None,
+) -> AsyncIterator[str]:
     """Open the private stream only when the public response starts consuming it."""
 
     async def observer_events():
-        response = await forward_creator_run(payload, user_id, tenant_id)
+        dispatch = open_response or forward_creator_run
+        response = await dispatch(payload, user_id, tenant_id)
         async with aclosing(iter_sse_frames(response)) as frames:
             if response.status_code != 200:
                 # Enter the upstream iterator so its finally block closes the HTTP connection.

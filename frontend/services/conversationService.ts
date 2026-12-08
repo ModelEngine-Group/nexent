@@ -1565,6 +1565,15 @@ export const conversationService = {
           error.details
         );
       }
+      if (
+        error instanceof ApiError &&
+        error.code === "model_capacity_not_configured"
+      ) {
+        throw new ApiError(
+          error.code,
+          translate("modelProfile.capacityNotConfigured")
+        );
+      }
       if (error instanceof ApiError && error.code === "model_not_available") {
         // The shared request interceptor rejects HTTP errors before response parsing.
         const agentName = error.details?.agent_name;

@@ -66,6 +66,23 @@ services:
     networks:
       - nexent
 
+  nexent-sql-migrate:
+    image: ${NEXENT_RUNTIME_IMAGE:-nexent/nexent-runtime:latest}
+    restart: "no"
+    entrypoint: ["/opt/nexent/scripts/run-sql-migrations.sh", "--migrate"]
+    volumes:
+      - ../../sql:/opt/nexent/sql:ro
+    environment:
+      NEXENT_SQL_SKIP_IF_CURRENT: "true"
+      NEXENT_SQL_FILES_CHECKSUM: ${NEXENT_SQL_FILES_CHECKSUM:-}
+    env_file:
+      - ../../env/.env
+    depends_on:
+      nexent-postgresql:
+        condition: service_started
+    networks:
+      - nexent
+
   nexent-config:
     image: ${NEXENT_MANAGEMENT_IMAGE:-nexent/nexent-management:latest}
     container_name: nexent-config
@@ -92,9 +109,7 @@ services:
       GATEWAY_AUTH_ENABLED: "true"
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*minio-vars, *es-vars]
-      NEXENT_SQL_STARTUP_MODE: migrate
-      NEXENT_SQL_SKIP_IF_CURRENT: "true"
-      NEXENT_SQL_FILES_CHECKSUM: ${NEXENT_SQL_FILES_CHECKSUM:-}
+      NEXENT_SQL_STARTUP_MODE: "wait"
       TRAJECTORY_ROOT_DIR: /mnt/nexent-data/trajectory
       skip_proxy: "true"
       UMASK: "0022"
@@ -103,6 +118,8 @@ services:
       - ../../env/monitoring.env
     user: root
     depends_on:
+      nexent-sql-migrate:
+        condition: service_started
       nexent-elasticsearch:
         condition: service_healthy
     logging:
@@ -119,6 +136,7 @@ services:
     container_name: nexent-runtime
     restart: always
     volumes:
+      - ../../sql:/opt/nexent/sql:ro
       - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
       - ${ROOT_DIR}/agent-workspace:/mnt/nexent/workdir
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
@@ -132,7 +150,7 @@ services:
       NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE: "${ROOT_DIR}/agent-workspace"
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*minio-vars, *es-vars]
-      NEXENT_SQL_STARTUP_MODE: "off"
+      NEXENT_SQL_STARTUP_MODE: "wait"
       TRAJECTORY_ROOT_DIR: /mnt/nexent-data/trajectory
       skip_proxy: "true"
       UMASK: "0022"
@@ -141,8 +159,8 @@ services:
       - ../../env/monitoring.env
     user: root
     depends_on:
-      nexent-config:
-        condition: service_healthy
+      nexent-sql-migrate:
+        condition: service_started
       nexent-elasticsearch:
         condition: service_healthy
     logging:
@@ -233,7 +251,6 @@ services:
       timeout: 5s
       retries: 3
     depends_on:
-      - nexent-config
       - nexent-runtime
     logging:
       driver: "json-file"

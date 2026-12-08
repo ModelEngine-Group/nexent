@@ -33,7 +33,7 @@
     "ai": "^6.0.198",
     "antd": "^6.7.2",
     "antd-style": "^4.1.0",
-    "assistant-stream": "^0.3.25",
+    "assistant-stream": "^0.3.58",
     "autoprefixer": "^10.4.20",
     "bootstrap-icons": "^1.11.3",
     "class-variance-authority": "^0.7.1",

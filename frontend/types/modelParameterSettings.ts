@@ -13,5 +13,8 @@ export interface ModelParameterSettingsControl {
   /** Read-only configured defaults used for display, never runtime overrides. */
   inheritedValue?: ModelParameterValue;
   disabled?: boolean;
-  onChange: (value: ModelParameterValue) => void;
+  onChange: (
+    value: ModelParameterValue,
+    fields: readonly (keyof ModelParameterValue)[]
+  ) => void;
 }

@@ -122,9 +122,7 @@ def test_hidden_execution_state_changes_source_coverage(service, state):
         hidden["capture_state"] = "writing"
         hidden["publication_no"] = None
     elif state == "expired":
-        hidden["expires_at"] = (
-            service.archive.store.clock() - timedelta(seconds=1)
-        ).isoformat()
+        hidden.update(capture_state="expired", cleanup_reason="retention")
     else:
         hidden["capture_state"] = "corrupt"
 
@@ -164,13 +162,14 @@ def test_manual_cleanup_in_manifest_invalidates_retained_scope(service):
     assert "expired" in coverage["conversation"]["reasons"]
 
 
-def test_expiry_during_final_authorization_updates_states_and_coverage(service):
+def test_cleanup_during_final_authorization_updates_states_and_coverage(service):
     row = service.catalog.resolve.return_value
-    later = service.archive.store.clock() + timedelta(days=31)
+    runs = service.archive.manifest.return_value["runs"]
 
     def resolve(*args, **kwargs):
         if service.catalog.resolve.call_count == 2:
-            service.archive.store.clock = lambda: later
+            for run in runs:
+                run.update(capture_state="expired", cleanup_reason="retention")
         return row
 
     service.catalog.resolve.side_effect = resolve

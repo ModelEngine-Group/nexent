@@ -118,6 +118,20 @@ it("preserves unrelated error messages from the request interceptor", async () =
   });
 });
 
+it("explains missing context window capacity without exposing provider internals", async () => {
+  await i18next.changeLanguage("zh");
+  fetchMock.mockResolvedValue(
+    new Response(JSON.stringify({ detail: { code: "model_capacity_not_configured" } }), {
+      status: 422,
+    })
+  );
+  await expect(conversationService.runAgent({ query: "hello", history: [] }))
+    .rejects.toMatchObject({
+      code: "model_capacity_not_configured",
+      message: "该模型缺少上下文窗口配置，请切换模型或联系管理员。",
+    });
+});
+
 it.each([
   [
     "zh",

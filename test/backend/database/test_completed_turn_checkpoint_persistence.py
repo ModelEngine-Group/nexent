@@ -6,10 +6,11 @@ from contextlib import nullcontext
 
 import pytest
 from contracts.agentos import PreparedAgentRun
+from infrastructure.rdb import conversation_projection as projection_store
 from management.db.conversation import repository
 from management.db.conversation.projection_receipt import ConversationProjectionReceipt
 from management.services.agent.preparation.evaluation_snapshot import _prepare_conversation_history
-from management.services.agent.prepared_projection import _collect_checkpoint
+from infrastructure.agent_output.prepared_projection import _collect_checkpoint
 from sqlalchemy import MetaData, select
 
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit
@@ -44,17 +45,18 @@ def history_db(database, receipt_table, mocker):
                 unit_type="history_summary", unit_status="completed", delete_flag="N", created_by="actor",
                 unit_content=json.dumps({"summary": {"markdown": "OLD_SUMMARY"}, "covered_through_message_id": 61})),
         ])
-    mocker.patch.object(repository, "get_db_session",
+    mocker.patch.object(projection_store, "get_db_session",
         side_effect=lambda session=None: nullcontext(session) if session is not None else database.sessions())
     mocker.patch.object(repository, "_get_user_tenant", return_value={"tenant_id": "tenant"})
-    mocker.patch("infrastructure.rdb.conversation_state.tenant_membership_matches",
+    mocker.patch.object(repository, "get_db_session", side_effect=lambda session=None: nullcontext(session) if session is not None else database.sessions())
+    mocker.patch("infrastructure.rdb.conversation_projection.tenant_membership_matches",
         side_effect=lambda session, user, tenant: (user, tenant) == ("actor", "tenant"))
-    mocker.patch.object(repository, "_touch_conversation_activity")
+    mocker.patch.object(projection_store, "touch_conversation_activity")
     return database.sessions
 
 
 def project(checkpoint=None, **changes):
-    return repository.persist_assistant_run_batch(**{
+    return projection_store.persist_assistant_run_batch(**{
         "message_id": 63, "conversation_id": 42, "message_content": "CURRENT_RAW" * 10000,
         "terminal_status": "completed", "message_units": [], "search_records": [], "image_urls": [],
         "skill_files": [], "automation_proposals": [], "user_id": "actor", "tenant_id": "tenant",
@@ -80,14 +82,14 @@ def prepared_bytes(history):
 
 
 def test_completed_projection_saves_current_boundary_and_replay_is_idempotent(history_db, mocker):
-    real_save = repository.save_history_summary
+    real_save = projection_store.save_history_summary_in_session
 
     def save(*args, **kwargs):
-        parent = kwargs["db_session"].get(ConversationMessage, 63)
+        parent = args[0].get(ConversationMessage, 63)
         assert parent.status == "completed"
         return real_save(*args, **kwargs)
 
-    save_spy = mocker.patch.object(repository, "save_history_summary", side_effect=save)
+    save_spy = mocker.patch.object(projection_store, "save_history_summary_in_session", side_effect=save)
     assert project() == {}
     rows = checkpoints(history_db)
     assert len(rows) == 2 and rows[-1].message_id == 63
@@ -150,7 +152,7 @@ def test_stale_fork_or_checkpoint_cannot_claim_current_turn(history_db, change):
 
 
 def test_transaction_failure_rolls_back_status_checkpoint_and_receipt(history_db, mocker):
-    mocker.patch.object(repository, "_touch_conversation_activity", side_effect=ValueError("commit rejected"))
+    mocker.patch.object(projection_store, "touch_conversation_activity", side_effect=ValueError("commit rejected"))
     with pytest.raises(ValueError, match="commit rejected"):
         project()
     assert len(checkpoints(history_db)) == 1
@@ -171,3 +173,47 @@ def test_legacy_current_boundary_is_saved_only_after_parent_completion(history_d
     project({"summary": {"markdown": "LEGACY_CURRENT"}, "covered_through_message_id": 63,
              "previous_summary_unit_id": 1})
     assert len(checkpoints(history_db)) == 2
+
+
+
+@pytest.mark.asyncio
+async def test_runtime_commits_terminal_output_once_and_reuses_receipt(history_db, mocker):
+    from datetime import datetime, timezone
+
+    from starlette.responses import StreamingResponse
+
+    from contracts.agentos import AgentRunReference
+    from infrastructure.agentos_identity import ServicePrincipal
+    from infrastructure.rdb.conversation_admission_state import PreparedTurn
+    from runtime.agentos import conversation_projection
+
+    reference = AgentRunReference(conversation_id=42, run_id="c" * 32)
+    actor = ServicePrincipal("actor", "tenant")
+    turn = PreparedTurn(reference, actor.user_id, actor.tenant_id, 3, 63, datetime.now(timezone.utc))
+
+    async def frames():
+        yield f"id: {reference.run_id}:1\nevent: agentos_observer\ndata: "
+        yield '{"type":"final_answer","content":"complete"}\n\n'
+        yield f"id: {reference.run_id}:2\nevent: agentos_terminal\ndata: "
+        yield '{"status":"completed"}\n\n'
+
+    async def storage(_name, function, *args, **kwargs):
+        if function is not conversation_projection.store.close_turn:
+            return function(*args, **kwargs)
+
+    mocker.patch.object(conversation_projection, "_io", side_effect=storage)
+    replay = mocker.patch.object(conversation_projection, "resume_run", return_value=StreamingResponse(frames()))
+    ack = mocker.patch.object(conversation_projection, "acknowledge_projection")
+
+    await conversation_projection.finish_projection(turn, actor)
+    await conversation_projection.finish_projection(turn, actor)
+
+    with history_db() as session:
+        parent = session.get(ConversationMessage, 63)
+        receipts = session.scalars(select(ConversationProjectionReceipt).where(
+            ConversationProjectionReceipt.run_id == reference.run_id,
+        )).all()
+        assert (parent.status, parent.message_content) == ("completed", "complete")
+        assert len(receipts) == 1 and receipts[0].message_id == 63
+    replay.assert_awaited_once()
+    assert ack.await_count == 2

@@ -383,6 +383,7 @@ const HomeContent: FC = () => {
     isRunning: isThreadRunning,
     mode: chatMode,
     setMode: setChatMode,
+    refreshDetail: conversationDetails.refresh,
   });
   const localSnapshot =
     activeThreadId && !isPersistedConversation
@@ -393,6 +394,8 @@ const HomeContent: FC = () => {
     : undefined;
   // A live thread keeps its UI state when the backend first assigns its ID.
   const scopeKey = activeThreadId ?? "";
+  const [restoredAgentNames, setRestoredAgentNames] =
+    useConversationScopedState<Record<string, string>>(scopeKey, {});
   const [knowledgeScope, setKnowledgeScope] =
     useConversationScopedState<ConversationKnowledgeScope | null>(
       scopeKey,
@@ -603,6 +606,7 @@ const HomeContent: FC = () => {
         if (conversation.workbench_config == null)
           standaloneCreatorIds.current.add(numericConversationId);
         else standaloneCreatorIds.current.delete(numericConversationId);
+        setRestoredAgentNames(restored.agentNames);
         dispatchWorkbench({
           type: "set-skill-names",
           names: restored.skillNames,
@@ -700,6 +704,7 @@ const HomeContent: FC = () => {
     resetNl2AgentFlow,
     onRestoreAgent,
     cacheKnowledge,
+    setRestoredAgentNames,
     setKnowledgeScope,
     setKnowledgePreview,
     t,
@@ -1132,6 +1137,8 @@ const HomeContent: FC = () => {
             workbenchConfig: effectiveWorkbenchConfig,
             workbenchConfigVersion: workbenchState.configVersion,
             onMessageAccepted: composerDraft.acknowledge,
+            onMessageSubmitted: composerDraft.markSubmitted,
+            onMessageRejected: composerDraft.reject,
           }
         : {}),
       ...(activeThreadId
@@ -1157,6 +1164,8 @@ const HomeContent: FC = () => {
     activeThreadId,
     chatMode,
     composerDraft.acknowledge,
+    composerDraft.markSubmitted,
+    composerDraft.reject,
     handleNl2AgentState,
     handleNl2SkillEvent,
     resetNl2AgentFlow,
@@ -1210,6 +1219,7 @@ const HomeContent: FC = () => {
     handleGenerationStopped,
     loadDetail: conversationDetails.load,
     invalidateDetail: conversationDetails.invalidate,
+    reconciledSubmission: composerDraft.reconciledSubmission,
   });
 
   // Publish the server conversation id registry to the thread-list adapter so
@@ -1560,15 +1570,23 @@ const HomeContent: FC = () => {
                 isCreating
                   ? undefined
                   : {
-                      agents: workbenchState.config.agent_mounts.map(({ agent_id }) => {
-                        const agent =
-                          agents.find(({ id }) => Number(id) === agent_id) ??
-                          (Number(selectedAgent?.id) === agent_id ? selectedAgent : null);
-                        return {
-                          id: agent_id,
-                          name: agent?.display_name || agent?.name || `#${agent_id}`,
-                        };
-                      }),
+                      agents: workbenchState.config.agent_mounts.map(
+                        ({ agent_id, version_no }) => {
+                          const agent =
+                            agents.find(({ id }) => Number(id) === agent_id) ??
+                            (Number(selectedAgent?.id) === agent_id
+                              ? selectedAgent
+                              : null);
+                          return {
+                            id: agent_id,
+                            name:
+                              restoredAgentNames[`${agent_id}:${version_no}`] ||
+                              agent?.display_name ||
+                              agent?.name ||
+                              `#${agent_id}`,
+                          };
+                        }
+                      ),
                       skills: workbenchState.config.skill_mounts.map(
                         ({ skill_id }) => ({
                           id: skill_id,
