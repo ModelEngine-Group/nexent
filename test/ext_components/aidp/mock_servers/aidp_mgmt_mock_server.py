@@ -3601,7 +3601,14 @@ def view_image(
     _check_auth(authorization)
     if kds_id not in _KNOWLEDGE_BASES:
         raise HTTPException(status_code=404, detail=f"Knowledge base {kds_id} not found")
-    if not re.fullmatch(r"[A-Za-z0-9_-]+\.png", file_id):
+    if not file_id.endswith(".png") or len(file_id) > 200:
+        raise HTTPException(status_code=400, detail="Invalid FileID format")
+    stem = file_id[:-4]
+    if not stem or any(
+        character
+        not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+        for character in stem
+    ):
         raise HTTPException(status_code=400, detail="Invalid FileID format")
     # Demo fixtures may hold the real picture bytes under the image uuid; a
     # seeded demo otherwise falls back to the synthetic PNG.
