@@ -31,6 +31,7 @@ import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErro
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
 import AidpOntologyFieldLabel from "@/ext_components/aidp/shared/components/AidpOntologyFieldLabel";
 import { ruleOperatorLabel } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
+import { parseAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import {
   RULE_DESCRIPTION_MAX_BYTES,
   RULE_NAME_MAX_BYTES,
@@ -195,9 +196,7 @@ const ConditionValueInput: React.FC<ConditionValueInputProps> = ({
         value={
           value === null || value === undefined || value === ""
             ? null
-            : dayjs.isDayjs(value)
-              ? value
-              : dayjs(String(value))
+            : parseAidpDateTime(value)
         }
         onChange={onChange}
       />
@@ -311,6 +310,9 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
     }
     const action = rule.action?.value;
     const derived = !!action?.field;
+    const rangeFieldType = action?.field
+      ? fieldTypeByName.get(action.field)
+      : undefined;
     return {
       name: rule.name,
       description: rule.description,
@@ -333,8 +335,14 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
       field: action?.field ?? undefined,
       field_scale: action?.field_scale ?? undefined,
       field_transform: action?.field_transform ?? "linear",
-      range_start: action?.field_range?.[0],
-      range_end: action?.field_range?.[1],
+      range_start:
+        rangeFieldType === "date"
+          ? (parseAidpDateTime(action?.field_range?.[0]) ?? undefined)
+          : action?.field_range?.[0],
+      range_end:
+        rangeFieldType === "date"
+          ? (parseAidpDateTime(action?.field_range?.[1]) ?? undefined)
+          : action?.field_range?.[1],
     };
   }, [fieldTypeByName, rule]);
 

@@ -141,11 +141,17 @@ const DOCUMENT_STATUS_META: Record<
   number,
   { labelKey: string; dotClass: string }
 > = {
-  0: { labelKey: "aidpKnowledge.fileStatusNothingToDo", dotClass: "bg-gray-400" },
+  0: {
+    labelKey: "aidpKnowledge.fileStatusNothingToDo",
+    dotClass: "bg-gray-400",
+  },
   1: { labelKey: "aidpKnowledge.fileStatusIngested", dotClass: "bg-green-500" },
-  2: { labelKey: "aidpKnowledge.fileStatusExtracting", dotClass: "bg-blue-500" },
+  2: {
+    labelKey: "aidpKnowledge.fileStatusExtracting",
+    dotClass: "bg-blue-500",
+  },
   3: { labelKey: "aidpKnowledge.fileStatusFailed", dotClass: "bg-red-500" },
-  4: { labelKey: "aidpKnowledge.fileStatusQueued", dotClass: "bg-gray-400" },
+  4: { labelKey: "aidpKnowledge.fileStatusUploading", dotClass: "bg-gray-400" },
   5: {
     labelKey: "aidpKnowledge.fileStatusGraphFailed",
     dotClass: "bg-orange-500",
@@ -172,7 +178,7 @@ export const documentStatusMeta = (
  * Folder/Files status contract (new AIDP API).
  *
  * Folder/Files reports AIDP's HistoryStatus as 0–7: nothing to do (0),
- * completed (1), extracting (2), failed (3), queued (4), graph failed (5),
+ * completed (1), extracting (2), failed (3), uploading (4), graph failed (5),
  * removing (6) and remove failed (7). The upload-task list uses the same set.
  */
 export interface AidpFolderTreeStatusPermissions {
@@ -254,9 +260,16 @@ const FOLDER_TREE_STATUS_META: Record<
     },
   },
   4: {
-    labelKey: "aidpKnowledge.fileStatusQueued",
+    labelKey: "aidpKnowledge.fileStatusUploading",
     dotClass: "bg-gray-400",
-    permissions: { ...NONE_PERMISSIONS },
+    permissions: {
+      canRename: true,
+      canMove: true,
+      canDelete: false,
+      canPreview: false,
+      canDownload: true,
+      canRetry: false,
+    },
   },
   5: {
     labelKey: "aidpKnowledge.fileStatusGraphFailed",

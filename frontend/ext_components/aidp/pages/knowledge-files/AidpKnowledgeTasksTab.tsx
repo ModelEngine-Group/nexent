@@ -165,10 +165,16 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     async (task: AidpDocumentItem) => {
       if (!task.file_uuid) return;
       setRetryingFileUuid(task.file_uuid);
+      const onlyRetryGraph = documentStatusMeta(task.status)?.code === 5;
       try {
         const result = await aidpKnowledgeService.retryUploadTasks(
           knowledgeBaseId,
-          [task.file_uuid]
+          [
+            {
+              file_uuid: task.file_uuid,
+              only_retry_graph: onlyRetryGraph,
+            },
+          ]
         );
         if (result.summary.failed > 0) {
           const first = result.failed_list[0];

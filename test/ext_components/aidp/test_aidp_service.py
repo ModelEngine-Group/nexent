@@ -3884,7 +3884,7 @@ class TestRetryAidpDocsImpl:
             "server_url": "http://127.0.0.1:30081",
             "api_key": "jwt-token",
             "kds_id": "kb-1",
-            "file_uuids": ["u-1"],
+            "retry_file_info": [{"file_uuid": "u-1", "only_retry_graph": False}],
         }
         kwargs.update(overrides)
         return module.retry_aidp_docs_impl(**kwargs)
@@ -3895,7 +3895,13 @@ class TestRetryAidpDocsImpl:
             aidp_service_module, method="post", response=mock_resp
         )
 
-        result = self._call(aidp_service_module, file_uuids=["u-1", "u-2"])
+        result = self._call(
+            aidp_service_module,
+            retry_file_info=[
+                {"file_uuid": "u-1", "only_retry_graph": False},
+                {"file_uuid": "u-2", "only_retry_graph": True},
+            ],
+        )
 
         assert result == {"value": []}
         call_args = mock_client.post.call_args
@@ -3904,7 +3910,10 @@ class TestRetryAidpDocsImpl:
             "/KnowledgeBases/kb-1/KnowledgeFiles/Retry"
         )
         assert call_args.kwargs["json"] == {
-            "retry_file_info": [{"file_uuid": "u-1"}, {"file_uuid": "u-2"}]
+            "retry_file_info": [
+                {"file_uuid": "u-1", "only_retry_graph": False},
+                {"file_uuid": "u-2", "only_retry_graph": True},
+            ]
         }
         assert call_args.kwargs["headers"]["Authorization"] == "Bearer jwt-token"
 

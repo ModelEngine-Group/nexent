@@ -395,10 +395,17 @@ class RemoveAidpDocumentsRequest(BaseModel):
     file_uuids: List[AidpFileUuid] = Field(..., min_length=1, description="AIDP file UUIDs")
 
 
-class RetryAidpDocumentsRequest(BaseModel):
-    """AIDP accepts one or more failed file UUIDs in a single retry request."""
+class RetryAidpFileInfo(BaseModel):
+    """One failed file and whether only its graph stage should rerun."""
 
-    file_uuids: List[AidpFileUuid] = Field(..., min_length=1)
+    file_uuid: AidpFileUuid
+    only_retry_graph: bool = False
+
+
+class RetryAidpDocumentsRequest(BaseModel):
+    """AIDP accepts one or more failed files in a single retry request."""
+
+    retry_file_info: List[RetryAidpFileInfo] = Field(..., min_length=1)
 
 
 class DownloadAidpDocumentRequest(BaseModel):
@@ -1647,10 +1654,12 @@ async def retry_upload_tasks(
     kds_id: Annotated[str, Path(description="Knowledge base ID")],
     body: RetryAidpDocumentsRequest,
 ) -> JSONResponse:
-    """Retry selected failed tasks; the upstream request always carries a UUID array."""
+    """Retry selected failed tasks; the upstream request always carries a file array."""
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
-    file_uuids = list(dict.fromkeys(body.file_uuids))
+    retry_file_info = list(
+        {item.file_uuid: item for item in body.retry_file_info}.values()
+    )
     server_url, api_key = _credentials()
     result = await run_blocking(
         "aidp-retry-upload-tasks",
@@ -1658,7 +1667,7 @@ async def retry_upload_tasks(
         server_url,
         api_key,
         kds_id,
-        file_uuids,
+        [item.model_dump() for item in retry_file_info],
         lane="control-io",
         owner="config",
     )

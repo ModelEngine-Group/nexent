@@ -1279,14 +1279,14 @@ def retry_aidp_docs_impl(
     server_url: str,
     api_key: str,
     kds_id: str,
-    file_uuids: List[str],
+    retry_file_info: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
     """Retry one or more failed AIDP knowledge files using the documented array body."""
     normalized_url = _validate_params(server_url, api_key)
     headers = _aidp_headers(api_key)
     retry_path = f"{_get_list_path()}/{kds_id}/KnowledgeFiles/Retry"
     retry_url = urljoin(f"{normalized_url}/", retry_path)
-    logger.info("Retrying %d AIDP documents for KB %s", len(file_uuids), kds_id)
+    logger.info("Retrying %d AIDP documents for KB %s", len(retry_file_info), kds_id)
 
     try:
         client = http_client_manager.get_sync_client(
@@ -1298,7 +1298,7 @@ def retry_aidp_docs_impl(
             lambda: client.post(
                 retry_url,
                 headers=headers,
-                json={"retry_file_info": [{"file_uuid": uuid} for uuid in file_uuids]},
+                json={"retry_file_info": retry_file_info},
             ),
             context=f"retry-docs:{kds_id}",
         )

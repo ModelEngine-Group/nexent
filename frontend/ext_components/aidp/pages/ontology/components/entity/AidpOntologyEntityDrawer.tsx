@@ -22,7 +22,7 @@ import {
   PlusOutlined,
   UpOutlined,
 } from "@ant-design/icons";
-import dayjs, { type Dayjs } from "dayjs";
+import type { Dayjs } from "dayjs";
 
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import {
@@ -30,6 +30,7 @@ import {
   aidpRelationLinkId,
   aidpRelationName,
 } from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
+import { parseAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import {
   ENTITY_API_NAME_MAX_CHARS,
@@ -200,9 +201,7 @@ const PropertyValueInput: React.FC<PropertyValueInputProps> = ({
           value={
             value === null || value === undefined || value === ""
               ? null
-              : dayjs.isDayjs(value)
-                ? value
-                : dayjs(String(value))
+              : parseAidpDateTime(value)
           }
           onChange={onChange}
         />

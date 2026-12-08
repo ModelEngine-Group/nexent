@@ -16,6 +16,7 @@ import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/typ
 import { normalizeAidpChunkType } from "@/ext_components/aidp/shared/utils/aidpChunkType";
 import { sanitizeAidpTableHtml } from "@/ext_components/aidp/shared/utils/aidpTableHtml";
 import AidpMetadataEditor, { type AidpMetadataRow } from "./AidpMetadataEditor";
+import { formatAidpMetadataDate } from "./utils/aidpMetadataDate";
 import styles from "./AidpSemanticChunks.module.css";
 
 export const AIDP_CHUNK_TEXT_MAX_LENGTH = 10240;
@@ -58,14 +59,14 @@ const buildInitialRows = (
 ): AidpMetadataRow[] => {
   const raw = chunk?.metadata_json ?? {};
   return fields
-    .filter((field) => {
-      const value = raw[field.field_name];
-      return value !== null && value !== undefined && value !== "";
-    })
     .map((field) => ({
       fieldName: field.field_name,
-      value: String(raw[field.field_name]),
-    }));
+      value:
+        field.field_type === "date"
+          ? formatAidpMetadataDate(raw[field.field_name])
+          : String(raw[field.field_name] ?? ""),
+    }))
+    .filter((row) => row.value !== "");
 };
 
 /**

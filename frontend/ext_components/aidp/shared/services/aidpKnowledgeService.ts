@@ -619,7 +619,7 @@ class AidpKnowledgeService {
    */
   async retryUploadTasks(
     id: string,
-    fileUuids: string[]
+    retryFileInfo: Array<{ file_uuid: string; only_retry_graph: boolean }>
   ): Promise<AidpDocumentRemoveResponse> {
     const url = buildUrl(API_ENDPOINTS.aidpMgmt.retryKbUploadTasks(id), {});
     const response = await fetchWithErrorHandling(url, {
@@ -628,7 +628,7 @@ class AidpKnowledgeService {
         ...getAuthHeaders(),
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ file_uuids: fileUuids }),
+      body: JSON.stringify({ retry_file_info: retryFileInfo }),
     });
     return response.json();
   }

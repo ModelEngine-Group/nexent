@@ -1937,8 +1937,13 @@ class DocHistoryBody(BaseModel):
     keyword: Optional[str] = Field(default=None, max_length=200)
 
 
+class RetryFileInfo(BaseModel):
+    file_uuid: str
+    only_retry_graph: bool = False
+
+
 class RetryDocumentsBody(BaseModel):
-    retry_file_info: List[Dict[str, str]] = Field(..., min_length=1)
+    retry_file_info: List[RetryFileInfo] = Field(..., min_length=1)
 
 
 class DocStatusBody(BaseModel):
@@ -3969,7 +3974,7 @@ def retry_documents(
     success_list: List[Dict[str, str]] = []
     failed_list: List[Dict[str, str]] = []
     retryable = {3, 5, "3", "5", STATUS_FAILED, "VECTOR_INGESTION_FAILED", "GRAPH_INGESTION_FAILED"}
-    file_uuids = [entry.get("file_uuid") for entry in body.retry_file_info if isinstance(entry, dict)]
+    file_uuids = [entry.file_uuid for entry in body.retry_file_info]
     for file_uuid in dict.fromkeys(file_uuids):
         doc = _find_document(kds_id, file_uuid)
         if doc is None or doc.get("status") not in retryable:

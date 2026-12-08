@@ -6257,7 +6257,7 @@
   "aidpKnowledge.fileStatusIngested": "Ingested",
   "aidpKnowledge.fileStatusExtracting": "Extracting / waiting",
   "aidpKnowledge.fileStatusFailed": "Extraction failed",
-  "aidpKnowledge.fileStatusQueued": "Queued",
+  "aidpKnowledge.fileStatusUploading": "Uploading",
   "aidpKnowledge.fileStatusGraphFailed": "Graph failed",
   "aidpKnowledge.fileStatusRemoving": "Removing",
   "aidpKnowledge.fileStatusRemoveFailed": "Remove failed",
