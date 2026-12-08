@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, sentinel
 
@@ -23,11 +24,12 @@ from contracts.agentos import (
     PreparedEphemeralRun,
     WorkbenchDebugSkillLookup,
 )
+from contracts.conversation import MessageSource
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError, RuntimeServiceUnavailableError
 from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_admission_state import SavedUserTurn
-from runtime.agentos import conversation_ingress, conversation_preparation
+from runtime.agentos import conversation_ingress, conversation_preparation, conversation_projection
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record
 
 ACTOR = ServicePrincipal("owner", "tenant")
@@ -328,6 +330,63 @@ async def test_jiuwen_cursor_rebuilds_native_state_before_public_replay(services
     read.assert_awaited_once_with(cursor, ACTOR)
     await public.call_args.kwargs["replay_from_start"]()
     read.assert_awaited_with(AgentResume(**REFERENCE.model_dump()), ACTOR)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("already_saved", [True, False], ids=["saved", "pending"])
+async def test_cursor_resume_publishes_confirmed_turn_metrics(mocker, already_saved):
+    cursor = AgentResume(**REFERENCE.model_dump(), after_event_id=f"{REFERENCE.run_id}:1")
+    pending = {"run_id": REFERENCE.run_id, "server_e2e_ms": None}
+    metrics = {**pending, "server_e2e_ms": 2400}
+    published = {"assistant_message_id": 61, "turn_metrics": metrics}
+
+    async def frames():
+        observer_events = [
+            {"type": "final_answer", "content": "Remaining answer"},
+            {"type": "turn_metrics_pending", "content": pending},
+        ]
+        for index, event in enumerate(observer_events, 2):
+            yield f"id: {REFERENCE.run_id}:{index}\nevent: agentos_observer\ndata: {json.dumps(event)}\n\n"
+        yield f'id: {REFERENCE.run_id}:4\nevent: agentos_terminal\ndata: {{"status":"completed"}}\n\n'
+
+    async def inline(_task, function, *args, **kwargs):
+        return function(*args, **kwargs)
+
+    turn = SimpleNamespace(
+        reference=REFERENCE, assistant_message_id=61, message_index=2, message_source=MessageSource.CHAT,
+    )
+    mocker.patch.object(conversation_ingress, "NEXENT_AGENT_CORE", "smolagents")
+    resume = mocker.patch.object(conversation_ingress, "resume_run", return_value=StreamingResponse(frames()))
+    mocker.patch.object(conversation_projection, "_io", side_effect=inline)
+    lookup = mocker.patch.object(conversation_projection.store, "read_prepared_turn",
+                                return_value=None if already_saved else turn)
+    read = mocker.patch.object(conversation_projection, "read_turn_metrics", return_value=published)
+    mocker.patch.object(conversation_projection, "get_prepared_projection_receipt", return_value=(61, "completed"))
+    acknowledge = mocker.patch.object(conversation_projection, "acknowledge_projection")
+    finalize = mocker.patch.object(conversation_projection, "finalize_turn_metrics", return_value=metrics)
+    close = mocker.patch.object(conversation_projection.store, "close_turn")
+
+    response = await conversation_ingress.resume_conversation(cursor, ACTOR)
+    finalize.assert_not_called()
+    wire = [chunk.decode() async for chunk in response.body_iterator]
+    events = [json.loads(line[6:]) for chunk in wire for line in chunk.splitlines() if line.startswith("data: ")]
+
+    resume.assert_awaited_once_with(cursor, ACTOR)
+    assert events == [
+        {"type": "final_answer", "content": "Remaining answer"},
+        {"type": "turn_metrics", "content": published},
+        {"status": "completed"},
+    ]
+    lookup.assert_called_once_with(REFERENCE, ACTOR.user_id, ACTOR.tenant_id)
+    if already_saved:
+        read.assert_called_once_with(REFERENCE, ACTOR.user_id, ACTOR.tenant_id)
+        finalize.assert_not_called()
+        close.assert_not_called()
+    else:
+        read.assert_not_called()
+        acknowledge.assert_awaited_once_with(REFERENCE, ACTOR)
+        finalize.assert_called_once_with(turn)
+        close.assert_called_once_with(turn)
 
 
 @pytest.mark.asyncio
