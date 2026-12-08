@@ -64,10 +64,12 @@ def test_factory_installs_local_image_capability_and_scope():
     scope, filterer = object(), Mock()
     owner = ToolResources()
     owner.observer, owner.cancellation_scope = Mock(), scope
-    value = owner.create_local_tool(ToolConfig(
+    config = ToolConfig(
         class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
         params={"index_names": ["allowed"]}, metadata={"image_filterer": filterer, "allowed_index_names": ["allowed"]},
-    ))
+    )
+    config._knowledge_tool_class = KnowledgeBaseSearchTool
+    value = owner.create_local_tool(config)
     assert value.image_filterer is filterer
     assert value.cancellation_scope is scope
     assert value._allowed_index_names == {"allowed"}

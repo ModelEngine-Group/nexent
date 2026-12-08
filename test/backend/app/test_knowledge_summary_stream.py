@@ -27,7 +27,7 @@ def test_summary_stream_preserves_characters_and_completes(monkeypatch, text):
         user_id='test_user_id', tenant_id='test_tenant_id', language='en')
 
 
-def test_stream_failure_remains_an_error_event(monkeypatch):
+def test_stream_failure_remains_an_error_event_without_internal_details(monkeypatch, caplog):
     from management.api.knowledge_base import knowledge_summary as module
 
     class Broken:
@@ -37,8 +37,11 @@ def test_stream_failure_remains_an_error_event(monkeypatch):
     service.generate.return_value = Broken()
     monkeypatch.setattr(module, 'KnowledgeSummaryService', lambda: service)
     response = client.post('/summary/kb/auto_summary?model_id=5')
+    assert response.status_code == 200
+    assert response.headers['content-type'].startswith('text/event-stream')
     event = json.loads(response.text.strip().removeprefix('data: '))
-    assert event == {'status': 'error', 'message': 'stream "failure"'}
+    assert event == {'status': 'error', 'message': 'Failed to generate knowledge base summary'}
+    assert 'stream "failure"' not in caplog.text
 
 
 def test_missing_knowledge_keeps_404_and_timeout_does_not_log_duplicate_error(monkeypatch, caplog):

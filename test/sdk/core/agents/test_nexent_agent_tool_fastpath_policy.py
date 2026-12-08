@@ -13,7 +13,6 @@ from nexent.core.agents.sandbox import execution as sandbox
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from nexent.core.agents.cores.smolagents.tool_fastpath import DeferredToolExecutor
-from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
 from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
 from nexent.core.utils.observer import MessageObserver
 from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
@@ -38,6 +37,7 @@ def policy_factory(mocker):
             (script, "RunSkillScriptTool", "builtin"),
         )
     ]
+    configurations[0]._knowledge_tool_class = KnowledgeBaseSearchTool
     create_tool = mocker.patch.object(factory, "create_tool", side_effect=lambda config: tools[config.name])
     mocker.patch.object(factory, "create_model", side_effect=lambda _: SimpleNamespace())
     mocker.patch.object(agent_module, "_wrap_tool_with_monitoring", side_effect=lambda tool, _, **kwargs: tool)
