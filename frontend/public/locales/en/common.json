@@ -5300,6 +5300,7 @@
   "tenantResources.groups.locationLabel": "Location",
   "tenantResources.groups.directMembersLabel": "Direct members",
   "tenantResources.groups.memberCount": "{{count}} members",
+  "tenantResources.groups.selectedUserCount": "{{count}} users selected",
   "tenantResources.groups.childGroupsLabel": "Child groups",
   "tenantResources.groups.childCount": "{{count}}",
   "tenantResources.groups.createChild": "New child group",

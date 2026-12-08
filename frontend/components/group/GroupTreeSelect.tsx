@@ -9,7 +9,6 @@ import { useGroupTree } from "@/hooks/group/useGroupTree";
 import {
   buildDisplayNameMap,
   buildGroupTree,
-  getFullNamePath,
   type GroupTreeNode,
 } from "@/hooks/group/groupDisplay";
 
@@ -20,7 +19,6 @@ interface GroupTreeDataNode {
   value: number;
   title: string;
   name: string;
-  pathLabel: string;
   displayName: string;
   disabled: boolean;
   disabledLabel?: string;
@@ -49,7 +47,6 @@ export interface GroupTreeSelectProps {
 
 function toDataNodes(
   nodes: GroupTreeNode[],
-  byId: Map<number, Group>,
   displayNames: Map<number, string>,
   disabledIds: Set<number>,
   disabledLabels: Record<number, string>
@@ -59,13 +56,11 @@ function toDataNodes(
     value: node.group_id,
     title: node.group_name,
     name: node.group_name,
-    pathLabel: getFullNamePath(node, byId),
     displayName: displayNames.get(node.group_id) ?? node.group_name,
     disabled: disabledIds.has(node.group_id),
     disabledLabel: disabledLabels[node.group_id],
     children: toDataNodes(
       node.children,
-      byId,
       displayNames,
       disabledIds,
       disabledLabels
@@ -75,9 +70,12 @@ function toDataNodes(
 
 /**
  * Shared group tree dropdown (antd TreeSelect).
- * Each option shows the name plus the full name path in small secondary text;
- * search filters by name. Single select shows the full path once selected;
- * multi select tags use the tenant-wide disambiguated display name.
+ *
+ * Options render as a plain indented tree: the hierarchy already conveys where
+ * a group sits, so the full name path is not repeated under each option nor in
+ * the selected value. A disabled option still shows its reason text, and
+ * multi-select tags keep the tenant-wide disambiguated display name so
+ * same-named groups stay distinguishable once flattened into tags.
  * The component only reads data; business writes stay with the caller.
  */
 export default function GroupTreeSelect({
@@ -100,11 +98,9 @@ export default function GroupTreeSelect({
   const flat = groups ?? internal.flat;
 
   const treeData = useMemo(() => {
-    const byId = new Map(flat.map((g) => [g.group_id, g]));
     const displayNames = buildDisplayNameMap(flat);
     return toDataNodes(
       buildGroupTree(flat),
-      byId,
       displayNames,
       new Set(disabledIds ?? []),
       disabledLabels ?? {}
@@ -147,14 +143,16 @@ export default function GroupTreeSelect({
       treeCheckStrictly={multiple}
       treeDefaultExpandAll
       showSearch={{ treeNodeFilterProp: "name" }}
-      treeNodeLabelProp={multiple ? "displayName" : "pathLabel"}
+      treeNodeLabelProp="displayName"
       treeTitleRender={(node) => {
         const data = node as unknown as GroupTreeDataNode;
+        // Disabled options carry the reason; enabled ones stay single-line.
+        if (!data.disabledLabel) return <span>{data.name}</span>;
         return (
           <div className="flex flex-col py-0.5">
             <span>{data.name}</span>
             <Text type="secondary" className="text-xs">
-              {data.disabledLabel ?? data.pathLabel}
+              {data.disabledLabel}
             </Text>
           </div>
         );

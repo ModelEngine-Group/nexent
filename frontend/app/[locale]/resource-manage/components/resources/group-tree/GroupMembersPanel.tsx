@@ -8,8 +8,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
+  Input,
   Modal,
-  Select,
   Table,
   Tag,
   Tooltip,
@@ -44,6 +44,12 @@ interface GroupMembersPanelProps {
 
 const { Text } = Typography;
 
+/** Rows per page of the add-member picker table. */
+const ADD_MEMBERS_PAGE_SIZE = 10;
+
+/** Width of the add-member dialog; wide enough for email/name/role columns. */
+const ADD_MEMBERS_MODAL_WIDTH = 720;
+
 /**
  * Direct-membership tab of the group detail pane: lists users who directly
  * joined this group (child-group members are excluded by the backend), with
@@ -62,10 +68,14 @@ export default function GroupMembersPanel({
   const queryClient = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [userSearch, setUserSearch] = useState("");
+  const [userPage, setUserPage] = useState(1);
   const [submitting, setSubmitting] = useState(false);
 
   // Only the add-member picker needs the unpaginated tenant user list.
-  const { data: userData } = useUserList(canManage ? tenantId : null);
+  const { data: userData, isLoading: usersLoading } = useUserList(
+    canManage ? tenantId : null
+  );
   const allUsers = useMemo(() => userData?.users ?? [], [userData]);
 
   const membersQuery = useQuery({
@@ -86,6 +96,22 @@ export default function GroupMembersPanel({
     () => allUsers.filter((user) => !memberIds.has(user.id)),
     [allUsers, memberIds]
   );
+  const filteredUsers = useMemo(() => {
+    const keyword = userSearch.trim().toLowerCase();
+    if (!keyword) return availableUsers;
+    return availableUsers.filter(
+      (user) =>
+        user.username?.toLowerCase().includes(keyword) ||
+        user.cas_username?.toLowerCase().includes(keyword)
+    );
+  }, [availableUsers, userSearch]);
+
+  const closeAdd = () => {
+    setAddOpen(false);
+    setSelectedUserIds([]);
+    setUserSearch("");
+    setUserPage(1);
+  };
 
   const handleAdd = async () => {
     setSubmitting(true);
@@ -94,8 +120,7 @@ export default function GroupMembersPanel({
         await addUserToGroup(group.group_id, userId);
       }
       message.success(t("tenantResources.groups.updated"));
-      setAddOpen(false);
-      setSelectedUserIds([]);
+      closeAdd();
       await refreshMembers();
       onChanged();
     } catch (error) {
@@ -194,6 +219,43 @@ export default function GroupMembersPanel({
     [t, canManage, group.group_id, displayName]
   );
 
+  // Picker columns: same fields as the member table minus the row actions.
+  const pickerColumns: ColumnsType<User> = useMemo(
+    () => [
+      {
+        title: <UserIdentityLabel emailLabelKey="common.email" />,
+        dataIndex: "username",
+        key: "username",
+        render: (value: string) => value || "-",
+      },
+      {
+        title: t("tenantResources.groups.memberName"),
+        dataIndex: "cas_username",
+        key: "cas_username",
+        width: "22%",
+        render: (value: string | null | undefined) => (
+          <UserIdentity casUsername={value} fallback="-" />
+        ),
+      },
+      {
+        title: t("tenantResources.users.role"),
+        dataIndex: "role",
+        key: "role",
+        width: "24%",
+        render: (role: string, record: User) => (
+          <div className="flex flex-wrap gap-1">
+            {(record.roles ?? [role]).map((value) => (
+              <Tag key={value} color={getRoleColor(value)}>
+                {t(roleLabelKey(value))}
+              </Tag>
+            ))}
+          </div>
+        ),
+      },
+    ],
+    [t]
+  );
+
   return (
     <div className="flex flex-col gap-3">
       {canManage && (
@@ -203,6 +265,8 @@ export default function GroupMembersPanel({
             icon={<Plus className="h-4 w-4" />}
             onClick={() => {
               setSelectedUserIds([]);
+              setUserSearch("");
+              setUserPage(1);
               setAddOpen(true);
             }}
           >
@@ -234,39 +298,48 @@ export default function GroupMembersPanel({
         title={t("tenantResources.groups.addMember")}
         open={addOpen}
         onOk={handleAdd}
-        onCancel={() => setAddOpen(false)}
+        onCancel={closeAdd}
         okText={t("common.confirm")}
         cancelText={t("common.cancel")}
         confirmLoading={submitting}
         okButtonProps={{ disabled: selectedUserIds.length === 0 }}
+        width={ADD_MEMBERS_MODAL_WIDTH}
         destroyOnHidden
       >
-        <Select
-          mode="multiple"
-          className="w-full"
-          showSearch={{ optionFilterProp: "label" }}
-          placeholder={t("tenantResources.groups.selectUsers")}
-          value={selectedUserIds}
-          onChange={setSelectedUserIds}
-          options={availableUsers.map((user) => ({
-            label: user.username,
-            value: user.id,
-            cas_username: user.cas_username,
-          }))}
-          optionRender={(option) => (
-            <UserIdentity
-              casUsername={option.data.cas_username}
-              fallback={String(option.data.label || "")}
-            />
-          )}
-          labelRender={({ value, label }) => (
-            <UserIdentity
-              casUsername={
-                allUsers.find((user) => user.id === value)?.cas_username
-              }
-              fallback={String(label || "")}
-            />
-          )}
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <Input.Search
+            allowClear
+            className="w-64"
+            placeholder={t("tenantResources.groups.searchEmailOrName")}
+            value={userSearch}
+            onChange={(event) => {
+              setUserPage(1);
+              setUserSearch(event.target.value);
+            }}
+          />
+          <Text type="secondary" className="shrink-0 text-xs">
+            {t("tenantResources.groups.selectedUserCount", {
+              count: selectedUserIds.length,
+            })}
+          </Text>
+        </div>
+        <Table
+          rowKey="id"
+          size="small"
+          loading={usersLoading}
+          dataSource={filteredUsers}
+          columns={pickerColumns}
+          rowSelection={{
+            selectedRowKeys: selectedUserIds,
+            onChange: (keys) => setSelectedUserIds(keys as string[]),
+            preserveSelectedRowKeys: true,
+          }}
+          pagination={{
+            current: userPage,
+            pageSize: ADD_MEMBERS_PAGE_SIZE,
+            showSizeChanger: false,
+            onChange: (page) => setUserPage(page),
+          }}
         />
       </Modal>
     </div>

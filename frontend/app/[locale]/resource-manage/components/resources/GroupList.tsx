@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
+  ConfigProvider,
   Empty,
   Input,
   Spin,
@@ -68,6 +69,16 @@ const CARD_SURFACE =
  * (`scroll={{ y: "calc(100vh - ...)" }}`) and how TenantList caps its list.
  */
 const ROW_MAX_HEIGHT = "calc(100vh - 360px)";
+
+/**
+ * Control height shared by the toolbar search box and the create button.
+ *
+ * The brand theme sets Input to 28px while Button inherits the 32px global
+ * control height, so a search box next to a button ends up 4px shorter and the
+ * button looks pushed up. Matching both at the global height makes the row
+ * align without touching the Input token used by the rest of the product.
+ */
+const TOOLBAR_CONTROL_HEIGHT = 32;
 
 /**
  * Tree container rendered inside DndContext so its root droppable (blank area
@@ -359,13 +370,17 @@ export default function GroupList({
   return (
     <div className="flex w-full flex-col">
       <div className="mb-4 flex flex-shrink-0 items-center justify-between gap-3">
-        <Input.Search
-          allowClear
-          value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
-          placeholder={t("tenantResources.groups.searchPlaceholder")}
-          className="w-56"
-        />
+        <ConfigProvider
+          theme={{ components: { Input: { controlHeight: TOOLBAR_CONTROL_HEIGHT } } }}
+        >
+          <Input.Search
+            allowClear
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            placeholder={t("tenantResources.groups.searchPlaceholder")}
+            className="w-56"
+          />
+        </ConfigProvider>
         {canManage && (
           <Button
             type="primary"

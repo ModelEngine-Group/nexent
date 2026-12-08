@@ -5238,6 +5238,7 @@
   "tenantResources.groups.locationLabel": "所在位置",
   "tenantResources.groups.directMembersLabel": "直接加入的成员",
   "tenantResources.groups.memberCount": "{{count}} 人",
+  "tenantResources.groups.selectedUserCount": "已选择 {{count}} 个用户",
   "tenantResources.groups.childGroupsLabel": "下级用户组",
   "tenantResources.groups.childCount": "{{count}} 个",
   "tenantResources.groups.createChild": "新建下级",

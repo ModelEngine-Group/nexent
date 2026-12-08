@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Button, Tooltip, theme } from "antd";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import {
-  ArrowRightLeft,
+  ArrowUpDown,
   Edit,
   Folder,
   FolderPlus,
@@ -166,7 +166,9 @@ export default function GroupTreeNodeTitle({
           )}
           {action(
             t("tenantResources.groups.move"),
-            <ArrowRightLeft className="h-4 w-4" />,
+            // Moving changes the parent level, so the glyph reads up/down
+            // rather than the previous left/right swap arrows.
+            <ArrowUpDown className="h-4 w-4" />,
             () => onMove(group)
           )}
           {action(
