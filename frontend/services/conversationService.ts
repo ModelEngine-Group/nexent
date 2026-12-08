@@ -1289,7 +1289,34 @@ export const conversationService = {
     }
   },
 
-  // Add run agent method
+  async getFirstSubmission(id: string): Promise<{
+    conversation_id: number;
+    run_id: string;
+    status: "queued" | "admitted" | "failed" | "stopped";
+    title_pending?: boolean;
+    title?: string | null;
+  } | null> {
+    try {
+      const response = await fetch(API_ENDPOINTS.agent.firstSubmission, {
+        headers: { ...getAuthHeaders(), "Idempotency-Key": id },
+        cache: "no-store",
+      });
+      if (!response.ok) return null;
+      return await response.json();
+    } catch {
+      return null;
+    }
+  },
+
+  async retryFirstSubmission(id: string, body: string) {
+    const response = await fetch(API_ENDPOINTS.agent.run, {
+      method: "POST",
+      headers: { ...getAuthHeaders(), "Idempotency-Key": id },
+      body,
+    });
+    await response.body?.cancel();
+  },
+
   async runAgent(
     params: {
       query: string;
@@ -1333,11 +1360,12 @@ export const conversationService = {
       language?: "zh" | "en";
     },
     signal?: AbortSignal,
-    onConversationId?: (id: string) => void,
+    onConversationId?: (id: string, titleManaged?: boolean) => void,
     onRuntimeMetadataVersion?: (version: number) => void,
     onRunId?: (id: string) => void,
     onWorkbenchConfigVersion?: (version: number) => void,
-    onUserMessage?: (id: number, index: number) => void
+    onUserMessage?: (id: number, index: number) => void,
+    prepareFirstSubmission?: (body: string) => string
   ): Promise<
     ReadableStreamDefaultReader<Uint8Array> | { type: "json"; data: unknown }
   > {
@@ -1448,10 +1476,15 @@ export const conversationService = {
         url = `${url}?${queryParams.toString()}`;
       }
 
+      const body = JSON.stringify(requestParams);
+      const submissionId = prepareFirstSubmission?.(body);
       const response = await fetch(url, {
         method: "POST",
-        headers: getAuthHeaders(),
-        body: JSON.stringify(requestParams),
+        headers: {
+          ...getAuthHeaders(),
+          ...(submissionId ? { "Idempotency-Key": submissionId } : {}),
+        },
+        body,
         signal,
       });
 
@@ -1462,7 +1495,11 @@ export const conversationService = {
 
       const conversationId = response.headers.get("conversation_id");
       if (conversationId && onConversationId) {
-        onConversationId(conversationId);
+        if (response.headers.get("X-Conversation-Title-Managed") === "true") {
+          onConversationId(conversationId, true);
+        } else {
+          onConversationId(conversationId);
+        }
       }
       const runId = response.headers.get("run_id");
       const userId = response.headers.get("X-User-Message-Id");

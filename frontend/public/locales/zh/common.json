@@ -339,6 +339,8 @@
   "filePreview.pdf.fitPage": "适应页面",
   "filePreview.pdf.showOutline": "显示目录",
   "filePreview.pdf.hideOutline": "隐藏目录",
+  "chatInterface.firstSubmissionPending": "正在确认首条消息的提交状态",
+  "chatInterface.firstSubmissionRetry": "重试确认",
   "chatInterface.newConversation": "新对话",
   "chatInterface.componentUnmount": "组件卸载",
   "chatInterface.errorCancelingRequest": "取消请求时出错",

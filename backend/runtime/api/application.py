@@ -22,6 +22,7 @@ from runtime.agentos.prepared_run import create_prepared_run_router
 from runtime.agentos.resume import create_run_lifecycle_router
 from runtime.model.service import ModelService
 from runtime.agentos.conversation_projection import recover_pending_turns
+from runtime.agentos.first_conversation import recover_first_turns
 from runtime.agentos.memory_completion import recover_memory_jobs
 from runtime.recovery import recover_streaming_runs, watch_executions
 from infrastructure.rdb.model_records import fail_detecting_models_on_startup, get_model_by_model_id
@@ -138,6 +139,7 @@ async def runtime_lifespan(_app):
         )
         await _warm_agent_core(NEXENT_AGENT_CORE)
         recovery = asyncio.create_task(recover_pending_turns(), name="prepared-public-turn-recovery")
+        first_recovery = asyncio.create_task(recover_first_turns(), name="first-conversation-recovery")
         memory_recovery = asyncio.create_task(recover_memory_jobs(), name="prepared-memory-recovery")
         automation_recovery = asyncio.create_task(recover_pending_manual_projections(), name="manual-automation-recovery")
         reconciler = asyncio.create_task(watch_executions(runtime_thread_manager))
@@ -145,10 +147,11 @@ async def runtime_lifespan(_app):
             yield
         finally:
             recovery.cancel()
+            first_recovery.cancel()
             memory_recovery.cancel()
             automation_recovery.cancel()
             reconciler.cancel()
-            await asyncio.gather(recovery, memory_recovery, automation_recovery, reconciler, return_exceptions=True)
+            await asyncio.gather(recovery, first_recovery, memory_recovery, automation_recovery, reconciler, return_exceptions=True)
     finally:
         shutdown_deadline = time.monotonic() + RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
 

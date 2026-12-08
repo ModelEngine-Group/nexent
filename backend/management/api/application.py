@@ -166,12 +166,14 @@ async def _watch_creator_execution_leases():
 async def config_lifespan(_app):
     from contracts.constants.environment import NEXENT_RECOVERY_MODE
     from management.services.conversation.creator_runtime import shutdown_creator_streams
+    from management.services.conversation.title_jobs import generate_pending_conversation_titles
 
     # One Management manager owns ordinary and Northbound requests and recovery.
     async with northbound_lifespan(_app):
         maintenance_started = False
         dreaming_started = False
         lease_watcher = None
+        title_worker = None
         try:
             migration = await run_blocking("model-outlet-upgrade", migrate_legacy_outlets)
             logger.info("LLM outlet upgrade: migrated=%s failed=%s", migration["migrated"], migration["failed"])
@@ -181,10 +183,14 @@ async def config_lifespan(_app):
             dreaming_started = True
             await start_dreaming_scheduler()
             async with automation_lifespan():
+                title_worker = asyncio.create_task(generate_pending_conversation_titles())
                 if NEXENT_RECOVERY_MODE == "fixed_replicas":
                     lease_watcher = asyncio.create_task(_watch_creator_execution_leases())
                 yield
         finally:
+            if title_worker is not None:
+                title_worker.cancel()
+                await asyncio.gather(title_worker, return_exceptions=True)
             try:
                 await shutdown_creator_streams(timeout=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
             finally:

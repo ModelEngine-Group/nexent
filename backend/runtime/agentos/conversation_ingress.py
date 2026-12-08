@@ -75,9 +75,8 @@ async def open_conversation(payload: CompatibilityConversationRun, actor: Servic
     return await open_staged_conversation(staged, actor)
 
 
-async def open_staged_conversation(
-    staged, actor, *, include_journal_controls=True, complete_answer=False,
-) -> Response:
+async def admit_staged_conversation(staged, actor):
+    """Admit and confirm a saved turn before exposing a live journal."""
     snapshot = staged.snapshot
     reference = AgentRunReference(conversation_id=snapshot.conversation_id, run_id=snapshot.run_id)
     try:
@@ -105,6 +104,16 @@ async def open_staged_conversation(
     if confirmed != reference:
         raise RuntimeServiceUnavailableError("Confirmed a different conversation run")
 
+    return reference
+
+
+async def open_staged_conversation(
+    staged, actor, *, include_journal_controls=True, complete_answer=False,
+) -> Response:
+    reference = await admit_staged_conversation(staged, actor)
+    if isinstance(reference, Response):
+        return reference
+    snapshot = staged.snapshot
     cursor = AgentResume(**reference.model_dump())
     upstream = await resume_run(cursor, actor)
 

@@ -740,6 +740,17 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/agent/run/submission",
+      "transport": "http",
+      "target": "runtime",
+      "source": "backend/runtime/api/conversation_run.py",
+      "route_id": "route-efb8fd4f1ebfb31c",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/agent/search_info",
       "transport": "http",
