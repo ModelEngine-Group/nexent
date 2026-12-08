@@ -62,6 +62,8 @@ interface AidpSemanticChunksPanelProps {
   canEdit: boolean;
   /** KB detail binding passed down from the knowledge-base page. */
   binding?: AidpKbBindingInput | null;
+  /** Chunk to open when arriving from a graph node. */
+  initialChunkId?: number | null;
 }
 
 interface ChunkDrawerState {
@@ -82,6 +84,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   fileName,
   canEdit,
   binding,
+  initialChunkId,
 }) => {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -96,7 +99,9 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   const [batchMetadataDeleteOpen, setBatchMetadataDeleteOpen] = useState(false);
   const [batchTagsOpen, setBatchTagsOpen] = useState(false);
   const [batchMetadataSubmitting, setBatchMetadataSubmitting] = useState(false);
-  const [detailId, setDetailId] = useState<number | null>(null);
+  const [detailId, setDetailId] = useState<number | null>(
+    initialChunkId ?? null
+  );
   const [drawer, setDrawer] = useState<ChunkDrawerState | null>(null);
   // Set when editing was opened from the detail drawer: after save or cancel
   // the read-only detail comes back instead of dropping the user on the list.

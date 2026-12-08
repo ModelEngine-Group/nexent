@@ -97,6 +97,8 @@ export interface AidpGraphTerminologyRecord {
   group_id?: string | null;
   /** Upstream sample spelling; do not rename without contract confirmation. */
   is_terminoligy?: boolean | null;
+  /** Temporary import status used by the 2026-12-01 UCD; not a confirmed AIDP field. */
+  status?: "importing" | "imported" | "not_imported" | null;
 }
 
 /** Ordinary graph fact; read-only in the current product scope. */
@@ -105,6 +107,7 @@ export interface AidpGraphOrdinaryTripleRecord {
   relation: string | null;
   target: string | null;
   chunk_ids: string[];
+  status?: "importing" | "imported" | "not_imported" | null;
 }
 
 /** Alias mapping record; new confirm_source wins over legacy confrim_source. */
@@ -116,6 +119,7 @@ export interface AidpGraphMappingRecord {
   is_confirmed: boolean | null;
   confirm_source?: string | null;
   confrim_source?: string | null;
+  status?: "importing" | "imported" | "not_imported" | null;
 }
 
 /** Three separate read groups; the real query and paging contract is pending. */

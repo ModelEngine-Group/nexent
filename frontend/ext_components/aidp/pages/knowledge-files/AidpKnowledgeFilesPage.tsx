@@ -58,6 +58,8 @@ interface AidpKnowledgeFilesPageProps {
   initialTab?: DetailTab;
   /** Folder restored from the URL after returning from a file detail. */
   initialFolder?: string;
+  /** Chunk to focus when arriving from a graph node. */
+  initialChunkId?: string | null;
 }
 
 type DetailTab =
@@ -75,6 +77,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
   pollingPaused = false,
   initialTab = "files",
   initialFolder = "/",
+  initialChunkId,
 }) => {
   const { t } = useTranslation();
   const {
@@ -256,15 +259,19 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
         items={[
           { key: "files", label: t("aidpKnowledge.detailTabFiles") },
           { key: "tasks", label: t("aidpKnowledge.detailTabTasks") },
+          { key: "graph", label: t("aidpKnowledge.detailTabGraph") },
           {
             key: "information",
             label: t("aidpKnowledge.detailTabInformation"),
           },
-          { key: "graph", label: t("aidpKnowledge.detailTabGraph") },
-          {
-            key: "ontology",
-            label: t("aidpKnowledge.detailTabOntology"),
-          },
+          ...(detail.bind_lib_id
+            ? [
+                {
+                  key: "ontology",
+                  label: t("aidpKnowledge.detailTabOntology"),
+                },
+              ]
+            : []),
           {
             key: "sensitive-words",
             label: t("aidpKnowledge.detailTabSensitiveWords"),
@@ -303,6 +310,8 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
           documentCount={detail.document_count ?? null}
           chunkCount={detail.chunk_count ?? null}
           knowledgeScope={knowledgeScope}
+          initialChunkId={initialChunkId}
+          onUploadFiles={() => setActiveTab("files")}
         />
       )}
 

@@ -730,6 +730,7 @@ class TestTripleQueryAdapter:
                 "relation": None,
                 "target": None,
                 "chunk_ids": [],
+                "status": None,
             }
         ]
         mapping = result["mappings"][0]

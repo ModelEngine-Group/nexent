@@ -101,7 +101,8 @@ const mergeSubgraph = (
  */
 export const useAidpGraphCanvas = (
   knowledgeBaseId: string,
-  enabled: boolean
+  enabled: boolean,
+  initialChunkId?: string | null
 ) => {
   const [nodeMap, setNodeMap] = useState<Record<string, AidpGraphNode>>({});
   const [edgeMap, setEdgeMap] = useState<Record<string, AidpGraphEdge>>({});
@@ -175,6 +176,7 @@ export const useAidpGraphCanvas = (
         knowledgeBaseId,
         {
           seed_node_ids: [],
+          ...(initialChunkId ? { chunk_id: initialChunkId } : {}),
           hop: 1,
           edge_limit_begin: 0,
           edge_limit_count: 160,
@@ -202,7 +204,14 @@ export const useAidpGraphCanvas = (
     } finally {
       if (requestId === requestIdRef.current) setLoading(false);
     }
-  }, [applyMainNodeIds, applyMaps, knowledgeBaseId, maxNodes, mergeResult]);
+  }, [
+    applyMainNodeIds,
+    applyMaps,
+    initialChunkId,
+    knowledgeBaseId,
+    maxNodes,
+    mergeResult,
+  ]);
 
   useEffect(() => {
     if (!enabled || !knowledgeBaseId) return;

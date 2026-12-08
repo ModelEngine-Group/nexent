@@ -37,6 +37,8 @@ const AidpFileDetailPage: React.FC = () => {
   const fileType = searchParams?.get("type") || "";
   const fileSizeParam = searchParams?.get("size") || "";
   const folderParam = searchParams?.get("folder") || "";
+  const chunkParam = searchParams?.get("chunk") || "";
+  const initialChunkId = /^\d+$/.test(chunkParam) ? Number(chunkParam) : null;
 
   const detailQuery = useAidpKnowledgeDetail(kbId);
   const detail = detailQuery.data;
@@ -138,6 +140,7 @@ const AidpFileDetailPage: React.FC = () => {
           canEdit={detail?.permission === "EDIT"}
           summaryEnabled={detail?.summary_enable === true}
           summaryPreview={detail?.summary_preview === true}
+          initialChunkId={initialChunkId}
           binding={
             detail
               ? {

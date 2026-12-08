@@ -121,3 +121,15 @@ export const useRejectAidpGraphAlias = (id: string) => {
     onSuccess: () => invalidate(),
   });
 };
+
+export const useConfirmAidpGraphAlias = (id: string) => {
+  const invalidate = useGraphInvalidation();
+  return useMutation({
+    mutationFn: (payload: { entity: string; standard: string }) =>
+      aidpKnowledgeService.updateGraphAliasMapping(id, {
+        action: "confirm",
+        ...payload,
+      }),
+    onSuccess: () => invalidate(),
+  });
+};

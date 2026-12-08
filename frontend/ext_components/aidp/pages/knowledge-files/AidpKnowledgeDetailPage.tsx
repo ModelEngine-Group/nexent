@@ -38,7 +38,10 @@ const AidpKnowledgeDetailPage: React.FC = () => {
   const kbId = searchParams?.get("kb") || null;
   const tabParam = searchParams?.get("tab");
   const initialTab =
-    tabParam === "tasks" || tabParam === "information" ? tabParam : "files";
+    tabParam === "tasks" || tabParam === "information" || tabParam === "graph"
+      ? tabParam
+      : "files";
+  const initialChunkId = searchParams?.get("chunk") || null;
   const initialFolder = searchParams?.get("folder") || "/";
   const { updateKnowledgeBase, fetchKnowledgeBase } = useAidpKnowledgeCache();
   const deleteMutation = useDeleteAidpKnowledgeBase();
@@ -198,6 +201,7 @@ const AidpKnowledgeDetailPage: React.FC = () => {
           pollingPaused={deleteConfirmOpen}
           initialTab={initialTab}
           initialFolder={initialFolder}
+          initialChunkId={initialChunkId}
         />
       </div>
     </div>

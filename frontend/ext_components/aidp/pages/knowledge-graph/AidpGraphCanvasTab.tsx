@@ -10,6 +10,7 @@ import React, {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useParams, useRouter } from "next/navigation";
 
 import {
   Alert,
@@ -18,7 +19,6 @@ import {
   Empty,
   Input,
   InputNumber,
-  Select,
   Spin,
   Tag,
   Tooltip,
@@ -39,19 +39,13 @@ import type {
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 
 import AidpGraphCanvas, { type AidpGraphSelection } from "./AidpGraphCanvas";
-import AidpGraphMockNotice from "./AidpGraphMockNotice";
 import { useAidpGraphCanvas } from "./hooks/useAidpGraphCanvas";
 import { useAidpGraphStatistics } from "./hooks/useAidpGraphQueries";
-import {
-  GRAPH_UNKNOWN_COLOR,
-  colorForIndex,
-  type GraphLegendItem,
-} from "./utils/graphColors";
+import { GRAPH_UNKNOWN_COLOR } from "./utils/graphColors";
 import {
   GRAPH_MAX_NODES,
   collapsibleNodeIds,
   computeNodeLevels,
-  maxNodeLevel,
 } from "./utils/graphLevels";
 
 interface AidpGraphCanvasTabProps {
@@ -60,6 +54,7 @@ interface AidpGraphCanvasTabProps {
   documentCount?: number | null;
   chunkCount?: number | null;
   knowledgeScope?: string | null;
+  initialChunkId?: string | null;
 }
 
 const UNKNOWN = "-";
@@ -131,9 +126,17 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
   documentCount,
   chunkCount,
   knowledgeScope,
+  initialChunkId,
 }) => {
   const { t } = useTranslation();
-  const canvas = useAidpGraphCanvas(knowledgeBaseId, graphEnabled);
+  const router = useRouter();
+  const params = useParams();
+  const locale = (params?.locale as string) || "zh";
+  const canvas = useAidpGraphCanvas(
+    knowledgeBaseId,
+    graphEnabled,
+    initialChunkId
+  );
   const statsQuery = useAidpGraphStatistics(knowledgeBaseId, graphEnabled);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -158,7 +161,6 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
   const edgeDetailRequestRef = useRef(0);
   const [immersive, setImmersive] = useState(false);
   const [fitSignal, setFitSignal] = useState(0);
-  const [colorMode, setColorMode] = useState<string | null>(null);
   const canvasInsets = useMemo(
     () => ({
       left: statsOpen ? 276 : 98,
@@ -240,141 +242,26 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     () => computeNodeLevels(canvas.nodes, canvas.edges, canvas.mainNodeIds),
     [canvas.edges, canvas.mainNodeIds, canvas.nodes]
   );
-  const deepestLevel = useMemo(() => maxNodeLevel(nodeLevels), [nodeLevels]);
-  const unreachableCount = useMemo(
-    () =>
-      canvas.nodes.filter((node) => nodeLevels[node.id] === undefined).length,
-    [canvas.nodes, nodeLevels]
-  );
   const collapsibleIds = useMemo(
     () => collapsibleNodeIds(canvas.nodes, canvas.edges, nodeLevels),
     [canvas.edges, canvas.nodes, nodeLevels]
   );
 
-  const categoricalOptions = useMemo(() => {
-    const excluded = new Set([
-      "description",
-      "similarity",
-      "score",
-      "id",
-      "node_id",
-      "name",
-      "term",
-      "type",
-    ]);
-    const valuesByKey = new Map<string, Set<string>>();
-    for (const node of canvas.nodes) {
-      for (const [key, raw] of Object.entries(node.properties)) {
-        if (excluded.has(key)) continue;
-        if (!["string", "number", "boolean"].includes(typeof raw)) continue;
-        const value = String(raw).trim();
-        if (!value || value.length > 40) continue;
-        if (!valuesByKey.has(key)) valuesByKey.set(key, new Set());
-        valuesByKey.get(key)?.add(value);
-      }
-    }
-    return Array.from(valuesByKey.entries())
-      .filter(([, values]) => values.size >= 2 && values.size <= 12)
-      .sort(
-        (first, second) =>
-          second[1].size - first[1].size || first[0].localeCompare(second[0])
-      )
-      .slice(0, 6)
-      .map(([key, values]) => ({
-        key,
-        values: Array.from(values).sort((a, b) => a.localeCompare(b)),
-      }));
-  }, [canvas.nodes]);
-
-  const effectiveColorMode = useMemo(() => {
-    if (colorMode) return colorMode;
-    // "type" is a normalized node field. Prefer it over a dynamic property such
-    // as "category", which is only present in demo data and would imply an
-    // unconfirmed classification.
-    return "type";
-  }, [colorMode]);
-
-  const { nodeColors, legendItems } = useMemo(() => {
-    const colorByValue = new Map<string, string>();
-    const legend: GraphLegendItem[] = [];
-    if (effectiveColorMode === "community") {
-      const ids = Array.from(new Set(Object.values(layout.communities))).sort(
-        (a, b) => a - b
-      );
-      ids.forEach((id, index) => {
-        const key = `community:${id}`;
-        const color = colorForIndex(index);
-        colorByValue.set(key, color);
-        legend.push({ key, label: `C${id + 1}`, color });
-      });
-    } else if (effectiveColorMode === "type") {
-      const types = Array.from(
-        new Set(canvas.nodes.map((node) => node.type || "unknown"))
-      ).sort((a, b) => a.localeCompare(b));
-      types.forEach((type, index) => {
-        const color = colorForIndex(index);
-        colorByValue.set(type, color);
-        legend.push({ key: type, label: type, color });
-      });
-    } else if (effectiveColorMode === "level") {
-      const levels = Array.from(
-        new Set(
-          canvas.nodes
-            .map((node) => nodeLevels[node.id])
-            .filter((value): value is number => value !== undefined)
-        )
-      ).sort((first, second) => first - second);
-      levels.forEach((level, index) => {
-        const key = `level:${level}`;
-        const color = colorForIndex(index);
-        colorByValue.set(key, color);
-        legend.push({ key, label: `L${level}`, color });
-      });
-      if (canvas.nodes.some((node) => nodeLevels[node.id] === undefined)) {
-        colorByValue.set("__unreachable__", GRAPH_UNKNOWN_COLOR);
-        legend.push({
-          key: "__unreachable__",
-          label: t("aidpKnowledge.graphUnreachable"),
-          color: GRAPH_UNKNOWN_COLOR,
-        });
-      }
-    } else {
-      const property = effectiveColorMode.slice("property:".length);
-      const option = categoricalOptions.find((item) => item.key === property);
-      (option?.values || []).forEach((value, index) => {
-        const color = colorForIndex(index);
-        colorByValue.set(value, color);
-        legend.push({ key: value, label: `${property}: ${value}`, color });
-      });
-    }
+  const nodeColors = useMemo(() => {
     const colors: Record<string, string> = {};
     for (const node of canvas.nodes) {
-      let key = "";
-      if (effectiveColorMode === "community") {
-        key = `community:${layout.communities[node.id] || 0}`;
-      } else if (effectiveColorMode === "type") {
-        key = node.type || "unknown";
-      } else if (effectiveColorMode === "level") {
-        key =
-          nodeLevels[node.id] === undefined
-            ? "__unreachable__"
-            : `level:${nodeLevels[node.id]}`;
-      } else {
-        const property = effectiveColorMode.slice("property:".length);
-        const raw = node.properties[property];
-        key = raw === undefined || raw === null ? "" : String(raw);
-      }
-      colors[node.id] = colorByValue.get(key) || GRAPH_UNKNOWN_COLOR;
+      const type = node.type || "unknown";
+      colors[node.id] =
+        type === "entity"
+          ? "#6BB6F2"
+          : type === "event"
+            ? "#F5C542"
+            : type === "original_text" || type === "text"
+              ? "#9B6DFF"
+              : GRAPH_UNKNOWN_COLOR;
     }
-    return { nodeColors: colors, legendItems: legend };
-  }, [
-    canvas.nodes,
-    categoricalOptions,
-    effectiveColorMode,
-    layout.communities,
-    nodeLevels,
-    t,
-  ]);
+    return colors;
+  }, [canvas.nodes]);
 
   const selectedNode = useMemo(() => {
     if (selection?.kind !== "node") return null;
@@ -509,11 +396,6 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     [canvas, handleSelectNode]
   );
 
-  const handleCollapseSelected = useCallback(() => {
-    if (selection?.kind !== "node") return;
-    canvas.collapseNextLevel(selection.id);
-  }, [canvas, selection]);
-
   const handleViewSearchSubgraph = useCallback(async () => {
     if (selectedSearchNodes.length === 0) return;
     await canvas.replaceWithMains(selectedSearchNodes, searchHop);
@@ -546,27 +428,6 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     },
     [searchResults]
   );
-
-  const handleExpandLayer = useCallback(() => {
-    void canvas.expandNextLayer();
-  }, [canvas]);
-
-  const handleCollapseLayer = useCallback(() => {
-    canvas.collapseOutermostLayer();
-  }, [canvas]);
-
-  const truncationText = useMemo(() => {
-    if (!canvas.truncation) return null;
-    return canvas.truncation.kind === "nodeCap"
-      ? t("aidpKnowledge.graphTruncationNodeCap", {
-          limit: canvas.truncation.limit,
-          dropped: canvas.truncation.dropped,
-        })
-      : t("aidpKnowledge.graphTruncationSeedCap", {
-          limit: canvas.truncation.limit,
-          dropped: canvas.truncation.dropped,
-        });
-  }, [canvas.truncation, t]);
 
   const handleRefresh = useCallback(() => {
     setSelection(null);
@@ -636,6 +497,44 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     return null;
   };
 
+  const sourceFileId = selectedNode
+    ? firstPropertyText(selectedNode.properties, [
+        "doc_id",
+        "file_uuid",
+        "fileUuid",
+      ])
+    : null;
+  const sourceChunkId = selectedNode
+    ? firstPropertyText(selectedNode.properties, ["chunk_id", "chunkId"])
+    : null;
+  const sourceFileName = selectedNode
+    ? firstPropertyText(selectedNode.properties, [
+        "file_name",
+        "fileName",
+        "original_file_name",
+        "originalFileName",
+      ])
+    : null;
+  const canOpenSource = Boolean(sourceFileId && sourceChunkId);
+
+  const handleOpenSource = useCallback(() => {
+    if (!sourceFileId || !sourceChunkId) return;
+    const search = new URLSearchParams({
+      kb: knowledgeBaseId,
+      file: sourceFileId,
+      chunk: sourceChunkId,
+    });
+    if (sourceFileName) search.set("name", sourceFileName);
+    router.push(`/${locale}/knowledges/detail/file?${search.toString()}`);
+  }, [
+    knowledgeBaseId,
+    locale,
+    router,
+    sourceChunkId,
+    sourceFileId,
+    sourceFileName,
+  ]);
+
   const nodeInfoRows = useMemo(() => {
     if (!selectedNode) return [];
     const properties = selectedNode.properties;
@@ -685,10 +584,6 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
 
   return (
     <div className="flex min-h-0 flex-col gap-2">
-      <AidpGraphMockNotice title={t("aidpKnowledge.graphMockBannerTitle")}>
-        {t("aidpKnowledge.graphMockBannerBody")}
-      </AidpGraphMockNotice>
-
       <div
         ref={shellRef}
         className={`flex flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm ${
@@ -746,14 +641,6 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
             />
           </Tooltip>
         </div>
-        <div className="shrink-0 border-b border-gray-50 bg-white px-3 pb-1">
-          <p className="text-[10px] leading-4 text-red-600">
-            {t("aidpKnowledge.graphSearchScopeNote")}
-          </p>
-          <p className="text-[10px] leading-4 text-gray-500">
-            {t("aidpKnowledge.graphNodeLimitNote")}
-          </p>
-        </div>
 
         <div className="relative min-h-0 flex-1">
           <AidpGraphCanvas
@@ -787,6 +674,17 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
               contextCollapse: t("aidpKnowledge.graphContextCollapse"),
             }}
           />
+
+          {canvas.loading && !canvas.loaded && (
+            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-white">
+              <div className="h-2 w-[45%] overflow-hidden rounded bg-gray-100">
+                <div className="h-full w-1/3 animate-pulse rounded bg-blue-600" />
+              </div>
+              <p className="text-xs text-gray-500">
+                {t("aidpKnowledge.graphBuilding")}
+              </p>
+            </div>
+          )}
 
           {searchResults && (
             <div className="absolute left-1/2 top-3 z-30 max-h-[260px] w-[min(560px,calc(100%-2rem))] -translate-x-1/2 overflow-y-auto rounded-lg border border-gray-200 bg-white/95 p-3 shadow-xl backdrop-blur">
@@ -920,7 +818,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
           )}
 
           {statsOpen ? (
-            <aside className="absolute left-3 top-3 z-20 flex max-h-[calc(100%-1.5rem)] w-[262px] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white/95 shadow-xl backdrop-blur">
+            <aside className="absolute left-3 top-3 z-20 flex max-h-[calc(100%-1.5rem)] w-[300px] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white/95 shadow-xl backdrop-blur">
               <div className="flex items-center justify-between border-b border-gray-100 px-3 py-2">
                 <h3 className="text-xs font-semibold text-gray-800">
                   {t("aidpKnowledge.graphStatsTitle")}
@@ -972,11 +870,8 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
                 </section>
 
                 <section>
-                  <h4 className="mb-1 flex items-center justify-between text-[11px] font-medium text-gray-600">
-                    <span>{t("aidpKnowledge.graphNodeTypes")}</span>
-                    <span className="text-gray-400">
-                      {t("aidpKnowledge.graphTopKHint")}
-                    </span>
+                  <h4 className="mb-2 text-[11px] font-medium text-gray-600">
+                    {t("aidpKnowledge.graphNodeTypes")}
                   </h4>
                   {fullNodeTypes.length === 0 ? (
                     <p className="text-[11px] text-gray-400">{UNKNOWN}</p>
@@ -985,26 +880,34 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
                       {fullNodeTypes.slice(0, 6).map(([type, count]) => (
                         <span
                           key={type}
-                          className="rounded bg-gray-50 px-1.5 py-0.5 text-[11px] text-gray-700"
+                          className="inline-flex items-center gap-1 rounded border border-gray-200 px-1.5 py-0.5 text-[11px] text-gray-700"
                         >
-                          {type} {count}
+                          <i
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{
+                              backgroundColor:
+                                type === "entity"
+                                  ? "#6BB6F2"
+                                  : type === "event"
+                                    ? "#F5C542"
+                                    : "#9B6DFF",
+                            }}
+                          />
+                          {type === "entity"
+                            ? t("aidpKnowledge.graphNodeTypeEntity")
+                            : type === "event"
+                              ? t("aidpKnowledge.graphNodeTypeEvent")
+                              : t("aidpKnowledge.graphNodeTypeChunk")}{" "}
+                          {count}
                         </span>
                       ))}
-                      {fullNodeTypes.length > 6 && (
-                        <span className="rounded bg-gray-50 px-1.5 py-0.5 text-[11px] text-gray-500">
-                          +{fullNodeTypes.length - 6}
-                        </span>
-                      )}
                     </div>
                   )}
                 </section>
 
                 <section>
-                  <h4 className="mb-1 flex items-center justify-between text-[11px] font-medium text-gray-600">
-                    <span>{t("aidpKnowledge.graphEdgeTypes")}</span>
-                    <span className="text-gray-400">
-                      {t("aidpKnowledge.graphTopKHint")}
-                    </span>
+                  <h4 className="mb-1 text-[11px] font-medium text-gray-600">
+                    {t("aidpKnowledge.graphEdgeTypes")}
                   </h4>
                   {fullEdgeTypes.length === 0 ? (
                     <p className="text-[11px] text-gray-400">{UNKNOWN}</p>
@@ -1013,127 +916,14 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
                       {fullEdgeTypes.slice(0, 6).map(([relation, count]) => (
                         <span
                           key={relation}
-                          className="rounded bg-gray-50 px-1.5 py-0.5 text-[11px] text-gray-700"
+                          className="rounded border border-gray-200 px-1.5 py-0.5 text-[11px] text-gray-700"
                         >
                           {relation} {count}
                         </span>
                       ))}
-                      {fullEdgeTypes.length > 6 && (
-                        <span className="rounded bg-gray-50 px-1.5 py-0.5 text-[11px] text-gray-500">
-                          +{fullEdgeTypes.length - 6}
-                        </span>
-                      )}
                     </div>
                   )}
                 </section>
-
-                <section className="border-t border-gray-100 pt-2">
-                  <div className="mb-1 flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-gray-600">
-                      {t("aidpKnowledge.graphLevelRange", {
-                        min: 0,
-                        max: deepestLevel,
-                      })}
-                    </span>
-                    <span className="text-gray-500">
-                      {t("aidpKnowledge.graphMainCount", {
-                        count: canvas.mainNodeIds.length,
-                      })}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    <Button
-                      size="small"
-                      loading={canvas.expandingKey === "layer"}
-                      onClick={handleExpandLayer}
-                    >
-                      {t("aidpKnowledge.graphExpandNextLayer")}
-                    </Button>
-                    <Button
-                      size="small"
-                      disabled={deepestLevel === 0}
-                      onClick={handleCollapseLayer}
-                    >
-                      {t("aidpKnowledge.graphCollapseOutermost")}
-                    </Button>
-                  </div>
-                  {unreachableCount > 0 && (
-                    <p className="mt-1 text-[10px] text-amber-600">
-                      {t("aidpKnowledge.graphUnreachableCount", {
-                        count: unreachableCount,
-                      })}
-                    </p>
-                  )}
-                  {truncationText && (
-                    <p className="mt-1 text-[10px] leading-4 text-red-600">
-                      {truncationText}
-                    </p>
-                  )}
-                </section>
-
-                <section className="border-t border-gray-100 pt-2">
-                  <div className="mb-1 flex items-center gap-2 text-[11px]">
-                    <span className="text-gray-500">
-                      {t("aidpKnowledge.graphColorBy")}
-                    </span>
-                    <Select
-                      size="small"
-                      value={effectiveColorMode}
-                      onChange={(value) => setColorMode(String(value))}
-                      options={[
-                        {
-                          value: "community",
-                          label: t("aidpKnowledge.graphColorByCommunity"),
-                        },
-                        {
-                          value: "type",
-                          label: t("aidpKnowledge.graphColorByType"),
-                        },
-                        {
-                          value: "level",
-                          label: t("aidpKnowledge.graphColorByLevel"),
-                        },
-                        ...categoricalOptions.map((option) => ({
-                          value: `property:${option.key}`,
-                          label: t("aidpKnowledge.graphColorByProperty", {
-                            name: option.key,
-                          }),
-                        })),
-                      ]}
-                      style={{ width: 150 }}
-                    />
-                  </div>
-                  {effectiveColorMode.startsWith("property:") && (
-                    <p className="mb-1 text-[10px] leading-4 text-red-600">
-                      {t("aidpKnowledge.graphColorPropertyMockNote")}
-                    </p>
-                  )}
-                  <div className="flex flex-wrap gap-x-2 gap-y-1">
-                    {legendItems.slice(0, 8).map((item) => (
-                      <span
-                        key={item.key}
-                        className="inline-flex items-center gap-1 text-[10px] text-gray-600"
-                      >
-                        <i
-                          className="inline-block h-2 w-2 rounded-full"
-                          style={{ backgroundColor: item.color }}
-                        />
-                        {item.label}
-                      </span>
-                    ))}
-                  </div>
-                  <p className="mt-1 text-[10px] text-gray-500">
-                    {t("aidpKnowledge.graphShapeLegend")}: ○ entity · ◇ event ·
-                    □ original_text
-                  </p>
-                </section>
-
-                <div className="border-t border-gray-100 pt-2 text-[10px] leading-4 text-gray-500">
-                  {t("aidpKnowledge.graphCurrentSubgraphFooter", {
-                    nodes: canvas.nodes.length,
-                    edges: canvas.edges.length,
-                  })}
-                </div>
               </div>
             </aside>
           ) : (
@@ -1175,43 +965,6 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
               <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
                 {selectedNode ? (
                   <>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <Tag color="blue" className="m-0">
-                        {selectedNode.type}
-                      </Tag>
-                      {canvas.mainNodeIds.includes(selectedNode.id) && (
-                        <Tag color="gold" className="m-0">
-                          {t("aidpKnowledge.graphMainNode")}
-                        </Tag>
-                      )}
-                      {nodeLevels[selectedNode.id] !== undefined ? (
-                        <Tag className="m-0">
-                          {t("aidpKnowledge.graphLevelTag", {
-                            level: nodeLevels[selectedNode.id],
-                          })}
-                        </Tag>
-                      ) : (
-                        <Tag color="default" className="m-0">
-                          {t("aidpKnowledge.graphUnreachable")}
-                        </Tag>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        size="small"
-                        loading={
-                          canvas.expandingKey === `node:${selectedNode.id}`
-                        }
-                        onClick={() => handleExpandNextLevel(selectedNode)}
-                      >
-                        {t("aidpKnowledge.graphExpandNode")}
-                      </Button>
-                      {collapsibleIds.includes(selectedNode.id) && (
-                        <Button size="small" onClick={handleCollapseSelected}>
-                          {t("aidpKnowledge.graphCollapseNode")}
-                        </Button>
-                      )}
-                    </div>
                     <section>
                       <h4 className="mb-2 text-[11px] font-medium text-gray-600">
                         {t("aidpKnowledge.graphNodeInfo")}
@@ -1265,6 +1018,23 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
                           </div>
                         )}
                       </section>
+                    )}
+                    {selectedNode.type !== "original_text" &&
+                      !canOpenSource &&
+                      Array.isArray(selectedNode.properties.chunk_ids) &&
+                      selectedNode.properties.chunk_ids.length > 0 && (
+                        <p className="rounded border border-red-200 bg-red-50 px-2 py-1 text-[10px] leading-4 text-red-600">
+                          {t("aidpKnowledge.graphEntityViewGap")}
+                        </p>
+                      )}
+                    {selectedNode.type === "original_text" && canOpenSource && (
+                      <Button
+                        size="small"
+                        className="w-full"
+                        onClick={handleOpenSource}
+                      >
+                        {t("aidpKnowledge.graphOpenChunk")}
+                      </Button>
                     )}
                   </>
                 ) : selectedEdge ? (
@@ -1365,10 +1135,6 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
           )}
         </div>
       </div>
-
-      <p className="text-[11px] leading-4 text-gray-500">
-        {t("aidpKnowledge.graphCanvasHint")}
-      </p>
     </div>
   );
 };

@@ -907,6 +907,7 @@ def _normalize_terminology_record(raw: Any) -> Dict[str, Any] | None:
         "group_id": _optional_text(raw.get("group_id")),
         # Keep the upstream spelling used by the 2026-11-18 sample.
         "is_terminoligy": is_terminology,
+        "status": _optional_text(raw.get("status")),
     }
 
 
@@ -926,6 +927,7 @@ def _normalize_ordinary_record(raw: Any) -> Dict[str, Any] | None:
         "relation": _optional_text(raw.get("relation")),
         "target": _optional_text(raw.get("target")),
         "chunk_ids": normalized_chunks,
+        "status": _optional_text(raw.get("status")),
     }
 
 
@@ -953,6 +955,7 @@ def _normalize_mapping_record(raw: Any) -> Dict[str, Any] | None:
         # New spelling wins; the old misspelling is preserved for compatibility.
         "confirm_source": confirm_source or legacy_source,
         "confrim_source": legacy_source,
+        "status": _optional_text(raw.get("status")),
     }
 
 

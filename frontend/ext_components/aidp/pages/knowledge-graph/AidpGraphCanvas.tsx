@@ -36,14 +36,6 @@ const FIT_PADDING = 32;
  * the detected community so clusters are visually distinct; node shape encodes
  * the node type (circle = entity, diamond = event, square = text).
  */
-const TYPE_SHAPES: Record<string, "circle" | "diamond" | "square"> = {
-  entity: "circle",
-  event: "diamond",
-  original_text: "square",
-  text: "square",
-  chunk: "circle",
-  unknown: "circle",
-};
 
 const EDGE_COLOR = "#94A3B8";
 const EDGE_SELECTED_COLOR = "#0067D1";
@@ -624,7 +616,6 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
             const fill = nodeColors[node.id] || GRAPH_UNKNOWN_COLOR;
             const isMain = mainNodeIds.includes(node.id);
             const level = nodeLevels[node.id];
-            const shape = TYPE_SHAPES[node.type] || "circle";
             return (
               <g
                 key={node.id}
@@ -661,40 +652,12 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
                 {selected && (
                   <circle r={radius + 9} fill="#0067D1" opacity={0.14} />
                 )}
-                {isMain && (
-                  <circle
-                    r={radius + 6}
-                    fill="none"
-                    stroke="#F59E0B"
-                    strokeWidth={2.4}
-                  />
-                )}
-                {shape === "diamond" ? (
-                  <polygon
-                    points={`0,${-radius} ${radius},0 0,${radius} ${-radius},0`}
-                    fill={fill}
-                    stroke={selected ? "#0067D1" : "#FFFFFF"}
-                    strokeWidth={selected ? 3 : 1.8}
-                  />
-                ) : shape === "square" ? (
-                  <rect
-                    x={-radius * 0.84}
-                    y={-radius * 0.84}
-                    width={radius * 1.68}
-                    height={radius * 1.68}
-                    rx={4}
-                    fill={fill}
-                    stroke={selected ? "#0067D1" : "#FFFFFF"}
-                    strokeWidth={selected ? 3 : 1.8}
-                  />
-                ) : (
-                  <circle
-                    r={radius}
-                    fill={fill}
-                    stroke={selected ? "#0067D1" : "#FFFFFF"}
-                    strokeWidth={selected ? 3 : 1.8}
-                  />
-                )}
+                <circle
+                  r={radius}
+                  fill={fill}
+                  stroke={selected ? "#0067D1" : "#FFFFFF"}
+                  strokeWidth={selected ? 3 : 1.8}
+                />
                 {visibleNodeLabels.has(node.id) && (
                   <text
                     y={radius + 15}

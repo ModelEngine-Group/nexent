@@ -875,6 +875,12 @@ def _load_state() -> None:
                 raise ValueError("state file payload is not {dict, dict}")
             if isinstance(graph_data, dict):
                 _GRAPHS.update(graph_data)
+                for graph in _GRAPHS.values():
+                    if not isinstance(graph, dict):
+                        continue
+                    for node in graph.get("nodes", []):
+                        if isinstance(node, dict) and node.get("node_type") == "text":
+                            node["node_type"] = "original_text"
             _KNOWLEDGE_BASES.update(kb_data)
             _DOCUMENTS_BY_KB.update(doc_data)
             chunk_data = payload.get("chunks_by_kb", {})
@@ -4445,7 +4451,14 @@ def _seed_demo_graph_base(kds_id: str) -> Dict[str, Any]:
         _node("居民身份证", description="中华人民共和国居民身份证。"),
         _node("身份证", description="居民身份证的常用简称。"),
         _node("市民中心", description="市政务服务中心的常用别称。"),
-        _node("政务服务事项清单", node_type="original_text", description="对外公布的政务服务事项目录。"),
+        _node(
+            "政务服务事项清单",
+            node_type="original_text",
+            description="对外公布的政务服务事项目录。",
+            doc_id="00000000-0000-4000-8000-000000000001",
+            chunk_id="1",
+            file_name="政务服务办事指南.pdf",
+        ),
         _node("12345", description="政务服务便民热线号码。"),
         _node("一窗受理", description="政务服务中心的综合受理窗口。"),
     ]
@@ -4929,7 +4942,18 @@ def graph_subgraph(
             node["node_id"] for node in all_nodes
             if node.get("node_type") in {"entity", "event"}
         ] or [node["node_id"] for node in all_nodes]
-        seeds = random.sample(candidates, min(10, len(candidates)))
+        degree: Dict[str, int] = {}
+        for edge in graph.get("edges", []):
+            degree[edge.get("head_node_id")] = (
+                degree.get(edge.get("head_node_id"), 0) + 1
+            )
+            degree[edge.get("tail_node_id")] = (
+                degree.get(edge.get("tail_node_id"), 0) + 1
+            )
+        hubs = [node_id for node_id in candidates if degree.get(node_id, 0) >= 6]
+        # AIDP guarantees the random preview is connected. Start from a hub so
+        # the mock's 1-hop preview is a single connected neighborhood.
+        seeds = [random.choice(hubs or candidates)]
 
     adjacency: Dict[str, List[Dict[str, Any]]] = {}
     for edge in graph.get("edges", []):
@@ -5143,6 +5167,7 @@ def graph_query_triples(
                 },
                 "group_id": edge.get("group_id"),
                 "is_terminoligy": True,
+                "status": ("imported", "importing", "not_imported")[index % 3],
             })
         elif kind == "alias":
             mappings.append({
@@ -5151,8 +5176,15 @@ def graph_query_triples(
                 "standard": head.get("name"),
                 "score": edge.get("score"),
                 "is_confirmed": edge.get("confirmed"),
-                "confirm_source": edge.get("confirm_source") or "mock",
-                "confrim_source": edge.get("confirm_source") or "mock",
+                "confirm_source": (
+                    edge.get("confirm_source")
+                    or ("manual" if edge.get("confirmed") else None)
+                ),
+                "confrim_source": (
+                    edge.get("confirm_source")
+                    or ("manual" if edge.get("confirmed") else None)
+                ),
+                "status": ("imported", "importing", "not_imported")[index % 3],
             })
         elif kind == "fact":
             chunk_ids = edge.get("chunk_ids")
@@ -5163,6 +5195,7 @@ def graph_query_triples(
                 "relation": edge.get("relation"),
                 "target": tail.get("name"),
                 "chunk_ids": chunk_ids,
+                "status": ("imported", "importing", "not_imported")[index % 3],
             })
     return _graph_ok({
         "terminology": terminology,
