@@ -713,6 +713,10 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
                     state["profile"] = label
                     save(directory / "status.json", state)
                     child(label, group, blocked_reason=blocked_reason)
+            except (Exception, KeyboardInterrupt):
+                # Persist the known abort before restoration can itself be interrupted.
+                state["execution_aborted"] = True
+                raise
             finally:
                 state["profile"] = "restore-local"
                 save(directory / "status.json", state)

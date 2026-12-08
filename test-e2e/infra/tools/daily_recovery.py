@@ -154,7 +154,10 @@ class DailyRetry:
                 if owner_alive(value["owner_pid"]):
                     raise RuntimeError("Previous deployment owner is still active")
             previous = document(batch / "status.json")
-            if previous.get("status") not in {"INCOMPLETE", "FAILED", "PASSED", "COMPLETE"}:
+            terminal = previous.get("status") in {"INCOMPLETE", "FAILED", "PASSED", "COMPLETE"}
+            aborted = (previous.get("status") == "RUNNING" and previous.get("execution_aborted") is True
+                       and "owner_pid" in value)
+            if not (terminal or aborted):
                 raise RuntimeError("Deployment journal has no terminal owner evidence")
             # Historical Case receipts are reporting evidence, not deployment recovery authority.
             # The active fault lease/marker is checked by prepare_daily_retry before any writes.
