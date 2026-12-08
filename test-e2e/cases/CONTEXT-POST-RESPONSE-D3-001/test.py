@@ -70,7 +70,7 @@ def test_usage_calibrates_post_response_maintenance(old_input, old_reserve, entr
                                 "max_input_tokens": old_input, "default_output_reserve_tokens": old_reserve})
         budget = ContextBudgetCalculator().calculate_context_budget(
             capacity_snapshot=capacity, reserve_policy=CapacityReservePolicy())
-        assert budget.compaction_trigger_threshold_tokens == window - min(window // 5, 20000)
+        assert budget.compaction_trigger_threshold_tokens == window * 9 // 10
         assert budget.compaction_target_tokens == window - 2 * min(window // 5, 20000)
         model.context_budget_snapshot = budget
         runtime = ManagedContextRuntime(ContextManager(ContextManagerConfig(
