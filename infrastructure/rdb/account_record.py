@@ -46,6 +46,8 @@ class TenantGroupInfo(TableBase):
                        doc="Tenant ID, foreign key")
     group_name = Column(String(100), nullable=False, doc="Group name")
     group_description = Column(String(500), doc="Group description")
+    parent_group_id = Column(Integer, nullable=True, doc="Parent group ID; null for top-level groups")
+    group_path = Column(String(128), nullable=True, doc="Slash-delimited ancestor ID path, e.g. /1/5/12/")
 
 
 class UserAccount(TableBase):

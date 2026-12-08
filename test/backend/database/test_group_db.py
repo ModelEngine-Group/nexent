@@ -6,7 +6,8 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../.."))
 
 import pytest
-from unittest.mock import MagicMock
+from contextlib import contextmanager
+from unittest.mock import MagicMock, patch
 
 
 @pytest.fixture(autouse=True)
@@ -98,6 +99,8 @@ class MockTenantGroupInfo:
         self.tenant_id = kwargs.get('tenant_id', 'test_tenant')
         self.group_name = kwargs.get('group_name', 'test_group')
         self.group_description = kwargs.get('group_description', 'test description')
+        self.parent_group_id = kwargs.get('parent_group_id')
+        self.group_path = kwargs.get('group_path')
         self.created_by = kwargs.get('created_by', 'test_user')
         self.updated_by = kwargs.get('updated_by', 'test_user')
         self.delete_flag = kwargs.get('delete_flag', 'N')
@@ -120,8 +123,15 @@ class MockTenantGroupUser:
 sys.modules['management.db.models'] = db_models_mock
 sys.modules['infrastructure.rdb.account_record'] = db_models_mock
 
-# Mock exceptions module
+# Mock exceptions module, but keep the real exception classes reachable:
+# later-collected test modules import contracts.errors.exceptions through this
+# stub, and MagicMock exception attributes cannot be raised or caught.
+import contracts.errors.exceptions as _real_exceptions
 exceptions_mock = MagicMock()
+for _name in dir(_real_exceptions):
+    _obj = getattr(_real_exceptions, _name)
+    if isinstance(_obj, type) and issubclass(_obj, BaseException):
+        setattr(exceptions_mock, _name, _obj)
 install_shared_contract_stub(exceptions_mock, 'exceptions')
 install_shared_contract_stub(exceptions_mock, 'exceptions')
 
@@ -139,7 +149,54 @@ sys.modules['sqlalchemy'] = sqlalchemy_mock
 sys.modules['sqlalchemy.exc'] = sqlalchemy_mock.exc
 
 # Now we can safely import the module under test
-from management.db.identity.group import query_groups, query_groups_by_tenant, add_group, modify_group, remove_group, remove_group_users, add_user_to_group, remove_user_from_group, remove_user_from_all_groups, query_group_users, query_groups_by_user, query_group_ids_by_user, check_user_in_group, count_group_users, check_group_name_exists, query_groups_by_users, query_group_ids_by_user_in_tenant, filter_tenant_group_ids
+from management.db.identity.group import query_groups, query_groups_by_tenant, add_group, modify_group, remove_group, remove_group_users, add_user_to_group, remove_user_from_group, remove_user_from_all_groups, query_group_users, query_groups_by_user, query_group_ids_by_user, check_user_in_group, count_group_users, check_group_name_exists, query_groups_by_users, query_group_ids_by_user_in_tenant, filter_tenant_group_ids, query_group_tree, check_sibling_name_exists, move_group_subtree, count_active_children, query_group_ids_by_users
+
+
+@pytest.fixture
+def hierarchy_errors(monkeypatch):
+    """Bind real exception classes into the module for hierarchy rejections.
+
+    The shared contract stub exposes MagicMock exception attributes, so tests
+    follow the same local-class pattern as the tenant-limit tests.
+    """
+    from management.db.identity import group as module
+
+    class NotFoundError(Exception):
+        pass
+
+    class ValidationFailure(Exception):
+        pass
+
+    monkeypatch.setattr(module, "NotFoundException", NotFoundError)
+    monkeypatch.setattr(module, "ValidationError", ValidationFailure)
+    return NotFoundError, ValidationFailure
+
+
+def _make_query(first=None, count=0, update=0, all_rows=None):
+    """Build a session.query() mock whose filter() chain serves one purpose.
+
+    filter() is self-chaining because the code under test appends parent-scope
+    and exclusion filters before calling first()/count()/update()/all().
+    """
+    query_obj = MagicMock()
+    filtered = MagicMock()
+    filtered.filter.return_value = filtered
+    filtered.first.return_value = first
+    filtered.count.return_value = count
+    filtered.update.return_value = update
+    filtered.all.return_value = all_rows if all_rows is not None else []
+    filtered.order_by.return_value.all.return_value = all_rows if all_rows is not None else []
+    query_obj.filter.return_value = filtered
+    return query_obj, filtered
+
+
+def _install_session(monkeypatch, session):
+    """Route the module's get_db_session() to a mock context yielding session."""
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    mock_ctx.__exit__.return_value = None
+    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    return mock_ctx
 
 
 @pytest.fixture
@@ -603,9 +660,14 @@ def test_get_groups_by_tenant_with_empty_result(monkeypatch, mock_session):
 
 
 def test_create_group_success(monkeypatch, mock_session):
-    """Test successfully creating group"""
-    session, _ = mock_session
+    """Test successfully creating a top-level group with computed path"""
+    session, query = mock_session
     session.add = MagicMock()
+    # Sibling name check finds nothing; tenant count stays below the limit.
+    # filter() self-chains because the sibling check appends a parent filter.
+    query.filter.return_value.filter.return_value = query.filter.return_value
+    query.filter.return_value.first.return_value = None
+    query.filter.return_value.count.return_value = 0
 
     mock_group = MockTenantGroupInfo()
     mock_group.group_id = 123
@@ -616,7 +678,7 @@ def test_create_group_success(monkeypatch, mock_session):
     monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
 
     from unittest.mock import patch
-    with patch('management.db.identity.group.TenantGroupInfo', return_value=mock_group):
+    with patch('management.db.identity.group.TenantGroupInfo', return_value=mock_group) as mock_model:
         result = add_group(
             tenant_id="test_tenant",
             group_name="test_group",
@@ -626,19 +688,22 @@ def test_create_group_success(monkeypatch, mock_session):
 
     assert result == 123
     session.add.assert_called_once_with(mock_group)
-    session.flush.assert_called_once()
+    # One flush to obtain the ID, one to persist the computed path.
+    assert session.flush.call_count == 2
+    assert mock_group.group_path == "/123/"
+    assert mock_model.call_args.kwargs["parent_group_id"] is None
 
 
 def test_update_group_success(monkeypatch, mock_session):
-    """Test successfully updating group"""
+    """Test successfully updating group; rename re-checks siblings under the tenant lock"""
     session, query = mock_session
 
-    # Setup query filter().update() chain
-    mock_update = MagicMock()
-    mock_update.return_value = 1  # 1 row affected
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
+    group_row = MockTenantGroupInfo(group_id=123, tenant_id="test_tenant", parent_group_id=None)
+    group_query, _ = _make_query(first=group_row)
+    sibling_query, _ = _make_query(first=None)
+    update_query, update_filtered = _make_query(update=1)
+    query.filter.side_effect = None
+    session.query.side_effect = [group_query, sibling_query, update_query]
 
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
@@ -652,6 +717,9 @@ def test_update_group_success(monkeypatch, mock_session):
     )
 
     assert result is True
+    # The tenant advisory lock is taken before the sibling check and update.
+    session.execute.assert_called_once()
+    update_filtered.update.assert_called_once()
 
 
 def test_soft_delete_group_success(monkeypatch, mock_session):
@@ -945,11 +1013,11 @@ def test_modify_group_no_rows_affected(monkeypatch, mock_session):
     """Test modifying group when no rows are affected"""
     session, query = mock_session
 
-    mock_update = MagicMock()
-    mock_update.return_value = 0  # No rows affected
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
+    group_row = MockTenantGroupInfo(group_id=999, tenant_id="test_tenant", parent_group_id=None)
+    group_query, _ = _make_query(first=group_row)
+    sibling_query, _ = _make_query(first=None)
+    update_query, _ = _make_query(update=0)
+    session.query.side_effect = [group_query, sibling_query, update_query]
 
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
@@ -1240,6 +1308,11 @@ def test_check_group_name_exists_not_found(monkeypatch, mock_session):
 def test_check_group_name_exists_with_exclusion(monkeypatch, mock_session):
     """Test checking group name exists - exclude specific group ID"""
     session, query = mock_session
+
+    # Pin the module's model reference to the test double: in combined runs an
+    # earlier test module may already have imported the real ORM class, and the
+    # exclusion-expression assertion below compares against the double.
+    monkeypatch.setattr("management.db.identity.group.TenantGroupInfo", db_models_mock.TenantGroupInfo)
 
     # Mock not finding any group (because the found group is excluded)
     mock_filter = MagicMock()
@@ -1609,6 +1682,9 @@ def test_create_group_rejects_tenant_group_limit(monkeypatch, mock_session):
 
     session, query = mock_session
     query.filter.return_value.count.return_value = 1
+    # Sibling name check must pass so the limit check is reached.
+    query.filter.return_value.filter.return_value = query.filter.return_value
+    query.filter.return_value.first.return_value = None
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
@@ -1632,6 +1708,9 @@ def test_group_limit_boundaries(monkeypatch, mock_session, current_count, should
 
     session, query = mock_session
     query.filter.return_value.count.return_value = current_count
+    # Sibling name check must pass so the limit check is reached.
+    query.filter.return_value.filter.return_value = query.filter.return_value
+    query.filter.return_value.first.return_value = None
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
@@ -1646,3 +1725,384 @@ def test_group_limit_boundaries(monkeypatch, mock_session, current_count, should
             module.add_group("tenant-1", "group-2")
     else:
         module.add_group("tenant-1", "group-1")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Tests for the group hierarchy: tree query, sibling names, add/move checks
+# ──────────────────────────────────────────────────────────────────────────────
+
+def test_query_group_tree_returns_all_active_rows(monkeypatch, mock_session):
+    """Tree query returns every active row with hierarchy columns, creation order."""
+    session, _ = mock_session
+    row1 = MockTenantGroupInfo(group_id=1, group_name="root", parent_group_id=None, group_path="/1/")
+    row2 = MockTenantGroupInfo(group_id=5, group_name="child", parent_group_id=1, group_path="/1/5/")
+    tree_query, filtered = _make_query(all_rows=[row1, row2])
+    session.query.side_effect = [tree_query]
+    _install_session(monkeypatch, session)
+    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+
+    result = query_group_tree("test_tenant")
+
+    assert [r["group_id"] for r in result] == [1, 5]
+    assert result[1]["parent_group_id"] == 1
+    assert result[1]["group_path"] == "/1/5/"
+    filtered.order_by.assert_called_once()
+
+
+def test_check_sibling_name_exists_top_level(monkeypatch, mock_session):
+    """Top-level scope adds the IS NULL parent filter."""
+    session, _ = mock_session
+    sibling_query, filtered = _make_query(first=MockTenantGroupInfo(group_id=2))
+    session.query.side_effect = [sibling_query]
+    _install_session(monkeypatch, session)
+
+    assert check_sibling_name_exists("test_tenant", "dup", None) is True
+    # Base filter plus the parent IS NULL filter.
+    assert filtered.filter.call_count == 1
+
+
+def test_check_sibling_name_exists_under_parent(monkeypatch, mock_session):
+    """Child scope filters by the given parent ID."""
+    session, _ = mock_session
+    sibling_query, filtered = _make_query(first=None)
+    session.query.side_effect = [sibling_query]
+    _install_session(monkeypatch, session)
+
+    assert check_sibling_name_exists("test_tenant", "dup", 5) is False
+    assert filtered.filter.call_count == 1
+
+
+def test_check_sibling_name_exists_with_exclusion(monkeypatch, mock_session):
+    """Update scope excludes the group itself from the sibling check."""
+    session, _ = mock_session
+    sibling_query, filtered = _make_query(first=None)
+    session.query.side_effect = [sibling_query]
+    _install_session(monkeypatch, session)
+
+    assert check_sibling_name_exists("test_tenant", "dup", 5, exclude_group_id=12) is False
+    # Parent filter plus the exclusion filter.
+    assert filtered.filter.call_count == 2
+
+
+def test_add_group_with_parent_writes_path(monkeypatch, mock_session, hierarchy_errors):
+    """Child path is the parent path plus the new group ID."""
+    session, _ = mock_session
+    parent = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_path="/1/5/")
+    parent_query, _ = _make_query(first=parent)
+    sibling_query, _ = _make_query(first=None)
+    count_query, _ = _make_query(count=3)
+    session.query.side_effect = [parent_query, sibling_query, count_query]
+    _install_session(monkeypatch, session)
+
+    new_group = MockTenantGroupInfo(group_id=12)
+    with patch('management.db.identity.group.TenantGroupInfo', return_value=new_group) as mock_model:
+        result = add_group("test_tenant", "child", created_by="admin", parent_group_id=5)
+
+    assert result == 12
+    assert new_group.group_path == "/1/5/12/"
+    assert mock_model.call_args.kwargs["parent_group_id"] == 5
+    assert session.flush.call_count == 2
+
+
+def test_add_group_parent_not_found(monkeypatch, mock_session, hierarchy_errors):
+    """Missing parent is rejected before any insert."""
+    not_found, _ = hierarchy_errors
+    session, _ = mock_session
+    parent_query, _ = _make_query(first=None)
+    session.query.side_effect = [parent_query]
+    _install_session(monkeypatch, session)
+
+    with pytest.raises(not_found, match="Parent group 99 not found"):
+        add_group("test_tenant", "child", parent_group_id=99)
+    session.add.assert_not_called()
+
+
+def test_add_group_parent_cross_tenant(monkeypatch, mock_session, hierarchy_errors):
+    """A parent from another tenant is rejected."""
+    _, validation = hierarchy_errors
+    session, _ = mock_session
+    parent = MockTenantGroupInfo(group_id=5, tenant_id="other_tenant", group_path="/5/")
+    parent_query, _ = _make_query(first=parent)
+    session.query.side_effect = [parent_query]
+    _install_session(monkeypatch, session)
+
+    with pytest.raises(validation, match="does not belong to tenant"):
+        add_group("test_tenant", "child", parent_group_id=5)
+    session.add.assert_not_called()
+
+
+def test_add_group_sibling_duplicate(monkeypatch, mock_session, hierarchy_errors):
+    """A sibling with the same name under the parent is rejected."""
+    _, validation = hierarchy_errors
+    session, _ = mock_session
+    parent = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_path="/1/5/")
+    parent_query, _ = _make_query(first=parent)
+    sibling_query, _ = _make_query(first=MockTenantGroupInfo(group_id=6, group_name="child"))
+    session.query.side_effect = [parent_query, sibling_query]
+    _install_session(monkeypatch, session)
+
+    with pytest.raises(validation, match="already exists under this parent"):
+        add_group("test_tenant", "child", parent_group_id=5)
+    session.add.assert_not_called()
+
+
+def test_add_group_rejects_sixth_level(monkeypatch, mock_session, hierarchy_errors):
+    """A level-5 parent cannot take another child."""
+    _, validation = hierarchy_errors
+    session, _ = mock_session
+    parent = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_path="/1/2/3/4/5/")
+    parent_query, _ = _make_query(first=parent)
+    sibling_query, _ = _make_query(first=None)
+    session.query.side_effect = [parent_query, sibling_query]
+    _install_session(monkeypatch, session)
+
+    with pytest.raises(validation, match="cannot exceed 5 levels"):
+        add_group("test_tenant", "child", parent_group_id=5)
+    session.add.assert_not_called()
+
+
+def test_add_group_forwards_external_session(monkeypatch):
+    """With db_session the caller's session is used for every write."""
+    from management.db.identity import group as module
+
+    external = MagicMock()
+    external_filtered = external.query.return_value.filter.return_value
+    external_filtered.filter.return_value = external_filtered
+    external_filtered.first.return_value = None
+    external_filtered.count.return_value = 0
+    captured = {}
+
+    @contextmanager
+    def fake_ctx(db_session=None):
+        captured["arg"] = db_session
+        yield db_session if db_session is not None else external
+
+    monkeypatch.setattr(module, "get_db_session", fake_ctx)
+    new_group = MockTenantGroupInfo(group_id=12)
+    with patch.object(module, "TenantGroupInfo", return_value=new_group):
+        result = module.add_group("test_tenant", "child", db_session=external)
+
+    assert result == 12
+    assert captured["arg"] is external
+    external.add.assert_called_once_with(new_group)
+    assert external.flush.call_count == 2
+
+
+def test_move_group_subtree_success(monkeypatch, mock_session, hierarchy_errors):
+    """Move updates self plus active descendants in one UPDATE under the lock."""
+    session, _ = mock_session
+    group = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_name="G", group_path="/1/5/")
+    parent = MockTenantGroupInfo(group_id=2, tenant_id="test_tenant", group_path="/2/")
+    child = MockTenantGroupInfo(group_id=12, group_path="/1/5/12/")
+    group_query, _ = _make_query(first=group)
+    parent_query, _ = _make_query(first=parent)
+    sibling_query, _ = _make_query(first=None)
+    subtree_query, _ = _make_query(all_rows=[group, child])
+    update_query, update_filtered = _make_query(update=2)
+    session.query.side_effect = [group_query, parent_query, sibling_query, subtree_query, update_query]
+    _install_session(monkeypatch, session)
+
+    result = move_group_subtree(5, 2, updated_by="admin")
+
+    assert result == 2
+    session.execute.assert_called_once()  # tenant advisory lock
+    update_filtered.update.assert_called_once()
+    values = update_filtered.update.call_args.args[0]
+    assert set(values) == {"group_path", "parent_group_id", "updated_by"}
+    assert values["updated_by"] == "admin"
+    assert update_filtered.update.call_args.kwargs["synchronize_session"] is False
+    # The UPDATE filters tenant, active rows and the subtree path prefix.
+    assert len(update_query.filter.call_args.args) == 3
+
+
+def test_move_group_subtree_to_top_level(monkeypatch, mock_session, hierarchy_errors):
+    """Explicit None parent moves the subtree to top level without a parent query."""
+    session, _ = mock_session
+    group = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_name="G", group_path="/1/5/")
+    child = MockTenantGroupInfo(group_id=12, group_path="/1/5/12/")
+    group_query, _ = _make_query(first=group)
+    sibling_query, _ = _make_query(first=None)
+    subtree_query, _ = _make_query(all_rows=[group, child])
+    update_query, _ = _make_query(update=2)
+    session.query.side_effect = [group_query, sibling_query, subtree_query, update_query]
+    _install_session(monkeypatch, session)
+
+    result = move_group_subtree(5, None, updated_by="admin")
+
+    assert result == 2
+
+
+def test_move_group_subtree_group_not_found(monkeypatch, mock_session, hierarchy_errors):
+    """Missing group is rejected."""
+    not_found, _ = hierarchy_errors
+    session, _ = mock_session
+    group_query, _ = _make_query(first=None)
+    session.query.side_effect = [group_query]
+    _install_session(monkeypatch, session)
+
+    with pytest.raises(not_found, match="Group 5 not found"):
+        move_group_subtree(5, 2)
+
+
+def test_move_group_subtree_parent_not_found(monkeypatch, mock_session, hierarchy_errors):
+    """Missing new parent is rejected."""
+    not_found, _ = hierarchy_errors
+    session, _ = mock_session
+    group = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_path="/1/5/")
+    group_query, _ = _make_query(first=group)
+    parent_query, _ = _make_query(first=None)
+    session.query.side_effect = [group_query, parent_query]
+    _install_session(monkeypatch, session)
+
+    with pytest.raises(not_found, match="Parent group 99 not found"):
+        move_group_subtree(5, 99)
+
+
+def test_move_group_subtree_parent_cross_tenant(monkeypatch, mock_session, hierarchy_errors):
+    """A new parent from another tenant is rejected."""
+    _, validation = hierarchy_errors
+    session, _ = mock_session
+    group = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_path="/1/5/")
+    parent = MockTenantGroupInfo(group_id=2, tenant_id="other_tenant", group_path="/2/")
+    group_query, _ = _make_query(first=group)
+    parent_query, _ = _make_query(first=parent)
+    session.query.side_effect = [group_query, parent_query]
+    _install_session(monkeypatch, session)
+
+    with pytest.raises(validation, match="does not belong to tenant"):
+        move_group_subtree(5, 2)
+
+
+def test_move_group_subtree_into_itself(monkeypatch, mock_session, hierarchy_errors):
+    """Moving a group under itself is rejected."""
+    _, validation = hierarchy_errors
+    session, _ = mock_session
+    group = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_path="/1/5/")
+    group_query, _ = _make_query(first=group)
+    session.query.side_effect = [group_query]
+    _install_session(monkeypatch, session)
+
+    with pytest.raises(validation, match="Cannot move a group under itself or its descendants"):
+        move_group_subtree(5, 5)
+
+
+def test_move_group_subtree_into_descendant(monkeypatch, mock_session, hierarchy_errors):
+    """Moving a group under one of its descendants is rejected by prefix check."""
+    _, validation = hierarchy_errors
+    session, _ = mock_session
+    group = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_path="/1/5/")
+    parent = MockTenantGroupInfo(group_id=12, tenant_id="test_tenant", group_path="/1/5/12/")
+    group_query, _ = _make_query(first=group)
+    parent_query, _ = _make_query(first=parent)
+    session.query.side_effect = [group_query, parent_query]
+    _install_session(monkeypatch, session)
+
+    with pytest.raises(validation, match="Cannot move a group under itself or its descendants"):
+        move_group_subtree(5, 12)
+
+
+def test_move_group_subtree_sibling_duplicate(monkeypatch, mock_session, hierarchy_errors):
+    """A same-name group under the new parent is rejected (self excluded)."""
+    _, validation = hierarchy_errors
+    session, _ = mock_session
+    group = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_name="G", group_path="/1/5/")
+    parent = MockTenantGroupInfo(group_id=2, tenant_id="test_tenant", group_path="/2/")
+    group_query, _ = _make_query(first=group)
+    parent_query, _ = _make_query(first=parent)
+    sibling_query, _ = _make_query(first=MockTenantGroupInfo(group_id=8, group_name="G"))
+    session.query.side_effect = [group_query, parent_query, sibling_query]
+    _install_session(monkeypatch, session)
+
+    with pytest.raises(validation, match="already exists under this parent"):
+        move_group_subtree(5, 2)
+
+
+def test_move_group_subtree_depth_exceeded(monkeypatch, mock_session, hierarchy_errors):
+    """Relocating a deep subtree under a level-4 parent exceeds the 5-level cap."""
+    _, validation = hierarchy_errors
+    session, _ = mock_session
+    group = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_name="G", group_path="/1/5/")
+    parent = MockTenantGroupInfo(group_id=2, tenant_id="test_tenant", group_path="/1/2/3/4/")
+    rows = [
+        MockTenantGroupInfo(group_id=5, group_path="/1/5/"),
+        MockTenantGroupInfo(group_id=12, group_path="/1/5/12/"),
+        MockTenantGroupInfo(group_id=13, group_path="/1/5/12/13/"),
+    ]
+    group_query, _ = _make_query(first=group)
+    parent_query, _ = _make_query(first=parent)
+    sibling_query, _ = _make_query(first=None)
+    subtree_query, _ = _make_query(all_rows=rows)
+    session.query.side_effect = [group_query, parent_query, sibling_query, subtree_query]
+    _install_session(monkeypatch, session)
+
+    with pytest.raises(validation, match="Move would exceed the 5-level limit"):
+        move_group_subtree(5, 2)
+
+
+def test_move_group_subtree_depth_boundary_allowed(monkeypatch, mock_session, hierarchy_errors):
+    """A relocation landing exactly at level 5 is allowed."""
+    session, _ = mock_session
+    group = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_name="G", group_path="/1/5/")
+    parent = MockTenantGroupInfo(group_id=2, tenant_id="test_tenant", group_path="/1/2/")
+    rows = [
+        MockTenantGroupInfo(group_id=5, group_path="/1/5/"),
+        MockTenantGroupInfo(group_id=12, group_path="/1/5/12/"),
+        MockTenantGroupInfo(group_id=13, group_path="/1/5/12/13/"),
+    ]
+    group_query, _ = _make_query(first=group)
+    parent_query, _ = _make_query(first=parent)
+    sibling_query, _ = _make_query(first=None)
+    subtree_query, _ = _make_query(all_rows=rows)
+    update_query, _ = _make_query(update=3)
+    session.query.side_effect = [group_query, parent_query, sibling_query, subtree_query, update_query]
+    _install_session(monkeypatch, session)
+
+    assert move_group_subtree(5, 2) == 3
+
+
+def test_count_active_children(monkeypatch, mock_session):
+    """Child count only considers active rows."""
+    session, _ = mock_session
+    child_query, filtered = _make_query(count=2)
+    session.query.side_effect = [child_query]
+    _install_session(monkeypatch, session)
+
+    assert count_active_children(5) == 2
+    filtered.count.assert_called_once()
+
+
+def test_query_group_ids_by_users_success(monkeypatch, mock_session):
+    """Batch ID query mirrors the name query join and groups IDs per user."""
+    session, _ = mock_session
+    mock_join = MagicMock()
+    mock_filter = MagicMock()
+    mock_filter.all.return_value = [("user1", 10), ("user1", 20), ("user2", 10)]
+    mock_join.filter.return_value = mock_filter
+    mock_query = MagicMock()
+    mock_query.join.return_value = mock_join
+    session.query.return_value = mock_query
+    _install_session(monkeypatch, session)
+
+    result = query_group_ids_by_users(["user1", "user2", "user3"])
+
+    assert result == {"user1": [10, 20], "user2": [10], "user3": []}
+
+
+def test_query_group_ids_by_users_empty_input():
+    """Empty user list returns an empty mapping without a query."""
+    assert query_group_ids_by_users([]) == {}
+
+
+def test_query_group_ids_by_users_no_memberships(monkeypatch, mock_session):
+    """Users without memberships get empty ID lists."""
+    session, _ = mock_session
+    mock_join = MagicMock()
+    mock_filter = MagicMock()
+    mock_filter.all.return_value = []
+    mock_join.filter.return_value = mock_filter
+    mock_query = MagicMock()
+    mock_query.join.return_value = mock_join
+    session.query.return_value = mock_query
+    _install_session(monkeypatch, session)
+
+    assert query_group_ids_by_users(["user1", "user2"]) == {"user1": [], "user2": []}

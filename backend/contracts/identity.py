@@ -190,6 +190,26 @@ class GroupCreateRequest(BaseModel):
     group_description: Optional[str] = Field(
         None, description="Optional group description"
     )
+    parent_group_id: Optional[int] = Field(
+        None, description="Parent group ID; omit or null to create a top-level group"
+    )
+    user_ids: Optional[List[str]] = Field(
+        None, description="User IDs to join the new group in the same transaction"
+    )
+
+
+class GroupTreeRequest(BaseModel):
+    """Request model for fetching the full group tree of a tenant"""
+
+    tenant_id: str = Field(..., description="Tenant ID to fetch the group tree for")
+
+
+class GroupMoveRequest(BaseModel):
+    """Request model for moving a group under a new parent"""
+
+    parent_group_id: Optional[int] = Field(
+        ..., description="New parent group ID; explicit null moves the group to top level"
+    )
 
 
 class GroupUpdateRequest(BaseModel):

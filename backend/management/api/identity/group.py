@@ -10,16 +10,16 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from starlette.responses import JSONResponse
 
-from contracts.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest
+from contracts.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, GroupTreeRequest, GroupMoveRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
 from management.services.permission.identity.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
 from management.services.monitor.audit import record_security_event
 from management.services.permission.identity.groups import (
-    create_group, get_group_info, update_group, delete_group,
+    create_group, get_group_info, update_group, delete_group, move_group,
     add_user_to_single_group, remove_user_from_single_group, get_group_users,
     add_user_to_groups, get_tenant_default_group_id, set_tenant_default_group_id,
-    get_groups_by_tenant, update_group_members
+    get_groups_by_tenant, get_group_tree, update_group_members
 )
 from management.services.permission.identity.tenants import get_tenant_info
 from management.services.permission.identity.session import get_current_user_id
@@ -54,6 +54,8 @@ async def create_group_endpoint(
             group_name=request.group_name,
             group_description=request.group_description,
             user_id=user_id,
+            parent_group_id=request.parent_group_id,
+            user_ids=request.user_ids,
         )
 
         logger.info(f"Created group '{request.group_name}' in tenant {request.tenant_id} by user {user_id}")
@@ -72,6 +74,9 @@ async def create_group_endpoint(
     except UnauthorizedError as exc:
         logger.warning(f"Unauthorized group creation attempt: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except NotFoundException as exc:
+        logger.warning(f"Group creation target not found: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
     except TenantResourceLimitError as exc:
         logger.warning("Group creation rejected by resource limit: %s", exc)
         return JSONResponse(
@@ -170,6 +175,41 @@ def get_groups_endpoint(
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to retrieve groups")
 
 
+@router.post("/tree")
+@managed_read
+def get_group_tree_endpoint(
+    request: GroupTreeRequest,
+    current_user: CurrentUser = Depends(authenticate),
+) -> JSONResponse:
+    """
+    Get the full group tree of a tenant as a flat list ordered by creation time.
+
+    Any authenticated role may read the tree; tenant selection is limited to
+    the caller's tenant unless the caller is SU (resolve_tenant_scope).
+
+    Args:
+        request: Group tree request with tenant_id
+
+    Returns:
+        JSONResponse: Flat group rows with parent_group_id, group_path and user_count
+    """
+    resolve_tenant_scope(current_user, request.tenant_id)
+    try:
+        get_tenant_info(request.tenant_id)
+        groups = get_group_tree(request.tenant_id)
+        return JSONResponse(
+            status_code=HTTPStatus.OK,
+            content={"message": "Group tree retrieved successfully", "data": groups, "total": len(groups)},
+        )
+
+    except NotFoundException as exc:
+        logger.warning(f"Tenant not found: {request.tenant_id}")
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
+    except Exception as exc:
+        logger.error(f"Unexpected error retrieving group tree: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to retrieve group tree")
+
+
 @router.put("/{group_id}")
 async def update_group_endpoint(
     group_id: int, request: GroupUpdateRequest, http_request: Request, authorization: Optional[str] = Header(None)
@@ -230,6 +270,57 @@ async def update_group_endpoint(
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to update group")
 
 
+@router.put("/{group_id}/parent")
+async def move_group_endpoint(
+    group_id: int, request: GroupMoveRequest, http_request: Request, authorization: Optional[str] = Header(None)
+) -> JSONResponse:
+    """
+    Move a group under a new parent; explicit null moves it to top level.
+
+    Args:
+        group_id: Group identifier
+        request: Group move request with required nullable parent_group_id
+        authorization: Bearer token for authentication
+
+    Returns:
+        JSONResponse: Move result with group_id, parent_group_id, group_path, updated_count
+    """
+    try:
+        # Get current user ID from token
+        user_id, operator_tenant_id = get_current_user_id(authorization)
+
+        # Move group and its active subtree
+        result = move_group(group_id=group_id, new_parent_id=request.parent_group_id, user_id=user_id)
+
+        logger.info(f"Moved group {group_id} under parent {request.parent_group_id} by user {user_id}")
+
+        record_security_event(
+            "group_move",
+            request=http_request,
+            user_id=user_id,
+            tenant_id=operator_tenant_id,
+            details={"group_id": group_id, "parent_group_id": request.parent_group_id},
+        )
+        return JSONResponse(
+            status_code=HTTPStatus.OK, content={"message": "Group moved successfully", "data": result}
+        )
+
+    except NotFoundException as exc:
+        logger.warning(f"Group or parent not found for move: {group_id}")
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
+    except ValidationError as exc:
+        logger.warning(f"Group move validation error: {str(exc)}")
+        if hasattr(exc, "payload"):
+            return JSONResponse(status_code=HTTPStatus.BAD_REQUEST, content=exc.payload)
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
+    except UnauthorizedError as exc:
+        logger.warning(f"Unauthorized group move attempt: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except Exception as exc:
+        logger.error(f"Unexpected error during group move: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to move group")
+
+
 @router.delete("/{group_id}")
 async def delete_group_endpoint(
     group_id: int, http_request: Request, authorization: Optional[str] = Header(None)
@@ -270,6 +361,8 @@ async def delete_group_endpoint(
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
     except ValidationError as exc:
         logger.warning(f"Group deletion validation error: {str(exc)}")
+        if hasattr(exc, "payload"):
+            return JSONResponse(status_code=HTTPStatus.BAD_REQUEST, content=exc.payload)
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except UnauthorizedError as exc:
         logger.warning(f"Unauthorized group deletion attempt: {str(exc)}")
