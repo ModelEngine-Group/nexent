@@ -177,10 +177,11 @@ def test_usage_calibrates_post_response_maintenance(old_input, old_reserve, entr
 
 
 @pytest.mark.parametrize("overflow_error", [
+    None,
     {"code": "InvalidParameter",
      "message": "Input exceeds the context limit (1048568 tokens). Please shorten the input."},
     {"message": "number of input tokens (41291) has exceeded max_seq_len (32768) limit."},
-], ids=["context-limit", "max-seq-len"])
+], ids=["stream-length", "context-limit", "max-seq-len"])
 def test_provider_overflow_splits_the_summary_and_resends_once(overflow_error):
     bodies = []
 
@@ -192,8 +193,14 @@ def test_provider_overflow_splits_the_summary_and_resends_once(overflow_error):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             bodies.append(body)
             count = len(bodies)
-            if count < 3:
-                response = json.dumps({"error": overflow_error})
+            if count == 1 and overflow_error is None:
+                stop = {"id": "controlled", "choices": [{"index": 0, "delta": {}, "finish_reason": "length",
+                         "finish_details": {"code": "context_length_exceeded"}}]}
+                response = "data: " + json.dumps(stop) + "\n\ndata: [DONE]\n\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+            elif count < 3:
+                response = json.dumps({"error": overflow_error or {"code": "context_length_exceeded"}})
                 self.send_response(400)
                 self.send_header("Content-Type", "application/json")
             else:

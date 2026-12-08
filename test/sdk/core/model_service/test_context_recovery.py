@@ -217,3 +217,45 @@ def test_sync_rebuild_cannot_dispatch_after_original_deadline(setup, monkeypatch
         factory(sender).invoke(request, profile, request_rebuild=rebuild, deadline=now[0] + 1)
     assert caught.value.error.category == 'MODEL_RUN_DEADLINE'
     assert len(sender.calls) == 1 and not limiter._entries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("reason", ["context_length_exceeded", "max_output_tokens", None])
+async def test_explicit_empty_stream_overflow_is_classified_before_empty_policy(setup, asynchronous, reason):
+    profile, request, limiter, factory = setup
+    request = request.model_copy(update={
+        "stream": True, "messages": [ModelMessage(
+            semantic_role="user", content_parts=[{"type": "text", "text": "long history " * 100}],
+        )],
+    })
+    finish = {"index": 0, "delta": {}, "finish_reason": "length"}
+    if reason is not None:
+        finish["finish_details"] = {"code": reason}
+    first = [SSEEvent(json.dumps({"choices": [finish]})), SSEEvent("[DONE]")]
+    final = [frame({"content": "recovered"}), frame(finish="stop"), SSEEvent("[DONE]")]
+    sender = Sender([first, final])
+    rebuilds = []
+
+    def rebuild(error):
+        rebuilds.append(error.category)
+        return request.model_copy(update={"messages": [ModelMessage(
+            semantic_role="user", content_parts=[{"type": "text", "text": "short"}],
+        )]})
+
+    async def arebuild(error):
+        return rebuild(error)
+
+    rebuild.bounded_agent_recovery = arebuild.bounded_agent_recovery = True
+    events = await consume(factory(sender), request, profile, asynchronous, empty_response_policy="fail",
+                           request_rebuild=arebuild if asynchronous else rebuild)
+
+    if reason == "context_length_exceeded":
+        assert rebuilds == ["MODEL_CONTEXT_EXCEEDED"]
+        assert len(sender.calls) == 2
+        assert json.loads(sender.calls[1].body_bytes)["messages"] == [{"role": "user", "content": "short"}]
+        assert events[-1].type == "message_completed" and events[-1].attempt == 2
+    else:
+        assert not rebuilds and len(sender.calls) == 1
+        assert events[-1].error.category == "MODEL_EMPTY_RESPONSE"
+    assert not limiter._entries

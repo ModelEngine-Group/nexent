@@ -11,6 +11,8 @@ from test_jiuwen_model_service import saved_profile as _saved_profile
 
 saved_profile = _saved_profile
 from nexent.core.agents.context import ContextItem, ContextItemInput, ContextManager
+from nexent.core.agents.context.action_history import register_historical_results
+from nexent.core.agents.context.execution_history import ExecutionHistory, ExecutionRecord
 from nexent.core.agents.context.native_history import decode_history_event
 from nexent.core.agents.cores.jiuwen.events import JiuwenEventAdapter
 from nexent.core.model_service.contracts import AssistantMessage, ToolCall
@@ -70,6 +72,48 @@ def history(values):
 
 def render(values):
     return ContextManager(message_format="openai_chat_completions").build_context_messages([history(values)])
+
+
+@pytest.mark.parametrize("matching", [True, False])
+def test_jiuwen_native_result_keeps_one_body_and_a_readable_reference(matching, saved_profile):
+    values = records(count=1)
+    output = "long result <sample> & more\n" * 100
+    source = values[1]
+    event = {**json.loads(source["content"]), "result": output}
+    source.update(unit_index=5, content=json.dumps(event))
+    source["execution_event"] = decode_history_event(source)
+    fact = ExecutionRecord("owner", {"OUTPUT": output if matching else "independent observation"}).payload()
+    values.append({"record_type": "execution_result", "tool_call_id": source["tool_call_id"],
+                   "unit_index": 6, "content": json.dumps(fact)})
+    item = history(values)
+    original = deepcopy(item.content)
+    execution_history = ExecutionHistory()
+    registered = register_historical_results([item], execution_history, "owner")
+    messages = ContextManager(message_format="openai_chat_completions").build_context_messages(registered)
+
+    assert item.content == original
+    assert messages[1]["tool_calls"][0]["id"] == source["execution_event"]["call_id"]
+    assert messages[2]["role"] == "tool" and messages[2]["tool_call_id"] == messages[1]["tool_calls"][0]["id"]
+    reference = "message:2/unit-index:5"
+    assert json.loads(execution_history.read("owner", reference))["text"] == output
+    if matching:
+        assert len(messages) == 4
+        assert messages[2]["content"] == f"{output}\n<OUTPUT_REF>{reference}</OUTPUT_REF>"
+        from nexent.core.agents.cores.jiuwen.messages import resource_view
+        from nexent.core.agents.cores.jiuwen.model import JiuwenServiceModel
+        from nexent.core.concurrency import RunCancellationScope
+        from nexent.core.model_service.adapters.openai_chat import OpenAIChatAdapter
+
+        tool = {"name": "lookup", "description": "Test lookup", "parameters": {"type": "object"}}
+        model = JiuwenServiceModel(None, saved_profile, RunCancellationScope())
+        view = resource_view(messages, [tool])
+        request = model.converter.convert(view, saved_profile).request
+        wire = OpenAIChatAdapter().prepare_http_request(request, saved_profile).json_body["messages"]
+        assert wire[1]["tool_calls"][0]["id"] == wire[2]["tool_call_id"]
+        assert wire[2]["role"] == "tool" and wire[2]["content"] == messages[2]["content"]
+    else:
+        assert messages[2]["content"] == output
+        assert "independent observation" in messages[3]["content"]
 
 
 def test_parallel_same_name_preserves_model_order_and_actual_result_order():

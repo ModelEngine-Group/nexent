@@ -26,6 +26,8 @@ change:
     - Finish the answer before proactive compaction and summarize only prior turns on the next request.
     - Save an adopted recovery summary at the completed history boundary and reuse it on follow-up.
     - Show the compressed context card before the retry emits output. Persist only accepted cards.
+    - Classify an explicit streaming context-limit completion before rejecting empty output.
+    - Retain an addressable native tool result once in Jiuwen follow-up requests.
     test_selectors:
     - test/sdk/core/models/test_capacity_budget.py
     - test/sdk/core/models/test_two_capacity_policy.py
@@ -39,3 +41,5 @@ change:
     - test/backend/services/test_conversation_management_service.py
     - test/backend/database/test_completed_turn_checkpoint_persistence.py
     - test/backend/services/test_agentos_public_events.py
+    - test/sdk/core/model_service/test_context_recovery.py
+    - test/sdk/core/agents/test_context_message_format.py

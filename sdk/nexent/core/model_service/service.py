@@ -176,7 +176,7 @@ class _Call:
         self.capture.bind_observation(self.observation)
         self.observation.dispatch()
 
-    def event(self, event):
+    def event(self, event, *, empty_response_policy):
         self.check()
         basis = None
         if event.type in {"text_delta", "reasoning_delta"} and event.delta:
@@ -196,12 +196,12 @@ class _Call:
                 "attempt": self.attempt, **event.usage.model_dump(exclude_none=True),
             })
         elif event.type == "message_completed":
-            self.observe_completion(event.message)
+            self.observe_completion(event.message, empty_response_policy=empty_response_policy)
         self.sequence += 1
         self.visible |= event.type in {"text_delta", "reasoning_delta", "tool_call_delta", "message_completed"}
         return event.model_copy(update={"sequence": self.sequence, "attempt": self.attempt})
 
-    def observe_completion(self, message):
+    def observe_completion(self, message, *, empty_response_policy="accept"):
         if (getattr(self.request_rebuild, "bounded_agent_recovery", False) is True and not self.visible
                 and message.finish_reason == "length" and not message.content_parts and not message.reasoning_parts
                 and not message.tool_calls and message.refusal is None
@@ -209,6 +209,7 @@ class _Call:
             raise ModelServiceError(ModelError(category="MODEL_CONTEXT_EXCEEDED", scope="provider",
                 retryable=False, safe_message="The model service context limit was exceeded.",
                 request_id=self.request.request_id))
+        self._check_empty_response(message, empty_response_policy)
         if self.agent_input is not None:
             message._agent_input = self.agent_input
         usage = message.usage
@@ -225,6 +226,26 @@ class _Call:
         ))
         self.capture.complete(message.model_dump(mode="json"))
         self.capture.end()
+
+    def _check_empty_response(self, message, policy):
+        if policy == "accept" or message.tool_calls or message.refusal or any(
+            part.get("type") == "text" and part.get("text", "").strip() for part in message.content_parts
+        ):
+            return
+        retryable = (
+            policy in {"retry", "retry_uncommitted"}
+            and message.finish_reason == "stop" and self.empty_response_retries < 1
+        )
+        if retryable:
+            self.empty_response_retries += 1
+            self.speculative_empty_retry = policy == "retry_uncommitted"
+        raise ModelServiceError(ModelError(
+            category="MODEL_EMPTY_RESPONSE", scope="protocol",
+            retryable=retryable,
+            attempt=self.attempt, max_attempts=self.policy.max_attempts,
+            safe_message="The model returned an empty response.", request_id=self.request.request_id,
+            finish_reason=message.finish_reason,
+        ))
 
     def failure(self, error):
         if self.scope.cancelled:
@@ -656,30 +677,6 @@ class ModelService:
         )
 
     @staticmethod
-    def _check_empty_response(call, event, policy):
-        if policy == "accept" or event.type != "message_completed":
-            return
-        message = event.message
-        if message.tool_calls or message.refusal or any(
-            part.get("type") == "text" and part.get("text", "").strip() for part in message.content_parts
-        ):
-            return
-        retryable = (
-            policy in {"retry", "retry_uncommitted"}
-            and message.finish_reason == "stop" and call.empty_response_retries < 1
-        )
-        if retryable:
-            call.empty_response_retries += 1
-            call.speculative_empty_retry = policy == "retry_uncommitted"
-        raise ModelServiceError(ModelError(
-            category="MODEL_EMPTY_RESPONSE", scope="protocol",
-            retryable=retryable,
-            attempt=call.attempt, max_attempts=call.policy.max_attempts,
-            safe_message="The model returned an empty response.", request_id=call.request.request_id,
-            finish_reason=message.finish_reason,
-        ))
-
-    @staticmethod
     def _validate_empty_policy(policy):
         if policy not in ("accept", "fail", "retry", "retry_uncommitted"):
             raise ValueError("Unknown empty response policy")
@@ -697,8 +694,7 @@ class ModelService:
                     for event in call.adapter.decode_stream(call.capture.frames(frames), call.request, call.profile):
                         message_id = event.message_id
                         call.capture.event(event)
-                        self._check_empty_response(call, event, empty_response_policy)
-                        accepted = call.event(event)
+                        accepted = call.event(event, empty_response_policy=empty_response_policy)
                         if event.type == "message_completed":
                             terminal = accepted
                             break
@@ -731,8 +727,7 @@ class ModelService:
                     ):
                         message_id = event.message_id
                         call.capture.event(event)
-                        self._check_empty_response(call, event, empty_response_policy)
-                        accepted = call.event(event)
+                        accepted = call.event(event, empty_response_policy=empty_response_policy)
                         if event.type == "message_completed":
                             terminal = accepted
                             break
