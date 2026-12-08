@@ -23,6 +23,19 @@ from management.services.skill.params import (
 
 logger = logging.getLogger(__name__)
 
+OFFICIAL_SINGLE_TOOL_PACKAGES = frozenset({
+    "analyze-image",
+    "analyze-text-file",
+    "run-shell-ssh",
+    "search-datamate",
+    "search-dify",
+    "search-idata",
+    "search-knowledge-base",
+    "search-web-exa",
+    "search-web-linkup",
+    "search-web-tavily",
+})
+
 
 async def init_skill_list_for_tenant(tenant_id: str, user_id: str):
     """Initialize skill list for a new tenant by scanning local skill directories.
@@ -281,6 +294,11 @@ def install_skills_from_zip_for_tenant(
             )
             continue
         official_name, zip_path = zip_resource
+        validation = (
+            {"official_package_name": official_name}
+            if official_name in OFFICIAL_SINGLE_TOOL_PACKAGES
+            else {}
+        )
 
         try:
             existing = skill_db.get_skill_by_name(official_name, tenant_id)
@@ -294,6 +312,7 @@ def install_skills_from_zip_for_tenant(
                     file_type="zip",
                     tenant_id=tenant_id,
                     user_id=None,
+                    **validation,
                 )
                 logger.info(
                     f"Refreshed official skill '{official_name}' for tenant {tenant_id}"
@@ -336,6 +355,7 @@ def install_skills_from_zip_for_tenant(
                         tenant_id=tenant_id,
                         user_id=None,
                         rewrite_name=True,
+                        **validation,
                     )
                 else:
                     service.create_skill_from_zip_bytes(
@@ -344,6 +364,7 @@ def install_skills_from_zip_for_tenant(
                         source="official",
                         user_id=user_id,
                         tenant_id=tenant_id,
+                        **validation,
                     )
                 installed.append(alias_name)
                 continue
@@ -357,6 +378,7 @@ def install_skills_from_zip_for_tenant(
                 source="official",
                 tenant_id=tenant_id,
                 user_id=user_id,
+                **validation,
             )
             installed_name = result.get("name", official_name)
             installed.append(installed_name)

@@ -75,6 +75,7 @@ from management.db.skill import repository as skill_db
 from management.db.tool.repository import delete_tools_by_agent_id
 from management.services.permission.identity import users as user_service
 from management.services.skill.transfer import (
+    OFFICIAL_SINGLE_TOOL_PACKAGES,
     install_skills_for_tenant as install_by_ids,
 )
 from management.services.skill.transfer import install_skills_from_zip_for_tenant
@@ -236,6 +237,15 @@ def get_tenants_paginated_for_user(
     return get_tenants_paginated(page=page, page_size=page_size)
 
 
+def _register_static_tools(tenant_id: str, actor: str) -> None:
+    from management.db.tool.repository import update_tool_table_from_scan_tool_list
+    from management.services.tool.discovery import get_langchain_tools, get_local_tools
+
+    update_tool_table_from_scan_tool_list(
+        tenant_id=tenant_id, user_id=actor, tool_list=get_local_tools() + get_langchain_tools(),
+    )
+
+
 def create_tenant(
     tenant_name: str,
     created_by: Optional[str] = None,
@@ -280,6 +290,8 @@ def create_tenant(
         installed_skill_names: List[str] = []
         if skill_names:
             try:
+                if OFFICIAL_SINGLE_TOOL_PACKAGES.intersection(name.strip() for name in skill_names):
+                    _register_static_tools(tenant_id, created_by or "system")
                 installed_skill_names = install_skills_from_zip_for_tenant(
                     skill_names=skill_names,
                     tenant_id=tenant_id,

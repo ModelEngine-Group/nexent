@@ -13,6 +13,7 @@ from sqlalchemy.orm import defer
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, SKILL_DESCRIPTION_MAX_LENGTH
 from contracts.errors.codes import ErrorCode
+from contracts.tool import ToolSourceEnum
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb.client import get_db_session
 from management.db.models import SkillInfo, SkillToolRelation, SkillInstance, ToolInfo
@@ -825,6 +826,23 @@ def get_tool_names_by_ids(session, tool_ids: List[int]) -> List[str]:
         return []
     tools = session.query(ToolInfo.name).filter(ToolInfo.tool_id.in_(tool_ids)).all()
     return [t.name for t in tools]
+
+
+def find_available_local_tool_ids(tool_name: str, tenant_id: str) -> list[int]:
+    """Return up to two eligible matches so callers can detect ambiguity."""
+    statement = (
+        select(ToolInfo.tool_id)
+        .where(
+            ToolInfo.name == tool_name,
+            ToolInfo.author == tenant_id,
+            ToolInfo.source == ToolSourceEnum.LOCAL.value,
+            ToolInfo.delete_flag == "N",
+            ToolInfo.is_available.is_(True),
+        )
+        .limit(2)
+    )
+    with get_db_session() as session:
+        return list(session.scalars(statement))
 
 
 def get_tool_ids_by_names(tool_names: List[str], tenant_id: str) -> List[int]:

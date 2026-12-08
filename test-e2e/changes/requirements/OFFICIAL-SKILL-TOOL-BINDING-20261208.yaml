@@ -1,0 +1,30 @@
+schema_version: '1.0'
+change:
+  change_id: OFFICIAL-SKILL-TOOL-BINDING-20261208
+  change_type: requirement
+  requirement_id: OFFICIAL-SKILL-TOOL-BINDING-20261208
+  title: Validate official Skill dependencies before installation
+  description: This first increment rejects an invalid single-tool dependency before an official package can write a Skill definition or replace an existing association.
+  affected_features:
+    existing: [F-072]
+    added: []
+    modified: [F-072]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [SKILL-OFFICIAL-INSTALL-D2-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Scoped official ZIPs require a manifest naming the package and exactly one named dependency.
+    - Only active available Local Tool records in the destination tenant qualify, with unambiguous resolution.
+    - An invalid first installation or refresh has no definition, relation or file write.
+    - Tenant creation registers static Tools before installing a requested scoped official ZIP.
+    - Unscoped official and custom upload paths preserve their existing policy.
+    test_selectors:
+    - test/backend/services/test_official_skill_installation.py
+    - test/backend/services/test_tenant_service.py::TestCreateTenant::test_create_tenant_registers_tools_before_installing_official_skill
+    reason: Unit tests cover the validation branches and the persistence handoff. The D2 contract covers the client response and whether the route can overwrite existing state.
+  notes: The Skill ownership domain applies. The test owns its HTTP app, temporary archive, and controlled repository records. Shared instance configuration, recommendation and runtime proofs are subsequent increments in the SPEC.
