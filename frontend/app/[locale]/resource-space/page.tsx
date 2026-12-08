@@ -198,18 +198,18 @@ export default function ResourceRepositoryPage() {
           }))}
         />
         {target.tab !== "review" && (
-          // Keep 24px between visible texts across the row: the view tabs use a
-          // 24px gutter; small round buttons carry 7px inline padding on each
-          // side, so the filter gap is 10px (7 + 10 + 7) and the divider sits in
-          // the middle of a 24px gap (12px + 1px + 4px + 7px).
-          <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
+          // Keep 16px between visible texts across the row: the view tabs use a
+          // 16px gutter; small round buttons carry 7px inline padding on each
+          // side, so the filter gap is 2px (7 + 2 + 7) and the divider sits in
+          // the middle of a 16px gap (8px + 1px + 7px).
+          <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2">
             {showViewTabs && (
               <Tabs
                 // The nav is content-sized, so an overflow "more" button widens it,
                 // which makes the next measure decide nothing overflows and hide it
                 // again (visible flicker). Two short tabs in a non-shrinking nav can
                 // never overflow, so keep the overflow node out of the layout.
-                className="shrink-0 [&_.ant-tabs-nav-operations]:!hidden [&>.ant-tabs-nav]:!mb-0 [&_.ant-tabs-tab+.ant-tabs-tab]:!ml-6"
+                className="shrink-0 [&_.ant-tabs-nav-operations]:!hidden [&>.ant-tabs-nav]:!mb-0 [&_.ant-tabs-tab+.ant-tabs-tab]:!ml-4"
                 size="small"
                 activeKey={view}
                 onChange={(value) =>
@@ -225,7 +225,7 @@ export default function ResourceRepositoryPage() {
               />
             )}
             <div
-              className={`flex flex-wrap gap-2.5 ${showViewTabs ? "border-s border-border ps-1" : ""}`}
+              className={`flex flex-wrap gap-0.5 ${showViewTabs ? "border-s border-border" : ""}`}
               role="group"
               aria-label={t(
                 target.tab === "mcp"
