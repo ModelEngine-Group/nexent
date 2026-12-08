@@ -6,9 +6,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-
 from nexent.core.agents.sandbox.execution import (
-    SandboxConfig, SandboxLevel, SandboxPoolManager, SandboxScope, build_python_executor,
+    SandboxConfig,
+    SandboxLevel,
+    SandboxPoolManager,
+    SandboxScope,
+    build_python_executor,
 )
 from nexent.core.agents.sandbox_contracts import SandboxOwner, SystemSandboxProfile
 
@@ -75,7 +78,7 @@ def test_mutated_config_is_rejected_before_constructing_pool(pool, mocker, field
 def test_explicit_local_fallback_requires_a_proved_pre_execution_failure(pool, mocker):
     from nexent.core.agents.sandbox_contracts import SandboxPreExecutionError
 
-    instance, config, owner, http = pool
+    instance, config, owner, _ = pool
     config.failure_policy = 'local'
     config.runtime_backend.ensure_system.side_effect = SandboxPreExecutionError('No execution intent')
     local = SimpleNamespace(_nexent_backend='local')
@@ -90,7 +93,7 @@ def test_explicit_local_fallback_requires_a_proved_pre_execution_failure(pool, m
 def test_strict_or_uncertain_failures_never_fallback(pool, mocker, policy, error):
     from nexent.core.agents.sandbox_contracts import SandboxPreExecutionError
 
-    instance, config, owner, http = pool
+    instance, config, _, _ = pool
     config.failure_policy = policy
     failure = SandboxPreExecutionError('preflight') if error == 'proved' else OSError('response lost')
     config.runtime_backend.ensure_system.side_effect = failure
@@ -98,3 +101,31 @@ def test_strict_or_uncertain_failures_never_fallback(pool, mocker, policy, error
     with pytest.raises(type(failure)):
         instance.acquire(config, logging.getLogger(__name__))
     local.assert_not_called()
+
+
+def test_environment_borrow_does_not_create_a_kernel_or_remove_owner(pool, mocker):
+    instance, config, owner, http = pool
+    owner.generation = 'pod-uid:container-id:0'
+    policy = mocker.Mock()
+    with instance.acquire_environment(config, logging.getLogger(__name__), check_policy=policy) as lease:
+        assert lease.connection is owner
+        assert lease.generation == 'pod-uid:container-id:0'
+    assert owner.assert_generation.call_count >= 2
+    assert policy.call_count == 2
+    http.post.assert_not_called()
+    http.delete.assert_not_called()
+    owner.cleanup.assert_not_called()
+
+
+def test_environment_preflight_failure_never_uses_kernel_compatibility_fallback(pool, mocker):
+    from nexent.core.agents.sandbox_contracts import SandboxPreExecutionError
+
+    instance, config, owner, http = pool
+    config.failure_policy = 'local'
+    config.runtime_backend.ensure_system.side_effect = SandboxPreExecutionError('workspace unavailable')
+    local = mocker.patch.object(instance, '_build_executor')
+    with pytest.raises(SandboxPreExecutionError):
+        instance.acquire_environment(config, logging.getLogger(__name__))
+    local.assert_not_called()
+    http.post.assert_not_called()
+    owner.cleanup.assert_not_called()

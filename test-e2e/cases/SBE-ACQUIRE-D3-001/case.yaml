@@ -1,0 +1,104 @@
+{
+  "schema_version": "1.0",
+  "stage": "D3",
+  "module": "RUNTIME-SANDBOX",
+  "case": {
+    "case_id": "SBE-ACQUIRE-D3-001",
+    "feature_id": "SBE-001",
+    "business_rule_ids": [
+      "SBE-R01",
+      "SBE-R02",
+      "SBE-R03"
+    ],
+    "title": "Docker environment leases and separately allocated kernels share their intended owner",
+    "type": "INTEGRATION",
+    "priority": "P1",
+    "status": "active",
+    "automation": "automated",
+    "objective": "Verify the common SDK path against a real Docker Linux engine and pinned Jupyter Gateway using owned resources",
+    "preconditions": [
+      "A local Docker Linux fixture has a compatible preloaded Nexent sandbox image. Startup uses uniquely named owned containers and no production service."
+    ],
+    "test_data": {
+      "image": "Nexent v2.9.1 lightweight sandbox",
+      "profile": "real local Docker; isolated fixtures, no provider"
+    },
+    "steps": [
+      {
+        "order": 1,
+        "action": "Borrow the same owned Docker SYSTEM environment twice, inspect its actual kernel list, then request and release a Python kernel through the existing API.",
+        "expected": "Both leases refer to one container. Initial kernel count is zero, kernel acquisition creates exactly one kernel and returns to zero after cleanup, releasing the environment preserves the SYSTEM container."
+      },
+      {
+        "order": 2,
+        "action": "Borrow the same Docker SESSION environment twice via the trusted session holder, request a Python kernel, then release the kernel and the two environment references in order.",
+        "expected": "One SESSION container is used throughout. A kernel appears only after explicit acquisition. Releasing one reference does not remove the container, and the last environment reference removes it."
+      },
+      {
+        "order": 3,
+        "action": "Request an environment with a pre-cancelled scope and reject an active SYSTEM environment through the supplied policy check, then reborrow the valid owner.",
+        "expected": "Cancellation does not create a container. The policy failure does not return an environment or remove the owner's existing resource, and valid borrowing remains possible."
+      }
+    ],
+    "expected_results": [
+      "Resource counts, container IDs and kernel counts verify independent lifecycles for both scopes.",
+      "Pre-cancelled acquisition and an actual verifier failure are observed, with existing owners left usable."
+    ],
+    "forbidden_side_effects": [
+      "No local execution, new kernel during environment-only use, or deletion of another fixture's resources.",
+      "Only fixture-owned containers are removed."
+    ],
+    "integration_boundary": [
+      "SDK SandboxPoolManager",
+      "Real Docker Engine",
+      "Pinned Jupyter Gateway over HTTPS"
+    ],
+    "observations": [
+      "Container ID and current generation",
+      "Kernel list before, during and after explicit acquisition",
+      "Container absence after final SESSION release and fixture cleanup"
+    ],
+    "cleanup": [
+      "Release tracked leases. Remove or confirm absence only for fixture-prefixed resources and close the dedicated Docker client."
+    ],
+    "execution": {
+      "profiles": [
+        {
+          "name": "mock",
+          "required_services": []
+        }
+      ],
+      "timeout_seconds": 300
+    },
+    "acceptance": [
+      {
+        "id": "AC-01",
+        "description": "Environment borrowing allocates no kernel. Explicit kernels share the right owner and cleanup respects both scopes.",
+        "steps": [
+          1,
+          2
+        ],
+        "expected_results": [
+          1
+        ],
+        "forbidden_side_effects": [
+          1,
+          2
+        ]
+      },
+      {
+        "id": "AC-02",
+        "description": "Cancellation suppresses startup and policy failure preserves the existing owner without issuing a lease.",
+        "steps": [
+          3
+        ],
+        "expected_results": [
+          2
+        ],
+        "forbidden_side_effects": [
+          1
+        ]
+      }
+    ]
+  }
+}

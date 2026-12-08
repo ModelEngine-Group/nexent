@@ -1,0 +1,38 @@
+{
+  "schema_version": "1.0",
+  "module": {
+    "id": "RUNTIME-SANDBOX",
+    "name": "Runtime sandbox"
+  },
+  "feature": {
+    "feature_id": "SBE-001",
+    "name": "Borrow a sandbox environment without creating a kernel",
+    "status": "active",
+    "description": "Internal SDK environment acquisition, validation, kernel independence and release",
+    "business_rules": [
+      {
+        "rule_id": "SBE-R01",
+        "description": "A successful checked environment lease identifies its current owner and generation without creating a Python kernel."
+      },
+      {
+        "rule_id": "SBE-R02",
+        "description": "SYSTEM keeps shared ownership and SESSION holds its container until all environment and kernel references close."
+      },
+      {
+        "rule_id": "SBE-R03",
+        "description": "Cancellation, stale identity, and policy rejection do not fall back or return a usable lease."
+      }
+    ],
+    "required_test_stages": [
+      "D3"
+    ],
+    "source": {
+      "requirement_ids": [
+        "LAZY-R02",
+        "LAZY-R03"
+      ],
+      "spec_path": "docs/Developing/runtime-sandbox-on-demand-loading/specs/runtime-sandbox-on-demand-loading/spec.md",
+      "notes": "Scope LAZY-T01 only. Existing TFP-001/SAI-001/KSM-SYSTEM contracts retain their Case IDs."
+    }
+  }
+}

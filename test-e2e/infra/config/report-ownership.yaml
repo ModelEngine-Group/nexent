@@ -184,6 +184,7 @@ feature_overrides:
   RUNTIME-AUTOSCALING: runtime
   KSM-CONFIG: sandbox
   KSM-SYSTEM: sandbox
+  SBE-001: sandbox
   SAI-001: collaboration
   SDK-SQL-ROWS: runtime
   SEARCH-DEEPSEEK: runtime

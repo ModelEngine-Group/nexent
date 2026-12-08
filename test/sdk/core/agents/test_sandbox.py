@@ -3824,14 +3824,9 @@ class TestBuildSessionDockerExecutor:
         monkeypatch.setattr(sandbox_module._DockerKernelLease, "cleanup", parent_cleanup)
         owner = SimpleNamespace(cleanup=MagicMock())
         group = sandbox_module._SessionDockerContainerGroup(owner)
-        first = object.__new__(sandbox_module._SessionDockerExecutor)
-        first._session_container_group = group
-        first._session_lease_released = False
-        second = object.__new__(sandbox_module._SessionDockerExecutor)
-        second._session_container_group = group
-        second._session_lease_released = False
-        group.acquire()
-        group.acquire()
+        monkeypatch.setattr(sandbox_module._DockerKernelLease, "__init__", lambda *_args: None)
+        first = sandbox_module._SessionDockerExecutor(group, MagicMock())
+        second = sandbox_module._SessionDockerExecutor(group, MagicMock())
 
         first.cleanup()
         first.cleanup()
