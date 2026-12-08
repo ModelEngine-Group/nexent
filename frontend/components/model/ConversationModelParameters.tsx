@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useRef, useState } from "react";
 import {
   parameterIsActive,
   MODEL_TOKEN_LIMIT_KEYS,
@@ -27,8 +28,13 @@ import {
   getConversationModelPreferences,
   patchConversationModelPreferences,
 } from "@/services/modelProfileService";
-import { patchModelDraft, readModelDraft } from "@/lib/conversationModelDrafts";
+import {
+  enqueueConversationPreferenceSave,
+  patchModelDraft,
+  readModelDraft,
+} from "@/lib/conversationModelDrafts";
 import type { ConversationModelPreferenceView } from "@/types/modelProfile";
+import type { ModelParameterValue } from "@/types/modelParameterSettings";
 import { ModelParameterField } from "./ModelParameterField";
 import { modelPreferenceErrorMessage } from "@/lib/modelPreferenceErrors";
 
@@ -171,7 +177,9 @@ export function ConversationModelParameters({
     delete_parameters: string[];
   }) => {
     if (conversationId)
-      await patchConversationModelPreferences(conversationId, modelId, request);
+      await enqueueConversationPreferenceSave(conversationId, () =>
+        patchConversationModelPreferences(conversationId, modelId, request)
+      );
     else if (draftScope)
       patchModelDraft(
         draftScope,
@@ -279,7 +287,13 @@ export function ConversationModelParameters({
         }
       >
         <ModelThinkingToggle
+          key={modelId}
           checked={enabled}
+          unavailableReason={
+            saved && !state.alwaysOn && !thinkingRule && !effortRule
+              ? t("chat.modelSelector.reasoningUnsupported")
+              : undefined
+          }
           disabled={
             state.alwaysOn ||
             (saved?.reasoning_can_disable === false && enabled) ||
@@ -334,7 +348,7 @@ export function ConversationModelParameters({
           ) : (
             saved && (
               <PreferenceEditor
-                key={`${conversationId}:${modelId}:${JSON.stringify(saved.parameter_values)}`}
+                key={`${conversationId}:${modelId}`}
                 onSave={savePreferences}
                 saved={{ ...saved, defaults }}
               />
@@ -359,6 +373,13 @@ function PreferenceEditor({
   const { t } = useTranslation();
   const { message } = App.useApp();
   const values = saved.parameter_values;
+  const samplingKeys = ["temperature", "top_p"] as const;
+  type SamplingKey = (typeof samplingKeys)[number];
+  const [samplingEdits, setSamplingEdits] = useState<ModelParameterValue>({});
+  const [samplingErrors, setSamplingErrors] = useState<
+    Partial<Record<SamplingKey, unknown>>
+  >({});
+  const editVersions = useRef(new Map<SamplingKey, symbol>());
   const save = useMutation({
     mutationFn: (patch: {
       parameter_values: Record<string, unknown>;
@@ -373,12 +394,62 @@ function PreferenceEditor({
       parameter_values: value === undefined ? {} : { [key]: value },
       delete_parameters: value === undefined ? [key] : [],
     });
-  const samplingKeys = ["temperature", "top_p"];
-  const sampling = Object.fromEntries(
-    samplingKeys
-      .filter((key) => Object.hasOwn(values, key))
-      .map((key) => [key, values[key]])
+  const sampling: ModelParameterValue = {
+    ...Object.fromEntries(
+      samplingKeys
+        .filter((key) => Object.hasOwn(values, key))
+        .map((key) => [key, values[key]])
+    ),
+    ...samplingEdits,
+  };
+  const saveSampling = (
+    next: ModelParameterValue,
+    fields: readonly SamplingKey[]
+  ) => {
+    if (!fields.length) return;
+    const version = Symbol();
+    const updates = Object.fromEntries(
+      fields.map((field) => [field, next[field]])
+    );
+    for (const field of fields) editVersions.current.set(field, version);
+    setSamplingEdits((current) => ({ ...current, ...updates }));
+    const currentFields = () =>
+      fields.filter((field) => editVersions.current.get(field) === version);
+    void save
+      .mutateAsync({
+        parameter_values: Object.fromEntries(
+          Object.entries(updates).filter(([, value]) => value !== undefined)
+        ),
+        delete_parameters: fields.filter((field) => next[field] === undefined),
+      })
+      .then(() => {
+        const confirmed = currentFields();
+        for (const field of confirmed) editVersions.current.delete(field);
+        setSamplingEdits((current) => {
+          const remaining = { ...current };
+          for (const field of confirmed) delete remaining[field];
+          return remaining;
+        });
+        setSamplingErrors((current) => {
+          const remaining = { ...current };
+          for (const field of confirmed) delete remaining[field];
+          return remaining;
+        });
+      })
+      .catch((error: unknown) => {
+        const failed = currentFields();
+        setSamplingErrors((current) => ({
+          ...current,
+          ...Object.fromEntries(failed.map((field) => [field, error])),
+        }));
+      });
+  };
+  const failedSamplingFields = samplingKeys.filter((key) =>
+    Object.hasOwn(samplingErrors, key)
   );
+  const saveError = failedSamplingFields.length
+    ? samplingErrors[failedSamplingFields[0]]
+    : save.error;
   const rules = saved.field_specs.filter(
     (rule) =>
       ![
@@ -402,7 +473,6 @@ function PreferenceEditor({
         value={sampling}
         inheritedValue={saved.defaults}
         defaultValue={{}}
-        disabled={save.isPending}
         disabledFields={samplingKeys.filter((key) => {
           const rule = saved.field_specs.find((field) => field.key === key);
           return (
@@ -411,17 +481,10 @@ function PreferenceEditor({
         })}
         schemas={Object.fromEntries(
           saved.field_specs
-            .filter((rule) => samplingKeys.includes(rule.key))
+            .filter((rule) => rule.key === "temperature" || rule.key === "top_p")
             .map((rule) => [rule.key, rule.schema])
         )}
-        onChange={(next) =>
-          save.mutate({
-            parameter_values: { ...next },
-            delete_parameters: samplingKeys.filter(
-              (key) => Object.hasOwn(values, key) && !Object.hasOwn(next, key)
-            ),
-          })
-        }
+        onChange={saveSampling}
       />
       {!!rules.length && (
         <Form
@@ -468,10 +531,22 @@ function PreferenceEditor({
             }
           />
         ))}
-      {save.isError && (
+      {(failedSamplingFields.length > 0 || save.isError) && (
         <Alert
           type="error"
-          title={modelPreferenceErrorMessage(save.error, t)}
+          title={modelPreferenceErrorMessage(saveError, t)}
+          action={
+            <Button
+              disabled={save.isPending}
+              onClick={() => {
+                if (failedSamplingFields.length)
+                  saveSampling(sampling, failedSamplingFields);
+                else if (save.variables) save.mutate(save.variables);
+              }}
+            >
+              {t("common.retry")}
+            </Button>
+          }
         />
       )}
     </div>

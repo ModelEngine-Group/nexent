@@ -53,6 +53,82 @@ it("hydrates a pinned Workbench history beyond the initial page without advancin
   expect(pins).toHaveBeenCalledTimes(1);
 });
 
+it("keeps the first row for duplicate history IDs without changing the cursor", async () => {
+  vi.spyOn(conversationService, "getList").mockResolvedValue({
+    items: [
+      listed,
+      { ...listed, conversation_id: 2, conversation_title: "Second" },
+      { ...listed, conversation_title: "Duplicate with different metadata" },
+    ],
+    metadata,
+    next_cursor: "server-boundary",
+  });
+  const adapter = createConversationThreadListAdapter("workbench");
+
+  const page = await adapter.list({});
+
+  expect(page.threads.map(({ remoteId, title }) => [remoteId, title])).toEqual([
+    ["1", "Recent"],
+    ["2", "Second"],
+  ]);
+  expect(page.nextCursor).toBe("activity:server-boundary");
+});
+
+it("publishes ready pins before a competing refresh begins", async () => {
+  vi.spyOn(conversationService, "getList").mockResolvedValue({
+    items: [listed],
+    metadata,
+    next_cursor: null,
+  });
+  type Pins = Awaited<ReturnType<typeof conversationService.getWorkbenchPins>>;
+  let resolvePins!: (result: Pins) => void;
+  let notifyStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    notifyStarted = resolve;
+  });
+  const firstPins = new Promise<Pins>((resolve) => {
+    resolvePins = resolve;
+  });
+  const loadPins = vi
+    .fn()
+    .mockImplementationOnce(() => {
+      notifyStarted();
+      return firstPins;
+    })
+    .mockResolvedValue({ items: [] });
+  const adapter = createConversationThreadListAdapter(
+    "workbench",
+    pinKey,
+    loadPins
+  );
+  const order: string[] = [];
+  const first = adapter.list({}).then((result) => {
+    order.push("first result");
+    return result;
+  });
+  await started;
+
+  resolvePins({
+    items: [
+      { ...listed, conversation_id: 42, pinned_at: new Date().toISOString() },
+    ],
+  });
+  await Promise.resolve();
+  const next = new Promise<void>((resolve, reject) => {
+    queueMicrotask(() => {
+      order.push("next refresh");
+      void adapter.list({}).then(() => resolve(), reject);
+    });
+  });
+
+  expect((await first).threads.map((item) => item.remoteId)).toEqual([
+    "1",
+    "42",
+  ]);
+  await next;
+  expect(order).toEqual(["first result", "next refresh"]);
+});
+
 it("does not refetch a pin already present in the initial page", async () => {
   localStorage.setItem(pinKey, '["1"]');
   vi.spyOn(conversationService, "getList").mockResolvedValue({

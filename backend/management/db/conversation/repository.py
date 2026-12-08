@@ -1143,6 +1143,82 @@ def get_conversation_list(
         return result
 
 
+def _conversation_activity_scope(user_id, today_start_ms, week_start_ms, conversation_type,
+                                 creator_agent_id, creator_target):
+    # Window counts are computed before applying the cursor or legacy offset.
+    activity = _activity_time_expression()
+    activity_ms = func.extract("epoch", activity) * 1000
+    scope = select(
+        ConversationRecord.conversation_id,
+        ConversationRecord.conversation_title,
+        ConversationRecord.agent_id,
+        ConversationRecord.chat_mode,
+        activity.label("activity_time"),
+        activity_ms.label("last_activity_time"),
+        (func.extract("epoch", ConversationRecord.create_time) * 1000).label("create_time"),
+        (func.extract("epoch", ConversationRecord.update_time) * 1000).label("update_time"),
+        func.count().over().label("total"),
+        func.count().filter(activity_ms >= today_start_ms).over().label("today"),
+        func.count().filter(activity_ms < today_start_ms, activity_ms >= week_start_ms).over().label("last_7_days"),
+        func.count().filter(activity_ms < week_start_ms).over().label("older"),
+    ).where(
+        ConversationRecord.delete_flag == "N",
+        ConversationRecord.created_by == user_id,
+    )
+    if conversation_type == "workbench":
+        scope = scope.where(is_workbench_history(), ~is_standalone_nl2agent_history())
+    elif conversation_type == "agent_chat":
+        scope = scope.where(~is_workbench_history())
+    if creator_agent_id is not None:
+        scope = scope.where(
+            ConversationRecord.agent_id == creator_agent_id,
+            ConversationRecord.target == creator_target,
+        )
+    return scope.subquery()
+
+
+def _conversation_activity_statement(rows, boundary, limit, offset):
+    statement = select(rows).order_by(rows.c.activity_time.desc(), rows.c.conversation_id.desc())
+    if boundary:
+        moment, identity = boundary
+        moment = moment.replace(tzinfo=None)
+        statement = statement.where(or_(
+            rows.c.activity_time < moment,
+            and_(rows.c.activity_time == moment, rows.c.conversation_id < identity),
+        ))
+    if limit is not None:
+        statement = statement.limit(limit + 1)
+    if offset:
+        statement = statement.offset(offset)
+    return statement
+
+
+def _activity_page_metadata(session, rows, records, has_boundary):
+    names = ("total", "today", "last_7_days", "older")
+    if records:
+        return {name: int(getattr(records[0], name) or 0) for name in names}
+    if not has_boundary:
+        return dict.fromkeys(names, 0)
+    # Exhausting the tail must not zero the counts of the authenticated scope.
+    counts = session.execute(select(*(
+        func.coalesce(func.max(getattr(rows.c, name)), 0).label(name)
+        for name in names
+    ))).one()
+    return {name: int(getattr(counts, name)) for name in names}
+
+
+def _activity_page_item(row):
+    return {
+        "conversation_id": row.conversation_id,
+        "conversation_title": row.conversation_title,
+        "agent_id": row.agent_id,
+        "chat_mode": row.chat_mode or "execution",
+        "create_time": int(row.create_time),
+        "update_time": int(row.update_time),
+        "last_activity_time": int(row.last_activity_time),
+    }
+
+
 def get_conversation_list_page(
     user_id: str,
     today_start_ms: int,
@@ -1166,77 +1242,24 @@ def get_conversation_list_page(
     if (creator_agent_id is None) != (creator_target is None):
         raise ValueError("Creator executor and target must be supplied together")
     boundary = decode_activity_cursor(cursor) if cursor is not None else None
+    rows = _conversation_activity_scope(
+        user_id, today_start_ms, week_start_ms, conversation_type, creator_agent_id, creator_target
+    )
+    statement = _conversation_activity_statement(rows, boundary, limit, offset)
     with get_db_session() as session:
-        activity = _activity_time_expression()
-        activity_ms = func.extract("epoch", activity) * 1000
-        scope = select(
-            ConversationRecord.conversation_id,
-            ConversationRecord.conversation_title,
-            ConversationRecord.agent_id,
-            ConversationRecord.chat_mode,
-            activity.label("activity_time"),
-            activity_ms.label("last_activity_time"),
-            (func.extract("epoch", ConversationRecord.create_time) * 1000).label("create_time"),
-            (func.extract("epoch", ConversationRecord.update_time) * 1000).label("update_time"),
-            func.count().over().label("total"),
-            func.count().filter(activity_ms >= today_start_ms).over().label("today"),
-            func.count().filter(activity_ms < today_start_ms, activity_ms >= week_start_ms).over().label("last_7_days"),
-            func.count().filter(activity_ms < week_start_ms).over().label("older"),
-        ).where(
-            ConversationRecord.delete_flag == "N",
-            ConversationRecord.created_by == user_id,
-        )
-        if conversation_type == "workbench":
-            scope = scope.where(is_workbench_history(), ~is_standalone_nl2agent_history())
-        elif conversation_type == "agent_chat":
-            scope = scope.where(~is_workbench_history())
-        if creator_agent_id is not None:
-            scope = scope.where(
-                ConversationRecord.agent_id == creator_agent_id,
-                ConversationRecord.target == creator_target,
-            )
-        rows = scope.subquery()
-        statement = select(rows).order_by(rows.c.activity_time.desc(), rows.c.conversation_id.desc())
-        if boundary:
-            moment, identity = boundary
-            moment = moment.replace(tzinfo=None)
-            statement = statement.where(or_(
-                rows.c.activity_time < moment,
-                and_(rows.c.activity_time == moment, rows.c.conversation_id < identity),
-            ))
-        if limit is not None:
-            statement = statement.limit(limit + 1)
-        if offset:
-            statement = statement.offset(offset)
         records = list(session.execute(statement))
-        metadata = {
-            name: int(getattr(records[0], name) or 0) if records else 0
-            for name in ("total", "today", "last_7_days", "older")
-        }
-        if not records and (boundary or offset):
-            # A live cursor can be exhausted after histories move to the head.
-            # Counts still describe the authenticated scope, not the empty tail.
-            counts = session.execute(select(*(
-                func.coalesce(func.max(getattr(rows.c, name)), 0).label(name)
-                for name in metadata
-            ))).one()
-            metadata = {name: int(getattr(counts, name)) for name in metadata}
+        metadata = _activity_page_metadata(session, rows, records, bool(boundary or offset))
         has_more = limit is not None and len(records) > limit
         visible = records[:limit] if limit is not None else records
-        items = [{
-            "conversation_id": row.conversation_id,
-            "conversation_title": row.conversation_title,
-            "agent_id": row.agent_id,
-            "chat_mode": row.chat_mode or "execution",
-            "create_time": int(row.create_time),
-            "update_time": int(row.update_time),
-            "last_activity_time": int(row.last_activity_time),
-        } for row in visible]
         next_cursor = (
             encode_activity_cursor(visible[-1].activity_time, visible[-1].conversation_id)
             if has_more and visible else None
         )
-        return {"items": items, "metadata": metadata, "next_cursor": next_cursor}
+        return {
+            "items": [_activity_page_item(row) for row in visible],
+            "metadata": metadata,
+            "next_cursor": next_cursor,
+        }
 
 
 def update_conversation_agent_id(conversation_id: int, agent_id: int, user_id: Optional[str] = None) -> bool:

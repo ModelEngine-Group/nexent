@@ -103,7 +103,7 @@ export function thinkingDegreePrefill(
     const choices = Array.isArray(rule.schema.enum)
       ? rule.schema.enum
       : ["low", "medium", "high"];
-    return ["low", "minimal", "medium", "high", "xhigh", "max"].find((value) =>
+    return ["auto", "low", "minimal", "medium", "high", "xhigh", "max"].find((value) =>
       choices.includes(value)
     );
   }
