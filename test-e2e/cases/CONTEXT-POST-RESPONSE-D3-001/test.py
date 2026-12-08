@@ -146,7 +146,12 @@ def test_usage_calibrates_post_response_maintenance(old_input, old_reserve, entr
         assert not thread.is_alive()
 
 
-def test_provider_overflow_splits_the_summary_and_resends_once():
+@pytest.mark.parametrize("overflow_error", [
+    {"code": "InvalidParameter",
+     "message": "Input exceeds the context limit (1048568 tokens). Please shorten the input."},
+    {"message": "number of input tokens (41291) has exceeded max_seq_len (32768) limit."},
+], ids=["context-limit", "max-seq-len"])
+def test_provider_overflow_splits_the_summary_and_resends_once(overflow_error):
     bodies = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -158,8 +163,7 @@ def test_provider_overflow_splits_the_summary_and_resends_once():
             bodies.append(body)
             count = len(bodies)
             if count < 3:
-                response = json.dumps({"error": {"code": "InvalidParameter",
-                    "message": "Input exceeds the context limit (1048568 tokens). Please shorten the input."}})
+                response = json.dumps({"error": overflow_error})
                 self.send_response(400)
                 self.send_header("Content-Type", "application/json")
             else:

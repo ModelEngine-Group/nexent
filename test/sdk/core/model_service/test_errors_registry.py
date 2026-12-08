@@ -136,6 +136,18 @@ def test_unknown_or_malformed_provider_body_keeps_safe_status_classification(bod
          "MODEL_REQUEST_INVALID"),
         (401, "InvalidParameter", "Input exceeds the context limit (1048568 tokens). Please shorten the input.",
          "MODEL_AUTHENTICATION_ERROR"),
+        (400, None, "number of input tokens (41291) has exceeded max_seq_len (32768) limit.",
+         "MODEL_CONTEXT_EXCEEDED"),
+        (400, "invalid_request_error", "number of input tokens (41291) has exceeded max_seq_len (32768) limit.",
+         "MODEL_CONTEXT_EXCEEDED"),
+        (400, None, "number of input tokens (32768) has exceeded max_seq_len (32768) limit.",
+         "MODEL_REQUEST_INVALID"),
+        (400, None, "number of output tokens (41291) has exceeded max_seq_len (32768) limit.",
+         "MODEL_REQUEST_INVALID"),
+        (400, None, "Invalid setting: number of input tokens (41291) has exceeded max_seq_len (32768) limit.",
+         "MODEL_REQUEST_INVALID"),
+        (401, None, "number of input tokens (41291) has exceeded max_seq_len (32768) limit.",
+         "MODEL_AUTHENTICATION_ERROR"),
     ],
 )
 def test_context_overflow_alias_requires_exact_provider_response_shape(status, code, message, category):

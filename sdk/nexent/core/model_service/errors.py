@@ -118,6 +118,9 @@ _EXPLICIT_INPUT_LIMIT = re.compile(
     r"Input exceeds the context limit \([1-9][0-9]* tokens\)\. Please shorten the input\."
     r"(?: Request id: [A-Za-z0-9_-]{1,128})?"
 )
+_MAX_SEQUENCE_INPUT_LIMIT = re.compile(
+    r"number of input tokens \(([1-9][0-9]{0,8})\) has exceeded max_seq_len \(([1-9][0-9]{0,8})\) limit\."
+)
 
 
 def normalize_model_error(
@@ -165,6 +168,10 @@ def normalize_model_error(
               and _EXPLICIT_INPUT_LIMIT.fullmatch(detail["message"])):
             provider_code = code
             category = "MODEL_CONTEXT_EXCEEDED"
+        elif status == 400:
+            limit = _MAX_SEQUENCE_INPUT_LIMIT.fullmatch(detail["message"])
+            if limit and int(limit[1]) > int(limit[2]):
+                category = "MODEL_CONTEXT_EXCEEDED"
         parameter = detail["parameter"]
         if parameter in {"model", "temperature", "top_p", "max_tokens", "reasoning_effort",
                          "thinking_budget", "thinking_token_budget", "enable_thinking", "chat_template_kwargs"}:
