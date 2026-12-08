@@ -198,10 +198,10 @@ export default function ResourceRepositoryPage() {
           }))}
         />
         {target.tab !== "review" && (
-          <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-1 gap-y-2">
             {showViewTabs && (
               <Tabs
-                className="shrink-0 [&>.ant-tabs-nav]:!mb-0"
+                className="shrink-0 [&>.ant-tabs-nav]:!mb-0 [&_.ant-tabs-tab+.ant-tabs-tab]:!ml-6"
                 size="small"
                 activeKey={view}
                 onChange={(value) =>
@@ -217,7 +217,7 @@ export default function ResourceRepositoryPage() {
               />
             )}
             <div
-              className={`flex flex-wrap gap-1 ${showViewTabs ? "border-s border-border ps-4" : ""}`}
+              className={`flex flex-wrap gap-1 ${showViewTabs ? "border-s border-border ps-1" : ""}`}
               role="group"
               aria-label={t(
                 target.tab === "mcp"
