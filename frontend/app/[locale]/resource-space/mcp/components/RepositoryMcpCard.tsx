@@ -4,13 +4,14 @@ import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 import RepositoryCardActions from "@/app/resource-space/components/RepositoryCardActions";
 import ResourcePublishedAt from "@/app/resource-space/components/ResourcePublishedAt";
 import { Button, Dropdown, type MenuProps } from "antd";
-import { Download, MoreHorizontal, Trash2 } from "lucide-react";
+import { Clock, Download, MoreHorizontal, Trash2 } from "lucide-react";
 import { AgentCardTags } from "@/components/resource/AgentCardTags";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useTranslation } from "react-i18next";
 
 import ResourceCard from "@/components/resource/ResourceCard";
 import {
+  formatRegistryDate,
   getDeploymentTypeLabelKey,
   resolveDeploymentType,
 } from "@/lib/mcpTools";
@@ -65,6 +66,14 @@ export default function RepositoryMcpCard({
   const installLabel = t(
     installed ? "mcpTools.repository.installed" : "mcpTools.repository.install"
   );
+  const updatedAtChip = service.updatedAt ? (
+    <span className="inline-flex items-center gap-1">
+      <Clock size={12} aria-hidden />
+      {t("agentConfig.list.updatedAt", {
+        date: formatRegistryDate(service.updatedAt),
+      })}
+    </span>
+  ) : null;
 
   return (
     <ResourceCard
@@ -139,6 +148,7 @@ export default function RepositoryMcpCard({
             <span className="shrink-0">
               {t("agentRepository.detail.downloads", { count: installCount })}
             </span>
+            {updatedAtChip}
           </>
         ) : (
           <>
@@ -156,6 +166,7 @@ export default function RepositoryMcpCard({
                 })}
               </span>
             )}
+            {presentation && updatedAtChip}
           </>
         )
       }

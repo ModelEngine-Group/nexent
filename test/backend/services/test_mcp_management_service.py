@@ -236,6 +236,8 @@ class TestToCommunityCard(unittest.TestCase):
         self.assertEqual(card["name"], "svc1")
         self.assertEqual(card["reviewStatus"], "approved")
         self.assertEqual(card["installCount"], 5)
+        # The repository card's 更新于 chip reads updatedAt from this payload.
+        self.assertEqual(card["updatedAt"], "t2")
 
     def test_minimal_row_defaults(self):
         card = _to_community_card({})

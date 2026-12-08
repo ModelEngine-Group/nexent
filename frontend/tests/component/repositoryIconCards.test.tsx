@@ -170,6 +170,37 @@ test("MCP author appears once under the name, above the description", () => {
   expect(screen.getByRole("heading", { name: /^MCP/ }).parentElement).toContainElement(author);
 });
 
+test("MCP card mirrors the mine tab's updated-at chip from service.updatedAt", () => {
+  const withDate = show(
+    <RepositoryMcpCard
+      service={{ ...service, updatedAt: "2026-12-08T10:00:00" }}
+      installed={false}
+      isAdmin={false}
+      onInstall={vi.fn()}
+      onOffline={vi.fn()}
+      onSelect={vi.fn()}
+    />,
+    "mcp",
+    "cards"
+  );
+  expect(screen.getByText("agentConfig.list.updatedAt")).toBeInTheDocument();
+  withDate.unmount();
+
+  show(
+    <RepositoryMcpCard
+      service={service}
+      installed={false}
+      isAdmin={false}
+      onInstall={vi.fn()}
+      onOffline={vi.fn()}
+      onSelect={vi.fn()}
+    />,
+    "mcp",
+    "cards"
+  );
+  expect(screen.queryByText("agentConfig.list.updatedAt")).toBeNull();
+});
+
 test("Skill author appears once under the name, above the description", () => {
   show(
     <SkillRepositoryCard listing={{ skill_repository_id: 7, name: "Skill", status: "shared", author: "author@example.test" }} />,
