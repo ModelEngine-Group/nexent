@@ -13,7 +13,7 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/app/resource-space/components/RepositoryDisplayControls", () => ({
   default: () => null,
 }));
-vi.mock("@/components/tag/TagFilterPopover", () => ({ default: () => null }));
+vi.mock("@/components/tag/GroupedTagFilter", () => ({ default: () => null }));
 vi.mock("@/components/resource/ResourceCardGrid", () => ({
   default: ({
     items,

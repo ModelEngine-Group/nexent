@@ -43,9 +43,8 @@ import { useAuthorizationContext } from "@/components/providers/AuthorizationPro
 import { useGroupList } from "@/hooks/group/useGroupList";
 import KnowledgeBaseBatchDeleteDialog from "./KnowledgeBaseBatchDeleteDialog";
 import PersonalKnowledgeBaseCapacityBar from "./PersonalKnowledgeBaseCapacityBar";
-import GroupedTagFilterPanel from "@/components/tag/GroupedTagFilterPanel";
+import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
 import ResourceTagChips from "@/components/tag/ResourceTagChips";
-import TagFilterTriggerButton from "@/components/tag/TagFilterTriggerButton";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type {
@@ -369,11 +368,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
   >([]);
   const tagPredicates = tagFilter ?? internalTagPredicates;
   const setTagPredicates = onTagFilterChange ?? setInternalTagPredicates;
-  // Badge on the filter trigger counts every selected value across dimensions.
-  const tagFilterSelectedCount = tagPredicates.reduce(
-    (total, predicate) => total + predicate.value_ids.length,
-    0
-  );
   const [matchedTagIds, setMatchedTagIds] = useState<Set<string> | null>(null);
   // Tag metadata is only read after the user opens a tag-related UI, or as
   // soon as a tag filter is active so the summary row can resolve labels.
@@ -406,8 +400,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
   // Effective (controlled or uncontrolled) values
   const effectiveSearchKeyword =
     typeof searchQuery !== "undefined" ? searchQuery : searchKeyword;
-  const tagLibraryId = defaultLibrary?.bucket_id ?? null;
-  const [tagFilterOpen, setTagFilterOpen] = useState(false);
   const localTagCandidates = serverFiltered ? null : knowledgeBases;
   const loadTagCandidates = useCallback(
     async (isCancelled: () => boolean) => {
@@ -441,24 +433,9 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
     [localTagCandidates, effectiveSearchKeyword]
   );
 
-  const countScope = useMemo(
-    () => ({ tagLibraryId, tenantId, userId: user?.id, loadTagCandidates }),
-    [tagLibraryId, tenantId, user?.id, loadTagCandidates]
-  );
-  const [tagCountResult, setTagCountResult] = useState<{
-    scope: typeof countScope;
-    counts: Map<number, number>;
-  } | null>(null);
-  const tagCounts =
-    tagCountResult?.scope === countScope ? tagCountResult.counts : null;
-
-  useEffect(() => {
-    if (!tagFilterOpen || countScope.tagLibraryId === null) return;
-    let cancelled = false;
-
-    const loadCounts = async () => {
-      const candidates = await countScope.loadTagCandidates(() => cancelled);
-      if (cancelled) return;
+  const loadTagCounts = useCallback(
+    async (isCancelled: () => boolean) => {
+      const candidates = await loadTagCandidates(isCancelled);
       const counts = new Map<number, number>();
       // The knowledge assignment batch endpoint accepts at most 500 IDs.
       for (let start = 0; start < candidates.length; start += 500) {
@@ -466,7 +443,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
         const rows = await tagManagementApi.getKnowledgeAssignmentsBatch(
           batch.map(({ id }) => String(id))
         );
-        if (cancelled) return;
+        if (isCancelled()) return counts;
         for (const row of rows) {
           const valueIds = new Set(
             row.assignments.map(({ value_id }) => value_id)
@@ -476,15 +453,10 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
           }
         }
       }
-      setTagCountResult({ scope: countScope, counts });
-    };
-    void loadCounts().catch((failure) => {
-      if (!cancelled) log.error("Knowledge catalog tag counts failed", failure);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [tagFilterOpen, countScope]);
+      return counts;
+    },
+    [loadTagCandidates]
+  );
 
   useEffect(() => {
     if (tagPredicates.length === 0) {
@@ -696,71 +668,31 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
             className="!h-8 !min-w-0 !flex-1 lg:!w-1/2 lg:!flex-none"
             allowClear
           />
-          <Popover
-            trigger="click"
-            placement="bottomLeft"
-            open={tagFilterOpen}
-            onOpenChange={(open) => {
-              setTagFilterOpen(open);
-              if (open) setTagsUiRequested(true);
-              else setTagCountResult(null);
-            }}
-            styles={{ container: { padding: 0 } }}
-            content={
-              <div className="w-[440px] max-w-[calc(100vw-32px)]">
-                <div className="px-3 pb-2 pt-3">
-                  <h3 className="font-semibold">
-                    {t("knowledgeBase.tagFilter.panelTitle")}
-                  </h3>
-                  <p className="text-xs text-[var(--color-text-secondary)]">
-                    {t("knowledgeBase.tagFilter.countScope")}
-                  </p>
-                </div>
-                {tagLibrariesError || assignDefinitionsError ? (
-                  <div className="px-3 pb-3">
-                    <Button
-                      size="small"
-                      onClick={() => {
-                        if (tagLibrariesError) void refreshTagLibraries();
-                        else void refreshAssignDefinitions();
-                      }}
-                    >
-                      {t("repository.common.retry")}
-                    </Button>
-                  </div>
-                ) : !tagsUiRequested ||
-                  tagLibrariesLoading ||
-                  (defaultLibrary && !assignDefinitions) ? (
-                  <div className="flex justify-center p-3">
-                    <Spin size="small" />
-                  </div>
-                ) : (
-                  <GroupedTagFilterPanel
-                    definitions={assignDefinitions ?? []}
-                    counts={tagCounts}
-                    predicates={tagPredicates}
-                    onChange={(next) => {
-                      setTagPredicates(next);
-                      onPageChange?.(1);
-                    }}
-                  />
-                )}
-              </div>
+          <GroupedTagFilter
+            className="!h-8 shrink-0"
+            label={t("knowledgeBase.tagFilter.button")}
+            title={t("knowledgeBase.tagFilter.panelTitle")}
+            description={t("knowledgeBase.tagFilter.countScope")}
+            definitions={assignDefinitions ?? []}
+            loading={
+              tagLibrariesLoading ||
+              Boolean(defaultLibrary && !assignDefinitions)
             }
-          >
-            <TagFilterTriggerButton
-              className="!h-8 shrink-0"
-              open={tagFilterOpen}
-              label={t("knowledgeBase.tagFilter.button")}
-              selectedCount={tagFilterSelectedCount}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  setTagFilterOpen(false);
-                  setTagCountResult(null);
-                }
-              }}
-            />
-          </Popover>
+            error={tagLibrariesError || assignDefinitionsError}
+            onRetry={() => {
+              if (tagLibrariesError) void refreshTagLibraries();
+              else void refreshAssignDefinitions();
+            }}
+            value={tagPredicates}
+            onChange={(next) => {
+              setTagPredicates(next);
+              onPageChange?.(1);
+            }}
+            loadCounts={loadTagCounts}
+            onOpenChange={(open) => {
+              if (open) setTagsUiRequested(true);
+            }}
+          />
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {canBatchDelete && (

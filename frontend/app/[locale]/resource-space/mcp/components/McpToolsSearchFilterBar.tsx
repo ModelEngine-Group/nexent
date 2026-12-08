@@ -22,6 +22,8 @@ interface McpToolsSearchFilterBarProps {
   actions?: ReactNode;
   searchActions?: ReactNode;
   filterActions?: ReactNode;
+  /** Forwarded to RepositorySearchBar; use for content-width filter triggers. */
+  filterAutoWidth?: boolean;
   onSearchChange: (value: string) => void;
   onStatusChange?: (value: string) => void;
   filterTabs?: FilterTab[];
@@ -37,6 +39,7 @@ export default function McpToolsSearchFilterBar({
   actions,
   searchActions,
   filterActions,
+  filterAutoWidth,
   onSearchChange,
   onStatusChange,
   filterTabs,
@@ -105,6 +108,7 @@ export default function McpToolsSearchFilterBar({
           onChange={onSearchChange}
           placeholder={placeholder}
           filter={searchActions}
+          filterAutoWidth={filterAutoWidth}
         >
           {statusSelect}
           <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">

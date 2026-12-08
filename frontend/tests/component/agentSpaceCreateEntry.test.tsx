@@ -66,7 +66,7 @@ vi.mock("@/app/resource-space/components/RepositorySearchBar", () => ({
 vi.mock("@/app/resource-space/components/RepositoryDisplayControls", () => ({
   default: () => null,
 }));
-vi.mock("@/components/tag/TagFilterPopover", () => ({
+vi.mock("@/components/tag/GroupedTagFilter", () => ({
   default: () => null,
 }));
 vi.mock("@/components/agent/agent-detail", () => ({

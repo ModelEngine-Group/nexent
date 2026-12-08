@@ -69,7 +69,7 @@ vi.mock("@/components/resource/ResourceCardGrid", () => ({
     createCard ?? null,
 }));
 vi.mock("@/components/tag/TagFilterControls", () => ({ default: () => null }));
-vi.mock("@/components/tag/TagFilterPopover", () => ({ default: () => null }));
+vi.mock("@/components/tag/GroupedTagFilter", () => ({ default: () => null }));
 vi.mock("@/app/resource-space/components/RepositoryDisplayControls", () => ({
   default: () => null,
 }));

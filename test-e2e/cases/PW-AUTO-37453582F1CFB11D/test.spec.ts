@@ -133,20 +133,21 @@ journey(ID, async (context) => {
         return "keyword search returned exactly the two owned listings, not arbitrary shared records";
       },
       async () => {
-        await page.getByRole("button", { name: "标签筛选", exact: true }).click();
-        const popup = page.locator(".ant-popover:visible");
-        await popup.getByRole("combobox").first().click();
-        await page.locator(".ant-select-item-option:visible").filter({ hasText: tagName }).click();
         const waiting = repositoryResponse((url) => Boolean(url.searchParams.get("tag_predicates")));
-        await popup.getByRole("combobox").last().click();
-        await page.locator(".ant-select-item-option:visible").filter({ hasText: tagValue }).click();
+        await page.getByRole("button", { name: "按标签筛选", exact: true }).click();
+        const popup = page.locator(".ant-popover:visible");
+        // The grouped tag filter lists the values of its only dimension right away.
+        await popup.getByRole("checkbox", { name: tagValue, exact: true }).click();
         const response = await waiting; expect(response.ok()).toBe(true);
         predicates = JSON.parse(new URL(response.url()).searchParams.get("tag_predicates")!);
         filtered = (await response.json()).items;
         expect(predicates).toEqual([{ definition_id: definitionId, value_ids: [valueId] }]);
         expect(filtered.map((item) => item.name)).toEqual([source]);
         expect(filtered[0].tags).toContain(tagValue);
-        await page.getByRole("button", { name: "标签筛选", exact: true }).click();
+        // The trigger switches to the light brand-filled state and shows a count badge.
+        const trigger = page.getByRole("button", { name: /按标签筛选/ });
+        await expect(trigger).toHaveClass(/ant-btn-color-primary/);
+        await trigger.click();
         await expect(card(second)).toHaveCount(0);
         return "exact controlled tag_predicates filtered to the tagged source, with no downgrade when tags are missing";
       },

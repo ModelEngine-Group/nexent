@@ -9,7 +9,7 @@ import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 import { Button } from "antd";
 import { Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import TagFilterPopover from "@/components/tag/TagFilterPopover";
+import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
 import ResourceCardGrid from "@/components/resource/ResourceCardGrid";
 
 import { SkillRepositoryCard } from "./SkillRepositoryCard";
@@ -115,17 +115,15 @@ export function RepositoryView({
         value={searchQuery}
         onChange={onSearchChange}
         placeholder={t("skillRepository.searchPlaceholder")}
+        filterAutoWidth
         filter={
-          <TagFilterPopover
-            appearance={presentation ? "select" : "button"}
+          <GroupedTagFilter
+            className="!h-8 shrink-0"
+            label={t("repository.groupedTagFilter.button")}
+            title={t("repository.groupedTagFilter.skillTitle")}
             definitions={tagDefinitions}
             value={tagPredicates}
             onChange={onTagPredicatesChange}
-            buttonClassName={
-              presentation
-                ? "!h-8 !w-full !justify-start !rounded !px-3 !text-sm"
-                : undefined
-            }
           />
         }
       >

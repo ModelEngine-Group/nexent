@@ -14,6 +14,7 @@ export default function RepositorySearchBar({
   children,
   repository = true,
   legacyInputClassName = "rounded-xl",
+  filterAutoWidth = false,
 }: {
   value: string;
   placeholder: string;
@@ -22,6 +23,11 @@ export default function RepositorySearchBar({
   children?: ReactNode;
   repository?: boolean;
   legacyInputClassName?: string;
+  /**
+   * Size the filter slot to its content (e.g. a popover trigger button)
+   * instead of a fixed-width select column.
+   */
+  filterAutoWidth?: boolean;
 }) {
   const composing = useRef(false);
   const [draft, setDraft] = useState<string | null>(null);
@@ -57,7 +63,13 @@ export default function RepositorySearchBar({
       <div className="flex w-full min-w-0 max-w-[1104px] flex-col items-stretch gap-2 sm:flex-row sm:items-center">
         <div className="w-full min-w-0 max-w-[800px] sm:flex-1">{input}</div>
         {filter && (
-          <div className="w-full min-w-0 [&>*]:w-full sm:w-[27%] sm:max-w-[296px]">
+          <div
+            className={
+              filterAutoWidth
+                ? "shrink-0"
+                : "w-full min-w-0 [&>*]:w-full sm:w-[27%] sm:max-w-[296px]"
+            }
+          >
             {filter}
           </div>
         )}

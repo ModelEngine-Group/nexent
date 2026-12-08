@@ -36,7 +36,7 @@ import ResourceCardGrid from "@/components/resource/ResourceCardGrid";
 import { AgentCardTags } from "@/components/resource/AgentCardTags";
 import ResourceCard from "@/components/resource/ResourceCard";
 import { AgentDetail } from "@/components/agent/agent-detail";
-import TagFilterPopover from "@/components/tag/TagFilterPopover";
+import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
 import { getAgentRepositoryTagLabel } from "@/lib/agentRepositoryLabels";
 import type { TagResourcePredicate } from "@/types/tagManagement";
 import type { AgentRepositoryListingItem } from "@/types/agentRepository";
@@ -385,17 +385,15 @@ export function AgentSpace({ active }: { active: boolean }) {
         value={searchQuery}
         onChange={onSearchChange}
         placeholder={t("agentRepository.page.searchPlaceholder")}
+        filterAutoWidth
         filter={
-          <TagFilterPopover
-            appearance={presentation ? "select" : "button"}
+          <GroupedTagFilter
+            className="!h-8 shrink-0"
+            label={t("repository.groupedTagFilter.button")}
+            title={t("repository.groupedTagFilter.agentTitle")}
             definitions={tagDefinitions ?? []}
             value={tagPredicates}
             onChange={onTagPredicatesChange}
-            buttonClassName={
-              presentation
-                ? "!h-8 !w-full !justify-start !rounded !px-3 !text-sm"
-                : undefined
-            }
           />
         }
       >

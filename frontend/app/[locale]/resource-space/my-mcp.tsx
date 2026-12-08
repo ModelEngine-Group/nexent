@@ -46,7 +46,7 @@ import {
   McpServiceStatus,
   McpTransportType,
 } from "@/const/mcpTools";
-import TagFilterPopover from "@/components/tag/TagFilterPopover";
+import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
 import ResourceCardGrid from "@/components/resource/ResourceCardGrid";
 import { ResourceReviewLink } from "./components/ResourceReviewCenter";
 import AddMcpServiceCard from "./mcp/components/AddMcpServiceCard";
@@ -660,18 +660,16 @@ export function MyMcp({
           )
         }
         searchActions={
-          <TagFilterPopover
+          <GroupedTagFilter
+            className="!h-8 shrink-0"
+            label={t("repository.groupedTagFilter.button")}
+            title={t("repository.groupedTagFilter.mcpTitle")}
             definitions={mineTagDefinitions ?? []}
             value={tagPredicates}
             onChange={setTagPredicates}
-            appearance={presentation ? "select" : "button"}
-            buttonClassName={
-              presentation
-                ? "!h-8 !w-full min-w-0 !rounded !border-[#C9C9C9] !px-[11px]"
-                : undefined
-            }
           />
         }
+        filterAutoWidth
         onSearchChange={setSearch}
       />
     </div>

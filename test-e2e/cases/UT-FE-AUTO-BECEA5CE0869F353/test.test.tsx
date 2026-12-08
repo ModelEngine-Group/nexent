@@ -211,7 +211,8 @@ describe('KnowledgeBaseList tag filtering and assignment', () => {
 
     await screen.findByRole('button', { name: 'tagManagement.groupedFilter.clearAll' });
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'knowledgeBase.tagFilter.button' })).toHaveClass('ant-btn-primary'));
+    // The active trigger shows a count badge, so its accessible name ends with the count.
+    await waitFor(() => expect(screen.getByRole('button', { name: /^knowledgeBase\.tagFilter\.button/ })).toHaveClass('ant-btn-color-primary'));
 
     await waitFor(() => {
       expect(tagManagementApi.filterResourceIds).toHaveBeenCalledWith(

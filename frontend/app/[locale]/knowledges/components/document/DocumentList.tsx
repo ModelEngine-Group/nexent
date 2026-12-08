@@ -17,7 +17,6 @@ import {
   App,
   Card,
   Select,
-  Popover,
   Progress,
   Spin,
   Tabs,
@@ -77,8 +76,7 @@ import UploadFormatsPopover from "../upload/UploadFormatsPopover";
 import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
 import TagChips from "@/components/tag/TagChips";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
-import GroupedTagFilterPanel from "@/components/tag/GroupedTagFilterPanel";
-import TagFilterTriggerButton from "@/components/tag/TagFilterTriggerButton";
+import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
 import KnowledgeBaseDetailTags from "../knowledge/KnowledgeBaseDetailTags";
 import KnowledgeBaseDetailTitle from "../knowledge/KnowledgeBaseDetailTitle";
 import KnowledgeBaseAccessCard from "../knowledge/KnowledgeBaseAccessCard";
@@ -278,27 +276,17 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     const [chunkDocumentId, setChunkDocumentId] = useState<string>();
 
     const [tagManagementOpen, setTagManagementOpen] = useState(false);
-    const [documentTagFilterOpen, setDocumentTagFilterOpen] = useState(false);
     const [documentPredicates, setDocumentPredicates] = useState<
       TagDocumentPredicate[]
     >([]);
-    // Badge on the filter trigger counts every selected value across dimensions.
-    const documentFilterSelectedCount = documentPredicates.reduce(
-      (total, predicate) => total + predicate.value_ids.length,
-      0
-    );
     const [documentBatchStatus, setDocumentBatchStatus] = useState<
       TagDocumentBatchStatusEntry[]
     >([]);
     const assignedDocumentTags = useMemo(
-      () =>
-        documentTagFilterOpen
-          ? documents.flatMap((document) => document.tags ?? [])
-          : [],
-      [documentTagFilterOpen, documents]
+      () => documents.flatMap((document) => document.tags ?? []),
+      [documents]
     );
-    const documentTagCounts = useMemo(() => {
-      if (!documentTagFilterOpen) return null;
+    const loadDocumentTagCounts = useCallback(async () => {
       const counts = new Map<number, number>();
       for (const document of documents) {
         const valueIds = new Set(
@@ -309,7 +297,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
         }
       }
       return counts;
-    }, [documentTagFilterOpen, documents]);
+    }, [documents]);
 
     const activeDocumentIds = useMemo(() => {
       if (documentPredicates.length === 0) return null;
@@ -939,7 +927,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                   activeKey={showChunk ? "chunks" : "documents"}
                   onChange={(key) => {
                     setChunkDocumentId(undefined);
-                    setDocumentTagFilterOpen(false);
                     setShowChunk(key === "chunks");
                   }}
                   items={[
@@ -976,70 +963,31 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                 />
                 {!showChunk && (
                   <div className="mb-3 flex flex-wrap items-center gap-2">
-                    <Popover
-                      trigger="click"
-                      placement="bottomLeft"
-                      open={documentTagFilterOpen}
-                      styles={{ container: { padding: 0 } }}
+                    <GroupedTagFilter
+                      label={t("document.tagFilter.placeholder")}
+                      title={t("document.tagFilter.placeholder")}
+                      titleExtra={
+                        <code className="rounded-md bg-[var(--color-fill)] px-1.5 py-0.5 text-xs text-[var(--color-text-secondary)]">
+                          knowledge_content
+                        </code>
+                      }
+                      description={t("document.tagFilter.description")}
+                      definitions={assignDefinitions ?? []}
+                      loading={tagLibrariesLoading || assignDefinitionsLoading}
+                      error={tagLibrariesError || assignDefinitionsError}
+                      onRetry={() => {
+                        if (tagLibrariesError) void refreshTagLibraries();
+                        else void refreshAssignDefinitions();
+                      }}
+                      assignedTags={assignedDocumentTags}
+                      value={documentPredicates}
+                      onChange={setDocumentPredicates}
+                      loadCounts={loadDocumentTagCounts}
                       onOpenChange={(open) => {
-                        setDocumentTagFilterOpen(open);
                         if (open) setTagsUiRequested(true);
                       }}
-                      content={
-                        <div className="w-[460px] max-w-[calc(100vw-32px)]">
-                          <div className="mb-3 border-b border-[var(--color-border-separator)] px-3 py-2.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="font-medium">
-                                {t("document.tagFilter.placeholder")}
-                              </h3>
-                              <code className="rounded-md bg-[var(--color-fill)] px-1.5 py-0.5 text-xs text-[var(--color-text-secondary)]">
-                                knowledge_content
-                              </code>
-                            </div>
-                            <p className="text-xs text-[var(--color-text-secondary)]">
-                              {t("document.tagFilter.description")}
-                            </p>
-                          </div>
-                          {assignDefinitions || assignedDocumentTags.length ? (
-                            <GroupedTagFilterPanel
-                              definitions={assignDefinitions ?? []}
-                              assignedTags={assignedDocumentTags}
-                              predicates={documentPredicates}
-                              counts={documentTagCounts}
-                              onChange={setDocumentPredicates}
-                            />
-                          ) : tagLibrariesLoading ||
-                            assignDefinitionsLoading ? (
-                            <div className="flex justify-center py-2">
-                              <Spin size="small" />
-                            </div>
-                          ) : tagLibrariesError || assignDefinitionsError ? (
-                            <Button
-                              size="small"
-                              className="mx-3 mb-3"
-                              onClick={() => {
-                                if (tagLibrariesError)
-                                  void refreshTagLibraries();
-                                else void refreshAssignDefinitions();
-                              }}
-                            >
-                              {t("repository.common.retry")}
-                            </Button>
-                          ) : (
-                            <p className="px-3 pb-3 text-sm text-[var(--color-text-secondary)]">
-                              {t("tagManagement.empty.noActiveDefinitions")}
-                            </p>
-                          )}
-                        </div>
-                      }
-                    >
-                      <TagFilterTriggerButton
-                        open={documentTagFilterOpen}
-                        label={t("document.tagFilter.placeholder")}
-                        selectedCount={documentFilterSelectedCount}
-                        onClick={(event) => event.stopPropagation()}
-                      />
-                    </Popover>
+                      onClick={(event) => event.stopPropagation()}
+                    />
                     {!isReadOnlyMode && (
                       <Button
                         icon={<Tag size={16} />}
@@ -1492,7 +1440,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                       className={LAYOUT.ACTION_PREVIEW_TEXT}
                                       onClick={() => {
                                         setChunkDocumentId(doc.id);
-                                        setDocumentTagFilterOpen(false);
                                         setShowChunk(true);
                                       }}
                                     >

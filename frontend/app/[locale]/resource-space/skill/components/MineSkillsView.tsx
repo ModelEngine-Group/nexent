@@ -4,7 +4,7 @@
 
 import { ResourceReviewLink } from "@/app/resource-space/components/ResourceReviewCenter";
 import SkillTypeIcon from "@/components/skill/SkillTypeIcon";
-import TagFilterPopover from "@/components/tag/TagFilterPopover";
+import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
 import RepositoryDisplayControls from "@/app/resource-space/components/RepositoryDisplayControls";
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
@@ -322,12 +322,13 @@ export function MineSkillsView({
             />
           </div>
           {presentation ? (
-            <TagFilterPopover
-              appearance="select"
+            <GroupedTagFilter
+              className="!h-8 shrink-0"
+              label={t("repository.groupedTagFilter.button")}
+              title={t("repository.groupedTagFilter.skillTitle")}
               definitions={tagDefinitions}
               value={tagPredicates}
               onChange={onTagPredicatesChange}
-              buttonClassName="!h-8 !w-[296px] max-w-full !justify-start !rounded !border-[#C9C9C9] !px-3 !text-sm"
             />
           ) : (
             <Popover
