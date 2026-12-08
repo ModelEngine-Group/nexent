@@ -21,6 +21,7 @@ interface DeploymentContextType {
   deploymentVersion: string;
   enableAidpKnowledge: boolean;
   enableAgentWorkbench: boolean;
+  enableInvitation: boolean;
   hideHomePage: boolean;
   aidpEnabled: boolean;
 }
@@ -33,6 +34,7 @@ const DeploymentContext = createContext<DeploymentContextType>({
   deploymentVersion: "",
   enableAidpKnowledge: false,
   enableAgentWorkbench: false,
+  enableInvitation: true,
   hideHomePage: false,
   aidpEnabled: false,
 });
@@ -43,6 +45,7 @@ interface DeploymentVersionResponse {
   app_version: string;
   enable_aidp_knowledge?: boolean;
   enable_agent_workbench?: boolean;
+  enable_invitation?: boolean;
   hide_home_page?: boolean;
   status: string;
 }
@@ -52,12 +55,10 @@ export function DeploymentProvider({ children }: { children: ReactNode }) {
   const [deployment, setDeployment] =
     useState<DeploymentVersionResponse | null>();
 
-  if (!isAuthenticated && deployment !== undefined) {
-    setDeployment(undefined);
-  }
-
   useEffect(() => {
-    if (isAuthChecking || !isAuthenticated) return;
+    // Fetch in both authenticated and anonymous states: pre-login pages
+    // (login modal, register modal) read flags such as enableInvitation.
+    if (isAuthChecking) return;
 
     const controller = new AbortController();
     const fetchDeploymentInfo = async () => {
@@ -96,6 +97,7 @@ export function DeploymentProvider({ children }: { children: ReactNode }) {
         deploymentVersion: deployment?.deployment_version ?? "",
         enableAidpKnowledge,
         enableAgentWorkbench: deployment?.enable_agent_workbench ?? false,
+        enableInvitation: deployment?.enable_invitation ?? true,
         hideHomePage: deployment?.hide_home_page ?? false,
         aidpEnabled: enableAidpKnowledge,
       }}

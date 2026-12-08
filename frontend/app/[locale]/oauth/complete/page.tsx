@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Alert, Button, Card, Spin } from "antd";
 
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import { oauthService } from "@/services/oauthService";
 import { withBasePath } from "@/lib/basePath";
 
@@ -16,11 +17,14 @@ export default function OAuthCompletePage() {
   const locale = params?.locale === "en" ? "en" : "zh";
   const { t } = useTranslation("common");
   const { openRegisterModal } = useAuthenticationContext();
+  const { enableInvitation } = useDeployment();
   const [status, setStatus] = useState<"loading" | "ready" | "expired">(
     "loading"
   );
 
   useEffect(() => {
+    if (!enableInvitation) return;
+
     let mounted = true;
 
     oauthService.getPendingOAuth().then((pending) => {
@@ -42,7 +46,25 @@ export default function OAuthCompletePage() {
     return () => {
       mounted = false;
     };
-  }, [openRegisterModal]);
+  }, [openRegisterModal, enableInvitation]);
+
+  // Derived during render: no state transition needed when the feature is off.
+  if (!enableInvitation) {
+    return (
+      <div className="min-h-full w-full flex items-center justify-center px-4 py-8">
+        <Card className="w-full max-w-md">
+          <Alert
+            type="warning"
+            showIcon
+            title={t("auth.registrationDisabled")}
+          />
+          <Button className="mt-6 w-full" type="primary" href={withBasePath(`/${locale}`)}>
+            {t("auth.oauthBackHome")}
+          </Button>
+        </Card>
+      </div>
+    );
+  }
 
   if (status === "expired") {
     return (

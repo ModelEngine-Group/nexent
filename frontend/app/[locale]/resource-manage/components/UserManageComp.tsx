@@ -1125,7 +1125,7 @@ export default function UserManageComp() {
   const { t } = useTranslation("common");
   const { message } = App.useApp();
   const { user } = useAuthorizationContext();
-  const { isSpeedMode, enableAidpKnowledge } = useDeployment();
+  const { isSpeedMode, enableAidpKnowledge, enableInvitation } = useDeployment();
   const params = useParams();
   const locale = (params as { locale?: string })?.locale || "en";
 
@@ -1491,19 +1491,23 @@ export default function UserManageComp() {
                           label: t("tenantResources.tabs.tags"),
                           children: <TagList tenantId={tenantId} />,
                         },
-                        {
-                          key: "invitations",
-                          label:
-                            t("tenantResources.invitation.tab") ||
-                            "Invitations",
-                          children: (
-                            <InvitationList
-                              tenantId={tenantId}
-                              readOnly={readOnly}
-                              refreshKey={invitationListRefreshKey}
-                            />
-                          ),
-                        },
+                        ...(enableInvitation
+                          ? [
+                              {
+                                key: "invitations",
+                                label:
+                                  t("tenantResources.invitation.tab") ||
+                                  "Invitations",
+                                children: (
+                                  <InvitationList
+                                    tenantId={tenantId}
+                                    readOnly={readOnly}
+                                    refreshKey={invitationListRefreshKey}
+                                  />
+                                ),
+                              },
+                            ]
+                          : []),
                         ...(hasRole(user, "ADMIN", "SU") || readOnly
                           ? [
                               {

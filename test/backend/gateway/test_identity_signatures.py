@@ -62,6 +62,8 @@ def test_anonymous_envelope_does_not_grant_protected_access():
 @pytest.mark.parametrize("method,path,expected", [
     ("POST", "/api/user/signin", True), ("GET", "/api/user/signin", False),
     ("GET", "/api/user/oauth/accounts", False), ("GET", "/api/user/oauth/callback", True),
+    ("GET", "/api/tenant_config/deployment_version", True),
+    ("GET", "/api/tenant_config/resource_denylist", False),
     ("GET", "/nb/a2a/x/.well-known/agent-card.json", True),
     ("POST", "/nb/a2a/x/message:send", False), ("GET", "/api/share/token", True),
     ("POST", "/api/share/conversation/1", False),
