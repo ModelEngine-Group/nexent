@@ -106,15 +106,13 @@ async def test_prepared_knowledge_search_preserves_scope_and_model_revision(mock
     await knowledge_search.prepare_knowledge_search(knowledge_tool, "user-a", "tenant-a", ["reports/approved.txt"])
 
     llm = model_record(model_id=11)
-    mocker.patch("management.services.agent.preparation.model_bindings.get_model_by_model_id", return_value=llm)
-    mocker.patch("management.services.agent.preparation.model_bindings.read_agent_model_overrides", return_value={})
     mocker.patch("runtime.model.parameters.read_agent_model_overrides", return_value={})
     selected = create_model_config_from_record(llm)
     agent = AgentConfig(
         agent_id=7, version_no=2, name="evaluation", description="", model_name=selected.cite_name,
         tools=[knowledge_tool],
     )
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[llm])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[llm])
     stub_resolved_model_catalog(mocker, llm)
     snapshot = evaluation_snapshot.export_snapshot(
         agent, [selected], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
@@ -236,13 +234,14 @@ async def test_prepared_knowledge_reranking_keeps_named_then_tenant_default(mock
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", [None, "override", "disabled", "native"])
-async def test_portable_tool_compiler_resolves_knowledge_without_building_legacy_clients(mocker, mode, knowledge_tool):
+async def test_portable_tool_compiler_resolves_knowledge_without_building_legacy_clients(mocker, mode, knowledge_tool, metadata_client):
     from types import SimpleNamespace
 
     from contracts.agent import AgentRequest, WorkbenchSessionConfig
     from contracts.tool import ToolParamsRequest
     from management.services.agent import workbench
-    from management.services.agent.preparation import knowledge_search, tools
+    from management.services.agent.preparation import knowledge_search
+    from management.services.agent.preparation import tools
     from management.services.knowledge_base import mount, scope
 
     definition = {
@@ -298,7 +297,7 @@ async def test_portable_tool_compiler_resolves_knowledge_without_building_legacy
         root = SimpleNamespace(agent_id=7, version_no=2)
         plan = SimpleNamespace(root=SimpleNamespace(identity=root), root_skills=())
         mocker.patch.object(mount, "ENABLE_AIDP_KNOWLEDGE", False)
-        mocker.patch.object(workbench, "resolve_workbench_config", return_value=(config, plan))
+        mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
         mocker.patch.object(mount, "query_all_tools", return_value=[definition])
         mocker.patch.object(scope, "snapshot_runtime_knowledge_tree", return_value=[
             {"agent_name": "root", "tools": []}, {"agent_name": "child", "tools": [definition]},
@@ -342,17 +341,54 @@ async def test_portable_tool_compiler_resolves_knowledge_without_building_legacy
     assert result.metadata["index_name_to_display_map"] == {"kb-one": "One"}
 
 
+def test_runtime_compiler_binds_each_authorized_collection_and_file(mocker, knowledge_tool):
+    from contracts.agentos import KnowledgeSearchBinding
+    from contracts.agentos_knowledge import KnowledgeFileReference
+    from infrastructure import agent_preparation_knowledge as native_compiler
+    from infrastructure import knowledge_tool_files
+
+    indexes = [
+        {
+            "knowledge_id": knowledge_id, "index_name": name, "tenant_id": "tenant-a",
+            "knowledge_name": name, "embedding_model_id": model_id,
+        }
+        for knowledge_id, name, model_id in [
+            (7, "kb-authorized", 12), (8, "kb-denied", 13), (9, "kb-second", 14),
+        ]
+    ]
+    knowledge_tool.params["index_names"].append("kb-second")
+    mocker.patch.object(native_compiler, "read_knowledge_search_records", return_value=indexes)
+    mocker.patch.object(native_compiler, "resolve_knowledge_base_permissions", return_value={
+        "kb-authorized": "READ_ONLY", "kb-denied": None, "kb-second": "EDIT",
+    })
+    model_lookup = mocker.patch.object(
+        native_compiler, "get_model_by_model_id",
+        side_effect=lambda model_id, tenant_id: model_record(model_id=model_id, model_type="embedding"),
+    )
+    ref = KnowledgeFileReference(knowledge_id=9, file_id="a" * 32, file_version=0)
+    prepare_files = mocker.patch.object(knowledge_tool_files, "prepare_authorized_tool_files", return_value=[ref])
+
+    assert native_compiler.prepare_knowledge_search(knowledge_tool, "user-a", "tenant-a", ["reports/approved.txt"])
+    binding = KnowledgeSearchBinding.model_validate(knowledge_tool.metadata["prepared_knowledge_search"])
+    assert [index.knowledge_id for index in binding.allowed] == [7, 9]
+    assert {name: model.model_id for name, model in binding.embedding_models.items()} == {
+        "kb-authorized": 12, "kb-second": 14,
+    }
+    assert binding.file_refs == [ref]
+    assert binding.native_documents
+    assert prepare_files.call_args.args == ("user-a", "tenant-a", [7, 9], ["reports/approved.txt"])
+    assert [call.args for call in model_lookup.call_args_list] == [(12, "tenant-a"), (14, "tenant-a")]
+
+
 def test_prepared_model_revision_matches_database_list_and_id_formats(mocker):
     from datetime import datetime
 
 
     row = model_record(model_id=11, update_time=datetime(2026, 11, 10, 13, 40))
     selected = create_model_config_from_record(row)
-    mocker.patch("management.services.agent.preparation.model_bindings.get_model_by_model_id", return_value=row)
-    mocker.patch("management.services.agent.preparation.model_bindings.read_agent_model_overrides", return_value={})
     mocker.patch("runtime.model.parameters.read_agent_model_overrides", return_value={})
     listed = row | {"update_time": "2026-11-10T13:40:00Z"}
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[listed])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[listed])
     stub_resolved_model_catalog(mocker, listed)
     mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=row)
     agent = AgentConfig(agent_id=7, version_no=2, name="agent", description="", model_name=selected.cite_name, tools=[])
@@ -378,7 +414,7 @@ def test_knowledge_alias_shape_is_rejected_before_storage_access(mocker, binding
         params = {"description": {}, "index_names": [], "allowed": [], "display_name_to_index": {}}
     with pytest.raises(ValueError):
         prepared_knowledge.materialize_knowledge_search(
-            [ToolBinding(tool_id=value, version="1", parameters=params) for value in binding_ids],
+            [ToolBinding(tool_id=value, version="2", parameters=params) for value in binding_ids],
             ServicePrincipal("user-a", "tenant-a"),
         )
     lookup.assert_not_called()

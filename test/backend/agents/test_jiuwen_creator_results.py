@@ -18,8 +18,8 @@ from runtime.agentos.prepared_agent_creator import _Nl2AgentBoundaryObserver
 
 @pytest.fixture(autouse=True)
 def isolate_retrieval_progress(mocker):
-    mocker.patch("services.nl2agent_retrieval_progress.read_progress", return_value=[])
-    mocker.patch("services.nl2agent_retrieval_progress.clear_progress")
+    mocker.patch("infrastructure.redis.nl2agent_retrieval_progress.read_progress", return_value=[])
+    mocker.patch("infrastructure.redis.nl2agent_retrieval_progress.clear_progress")
 
 
 CARD = '<nl2a>\n{"subtype":"requirement_clarification","agent_id":42,"questions":[]}\n</nl2a>'

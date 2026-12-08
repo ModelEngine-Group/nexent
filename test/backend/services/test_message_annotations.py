@@ -8,6 +8,8 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock
 
 import pytest
+
+from infrastructure.rdb import conversation_message_write
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -242,8 +244,8 @@ def message_db(monkeypatch):
     monkeypatch.setattr(module, 'get_db_session',
                         _session_factory(engine))
     monkeypatch.setattr(module, '_get_user_tenant', lambda _: {'tenant_id': 'tenant'})
-    monkeypatch.setattr(module, '_enforce_conversation_turn_limit', lambda **kwargs: None)
-    monkeypatch.setattr(module, '_touch_conversation_activity', lambda *args: None)
+    monkeypatch.setattr(conversation_message_write, 'enforce_conversation_turn_limit', lambda **kwargs: None)
+    monkeypatch.setattr(conversation_message_write, 'touch_conversation_activity', lambda *args: None)
 
     def insert_message(message_id, index, role, content, status='completed', deleted='N'):
         with engine.begin() as connection:

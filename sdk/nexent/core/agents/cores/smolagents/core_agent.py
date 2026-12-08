@@ -1814,26 +1814,30 @@ Additional Args:
                 "python_interpreter",
                 self.name,
                 {"code": code_action, "step_number": memory_step.step_number},
+                safe_diagnostics=guardrail_engine is not None,
             ):
                 from nexent.core.agents.sandbox.execution import _execute_with_tool_context
 
                 memory_step.execution_dispatched = True
-                code_output = _execute_with_tool_context(self.python_executor, code_action, trace_execution=True)
-                monitoring_manager.set_tool_output({
-                    "output": getattr(code_output, "output", None),
-                    "logs": getattr(code_output, "logs", ""),
-                })
-            execution_outputs_console = []
-            if len(code_output.logs) > 0:
-                # Record execution results
-                self.observer.add_message(
-                    self.agent_name, ProcessType.EXECUTION_LOGS, f"{code_output.logs}")
+                trace_options = {} if guardrail_engine is None else {"capture_output": False}
+                code_output = _execute_with_tool_context(
+                    self.python_executor, code_action, trace_execution=True, **trace_options,
+                )
+                if self.stop_event.is_set():
+                    raise RunTerminated()
 
-                execution_outputs_console += [
-                    Text("Execution logs:", style="bold"),
-                    Text(code_output.logs),
-                ]
-            observation = "Execution logs:\n" + code_output.logs
+                logs = code_output.logs
+                value = code_output.output
+                value_text = str(value) if value is not None else None
+                observation = "Execution logs:\n" + logs
+                if value_text is not None:
+                    observation += "Last output from code snippet:\n" + value_text
+                # Screen the combined observation once before any output is published.
+                screened, masking_result = self._screen_execution_output(observation, code_action)
+                trace_output = {"observation": screened} if masking_result is not None else {
+                    "output": value, "logs": logs,
+                }
+                monitoring_manager.set_tool_output(trace_output)
         except Exception as e:
             memory_step.execution_failed = True
             # Guardrail ③ block: end the run with the stashed refusal (no retry loop).
@@ -1894,44 +1898,31 @@ Additional Args:
             level=LogLevel.INFO,
         )
 
-        truncated_output = None
-        if code_output is not None and code_output.output is not None:
-            truncated_output = truncate_content(str(code_output.output))
-            observation += "Last output from code snippet:\n" + str(code_output.output)
-            self.observer.add_message(
-                self.agent_name, ProcessType.EXECUTION_LOGS,
-                "Last output from code snippet:\n" + truncated_output,
-            )
-        memory_step.observations = observation
-
-        if self.stop_event.is_set():
-            raise RunTerminated()
-
-        # Guardrail checkpoint ②: screen tool output; block downgrades to mask
-        # because the tool already ran, then redact before memory.
-        memory_step.observations, masking_result = self._screen_execution_output(memory_step.observations, code_action)
+        memory_step.observations = screened
         if masking_result is not None:
             self._append_verification_feedback(memory_step, masking_result)
-
-        if truncated_output is not None:
-            execution_outputs_console += [
-                Text(
-                    f"Out: {truncated_output}",
-                ),
-            ]
-        self.logger.log(Group(*execution_outputs_console), level=LogLevel.INFO)
-        memory_step.action_output = code_output.output
-        if memory_step.observations != observation:
+            self.observer.add_message(self.agent_name, ProcessType.EXECUTION_LOGS, screened)
+            self.logger.log(Text(truncate_content(screened)), level=LogLevel.INFO)
+            memory_step.action_output = screened if value_text is not None else None
             memory_step.execution_fields = {"OUTPUT": memory_step.observations}
         else:
+            execution_outputs_console = []
+            if logs:
+                self.observer.add_message(self.agent_name, ProcessType.EXECUTION_LOGS, logs)
+                execution_outputs_console.extend([Text("Execution logs:", style="bold"), Text(logs)])
+            if value_text is not None:
+                truncated_output = truncate_content(value_text)
+                self.observer.add_message(
+                    self.agent_name, ProcessType.EXECUTION_LOGS, "Last output from code snippet:\n" + truncated_output,
+                )
+                execution_outputs_console.append(Text(f"Out: {truncated_output}"))
+            self.logger.log(Group(*execution_outputs_console), level=LogLevel.INFO)
+            memory_step.action_output = value
             channel = "STDOUT" if getattr(self.python_executor, "_nexent_backend", None) == "local" else "OUTPUT"
-            fields = {channel: str(code_output.logs)}
-            if code_output.output is not None:
-                value = str(code_output.output)
-                logs = str(code_output.logs)
-                # print adds one terminating newline; preserve actual repeated log lines.
-                if logs not in (value, value + "\n"):
-                    fields["RETURN_VALUE"] = value
+            fields = {channel: logs}
+            # print adds one terminating newline; preserve actual repeated log lines.
+            if value_text is not None and logs not in (value_text, value_text + "\n"):
+                fields["RETURN_VALUE"] = value_text
             memory_step.execution_fields = fields
 
         # v1.4: Plan step state advances entirely via the update_plan_step
@@ -1944,7 +1935,7 @@ Additional Args:
 
         if parent_preparation:
             self._delegation.record_parent_preparation()
-        yield ActionOutput(output=code_output.output, is_final_answer=False)
+        yield ActionOutput(output=memory_step.action_output, is_final_answer=False)
 
     def run(self, task: str, stream: bool = False, reset: bool = True, images: Optional[List[str]] = None,
             additional_args: Optional[Dict] = None, max_steps: Optional[int] = None, return_full_result: bool | None = None):

@@ -119,12 +119,25 @@ def test_authenticated_postgres_pin_persistence(persistence):
     for token in ["Bearer other"]:
         client = TestClient(app, headers={"Authorization": token})
         assert read(client) == []
-    for id in [3, 4, 5, 999]:
+        assert client.put("/api/conversation/3/workbench_pin", json={"pinned": True}).status_code == 404
+    for id in [4, 5, 999]:
         assert first.put(f"/api/conversation/{id}/workbench_pin", json={"pinned": True}).status_code == 404
     assert TestClient(app).get("/api/conversation/workbench_pins").status_code == 401
     assert first.put("/api/conversation/1/workbench_pin", json={"pinned": "true"}).status_code == 422
     assert first.put("/api/conversation/0/workbench_pin", json={"pinned": True}).status_code == 422
     assert read(first) == state
+    with_agent_chat = save(first, 3)
+    assert ids(with_agent_chat) == [3, *ids(state)]
+    assert with_agent_chat[0]["conversation_type"] == "agent_chat"
+    assert with_agent_chat[1:] == state
+    assert read(second) == with_agent_chat
+    assert read(TestClient(app, headers={"Authorization": "Bearer other"})) == []
+    assert save(second, 3, False) == state
+    with Session(engine) as session:
+        agent_chat = session.get(ConversationRecord, 3)
+        assert agent_chat.workbench_pinned_at is None
+        assert agent_chat.conversation_title == "History 3"
+        assert agent_chat.update_time == datetime(2026, 1, 2)
     with Session(engine) as session, session.begin():
         conversation = session.get(ConversationRecord, state[0]["conversation_id"])
         conversation.delete_flag = "Y"

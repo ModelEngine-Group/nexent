@@ -136,3 +136,35 @@ it("saves assignments through the reachable editor and disables readonly tag inp
   expect(screen.getByRole("combobox")).toBeDisabled();
   expect(tagManagementApi.replaceAssignments).toHaveBeenCalledOnce();
 });
+
+it("surfaces the load failure instead of silently disabling save", async () => {
+  const onClose = vi.fn();
+  vi.mocked(tagManagementApi.getAssignments).mockRejectedValue(
+    new Error("Resource not found")
+  );
+  render(
+    <App>
+      <ResourceTagAssignmentModal
+        open
+        resourceType="knowledge_document"
+        resourceId="knowledge_base/missing.pdf"
+        definitions={[]}
+        canEdit
+        provider="local"
+        knowledgeBaseId="kb-index"
+        onClose={onClose}
+      />
+    </App>
+  );
+
+  await waitFor(() =>
+    expect(
+      screen.getByText("tagManagement.error.assignmentsLoadFailed")
+    ).toBeInTheDocument()
+  );
+  expect(screen.getByText("Resource not found")).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "tagManagement.action.save" })
+  ).toBeDisabled();
+  expect(tagManagementApi.replaceAssignments).not.toHaveBeenCalled();
+});

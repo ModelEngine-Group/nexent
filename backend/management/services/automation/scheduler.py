@@ -15,13 +15,13 @@ from contracts.constants.environment import (
     AGENT_AUTOMATION_POLL_INTERVAL_SECONDS,
     AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS,
 )
+from infrastructure.automation_schedule import compute_next_fire_at as compute_next_fire_at
 from management.db.automation import repository as agent_automation_db
 from management.services.agent.runtime_client import _agentos_client
 from management.services.automation.runner import agent_automation_runner
 from nexent.core.concurrency import run_blocking
-from nexent.scheduler import ClaimedJob, ExecutionLease, LeaseScheduler, SchedulerConfig, ScheduleSpec
+from nexent.scheduler import ClaimedJob, ExecutionLease, LeaseScheduler, SchedulerConfig
 from nexent.scheduler import (
-    compute_next_fire_at as compute_sdk_next_fire_at,
     is_valid_cron_expression as validate_sdk_cron_expression,
 )
 
@@ -31,24 +31,6 @@ _MISFIRE_POLICY_SKIP = "SKIP"
 
 def is_valid_cron_expression(expression: str) -> bool:
     return validate_sdk_cron_expression(expression)
-
-
-def compute_next_fire_at(
-    trigger: ScheduleTrigger,
-    after: datetime,
-    fire_count: int,
-) -> datetime | None:
-    spec = ScheduleSpec(
-        mode=trigger.mode,
-        rule_type=trigger.rule_type,
-        timezone=trigger.timezone,
-        start_at=trigger.start_at,
-        end_at=trigger.end_at,
-        cron_expr=trigger.cron_expr,
-        interval_seconds=trigger.interval_seconds,
-        max_fire_count=trigger.max_fire_count,
-    )
-    return compute_sdk_next_fire_at(spec, after, fire_count)
 
 
 def _utcnow() -> datetime:

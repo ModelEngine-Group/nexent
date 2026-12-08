@@ -11,10 +11,10 @@ Nexent 提供两种发现外部 A2A Agent 的方式：**URL 发现** 和 **Nacos
 如果您知道目标 Agent 的 Agent Card 地址，可以使用 URL 发现方式。
 
 <div style="display: flex; justify-content: left;">
-  <img src="./assets/agent-development/a2a-url-discovery.jpg" style="width: 80%; height: auto;" />
+  <img src="./assets/agent-development/a2a-url-discovery.jpg" alt="「A2A Agent 发现」弹窗的「URL 发现」页签" style="width: 80%; height: auto;" />
 </div>
 
-1. 在「协作 Agent」页签下点击「添加外部 Agent」
+1. 在「协作 Agent」配置中点击「A2A发现」，打开「A2A Agent 发现」窗口
 2. 选择「URL 发现」页签
 3. 填写 Agent Card URL，例如：`https://example.com/.well-known/agent.json`
 4. 如果目标 Agent Card 需要认证，在「自定义请求头」中填写 JSON 对象，例如：`{"Authorization": "Bearer <token>"}`
@@ -31,10 +31,10 @@ Nexent 提供两种发现外部 A2A Agent 的方式：**URL 发现** 和 **Nacos
 如果您的 Agent 注册在 Nacos 服务发现平台，可以使用 Nacos 发现方式批量接入。
 
 <div style="display: flex; justify-content: left;">
-  <img src="./assets/agent-development/a2a-nacos-discovery.jpg" style="width: 80%; height: auto;" />
+  <img src="./assets/agent-development/a2a-nacos-discovery.jpg" alt="「A2A Agent 发现」弹窗的「Nacos 发现」页签与连接配置" style="width: 80%; height: auto;" />
 </div>
 
-1. 在「协作 Agent」页签下点击「添加外部 Agent」
+1. 在「协作 Agent」配置中点击「A2A发现」，打开「A2A Agent 发现」窗口
 2. 选择「Nacos 发现」页签
 3. 首次使用时，需要先配置 Nacos 连接信息：
    - **Nacos 服务器地址**：填写 Nacos 服务器地址，如 `http://127.0.0.1:8848`
@@ -53,7 +53,7 @@ Nexent 提供两种发现外部 A2A Agent 的方式：**URL 发现** 和 **Nacos
 在「外部 A2A Agent」列表中，您可以查看和管理所有已发现的外部 Agent：
 
 <div style="display: flex; justify-content: left;">
-  <img src="./assets/agent-development/a2a-discovery-list.jpg" style="width: 80%; height: auto;" />
+  <img src="./assets/agent-development/a2a-discovery-list.jpg" alt="外部 A2A Agent 列表及查看、测试、对话和配置入口" style="width: 80%; height: auto;" />
 </div>
 
 1. **查看 Agent 详情**：点击 Agent 卡片，可以查看其完整信息，包括名称、描述、URL、能力列表等
@@ -81,7 +81,7 @@ Nexent 提供两种发现外部 A2A Agent 的方式：**URL 发现** 和 **Nacos
    > 当前 Nexent 不支持带认证的 Agent，启动 DataAgent 时请勿设置 `auth-token`
 
    <div style="display: flex; justify-content: left;">
-     <img src="./assets/agent-development/dataagent_deploy.png" style="width: 80%; height: auto;" />
+     <img src="./assets/agent-development/dataagent_deploy.png" alt="以 A2A 服务模式启动 DataAgent" style="width: 80%; height: auto;" />
    </div>
 
 2. 在 Nexent 中选择「URL 发现」，填写 `http://<IP>:9999/.well-known/agent-card.json`，点击「发现」

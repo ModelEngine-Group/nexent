@@ -17,6 +17,7 @@ from contracts.errors.exceptions import AppException
 from contracts.agent import AgentRequest
 from contracts.conversation import MessageSource, decode_activity_cursor, encode_activity_cursor
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from infrastructure.rdb import conversation_message_write
 from management.db.conversation import repository as db
 
 
@@ -34,7 +35,7 @@ def session(monkeypatch):
     from test.backend.configuration.helpers import system_config_snapshot
 
     monkeypatch.setattr(
-        db,
+        conversation_message_write,
         "get_config_snapshot",
         lambda: system_config_snapshot(MAX_CONVERSATION_TURNS=100),
     )
@@ -204,6 +205,10 @@ def test_activity_page_uses_time_and_id_boundary_and_last_visible_cursor(session
         assert f"tenant_id = '{ASSET_OWNER_TENANT_ID}'" in literal_sql
         assert "agent_origin = 'SYSTEM'" in literal_sql
         assert "version_no = 0" in literal_sql
+        standalone_filter = "workbench_config IS NULL"
+        assert (standalone_filter in literal_sql) == (conversation_type == "workbench")
+        if conversation_type == "workbench":
+            assert "system_key = 'nl2agent_main'" in literal_sql
         if conversation_type == "agent_chat":
             assert re.search(r"NOT \([\w.]*workbench_config IS NOT NULL OR \(EXISTS", sql)
 

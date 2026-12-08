@@ -384,7 +384,8 @@ def test_inherited_agent_name_does_not_replace_model_or_tool_name():
     assert [node["name"] for node in nodes] == ["Report Agent", "deepseek", "search"]
 
 
-def test_duplicate_large_bodies_compare_full_content_not_preview(tmp_path):
+@pytest.mark.parametrize("defer_previews", [False, True])
+def test_duplicate_large_bodies_compare_full_content_not_preview(tmp_path, defer_previews):
     import json
     import os
 
@@ -402,11 +403,14 @@ def test_duplicate_large_bodies_compare_full_content_not_preview(tmp_path):
     first = span("root", **{"output.value": "a" * 20_000 + "original"})
     repeated = span("root", **{"output.value": "a" * 20_000 + "original"})
     changed = span("root", **{"output.value": "a" * 20_000 + "modified"})
-    assert (
-        len(build_nodes(parsed_requests(first, repeated), conversation_id="1")[0]) == 1
+    nodes, _, _ = build_nodes(
+        parsed_requests(first, repeated), conversation_id="1", defer_previews=defer_previews
     )
+    assert len(nodes) == 1
     with pytest.raises(TrajectoryCorrupt, match="Conflicting duplicate"):
-        build_nodes(parsed_requests(first, changed), conversation_id="1")
+        build_nodes(
+            parsed_requests(first, changed), conversation_id="1", defer_previews=defer_previews
+        )
 
 
 @pytest.mark.parametrize(

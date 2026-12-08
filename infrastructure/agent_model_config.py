@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from contracts.constants.environment import MODEL_RESPONSE_DIAGNOSTIC_CHUNKS
+from contracts.errors.exceptions import RunModelControlsError
 from contracts.model_names import add_repo_to_name, get_model_name_from_config
 from nexent.core.agents.contracts.config import ModelConfig
 from nexent.core.model_service.compatibility.legacy_config import (
@@ -237,3 +238,12 @@ def _resolved_model_config(record, snapshot, cite_name=None, *, extra_body=None)
         capability_profile_version=snapshot.context_configuration.capability_profile_version,
         extra_body=extra_body,
     )
+
+
+def validate_selected_record(record: dict | None) -> dict[str, Any]:
+    """Apply identical preflight policy to records resolved by existing callers."""
+    if not record or record.get("delete_flag") == "Y":
+        raise RunModelControlsError("model_not_available")
+    if record.get("model_type", "llm") not in {"llm", "chat"}:
+        raise RunModelControlsError("model_type_invalid")
+    return record

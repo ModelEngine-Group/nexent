@@ -13,6 +13,17 @@ type QueueCheck = { id: string; text: string };
 type QueueItem = {id: string; contract_hash: string; precondition_items: QueueCheck[]; step_items: QueueCheck[]; assertion_items: QueueCheck[]};
 type EvidenceRow = { id: string; name: string; status: string; observed: string; evidence?: string[] };
 type NetworkEvidence = { time: string; method: string; url: string; status?: number; resource_type: string; failure?: string };
+type AgentRunEvidence = { path: string; status: number; run_id?: string; conversation_id?: string };
+
+const agentRunPaths = new Set([
+  "/api/agent/run",
+  "/api/agent-evaluations/trial-run",
+  "/api/agent/nl2agent/run",
+  "/api/skills/nl2skill/run",
+  "/api/nb/v1/chat/run",
+  "/nb/v1/chat/run",
+]);
+const automationRunPath = /^\/api\/agent\/automations\/(?:[1-9]\d*\/run|runs\/[1-9]\d*\/cancel)$/;
 type EvidenceFile = {
   schema_version: number; case_id: string; contract_hash: string; started_at: string; finished_at: string;
   status: string; preconditions: EvidenceRow[]; steps: EvidenceRow[]; assertions: EvidenceRow[];
@@ -266,6 +277,7 @@ export function journey(caseId: string, body: (context: JourneyContext) => Promi
     const failureJson = join(contract.caseDir, "failure.json");
     const networkJsonl = join(contract.caseDir, "failure-network.jsonl");
     const networkEvidence: NetworkEvidence[] = [];
+    const agentRuns: AgentRunEvidence[] = [];
     const evidence = [`d4/${caseId}/assertions.json`];
     let result: FinalResult = "PASS";
     let reason = "";
@@ -278,6 +290,18 @@ export function journey(caseId: string, body: (context: JourneyContext) => Promi
         time: new Date().toISOString(), method: request.method(), url: safeUrl(response.url()),
         status: response.status(), resource_type: request.resourceType(),
       });
+      const pathname = new URL(response.url()).pathname.replace(/\/$/, "");
+      if (request.method() === "POST" && (agentRunPaths.has(pathname) || automationRunPath.test(pathname))) {
+        const headers = response.headers();
+        const runId = headers.run_id || headers["x-agentos-run-id"];
+        const conversationId = headers.conversation_id;
+        agentRuns.push({
+          path: pathname,
+          status: response.status(),
+          ...(runId && /^(?:debug-)?[0-9a-f]{32}$/.test(runId) ? {run_id: runId} : {}),
+          ...(conversationId && /^[1-9][0-9]{0,9}$/.test(conversationId) ? {conversation_id: conversationId} : {}),
+        });
+      }
       contract.auditHttpResponse(request, response.status(), response.url());
     });
     page.on("requestfailed", (request) => {
@@ -327,6 +351,11 @@ export function journey(caseId: string, body: (context: JourneyContext) => Promi
       }
       atomicJson(failureJson, {schema_version: 1, case_id: caseId, result, reason, occurred_at: new Date().toISOString()});
       contract.finish(result, reason);
+    }
+    if (agentRuns.length) {
+      const runsJson = join(contract.caseDir, "agent-run-ids.json");
+      atomicJson(runsJson, {schema_version: 1, case_id: caseId, runs: agentRuns});
+      evidence.push(relative(required("RESULT_DIR"), runsJson).replaceAll("\\", "/"));
     }
     const recordArgs = ["record", "--queue", required("D4_QUEUE"), "--results", required("D4_RESULTS"), "--result-dir", required("RESULT_DIR"), "--case-id", caseId, "--result", result, "--duration", String((Date.now() - started) / 1000), "--analysis", result === "PASS" ? "fixed Playwright contract completed" : reason];
     if (result !== "PASS") recordArgs.push("--reason", reason || result);

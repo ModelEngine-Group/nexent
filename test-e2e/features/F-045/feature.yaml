@@ -62,8 +62,9 @@ feature:
       configuration locks conflicting card operations but keeps the active editor
       usable; a shared resource opens one editor and confirmation remains a local
       draft until explicit binding. A separate authorized card-scoped request recommends
-      concrete knowledge metadata from selectable catalogs. Local knowledge must match
-      current embedding models; AIDP follows its existing access policy. Suggestions
+      concrete knowledge metadata from selectable catalogs. Local knowledge uses
+      the model bound to each knowledge base. Automatic selection groups by one model per tool,
+      and AIDP follows its existing access policy. Suggestions
       seed local drafts only, saved and user choices take precedence, and resource
       coverage remains independent. Ready requirements stay in their original list
       positions without a separate ready group. Bound resources show checked disabled

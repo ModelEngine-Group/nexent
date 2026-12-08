@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { journey } from "../../infra/automation/d4/runner/journey";
 import {
   baseUrl,
@@ -18,33 +20,32 @@ journey("AGENT-EDITOR-D4-002", async ({ page, contract, expect }) => {
     },
   );
   fixture.rejectNextCreation = true;
-  const name = () =>
-    page.getByPlaceholder(label("agentConfig.createModal.namePlaceholder"));
-  const submit = () =>
-    page.getByRole("dialog").getByRole("button", {
-      name: label("agentConfig.createModal.submit"),
-      exact: true,
-    });
+  const dialog = page.getByRole("dialog", {
+    name: label("chat.agentLanding.createAgent"),
+    exact: true,
+  });
+  const name = dialog.getByPlaceholder(label("agentConfig.createModal.namePlaceholder"));
+  const submit = dialog.locator('form button[type="submit"]');
   await contract.step(steps[0], async () => {
     await page.goto(`${baseUrl}/zh/agents`);
     await page
       .getByRole("button", { name: label("agent.action.create"), exact: true })
       .click();
-    await name().fill("Retained retry name");
-    await submit().click();
+    await name.fill("Retained retry name");
+    await submit.click();
     await expect.poll(() => fixture.creationAttempts.length).toBe(1);
     await expect(
       page
         .locator(".ant-message-notice-title")
         .filter({ hasText: "Controlled creation rejection" }),
     ).toBeVisible();
-    await expect(name()).toHaveValue("Retained retry name");
+    await expect(name).toHaveValue("Retained retry name");
     await expect(page).toHaveURL(/\/zh\/agents$/);
     expect(fixture.successfulCreations).toBe(0);
   });
   await contract.step(steps[1], async () => {
-    await expect(submit()).toBeEnabled();
-    await submit().click();
+    await expect(submit).toBeEnabled();
+    await submit.click();
     await expect(page).toHaveURL(/\/zh\/agents\/42\?onboarding=1$/);
     await expect(page.locator(".agent-creation-guide.ant-tour")).toBeVisible();
     await page.keyboard.press("Escape");

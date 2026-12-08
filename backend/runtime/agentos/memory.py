@@ -24,7 +24,11 @@ from starlette.responses import JSONResponse
 
 from infrastructure.agent_model_config import model_record_revision
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.memory_io import memory_write_deadline, remaining_time, run_memory_io
+from infrastructure.memory_io import (
+    memory_write_deadline,
+    remaining_time,
+    run_memory_io,
+)
 from infrastructure.model_adapter import get_adapter_from_config
 from infrastructure.rdb.memory_store import (
     MemoryStoreConflictError,
@@ -67,10 +71,10 @@ class AgentMemoryStoreService:
         self.model_service = model_service
         self.index_service = index_service
 
-    async def _embed(self, payload, model, actor, deadline):
+    async def embed_text(self, content, model, actor, deadline):
         try:
             result = await self.model_service.invoke(EmbeddingInvocation(
-                model_id=model.model_id, expected_revision=model.revision, input=[payload.content],
+                model_id=model.model_id, expected_revision=model.revision, input=[content],
                 memory_timeout_seconds=max(0.001, remaining_time(deadline) - 0.1),
             ), actor)
             output = result.output
@@ -109,7 +113,10 @@ class AgentMemoryStoreService:
         if payload.embedding is not None and len(payload.embedding) != model.dimension:
             raise MemoryStoreModelError("MEMORY_EMBEDDING_DIMENSION_MISMATCH")
 
-        embedding = payload.embedding if payload.embedding is not None else await self._embed(payload, model, actor, deadline)
+        embedding = (
+            payload.embedding if payload.embedding is not None
+            else await self.embed_text(payload.content, model, actor, deadline)
+        )
         index_name = model.get_index_name()
         memory_id, event = await control("memory-write-record", partial(write_agent_memory, agent_version_no=payload.agent_version_no), *scope, payload.content, index_name, store_deadline=deadline)
         indexed = False

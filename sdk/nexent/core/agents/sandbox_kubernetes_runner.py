@@ -112,10 +112,6 @@ class KubernetesSkillScriptRunner(SandboxSkillScriptRunner):
         host = self._access.stage_skill(local_skill_dir, self._host_workspace, self._invocation)
         return str(self._workspace_mapping.to_container(host))
 
-    def _normalize_staged_shell(self, script):
-        # Runtime preparation already normalized its private staging copy.
-        return None
-
     def _ensure_output_directory(self, output_dir):
         if output_dir != self._workspace_path + '/outputs':
             raise ValueError('Invalid script output directory')

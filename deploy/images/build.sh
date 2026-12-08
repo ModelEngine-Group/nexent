@@ -383,11 +383,13 @@ case "$REGISTRY" in
     PY_MIRROR_ARGS=()
     WEB_MIRROR_ARGS=()
     NPM_MIRROR_ARGS=()
+    TIKTOKEN_HF_ENDPOINT=https://huggingface.co
     ;;
   mainland)
     PY_MIRROR_ARGS=(--build-arg MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple --build-arg APT_MIRROR=tsinghua)
     WEB_MIRROR_ARGS=(--build-arg MIRROR=https://repo.huaweicloud.com/repository/npm/ --build-arg APK_MIRROR=tsinghua)
     NPM_MIRROR_ARGS=(--build-arg NPM_MIRROR=https://repo.huaweicloud.com/repository/npm/)
+    TIKTOKEN_HF_ENDPOINT=https://hf-mirror.com
     ;;
   *)
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
@@ -622,6 +624,7 @@ build_selected_image() {
         add_model_source_contexts model-assets/nltk_data "${role_model_dirs[@]}"
       fi
       build_one "$image_name" "$dockerfile" --target "$role" "${model_contexts[@]}" \
+        --build-arg TIKTOKEN_HF_ENDPOINT="$TIKTOKEN_HF_ENDPOINT" \
         --build-arg MODEL_DEPENDENCY_VARIANT="$DEPENDENCY_VARIANT" "${PY_MIRROR_ARGS[@]}"
       ;;
     ops) build_one "nexent-$1" "$DOCKERFILE_DIR/$1/Dockerfile" "${PY_MIRROR_ARGS[@]}" ;;

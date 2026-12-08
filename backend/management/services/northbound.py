@@ -9,7 +9,6 @@ from http import HTTPStatus
 from os.path import basename
 from typing import Any, Dict, List, Literal, Optional
 
-from anyio import CancelScope
 from fastapi import UploadFile
 from fastapi.responses import StreamingResponse
 
@@ -35,11 +34,6 @@ from contracts.errors.exceptions import (
     RuntimeUpstreamError,
     UnauthorizedError,
 )
-from contracts.object_tickets import InvalidObjectTicket, issue_download_url
-from contracts.runtime_metadata import (
-    runtime_metadata_hash,
-    validate_runtime_metadata,
-)
 from contracts.tool import ToolParamsRequest
 from management.db.conversation.repository import (
     get_conversation_list,
@@ -49,11 +43,9 @@ from management.db.identity.token import log_token_usage
 from contracts.agentos import AgentResume
 from management.db.knowledge_base.repository import get_knowledge_info_by_tenant_id
 from management.services.agent.management import get_agent_by_name_impl
-from management.services.agent.runtime_client import (
-    forward_agent_stop,
-    forward_conversation_resume,
-    forward_northbound_run,
-)
+from management.services.agent.runtime_client import forward_agent_stop, forward_conversation_resume, forward_northbound_run
+from infrastructure.agent_output.northbound import SSE_HEARTBEAT as _SSE_HEARTBEAT
+from infrastructure.agent_output.northbound import announce_chat_creation, finish_chat_response, with_sse_heartbeat
 from management.services.agent.versions import list_published_agents_impl
 from management.services.conversation.service import (
     create_new_conversation,
@@ -75,19 +67,21 @@ from management.services.knowledge_base.scope import (
 )
 from management.services.knowledge_base.service import ElasticSearchService
 from management.services.model.management import list_models_for_tenant
+from management.utils.model_credentials import sanitize_model_credentials
+from contracts.runtime_metadata import (
+    runtime_metadata_hash,
+    validate_runtime_metadata,
+)
 from management.services.model.resolver import get_model_descriptor
 from management.thread_management import config_thread_manager
 from nexent.core.concurrency import ManagedTaskSpec, run_blocking
-from nexent.multi_modal.utils import parse_s3_url
 
-from infrastructure.file_reads import read_attachment_size
-from infrastructure.object_storage.read_access import can_read_object
+from infrastructure.northbound_attachments import normalize_northbound_attachments
 from infrastructure.redis.run_state import runtime_state_service
 
 logger = logging.getLogger("northbound_service")
 
 _SSE_HEARTBEAT_INTERVAL_SECONDS = 30.0
-_SSE_HEARTBEAT = b": keep-alive\n\n"
 
 
 async def search_hybrid_for_northbound(ctx, payload):
@@ -284,105 +278,10 @@ async def upload_files_for_northbound(
     }
 
 
-def _normalize_northbound_attachments(
-    attachments: Optional[List[Any]],
-    user_id: str,
-    tenant_id: str,
-) -> Optional[List[Dict[str, Any]]]:
-    """Convert northbound attachment references into internal minio_files objects.
-
-    Supports two formats:
-    1. List of S3 URL strings (backward compatible): ["s3://nexent/...", "/nexent/...", "attachments/..."]
-    2. List of attachment objects (full metadata): [{"object_name": "...", "name": "...", ...}]
-    """
-    if attachments is None:
-        return None
-    if not isinstance(attachments, list):
-        raise ValueError("attachments must be an array")
-
-    normalized_files: List[Dict[str, Any]] = []
-    for attachment in attachments:
-        # Handle dict format (full attachment object)
-        if isinstance(attachment, dict):
-            # Use the attachment dict directly, just ensure required fields
-            normalized_file = {
-                "object_name": attachment.get("object_name", ""),
-                "name": attachment.get("name", basename(attachment.get("object_name", ""))),
-                "type": attachment.get("type", "file"),
-                "size": attachment.get("size", 0),
-                "url": attachment.get("url", ""),
-                "description": attachment.get("description", ""),
-            }
-            # Add presigned_url if available, or generate one if we have object_name
-            if "presigned_url" in attachment:
-                normalized_file["presigned_url"] = attachment["presigned_url"]
-            elif isinstance(normalized_file["object_name"], str) and can_read_object(
-                normalized_file["object_name"], user_id, tenant_id,
-            ):
-                try:
-                    normalized_file["presigned_url"] = issue_download_url(normalized_file["object_name"])
-                except InvalidObjectTicket:
-                    pass
-            normalized_files.append(normalized_file)
-            continue
-
-        # Handle string format (S3 URL)
-        if not isinstance(attachment, str) or not attachment.strip():
-            raise ValueError("attachments must contain non-empty S3 URLs or object paths")
-
-        attachment_url = attachment.strip()
-
-        # Support multiple URL formats:
-        # 1. s3://nexent/attachments/xxx.md
-        # 2. /nexent/attachments/xxx.md
-        # 3. attachments/xxx.md (relative path)
-        if attachment_url.startswith("s3://"):
-            try:
-                _, object_name = parse_s3_url(attachment_url)
-            except ValueError as exc:
-                raise ValueError(f"Invalid S3 URL format: {attachment_url}") from exc
-            validate_url = attachment_url
-        elif attachment_url.startswith("/nexent/"):
-            object_name = attachment_url[len("/nexent/"):]
-            validate_url = f"s3://nexent/{object_name}"
-        elif attachment_url.startswith("attachments/") or attachment_url.startswith("nexent/"):
-            object_name = attachment_url if attachment_url.startswith("nexent/") else attachment_url
-            validate_url = f"s3://nexent/{object_name}"
-        else:
-            raise ValueError(f"Invalid attachment format: {attachment_url}. Expected s3:// URL, /nexent/ path, or attachments/ path")
-
-        try:
-            validate_urls_access([validate_url], user_id, tenant_id)
-        except PermissionError as exc:
-            detail = str(exc)
-            if "Invalid S3 URL format" in detail:
-                raise ValueError(detail) from exc
-            raise PermissionError(detail) from exc
-
-        # Get file size from MinIO
-        try:
-            file_size = read_attachment_size(object_name)
-        except Exception:
-            file_size = 0
-
-        # Build frontend-compatible minio_files format
-        file_name = basename(object_name.rstrip("/"))
-        normalized_file = {
-            "object_name": object_name,
-            "name": file_name,
-            "type": "file",
-            "size": file_size,
-            # Use relative URL format matching frontend: /nexent/{object_name}
-            "url": f"/nexent/{object_name}",
-            "description": "",
-        }
-        try:
-            normalized_file["presigned_url"] = issue_download_url(object_name)
-        except InvalidObjectTicket:
-            pass
-        normalized_files.append(normalized_file)
-
-    return normalized_files
+def _normalize_northbound_attachments(attachments, user_id, tenant_id):
+    return normalize_northbound_attachments(
+        attachments, user_id, tenant_id, validate_urls_access=validate_urls_access,
+    )
 
 
 # -----------------------------
@@ -493,58 +392,27 @@ def _build_title_update_idempotency_key(tenant_id: str, conversation_id: int, ti
 
 
 async def _with_sse_heartbeat(source):
-    """Send SSE comments while waiting for complete public event chunks."""
-    events = aiter(source)
-    pending = None
-    try:
-        while True:
-            if pending is None:
-                pending = asyncio.ensure_future(anext(events))
-            # A timeout leaves the same upstream read pending.
-            await asyncio.wait((pending,), timeout=_SSE_HEARTBEAT_INTERVAL_SECONDS)
-            if not pending.done():
-                yield _SSE_HEARTBEAT
-                continue
-            chunk = pending.result()
-            pending = None
+    async with aclosing(with_sse_heartbeat(source, interval=_SSE_HEARTBEAT_INTERVAL_SECONDS)) as events:
+        async for chunk in events:
             yield chunk
-    except StopAsyncIteration:
-        return
-    finally:
-        with CancelScope(shield=True):
-            if pending is not None:
-                pending.cancel()
-                await asyncio.gather(pending, return_exceptions=True)
-            close = getattr(events, "aclose", None)
-            if close is not None:
-                await close()
 
 
 def _finish_chat_response(response: StreamingResponse, request_id: str, conversation_id: int) -> StreamingResponse:
-    response.headers["X-Request-Id"] = request_id
-    response.headers["conversation_id"] = str(conversation_id)
-    response.headers["X-Accel-Buffering"] = "no"
-    media_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
-    if response.status_code == HTTPStatus.OK and media_type == "text/event-stream":
-        del response.headers["content-length"]
-        response.body_iterator = _with_sse_heartbeat(response.body_iterator)
-    return response
+    return finish_chat_response(response, request_id, conversation_id, heartbeat=_with_sse_heartbeat)
 
 
-async def start_streaming_chat(
+async def prepare_streaming_chat(
     ctx: NorthboundContext,
     conversation_id: Optional[int],
     agent_name: str,
     query: str,
     attachments: Optional[List[Any]] = None,
     metadata: Optional[Dict[str, Any]] = None,
-    meta_data: Optional[Dict[str, Any]] = None,
     tool_params: Optional[ToolParamsRequest] = None,
     model_id: Optional[int] = None,
     idempotency_key: Optional[str] = None,
-    final_answer_mode: Literal["complete", "delta"] = "complete",
     stream_cursor: bool = False,
-) -> StreamingResponse:
+) -> tuple[AgentRequest, bool, str]:
     new_conversation_data: Optional[Dict[str, Any]] = None
     try:
         if metadata is not None:
@@ -623,6 +491,28 @@ async def start_streaming_chat(
     except Exception as exc:
         raise Exception(f"Failed to start streaming chat for conversation_id {conversation_id}: {exc}") from exc
 
+    return agent_request, new_conversation_data is not None, composed_key
+
+
+async def start_streaming_chat(
+    ctx: NorthboundContext,
+    conversation_id: Optional[int],
+    agent_name: str,
+    query: str,
+    attachments: Optional[List[Any]] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+    meta_data: Optional[Dict[str, Any]] = None,
+    tool_params: Optional[ToolParamsRequest] = None,
+    model_id: Optional[int] = None,
+    idempotency_key: Optional[str] = None,
+    final_answer_mode: Literal["complete", "delta"] = "complete",
+    stream_cursor: bool = False,
+) -> StreamingResponse:
+    agent_request, created, composed_key = await prepare_streaming_chat(
+        ctx, conversation_id, agent_name, query, attachments=attachments, metadata=metadata,
+        tool_params=tool_params, model_id=model_id, idempotency_key=idempotency_key, stream_cursor=stream_cursor,
+    )
+    conversation_id = agent_request.conversation_id
     try:
         response = await forward_northbound_run(
             agent_request, ctx.user_id, ctx.tenant_id, final_answer_mode=final_answer_mode,
@@ -644,16 +534,8 @@ async def start_streaming_chat(
         except Exception as e:
             logger.warning(f"Failed to log token usage: {str(e)}")
 
-    if new_conversation_data is not None and response.status_code < 400:
-        original_body_iterator = response.body_iterator
-
-        async def body_iterator_with_conversation_created():
-            yield ("data: " + json.dumps({"type": "conversation_created", "content": {"conversation_id": conversation_id}}, ensure_ascii=False) + "\n\n").encode("utf-8")
-            async with aclosing(original_body_iterator) as events:
-                async for chunk in events:
-                    yield chunk
-
-        response.body_iterator = body_iterator_with_conversation_created()
+    if created:
+        announce_chat_creation(response, conversation_id)
 
     return _finish_chat_response(response, ctx.request_id, conversation_id)
 
@@ -711,7 +593,7 @@ async def list_conversations(ctx: NorthboundContext) -> Dict[str, Any]:
 async def list_configured_models(ctx: NorthboundContext) -> Dict[str, Any]:
     """List the models configured for the authenticated tenant."""
     models = await list_models_for_tenant(ctx.tenant_id)
-    return {"message": "success", "data": models, "requestId": ctx.request_id}
+    return {"message": "success", "data": sanitize_model_credentials(models), "requestId": ctx.request_id}
 
 
 async def get_conversation_history_internal(ctx: NorthboundContext, conversation_id: int) -> Dict[str, Any]:

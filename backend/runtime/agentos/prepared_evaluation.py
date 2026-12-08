@@ -231,7 +231,7 @@ def _materialize_agent(
     local_tools.update(materialize_local_tools(
         resource, actor, language, allow_scoped_aidp=allow_scoped_aidp or native_knowledge,
         require_scoped_aidp_instance=native_knowledge,
-        allow_workbench_default_aidp=workbench_version is not None,
+        allow_workbench_default_aidp=workbench_version is not None or workbench_debug_run_id is not None,
         workbench_tools=mounted_tools, workbench_lookup=workbench_lookup, workspace_run_id=workspace_run_id,
     ))
     local_tools.update(_materialize_parallel_executor(
@@ -383,7 +383,9 @@ def prepare_run_snapshot(
     root_generation = payload.models.llm.root_generation
     turn_generation = payload.models.llm.turn_generation
     debug = isinstance(payload, PreparedEphemeralRun) and payload.debug is True
-    workbench_debug = debug and root_generation is not None and payload.resource.origin == "SYSTEM"
+    workbench_debug = debug and payload.resource.origin == "SYSTEM" and (
+        payload.workbench_debug is True or root_generation is not None
+    )
     native_run = isinstance(payload, PreparedAgentRun) or debug
     native_knowledge = native_run and payload.native_knowledge is True
     if (
@@ -549,15 +551,19 @@ def release_prepared_run(info: AgentRunInfo, conversation_id: int, user_id: str,
         discard_prepared_workspace(info)
 
 
-async def execute_prepared_evaluation(payload: PreparedEvaluationRun, actor: ServicePrincipal) -> EvaluationAgentResult:
-    run_id = uuid4().hex
+async def execute_prepared_evaluation(
+    payload: PreparedEvaluationRun, actor: ServicePrincipal, *, run_id: str | None = None,
+) -> EvaluationAgentResult:
+    execution_id = run_id or uuid4().hex
     root = asyncio.current_task()
     loop = asyncio.get_running_loop()
     ownership = await reserve_agentos_sandbox(
-        actor.tenant_id, actor.user_id, f"evaluation:{payload.conversation_id or run_id}", run_id, kind="EVALUATION",
+        actor.tenant_id, actor.user_id, f"evaluation:{payload.conversation_id or execution_id}", execution_id, kind="EVALUATION",
         cancel=lambda: loop.call_soon_threadsafe(root.cancel),
     )
-    materialize = partial(prepare_evaluation_run, sandbox_run_id=run_id) if ownership is not None else prepare_evaluation_run
+    materialize = prepare_evaluation_run
+    if ownership is not None or run_id is not None:
+        materialize = partial(prepare_evaluation_run, sandbox_run_id=execution_id)
     info = None
     try:
         info = await load_prepared_run(payload, actor, materialize)

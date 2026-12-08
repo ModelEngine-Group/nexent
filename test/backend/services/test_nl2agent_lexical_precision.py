@@ -2,9 +2,10 @@
 """Relevance gates reject partial lexical matches without curated word lists."""
 
 import pytest
+from infrastructure import nl2agent_resource_ranking as ranking
 
 from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
-from services import nl2agent_resource_flow as flow
+from infrastructure import nl2agent_resource_flow as shared_flow
 from management.services.agent import nl2agent as service
 from management.services.agent.nl2agent_tools import ResourceRequirement
 
@@ -26,7 +27,7 @@ def resource(name, description, **extra):
     ("set inventory", "get_inventory", "Get inventory records."),
 ])
 def test_partial_names_and_wrong_actions_do_not_reach_verification(query, name, description):
-    assert flow._rank("r1", query, [resource(name, description)]) == []
+    assert shared_flow._rank("r1", query, [resource(name, description)]) == []
 
 
 @pytest.mark.parametrize("query,name,description", [
@@ -42,16 +43,16 @@ def test_partial_names_and_wrong_actions_do_not_reach_verification(query, name, 
      "查询特定列车车次在指定区间内的途径车站、到站时间、出发时间及停留时间等详细经停信息。"),
 ])
 def test_complete_capability_and_name_matches_are_recalled(query, name, description):
-    assert [item["candidate_ref"] for item in flow._rank("r1", query, [resource(name, description)])] == ["tool:1"]
+    assert [item["candidate_ref"] for item in shared_flow._rank("r1", query, [resource(name, description)])] == ["tool:1"]
 
 
 def test_interfaces_and_labels_alone_cannot_admit_a_resource():
     row = resource("opaque", "opaque", interfaces=["generate image"], labels=["generate image"])
-    assert flow._rank("r1", "generate image", [row]) == []
+    assert shared_flow._rank("r1", "generate image", [row]) == []
 
 
 def test_ranking_bonuses_cannot_cross_relevance_threshold(mocker):
-    mocker.patch.object(service, "_resource_similarity", return_value=.6)
+    mocker.patch.object(ranking, "_resource_similarity", return_value=.6)
     row = resource("opaque", "send email")
     requirement = ResourceRequirement(requirement_id="r", query="send email")
     plain = service._score_resource_requirement(requirement, {**row, "installed": False, "quality": 0})
@@ -97,7 +98,7 @@ def test_knowledge_capability_queries_recall_native_tool_for_material_requests()
                         descriptions=[tool.description, tool.description_zh])
                for index, tool in enumerate((knowledge_tool_info(), HaotianSearchTool), 1)]
     query = "使用知识库检索工具查询已关联的活动方案、品牌介绍和往期素材"
-    result = flow._rank("r1", query, catalog, search_queries={"zh": "知识库检索", "en": "knowledge base search"})
+    result = shared_flow._rank("r1", query, catalog, search_queries={"zh": "知识库检索", "en": "knowledge base search"})
     assert result[0]["name"] == "knowledge_base_search"
     assert result[0]["retrieval_score"] == 1.0
 
@@ -109,7 +110,7 @@ def test_knowledge_capability_queries_recall_native_tool_for_material_requests()
     (None, None, {"查询活动方案品牌介绍和往期素材"}),
 ])
 def test_prepared_capabilities_replace_runtime_topics_in_recall(mocker, pair, short, expected):
-    score = mocker.patch.object(service, "_score_resource_requirement", return_value=.1)
-    flow._rank("r1", "查询活动方案品牌介绍和往期素材", [resource("opaque", "opaque")],
+    score = mocker.patch.object(shared_flow, "_score_resource_requirement", return_value=.1)
+    shared_flow._rank("r1", "查询活动方案品牌介绍和往期素材", [resource("opaque", "opaque")],
                search_queries=pair, search_query=short)
     assert {call.args[0].query for call in score.call_args_list} == expected

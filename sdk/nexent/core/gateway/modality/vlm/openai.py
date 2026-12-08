@@ -12,6 +12,7 @@ from typing import Any, BinaryIO, Dict, List, Union
 
 from ....models import OpenAIModel
 from nexent.core.concurrency import run_blocking
+from nexent.core.model_errors import model_error_diagnostics
 from nexent.monitor.model_fact import suppress_model_attempts
 
 from ...model_context import VLMContext
@@ -265,8 +266,11 @@ class OpenAIVLMAdapter(VLMAdapter, HttpTransportMixin):
                     stream=False,
                 )
             return True
-        except Exception:
-            logger.exception("VLM connectivity check failed")
+        except Exception as error:
+            logger.error(
+                "VLM connectivity check failed: %s",
+                model_error_diagnostics(error, client=self._model.client),
+            )
             return False
 
     # Adapter contract

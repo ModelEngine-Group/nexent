@@ -159,6 +159,7 @@ feature_overrides:
   SDK-MODEL-TRANSPORT: model
   AUTH-MULTI-ROLE: user_permissions
   AGENT-EDITOR-WORKFLOWS: agent_config
+  AGENT-COLLABORATOR-VERSIONS: agent_config
   AGENT-LIST-VIEWS: agent_repository
   AGENT-PUBLICATION: agent_config
   AGENT-REPO-SORT-MAIN-TAG: agent_repository
@@ -301,7 +302,7 @@ feature_overrides:
   V5-UT-FE-039: runtime
 case_overrides:
   DPR-CHUNK-D3-001: runtime
-
+  AGENT-CORE-WARMUP-D3-001: runtime
   NEXENT-CONFIG-JOBS-D3-001: system
   NEXENT-CONFIG-STATE-D3-001: system
   NEXENT-NORTHBOUND-STATE-D3-001: runtime

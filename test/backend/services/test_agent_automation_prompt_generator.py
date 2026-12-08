@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from infrastructure.automation_prompt_text import _extract_json, _normalize_model_output, _normalize_task_content
 from management.services.automation import prompt as prompt_generator
 from management.services.automation.prompt import (
     AutomationPromptStrategy,
@@ -12,10 +13,7 @@ from management.services.automation.prompt import (
     AutomationTaskContent,
     LLMAutomationPromptStrategy,
     TemplateAutomationPromptStrategy,
-    _extract_json,
     detect_instruction_language,
-    _normalize_model_output,
-    _normalize_task_content,
 )
 
 

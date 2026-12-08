@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateIndex
 
+from infrastructure.rdb import automation_execution, automation_proposal_store
 from management.db.automation import repository as agent_automation_db
 from management.db.models import AgentAutomationProposal, AgentAutomationRun, AgentAutomationTask
 
@@ -89,6 +90,10 @@ def _install_recording_session(monkeypatch, result):
 
     monkeypatch.setattr(agent_automation_db, "get_db_session", fake_get_db_session)
     monkeypatch.setattr(agent_automation_db, "as_dict", lambda value: value)
+    monkeypatch.setattr(automation_execution, "get_db_session", fake_get_db_session)
+    monkeypatch.setattr(automation_execution, "as_dict", lambda value: value)
+    monkeypatch.setattr(automation_proposal_store, "get_db_session", fake_get_db_session)
+    monkeypatch.setattr(automation_proposal_store, "as_dict", lambda value: value)
     return session
 
 
@@ -364,6 +369,30 @@ def test_task_crud_helpers_cover_owner_scoped_success_paths(monkeypatch):
     assert agent_automation_db.soft_delete_task(1, "tenant", "user") is True
     assert agent_automation_db.soft_delete_task_by_conversation(9, "user") == 1
     assert len(session.calls) == 9
+
+
+def test_pause_tasks_by_agent_soft_pauses_active_rows_and_releases_leases(monkeypatch):
+    result = _RecordingResult(rowcount=2)
+    session = _install_recording_session(monkeypatch, result)
+
+    assert agent_automation_db.pause_tasks_by_agent(7, "tenant", "user") == 2
+
+    statement = session.calls[0][0]
+    sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "UPDATE nexent.agent_automation_task_t" in sql
+    assert "status='PAUSED_BY_SYSTEM'" in sql
+    assert "lock_owner=NULL" in sql and "lock_until=NULL" in sql
+    assert "agent_id = 7" in sql and "tenant_id = 'tenant'" in sql
+    assert "delete_flag = 'N'" in sql and "status = 'ACTIVE'" in sql
+    # Records are kept: no delete_flag write and no DELETED status.
+    assert "delete_flag='Y'" not in sql and "'DELETED'" not in sql
+
+
+def test_pause_tasks_by_agent_reports_zero_when_nothing_matches(monkeypatch):
+    result = _RecordingResult(rowcount=0)
+    _install_recording_session(monkeypatch, result)
+
+    assert agent_automation_db.pause_tasks_by_agent(7, "tenant", "user") == 0
 
 
 def test_proposal_crud_helpers_cover_pending_and_accepted_updates(monkeypatch):

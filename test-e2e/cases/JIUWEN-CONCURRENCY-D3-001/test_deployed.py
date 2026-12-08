@@ -18,12 +18,24 @@ def test_deployed_first_attempt_parallel_children():
         pytest.skip("Set NEXENT_JIUWEN_CONCURRENCY_CONFIG to the authorized concurrency fixture file")
     config = json.loads(Path(path).read_text(encoding="utf-8"))
     container = config.pop("container", "nexent-config")
+    runtime_container = config.pop("runtime_container", "nexent-runtime")
+    sandbox = subprocess.run(
+        ["docker", "exec", runtime_container, "sh", "-c",
+         'printf "%s" "${NEXENT_SANDBOX_ENABLED-true}"'],
+        capture_output=True, text=True, encoding="utf-8", timeout=15, check=False,
+    )
+    if sandbox.returncode != 0 or sandbox.stdout.strip().lower() != "true":
+        pytest.skip("This deployed concurrency acceptance requires an enabled Runtime sandbox")
     code = Path(__file__).with_name("deployed_probe.py").read_text(encoding="utf-8")
     result = subprocess.run(
         ["docker", "exec", "-i", "-e", "PYTHONPATH=/opt:/opt/backend", container,
          "/opt/backend/.venv/bin/python", "-", json.dumps(config)],
         input=code, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1000,
     )
+    fault = next((line.split("=", 1)[1] for line in reversed(result.stdout.splitlines())
+                  if line.startswith("CONCURRENCY_PROBE_ERROR=")), None)
+    if fault:
+        pytest.fail("Deployed concurrency probe aborted: " + fault, pytrace=False)
     summaries = [line for line in result.stdout.splitlines() if line.startswith("CONCURRENCY_RESULT=")]
     assert summaries, "Probe did not produce its owned execution and cleanup report"
     report = json.loads(summaries[-1].split("=", 1)[1])

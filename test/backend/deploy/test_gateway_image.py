@@ -96,7 +96,7 @@ def test_compose_gateway_has_no_business_dependencies(filename):
     assert gateway["environment"].get("LOG_BACKUP_COUNT") == "${LOG_BACKUP_COUNT:-30}"
     assert gateway["volumes"] == ["${ROOT_DIR}/logs:/mnt/nexent-data/logs"]
     assert not {"env_file", "user", "command"} & gateway.keys()
-    assert set(gateway["depends_on"]) == {"nexent-management", "nexent-runtime"}
+    assert set(gateway["depends_on"]) == {"nexent-runtime"}
     assert gateway["healthcheck"]["test"] == ["CMD", "python", "-m", "gateway.healthcheck"]
     mcp = compose["services"]["nexent-mcp"]
     assert mcp["environment"]["GATEWAY_AUTH_ENABLED"] == "true"

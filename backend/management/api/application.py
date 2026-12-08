@@ -6,17 +6,25 @@ from contextlib import asynccontextmanager
 from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.constants.environment import (
-    AIDP_API_KEY,
-    AIDP_SERVER_URL,
-    ENABLE_AIDP_KNOWLEDGE,
-    RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+    AIDP_API_KEY, AIDP_SERVER_URL, ENABLE_AIDP_KNOWLEDGE, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
 )
+
+from management.api.northbound_application import northbound_lifespan
+from management.api.identity.gateway_identity import router as gateway_identity_router
+from backend.http.server.app_factory import create_app
+from management.api.agent.agent import agent_config_router as agent_router
+from management.api.agent.conversation_run import router as conversation_run_router
+from management.api.agent.conversation_ingress import router as conversation_ingress_router
+from management.api.agent.northbound_ingress import router as northbound_ingress_router
+from management.api.agent.a2a_ingress import router as a2a_ingress_router
+from management.api.agent.automation_ingress import router as automation_ingress_router
+from management.api.agent.creator_ingress import router as creator_ingress_router
+from management.api.agent.evaluation_trial_ingress import router as evaluation_trial_ingress_router
 from management.api.a2a.a2a_client import router as a2a_client_router
 from management.api.a2a.a2a_server import router as a2a_server_router
-from management.api.agent.agent import agent_config_router as agent_router
 from management.api.agent.agent_repository import agent_repository_router
-from management.api.agent.conversation_run import router as conversation_run_router
 from management.api.agent.creator import router as agent_creator_router
+from management.api.agent.creator_stop_callback import router as creator_stop_callback_router
 from management.api.dev.clock import router as clock_router
 from management.api.agent.nl2agent_callback import router as nl2agent_callback_router
 from management.api.agent.workbench_callback import router as workbench_callback_router
@@ -53,7 +61,6 @@ from management.api.file.knowledge_content import router as knowledge_content_ro
 from management.api.file.storage import router as file_storage_router
 from management.api.identity.api_key import router as api_key_router
 from management.api.identity.cas import router as cas_router
-from management.api.identity.gateway_identity import router as gateway_identity_router
 from management.api.identity.group import router as group_router
 from management.api.identity.invitation import router as invitation_router
 from management.api.identity.oauth import router as oauth_router
@@ -88,7 +95,6 @@ from management.api.model.model_managment import router as model_manager_router
 from management.api.monitoring.monitoring import router as monitoring_router
 from management.api.northbound import a2a_router
 from management.api.northbound import router as northbound_router
-from management.api.northbound_application import northbound_lifespan
 from management.api.notification.notification import router as notification_router
 from management.api.skill.creation import skill_creator_router
 from management.api.skill.skill import router as skill_router
@@ -111,7 +117,6 @@ from nexent.core.concurrency import (
 )
 from management.api.permission.ops_access import router as ops_access_router
 
-from backend.http.server.app_factory import create_app
 
 logger = logging.getLogger("base_app")
 
@@ -184,7 +189,6 @@ async def _watch_creator_execution_leases():
 @asynccontextmanager
 async def config_lifespan(_app):
     from contracts.constants.environment import NEXENT_RECOVERY_MODE
-    from management.services.agent.prepared_turn import prepared_turn_lifespan
     from management.services.file.cleanse_lifespan import cleanse_lifespan
     from management.services.knowledge_base.ingestion_dispatch import ingestion_lifespan
     from management.services.knowledge_base.summary_dispatch import summary_lifespan
@@ -204,7 +208,7 @@ async def config_lifespan(_app):
             dreaming_started = True
             await start_dreaming_scheduler()
             async with (
-                automation_lifespan(), prepared_turn_lifespan(), cleanse_lifespan(_app),
+                automation_lifespan(), cleanse_lifespan(_app),
                 ingestion_lifespan(_app), summary_lifespan(_app),
             ):
                 if NEXENT_RECOVERY_MODE == "fixed_replicas":
@@ -254,7 +258,14 @@ app.include_router(model_manager_router)
 app.include_router(config_sync_router)
 app.include_router(agent_router)
 app.include_router(agent_creator_router)
+app.include_router(creator_stop_callback_router)
 app.include_router(conversation_run_router)
+app.include_router(conversation_ingress_router)
+app.include_router(northbound_ingress_router)
+app.include_router(a2a_ingress_router)
+app.include_router(automation_ingress_router)
+app.include_router(creator_ingress_router)
+app.include_router(evaluation_trial_ingress_router)
 app.include_router(agent_automation_router)
 app.include_router(automation_callback_router)
 app.include_router(nl2agent_callback_router)

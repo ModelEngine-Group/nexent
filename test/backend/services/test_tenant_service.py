@@ -27,14 +27,23 @@ patch('nexent.storage.minio_config.MinIOStorageConfig.validate',
 patch('infrastructure.object_storage.client.MinioClient',
       return_value=minio_client_mock).start()
 
-from contracts.errors.exceptions import ForbiddenError, NotFoundException, TenantResourceLimitError, ValidationError
+from contracts.errors.exceptions import (
+    ForbiddenError,
+    NotFoundException,
+    RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError,
+    TenantResourceLimitError,
+    ValidationError,
+)
 from management.services.permission.identity.tenants import (
+    _delete_skills_for_tenant,
     get_tenant_info,
     get_tenant_info_for_user,
     get_tenants_paginated,
     get_tenants_paginated_for_user,
     create_tenant,
     update_tenant_info,
+    update_tenant_info_for_user,
     delete_tenant,
     check_tenant_name_exists
 )
@@ -88,14 +97,18 @@ def service_mocks():
             patch('management.services.permission.identity.tenants.insert_config') as mock_insert_config, \
             patch('management.services.permission.identity.tenants.create_tenant_with_default_group') as mock_create_tenant_with_default_group, \
             patch('management.services.permission.identity.tenants.update_config_by_tenant_config_id') as mock_update_config, \
-            patch('management.services.permission.identity.tenants.get_all_tenant_ids') as mock_get_all_tenant_ids:
+            patch('management.services.permission.identity.tenants.get_all_tenant_ids') as mock_get_all_tenant_ids, \
+            patch('management.services.permission.identity.tenants.tenant_exists', return_value=True) as mock_tenant_exists, \
+            patch('management.services.permission.identity.tenants.get_existing_tenant_ids', side_effect=lambda ids: list(ids)) as mock_get_existing_tenant_ids:
 
         yield {
             'get_single_config_info': mock_get_single_config,
             'insert_config': mock_insert_config,
             'create_tenant_with_default_group': mock_create_tenant_with_default_group,
             'update_config_by_tenant_config_id': mock_update_config,
-            'get_all_tenant_ids': mock_get_all_tenant_ids
+            'get_all_tenant_ids': mock_get_all_tenant_ids,
+            'tenant_exists': mock_tenant_exists,
+            'get_existing_tenant_ids': mock_get_existing_tenant_ids
         }
 
 
@@ -140,29 +153,26 @@ class TestGetTenantInfo:
         service_mocks['insert_config'].assert_not_called()
 
     def test_get_tenant_info_name_not_found(self, service_mocks):
-        """Test get_tenant_info when tenant name is not found - should auto-create config"""
+        """A missing name row yields an empty name; the read stays side-effect free."""
         # Setup
         tenant_id = "test_tenant_id"
 
         # Mock config functions
         service_mocks['get_single_config_info'].side_effect = [
-            {},                    # TENANT_NAME first check (not found)
-            {},                    # TENANT_NAME check in _ensure_tenant_name_config (double-check)
-            {"config_value": "Unnamed Tenant", "tenant_config_id": 1},  # TENANT_NAME after auto-create
+            {},                    # TENANT_NAME (not found)
             {"config_value": "group-123"}  # DEFAULT_GROUP_ID
         ]
-        service_mocks['insert_config'].return_value = True
 
         # Execute
         result = get_tenant_info(tenant_id)
 
-        # Assert - should return tenant info with auto-created default name
+        # Assert - empty name, no write-back (read path must stay read-only)
         assert result["tenant_id"] == tenant_id
-        assert result["tenant_name"] == "Unnamed Tenant"
+        assert result["tenant_name"] == ""
         assert result["default_group_id"] == "group-123"
 
-        # Verify insert_config was called to create the missing config
-        service_mocks['insert_config'].assert_called_once()
+        # Verify no config is auto-created on read
+        service_mocks['insert_config'].assert_not_called()
 
     def test_get_tenant_info_with_empty_group_id(self, service_mocks):
         """Test get_tenant_info when default group ID is empty"""
@@ -198,33 +208,58 @@ class TestGetTenantInfo:
             get_tenant_info(tenant_id)
 
     def test_get_tenant_info_both_configs_none(self, service_mocks):
-        """Test get_tenant_info when both configs return None - should auto-create name config"""
+        """A missing name row yields an empty name; the read stays side-effect free."""
         # Setup
         tenant_id = "test_tenant_id"
 
         # Mock config functions:
         # 1st call: TENANT_NAME not found (None)
-        # 2nd call: TENANT_NAME check in _ensure_tenant_name_config (None - double-check)
-        # 3rd call: after insert, re-fetch returns the created config
-        # 4th call: DEFAULT_GROUP_ID returns None
+        # 2nd call: DEFAULT_GROUP_ID returns None
         service_mocks['get_single_config_info'].side_effect = [
-            None,                    # TENANT_NAME first check (None)
-            None,                    # TENANT_NAME check in _ensure_tenant_name_config
-            {"config_value": "Unnamed Tenant", "tenant_config_id": 1},  # TENANT_NAME after auto-create
+            None,                    # TENANT_NAME (None)
             None                     # DEFAULT_GROUP_ID (None)
         ]
-        service_mocks['insert_config'].return_value = True
 
         # Execute
         result = get_tenant_info(tenant_id)
 
-        # Assert - should return tenant info with auto-created default name and empty group_id
+        # Assert - empty name and group, no write-back on read
         assert result["tenant_id"] == tenant_id
-        assert result["tenant_name"] == "Unnamed Tenant"
+        assert result["tenant_name"] == ""
         assert result["default_group_id"] == ""
 
-        # Verify insert_config was called to create the missing config
-        service_mocks['insert_config'].assert_called_once()
+        # Verify no config is auto-created on read
+        service_mocks['insert_config'].assert_not_called()
+
+    def test_get_tenant_info_missing_identity_raises_not_found(self, service_mocks):
+        """A deleted tenant (identity row gone) must not be resurrected on read.
+
+        Regression for the API-024 product defect: get_tenant_info used to
+        auto-backfill the missing TENANT_NAME config of a deleted tenant and
+        returned 200 with a placeholder "Unnamed Tenant" name.
+        """
+        service_mocks['tenant_exists'].return_value = False
+
+        with pytest.raises(NotFoundException, match="does not exist"):
+            get_tenant_info("deleted_tenant")
+
+        # The resurrection path must not run: no name config is read or inserted.
+        service_mocks['get_single_config_info'].assert_not_called()
+        service_mocks['insert_config'].assert_not_called()
+
+    def test_get_tenant_info_verified_exists_skips_identity_query(self, service_mocks):
+        """Listing paths pass verified_exists to avoid re-checking batched ids."""
+        tenant_id = "test_tenant_id"
+        service_mocks['get_single_config_info'].side_effect = [
+            {"config_value": "Test Tenant"},
+            {"config_value": "group-1"},
+        ]
+
+        result = get_tenant_info(tenant_id, verified_exists=True)
+
+        assert result["tenant_name"] == "Test Tenant"
+        # The per-id existence lookup is skipped entirely.
+        service_mocks['tenant_exists'].assert_not_called()
 
 
 class TestGetTenantsPaginated:
@@ -255,6 +290,30 @@ class TestGetTenantsPaginated:
             assert len(result["data"]) == 3
             assert result["data"] == tenant_infos
 
+    def test_get_tenants_paginated_excludes_tenants_without_identity_row(self, service_mocks):
+        """Ghost ids (identity row gone) are filtered via one batched query, not per-id lookups."""
+        service_mocks['get_all_tenant_ids'].return_value = ["tenant1", "ghost", "tenant2"]
+        service_mocks['get_existing_tenant_ids'].side_effect = \
+            lambda ids: [tid for tid in ids if tid != "ghost"]
+
+        with patch('management.services.permission.identity.tenants.get_tenant_info', side_effect=[
+            {"tenant_id": "tenant1", "tenant_name": "Tenant 1", "default_group_id": "g1"},
+            {"tenant_id": "tenant2", "tenant_name": "Tenant 2", "default_group_id": "g2"},
+        ]) as mock_get_info:
+            result = get_tenants_paginated(page=1, page_size=20)
+
+        assert [t["tenant_id"] for t in result["data"]] == ["tenant1", "tenant2"]
+        assert result["total"] == 2
+        assert result["total_pages"] == 1
+        # One batched existence query replaces per-id lookups.
+        service_mocks['get_existing_tenant_ids'].assert_called_once()
+        service_mocks['tenant_exists'].assert_not_called()
+        # The page loop skips the per-id re-check via verified_exists.
+        assert all(
+            kwargs.get("verified_exists") is True
+            for _, kwargs in mock_get_info.call_args_list
+        )
+
     def test_get_tenants_paginated_excludes_virtual_tenants(self, service_mocks):
         """Virtual/system tenants must not appear in admin tenant listings."""
         from contracts.constants.constants import ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID
@@ -282,7 +341,7 @@ class TestGetTenantsPaginated:
         tenant_ids = ["tenant1", "tenant2", "tenant3"]
 
         # Mock get_tenant_info to return tenant info for all, but with missing configs for tenant3
-        def mock_get_tenant_info(tenant_id):
+        def mock_get_tenant_info(tenant_id, **kwargs):
             if tenant_id == "tenant3":
                 # Simulate missing name config - returns empty name
                 return {
@@ -346,7 +405,7 @@ class TestGetTenantsPaginated:
         tenant_ids = ["tenant1", "tenant2", "tenant3", "tenant4", "tenant5"]
 
         # Create a function that returns tenant info based on tenant_id
-        def mock_get_tenant_info(tenant_id):
+        def mock_get_tenant_info(tenant_id, **kwargs):
             idx = int(tenant_id.replace("tenant", ""))
             return {"tenant_id": tenant_id, "tenant_name": f"Tenant {idx}", "default_group_id": f"group{idx}"}
 
@@ -372,7 +431,7 @@ class TestGetTenantsPaginated:
         tenant_ids = ["tenant1", "tenant2", "tenant3", "tenant4", "tenant5"]
 
         # Create a function that returns tenant info based on tenant_id
-        def mock_get_tenant_info(tenant_id):
+        def mock_get_tenant_info(tenant_id, **kwargs):
             idx = int(tenant_id.replace("tenant", ""))
             return {"tenant_id": tenant_id, "tenant_name": f"Tenant {idx}", "default_group_id": f"group{idx}"}
 
@@ -543,37 +602,30 @@ class TestUpdateTenantInfo:
             assert result["tenant_name"] == new_tenant_name
 
     def test_update_tenant_info_tenant_not_found(self, service_mocks):
-        """Test update_tenant_info when tenant doesn't exist - should auto-create config"""
+        """A missing identity row must fail before any write.
+
+        Regression for the deleted-tenant rename path: without the identity
+        precondition, update_tenant_info inserted the TENANT_NAME row first
+        and only the trailing read raised 404, leaving a ghost row behind.
+        """
         # Setup
         tenant_id = "nonexistent_tenant"
         new_tenant_name = "Updated Name"
         user_id = "updater_user"
 
-        # Mock get_single_config_info to return empty dict on first call (TENANT_NAME not found),
-        # then return the newly created config after auto-creation
-        service_mocks['get_single_config_info'].side_effect = [
-            {},  # First check - not found
-            {"config_value": new_tenant_name, "tenant_config_id": 1}  # After auto-create
-        ]
-        service_mocks['insert_config'].return_value = True
+        # No live TENANT_ID identity row: the tenant was never created or
+        # was already deleted.
+        service_mocks['tenant_exists'].return_value = False
 
-        # Mock get_tenant_info to return updated info
-        with patch('management.services.permission.identity.tenants.get_tenant_info') as mock_get_tenant_info:
-            mock_get_tenant_info.return_value = {
-                "tenant_id": tenant_id,
-                "tenant_name": new_tenant_name,
-                "default_group_id": "group-123"
-            }
+        # Execute & Assert: reject before any write so a deleted tenant
+        # cannot be renamed (and resurrected) through the update path.
+        with pytest.raises(NotFoundException, match="does not exist"):
+            update_tenant_info(tenant_id, new_tenant_name, user_id)
 
-            # Execute - should NOT raise NotFoundException, instead auto-create config
-            result = update_tenant_info(tenant_id, new_tenant_name, user_id)
-
-            # Assert - update should succeed by auto-creating the config
-            assert result["tenant_id"] == tenant_id
-            assert result["tenant_name"] == new_tenant_name
-
-            # Verify insert_config was called to create the missing config
-            service_mocks['insert_config'].assert_called_once()
+        # No name row may be inserted or updated for the missing tenant.
+        service_mocks['get_single_config_info'].assert_not_called()
+        service_mocks['insert_config'].assert_not_called()
+        service_mocks['update_config_by_tenant_config_id'].assert_not_called()
 
     def test_update_tenant_info_empty_name(self, service_mocks):
         """Test update_tenant_info with empty name"""
@@ -644,6 +696,118 @@ class TestUpdateTenantInfo:
             mock_check.assert_called_once_with(new_tenant_name.strip(), exclude_tenant_id=tenant_id)
 
 
+class TestUpdateTenantInfoForUser:
+    """Authorization wrapper for tenant rename (regression: cross-tenant IDOR).
+
+    The API used to call update_tenant_info with no requester role or tenant,
+    so any authenticated user could rename any tenant. The wrapper must allow
+    SU any tenant, ADMIN only its own tenant, and reject everything else
+    before any write happens.
+    """
+
+    @pytest.mark.parametrize("role", ["SU", ("SU",)])
+    def test_su_can_update_any_tenant(self, role):
+        with patch(
+            "management.services.permission.identity.tenants.update_tenant_info",
+            return_value={"tenant_id": "tenant-2", "tenant_name": "New Name"},
+        ) as mock_update:
+            result = update_tenant_info_for_user(
+                "tenant-2",
+                "New Name",
+                requester_tenant_id="tenant-1",
+                requester_role=role,
+                updated_by="user-1",
+            )
+
+        assert result == {"tenant_id": "tenant-2", "tenant_name": "New Name"}
+        mock_update.assert_called_once_with(
+            tenant_id="tenant-2", tenant_name="New Name", updated_by="user-1"
+        )
+
+    @pytest.mark.parametrize("role", ["ADMIN", ("ADMIN",), ("ADMIN", "DEV")])
+    def test_admin_can_update_own_tenant(self, role):
+        with patch(
+            "management.services.permission.identity.tenants.update_tenant_info",
+            return_value={"tenant_id": "tenant-1"},
+        ) as mock_update:
+            result = update_tenant_info_for_user(
+                "tenant-1",
+                "New Name",
+                requester_tenant_id="tenant-1",
+                requester_role=role,
+                updated_by="user-1",
+            )
+
+        assert result == {"tenant_id": "tenant-1"}
+        mock_update.assert_called_once_with(
+            tenant_id="tenant-1", tenant_name="New Name", updated_by="user-1"
+        )
+
+    def test_admin_cannot_update_other_tenant(self):
+        with patch(
+            "management.services.permission.identity.tenants.update_tenant_info"
+        ) as mock_update:
+            with pytest.raises(ForbiddenError, match="Not authorized to update this tenant"):
+                update_tenant_info_for_user(
+                    "tenant-2",
+                    "Hijacked",
+                    requester_tenant_id="tenant-1",
+                    requester_role="ADMIN",
+                    updated_by="user-1",
+                )
+
+        # The rejection must happen before any rename write.
+        mock_update.assert_not_called()
+
+    @pytest.mark.parametrize("role", ["USER", "DEV", "OPS", ("USER",)])
+    def test_other_roles_cannot_update_even_own_tenant(self, role):
+        with patch(
+            "management.services.permission.identity.tenants.update_tenant_info"
+        ) as mock_update:
+            with pytest.raises(ForbiddenError, match="Not authorized to update this tenant"):
+                update_tenant_info_for_user(
+                    "tenant-1",
+                    "New Name",
+                    requester_tenant_id="tenant-1",
+                    requester_role=role,
+                    updated_by="user-1",
+                )
+
+        mock_update.assert_not_called()
+
+    @pytest.mark.parametrize("role", [None, "", "UNKNOWN", ("ADMIN", "SU")])
+    def test_malformed_or_mixed_roles_fail_closed(self, role):
+        with patch(
+            "management.services.permission.identity.tenants.update_tenant_info"
+        ) as mock_update:
+            with pytest.raises(ForbiddenError):
+                update_tenant_info_for_user(
+                    "tenant-1",
+                    "New Name",
+                    requester_tenant_id="tenant-1",
+                    requester_role=role,
+                    updated_by="user-1",
+                )
+
+        mock_update.assert_not_called()
+
+    def test_missing_tenant_still_raises_not_found_for_su(self, service_mocks):
+        """Authorization must not bypass the identity-row precondition."""
+        service_mocks['tenant_exists'].return_value = False
+
+        with pytest.raises(NotFoundException, match="does not exist"):
+            update_tenant_info_for_user(
+                "deleted_tenant",
+                "New Name",
+                requester_tenant_id="tenant-1",
+                requester_role="SU",
+                updated_by="user-1",
+            )
+
+        service_mocks['insert_config'].assert_not_called()
+        service_mocks['update_config_by_tenant_config_id'].assert_not_called()
+
+
 class TestDeleteTenant:
     """Test cases for delete_tenant function"""
 
@@ -656,8 +820,19 @@ class TestDeleteTenant:
                      new_callable=AsyncMock)
         return mocker.patch("management.services.permission.identity.tenants.soft_delete_users_by_tenant_id", return_value=True)
 
+    @pytest.fixture(autouse=True)
+    def tenant_existence(self, mocker):
+        return mocker.patch("management.services.permission.identity.tenants.tenant_exists", return_value=True)
+
+    @pytest.fixture(autouse=True)
+    def skill_cleanup(self, mocker):
+        return mocker.patch(
+            "management.services.permission.identity.tenants._delete_skills_for_tenant",
+            new_callable=AsyncMock,
+        )
+
     @pytest.mark.asyncio
-    async def test_delete_tenant_success(self):
+    async def test_delete_tenant_success(self, skill_cleanup):
         """Test successfully deleting a tenant and all associated resources"""
         # Setup
         tenant_id = "test_tenant"
@@ -714,19 +889,70 @@ class TestDeleteTenant:
             # Verify configs deletion was called
             mock_delete_config.assert_called()
 
+            # Verify skill cleanup is actually awaited (regression: the call
+            # used to miss `await`, silently skipping skill cascade deletion)
+            skill_cleanup.assert_awaited_once_with(tenant_id, deleted_by)
+
     @pytest.mark.asyncio
-    async def test_delete_tenant_not_found(self):
-        """Test delete_tenant when tenant doesn't exist"""
+    async def test_delete_tenant_not_found(self, tenant_existence):
+        """Test delete_tenant when the tenant identity row does not exist.
+
+        A stale name-only config row (ghost left by the old read-backfill bug)
+        must not make the tenant deletable.
+        """
         # Setup
-        tenant_id = "nonexistent_tenant"
+        tenant_id = "ghost_tenant"
         deleted_by = "admin_user"
 
-        # Mock get_single_config_info to return None (tenant not found)
-        with patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config:
-            mock_get_config.return_value = None
+        tenant_existence.return_value = False
 
-        # Execute & Assert
+        # Mock get_single_config_info to return a name row on purpose: identity
+        # absence must win over a leftover TENANT_NAME row.
+        with patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config, \
+                patch('management.services.permission.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
+
+            mock_get_config.return_value = {"tenant_config_id": 1, "config_value": "Ghost Tenant"}
+
+            # Execute & Assert
             with pytest.raises(NotFoundException, match="does not exist"):
+                await delete_tenant(tenant_id, deleted_by)
+
+            # The ghost name-only row is purged so the id stops resurfacing.
+            mock_delete_config.assert_called_once_with(1)
+
+    @pytest.mark.asyncio
+    async def test_delete_tenant_not_found_without_ghost_rows(self):
+        """No leftover name rows: 404 without any purge writes."""
+        tenant_id = "clean_missing_tenant"
+        deleted_by = "admin_user"
+
+        with patch('management.services.permission.identity.tenants.tenant_exists', return_value=False), \
+                patch('management.services.permission.identity.tenants.get_single_config_info', return_value={}) as mock_get_config, \
+                patch('management.services.permission.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
+
+            with pytest.raises(NotFoundException, match="does not exist"):
+                await delete_tenant(tenant_id, deleted_by)
+
+            mock_get_config.assert_called_once()
+            mock_delete_config.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("runtime_error", [
+        RuntimeServiceUnavailableError("Runtime service is unavailable"),
+        RuntimeServiceTimeoutError("Runtime service timed out"),
+    ])
+    async def test_delete_tenant_runtime_unavailable_passthrough(self, runtime_error):
+        """Runtime availability failures surface unmapped instead of a misleading ValidationError."""
+        # Setup
+        tenant_id = "test_tenant"
+        deleted_by = "admin_user"
+
+        with patch('management.services.permission.identity.tenants.deactivate_tenant_models', side_effect=runtime_error), \
+             patch('management.services.permission.identity.tenants.get_users_by_tenant_id') as mock_get_users:
+            mock_get_users.return_value = {"users": [], "total": 0}
+
+            # Execute & Assert
+            with pytest.raises(type(runtime_error)):
                 await delete_tenant(tenant_id, deleted_by)
 
     @pytest.mark.asyncio
@@ -1150,3 +1376,60 @@ class TestCheckTenantNameExists:
 
             # Assert
             assert result is False
+
+
+@pytest.mark.asyncio
+async def test_delete_skills_for_tenant_listing_failure_isolated():
+    """A skill listing failure only skips per-skill cleanup; nothing is raised.
+
+    Regression for the review finding: after the missing `await` was fixed,
+    an unguarded list_skills() failure could abort the whole cascade and
+    leave a partially deleted tenant behind.
+    """
+    tenant_id = "test_tenant"
+
+    with patch('management.services.permission.identity.tenants.skill_db') as mock_skill_db, \
+            patch('management.services.permission.identity.tenants.CONTAINER_SKILLS_PATH', ""):
+        mock_skill_db.list_skills.side_effect = Exception("skill listing failed")
+
+        # Must not raise; the failure only skips per-skill soft-deletion.
+        await _delete_skills_for_tenant(tenant_id, "system")
+
+        mock_skill_db.delete_skill_instances_by_tenant.assert_called_once_with(
+            tenant_id, "system")
+        mock_skill_db.delete_skill.assert_not_called()
+
+
+class TestDeleteTenantRuntimeTransport:
+    """Runtime transport failures abort before the local cascade and propagate unwrapped."""
+
+    @pytest.mark.parametrize("error", [
+        RuntimeServiceUnavailableError("Runtime service is unavailable"),
+        RuntimeServiceTimeoutError("AgentOS request timed out"),
+    ])
+    async def test_runtime_transport_error_propagates_without_local_cascade(self, error):
+        with patch(
+            'management.services.permission.identity.tenants.tenant_exists',
+            return_value=True,
+        ), patch(
+            'management.services.permission.identity.tenants.deactivate_tenant_models',
+            side_effect=error,
+        ) as mock_deactivate, patch(
+            'management.services.permission.identity.tenants.get_users_by_tenant_id',
+        ) as mock_users:
+            with pytest.raises(type(error)):
+                await delete_tenant("tenant-1", deleted_by="user-1")
+            mock_deactivate.assert_awaited_once()
+            # The local cascade must not start when Runtime cannot confirm model cleanup.
+            mock_users.assert_not_called()
+
+    async def test_unexpected_error_still_wraps_as_validation_error(self):
+        with patch(
+            'management.services.permission.identity.tenants.tenant_exists',
+            return_value=True,
+        ), patch(
+            'management.services.permission.identity.tenants.deactivate_tenant_models',
+            side_effect=RuntimeError("database down"),
+        ):
+            with pytest.raises(ValidationError):
+                await delete_tenant("tenant-1", deleted_by="user-1")

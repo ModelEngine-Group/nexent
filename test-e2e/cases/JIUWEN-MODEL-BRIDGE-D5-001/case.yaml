@@ -26,9 +26,9 @@ case:
   - order: 1
     action: Inject the listed failure or cancellation while consuming the actual runtime
       stream.
-    expected: Persistently invalid JSON fails after at most one explicit argument
-      correction with zero tool effects; incomplete/ambiguous blocks, unknown finish
-      and interrupted streams fail without logical retry.
+    expected: Invalid JSON may receive one argument correction. Eligible incomplete streams and invalid text blocks may
+      receive one response correction. Only a valid replacement may complete. Persistent failure, unauthorized responses
+      and unknown finish reasons report failure without incomplete tool effects.
   - order: 2
     action: Inject the listed failure or cancellation while consuming the actual runtime
       stream.
@@ -37,9 +37,8 @@ case:
       tools. Identical repeated usage is accepted once; conflicting usage is rejected
       by the decoder UT.
   expected_results:
-  - Persistently invalid JSON fails after at most one explicit argument correction
-    with zero tool effects; incomplete/ambiguous blocks, unknown finish and interrupted
-    streams fail without logical retry.
+  - A persistent broken stream or invalid JSON fails without tool effects after one correction. Corrected text may
+    complete only after a valid response. Unknown finish reasons and authentication errors fail on the first request.
   - Visible text survives interruption; cancellation closes the response; pre-visible
     transient recovery is bounded by ModelService and does not replay tools. Identical
     repeated usage is accepted once; conflicting usage is rejected by the decoder
@@ -73,7 +72,7 @@ case:
   metrics:
   - Tool effects, physical HTTP attempts, preserved partial content and response closure.
   thresholds:
-  - Zero effects for invalid/incomplete calls; no retries after visible failure or
-    cancellation; at most three physical attempts.
+  - Zero effects for rejected calls. At most one bridge correction for each covered failure scenario, no retry after
+    cancellation, and at most three ModelService attempts for transient exhaustion.
   recovery_expectations:
   - Subsequent isolated run works and resources are closed.

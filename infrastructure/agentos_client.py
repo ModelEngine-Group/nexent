@@ -18,11 +18,16 @@ from contracts.agentos import (
     AgentResume,
     AgentRunLookup,
     AgentRunReference,
-    AgentRunState,
     AgentStop,
-    AgentToolResult,
-    CompatibilityStop,
     DebugRunReference,
+    AgentRunState,
+    AgentToolResult,
+    CompatibilityConversationRun,
+    CompatibilityStop,
+    CreatorRunStop,
+    CreatorRunStopResult,
+    CursorlessConversationResume,
+    DebugConversationIngress,
     EvaluationAgentResult,
     ManagementOperation,
     MemoryOperation,
@@ -34,11 +39,23 @@ from contracts.agentos import (
     ModelResult,
     PreparedAgentCreatorRun,
     PreparedAgentRun,
+    PreparedConversationIngress,
     PreparedEphemeralRun,
     PreparedEvaluationRun,
     PreparedSkillCreatorRun,
     RunSpecModel,
     RuntimeRecoveryStatus,
+    WorkbenchDebugSkillLookup,
+)
+from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundPreparedChat
+from contracts.northbound_a2a import NorthboundA2AResult, NorthboundA2ATask
+from contracts.creator_ingress import CreatorPromptAction, CreatorPromptActionResult
+from contracts.automation_ingress import (
+    AutomationCancellationResult,
+    AutomationManualAdmission,
+    AutomationManualCompletion,
+    AutomationManualPreparation,
+    AutomationRunCancellation,
 )
 from contracts.agentos_knowledge import (
     FileCleanseReleased,
@@ -84,7 +101,7 @@ from contracts.knowledge_sources import KnowledgeSourcesResult
 from nexent.monitor import get_monitoring_manager
 from pydantic import ValidationError
 from starlette.background import BackgroundTask
-from starlette.responses import StreamingResponse
+from starlette.responses import Response, StreamingResponse
 
 from infrastructure.agentos_identity import (
     AgentOSIdentityError,
@@ -299,6 +316,108 @@ class AgentOSClient:
         headers.update({"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
         return f"{self.runtime_url}/api{operation.value}", body, headers
 
+    async def stop_creator_run(
+        self, payload: CreatorRunStop, user_id: str, tenant_id: str,
+    ) -> CreatorRunStopResult:
+        result = await self._post_json(ManagementOperation.CREATOR_RUN_STOP, payload, user_id, tenant_id)
+        return self._validate_result(CreatorRunStopResult, result)
+
+    async def prepare_conversation_ingress(
+        self, payload: CompatibilityConversationRun, user_id: str, tenant_id: str,
+    ) -> PreparedConversationIngress | Response:
+        response = await self._post_response(
+            ManagementOperation.PREPARE_CONVERSATION, payload, user_id, tenant_id, _MODEL_TIMEOUT,
+        )
+        if response.status_code == 202:
+            return Response(content=response.content, status_code=202, headers=_response_headers(response.headers))
+        return self._validate_result(PreparedConversationIngress, self._json_object(response))
+
+    async def confirm_conversation_ingress(
+        self, payload: AgentRunReference, user_id: str, tenant_id: str,
+    ) -> AgentRunReference:
+        result = await self._post_json(ManagementOperation.CONFIRM_CONVERSATION, payload, user_id, tenant_id)
+        return self._validate_result(AgentRunReference, result)
+
+    async def project_conversation_ingress(
+        self, payload: AgentRunReference, user_id: str, tenant_id: str,
+    ) -> None:
+        await self._post_json(ManagementOperation.PROJECT_CONVERSATION, payload, user_id, tenant_id, _MODEL_TIMEOUT)
+
+    async def resolve_cursorless_conversation(
+        self, payload: AgentLegacyResume, user_id: str, tenant_id: str,
+    ) -> CursorlessConversationResume:
+        result = await self._post_json(ManagementOperation.RESOLVE_CURSORLESS_CONVERSATION, payload, user_id, tenant_id)
+        return self._validate_result(CursorlessConversationResume, result)
+
+    async def reject_conversation_ingress(
+        self, payload: AgentRunReference, user_id: str, tenant_id: str,
+    ) -> None:
+        await self._post_json(ManagementOperation.REJECT_CONVERSATION, payload, user_id, tenant_id)
+
+    async def prepare_debug_conversation(
+        self, payload: CompatibilityConversationRun, user_id: str, tenant_id: str,
+    ) -> DebugConversationIngress:
+        result = await self._post_json(ManagementOperation.PREPARE_DEBUG_CONVERSATION, payload, user_id, tenant_id, _MODEL_TIMEOUT)
+        return self._validate_result(DebugConversationIngress, result)
+
+    async def release_debug_conversation(
+        self, payload: WorkbenchDebugSkillLookup, user_id: str, tenant_id: str,
+    ) -> None:
+        await self._post_json(ManagementOperation.RELEASE_DEBUG_CONVERSATION, payload, user_id, tenant_id)
+
+    async def prepare_northbound_chat(
+        self, payload: NorthboundChatPreparation, user_id: str, tenant_id: str,
+    ) -> NorthboundPreparedChat | Response:
+        response = await self._post_response(
+            ManagementOperation.PREPARE_NORTHBOUND_CHAT, payload, user_id, tenant_id, _MODEL_TIMEOUT,
+        )
+        if response.status_code == 202:
+            return Response(content=response.content, status_code=202, headers=_response_headers(response.headers))
+        return self._validate_result(NorthboundPreparedChat, self._json_object(response))
+
+    async def authorize_northbound_replay(self, user_id: str, tenant_id: str) -> None:
+        await self._post_json(ManagementOperation.NORTHBOUND_CHAT_RATE, RunSpecModel(), user_id, tenant_id)
+
+    async def record_northbound_chat(
+        self, payload: NorthboundChatAudit, user_id: str, tenant_id: str,
+    ) -> None:
+        await self._post_json(ManagementOperation.NORTHBOUND_CHAT_AUDIT, payload, user_id, tenant_id)
+
+    async def lookup_northbound_stop(
+        self, payload: CompatibilityStop, user_id: str, tenant_id: str,
+    ) -> AgentActiveRun:
+        result = await self._post_json(ManagementOperation.LOOKUP_NORTHBOUND_STOP, payload, user_id, tenant_id)
+        return self._validate_result(AgentActiveRun, result)
+
+    async def reconcile_northbound_stop(
+        self, payload: AgentRunReference, user_id: str, tenant_id: str,
+    ) -> AgentActiveRun:
+        result = await self._post_json(ManagementOperation.RECONCILE_NORTHBOUND_STOP, payload, user_id, tenant_id)
+        return self._validate_result(AgentActiveRun, result)
+
+    async def get_northbound_a2a_task(self, payload: NorthboundA2ATask, user_id: str, tenant_id: str) -> dict:
+        return await self._post_json(ManagementOperation.GET_NORTHBOUND_A2A_TASK, payload, user_id, tenant_id)
+
+    async def project_northbound_a2a(self, payload: NorthboundA2AResult, user_id: str, tenant_id: str) -> None:
+        await self._post_json(ManagementOperation.PROJECT_NORTHBOUND_A2A, payload, user_id, tenant_id)
+
+    async def cancel_automation_run(
+        self, payload: AutomationRunCancellation, user_id: str, tenant_id: str,
+    ) -> AutomationCancellationResult:
+        result = await self._post_json(ManagementOperation.CANCEL_AUTOMATION_RUN, payload, user_id, tenant_id)
+        return self._validate_result(AutomationCancellationResult, result)
+
+    async def prepare_automation_run(
+        self, payload: AutomationManualPreparation, user_id: str, tenant_id: str,
+    ) -> AutomationManualAdmission:
+        result = await self._post_json(ManagementOperation.PREPARE_AUTOMATION_RUN, payload, user_id, tenant_id, _STREAM_TIMEOUT)
+        return self._validate_result(AutomationManualAdmission, result)
+
+    async def complete_automation_run(
+        self, payload: AutomationManualCompletion, user_id: str, tenant_id: str,
+    ) -> dict:
+        return await self._post_json(ManagementOperation.COMPLETE_AUTOMATION_RUN, payload, user_id, tenant_id, _STREAM_TIMEOUT)
+
     async def start_prepared_run(self, payload: PreparedAgentRun, user_id: str, tenant_id: str) -> AgentRunReference:
         result = await self._post_json(AgentOperation.RUN, payload, user_id, tenant_id)
         return self._validate_result(AgentRunReference, result)
@@ -313,6 +432,15 @@ class AgentOSClient:
         self, payload: PreparedEphemeralRun | PreparedSkillCreatorRun | PreparedAgentCreatorRun, user_id: str, tenant_id: str,
     ) -> StreamingResponse:
         return await self._open_stream(AgentOperation.RUN_EPHEMERAL, payload, user_id, tenant_id)
+
+    async def apply_creator_prompt(
+        self, payload: CreatorPromptAction, user_id: str, tenant_id: str,
+    ) -> CreatorPromptActionResult:
+        result = await self._post_json(AgentOperation.APPLY_CREATOR_PROMPT, payload, user_id, tenant_id)
+        try:
+            return CreatorPromptActionResult.model_validate(result)
+        except ValidationError as exc:
+            raise RuntimeServiceUnavailableError("Invalid Creator prompt action response") from exc
 
     async def resume(self, request: AgentResume, user_id: str, tenant_id: str) -> StreamingResponse:
         return await self._open_stream(AgentOperation.RESUME, request, user_id, tenant_id)
@@ -460,6 +588,10 @@ class AgentOSClient:
             raise RuntimeServiceUnavailableError("Invalid AgentOS response") from exc
 
     async def _post_json(self, operation, payload, user_id, tenant_id, timeout=_REQUEST_TIMEOUT):
+        response = await self._post_response(operation, payload, user_id, tenant_id, timeout)
+        return self._json_object(response)
+
+    async def _post_response(self, operation, payload, user_id, tenant_id, timeout):
         url, body, headers = self._request(operation, payload, user_id, tenant_id)
         try:
             async with self.create_client(headers=headers, timeout=timeout, follow_redirects=False) as client:
@@ -473,6 +605,10 @@ class AgentOSClient:
             raise RuntimeUpstreamError(
                 status_code=response.status_code, content=response.content, headers=_response_headers(response.headers),
             )
+        return response
+
+    @staticmethod
+    def _json_object(response):
         try:
             payload = response.json()
         except ValueError as exc:

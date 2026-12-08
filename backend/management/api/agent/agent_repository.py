@@ -28,6 +28,7 @@ from fastapi import (
 from management.services.monitor.audit import record_security_event
 from management.services.permission.identity.session import (
     get_current_user_context,
+    get_current_user_info,
     get_current_user_id,
 )
 from management.services.repository.agent.listing import (
@@ -408,14 +409,16 @@ async def create_agent_repository_listing_api(
 @agent_repository_router.get("/{agent_repository_id}/import_precheck")
 async def check_repository_import_precheck_api(
     agent_repository_id: int,
+    http_request: Request,
     authorization: str = Header(None),
 ):
     """Precheck import dependencies for a shared marketplace listing."""
     try:
-        _, tenant_id = get_current_user_id(authorization)
+        _, tenant_id, language = get_current_user_info(authorization, http_request)
         result = check_repository_import_precheck_impl(
             agent_repository_id=agent_repository_id,
             tenant_id=tenant_id,
+            language=language,
         )
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
     except UnauthorizedError as e:
@@ -435,7 +438,7 @@ async def import_agent_from_repository_api(
 ):
     """Import an agent tree from a marketplace repository listing into the current tenant."""
     try:
-        user_id, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id, language = get_current_user_info(authorization, http_request)
         skill_resolutions = None
         model_ids = None
         embedding_model_ids = None
@@ -463,6 +466,7 @@ async def import_agent_from_repository_api(
             knowledge_base_resolutions=knowledge_base_resolutions,
             user_id=user_id,
             return_root_id=True,
+            language=language,
         )
         record_security_event(
             "agent_repository_import",

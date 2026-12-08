@@ -12,6 +12,7 @@ beforeEach(() => {
   vi.mocked(previewWorkbenchAgent).mockResolvedValue({
     agent_id: 8,
     version_no: 3,
+    display_name: "Published Agent",
     knowledge: {},
     default_skill_mounts: [
       { skill_id: 1, config_values: { region: "published" } },
@@ -37,11 +38,32 @@ it("UT-FE-WB-032 restores canonical declarations and display names without defau
   });
   expect(previewWorkbenchAgent).toHaveBeenCalledExactlyOnceWith(8, 3);
   expect(fetchSkillById).toHaveBeenCalledExactlyOnceWith(2);
-  expect(result).toEqual({ config, version: 7, skillNames: { 2: "Selected" } });
+  expect(result).toEqual({
+    config,
+    version: 7,
+    agentNames: { "8:3": "Published Agent" },
+    skillNames: { 2: "Selected" },
+  });
   expect(result.config.skill_mounts).not.toContainEqual({
     skill_id: 1,
     config_values: { region: "published" },
   });
+});
+
+it("restores the mount when an older preview omits the display name", async () => {
+  vi.mocked(previewWorkbenchAgent).mockResolvedValueOnce({
+    agent_id: 8,
+    version_no: 3,
+    knowledge: {},
+    default_skill_mounts: [],
+  });
+  const config = {
+    ...initialWorkbenchState.config,
+    agent_mounts: [{ agent_id: 8, version_no: 3 }],
+  };
+  const restored = await resolveRestoredWorkbench({ workbench_config: config });
+  expect(restored.agentNames).toEqual({});
+  expect(restored.config.agent_mounts).toEqual(config.agent_mounts);
 });
 it("does not silently import an ordinary Agent conversation into Workbench", async () => {
   await expect(resolveRestoredWorkbench({ agent_id: 8 })).rejects.toThrow(

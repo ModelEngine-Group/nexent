@@ -12,6 +12,9 @@ journey("JIUWEN-CLARIFICATION-D4-001", async ({ page, contract, expect }) => {
   const base = process.env.NEXENT_BASE_URL || "http://127.0.0.1:3000";
   const container = config.container || "nexent-management";
   const expectedCore: "jiuwen" | "smolagents" = config.core ?? "jiuwen";
+  if (process.env.NEXENT_CASE_DEPLOYMENT_PROFILE === "jiuwen" && expectedCore !== "jiuwen") {
+    throw new Error("The managed Jiuwen profile requires the native clarification fixture (core: jiuwen)");
+  }
   const target =
     "/tmp/nexent_hitl_" + randomUUID().replaceAll("-", "").slice(0, 12);
   const privateState = join(contract.caseDir, "private-state.json");
@@ -90,7 +93,7 @@ journey("JIUWEN-CLARIFICATION-D4-001", async ({ page, contract, expect }) => {
       docker(
         "exec",
         container,
-        "python",
+        "/opt/backend/.venv/bin/python",
         "-c",
         `from pathlib import Path;Path('${target}.py').unlink(missing_ok=True)`,
       );
@@ -338,14 +341,15 @@ journey("JIUWEN-CLARIFICATION-D4-001", async ({ page, contract, expect }) => {
       const hint = question.title + " " + question.id;
       const time = /时间|几点|时辰|time/i.test(hint);
       if (question.type === "text") {
-        let value =
-          "公历1998年6月15日，上午9点30分，性别女，出生地杭州，目前单身。";
-        const date = /日期|年月|生日|date|birthdate/i.test(hint),
-          sex = /性别|gender|sex/i.test(hint);
-        if (date && !time && !sex) value = "公历1998年6月15日";
-        else if (time && !date && !sex) value = "上午9点30分（09:30）";
-        else if (sex && !date && !time) value = "女";
-        else if (/出生地|地点|城市|place|city/i.test(hint)) value = "杭州";
+        const facts = [
+          { requested: /日期|年月|生日|date|birthdate/i.test(hint), answer: "公历1998年6月15日" },
+          { requested: time, answer: "上午9点30分（09:30）" },
+          { requested: /性别|gender|sex/i.test(hint), answer: "女" },
+          { requested: /出生地|地点|城市|place|city/i.test(hint), answer: "杭州" },
+        ].filter(({ requested }) => requested);
+        const value = facts.length === 1
+          ? facts[0].answer
+          : "公历1998年6月15日，上午9点30分，性别女，出生地杭州，目前单身。";
         submitted[question.id] = value;
         await card()
           .getByRole("textbox", { name: question.title, exact: true })
@@ -377,9 +381,14 @@ journey("JIUWEN-CLARIFICATION-D4-001", async ({ page, contract, expect }) => {
       .getByRole("button", { name: /提交并继续|Submit and continue/ })
       .click();
     const response = await promise;
-    expect(
-      response.request().postDataJSON().clarification_response.unit_index,
-    ).toBe(first.forms[0].unit_index);
+    const submission = response.request().postDataJSON().clarification_response;
+    expect(submission.unit_index).toBe(first.forms[0].unit_index);
+    for (const question of form.questions.filter(({ type }: { type: string }) => type === "text")) {
+      expect(submission.answers).toContainEqual(expect.objectContaining({
+        questionId: question.id,
+        value: submitted[question.id],
+      }));
+    }
     secondWire = await events(response);
     expect(
       secondWire.filter((event) => event.type === "human_interaction"),

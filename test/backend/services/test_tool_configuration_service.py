@@ -4052,7 +4052,7 @@ class TestGetLocalToolsDescriptionZhCoverage:
 class TestGetLocalToolsClassesDirect:
     """Tests for get_local_tools_classes function directly."""
 
-    @patch_import_context('management.services.tool.catalog.importlib.import_module')
+    @patch_import_context('infrastructure.local_tool_catalog.importlib.import_module')
     def test_get_local_tools_classes_returns_classes(self, mock_import):
         """Test that get_local_tools_classes returns a list of classes."""
         # Create mock tool classes

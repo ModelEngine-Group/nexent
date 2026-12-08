@@ -873,6 +873,23 @@ class TestUpdateSkillEndpoint:
 class TestDeleteSkillEndpoint:
     """Test DELETE /skills/{skill_name} endpoint."""
 
+    def test_delete_skill_maps_authorization_denial_to_403(self, mocker):
+        mocker.patch.object(skill_app, "get_current_user_id", return_value=("viewer", "tenant123"))
+        service = mocker.patch.object(skill_app, "SkillService").return_value
+        service.delete_skill.side_effect = skill_app.ForbiddenError("Not authorized to delete this skill")
+        audit = mocker.patch.object(skill_app, "record_security_event")
+        app = FastAPI()
+        app.include_router(skill_app.router)
+
+        response = TestClient(app).delete(
+            "/skills/protected-skill", headers={"Authorization": "Bearer test-session"}
+        )
+
+        assert response.status_code == 403
+        assert response.json()["detail"] == "Not authorized to delete this skill"
+        service.delete_skill.assert_called_once_with("protected-skill", tenant_id="tenant123", user_id="viewer")
+        audit.assert_not_called()
+
     def test_delete_skill_success(self, mocker):
         """Test successful skill deletion."""
         with patch('management.api.skill.skill.SkillService') as mock_service_class:

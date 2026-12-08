@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 import { useMemo, useState } from "react";
 import {
@@ -45,6 +47,7 @@ import { searchAgentInfo } from "@/services/agentConfigService";
 import { useAgentStore } from "@/stores/agentStore"
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import log from "@/lib/logger";
+import { formatAgentVersion } from "@/lib/agentVersionLabel";
 import { message } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import AgentVersionCompareModal from "./AgentVersionCompareModal";
@@ -130,6 +133,7 @@ export function VersionCardItem({
 }) {
   // Calculate isCurrentVersion based on version.version_no and currentVersionNo
   const isCurrentVersion = currentVersionNo === version.version_no;
+  const versionLabel = formatAgentVersion(version.version_no, version.version_name);
   const statusConfig = getStatusConfig(isCurrentVersion);
   const { t } = useTranslation("common");
 
@@ -293,6 +297,21 @@ export function VersionCardItem({
         setDeleteModalOpen(false);
         invalidateAgentVersionList?.();
         queryClient.invalidateQueries({ queryKey: ["agents"] });
+      } else if (result.errorCode === "agent_version_in_use") {
+        const references = result.references?.map((reference) => {
+          const label =
+            reference.version_no === 0
+              ? t("agent.version.draftVersion")
+              : formatAgentVersion(reference.version_no);
+          return `${reference.display_name || `#${reference.agent_id}`} ${label}`;
+        });
+        message.error(
+          references?.length
+            ? t("agent.collaborative.version.inUseBy", {
+                references: references.join(", "),
+              })
+            : t("agent.collaborative.version.inUse")
+        );
       } else {
         message.error(result.message || t("agent.version.deleteError"));
       }
@@ -347,10 +366,10 @@ export function VersionCardItem({
             className="flex-1 min-w-0"
           >
             <Flex align="center" gap={8}>
-              <Text strong className="text-base">
-                {version.version_name || `V${version.version_no}`}
+              <Text strong className="min-w-0 text-base [overflow-wrap:anywhere]">
+                {versionLabel}
               </Text>
-              <Tag color={statusConfig.color} className="m-0">
+              <Tag color={statusConfig.color} className="m-0 shrink-0">
                 {t(statusConfig.labelKey)}
               </Tag>
             </Flex>
@@ -576,7 +595,7 @@ export function VersionCardItem({
           </div>
           <div>
             <div className="font-medium mb-2">
-              {t("agent.version.deleteConfirmContent", { versionName: version.version_name || `V${version.version_no}` })}
+              {t("agent.version.deleteConfirmContent", { versionName: versionLabel })}
             </div>
             <div className="text-sm text-gray-500">
               {t("agent.version.deleteWarning")}
@@ -597,8 +616,10 @@ export function VersionCardItem({
           release_note: version.release_note,
         }}
         onUpdated={() => {
-          // Refresh version list using the proper invalidate function
           invalidateAgentVersionList();
+          void queryClient.invalidateQueries({
+            queryKey: ["agentVersionDetail", agentId, version.version_no],
+          });
         }}
       />
     </div>

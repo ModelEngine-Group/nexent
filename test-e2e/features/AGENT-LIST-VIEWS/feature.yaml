@@ -68,6 +68,9 @@ feature:
   - rule_id: AGENT-LIST-RULE-013
     description: An empty Agent list keeps file import available alongside creation.
       The Agent Repository also exposes the same import wizard to users with access to Agent configuration.
+  - rule_id: AGENT-LIST-RULE-014
+    description: Cards show up to three distinct assigned tag labels and indicate additional tags.
+      Returning to the Agent list after saving tag assignments refreshes the list data.
   required_test_stages:
   - D1
   - D4

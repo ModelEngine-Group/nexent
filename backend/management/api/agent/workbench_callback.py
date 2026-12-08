@@ -6,9 +6,9 @@ from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.agentos import ManagementOperation, WorkbenchDebugSkillLookup, WorkbenchSkillLookup, WorkbenchSkillMounts
+from infrastructure.rdb.workbench_mounts import read_workbench_skill_mounts
+from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, read_workbench_debug_grant
 from management.api.agentos_request import read_agentos_callback
-from management.db.conversation.prepared_turn import read_workbench_skill_mounts
-from management.services.agent.workbench_debug_grant import WorkbenchDebugGrantUnavailable, read_workbench_debug_grant
 from nexent.core.concurrency import run_blocking
 
 router = APIRouter()

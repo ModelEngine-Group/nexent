@@ -5,21 +5,25 @@ import re
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
 from contracts.agent import AgentRequest
 from contracts.agentos import (
     EVENT_ID_PATTERN, IDEMPOTENCY_KEY_PATTERN, RUN_ID_PATTERN, AgentResume, AgentStop, CompatibilityConversationRun,
 )
+from contracts.errors.codes import ErrorCode
+from contracts.errors.domain import domain_error_body
 from contracts.errors.exceptions import (
-    ForbiddenError, RunModelControlsError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError,
-    RuntimeUpstreamError, UnauthorizedError, ValidationError,
+    AgentNotFoundError, AppException, ForbiddenError, RunModelControlsError, RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError, RuntimeUpstreamError, SnapshotCompilationError, UnauthorizedError,
+    UnknownMCPArgumentOverrideError, ValidationError,
 )
 from management.services.agent.runtime_client import (
     forward_active_run, forward_conversation_resume, forward_conversation_run, forward_debug_stop, forward_scoped_stop,
 )
 from management.services.permission.identity.session import get_current_user_id
-from management.utils.request_context import get_user_language
+from management.utils.request_context import get_request_id, get_user_language
 
 router = APIRouter(prefix="/agent")
 
@@ -59,13 +63,34 @@ async def run_conversation(
             idempotency_key=idempotency_key,
         )
         return await forward_conversation_run(payload, user_id, tenant_id)
+    except AgentNotFoundError as exc:
+        body = domain_error_body(exc, get_request_id(request))
+        return JSONResponse(status_code=404, content=body)
+    except SnapshotCompilationError as exc:
+        # An override outside the bound MCP tool declaration is a client input
+        # mistake (400). Configuration-class compilation failures
+        # (contract/unresolved) mean the pinned agent snapshot no longer
+        # matches the live tenant resource registrations (e.g. duplicate MCP
+        # servers); surface them as an actionable 409. Infrastructure-class
+        # failures (dependency_io/compiler) keep the 500 path.
+        if isinstance(exc.__cause__, UnknownMCPArgumentOverrideError):
+            raise HTTPException(status_code=400, detail=str(exc.__cause__)) from exc
+        if exc.category in ("contract", "unresolved"):
+            raise AppException(
+                ErrorCode.AGENTSPACE_AGENT_SNAPSHOT_CONFLICT,
+                details={
+                    "stage": exc.stage,
+                    "category": exc.category,
+                    "cause": exc.error_type,
+                },
+            ) from exc
+        raise
     except UnauthorizedError as exc:
         raise HTTPException(status_code=401, detail="Unauthorized") from exc
     except ForbiddenError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except RunModelControlsError as exc:
-        status = {"model_not_available": 404, "model_unavailable": 409, "model_type_invalid": 400}.get(exc.code, 422)
-        raise HTTPException(status_code=status, detail=exc.to_detail()) from exc
+        raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeServiceTimeoutError as exc:

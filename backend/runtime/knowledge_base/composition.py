@@ -41,20 +41,28 @@ def knowledge_jobs(actor, grant, *, context):
         yield KnowledgeJobs(records, authorize=authorized)
 
 
-def default_service():
+def management_knowledge_client():
+    """Use the signed AgentOS transport for Management-owned resources."""
     import httpx
+
     from contracts.constants import environment
+
+    from infrastructure.agentos_client import AgentOSClient
+
+    return AgentOSClient(
+        environment.MANAGEMENT_AGENTOS_URL,
+        lambda **kwargs: httpx.AsyncClient(trust_env=False, **kwargs),
+    )
+
+
+def default_service():
     from runtime.knowledge_base.service import KnowledgeService
     from runtime.model.service import ModelService
 
-    from infrastructure.agentos_client import AgentOSClient
     from infrastructure.model_adapter import get_adapter_from_config
     from infrastructure.rdb.model_invocation import read_invocation_model
 
     return KnowledgeService(
-        AgentOSClient(
-            environment.MANAGEMENT_AGENTOS_URL,
-            lambda **kwargs: httpx.AsyncClient(trust_env=False, **kwargs),
-        ),
+        management_knowledge_client(),
         ModelService(read_invocation_model, get_adapter_from_config),
     )

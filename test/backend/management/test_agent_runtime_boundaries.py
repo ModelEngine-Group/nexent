@@ -311,14 +311,18 @@ def test_factory_owns_local_observer_and_stop_event(monkeypatch):
 
 
 def test_assistant_projection_is_a_separate_responsibility():
-    path = ROOT / "backend/management/services/agent/persistence.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    functions = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
-    assert "canonicalize_assistant_units" in functions
-    execution = (ROOT / "backend/management/services/agent/prepared_projection.py").read_text(
-        encoding="utf-8"
+    shared = ROOT / "infrastructure/agent_output/prepared_projection.py"
+    tree = ast.parse(shared.read_text(encoding="utf-8"))
+    assert not any(
+        node.module and node.module.startswith(("management", "runtime"))
+        for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
     )
-    assert "canonicalize_assistant_units(" in execution
+    assert any(
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "canonicalize_assistant_units"
+        for node in ast.walk(tree)
+    )
+    execution = (ROOT / "backend/management/services/agent/prepared_projection.py").read_text(encoding="utf-8")
+    assert "read_assistant_projection(" in execution
     assert "persist_prepared_assistant_projection" in execution
 
 
@@ -346,9 +350,13 @@ with patch("nexent.core.nlp.stopwords.load_stopwords"):
     assert completed.returncode == 0, completed.stderr
 
 
-def test_runtime_sources_do_not_import_management():
+def test_runtime_sources_do_not_depend_on_management():
     for path in (ROOT / "backend/runtime").rglob("*.py"):
-        tree = ast.parse(path.read_bytes(), filename=str(path))
+        source = path.read_bytes()
+        if path.relative_to(ROOT).as_posix() != "backend/runtime/knowledge_base/composition.py":
+            assert b"MANAGEMENT_AGENTOS_URL" not in source, path
+        assert b"http://nexent-management" not in source and b"http://nexent-config" not in source, path
+        tree = ast.parse(source, filename=str(path))
         for node in ast.walk(tree):
             modules = ([node.module or ""] if isinstance(node, ast.ImportFrom) else
                        [alias.name for alias in node.names] if isinstance(node, ast.Import) else [])
@@ -367,6 +375,8 @@ def test_runtime_sources_do_not_import_management():
 def test_runtime_app_serves_liveness_without_management_source(
     tmp_path, provider, telemetry, historical_reads, trajectory_enabled,
 ):
+    if trajectory_enabled and not hasattr(os, "O_DIRECTORY"):
+        pytest.skip("Local trajectory storage requires POSIX directory file descriptors")
     script = """
 import asyncio, importlib.abc, sys
 from unittest.mock import patch
@@ -380,7 +390,7 @@ with patch("nexent.core.nlp.stopwords.load_stopwords"):
     from runtime.api.application import app, local_trajectory_processor
 assert (local_trajectory_processor is not None) == (sys.argv[1] == "True")
 assert not any("/compat/" in getattr(route, "path", "") for route in app.routes)
-assert not {"/agent/run", "/agent/stop/{run_id}"} & {getattr(route, "path", "") for route in app.routes}
+assert {"/agent/run", "/agent/stop/{run_id}"} <= app.openapi()["paths"].keys()
 async def verify():
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://runtime") as client:
         result=await client.get("/health/live")

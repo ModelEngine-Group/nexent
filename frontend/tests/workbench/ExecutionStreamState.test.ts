@@ -2,9 +2,11 @@
 
 import { expect, it, vi } from "vitest";
 import { ReadableStream } from "node:stream/web";
+import i18next from "i18next";
 import type { ChatModelRunOptions } from "@assistant-ui/react";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import { RemoteConversationHistoryAdapter } from "@/app/newchat/adapter/conversation-thread-list-adapter";
+import zh from "../../public/locales/zh/common.json";
 
 const api = vi.hoisted(() => ({ runAgent: vi.fn(), stop: vi.fn() }));
 vi.mock("@/services/conversationService", () => ({
@@ -34,13 +36,18 @@ function options(
   } as unknown as ChatModelRunOptions;
 }
 
-async function collectResults(events: object[], runOptions = options()) {
+async function collectResults(
+  events: object[],
+  runOptions = options(),
+  terminateLastEvent = true
+) {
   api.runAgent.mockResolvedValueOnce(
     new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(
           new TextEncoder().encode(
-            events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("")
+            events.map((e) => `data: ${JSON.stringify(e)}`).join("\n\n") +
+              (terminateLastEvent ? "\n\n" : "")
           )
         );
         c.close();
@@ -163,6 +170,103 @@ it("does not convert a recoverable warning into failure", async () => {
     { status: "completed" },
   ]);
   expect(result.status).toMatchObject({ type: "complete" });
+});
+
+const stepLimitPayload = JSON.stringify({
+  completedSteps: 1,
+  maxSteps: 1,
+  message: "",
+});
+
+async function withChineseStepLimitMessages(test: () => Promise<void>) {
+  const i18n = await i18next.createInstance().init({
+    lng: "zh",
+    resources: { zh: { translation: zh } },
+  });
+  const translation = vi.spyOn(i18next, "t").mockImplementation(i18n);
+  try {
+    await test();
+  } finally {
+    translation.mockRestore();
+  }
+}
+
+it("shows a localized step limit warning and preserves the following summary", async () => {
+  await withChineseStepLimitMessages(async () => {
+    const results = await collectResults([
+      { type: "max_steps_reached", content: stepLimitPayload },
+      { type: "final_answer", content: "Summary of completed work" },
+      { status: "completed" },
+    ]);
+    const warning = {
+      type: "text",
+      text: "已达到最大步数限制（1 步）。",
+      isWarning: true,
+    };
+    expect(results[0]?.content).toContainEqual(expect.objectContaining(warning));
+    expect(results.at(-1)?.content).toContainEqual(expect.objectContaining(warning));
+    expect(results.at(-1)?.content).toContainEqual(
+      expect.objectContaining({ type: "text", text: "Summary of completed work" })
+    );
+    expect(results.at(-1)?.status).toMatchObject({ type: "complete" });
+    expect(JSON.stringify(results)).not.toContain("completedSteps");
+  });
+});
+
+it("uses a generic warning for malformed step limit data in the buffered stream tail", async () => {
+  await withChineseStepLimitMessages(async () => {
+    const results = await collectResults(
+      [{ type: "max_steps_reached", content: '{"completedSteps":' }],
+      options(),
+      false
+    );
+    expect(results.at(-1)?.content).toContainEqual(
+      expect.objectContaining({
+        type: "text",
+        text: "已达到最大步数限制。",
+        isWarning: true,
+      })
+    );
+    expect(JSON.stringify(results)).not.toContain("completedSteps");
+  });
+});
+
+it("restores step limit warnings with and without a saved summary", async () => {
+  await withChineseStepLimitMessages(async () => {
+    const adapter = new RemoteConversationHistoryAdapter(
+      () => "12",
+      async () => ({ remoteId: "12" }),
+      async () =>
+        ({
+          conversation_id: 12,
+          message: [
+            {
+              role: "assistant",
+              message_id: 2,
+              message: [
+                { type: "max_steps_reached", content: stepLimitPayload },
+                { type: "final_answer", content: "Saved summary" },
+              ],
+            },
+            {
+              role: "assistant",
+              message_id: 3,
+              message: [{ type: "max_steps_reached", content: "invalid payload" }],
+            },
+          ],
+        }) as any
+    );
+    const repository = await adapter.load();
+    const messages = repository.messages.map(({ message }) => message.content);
+    expect(messages[0]).toContainEqual(
+      expect.objectContaining({ text: "已达到最大步数限制（1 步）。", isWarning: true })
+    );
+    expect(messages[0]).toContainEqual(expect.objectContaining({ text: "Saved summary" }));
+    expect(messages[1]).toContainEqual(
+      expect.objectContaining({ text: "已达到最大步数限制。", isWarning: true })
+    );
+    expect(JSON.stringify(messages)).not.toMatch(/completedSteps|invalid payload/);
+  });
 });
 
 it.each([true, false])(

@@ -17,20 +17,28 @@ import { ResourceAssignedTags } from "./ResourceAssignedTags";
 export function toKnowledgeItem(
   kb: KnowledgeBase,
   t: TFunction,
-  options?: { isAidp?: boolean; groupNames?: string[] }
+  options?: {
+    isAidp?: boolean;
+    groupNames?: string[];
+    embeddingModelLabel?: string;
+  }
 ): KnowledgeItem {
   const isAidp = options?.isAidp ?? false;
   const description = kb.description?.trim() ?? "";
-  const displayDescription = /^elasticsearch index$/i.test(description)
-    ? ""
-    : description;
-  const meta: string[] = [
-    `${t("knowledgeBase.create.field.embeddingModel")}: ${
+  const displayDescription =
+    /^elasticsearch index$/i.test(description) ||
+    (["dify", "datamate", "idata"].includes(kb.source) &&
+      description.toLowerCase() === `${kb.source} knowledge base`)
+      ? ""
+      : description;
+  const meta: string[] = [];
+  if (!isAidp && ["nexent", "local", "elasticsearch"].includes(kb.source)) {
+    const model =
       kb.embeddingModel && kb.embeddingModel !== "unknown"
-        ? kb.embeddingModel
-        : t("common.unknown")
-    }`,
-  ];
+        ? (options?.embeddingModelLabel ?? kb.embeddingModel)
+        : t("common.unknown");
+    meta.push(`${t("knowledgeBase.create.field.embeddingModel")}: ${model}`);
+  }
 
   if (isAidp) {
     options?.groupNames?.forEach((name) => meta.push(name));
@@ -69,6 +77,9 @@ export function KnowledgeSelectionList({
   groupNamesFor = () => [],
   assignments,
   refreshKey,
+  embeddingModelLabelFor,
+  additionalDetailsFor,
+  additionalBadgesFor,
 }: {
   knowledgeBases: KnowledgeBase[];
   selection: {
@@ -83,6 +94,9 @@ export function KnowledgeSelectionList({
   groupNamesFor?: (kb: KnowledgeBase) => string[];
   assignments?: Record<string, TagAssignmentValue[]>;
   refreshKey?: number;
+  embeddingModelLabelFor?: (kb: KnowledgeBase) => string;
+  additionalDetailsFor?: (kb: KnowledgeBase) => string[];
+  additionalBadgesFor?: (kb: KnowledgeBase) => string[];
 }) {
   const { t } = useTranslation("common");
   return (
@@ -94,16 +108,20 @@ export function KnowledgeSelectionList({
         const item = toKnowledgeItem(kb, t, {
           isAidp: isAidpSearch,
           groupNames: groupNamesFor(kb),
+          embeddingModelLabel: embeddingModelLabelFor?.(kb),
         });
+        const details = [
+          item.description,
+          ...item.meta,
+          ...(additionalDetailsFor?.(kb) ?? []),
+        ].filter(Boolean);
         return (
           <ResourceItem
             key={kb.id}
             item={{
               key: kb.id,
               name: item.name,
-              description: [item.description, ...item.meta]
-                .filter(Boolean)
-                .join(" · "),
+              description: details.join(" · "),
               badges: [
                 ...(isAidpSearch && item.category ? [item.category] : []),
                 ...(kb.is_multimodal === true
@@ -111,6 +129,7 @@ export function KnowledgeSelectionList({
                   : kb.is_multimodal === false
                     ? [t("resourcePicker.knowledge.textOnly", "仅文本")]
                     : []),
+                ...(additionalBadgesFor?.(kb) ?? []),
               ],
               tags: kb.tags,
               raw: kb,
@@ -120,15 +139,15 @@ export function KnowledgeSelectionList({
               ...slots,
               renderDescription:
                 slots?.renderDescription ??
-                (() => (
-                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    {[item.description, ...item.meta]
-                      .filter(Boolean)
-                      .map((text, index) => (
-                        <span key={index}>{text}</span>
-                      ))}
-                  </span>
-                )),
+                (details.length
+                  ? () => (
+                      <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        {details.map((text, index) => (
+                          <span key={index}>{text}</span>
+                        ))}
+                      </span>
+                    )
+                  : undefined),
               renderTags:
                 slots?.renderTags ??
                 (() => (

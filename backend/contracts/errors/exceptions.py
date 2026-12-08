@@ -46,6 +46,15 @@ class RunModelControlsError(ValueError):
         """Serialize only safe Agent context, preserving legacy code-only errors."""
         return {"code": self.code, **({"details": self.details} if self.details is not None else {})}
 
+    @property
+    def status_code(self) -> int:
+        return {
+            "analysis_model_not_available": 404,
+            "model_not_available": 404,
+            "model_unavailable": 409,
+            "model_type_invalid": 400,
+        }.get(self.code, 422)
+
 
 # ==================== New Framework: AppException with ErrorCode ====================
 
@@ -347,6 +356,15 @@ class NotFoundException(Exception):
     """Raised when not found exception occurs."""
 
     pass
+
+
+class AgentRelationConflict(ValueError):
+    """A collaboration binding changed or is still referenced."""
+
+    def __init__(self, code: str, references: list[dict] | None = None):
+        super().__init__(code)
+        self.code = code
+        self.references = references or []
 
 
 class AgentRelationValidationError(ValueError):
@@ -686,6 +704,10 @@ class HistorySummaryPersistenceError(ValueError):
 
 class StorageObjectConflictError(ValueError):
     """Raised when an object identity is already bound to different accounting data."""
+
+
+class UnknownMCPArgumentOverrideError(ValueError):
+    """Raised for an override outside a bound MCP tool argument declaration."""
 
 
 class SnapshotCompilationError(Exception):

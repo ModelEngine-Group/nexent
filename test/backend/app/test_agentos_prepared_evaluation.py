@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -189,7 +190,7 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
         )],
         context_manager_config=ContextManagerConfig(token_threshold=1234),
     )
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[record])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=record)
 
@@ -348,7 +349,7 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
         agent_id=8, version_no=1, name="root", description="", tools=[], model_name=model.cite_name,
         worker_agents=[child],
     )
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[model_row])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model_row])
     stub_resolved_model_catalog(mocker, model_row)
     snapshot = export_snapshot(root, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
     assert snapshot is not None
@@ -385,9 +386,11 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
 
 
 @pytest.mark.parametrize(("change", "status"), [
-    ("remote", None), ("local", None), ("revoked", 404), ("disabled", 404), ("rotated", 409), ("params", 409),
-    ("override", None), ("override_rotated", 409), ("override_params", 409), ("unknown_override", None),
+    ("remote", None), ("local", None), ("revoked", 404), ("disabled", 404), ("rotated", None), ("params", 409),
+    ("override", None), ("override_rotated", None), ("override_params", 409), ("unknown_override", None),
     ("wire_unknown_override", 422), ("ssl_verify_off", None),
+    ("override_discovered", None), ("override_discovered_json", None),
+    ("override_invalid_inputs", None), ("unknown_override_invalid_inputs", None),
 ])
 @pytest.mark.asyncio
 async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mocker, change, status):
@@ -409,6 +412,13 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
         "params": [{"name": "private_param", "default": "default-tool-param"}, {"name": "limit", "default": 3}],
         "instance_params": {"private_param": "stored-tool-param"},
     }
+    discovered = change in {"override_discovered", "override_discovered_json"}
+    if discovered:
+        tool_row["params"] = []
+        inputs = {"limit": {"type": "integer"}}
+        tool_row["inputs"] = json.dumps(inputs) if change.endswith("_json") else str(inputs)
+    if change.endswith("_invalid_inputs"):
+        tool_row["inputs"] = "{'legacy_argument':"
     server = {
         "mcp_id": 29, "mcp_name": "remote", "mcp_server": "https://remote.example/private",
         "authorization_token": "remote-token", "custom_headers": {"X-Key": "remote-key"}, "enabled": True,
@@ -417,14 +427,14 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
     model = create_model_config_from_record(model_row)
     overrides = change.startswith("override")
     compiled = [build_mcp_tool(tool_row)]
-    if overrides or change == "unknown_override":
+    if overrides or change.startswith("unknown_override"):
         definition = {**tool_row, "source": "mcp", "params": [
             {**param, "default": tool_row["instance_params"].get(param["name"], param["default"])}
             for param in tool_row["params"]
         ]}
         mocker.patch.object(tools, "_resolve_runtime_tool_records", return_value=[definition])
         mocker.patch.object(tools, "search_agent_info_by_agent_id", return_value={"name": "agent"})
-        parameters = {"limit": 8} if overrides else {"connection_header": "not-a-tool-argument"}
+        parameters = {"limit": 8} if overrides else {"legacy_argument": "not-a-declared-argument"}
         compiled = await tools.create_tool_config_list(
             7, "tenant-a", "user-a", version_no=2, portable_evaluation=True,
             tool_params={"agents": {"agent": {"tools": {"lookup": parameters}}}},
@@ -433,16 +443,16 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
         agent_id=7, version_no=2, name="agent", description="", model_name=model.cite_name,
         tools=compiled,
     )
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[model_row])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model_row])
     stub_resolved_model_catalog(mocker, model_row)
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.read_bound_mcp_tools", return_value=[tool_row])
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.read_mcp_execution_servers", return_value=[server])
-    mocker.patch("management.services.agent.tool_identity.resolve_tool_user_context", return_value={
-        "tenant_name": "Tenant A", "user_groups": ["Support"], "tenant_id": "ignored", "user_id": "ignored",
-    })
+    mocker.patch("infrastructure.agent_snapshot.read_bound_mcp_tools", return_value=[tool_row])
+    mocker.patch("infrastructure.agent_snapshot.read_mcp_execution_servers", return_value=[server])
+    mocker.patch("infrastructure.tool_caller_identity._read_tenant_name", return_value="Tenant A")
+    mocker.patch("infrastructure.tool_caller_identity._read_user_email", return_value="user@example.invalid")
+    mocker.patch("infrastructure.tool_caller_identity._read_group_names", return_value=["Support"])
     snapshot = export_snapshot(config, [model], "hello", None, tenant_id="tenant-a",
                                user_id="user-a", conversation_id=-42, language="en")
-    if change == "unknown_override":
+    if change.startswith("unknown_override"):
         assert snapshot is None
         return
     assert snapshot is not None
@@ -482,7 +492,11 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
         model_reader.assert_not_called()
     else:
         info = prepare_evaluation_run(payload, actor)
-        assert info.agent_config.tools[0].params == {"private_param": "stored-tool-param", "limit": 8 if overrides else 3}
+        expected = {"limit": 8} if discovered else {
+            "private_param": "stored-tool-param", "limit": 8 if overrides else 3,
+        }
+        assert info.agent_config.tools[0].params == expected
+        assert tool_row["instance_params"] == {"private_param": "stored-tool-param"}
         host, = info.mcp_host
         assert host["allowed_tools"] == {"lookup": "lookup"}
         if change == "local":
@@ -490,7 +504,11 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
             assert host["headers"] == {"X-Tenant-ID": "tenant-a", "X-Nexent-Internal-Token": "runtime-internal-token"}
             assert callable(host["httpx_client_factory"])
         else:
-            assert host["headers"] == {"Authorization": "remote-token", "X-Key": "remote-key"}
+            # Rotating the server token no longer invalidates the pinned
+            # revision (credentials are environment config under the v2
+            # projection); the run connects with the freshly read token.
+            authorization = "new-token" if change in {"rotated", "override_rotated"} else "remote-token"
+            assert host["headers"] == {"Authorization": authorization, "X-Key": "remote-key"}
             if change == "ssl_verify_off":
                 assert callable(host["httpx_client_factory"])
             else:
@@ -530,7 +548,7 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
             "metadata": {"authority": "platform", "layout_order": 32},
         }],
     )
-    mocker.patch("management.services.agent.preparation.evaluation_snapshot.get_model_records", return_value=[record])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=record)
     mocker.patch("runtime.agentos.prepared_evaluation.AGENT_WORKSPACE_ROOT", str(tmp_path))

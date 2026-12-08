@@ -26,18 +26,23 @@ journey("NAV-MENU-D4-002", async ({ page, contract }) => {
       for (const locale of ["zh", "en"]) {
         const context = await page.context().browser()!.newContext();
         contract.deferCleanup(() => context.close());
+        await context.addCookies([{
+          name: "nexent_token_expires_at",
+          value: String(Math.floor(Date.now() / 1000) + 3600),
+          url: baseUrl,
+        }]);
         const tab = await context.newPage();
         pages.push(tab);
         const labels = JSON.parse(fs.readFileSync(path.join(repository, `frontend/public/locales/${locale}/common.json`), "utf8"));
         const json = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
         await tab.route("**/api/**", (route) => {
           const pathname = new URL(route.request().url()).pathname;
-          const isReadOnlyPost = ["/api/groups/list", "/api/tenants/tenant-list"].includes(pathname) && route.request().method() === "POST";
+          const isReadOnlyPost = ["/api/groups/list", "/api/tenants/tenant-list", "/api/users/list"].includes(pathname) && route.request().method() === "POST";
           if (route.request().method() !== "GET" && !isReadOnlyPost) writes.push(pathname);
           return json(route, {});
         });
         await tab.route("**/api/tenant_config/deployment_version", (route) => json(route, { deployment_version: "speed", status: "success" }));
-        await tab.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "loading-fixture", tenant_id: "loading-tenant", user_role: "SPEED", user_email: "loading@nexent.test", permissions: [], accessibleRoutes: ["/agents", "/models", "/resource-manage"], groupIds: [] } } }));
+        await tab.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "loading-fixture", tenant_id: "loading-tenant", user_role: "SPEED", user_email: "loading@nexent.test", permissions: [], accessiblePages: ["/agents", "/models", "/resource-manage"], groupIds: [] } } }));
         await tab.route("**/api/groups/list", (route) => json(route, { data: [], total: 0 }));
         await tab.route("**/api/tag-libraries", (route) => json(route, []));
         await tab.route("**/api/agent/list/page?*", (route) => json(route, { items: [], pagination: { page: 1, page_size: 10, total: 0, total_pages: 0 } }));

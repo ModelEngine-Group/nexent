@@ -10,6 +10,8 @@ from pydantic import ValidationError
 
 from contracts.nl2agent_configuration import PATCH_MODELS
 from contracts.tag import AuthenticatedCaller
+from infrastructure.nl2agent_configuration_fields import _guardrail_changes
+from management.utils.serialization import convert_list_to_string
 from services import nl2agent_configuration as service
 
 
@@ -35,7 +37,7 @@ def blocking(mocker):
 ])
 def test_draft_rechecks_system_and_group_edit_rights(mocker, system, owner, admin, groups, allowed, code):
     caller = AuthenticatedCaller("user", "tenant", can_edit_all=admin)
-    draft = {"created_by": owner, "group_ids": service.convert_list_to_string(allowed)}
+    draft = {"created_by": owner, "group_ids": convert_list_to_string(allowed)}
     authorize = mocker.patch.object(service, "require_agent_draft_edit", return_value=draft)
     mocker.patch.object(service, "is_system_agent", return_value=system)
     query = mocker.patch.object(service, "query_group_ids_by_user_in_tenant", return_value=groups)
@@ -107,8 +109,10 @@ async def test_read_configuration_returns_section_options(mocker, blocking, call
     mocker.patch.object(service, "query_sub_agent_relations", return_value=[
         {"selected_agent_id": 3, "selected_agent_version_no": 2},
     ])
-    mocker.patch.object(service, "_visible_collaborators", return_value=[{"agent_id": 3, "name": "Peer"}])
-    versions = mocker.patch.object(service, "query_version_list", return_value=[{"version_no": 0}, {"version_no": 2}])
+    mocker.patch.object(service, "_visible_collaborators", return_value=[
+        {"agent_id": 3, "name": "Peer"}, {"agent_id": 4, "name": "Unpublished"},
+    ])
+    versions = mocker.patch.object(service, "query_current_version_no", side_effect=[3, None])
     groups = mocker.patch.object(service, "query_groups_by_tenant", return_value={"groups": [
         {"group_id": 7, "group_name": "Team"},
     ]})
@@ -121,8 +125,8 @@ async def test_read_configuration_returns_section_options(mocker, blocking, call
         assert result == {"model_ids": [2], "options": []}
     elif section == "collaborators":
         assert result == {"related_agents": [{"agent_id": 3, "version_no": 2}],
-                          "options": [{"agent_id": 3, "name": "Peer", "versions": [0, 2]}]}
-        versions.assert_called_once_with(3, "tenant")
+                          "options": [{"agent_id": 3, "name": "Peer", "versions": [3]}]}
+        assert [call.args for call in versions.call_args_list] == [(3, "tenant"), (4, "tenant")]
     elif section == "permissions":
         assert result == {"group_ids": [7], "ingroup_permission": "EDIT", "is_main_agent": True, "is_a2a": False,
                           "groups": [{"group_id": 7, "name": "Team"}],
@@ -208,7 +212,7 @@ async def test_collaborator_save_dispatches_to_relationship_update(mocker, block
 ])
 def test_conflicting_guardrail_operations_are_rejected(patch):
     with pytest.raises(service.ConfigurationError, match="invalid_guardrails"):
-        service._guardrail_changes({}, patch)
+        _guardrail_changes({}, patch)
 
 
 def test_guardrail_rule_merge_preserves_other_rules_and_verification_settings():
@@ -216,7 +220,7 @@ def test_guardrail_rule_merge_preserves_other_rules_and_verification_settings():
         "enabled": True, "rules": [{"name": name, "pattern": name} for name in ("keep", "replace", "remove")],
     }}}
     before = deepcopy(draft)
-    result = service._guardrail_changes(draft, {
+    result = _guardrail_changes(draft, {
         "upsert_rules": [{"name": "replace", "pattern": "new"}], "remove_rules": ["remove"],
     })["verification_config"]
     assert result["enabled"] is True and result["max_final_rounds"] == 4

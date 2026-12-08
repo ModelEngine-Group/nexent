@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Prepare the authorized knowledge search descriptor for AgentOS evaluation."""
+"""Compatibility import for shared knowledge tool compilation."""
 
 import asyncio
 import logging

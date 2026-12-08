@@ -31,24 +31,27 @@ def test_config_chart_launches_the_package_module(paused):
     assert config["command"] == [
         "/opt/nexent/scripts/start-backend.sh", "python", "-m", "management.launcher",
     ]
-    assert {"name": "NEXENT_SQL_SKIP_IF_CURRENT", "value": "true"} in config["env"]
+    assert {"name": "NEXENT_SQL_STARTUP_MODE", "value": "wait"} in config["env"]
     jobs = [doc for doc in documents if doc.get("kind") == "Job"
             and "-system-bootstrap-" in doc["metadata"]["name"]]
     assert bool(jobs) is paused
+    migration_jobs = [doc for doc in documents if doc.get("kind") == "Job"
+                      and doc["metadata"]["labels"].get("app") == "nexent-sql-migrate"]
+    assert bool(migration_jobs) is not paused
     if paused:
-        bootstrap_container = jobs[0]["spec"]["template"]["spec"]["containers"][0]
-        assert bootstrap_container["name"] == "nexent-management"
-        assert {"name": "NEXENT_SQL_SKIP_IF_CURRENT", "value": "false"} in bootstrap_container["env"]
-        bootstrap = bootstrap_container["command"]
-        assert bootstrap[:2] == ["sh", "-c"]
-        assert "python -m management.services.agent.system_initialize" in bootstrap[2]
-        assert "python -m management.services.agent.system_release" in bootstrap[2]
+        bootstrap = jobs[0]["spec"]["template"]["spec"]["containers"][0]
+        assert {"name": "NEXENT_SQL_STARTUP_MODE", "value": "migrate"} in bootstrap["env"]
+        assert {"name": "NEXENT_SQL_SKIP_IF_CURRENT", "value": "false"} in bootstrap["env"]
+        assert bootstrap["command"][:2] == ["sh", "-c"]
+        assert "python -m management.services.agent.system_initialize" in bootstrap["command"][2]
+        assert "python -m management.services.agent.system_release" in bootstrap["command"][2]
 
 
 @pytest.mark.parametrize("suffix", [".yml", ".prod.yml"])
-def test_docker_config_checks_migration_records_before_executing_sql(suffix):
+def test_docker_services_wait_for_the_external_migrator(suffix):
     root = Path(__file__).resolve().parents[3]
     compose = root / f"deploy/docker/compose/docker-compose{suffix}"
-    config = yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]["nexent-management"]
-    assert config["environment"]["NEXENT_SQL_STARTUP_MODE"] == "migrate"
-    assert config["environment"]["NEXENT_SQL_SKIP_IF_CURRENT"] == "true"
+    services = yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]
+    assert services["nexent-sql-migrate"]["environment"]["NEXENT_SQL_SKIP_IF_CURRENT"] == "true"
+    for name in ("nexent-management", "nexent-runtime"):
+        assert services[name]["environment"]["NEXENT_SQL_STARTUP_MODE"] == "wait"

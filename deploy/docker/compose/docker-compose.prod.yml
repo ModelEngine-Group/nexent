@@ -66,6 +66,23 @@ services:
     networks:
       - nexent
 
+  nexent-sql-migrate:
+    image: ${NEXENT_RUNTIME_IMAGE:-nexent/nexent-runtime:latest}
+    restart: "no"
+    entrypoint: ["/opt/nexent/scripts/run-sql-migrations.sh", "--migrate"]
+    volumes:
+      - ../../sql:/opt/nexent/sql:ro
+    environment:
+      NEXENT_SQL_SKIP_IF_CURRENT: "true"
+      NEXENT_SQL_FILES_CHECKSUM: ${NEXENT_SQL_FILES_CHECKSUM:-}
+    env_file:
+      - ../../env/.env
+    depends_on:
+      nexent-postgresql:
+        condition: service_started
+    networks:
+      - nexent
+
   nexent-management:
     image: ${NEXENT_MANAGEMENT_IMAGE:-nexent/nexent-management:latest}
     container_name: nexent-management
@@ -82,16 +99,15 @@ services:
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins
       - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
-      - ${ROOT_DIR}/trajectory:${TRAJECTORY_ROOT_DIR:-/mnt/nexent-data/trajectory}
+      - ${ROOT_DIR}/trajectory:/mnt/nexent-data/trajectory
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro # Docker socket for MCP container management
     environment:
       GATEWAY_AUTH_ENABLED: "true"
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*minio-vars, *es-vars]
-      NEXENT_SQL_STARTUP_MODE: migrate
-      NEXENT_SQL_SKIP_IF_CURRENT: "true"
-      NEXENT_SQL_FILES_CHECKSUM: ${NEXENT_SQL_FILES_CHECKSUM:-}
+      NEXENT_SQL_STARTUP_MODE: "wait"
+      TRAJECTORY_ROOT_DIR: /mnt/nexent-data/trajectory
       skip_proxy: "true"
       UMASK: "0022"
     env_file:
@@ -99,6 +115,8 @@ services:
       - ../../env/monitoring.env
     user: root
     depends_on:
+      nexent-sql-migrate:
+        condition: service_started
       nexent-elasticsearch:
         condition: service_healthy
     logging:
@@ -115,12 +133,13 @@ services:
     container_name: nexent-runtime
     restart: always
     volumes:
+      - ../../sql:/opt/nexent/sql:ro
       - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
       - ${ROOT_DIR}/agent-workspace:/mnt/nexent/workdir
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins
       - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
-      - ${ROOT_DIR}/trajectory:${TRAJECTORY_ROOT_DIR:-/mnt/nexent-data/trajectory}
+      - ${ROOT_DIR}/trajectory:/mnt/nexent-data/trajectory
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro # Docker socket for sandbox container management
     environment:
@@ -128,7 +147,8 @@ services:
       NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE: "${ROOT_DIR}/agent-workspace"
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*minio-vars, *es-vars]
-      NEXENT_SQL_STARTUP_MODE: "off"
+      NEXENT_SQL_STARTUP_MODE: "wait"
+      TRAJECTORY_ROOT_DIR: /mnt/nexent-data/trajectory
       MANAGEMENT_AGENTOS_URL: "${MANAGEMENT_AGENTOS_URL:-http://nexent-management:5010}"
       skip_proxy: "true"
       UMASK: "0022"
@@ -137,8 +157,8 @@ services:
       - ../../env/monitoring.env
     user: root
     depends_on:
-      nexent-management:
-        condition: service_healthy
+      nexent-sql-migrate:
+        condition: service_started
       nexent-elasticsearch:
         condition: service_healthy
     logging:
@@ -227,7 +247,6 @@ services:
       timeout: 5s
       retries: 3
     depends_on:
-      - nexent-management
       - nexent-runtime
     logging:
       driver: "json-file"

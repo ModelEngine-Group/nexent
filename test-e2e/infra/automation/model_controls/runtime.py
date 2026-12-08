@@ -3,15 +3,16 @@
 """Real services, SDK and MCP/HTTP runtime backed by disposable PostgreSQL."""
 
 import asyncio
+import importlib
 import json
 import socket
 import sys
 import threading
 import time
 from contextlib import contextmanager
+from functools import partial
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import httpx
 import uvicorn
@@ -20,14 +21,17 @@ from fastapi.testclient import TestClient
 
 from management.api.agent import creator as agent_creator_api, nl2agent_callback as callback_api
 from management.services.agent import nl2agent_callback
-from runtime.agentos import prepared_agent_creator
+from runtime.agentos import nl2agent_draft_tools
 from contracts.constants import environment
 from management.api.skill import creation as skill_app_creation
 from management.clients.agentos import AgentOSClient
 from management.services.agent import runtime_client
 from runtime.agentos import ephemeral
 from runtime.agentos.middleware import AgentOSMiddleware
-from management.services.agent.preparation import run as agent_preparation
+from infrastructure import mcp_execution
+from infrastructure.system_configuration import runtime as system_configuration
+from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from management.services.mcp import addressing as mcp_addressing
 from model_controls.api import install_fixture_gateway_session
 from model_controls.database import database_fixture
 from model_controls.provider import Provider
@@ -137,14 +141,19 @@ def _bind_case_mcp(monkeypatch, mcp_url, *consumers):
 
 @contextmanager
 def runtime_fixture(monkeypatch, *, creator_only=False):
-    agent_app_execution = None
-    if not creator_only:
-        from runtime.api.agent import execution as agent_app_execution
-    from infrastructure.system_configuration import runtime as configuration
+    # Import the public Management and signed Runtime entrypoints before the
+    # disposable PostgreSQL fixture binds their repository dependencies.
+    from management.api.agent import conversation_run
+    from management.api.conversation import conversation_management
+    from runtime.agentos import prepared_run, resume
 
-    config = configuration.SystemConfigurationRuntime(loader=AsyncMock(return_value={}))
-    config.store_snapshot(configuration.DEFAULT_CATALOG.defaults)
-    monkeypatch.setattr(configuration, "_process_runtime", config)
+    importlib.import_module("management.services.agent.prepared_turn")
+    async def load_defaults():
+        return DEFAULT_CATALOG.defaults
+
+    configuration = system_configuration.SystemConfigurationRuntime(loader=load_defaults)
+    configuration.store_snapshot(DEFAULT_CATALOG.defaults)
+    monkeypatch.setattr(system_configuration, "_process_runtime", configuration)
     provider = Provider()
     try:
         with database_fixture(monkeypatch, provider) as storage, mcp_server() as mcp_url, TemporaryDirectory(prefix="model-controls-workspaces-") as workspace:
@@ -152,9 +161,10 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
             monkeypatch.setattr(prepared_evaluation, "AGENT_WORKSPACE_ROOT", workspace)
             manager = ThreadManager("model-controls-case", runtime_thread_manager._policies)
             manager.start()
-            if agent_app_execution is not None:
-                monkeypatch.setattr(agent_app_execution, "runtime_thread_manager", manager)
             monkeypatch.setattr(ephemeral, "runtime_thread_manager", manager)
+            monkeypatch.setattr(nl2agent_draft_tools, "runtime_thread_manager", manager)
+            if not creator_only:
+                monkeypatch.setattr(prepared_run, "runtime_thread_manager", manager)
             for name, module in list(sys.modules.items()):
                 if name.startswith(("services.", "management.", "tool_collection.")) and getattr(module, "runtime_thread_manager", None) is runtime_thread_manager:
                     monkeypatch.setattr(module, "runtime_thread_manager", manager)
@@ -175,13 +185,12 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
             # Ordinary Agent preparation resolves MCP through this imported
             # boundary as well. Never fall back to a developer's deployment URL.
             if not creator_only:
-                _bind_case_mcp(monkeypatch, mcp_url, agent_preparation)
+                _bind_case_mcp(monkeypatch, mcp_url, mcp_addressing, mcp_execution)
+                monkeypatch.setattr(environment, "LOCAL_MCP_SERVER", mcp_url)
+                monkeypatch.setattr(runtime_client, "ENABLE_AGENT_WORKBENCH", True)
             monkeypatch.setattr(agent_creator_api, "ENABLE_AGENT_WORKBENCH", True)
             monkeypatch.setattr(skill_app_creation, "ENABLE_AGENT_WORKBENCH", True)
-            modules = [ephemeral]
-            if not creator_only:
-                from management.services.agent import execution as ordinary
-                modules.append(ordinary)
+            modules = [ephemeral] if creator_only else [ephemeral, prepared_run]
             runs = []
             for module in modules:
                 original = module.agent_run
@@ -190,17 +199,6 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
                     async for event in _original(run_info, *args, **kwargs):
                         yield event
                 monkeypatch.setattr(module, "agent_run", observe)
-            if agent_app_execution is not None:
-                original_run = agent_app_execution.run_agent_stream
-                async def traced_run(*args, **kwargs):
-                    try:
-                        return await original_run(*args, **kwargs)
-                    except Exception:
-                        import traceback
-                        traceback.print_exc()
-                        raise
-                monkeypatch.setattr(agent_app_execution, "run_agent_stream", traced_run)
-
             def respond(body):
                 messages = json.dumps(body["messages"])
                 if "nl2a_save_agent_draft_fields" in messages:
@@ -214,23 +212,31 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
             provider.responder = respond
             app = FastAPI()
             install_fixture_gateway_session(app, owner, tenant)
-            if agent_app_execution is not None:
-                app.include_router(agent_app_execution.agent_runtime_router, prefix="/api")
+            if not creator_only:
+                app.include_router(conversation_run.router, prefix="/api")
+                app.include_router(conversation_management.router, prefix="/api")
             app.include_router(agent_creator_api.router, prefix="/api")
             app.include_router(callback_api.router, prefix="/api")
             grants = {}
             monkeypatch.setattr(nl2agent_callback, "get_db_session", storage["sessions"])
-            monkeypatch.setattr(nl2agent_callback, "get_redis_client", lambda: SimpleNamespace(
+            grant_client = SimpleNamespace(
                 set=lambda key, value, **_: grants.setdefault(key, value),
                 get=grants.get, delete=lambda key: grants.pop(key, None),
+            )
+            monkeypatch.setattr(nl2agent_callback, "get_redis_client", lambda: grant_client)
+            monkeypatch.setattr(nl2agent_draft_tools, "load_nl2agent_tool_grant", partial(
+                nl2agent_draft_tools.load_nl2agent_tool_grant,
+                redis_client=lambda: grant_client, sessions=storage["sessions"],
             ))
             app.include_router(skill_app_creation.skill_creator_router, prefix="/api")
             runtime = FastAPI(root_path="/api")
             runtime.add_middleware(AgentOSMiddleware)
             runtime.include_router(ephemeral.create_ephemeral_run_router())
+            if not creator_only:
+                runtime.include_router(prepared_run.create_prepared_run_router())
+                runtime.include_router(resume.create_run_lifecycle_router())
             monkeypatch.setattr(environment, "JWT_SECRET", "model-controls-fixture-agentos-key")
-            with serve_fixture(runtime) as runtime_url, serve_fixture(app) as management_url, TestClient(app) as http:
-                monkeypatch.setattr(prepared_agent_creator, "MANAGEMENT_AGENTOS_URL", management_url)
+            with serve_fixture(runtime) as runtime_url, TestClient(app) as http:
                 monkeypatch.setattr(runtime_client, "_agentos_client", lambda: AgentOSClient(
                     runtime_url, lambda **kwargs: httpx.AsyncClient(trust_env=False, **kwargs),
                 ))

@@ -100,19 +100,14 @@ def materialize_analysis_tools(
         model = _analysis_adapter(kind, settings, actor, cancellation_scope)
         metadata = {"storage_client": storage, "validate_url_access": validate}
         if kind is EvaluationAnalysisTool.TEXT:
-            import httpx
-
-            from infrastructure.agentos_client import AgentOSClient
+            from runtime.knowledge_base.composition import management_knowledge_client
 
             metadata.update(
                 llm_model=model,
                 text_cleanser=RunTextCleanser(
                     actor,
                     run_id,
-                    AgentOSClient(
-                        environment.MANAGEMENT_AGENTOS_URL,
-                        lambda **kwargs: httpx.AsyncClient(trust_env=False, **kwargs),
-                    ),
+                    management_knowledge_client(),
                     max_bytes=environment.MAX_KNOWLEDGE_FILE_SIZE_BYTES,
                 ),
             )

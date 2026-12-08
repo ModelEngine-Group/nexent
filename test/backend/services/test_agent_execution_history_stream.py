@@ -51,7 +51,7 @@ def capture(runtime, payload, mocker):
 
         if not public:
             return await finish(turn, client)
-        mocker.patch.object(prepared_turn, "_finish_projection", side_effect=finish)
+        mocker.patch.object(prepared_turn, "finish_conversation_projection", side_effect=finish)
         output = await prepared_turn._stream_turn(turn, client)
         return b"".join([chunk async for chunk in output.body_iterator])
 

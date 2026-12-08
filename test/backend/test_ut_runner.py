@@ -1,0 +1,54 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import pytest
+
+from test import run_all_test
+
+
+@pytest.mark.parametrize(
+    ("cpu_count", "total_files", "expected"),
+    [(12, 20, 8), (4, 20, 4), (12, 3, 3), (None, 20, 1), (12, 0, 1)],
+    ids=["default-limit", "cpu-limit", "file-limit", "unknown-cpu-count", "no-files"],
+)
+def test_default_worker_count_respects_cpu_and_file_limits(monkeypatch, mocker, cpu_count, total_files, expected):
+    monkeypatch.delenv("NEXENT_PYTEST_WORKERS", raising=False)
+    mocker.patch.object(run_all_test.os, "cpu_count", return_value=cpu_count)
+
+    assert run_all_test._worker_count(total_files) == expected
+
+
+def test_explicit_worker_count_can_exceed_default_and_cpu_count(monkeypatch, mocker):
+    monkeypatch.setenv("NEXENT_PYTEST_WORKERS", "12")
+    mocker.patch.object(run_all_test.os, "cpu_count", return_value=8)
+
+    assert run_all_test._worker_count(20) == 12
+    assert run_all_test._worker_count(3) == 3
+
+
+def test_runner_starts_one_pytest_process_per_file(tmp_path, mocker):
+    run_subprocess = mocker.patch.object(
+        run_all_test.subprocess, "run",
+        return_value=mocker.Mock(returncode=0, stdout="1 passed in 0.10s", stderr=""),
+    )
+    paths = ["test/backend/consts/test_a2a_models.py", "test/backend/consts/test_agent.py"]
+
+    for index, path in enumerate(paths):
+        result = run_all_test._run_test_file(
+            index=index, test_file=tmp_path / path, project_root=tmp_path,
+            backend_source=tmp_path / "backend", sdk_source=tmp_path / "sdk",
+            coverage_dir=tmp_path, timeout_seconds=30,
+        )
+        assert result["file"] == path
+        assert result["returncode"] == 0
+
+    assert run_subprocess.call_count == len(paths)
+    for index, call in enumerate(run_subprocess.call_args_list):
+        command = call.args[0]
+        assert [arg for arg in command if arg.endswith(".py")] == [paths[index]]
+        assert "--disable-plugin-autoload" in command
+        assert [plugin for option, plugin in zip(command, command[1:]) if option == "-p"] == [
+            "pytest_cov", "asyncio", "anyio", "pytest_mock",
+        ]
+        assert "--cov-branch" in command
+        assert call.kwargs["timeout"] == 30
+        assert call.kwargs["env"]["COVERAGE_FILE"] == str(tmp_path / f".coverage.{index}")

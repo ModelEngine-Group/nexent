@@ -268,10 +268,27 @@ def test_terminal_result_preserves_paused_or_reclaimed_task(run_store, state):
         "lock_until": datetime.now(timezone.utc) + timedelta(seconds=-1 if state == "expired_lease" else 60),
     }
     before = runs.update_task(run_store.task["task_id"], "tenant", "owner", changes)
+    before_run = runs.get_run(run["run_id"], "tenant", "owner")
     result = AgentAutomationRunner()._finish_run(run, run_store.task, "SUCCEEDED", {})
-    assert result["status"] == "SUCCEEDED"
     after = runs.get_task(run_store.task["task_id"], "tenant", "owner")
     if state == "paused":
+        assert result["status"] == "SUCCEEDED"
         assert after["status"] == "PAUSED" and after["fire_count"] == 1
-    else:
-        assert after == before
+        return
+
+    assert result == before_run
+    assert runs.get_run(run["run_id"], "tenant", "owner") == before_run
+    assert after == before
+    claimed = runs.claim_due_tasks("next-worker", batch_size=1, lease_seconds=60)
+    if state == "lost_lease":
+        assert claimed == []
+        assert runs.get_task(run_store.task["task_id"], "tenant", "owner") == before
+        return
+
+    assert [task["task_id"] for task in claimed] == [run_store.task["task_id"]]
+    assert claimed[0]["lock_owner"] == "next-worker"
+    recovered = runs.get_run(run["run_id"], "tenant", "owner")
+    assert recovered["status"] == "TIMEOUT"
+    assert recovered["error_code"] == "AUTOMATION_LEASE_EXPIRED"
+    assert recovered["finished_at"] is not None
+    assert AgentAutomationRunner()._finish_run(run, run_store.task, "SUCCEEDED", {}) == recovered

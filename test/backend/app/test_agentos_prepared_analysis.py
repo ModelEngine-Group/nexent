@@ -1,5 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from infrastructure import agent_snapshot
+
 from types import SimpleNamespace
 
 import pytest
@@ -25,7 +27,7 @@ from test.backend.app.test_agentos_prepared_evaluation import model_record
 @pytest.mark.asyncio
 async def test_media_analysis_compiler_uses_model_reference_and_runtime_storage(mocker, name, class_name, modality, slot, aliased):
     from management.services.agent.preparation import tools
-    from management.services.model import adapter
+    from infrastructure import agent_preparation_analysis as analysis
     from runtime.agentos import prepared_analysis
 
     canonical_name = name
@@ -37,14 +39,16 @@ async def test_media_analysis_compiler_uses_model_reference_and_runtime_storage(
     mocker.patch.object(tools, "discover_langchain_tools", return_value=[])
     mocker.patch.object(tools, "_resolve_runtime_tool_records", return_value=[raw])
     mocker.patch.object(tools, "search_agent_info_by_agent_id", return_value={"name": "agent"})
-    lookup = mocker.patch.object(adapter, "get_model_by_model_id", return_value=model)
+    lookup = mocker.patch.object(analysis, "get_model_by_model_id", return_value=model)
+    from management.services.model import adapter
+
     legacy_text = mocker.patch.object(adapter, "get_llm_adapter")
     legacy_media = mocker.patch.object(tools, "get_vlm_adapter")
     tool, = await tools.create_tool_config_list(7, "tenant-a", "user-a", portable_evaluation=True)
     lookup.assert_called_once_with(9, "tenant-a")
     legacy_text.assert_not_called()
     legacy_media.assert_not_called()
-    reference = evaluation_snapshot._export_analysis_binding(tool)
+    reference = agent_snapshot._export_analysis_binding(tool)
     encoded = reference.model_dump_json()
     assert "private-analysis-key" not in encoded
     assert "runtime-processing" not in encoded
@@ -80,17 +84,15 @@ async def test_media_analysis_compiler_uses_model_reference_and_runtime_storage(
 ])
 @pytest.mark.parametrize("aliased", [False, True])
 def test_media_analysis_refuses_invalid_model_before_adapter_creation(mocker, change, status, aliased):
-    from management.services.agent.preparation import analysis
-    from management.services.model import adapter
+    from infrastructure import agent_preparation_analysis as analysis
     from runtime.agentos import prepared_analysis
 
     record = model_record(model_id=9, model_type="vlm")
-    defaults = mocker.patch.object(adapter.tenant_config_manager, "get_model_config", return_value=record)
+    defaults = mocker.patch.object(analysis, "get_bound_model", return_value=record)
     tool = ToolConfig(name="tenant_image" if aliased else "analyze_image", class_name="AnalyzeImageTool", source="local", params={})
     assert analysis.prepare_analysis_tool(tool, "tenant-a")
-    defaults.assert_called_once()
-    assert defaults.call_args.kwargs["tenant_id"] == "tenant-a"
-    reference = evaluation_snapshot._export_analysis_binding(tool)
+    defaults.assert_called_once_with("tenant-a", "vlm")
+    reference = agent_snapshot._export_analysis_binding(tool)
     result = {
         "gone": None, "other_tenant": record | {"tenant_id": "tenant-b"},
         "revision": record | {"update_time": "changed"}, "type": record | {"model_type": "llm"},
@@ -104,14 +106,13 @@ def test_media_analysis_refuses_invalid_model_before_adapter_creation(mocker, ch
 
 
 def test_media_analysis_keeps_missing_default_model(mocker):
-    from management.services.agent.preparation import analysis
-    from management.services.model import adapter
+    from infrastructure import agent_preparation_analysis as analysis
     from runtime.agentos import prepared_analysis
 
-    mocker.patch.object(adapter.tenant_config_manager, "get_model_config", return_value={})
+    mocker.patch.object(analysis, "get_bound_model", return_value={})
     tool = ToolConfig(name="analyze_video", class_name="AnalyzeVideoTool", source="local", params={})
     assert analysis.prepare_analysis_tool(tool, "tenant-a")
-    reference = evaluation_snapshot._export_analysis_binding(tool)
+    reference = agent_snapshot._export_analysis_binding(tool)
     lookup = mocker.patch.object(prepared_analysis, "get_model_by_model_id")
     rebound = prepared_analysis.materialize_analysis_tools([reference], ServicePrincipal("user-a", "tenant-a"))[tool.name]
     assert rebound.metadata["vlm_model"] is None

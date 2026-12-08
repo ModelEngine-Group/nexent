@@ -1,0 +1,53 @@
+schema_version: '1.0'
+stage: D4
+module: CHAT-WORKBENCH
+case:
+  case_id: CHAT-KNOWLEDGE-LABELS-D4-001
+  feature_id: WB-CONTROLS
+  requirement_ids: [CHAT-KNOWLEDGE-LABELS-20261204, CHAT-KNOWLEDGE-DEFAULTS-20261204]
+  business_rule_ids: [WB-CONTROLS-RULE-001, WB-CONTROLS-RULE-005, WB-CONTROLS-RULE-007]
+  title: Reopening Workbench and Agent chat histories restores selected knowledge names
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify named composer chips for saved selections on both history routes and inherited defaults in Agent chat.
+  preconditions:
+  - A mock signed-in tenant has two visible local knowledge bases, a published Agent with one configured default, and saved conversations with inherited, overridden or disabled knowledge scope.
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: In Workbench open the history with no selection, switch to the history with a selection, switch away and then back.
+    expected: No knowledge request occurs for the empty selection. The saved conversation displays the named chip after each visit and the other conversation never displays the chip.
+  - order: 2
+    action: In Agent chat open an inherited history and switch to the explicit override, the disabled history and back to the inherited history.
+    expected: Each conversation shows its own names and count. The inherited history shows the Agent default, the override shows its saved knowledge base, and the disabled history shows an empty selection.
+  - order: 3
+    action: Enter a new conversation with the published Agent and remove its inherited knowledge chip.
+    expected: The default knowledge name and count appear immediately after loading. Removing the only chip clears the selection without creating a conversation.
+  expected_results:
+  - Both entry points display the saved knowledge name before opening the knowledge picker.
+  - Agent chat shows inherited knowledge names and count in new and saved conversations and honors explicit scopes.
+  forbidden_side_effects:
+  - Opening and switching history performs no generation or configuration writes and makes no inactive-source request. Empty Workbench issues no knowledge requests.
+  actor: Authorized mock tenant user
+  journey: [Open empty saved conversation, Open saved selection, Switch away, Switch back]
+  final_business_result:
+  - Users can recognize the knowledge base selected for a conversation after switching history.
+  failure_evidence: [Browser trace and assertion screenshot]
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  acceptance:
+  - id: AC-01
+    description: Both history entry points restore the name on switch and isolate the selection to its own conversation.
+    steps: [1, 2]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: New and inherited Agent chats show the published default before opening the picker, with explicit scopes taking precedence.
+    steps: [2, 3]
+    expected_results: [2]
+    forbidden_side_effects: [1]

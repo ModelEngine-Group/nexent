@@ -30,6 +30,10 @@ sys.path.insert(0, str(root / "backend"))
 sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / "sdk"))
 
+import ops.launcher
+
+assert "nexent.core.agents.contracts.config" not in sys.modules, "Ops must not load Agent SDK configuration"
+
 import backend.http.server.northbound
 import management.services.permission.identity.northbound
 import ops.api.monitoring
@@ -80,7 +84,8 @@ def test_ops_entrypoint_import_graph_stays_inside_the_image_whitelist():
 
     result = subprocess.run(
         [sys.executable, "-I", "-c", _GRAPH_PROBE, str(ROOT)],
-        input=json.dumps(sorted(shipped)), capture_output=True, text=True, cwd=ROOT, timeout=300,
+        input=json.dumps(sorted(shipped)),
+        capture_output=True, text=True, cwd=ROOT, timeout=300,
     )
     assert result.returncode == 0, f"import probe failed:\n{result.stderr}"
     missing = json.loads(result.stdout.strip().splitlines()[-1])

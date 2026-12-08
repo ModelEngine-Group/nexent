@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-FRESH-QUERIES-20261202
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-FRESH-QUERIES-20261202
+  title: Query current trajectory lists and open details independently
+  description: Remove the list query reference from list and detail requests. Each list page reads current summaries; new detail reads the latest authorized manifest and retains its own cursor.
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-ARCHIVE-D4-001, CHAT-TRAJECTORY-SAVED-IMPORT-D4-001]
+    added: []
+    modified: [CHAT-TRAJECTORY-QUERY-D2-001, CHAT-TRAJECTORY-JOURNEY-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Each list page and sort performs a fresh bounded authorized query and omits legacy query_id from the response.
+    - Opening detail reads the latest verified manifest irrespective of the previous list request, while detail pagination retains its own authorization and publication bounds.
+    - Browser lists and detail requests omit the obsolete parameter and preserve paging, sorting and independent retry states.
+    reason: Unit tests cover backend query boundaries and frontend requests. D2 proves the HTTP and archive contract, and D4 covers the actual browser request sequence.
+    test_selectors:
+    - test/backend/services/trajectory/test_pg_pages.py
+    - test/backend/services/trajectory/test_collection.py
+    - test/backend/services/trajectory/test_coverage.py
+    - frontend/tests/component/trajectoryHooks.test.tsx
+    - frontend/tests/component/trajectoryConversation.test.tsx
+    - frontend/tests/component/trajectoryService.test.tsx
+  notes: >-
+    Observability owns the change through CHAT-TRAJECTORY and TRJ-RULE-003/004. Older clients may supply a legacy
+    query_id, which is ignored. Existing D2/D4 private clients, fixture routes, archives and browsers own cleanup.
+    The full D4 journey retains its previously recorded blocked prerequisites.

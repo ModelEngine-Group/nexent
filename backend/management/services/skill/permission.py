@@ -4,43 +4,19 @@
 
 from typing import Any, Dict, Optional
 
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT, PERMISSION_READ
+from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT
 from contracts.errors.exceptions import ForbiddenError
-from infrastructure.workbench_skill_execution import _to_group_id_set as _to_group_id_set, can_view_skill as can_view_skill
-from contracts.constants.constants import (
-    CAN_EDIT_ALL_USER_ROLES,
-    PERMISSION_EDIT,
-    PERMISSION_PRIVATE,
-    PERMISSION_READ,
+from infrastructure.workbench_skill_execution import (
+    _to_group_id_set as _to_group_id_set,
+    can_view_skill as can_view_skill,
+    resolve_skill_permission as resolve_skill_permission,
 )
-from contracts.errors.exceptions import ForbiddenError
 from contracts.roles import has_any_role, roles_from_record
 from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.utils.serialization import convert_list_to_string
 
 _SKILL_ACCESS_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update skill access"
-
-
-def resolve_skill_permission(
-    *,
-    skill: Dict[str, Any],
-    user_id: str,
-    user_role: str,
-    user_group_ids: set[int],
-) -> str:
-    """Resolve whether the current user can edit or only use a visible skill."""
-    if has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES):
-        return PERMISSION_EDIT
-    if str(skill.get("created_by")) == str(user_id):
-        return PERMISSION_EDIT
-    if skill.get("ingroup_permission") != PERMISSION_EDIT:
-        return PERMISSION_READ
-    return (
-        PERMISSION_EDIT
-        if user_group_ids.intersection(_to_group_id_set(skill.get("group_ids")))
-        else PERMISSION_READ
-    )
 
 
 def _apply_default_skill_permission_fields(
@@ -86,9 +62,9 @@ def _can_edit_skill(skill: Dict[str, Any], user_id: Optional[str]) -> bool:
 def _can_manage_skill_access(skill: Dict[str, Any], user_id: Optional[str]) -> bool:
     if not user_id:
         return False
-    return has_any_role(_get_user_role(user_id), CAN_EDIT_ALL_USER_ROLES) or str(
-        skill.get("created_by")
-    ) == str(user_id)
+    return str(skill.get("created_by")) == str(user_id) or has_any_role(
+        _get_user_role(user_id), CAN_EDIT_ALL_USER_ROLES
+    )
 
 
 def _has_skill_access_changes(

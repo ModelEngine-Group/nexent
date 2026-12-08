@@ -226,8 +226,8 @@ def test_search_agent_info_by_agent_id_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.agent.repository.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("infrastructure.rdb.agent_snapshot_records.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.agent_snapshot_records.as_dict", lambda obj: obj.__dict__)
 
     result = search_agent_info_by_agent_id(1, "tenant1")
 
@@ -248,7 +248,7 @@ def test_search_agent_info_by_agent_id_not_found(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.agent_snapshot_records.get_db_session", lambda: mock_ctx)
 
     with pytest.raises(AgentNotFoundError, match="agent not found"):
         search_agent_info_by_agent_id(999, "tenant1")
@@ -1467,7 +1467,7 @@ def test_insert_related_agent_with_selected_agent_version_no(monkeypatch, mock_s
 
 
 def test_insert_related_agent_without_selected_agent_version_no(monkeypatch, mock_session):
-    """Test insert_related_agent defaults selected_agent_version_no to None."""
+    """Test insert_related_agent pins the current published version by default."""
     session, query = mock_session
     session.add = MagicMock()
     session.flush = MagicMock()
@@ -1483,11 +1483,12 @@ def test_insert_related_agent_without_selected_agent_version_no(monkeypatch, moc
     monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
     monkeypatch.setattr("management.db.agent.repository.filter_property", lambda data, model: data)
     monkeypatch.setattr("management.db.agent.repository.AgentRelation", mock_agent_relation_init)
+    monkeypatch.setattr("management.db.agent.version.query_current_version_no", lambda *_, **__: 3)
 
     result = insert_related_agent(1, 2, "tenant1", "user1")
 
     assert result is True
-    assert captured_kwargs["selected_agent_version_no"] is None
+    assert captured_kwargs["selected_agent_version_no"] == 3
 
 
 # ===================== update_related_agents version update tests =====================

@@ -24,6 +24,7 @@ journey("CHAT-SIDEBAR-D4-001", async ({ page, contract }) => {
     },
   ] as Array<Record<string, any>>;
   const state = await prepareWorkbench(page, 1, { histories });
+  const reload = () => page.reload({ waitUntil: "domcontentloaded" });
   const labels = () =>
     page.locator('[data-slot="aui_thread-list-group-label"]');
   const expectRowTimes = async () => {
@@ -36,6 +37,7 @@ journey("CHAT-SIDEBAR-D4-001", async ({ page, contract }) => {
       name: `${title} 的会话操作`,
       exact: true,
     });
+    await expect(trigger).toBeVisible();
     await trigger.focus();
     await trigger.press("Enter");
   };
@@ -76,7 +78,7 @@ journey("CHAT-SIDEBAR-D4-001", async ({ page, contract }) => {
     await page.keyboard.press("Escape");
   });
   await contract.step(contract.expectedIds("steps")[1], async () => {
-    await page.reload();
+    await reload();
     await pinned("Older deck");
     await expectRowTimes();
     await page
@@ -117,7 +119,7 @@ journey("CHAT-SIDEBAR-D4-001", async ({ page, contract }) => {
     ).toBeGreaterThan(
       (await page.getByText("Recent review", { exact: true }).boundingBox())!.y,
     );
-    await page.reload();
+    await reload();
     await expect(
       page.getByText("Pinned presentation", { exact: true }),
     ).toBeVisible();
@@ -133,20 +135,20 @@ journey("CHAT-SIDEBAR-D4-001", async ({ page, contract }) => {
     await page.getByRole("menuitem", { name: "置顶", exact: true }).click();
     await pinned("Pinned presentation");
     state.authorization.userId = "another-user";
-    await page.reload();
+    await reload();
     await expect(
       page.getByText("Pinned presentation", { exact: true }),
     ).toBeVisible();
     await expect(page.getByText("置顶对话", { exact: true })).toHaveCount(0);
     state.authorization.userId = "workbench-fixture";
     state.authorization.tenantId = "another-tenant";
-    await page.reload();
+    await reload();
     await expect(
       page.getByText("Pinned presentation", { exact: true }),
     ).toBeVisible();
     await pinned("Pinned presentation");
     state.authorization.tenantId = "workbench-tenant";
-    await page.reload();
+    await reload();
     await pinned("Pinned presentation");
   });
   await contract.step(contract.expectedIds("steps")[4], async () => {
@@ -154,7 +156,7 @@ journey("CHAT-SIDEBAR-D4-001", async ({ page, contract }) => {
       delete history.create_time;
       delete history.update_time;
     }
-    await page.reload();
+    await reload();
     await pinned("Pinned presentation");
     await expect(page.getByText(/^(刚刚|\d+(分钟|小时|天)前)$/)).toHaveCount(0);
     await menu("Pinned presentation");
@@ -182,7 +184,7 @@ journey("CHAT-SIDEBAR-D4-001", async ({ page, contract }) => {
     );
     await menu("Pinned presentation");
     await page.getByRole("menuitem", { name: "置顶", exact: true }).click();
-    await page.reload();
+    await reload();
     await pinned("Pinned presentation");
     await page.getByText("加载更多", { exact: true }).click();
     await expect(
@@ -224,7 +226,7 @@ journey("CHAT-SIDEBAR-D4-001", async ({ page, contract }) => {
       "Today notes",
       "Pinned presentation",
     ]);
-    await page.reload();
+    await reload();
     await expectOrder([
       "Additional history 0",
       "Today notes",
@@ -233,6 +235,7 @@ journey("CHAT-SIDEBAR-D4-001", async ({ page, contract }) => {
     await menu("Pinned presentation");
     await page.getByRole("menuitem", { name: "取消置顶", exact: true }).click();
     await expectOrder(["Additional history 0", "Today notes"]);
+    await page.getByText("加载更多", { exact: true }).click();
     await menu("Pinned presentation");
     await page.getByRole("menuitem", { name: "置顶", exact: true }).click();
     await expectOrder([
@@ -240,7 +243,7 @@ journey("CHAT-SIDEBAR-D4-001", async ({ page, contract }) => {
       "Additional history 0",
       "Today notes",
     ]);
-    await page.reload();
+    await reload();
     await expectOrder([
       "Pinned presentation",
       "Additional history 0",
@@ -294,7 +297,7 @@ journey("CHAT-SIDEBAR-D4-001", async ({ page, contract }) => {
         .getByRole("menuitem", { name: "取消置顶", exact: true })
         .click();
       await expect(second.locator('svg[aria-label="置顶对话"]')).toHaveCount(2);
-      await page.reload();
+      await reload();
       await expect(page.locator('svg[aria-label="置顶对话"]')).toHaveCount(2);
       await page.getByText("加载更多", { exact: true }).click();
       await expect(
@@ -313,7 +316,7 @@ journey("CHAT-SIDEBAR-D4-001", async ({ page, contract }) => {
       state.pinServer.rejectSave = false;
 
       // Device A reloads only its initial page before B pins an unseen older history.
-      await page.reload();
+      await reload();
       await expect(page.getByText("Additional history 39", { exact: true })).toHaveCount(0);
       const draft = page.locator("[data-workbench-composer]");
       await draft.fill("Keep this unsent draft while pins synchronize");
@@ -327,12 +330,13 @@ journey("CHAT-SIDEBAR-D4-001", async ({ page, contract }) => {
       await second.getByRole("menuitem", { name: "置顶", exact: true }).click();
       await expect(second.locator('svg[aria-label="置顶对话"]')).toHaveCount(3);
       await page.bringToFront();
-      // Embedded pages can remain visible; a real composer interaction must revalidate pins.
-      await draft.click();
+      // Headless tabs can stay visible simultaneously, so deliver the first
+      // device's window-focus event independently of document visibility.
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await expect(page.getByText("Additional history 39", { exact: true })).toBeVisible();
       await expect(page.locator('svg[aria-label="置顶对话"]')).toHaveCount(3);
       await expect(draft).toHaveValue("Keep this unsent draft while pins synchronize");
-      // Existing visibility refresh remains supported after the interaction-only refresh.
+      // A subsequent visibility event must also preserve the unsent draft.
       await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
       await expect(draft).toHaveValue("Keep this unsent draft while pins synchronize");
       expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);

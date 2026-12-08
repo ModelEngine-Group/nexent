@@ -43,8 +43,6 @@ from runtime.knowledge_base.data_revision import knowledge_data_revision
 from runtime.knowledge_base.jobs import KnowledgeJobs
 from runtime.knowledge_base.publication import published_files, published_job
 
-from backend.http.client import create_httpx_client
-from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.knowledge_runtime import knowledge_chunks_ports
 from infrastructure.knowledge_vectors import bind_knowledge_media_vectors
@@ -234,7 +232,9 @@ def main():
         parser.error("Backfill options require --apply")
     context = OperationContext("knowledge-vector-media-" + uuid4().hex, monotonic() + args.timeout)
     actor = ServicePrincipal(args.user_id, args.tenant_id)
-    client = AgentOSClient(environment.MANAGEMENT_AGENTOS_URL, create_httpx_client)
+    from runtime.knowledge_base.composition import management_knowledge_client
+
+    client = management_knowledge_client()
 
     async def run(emit):
         manager = ThreadManager(service_name="runtime-media-inspection",

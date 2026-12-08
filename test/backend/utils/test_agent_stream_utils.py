@@ -1,28 +1,17 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from management.services.agent import artifacts as agent_artifacts_backend
-"""Unit tests for agent stream skill-file helpers."""
+"""Unit tests for Agent stream and skill-file helpers."""
 
 import json
 import os
-import sys
-import types
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-# Keep these utility tests isolated from database and file-service import chains.
-# The functions are patched at their import site by individual tests below.
-attachment_db = types.ModuleType("management.db.file.attachment")
-attachment_db.upload_fileobj = MagicMock()
-sys.modules["management.db.file.attachment"] = attachment_db
-
-file_management_service = types.ModuleType("management.services.file.service")
-file_management_service.is_allowed_skill_upload_path = MagicMock(return_value=True)
-sys.modules["management.services.file.service"] = file_management_service
-
-from management.services.agent import stream as agent_stream_utils
-from management.services.agent import artifacts as agent_artifacts
+from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
+from infrastructure.agent_output import artifacts as artifact_signing
+from infrastructure.agent_output import stream as agent_stream_utils
+from management.services.agent import artifacts as agent_artifacts_backend
 
 
 @pytest.fixture(autouse=True)
@@ -30,7 +19,7 @@ def run_skill_upload_without_live_manager():
     async def invoke(_name, fn, *args, lane, owner, **kwargs):
         assert lane == "file-upload"
         return fn(*args, **kwargs)
-    with patch.object(agent_artifacts, "run_blocking", side_effect=invoke):
+    with patch.object(agent_artifacts_backend, "run_blocking", side_effect=invoke):
         yield
 
 
@@ -61,8 +50,8 @@ def test_answer_fragments_do_not_merge_across_type_attempt_invocation_or_step(ch
 
 def test_failed_presigned_url_lookup_keeps_uploaded_file_metadata(mocker):
     uploads = [{"object_name": "outputs/result.txt", "url": "stored", "size": 10}]
-    mocker.patch.object(agent_artifacts_backend, "issue_download_url", side_effect=agent_artifacts_backend.InvalidObjectTicket)
-    log = mocker.patch.object(agent_artifacts_backend.logger, "warning")
+    mocker.patch.object(artifact_signing, "issue_download_url", side_effect=artifact_signing.InvalidObjectTicket)
+    log = mocker.patch.object(artifact_signing.logger, "warning")
     result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
     assert result == uploads and result[0] is not uploads[0]
     assert "presigned_url" not in result[0]
@@ -133,7 +122,7 @@ class TestSerialization:
         uploads = [{"object_name": "outputs/chart.png", "url": "s3://nexent/outputs/chart.png"}]
 
         with patch.object(
-            agent_artifacts_backend,
+            artifact_signing,
             "issue_download_url",
             return_value="https://api/file/fetch?signed",
         ):
@@ -145,7 +134,7 @@ class TestSerialization:
     def test_preserves_existing_presigned_url(self):
         uploads = [{"object_name": "outputs/chart.png", "presigned_url": "existing"}]
 
-        with patch.object(agent_artifacts_backend, "issue_download_url") as get_file_url:
+        with patch.object(artifact_signing, "issue_download_url") as get_file_url:
             result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
 
         assert result[0]["presigned_url"] == "existing"
@@ -277,7 +266,7 @@ def test_safe_agent_stream_error_chunk_is_sanitized():
     assert chunk.endswith("\n\n")
     assert json.loads(chunk[6:].strip()) == {
         "type": "error",
-        "content": agent_stream_utils.SAFE_AGENT_STREAM_ERROR_MESSAGE,
+        "content": SAFE_AGENT_STREAM_ERROR_MESSAGE,
     }
 
 

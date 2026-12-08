@@ -101,7 +101,13 @@ COPY \
     backend/management/utils/request_context.py \
     backend/management/utils/serialization.py \
     /opt/backend/management/utils/
-COPY infrastructure/__init__.py infrastructure/skill_execution.py /opt/infrastructure/
+COPY \
+    infrastructure/__init__.py \
+    infrastructure/nl2agent_binding_facts.py \
+    infrastructure/nl2agent_installable_catalog.py \
+    infrastructure/resource_denylist.py \
+    infrastructure/skill_execution.py \
+    /opt/infrastructure/
 COPY \
     infrastructure/rdb/__init__.py \
     infrastructure/rdb/account_access.py \
@@ -109,16 +115,19 @@ COPY \
     infrastructure/rdb/agent_admission.py \
     infrastructure/rdb/agent_execution.py \
     infrastructure/rdb/agent_monitoring.py \
+    infrastructure/rdb/agent_record.py \
     infrastructure/rdb/audit_fields.py \
     infrastructure/rdb/base.py \
     infrastructure/rdb/client.py \
     infrastructure/rdb/conversation_record.py \
+    infrastructure/rdb/conversation_source.py \
     infrastructure/rdb/conversation_state.py \
     infrastructure/rdb/knowledge_search_records.py \
     infrastructure/rdb/mcp_execution_records.py \
     infrastructure/rdb/model_monitoring.py \
     infrastructure/rdb/model_record.py \
     infrastructure/rdb/orm.py \
+    infrastructure/rdb/resource_denylist.py \
     infrastructure/rdb/skill_execution_records.py \
     infrastructure/rdb/tenant_config_record.py \
     infrastructure/rdb/token_usage.py \

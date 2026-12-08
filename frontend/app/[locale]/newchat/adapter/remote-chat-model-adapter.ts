@@ -2,9 +2,11 @@
 
 "use client";
 
+import type { SkillDraftMetadata } from "@/lib/skillDraftMetadata";
 import i18next from "i18next";
 import { recordNl2AgentState } from "./nl2agent-state-history";
 import { describeConversationRunError } from "@/lib/conversationRunError";
+import { formatStepLimitWarning } from "@/lib/stepLimitWarning";
 import {
   hasRootExecutionError,
   messageExecutionStatus,
@@ -36,7 +38,7 @@ import { safeUUID } from "@/lib/utils";
 import { acknowledgeConversationUser } from "@/lib/conversationRetry";
 import { completeTrailingToolCalls } from "@/lib/toolCallStatus";
 import type { SourceAttributes } from "@/types/source";
-import { getSourceAttributes } from "@/lib/source";
+import { getAidpImageMarkerKey, getSourceAttributes } from "@/lib/source";
 import {
   getKnowledgeSourceAttributes,
   knowledgeImageRequest,
@@ -91,7 +93,7 @@ function getRetrievalHighlightTerms(scoreDetails: unknown): string[] {
 }
 
 // Backend SSE chunk format
-interface SseChunk {
+interface SseChunk extends Partial<SkillDraftMetadata> {
   type: string;
   content: string;
   error_code?: string;
@@ -797,7 +799,9 @@ function parseSseChunk(line: string): SseChunk | HumanInteractionEvent | null {
       ) {
         parsed.type = "final_answer";
       }
-      if (typeof parsed.content === "string") {
+      if (parsed.type === "max_steps_reached") {
+        parsed.content = formatStepLimitWarning(parsed.content);
+      } else if (typeof parsed.content === "string") {
         parsed.content = stripAnsiControlSequences(parsed.content);
       }
       return parsed as unknown as SseChunk | HumanInteractionEvent;
@@ -1406,6 +1410,48 @@ export function extractMarkdownImageUrls(texts: readonly string[]): string[] {
     }
   }
   return urls;
+}
+
+export const INDEPENDENT_AIDP_THUMBNAIL_PART = "ind-aidp-thumbnail";
+
+export function buildSearchThumbnailParts(
+  images: readonly Pick<SearchSource, "url" | "imageKey" | "fileRef" | "imageRef" | "legacyImageRef">[],
+  answerTexts: readonly string[]
+) {
+  const displayedUrls = new Set(extractMarkdownImageUrls(answerTexts));
+  const inlineImageKeys = new Set([...displayedUrls].map(getAidpImageMarkerKey));
+  const parts: (
+    | { type: "image"; image: string }
+    | { type: "text"; text: string }
+    | { type: "data"; name: typeof INDEPENDENT_AIDP_THUMBNAIL_PART; data: string }
+  )[] = [];
+
+  for (const { url, imageKey } of images) {
+    if (imageKey && inlineImageKeys.has(imageKey)) {
+      displayedUrls.add(url);
+    }
+  }
+
+  for (const image of images) {
+    const { url, imageKey } = image;
+    if (imageKey && knowledgeImageRequest(image)) {
+      if (!inlineImageKeys.has(imageKey)) {
+        parts.push({ type: "text", text: `\n\n![${imageKey}](/__knowledge_image__/${imageKey})` });
+        inlineImageKeys.add(imageKey);
+      }
+      continue;
+    }
+    if (displayedUrls.has(url)) continue;
+    displayedUrls.add(url);
+    // assistant-ui drops relative URLs in native image parts during history import.
+    parts.push(
+      url.startsWith("/api/ind-aidp/images/")
+        ? { type: "data", name: INDEPENDENT_AIDP_THUMBNAIL_PART, data: url }
+        : { type: "image", image: url }
+    );
+  }
+
+  return parts;
 }
 
 // Conversation-level search sources registry for historical messages.
@@ -2864,6 +2910,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
           if (isNl2Skill) {
             custom?.onNl2SkillEvent?.(chunk);
+            if (chunk.type === "skill_metadata") continue;
             if (chunk.type === "skill_body" || chunk.type === "file_content") {
               flushOpenReasoning();
               upsertNl2SkillFile(chunk);
@@ -3257,7 +3304,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               type: "text",
               text: error?.text ?? chunk.content,
               ...(error?.reference && { errorReference: error.reference }),
-              ...(chunk.type === "warning" && { isWarning: true }),
+              ...((chunk.type === "warning" || chunk.type === "max_steps_reached") && {
+                isWarning: true,
+              }),
               ...(chunk.type === "error" && {
                 isError: true,
                 invocation_id: chunk.invocation_id,
@@ -3518,6 +3567,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               if (!chunk.invocation_id && chunk.answer_phase !== "delta")
                 completeVerificationPanel();
               yield buildStreamResult(contentParts);
+            } else if (chunk.type === "max_steps_reached") {
+              flushOpenReasoning(chunk.invocation_id);
+              if (!chunk.invocation_id) completeVerificationPanel();
             } else if (chunk.type === "warning") {
               flushOpenReasoning();
             }
@@ -3610,7 +3662,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                 type: "text",
                 text: error?.text ?? chunk.content,
                 ...(error?.reference && { errorReference: error.reference }),
-                ...(chunk.type === "warning" && { isWarning: true }),
+                ...((chunk.type === "warning" || chunk.type === "max_steps_reached") && {
+                  isWarning: true,
+                }),
                 ...(chunk.type === "error" && {
                   isError: true,
                   invocation_id: chunk.invocation_id,
@@ -3740,22 +3794,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       // SEARCH_CONTENT and PICTURE_WEB can reach the browser in either order.
       // Resolve them only after the stream is complete, using the markers that
       // actually survived into the final answer as the authoritative keys.
-      const answerImageKeys = extractSearchImageKeys(
-        contentParts.flatMap((part) =>
-          part?.type === "text" && typeof part.text === "string"
-            ? [part.text]
-            : []
-        )
+      const answerTexts = contentParts.flatMap((part) =>
+        part?.type === "text" && typeof part.text === "string" ? [part.text] : []
       );
-      const answerImageUrls = new Set(
-        extractMarkdownImageUrls(
-          contentParts.flatMap((part) =>
-            part?.type === "text" && typeof part.text === "string"
-              ? [part.text]
-              : []
-          )
-        )
-      );
+      const answerImageKeys = extractSearchImageKeys(answerTexts);
       const imageMetadata = searchSourcesAccumulator.filter(
         (source) => source.isImage
       );
@@ -3808,28 +3850,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       // those otherwise-unreferenced images after the answer, outside the
       // grouped source block. AIDP markers and explicit markdown images keep
       // their original inline position and are not duplicated here.
-      for (const image of searchImagesAccumulator) {
-        if (knowledgeImageRequest(image) && image.imageKey) {
-          if (!answerImageKeys.includes(image.imageKey))
-            contentParts.push({
-              type: "text",
-              text: `\n\n![${image.imageKey}](/__knowledge_image__/${image.imageKey})`,
-            });
-          continue;
-        }
-        if (
-          answerImageUrls.has(image.url) ||
-          ((image.url.includes("/KnowledgeBase/Tenants/") ||
-            image.url.includes("/ind-aidp/images/")) &&
-            image.imageKey &&
-            answerImageKeys.includes(image.imageKey))
-        ) {
-          continue;
-        }
-        // Use assistant-ui's native image part. Custom fields attached to an
-        // empty text part are not preserved when history is reconstructed.
-        contentParts.push({ type: "image", image: image.url });
-      }
+      contentParts.push(
+        ...buildSearchThumbnailParts(searchImagesAccumulator, answerTexts)
+      );
 
       // Emit one contiguous source block after the answer and image cards.
       // Also register it so MarkdownText can resolve citation markers.
