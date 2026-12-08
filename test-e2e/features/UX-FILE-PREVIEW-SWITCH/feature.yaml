@@ -1,0 +1,46 @@
+schema_version: '1.0'
+module:
+  id: UX-FILE-PREVIEW
+  name: File preview download switch
+feature:
+  feature_id: UX-FILE-PREVIEW-SWITCH
+  name: 文件预览下载开关
+  status: active
+  description: >-
+    A deployment-level DISABLE_FILE_PREVIEW switch turns file click-to-preview entries into downloads in chat and knowledge
+    pages, so browsers that cannot render the preview still let users obtain the file. Images stay previewable and the switch
+    is off by default.
+  business_rules:
+  - rule_id: UX-FILE-PREVIEW-SWITCH-RULE-001
+    description: >-
+      The switch value comes from the configuration the web container writes at startup. Only "true" (case-insensitive) enables
+      it; an unset or any other value disables it. Pages can read the value before their first render.
+  - rule_id: UX-FILE-PREVIEW-SWITCH-RULE-002
+    description: >-
+      When enabled, clicking a non-image attachment in a sent message downloads the file instead of opening a preview. Image
+      attachments keep their preview behavior.
+  - rule_id: UX-FILE-PREVIEW-SWITCH-RULE-003
+    description: >-
+      When enabled, the conversation artifacts panel hides the preview action for non-image entries. Download and add-to-chat
+      are unchanged, and image entries keep their preview action.
+  - rule_id: UX-FILE-PREVIEW-SWITCH-RULE-004
+    description: When enabled, finishing a run no longer opens the generated document preview automatically.
+  - rule_id: UX-FILE-PREVIEW-SWITCH-RULE-005
+    description: >-
+      When enabled, the knowledge document list shows a download action that downloads the original file. A document whose
+      stored object cannot be located shows a warning and starts no request.
+  - rule_id: UX-FILE-PREVIEW-SWITCH-RULE-006
+    description: >-
+      When enabled, clicking a file name in the AIDP knowledge file page downloads the file instead of opening the full-screen
+      preview.
+  - rule_id: UX-FILE-PREVIEW-SWITCH-RULE-007
+    description: When the switch is disabled, every listed entry keeps its baseline behavior.
+  required_test_stages: []
+  source:
+    requirement_ids:
+    - UX-FILE-PREVIEW-SWITCH-20261208
+    spec_path: nexent-doc/docs/Developing/ux-file-preview-download-switch/proposal.md
+    notes: >-
+      Proven by traditional frontend unit tests and a container check; no formal Case is added and no deployment file changes.
+      Existing journeys V5-PW-FILE-01, V5-PW-KB-LOCAL-01, V5-PW-KB-AIDP-01 and AIDP-FE-FILES-01 remain regression owners for
+      the default (disabled) behavior.

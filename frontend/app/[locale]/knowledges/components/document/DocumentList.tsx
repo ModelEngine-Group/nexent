@@ -48,6 +48,7 @@ import {
 import { NAME_CHECK_STATUS } from "@/const/agentConfig";
 import { MarkdownRenderer } from "@/components/common/markdownRenderer";
 import { FilePreviewDrawer } from "@/components/common/filePreviewDrawer";
+import { useFilePreviewDisabled } from "@/hooks/useFilePreviewDisabled";
 
 import {
   UI_CONFIG,
@@ -60,7 +61,10 @@ import { FrequencyOption } from "@/const/scheduler";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import { modelService } from "@/services/modelService";
 import { getTenantDefaultGroupId } from "@/services/groupService";
-import { extractObjectNameFromUrl } from "@/services/storageService";
+import {
+  extractObjectNameFromUrl,
+  storageService,
+} from "@/services/storageService";
 import { Document } from "@/types/knowledgeBase";
 import type { KBQuotaStatus } from "@/types/quota";
 import type {
@@ -245,6 +249,8 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     ref
   ) => {
     const { message } = App.useApp();
+    // Deployments that cannot render previews download documents instead.
+    const filePreviewDisabled = useFilePreviewDisabled();
     const uploadAreaRef = useRef<any>(null);
     const isDataMate = (knowledgeBaseSource || "").toLowerCase() === "datamate";
     const { state: docState } = useDocumentContext();
@@ -1703,6 +1709,17 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                     return;
                                   }
 
+                                  if (filePreviewDisabled) {
+                                    storageService
+                                      .downloadFile(objectName, doc.name)
+                                      .catch(() => {
+                                        message.error(
+                                          t("aidpKnowledge.downloadFailed")
+                                        );
+                                      });
+                                    return;
+                                  }
+
                                   setSelectedFile({
                                     objectName,
                                     fileName: doc.name,
@@ -1711,9 +1728,15 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                   });
                                 }}
                                 className={LAYOUT.ACTION_PREVIEW_TEXT}
-                                title={t("common.preview")}
+                                title={
+                                  filePreviewDisabled
+                                    ? t("filePreview.download")
+                                    : t("common.preview")
+                                }
                               >
-                                {t("common.preview")}
+                                {filePreviewDisabled
+                                  ? t("filePreview.download")
+                                  : t("common.preview")}
                               </button>
                               <button
                                 onClick={() => {

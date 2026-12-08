@@ -53,6 +53,7 @@ for (const [name, initial, expected] of [
           LOCALES_CONFIG_DIR: persistent,
           BUILT_IN_LOCALES_CONFIG_DIR: builtIn,
           fileUploadSizeLimit: 10,
+          disableFilePreview: false,
         }
       );
     start();
