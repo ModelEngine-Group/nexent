@@ -1406,7 +1406,7 @@
   "knowledgeBase.create.field.permission": "组内权限",
   "knowledgeBase.create.field.preserve": "文档副本",
   "knowledgeBase.create.field.quota": "存储配额",
-  "knowledgeBase.create.uploadTitle": "上传文档，构建知识库",
+  "knowledgeBase.create.uploadTitle": "上传文档",
   "knowledgeBase.list.title": "知识库列表",
   "knowledgeBase.personalCapacity.title": "个人知识库容量",
   "knowledgeBase.personalCapacity.withQuota": "已用 {{used}} / 配额 {{quota}}",

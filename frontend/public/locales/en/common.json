@@ -1447,7 +1447,7 @@
   "knowledgeBase.create.field.permission": "Group permission",
   "knowledgeBase.create.field.preserve": "Document copy",
   "knowledgeBase.create.field.quota": "Storage quota",
-  "knowledgeBase.create.uploadTitle": "Upload documents to build your knowledge base",
+  "knowledgeBase.create.uploadTitle": "Upload documents",
   "knowledgeBase.list.title": "Knowledge Base List",
   "knowledgeBase.personalCapacity.title": "Personal knowledge base capacity",
   "knowledgeBase.personalCapacity.withQuota": "Used {{used}} / Quota {{quota}}",
