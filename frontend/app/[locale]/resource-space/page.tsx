@@ -9,7 +9,7 @@ import {
   useRouter,
   useSearchParams,
 } from "next/navigation";
-import { Button, ConfigProvider, Result, Spin, Tabs } from "antd";
+import { ConfigProvider, Result, Spin, Tabs } from "antd";
 import antdEnUs from "antd/locale/en_US";
 import antdZhCn from "antd/locale/zh_CN";
 import { Bot, Puzzle, ShieldCheck, Sparkles } from "lucide-react";
@@ -47,6 +47,13 @@ const quickFilterLabels = {
   container: "mcpTools.deploymentType.container",
   api: "mcpTools.deploymentType.api",
 } as const;
+
+// Tab groups in the quick-filter row are content-sized and can never overflow,
+// so the overflow "more" node is kept out of the layout: it would otherwise
+// widen the nav when shown and make the next measure hide it again (flicker).
+// The gutter is pinned to 16px so every gap in the row matches.
+const rowTabsClassName =
+  "shrink-0 [&_.ant-tabs-nav-operations]:!hidden [&>.ant-tabs-nav]:!mb-0 [&_.ant-tabs-tab+.ant-tabs-tab]:!ml-4";
 
 function McpContent({
   view,
@@ -198,34 +205,35 @@ export default function ResourceRepositoryPage() {
           }))}
         />
         {target.tab !== "review" && (
-          // Keep 16px between visible texts across the row: the view tabs use a
-          // 16px gutter; small round buttons carry 7px inline padding on each
-          // side, so the filter gap is 2px (7 + 2 + 7) and the divider sits in
-          // the middle of a 16px gap (8px + 1px + 7px).
-          <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2">
+          // Both groups are underline tabs, so the selected style and the 16px
+          // text spacing match across the row. The divider is centred inside a
+          // 16px gap (8px + 1px + 7px).
+          <div className="mb-3 flex shrink-0 flex-wrap items-center gap-y-2">
             {showViewTabs && (
-              <Tabs
-                // The nav is content-sized, so an overflow "more" button widens it,
-                // which makes the next measure decide nothing overflows and hide it
-                // again (visible flicker). Two short tabs in a non-shrinking nav can
-                // never overflow, so keep the overflow node out of the layout.
-                className="shrink-0 [&_.ant-tabs-nav-operations]:!hidden [&>.ant-tabs-nav]:!mb-0 [&_.ant-tabs-tab+.ant-tabs-tab]:!ml-4"
-                size="small"
-                activeKey={view}
-                onChange={(value) =>
-                  navigate({
-                    tab: target.tab,
-                    view: value as ResourceRepositoryView,
-                  })
-                }
-                items={[
-                  { key: "repository", label: t("resourceCenter.all") },
-                  { key: "mine", label: t("resourceCenter.mine") },
-                ]}
-              />
+              <>
+                <Tabs
+                  className={rowTabsClassName}
+                  size="small"
+                  activeKey={view}
+                  onChange={(value) =>
+                    navigate({
+                      tab: target.tab,
+                      view: value as ResourceRepositoryView,
+                    })
+                  }
+                  items={[
+                    { key: "repository", label: t("resourceCenter.all") },
+                    { key: "mine", label: t("resourceCenter.mine") },
+                  ]}
+                />
+                <span
+                  aria-hidden="true"
+                  className="ml-2 mr-[7px] h-6 w-px shrink-0 bg-border"
+                />
+              </>
             )}
             <div
-              className={`flex flex-wrap gap-0.5 ${showViewTabs ? "border-s border-border" : ""}`}
+              className="shrink-0"
               role="group"
               aria-label={t(
                 target.tab === "mcp"
@@ -233,28 +241,21 @@ export default function ResourceRepositoryPage() {
                   : "repository.mine.filter.ownership"
               )}
             >
-              {filterValues.map((value) => (
-                <Button
-                  key={value}
-                  type="text"
-                  shape="round"
-                  size="small"
-                  aria-pressed={activeFilter === value}
-                  className={
-                    activeFilter === value
-                      ? "!bg-primary/10 !text-primary"
-                      : undefined
-                  }
-                  onClick={() =>
-                    updateQuery({
-                      [filterKey]: value === "all" ? null : value,
-                      page: null,
-                    })
-                  }
-                >
-                  {t(quickFilterLabels[value])}
-                </Button>
-              ))}
+              <Tabs
+                className={rowTabsClassName}
+                size="small"
+                activeKey={activeFilter}
+                onChange={(value) =>
+                  updateQuery({
+                    [filterKey]: value === "all" ? null : value,
+                    page: null,
+                  })
+                }
+                items={filterValues.map((value) => ({
+                  key: value,
+                  label: t(quickFilterLabels[value]),
+                }))}
+              />
             </div>
           </div>
         )}

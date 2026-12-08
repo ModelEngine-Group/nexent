@@ -149,12 +149,12 @@ test.each([
     );
     try {
       render(<ResourceRepositoryPage />);
-      const filter = await screen.findByRole("button", { name: label });
+      const filter = await screen.findByRole("tab", { name: label });
       expect(
-        screen.getByRole("button", {
+        screen.getByRole("tab", {
           name: "repository.mine.filter.all",
         })
-      ).toHaveAttribute("aria-pressed", "true");
+      ).toHaveAttribute("aria-selected", "true");
       fireEvent.click(filter);
       await waitFor(() => {
         const params = new URL(window.location.href).searchParams;
