@@ -275,3 +275,68 @@ def test_adapter_publishes_one_public_card_without_a_fake_final_or_cancel(loop_m
     assert isinstance(card["content"], str)
     assert json.loads(card["content"])["questions"][0]["id"] == "birth"
     assert "creation_request" not in json.loads(card["content"])["questions"][0]
+
+
+@pytest.mark.parametrize(("language", "incompatible_choice_fields"), [
+    ("en", True), ("zh", True), ("en", False),
+])
+async def test_invalid_form_gets_one_retry_with_the_relevant_guidance(
+    saved_profile, language, incompatible_choice_fields,
+):
+    from nexent.core.agents.cores.jiuwen.clarification import ClarificationRequested
+    from nexent.core.prompts import load_prompt
+
+    c = control()
+    invalid = {"questions": []}
+    if incompatible_choice_fields:
+        invalid["questions"] = [{
+            **FORM["questions"][0], "allow_other": True, "options": [{"id": "unknown", "label": "Unknown"}],
+        }]
+    responses = [
+        message("", tool_calls=[ToolCall(
+            name=c.name, provider_call_id=f"ask-{index}", index=0,
+            raw_arguments=json.dumps(args), parsed_arguments=args,
+        )]).model_copy(update={"finish_reason": "tool_calls"})
+        for index, args in enumerate((invalid, FORM))
+    ]
+    service = SimpleNamespace(ainvoke=AsyncMock(side_effect=responses))
+    model = JiuwenServiceModel(
+        service, saved_profile, RunCancellationScope(), clarification=c, prompt_language=language,
+    )
+    tools = [{"name": c.name, "description": "Clarify", "parameters": c.schema}]
+
+    with pytest.raises(ClarificationRequested) as result:
+        await model.invoke("Ask for the missing birth date.", tools=tools)
+
+    [question] = result.value.form.questions
+    assert question.id == "birth" and not question.options and not question.allow_other
+    assert service.ainvoke.await_count == 2
+    request = service.ainvoke.await_args.args[0]
+    repair = request.messages[0].content_parts[0]["text"]
+    guidance = load_prompt(language, "core/jiuwen")["clarification_text_repair"]
+    if incompatible_choice_fields:
+        assert guidance in repair
+    else:
+        assert "Regenerate this model step" in repair
+        assert guidance not in repair
+    assert "Unknown" not in repair
+
+
+@pytest.mark.parametrize("language", ["en", "zh"])
+async def test_text_outlet_receives_localized_code_instructions(saved_profile, language):
+    from nexent.core.prompts import load_prompt
+
+    data = saved_profile.model_dump()
+    data["capabilities"]["tools"]["status"] = "unsupported"
+    profile = type(saved_profile).model_validate(data)
+    service = SimpleNamespace(ainvoke=AsyncMock(return_value=message("Ready")))
+    model = JiuwenServiceModel(service, profile, RunCancellationScope(), prompt_language=language)
+
+    answer = await model.invoke("Return a short answer.")
+
+    assert answer.content == "Ready"
+    service.ainvoke.assert_awaited_once()
+    request = service.ainvoke.await_args.args[0]
+    instruction = request.messages[0]
+    assert instruction.semantic_role == "application_instruction"
+    assert instruction.content_parts[0]["text"] == load_prompt(language, "core/jiuwen")["text"]

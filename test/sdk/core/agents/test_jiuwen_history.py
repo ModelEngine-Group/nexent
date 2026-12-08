@@ -171,3 +171,33 @@ async def test_native_prompt_and_retry_configuration(monkeypatch, saved_profile)
     assert prepared[0] is messages[0] and prepared[-1] is messages[-1]
     assert parallel_guidance in prepared[1].content
     prepare_messages.assert_awaited_with(prepared, tools)
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+async def test_jiuwen_parallel_skill_instructions_follow_the_run_permissions(saved_profile, read_only):
+    from nexent.core.prompts import load_prompt, render_prompt_text
+
+    adapter = adapter_with_history([], saved_profile)
+    adapter.run_info.observer.lang = "zh"
+    adapter.run_info.parallel_child_mode = "read_only" if read_only else None
+    prepare = AsyncMock(side_effect=lambda messages, tools: messages)
+    adapter.context_bridge = SimpleNamespace(prepare_messages=prepare)
+    adapter._parallel_skill_name = "run_skill_script"
+    adapter._parallel_prompt_tools.add("run_skill_script")
+    policy = load_prompt("zh", "core/jiuwen")
+    initial = adapter._compile_context()
+    messages = [SystemMessage(content=initial), UserMessage(content="Use the available scripts")]
+    tools = [{"name": "read_skill_md" if read_only else "run_skill_script"}]
+
+    prepared = await adapter._prepare_model_messages(messages, tools)
+
+    if read_only:
+        assert policy["read_only"] in initial
+        assert prepared is messages
+    else:
+        assert policy["native"] in initial
+        skill_guidance = render_prompt_text(policy["parallel_skill"], {"tool_name": "run_skill_script"})
+        assert prepared[1].role == "system"
+        assert policy["parallel"] in prepared[1].content
+        assert skill_guidance in prepared[1].content
+    prepare.assert_awaited_once_with(prepared, tools)

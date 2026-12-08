@@ -31,9 +31,16 @@ change:
     - test/backend/services/test_nl2skill_stream.py
     - test/backend/services/test_nl2skill_history_protocol.py
     - test/sdk/core/agents/test_agent_prompt_composer.py
+    - test/sdk/core/agents/test_prompt_sdk_assembly.py
+    - test/sdk/core/agents/test_jiuwen_history.py
+    - test/sdk/core/agents/test_jiuwen_output.py
+    - test/sdk/core/agents/test_jiuwen_adapter_wiring.py
     - test/sdk/core/agents/test_jiuwen_adapter_preflight.py
     - test/backend/utils/test_agent_prompt_bundle.py
   notes: >-
     The JIUWEN-RESOURCES and Skill domains own the respective D3 cases. Each case owns its isolated schema,
     loopback model provider and Runtime workers. The Skill case also owns its local artifact directory and turn state.
+    Prompt assembly tests cover both role templates, legacy overrides, and rendering
+    of authorized collaboration examples. Jiuwen unit tests verify localized parallel
+    instructions and distinguish rejected artifact fragments from committed output.
     No shared preparation families are required. Existing NL2Agent behavior and user-maintained Agent prompts keep their current paths.

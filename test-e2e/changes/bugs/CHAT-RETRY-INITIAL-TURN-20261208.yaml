@@ -33,4 +33,5 @@ change:
     - test/backend/database/test_prepared_saved_user.py
     - test/backend/database/test_prepared_omitted_user.py
     - test/backend/runtime/test_conversation_ingress.py
+    - test/backend/runtime/test_conversation_confirmation.py
   notes: Restores the chat-retry-branch-resume design AC-004 and AC-005. The D3 runtime-owned case creates and drops its own PostgreSQL schema and manages its test clients, worker, workspace and provider fixtures. It uses PostgreSQL and Redis service endpoints without shared preparation families. The existing real browser case retains its two-Core deployment and fixture requirements.

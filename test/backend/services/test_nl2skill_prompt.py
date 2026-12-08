@@ -10,6 +10,8 @@ import pytest
 from contracts.agentos import PreparedSkillCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
 from nexent.core.agents.contracts.config import ModelConfig
+from nexent.core.agents.contracts.run import AgentRunInfo
+from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 from nexent.core.agents.cores.nl2skill_prompt import nl2skill_protocol
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from nexent.core.agents.cores.smolagents.prompt import skill_creator_stage_templates
@@ -136,3 +138,32 @@ def test_skill_run_info_keeps_selected_language_system_prompt(mocker, language):
     assert result.observer.lang == language
     assert result.query == expected["user_prompt"]
     assert result.agent_config.context_items[0].content["text"] == expected["system_prompt"]
+
+
+@pytest.mark.parametrize("core", ["smolagents", "jiuwen"])
+@pytest.mark.parametrize("platform_owned", [False, True], ids=["user-context", "platform-context"])
+def test_skill_termination_is_only_injected_for_platform_creator(mocker, core, platform_owned):
+    observer = MessageObserver(lang="zh")
+    config = create_nl2skill_agent_config("Keep literal {{expression}}.", "test-model")
+    config.prompt_templates = skill_creator_stage_templates()
+    if not platform_owned:
+        [item] = config.context_items
+        config.context_items = [item.model_copy(update={"metadata": {"authority": "user"}})]
+
+    if core == "jiuwen":
+        adapter = JiuwenAdapter(AgentRunInfo(
+            query="Generate the skill.", agent_config=config, observer=observer,
+            stop_event=Event(), model_config_list=[],
+        ))
+        system_text = adapter._compile_context()
+    else:
+        resources = NexentAgent(observer=observer, model_config_list=[], stop_event=Event())
+        mocker.patch.object(resources, "create_model")
+        agent = resources.create_single_agent(config)
+        system_text = "\n".join(
+            item.content["text"] for item in agent.context_runtime.items if item.type.value == "system"
+        )
+
+    protocol = load_prompt("zh", "core/artifact")["termination"]
+    assert system_text.count(protocol) == int(platform_owned)
+    assert system_text.count("Keep literal {{expression}}.") == 1

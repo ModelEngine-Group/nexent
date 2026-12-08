@@ -2,10 +2,18 @@
 
 """D1 cases for SDK-owned main-Agent prompt assembly."""
 
+from threading import Event
+
 import pytest
 
+from nexent.core.agents.context import ContextItemRenderer
+from nexent.core.agents.context.models import normalize_context_inputs
+from nexent.core.agents.contracts.config import AgentConfig, AgentVerificationConfig
+from nexent.core.agents.cores.smolagents.agent import NexentAgent
+from nexent.core.agents.cores.smolagents.prompt import assemble_portable_prompt, with_collaboration_examples
 from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
 from nexent.core.prompts import load_prompt
+from nexent.core.utils.observer import MessageObserver
 
 
 @pytest.mark.parametrize(
@@ -151,3 +159,103 @@ def test_all_instruction_modules_and_knowledge_are_merged_into_system(language, 
     assert "Actual user request" not in text
     assert "Remembered user preference" not in text
     assert merged[-1] == request
+
+
+@pytest.mark.parametrize("portable", [False, True], ids=["compatibility", "portable"])
+def test_role_override_rejects_protocol_sections_from_the_wrong_bundle(portable):
+    role, language = "manager", "en"
+    common = load_prompt(language, "agent/common_system")
+    role_prompt = load_prompt(language, "agent/agent_manager")
+    template = {**common, **role_prompt}
+    if portable:
+        template["system_sections"]["execution_flow"] = "Core-specific instruction"
+        expected = "system_sections are incomplete"
+    else:
+        code = load_prompt(language, "core/smolagents")
+        template["system_sections"].update(load_prompt(language, "agent/execution_environment"))
+        template["system_sections"].update(code["system_sections"])
+        template["final_answer"] = {"post_messages": "{{task}}"}
+        expected = "final_answer is incomplete"
+
+    with pytest.raises(ValueError, match=expected):
+        AgentPromptBundle.from_resource(
+            role=role, language=language, template_override=template, portable=portable,
+        )
+
+
+@pytest.mark.parametrize(("role", "language"), [("manager", "en"), ("managed", "zh")])
+def test_smolagents_executes_portable_stage_configuration(mocker, role, language):
+    composer = AgentPromptComposer(AgentPromptBundle.from_resource(role=role, language=language, portable=True))
+    items = composer.compose_context_inputs(
+        prompt="Keep the saved duty", language=language, is_manager=role == "manager",
+        enable_planning=True, verification_enabled=True,
+    )
+    stage_templates = composer.portable_stage_templates()
+    config = AgentConfig(
+        name="portable", description="A configured Agent", model_name="fixture", tools=[],
+        prompt_templates=stage_templates, context_items=items, enable_planning=True,
+        verification_config=AgentVerificationConfig(enabled=True),
+    )
+    resources = NexentAgent(observer=MessageObserver(lang=language), model_config_list=[], stop_event=Event())
+    mocker.patch.object(resources, "create_model")
+    agent = resources.create_single_agent(config)
+    sections = {item.id: item.content["text"] for item in agent.context_runtime.items}
+    expected = load_prompt(language, "core/smolagents")
+
+    assert agent.prompt_templates["final_answer"] == expected["final_answer"]
+    assert agent.prompt_templates["managed_agent"] == {
+        "task": stage_templates[f"{role}_agent"]["task"], "report": stage_templates[f"{role}_agent"]["report"],
+    }
+    assert sections["system:self_verification_guidance"] == expected["system_sections"]["self_verification_guidance"]
+    assert expected["system_sections"]["planning_guidance"] in sections["system:execution_flow"]
+    assert "Keep the saved duty" in sections["system:duty"]
+    assert "final_answer" not in config.prompt_templates
+    assert "system:execution_flow" not in {item.id for item in items}
+
+
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_smolagents_renders_examples_only_with_authorized_collaboration_items(language):
+    composer = AgentPromptComposer(AgentPromptBundle.from_resource(role="manager", language=language, portable=True))
+    shared = composer.compose_context_inputs(
+        language=language, worker_agents={"worker": {"description": "Internal review"}},
+        external_a2a_agents={"remote": {"name": "remote", "description": "Remote review"}},
+        tools={"search": {"name": "search", "description": "Search"}},
+    )
+    decorated = with_collaboration_examples(shared, language)
+    code_examples = load_prompt(language, "core/smolagents")["resource_examples"]
+    renderer = ContextItemRenderer()
+
+    def rendered_text(items):
+        return "\n".join(
+            str(part["text"]) for message in renderer.render(normalize_context_inputs(items))
+            for part in message["content"]
+        )
+
+    before, after = rendered_text(shared), rendered_text(decorated)
+    assert all(example not in before and after.count(example) == 1 for example in code_examples.values())
+    for original, actual in zip(shared, decorated, strict=True):
+        if original.type.value in code_examples:
+            assert "usage_guidance" not in original.metadata
+            assert actual.metadata["usage_guidance"] == code_examples[original.type.value]
+            assert actual.content == original.content
+        else:
+            assert actual is original
+
+
+@pytest.mark.parametrize(("mode", "templates"), [
+    ("chat", {"system_prompt": "Explicit caller prompt"}),
+    ("artifact", {"managed_agent": {"task": "{{task}}", "report": "{{final_answer}}"}}),
+])
+def test_smolagents_preserves_templates_outside_portable_chat(mode, templates):
+    config = AgentConfig(
+        name="custom", description="Explicit caller configuration", model_name="fixture", tools=[],
+        response_mode=mode, prompt_templates=templates,
+    )
+    items = AgentPromptComposer(AgentPromptBundle.from_resource(
+        role="managed", language="en", portable=True,
+    )).compose_context_inputs(language="en", is_manager=False)
+
+    actual, context = assemble_portable_prompt(config, items, "en")
+
+    assert actual is config.prompt_templates
+    assert context is items
