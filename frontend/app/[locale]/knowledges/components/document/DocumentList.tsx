@@ -25,7 +25,7 @@ import {
   Pagination,
 } from "antd";
 const { TextArea } = Input;
-import { FilterOutlined, ReloadOutlined } from "@ant-design/icons";
+import { ReloadOutlined } from "@ant-design/icons";
 import {
   Clock3,
   FileText,
@@ -78,6 +78,7 @@ import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentMo
 import TagChips from "@/components/tag/TagChips";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import GroupedTagFilterPanel from "@/components/tag/GroupedTagFilterPanel";
+import TagFilterTriggerButton from "@/components/tag/TagFilterTriggerButton";
 import KnowledgeBaseDetailTags from "../knowledge/KnowledgeBaseDetailTags";
 import KnowledgeBaseDetailTitle from "../knowledge/KnowledgeBaseDetailTitle";
 import KnowledgeBaseAccessCard from "../knowledge/KnowledgeBaseAccessCard";
@@ -281,11 +282,19 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     const [documentPredicates, setDocumentPredicates] = useState<
       TagDocumentPredicate[]
     >([]);
+    // Badge on the filter trigger counts every selected value across dimensions.
+    const documentFilterSelectedCount = documentPredicates.reduce(
+      (total, predicate) => total + predicate.value_ids.length,
+      0
+    );
     const [documentBatchStatus, setDocumentBatchStatus] = useState<
       TagDocumentBatchStatusEntry[]
     >([]);
     const assignedDocumentTags = useMemo(
-      () => documentTagFilterOpen ? documents.flatMap((document) => document.tags ?? []) : [],
+      () =>
+        documentTagFilterOpen
+          ? documents.flatMap((document) => document.tags ?? [])
+          : [],
       [documentTagFilterOpen, documents]
     );
     const documentTagCounts = useMemo(() => {
@@ -1024,14 +1033,12 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                         </div>
                       }
                     >
-                      <Button
-                        icon={<FilterOutlined aria-hidden />}
-                        aria-expanded={documentTagFilterOpen}
-                        type={documentPredicates.length ? "primary" : "default"}
+                      <TagFilterTriggerButton
+                        open={documentTagFilterOpen}
+                        label={t("document.tagFilter.placeholder")}
+                        selectedCount={documentFilterSelectedCount}
                         onClick={(event) => event.stopPropagation()}
-                      >
-                        {t("document.tagFilter.placeholder")}
-                      </Button>
+                      />
                     </Popover>
                     {!isReadOnlyMode && (
                       <Button

@@ -26,11 +26,7 @@ import {
   Input,
   Pagination,
 } from "antd";
-import {
-  SyncOutlined,
-  SettingOutlined,
-  FilterOutlined,
-} from "@ant-design/icons";
+import { SyncOutlined, SettingOutlined } from "@ant-design/icons";
 import {
   Eye,
   Search,
@@ -49,6 +45,7 @@ import KnowledgeBaseBatchDeleteDialog from "./KnowledgeBaseBatchDeleteDialog";
 import PersonalKnowledgeBaseCapacityBar from "./PersonalKnowledgeBaseCapacityBar";
 import GroupedTagFilterPanel from "@/components/tag/GroupedTagFilterPanel";
 import ResourceTagChips from "@/components/tag/ResourceTagChips";
+import TagFilterTriggerButton from "@/components/tag/TagFilterTriggerButton";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type { TagResourcePredicate } from "@/types/tagManagement";
@@ -323,6 +320,11 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
   >([]);
   const tagPredicates = tagFilter ?? internalTagPredicates;
   const setTagPredicates = onTagFilterChange ?? setInternalTagPredicates;
+  // Badge on the filter trigger counts every selected value across dimensions.
+  const tagFilterSelectedCount = tagPredicates.reduce(
+    (total, predicate) => total + predicate.value_ids.length,
+    0
+  );
   const [matchedTagIds, setMatchedTagIds] = useState<Set<string> | null>(null);
   // Tag metadata is only read after the user opens a tag-related UI.
   const [tagsUiRequested, setTagsUiRequested] = useState(false);
@@ -674,20 +676,18 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
               </div>
             }
           >
-            <Button
+            <TagFilterTriggerButton
               className="!h-8 shrink-0"
-              type={tagPredicates.length ? "primary" : "default"}
-              icon={<FilterOutlined aria-hidden />}
-              aria-expanded={tagFilterOpen}
+              open={tagFilterOpen}
+              label={t("knowledgeBase.tagFilter.button")}
+              selectedCount={tagFilterSelectedCount}
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   setTagFilterOpen(false);
                   setTagCountResult(null);
                 }
               }}
-            >
-              {t("knowledgeBase.tagFilter.button")}
-            </Button>
+            />
           </Popover>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
