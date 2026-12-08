@@ -33,6 +33,9 @@ import { Edit, Trash2 } from "lucide-react";
 import { ColumnsType } from "antd/es/table";
 import { useUserList } from "@/hooks/user/useUserList";
 import { useGroupList } from "@/hooks/group/useGroupList";
+import { useGroupTree } from "@/hooks/group/useGroupTree";
+import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
+import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import {
   updateUser,
@@ -91,6 +94,12 @@ export default function UserList({
     groupIds: groupFilters,
   });
   const { data: groupsData } = useGroupList(tenantId);
+  // Tree data drives the edit picker and the disambiguated group column.
+  const { flat: groupTreeFlat } = useGroupTree(tenantId);
+  const groupDisplayNameMap = useMemo(
+    () => buildDisplayNameMap(groupTreeFlat),
+    [groupTreeFlat]
+  );
 
   // Reset page to 1 when tenantId changes
   useEffect(() => {
@@ -117,9 +126,6 @@ export default function UserList({
   const users = data?.users || [];
   const total = data?.total || 0;
   const groups = groupsData?.groups || [];
-  // Refs to break stale closures inside useMemo([]) handlers below
-  const groupsRef = useRef(groups);
-  groupsRef.current = groups;
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const editingUserRef = useRef(editingUser);
   editingUserRef.current = editingUser;
@@ -162,13 +168,12 @@ export default function UserList({
       return;
     }
     setEditingUser(u);
-    const currentGroupIds = groupsRef.current
-      .filter((g) => u.group_names?.includes(g.group_name))
-      .map((g) => g.group_id);
+    // Memberships are ID-driven: duplicate names under different parents
+    // must not be resolved by name matching.
     form.setFieldsValue({
       username: u.username,
       roles: u.roles ?? [u.role],
-      group_ids: currentGroupIds,
+      group_ids: u.group_ids ?? [],
     });
     setModalVisible(true);
   };
@@ -199,11 +204,9 @@ export default function UserList({
         await updateUser(eu.id.toString(), updateData);
         if (eu.id === user?.id) await refreshAuthorization();
 
-        // Sync group membership changes
+        // Sync group membership changes against the backend-provided IDs.
         const selectedGroupIds: number[] = values.group_ids || [];
-        const previousGroupIds = groupsRef.current
-          .filter((g) => eu.group_names?.includes(g.group_name))
-          .map((g) => g.group_id);
+        const previousGroupIds = eu.group_ids ?? [];
 
         const toAdd = selectedGroupIds.filter(
           (id) => !previousGroupIds.includes(id)
@@ -292,17 +295,17 @@ export default function UserList({
       },
       {
         title: t("tenantResources.users.userGroup"),
-        dataIndex: "group_names",
-        key: "group_names",
-        render: (groupNames: string[] | undefined) => {
-          if (!groupNames || groupNames.length === 0) {
+        dataIndex: "group_ids",
+        key: "group_ids",
+        render: (groupIds: number[] | undefined) => {
+          if (!groupIds || groupIds.length === 0) {
             return "-";
           }
           return (
             <div className="flex flex-wrap gap-1">
-              {groupNames.map((name) => (
-                <Tag key={name} color="geekblue">
-                  {name}
+              {groupIds.map((id) => (
+                <Tag key={id} color="geekblue">
+                  {groupDisplayNameMap.get(id) ?? `Group ${id}`}
                 </Tag>
               ))}
             </div>
@@ -358,7 +361,7 @@ export default function UserList({
         width: "30%",
       },
     ],
-    [displayName, t, user?.id]
+    [displayName, t, user?.id, groupDisplayNameMap]
   );
   const visibleColumns = readOnly
     ? columns.filter((column) => column.key !== "actions")
@@ -490,14 +493,10 @@ export default function UserList({
             name="group_ids"
             label={t("tenantResources.users.userGroup")}
           >
-            <Select
-              mode="multiple"
-              showSearch={{ optionFilterProp: "label" }}
-              placeholder={t("tenantResources.groups.selectUsers")}
-              options={groups.map((g) => ({
-                label: g.group_name,
-                value: g.group_id,
-              }))}
+            <GroupTreeSelect
+              multiple
+              groups={groupTreeFlat}
+              placeholder={t("tenantResources.groups.selectGroup")}
             />
           </Form.Item>
         </Form>

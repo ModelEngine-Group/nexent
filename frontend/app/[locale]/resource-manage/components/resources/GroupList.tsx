@@ -2,42 +2,104 @@
 
 "use client";
 
-import { UserIdentity } from "@/components/auth/UserIdentity";
-import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
-
-import React, { useMemo, useState, useEffect } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  Table,
   Button,
-  Modal,
-  Form,
+  Empty,
   Input,
+  Spin,
+  Tabs,
+  Tag,
+  Tree,
   message,
-  Select,
-  Tooltip,
+  theme,
 } from "antd";
-import { Edit, Trash2 } from "lucide-react";
-import { ColumnsType } from "antd/es/table";
-import { useGroupList } from "@/hooks/group/useGroupList";
-import { useUserList } from "@/hooks/user/useUserList";
-import { useConfirmModal } from "@/hooks/useConfirmModal";
+import type { DataNode } from "antd/es/tree";
 import {
-  createGroup,
-  updateGroup,
-  deleteGroup,
-  addUserToGroup,
-  removeUserFromGroup,
-  getGroupMembers,
-  updateGroupMembers,
-  type Group,
-  type CreateGroupRequest,
-  type UpdateGroupRequest,
-} from "@/services/groupService";
-import { type User } from "@/services/userService";
-import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  pointerWithin,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import { Plus } from "lucide-react";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { hasRole } from "@/lib/roles";
+import { useGroupTree } from "@/hooks/group/useGroupTree";
+import {
+  getFullNamePath,
+  getGroupLevel,
+  type GroupTreeNode,
+} from "@/hooks/group/groupDisplay";
+import { moveGroup, type Group } from "@/services/groupService";
+import GroupTreeNodeTitle from "./group-tree/GroupTreeNodeTitle";
+import GroupCreateDrawer from "./group-tree/GroupCreateDrawer";
+import GroupEditModal from "./group-tree/GroupEditModal";
+import GroupMoveModal from "./group-tree/GroupMoveModal";
+import GroupDeleteModal from "./group-tree/GroupDeleteModal";
+import GroupMembersPanel from "./group-tree/GroupMembersPanel";
 
+/** Droppable id of the tree container blank area: drop here = top level. */
+const ROOT_DROP_ID = "group-tree-root";
+
+/**
+ * Tree container rendered inside DndContext so its root droppable (blank area
+ * = move to top level) registers with the drag context.
+ */
+function GroupTreeBox({
+  canManage,
+  dragActiveId,
+  isLoading,
+  isEmpty,
+  children,
+}: {
+  canManage: boolean;
+  dragActiveId: number | null;
+  isLoading: boolean;
+  isEmpty: boolean;
+  children: React.ReactNode;
+}) {
+  const { t } = useTranslation("common");
+  const { token } = theme.useToken();
+  const { setNodeRef, isOver } = useDroppable({
+    id: ROOT_DROP_ID,
+    disabled: !canManage,
+  });
+  return (
+    <div
+      ref={setNodeRef}
+      className="w-100 shrink-0 overflow-auto rounded-lg border p-2"
+      style={{
+        borderColor: token.colorBorderSecondary,
+        backgroundColor:
+          isOver && dragActiveId != null ? token.colorPrimaryBg : undefined,
+      }}
+    >
+      {isLoading ? (
+        <div className="flex h-40 items-center justify-center">
+          <Spin />
+        </div>
+      ) : isEmpty ? (
+        <Empty description={t("tenantResources.groups.noGroups")} />
+      ) : (
+        children
+      )}
+    </div>
+  );
+}
+
+/**
+ * Group tab: organization tree on the left, selected group detail on the
+ * right. Data comes from POST /groups/tree; management actions are limited to
+ * ADMIN/SU (readOnly prop kept for the OPS-only host compatibility).
+ */
 export default function GroupList({
   tenantId,
   readOnly = false,
@@ -45,462 +107,355 @@ export default function GroupList({
   tenantId: string | null;
   readOnly?: boolean;
 }) {
-  const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
-  const displayName = useUserDisplayName();
+  const { token } = theme.useToken();
+  const { user } = useAuthorizationContext();
   const queryClient = useQueryClient();
+  const canManage = !readOnly && hasRole(user, "ADMIN", "SU");
 
-  // Pagination state
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const { flat, tree, byId, isLoading, refetch } = useGroupTree(tenantId);
+
   const [keyword, setKeyword] = useState("");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  // null means "default: fully expanded"; an array is user-controlled state.
+  const [expandedKeys, setExpandedKeys] = useState<React.Key[] | null>(null);
+  const [detailTab, setDetailTab] = useState("members");
+  const [createState, setCreateState] = useState<{
+    open: boolean;
+    parentId: number | null;
+  }>({ open: false, parentId: null });
+  const [editGroup, setEditGroup] = useState<Group | null>(null);
+  const [moveTarget, setMoveTarget] = useState<Group | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Group | null>(null);
+  const [dragActiveId, setDragActiveId] = useState<number | null>(null);
 
-  const { data, isLoading, refetch } = useGroupList(
-    tenantId,
-    page,
-    pageSize,
-    keyword
-  );
-  // Only the member editor needs the unpaginated tenant user list.
-  const { data: userData, refetch: refetchUsers } = useUserList(
-    readOnly ? null : tenantId
-  );
+  const invalidateGroupData = useCallback(() => {
+    // Group changes affect tree counts, flat lists and user memberships.
+    queryClient.invalidateQueries({ queryKey: ["group-tree"] });
+    queryClient.invalidateQueries({ queryKey: ["groups"] });
+    queryClient.invalidateQueries({ queryKey: ["users"] });
+  }, [queryClient]);
 
-  // Reset page to 1 when tenantId changes
-  useEffect(() => {
-    setPage(1);
+  // Reset view state when the tenant changes (SU tenant switch), using the
+  // render-phase previous-value adjustment pattern instead of an effect.
+  const [prevTenantId, setPrevTenantId] = useState(tenantId);
+  if (prevTenantId !== tenantId) {
+    setPrevTenantId(tenantId);
     setKeyword("");
-  }, [tenantId]);
+    setSelectedId(null);
+    setExpandedKeys(null);
+    setDetailTab("members");
+  }
 
-  const groups = data?.groups || [];
-  const total = data?.total || 0;
-  const allUsers = userData?.users || [];
-  const [editingGroup, setEditingGroup] = useState<Group | null>(null);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [userListModalVisible, setUserListModalVisible] = useState(false);
-  const [selectedGroupForUsers, setSelectedGroupForUsers] =
-    useState<Group | null>(null);
-  const [groupUsers, setGroupUsers] = useState<User[]>([]);
-  const [availableUsers, setAvailableUsers] = useState<User[]>([]);
-  const [editFormInitialValues, setEditFormInitialValues] = useState<{
-    name: string;
-    description: string;
-    members: string[];
-  } | null>(null);
+  // Default selection: first top-level group; keep any still-existing selection.
+  const effectiveSelectedId =
+    selectedId != null && byId.has(selectedId)
+      ? selectedId
+      : (tree[0]?.group_id ?? null);
 
-  const [form] = Form.useForm();
-  const [editGroupForm] = Form.useForm();
-
-  const openCreate = () => {
-    setEditingGroup(null);
-    form.resetFields();
-    setModalVisible(true);
-  };
-
-  const openEdit = async (g: Group) => {
-    try {
-      const members = await getGroupMembers(g.group_id);
-      setGroupUsers(members);
-      const memberIds = new Set(members.map((u) => u.id));
-      setAvailableUsers(allUsers.filter((u) => !memberIds.has(u.id)));
-
-      const formValues = {
-        name: g.group_name || "",
-        description: (g.group_description || "").toString(),
-        members: members.map((u) => u.id),
-      };
-      setEditFormInitialValues(formValues);
-      setEditingGroup(g);
-      editGroupForm.resetFields();
-      editGroupForm.setFieldsValue(formValues);
-    } catch (error) {
-      message.error(t("tenantResources.groups.loadMembersFailed"));
-      setGroupUsers([]);
-      setAvailableUsers(allUsers);
-      const formValues = {
-        name: g.group_name || "",
-        description: (g.group_description || "").toString(),
-        members: [],
-      };
-      setEditFormInitialValues(formValues);
-      setEditingGroup(g);
-      editGroupForm.resetFields();
-      editGroupForm.setFieldsValue(formValues);
-    }
-
-    setModalVisible(true);
-  };
-
-  const openUserList = async (g: Group) => {
-    setSelectedGroupForUsers(g);
-    try {
-      const members = await getGroupMembers(g.group_id);
-      setGroupUsers(members);
-    } catch (error) {
-      message.error(t("tenantResources.groups.loadUsersFailed"));
-      setGroupUsers([]);
-    }
-    setUserListModalVisible(true);
-  };
-
-  const handleDelete = async (id: number) => {
-    try {
-      await deleteGroup(id);
-      message.success(t("tenantResources.groups.deleted"));
-      // Group deletion also changes each affected user's group_names.
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["groups"] }),
-        queryClient.invalidateQueries({ queryKey: ["users"] }),
-      ]);
-    } catch (err: any) {
-      const limitMessage = getTenantResourceLimitMessage(err, t);
-      if (limitMessage) {
-        message.error(limitMessage);
-      } else if (err?.message) {
-        message.error(err.message);
-      } else {
-        message.error(t("tenantResources.groups.deleteFailed"));
+  // Search hits auto-expand all their ancestors (derived, no effect needed).
+  const allKeys = useMemo(() => flat.map((g) => g.group_id), [flat]);
+  const searchAncestorKeys = useMemo(() => {
+    const trimmed = keyword.trim().toLowerCase();
+    if (!trimmed) return [];
+    const ancestorKeys = new Set<React.Key>();
+    for (const group of flat) {
+      if (!group.group_name.toLowerCase().includes(trimmed)) continue;
+      const guard = new Set<number>();
+      let parentId = group.parent_group_id;
+      while (parentId != null && !guard.has(parentId)) {
+        guard.add(parentId);
+        ancestorKeys.add(parentId);
+        parentId = byId.get(parentId)?.parent_group_id ?? null;
       }
     }
-  };
+    return Array.from(ancestorKeys);
+  }, [keyword, flat, byId]);
+  const effectiveExpandedKeys = useMemo(() => {
+    const base = expandedKeys ?? allKeys;
+    if (searchAncestorKeys.length === 0) return base;
+    return Array.from(new Set([...base, ...searchAncestorKeys]));
+  }, [expandedKeys, allKeys, searchAncestorKeys]);
 
-  const handleSubmit = async () => {
-    try {
-      const values = await form.validateFields();
-      if (!tenantId)
-        throw new Error(t("tenantResources.groups.noTenantSelected"));
+  const openCreateChild = useCallback((group: Group) => {
+    setCreateState({ open: true, parentId: group.group_id });
+  }, []);
 
-      if (editingGroup) {
-        const updateData: UpdateGroupRequest = {
-          group_name: values.name,
-          group_description: values.description,
-        };
-        await updateGroup(editingGroup.group_id, updateData);
-        message.success(t("tenantResources.groups.updated"));
-      } else {
-        const createData: CreateGroupRequest = {
-          group_name: values.name,
-          group_description: values.description,
-        };
-        await createGroup(tenantId, createData);
-        message.success(t("tenantResources.groups.created"));
-      }
-      setModalVisible(false);
-      // Invalidate all group queries to ensure all components get updated data
-      queryClient.invalidateQueries({ queryKey: ["groups"] });
-    } catch (err: any) {
-      const errorMessage = err?.response?.data?.message || err?.message || "";
-      const limitMessage = getTenantResourceLimitMessage(err, t);
-      const nameConflictMatch =
-        errorMessage.match(/Group with name '(.*)' already exists/i) ||
-        errorMessage.match(/Group name '(.*)' already exists/i);
-
-      if (nameConflictMatch && nameConflictMatch[1]) {
-        message.error(t("tenantResources.groups.duplicateName"));
-      } else if (limitMessage) {
-        message.error(limitMessage);
-      } else {
-        message.error(errorMessage || t("common.unknownError"));
-      }
-    }
-  };
-
-  const handleEditGroupSubmit = async () => {
-    try {
-      if (!editingGroup) return;
-
-      await editGroupForm.validateFields();
-      const values = editGroupForm.getFieldsValue(true);
-
-      const updateData: UpdateGroupRequest = {
-        group_name: values.name,
-        group_description: values.description,
-      };
-      await updateGroup(editingGroup.group_id, updateData);
-
-      const newMemberIds = (values.members as string[]) || [];
-      await updateGroupMembers(editingGroup.group_id, newMemberIds);
-
-      message.success(t("tenantResources.groups.updated"));
-      setModalVisible(false);
-
-      // Invalidate all group queries to ensure all components get updated data
-      queryClient.invalidateQueries({ queryKey: ["groups"] });
-      // Refresh user list in case user roles/status changed
-      await refetchUsers();
-    } catch (err: any) {
-      const errorMessage = err?.response?.data?.message || err?.message || "";
-      const limitMessage = getTenantResourceLimitMessage(err, t);
-      const nameConflictMatch =
-        errorMessage.match(/Group with name '(.*)' already exists/i) ||
-        errorMessage.match(/Group name '(.*)' already exists/i);
-
-      if (nameConflictMatch && nameConflictMatch[1]) {
-        message.error(t("tenantResources.groups.duplicateName"));
-      } else if (limitMessage) {
-        message.error(limitMessage);
-      } else if (errorMessage) {
-        message.error(errorMessage);
-      } else {
-        message.error(t("tenantResources.groups.updateFailed"));
-      }
-    }
-  };
-
-  const columns: ColumnsType<Group> = useMemo(
-    () => [
-      {
-        title: t("tenantResources.groups.name"),
-        dataIndex: "group_name",
-        key: "group_name",
-      },
-      {
-        title: t("common.description"),
-        dataIndex: "group_description",
-        key: "group_description",
-        render: (description: string) =>
-          description ? (
-            description
-          ) : (
-            <span className="text-gray-400">
-              {t("tenantResources.groups.noDescription")}
-            </span>
-          ),
-      },
-      {
-        title: t("tenantResources.groups.members"),
-        dataIndex: "user_count",
-        key: "user_count",
-        render: (count: number, record: Group) => (
-          <Button
-            type="link"
-            size="small"
-            onClick={() => openUserList(record)}
-            style={{ padding: 0 }}
-          >
-            {count || 0}
-          </Button>
+  const treeData = useMemo(() => {
+    const convert = (nodes: GroupTreeNode[]): DataNode[] =>
+      nodes.map((node) => ({
+        key: node.group_id,
+        title: (
+          <GroupTreeNodeTitle
+            group={node}
+            selected={node.group_id === effectiveSelectedId}
+            canManage={canManage}
+            keyword={keyword}
+            dragActiveId={dragActiveId}
+            onCreateChild={openCreateChild}
+            onEdit={setEditGroup}
+            onMove={setMoveTarget}
+            onDelete={setDeleteTarget}
+          />
         ),
-      },
-      {
-        title: t("common.actions"),
-        key: "actions",
-        render: (_, record) => (
-          <div className="flex items-center space-x-2">
-            <Tooltip title={t("tenantResources.groups.editGroup")}>
-              <Button
-                type="text"
-                icon={<Edit className="h-4 w-4" />}
-                onClick={() => openEdit(record)}
-                size="small"
-              />
-            </Tooltip>
-            <Tooltip title={t("tenantResources.groups.deleteGroup")}>
-              <Button
-                type="text"
-                danger
-                icon={<Trash2 className="h-4 w-4" />}
-                size="small"
-                onClick={() =>
-                  confirm({
-                    title: t("tenantResources.groups.confirmDelete", {
-                      name: record.group_name,
-                    }),
-                    content: "",
-                    okText: t("common.confirm"),
-                    cancelText: t("common.cancel"),
-                    onOk: () => handleDelete(record.group_id),
-                  })
-                }
-              />
-            </Tooltip>
-          </div>
-        ),
-      },
-    ],
-    [t]
+        children: convert(node.children),
+        isLeaf: node.children.length === 0,
+      }));
+    return convert(tree);
+  }, [
+    tree,
+    effectiveSelectedId,
+    canManage,
+    keyword,
+    dragActiveId,
+    openCreateChild,
+  ]);
+
+  // Drag to move: nodes are drop targets; the container blank area is the
+  // root drop target (top level). Node hits win over the container.
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } })
   );
-  const visibleColumns = readOnly
-    ? columns.filter((column) => column.key !== "actions")
-    : columns;
-
-  const handlePageChange = (newPage: number, newPageSize: number) => {
-    setPage(newPage);
-    if (newPageSize !== pageSize) {
-      setPageSize(newPageSize);
-      setPage(1);
-    }
+  const collisionDetection: CollisionDetection = (args) => {
+    const hits = pointerWithin(args);
+    const nodeHits = hits.filter((hit) => hit.id !== ROOT_DROP_ID);
+    return nodeHits.length > 0 ? nodeHits : hits;
   };
+  const moveMutation = useMutation({
+    mutationFn: ({
+      groupId,
+      parentGroupId,
+    }: {
+      groupId: number;
+      parentGroupId: number | null;
+    }) => moveGroup(groupId, parentGroupId),
+    onSuccess: (_data, variables) => {
+      message.success(t("tenantResources.groups.moved"));
+      // Keep the moved node selected after the move.
+      setSelectedId(variables.groupId);
+      invalidateGroupData();
+    },
+    onError: (error) => {
+      message.error(
+        error instanceof Error
+          ? error.message
+          : t("tenantResources.groups.moveFailed")
+      );
+      // Refetch restores the original position after a rejected move.
+      refetch();
+    },
+  });
+
+  const handleDragStart = (event: DragStartEvent) => {
+    setDragActiveId(Number(event.active.id));
+  };
+  const handleDragEnd = (event: DragEndEvent) => {
+    setDragActiveId(null);
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const parentGroupId = over.id === ROOT_DROP_ID ? null : Number(over.id);
+    moveMutation.mutate({ groupId: Number(active.id), parentGroupId });
+  };
+
+  const selectedGroup =
+    effectiveSelectedId != null ? byId.get(effectiveSelectedId) : undefined;
+  const childCount = useMemo(
+    () =>
+      effectiveSelectedId != null
+        ? flat.filter((g) => g.parent_group_id === effectiveSelectedId).length
+        : 0,
+    [flat, effectiveSelectedId]
+  );
+
+  const detailPane = selectedGroup ? (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center gap-3">
+        <h3 className="m-0 text-lg font-semibold">
+          {selectedGroup.group_name}
+        </h3>
+        <Tag>
+          {t("tenantResources.groups.levelTag", {
+            level: getGroupLevel(selectedGroup, byId),
+          })}
+        </Tag>
+      </div>
+      <div
+        className="mt-2 mb-3 flex flex-wrap gap-x-6 gap-y-1 text-xs"
+        style={{ color: "var(--color-text-secondary)" }}
+      >
+        <span>
+          {t("tenantResources.groups.locationLabel")}:{" "}
+          <b className="font-normal" style={{ color: token.colorText }}>
+            {getFullNamePath(selectedGroup, byId)}
+          </b>
+        </span>
+        <span>
+          {t("tenantResources.groups.directMembersLabel")}:{" "}
+          <b className="font-normal" style={{ color: token.colorText }}>
+            {t("tenantResources.groups.memberCount", {
+              count: selectedGroup.user_count ?? 0,
+            })}
+          </b>
+        </span>
+        <span>
+          {t("tenantResources.groups.childGroupsLabel")}:{" "}
+          <b className="font-normal" style={{ color: token.colorText }}>
+            {t("tenantResources.groups.childCount", { count: childCount })}
+          </b>
+        </span>
+      </div>
+      <Tabs
+        activeKey={detailTab}
+        onChange={setDetailTab}
+        items={[
+          {
+            key: "members",
+            label: t("tenantResources.groups.memberTab"),
+            children: (
+              <GroupMembersPanel
+                group={selectedGroup}
+                tenantId={tenantId}
+                canManage={canManage}
+                onChanged={invalidateGroupData}
+              />
+            ),
+          },
+          {
+            key: "grants",
+            label: t("tenantResources.groups.grantTab"),
+            // Placeholder only: the grant list belongs to the resource-grant
+            // block and must not issue any request here.
+            children: (
+              <Empty
+                description={t("tenantResources.groups.grantPlaceholder")}
+              />
+            ),
+          },
+        ]}
+      />
+    </div>
+  ) : (
+    <Empty description={t("tenantResources.groups.noGroups")} />
+  );
 
   return (
-    <div className="h-full w-full flex flex-col overflow-auto">
-      <div className="flex items-center justify-between mb-4 flex-shrink-0 gap-6">
+    <div className="flex h-full w-full flex-col overflow-hidden">
+      <div className="mb-4 flex flex-shrink-0 items-center gap-3">
         <Input.Search
           allowClear
           value={keyword}
-          onChange={(event) => {
-            setPage(1);
-            setKeyword(event.target.value);
-          }}
+          onChange={(event) => setKeyword(event.target.value)}
           placeholder={t("tenantResources.groups.searchPlaceholder")}
-          className="w-48"
+          className="flex-1"
         />
-        <div className="ml-4">
-          {!readOnly && (
-            <Button type="primary" onClick={openCreate}>
-              + {t("tenantResources.groups.createGroup")}
-            </Button>
+        {canManage && (
+          <Button
+            type="primary"
+            icon={<Plus className="h-4 w-4" />}
+            onClick={() => setCreateState({ open: true, parentId: null })}
+          >
+            {t("tenantResources.groups.createNew")}
+          </Button>
+        )}
+      </div>
+
+      <div className="flex min-h-0 flex-1 gap-6">
+        <DndContext
+          sensors={sensors}
+          collisionDetection={collisionDetection}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+        >
+          <GroupTreeBox
+            canManage={canManage}
+            dragActiveId={dragActiveId}
+            isLoading={isLoading}
+            isEmpty={tree.length === 0}
+          >
+            <Tree
+              blockNode
+              treeData={treeData}
+              selectedKeys={
+                effectiveSelectedId != null ? [effectiveSelectedId] : []
+              }
+              expandedKeys={effectiveExpandedKeys}
+              onExpand={(keys) => setExpandedKeys(keys as React.Key[])}
+              onSelect={(keys) => {
+                if (keys.length > 0) setSelectedId(Number(keys[0]));
+              }}
+            />
+          </GroupTreeBox>
+          <DragOverlay>
+            {dragActiveId != null && (
+              <div
+                className="rounded px-3 py-1 text-sm shadow"
+                style={{ backgroundColor: token.colorBgElevated }}
+              >
+                {byId.get(dragActiveId)?.group_name}
+              </div>
+            )}
+          </DragOverlay>
+        </DndContext>
+
+        <div
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto rounded-lg border p-5"
+          style={{ borderColor: token.colorBorderSecondary }}
+        >
+          {isLoading ? (
+            <div className="flex h-40 items-center justify-center">
+              <Spin />
+            </div>
+          ) : (
+            detailPane
           )}
         </div>
       </div>
 
-      <Table
-        dataSource={groups}
-        columns={visibleColumns}
-        rowKey={(r) => String(r.group_id)}
-        loading={isLoading}
-        pagination={{
-          current: page,
-          pageSize: pageSize,
-          total,
-          onChange: handlePageChange,
-        }}
-        scroll={{ x: true }}
-        className="flex-1"
-      />
-
-      {/* Create/Edit Group Modal */}
-      <Modal
-        title={
-          editingGroup
-            ? t("tenantResources.groups.editGroup")
-            : t("tenantResources.groups.createGroup")
+      <GroupCreateDrawer
+        key={
+          createState.open
+            ? `create-${createState.parentId ?? "root"}`
+            : "create-closed"
         }
-        open={modalVisible}
-        onOk={editingGroup ? handleEditGroupSubmit : handleSubmit}
-        onCancel={() => {
-          setModalVisible(false);
-          editGroupForm.resetFields();
+        open={createState.open}
+        tenantId={tenantId}
+        parentGroupId={createState.parentId}
+        groups={flat}
+        onClose={() => setCreateState({ open: false, parentId: null })}
+        onCreated={(created) => {
+          invalidateGroupData();
+          setSelectedId(created.group_id);
         }}
-        okText={t("common.confirm")}
-        cancelText={t("common.cancel")}
-        width={editingGroup ? 600 : 400}
-      >
-        {/* Edit mode form - always mounted to keep form instance connected */}
-        <div hidden={!editingGroup}>
-          <Form
-            key={editingGroup?.group_id ?? "edit"}
-            layout="vertical"
-            form={editGroupForm}
-          >
-            <Form.Item
-              name="name"
-              label={t("tenantResources.tenants.name")}
-              rules={[{ required: true }]}
-            >
-              <Input placeholder={t("tenantResources.tenants.name")} />
-            </Form.Item>
-            <Form.Item name="description" label={t("common.description")}>
-              <Input.TextArea placeholder={t("common.description")} rows={3} />
-            </Form.Item>
-            <Form.Item
-              name="members"
-              label={t("tenantResources.groups.members")}
-            >
-              <Select
-                mode="multiple"
-                showSearch={{ optionFilterProp: "label" }}
-                placeholder={t("tenantResources.groups.selectUsers")}
-                options={allUsers.map((user) => ({
-                  label: user.username,
-                  title: displayName(user.cas_username, user.username),
-                  value: user.id,
-                  cas_username: user.cas_username,
-                }))}
-                optionRender={(option) => (
-                  <UserIdentity
-                    casUsername={option.data.cas_username}
-                    fallback={String(option.data.label || "")}
-                  />
-                )}
-                labelRender={({ value, label }) => (
-                  <UserIdentity
-                    casUsername={
-                      allUsers.find((user) => user.id === value)?.cas_username
-                    }
-                    fallback={String(label || "")}
-                  />
-                )}
-                onChange={(value) => {
-                  const selectedUsers = allUsers.filter((u) =>
-                    value.includes(u.id)
-                  );
-                  setGroupUsers(selectedUsers);
-                  const memberIds = new Set(selectedUsers.map((u) => u.id));
-                  setAvailableUsers(
-                    allUsers.filter((u) => !memberIds.has(u.id))
-                  );
-                }}
-              />
-            </Form.Item>
-          </Form>
-        </div>
-        {/* Create mode form - always mounted to keep form instance connected */}
-        <div hidden={!!editingGroup}>
-          <Form layout="vertical" form={form}>
-            <Form.Item
-              name="name"
-              label={t("tenantResources.groups.name")}
-              rules={[{ required: true }]}
-            >
-              <Input placeholder={t("tenantResources.groups.enterName")} />
-            </Form.Item>
-            <Form.Item name="description" label={t("common.description")}>
-              <Input.TextArea placeholder={t("common.description")} rows={3} />
-            </Form.Item>
-          </Form>
-        </div>
-      </Modal>
-
-      {/* User List Modal */}
-      <Modal
-        title={`${t("tenantResources.groups.members")} - ${selectedGroupForUsers?.group_name}`}
-        open={userListModalVisible}
-        onCancel={() => setUserListModalVisible(false)}
-        footer={null}
-        width={500}
-      >
-        <div>
-          <p style={{ marginBottom: 16 }}>
-            {t("tenantResources.groups.totalMembers")}: {groupUsers.length}
-          </p>
-          {groupUsers.length > 0 ? (
-            <div style={{ maxHeight: 300, overflowY: "auto" }}>
-              {groupUsers.map((user) => (
-                <div
-                  key={user.id}
-                  style={{
-                    padding: "8px 12px",
-                    border: "1px solid #d9d9d9",
-                    borderRadius: 4,
-                    marginBottom: 8,
-                    backgroundColor: "#fafafa",
-                  }}
-                >
-                  <UserIdentity
-                    casUsername={user.cas_username}
-                    fallback={user.username}
-                  />
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p style={{ color: "#999", fontStyle: "italic" }}>
-              {t("tenantResources.groups.noMembers")}
-            </p>
-          )}
-        </div>
-      </Modal>
+      />
+      <GroupEditModal
+        group={editGroup}
+        onClose={() => setEditGroup(null)}
+        onUpdated={invalidateGroupData}
+      />
+      <GroupMoveModal
+        key={`move-${moveTarget?.group_id ?? "closed"}`}
+        group={moveTarget}
+        groups={flat}
+        onClose={() => setMoveTarget(null)}
+        onMoved={(groupId) => {
+          setSelectedId(groupId);
+          invalidateGroupData();
+        }}
+      />
+      <GroupDeleteModal
+        key={`delete-${deleteTarget?.group_id ?? "closed"}`}
+        group={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={(parentId) => {
+          // Select the deleted group's parent, else the first remaining
+          // top-level group (exclude the deleted one from the stale tree).
+          const fallback =
+            tree.find((node) => node.group_id !== deleteTarget?.group_id)
+              ?.group_id ?? null;
+          setSelectedId(parentId ?? fallback);
+          invalidateGroupData();
+        }}
+      />
     </div>
   );
 }

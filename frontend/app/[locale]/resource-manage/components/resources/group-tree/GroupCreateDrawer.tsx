@@ -1,0 +1,270 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+"use client";
+
+import React, { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Button, Drawer, Form, Input, Steps, Table, Tag, message } from "antd";
+import type { ColumnsType } from "antd/es/table";
+import { UserIdentity } from "@/components/auth/UserIdentity";
+import { useUserList } from "@/hooks/user/useUserList";
+import GroupTreeSelect from "@/components/group/GroupTreeSelect";
+import { getRoleColor } from "@/lib/auth";
+import { roleLabelKey } from "@/lib/roles";
+import {
+  createGroup,
+  type CreateGroupRequest,
+  type Group,
+} from "@/services/groupService";
+import type { User } from "@/services/userService";
+import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
+
+const BIND_USERS_PAGE_SIZE = 10;
+
+interface GroupCreateDrawerProps {
+  open: boolean;
+  tenantId: string | null;
+  /** Preselected parent for "new child group"; null opens a top-level create. */
+  parentGroupId: number | null;
+  groups: Group[];
+  onClose: () => void;
+  onCreated: (group: Group) => void;
+}
+
+/**
+ * Two-step group creation drawer: step 1 name/description/parent, step 2
+ * optional user binding with client-side search and pagination (selection is
+ * preserved across pages). One POST /groups creates the group and binds the
+ * selected users in a single backend transaction.
+ */
+export default function GroupCreateDrawer({
+  open,
+  tenantId,
+  parentGroupId,
+  groups,
+  onClose,
+  onCreated,
+}: GroupCreateDrawerProps) {
+  const { t } = useTranslation("common");
+  const [form] = Form.useForm();
+  const [step, setStep] = useState(0);
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [userSearch, setUserSearch] = useState("");
+  const [userPage, setUserPage] = useState(1);
+  const [submitting, setSubmitting] = useState(false);
+
+  const { data: userData, isLoading: usersLoading } = useUserList(
+    open ? tenantId : null
+  );
+  const allUsers = useMemo(() => userData?.users ?? [], [userData]);
+
+  const filteredUsers = useMemo(() => {
+    const keyword = userSearch.trim().toLowerCase();
+    if (!keyword) return allUsers;
+    return allUsers.filter(
+      (user) =>
+        user.username?.toLowerCase().includes(keyword) ||
+        user.cas_username?.toLowerCase().includes(keyword)
+    );
+  }, [allUsers, userSearch]);
+
+  const goNext = async () => {
+    try {
+      await form.validateFields();
+      setStep(1);
+    } catch {
+      // Validation errors are rendered by the form items.
+    }
+  };
+
+  const handleCreate = async () => {
+    if (!tenantId) {
+      message.error(t("tenantResources.groups.noTenantSelected"));
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const values = await form.validateFields();
+      const payload: CreateGroupRequest = {
+        group_name: values.name,
+        group_description: values.description,
+        parent_group_id: values.parent_group_id ?? null,
+        user_ids: selectedUserIds,
+      };
+      const created = await createGroup(tenantId, payload);
+      message.success(t("tenantResources.groups.created"));
+      onCreated(created);
+      onClose();
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : "";
+      const limitMessage = getTenantResourceLimitMessage(error, t);
+      const nameConflict = /Group name '(.*)' already exists/i.test(
+        errorMessage
+      );
+      if (nameConflict) {
+        message.error(t("tenantResources.groups.duplicateName"));
+      } else if (limitMessage) {
+        message.error(limitMessage);
+      } else {
+        message.error(errorMessage || t("common.unknownError"));
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const userColumns: ColumnsType<User> = useMemo(
+    () => [
+      {
+        title: t("common.email"),
+        dataIndex: "username",
+        key: "username",
+        render: (value: string) => value || "-",
+      },
+      {
+        title: t("tenantResources.groups.memberName"),
+        dataIndex: "cas_username",
+        key: "cas_username",
+        width: "18%",
+        render: (value: string | null | undefined) => (
+          <UserIdentity casUsername={value} fallback="-" />
+        ),
+      },
+      {
+        title: t("tenantResources.users.role"),
+        dataIndex: "role",
+        key: "role",
+        width: "24%",
+        render: (role: string, record: User) => (
+          <div className="flex flex-wrap gap-1">
+            {(record.roles ?? [role]).map((value) => (
+              <Tag key={value} color={getRoleColor(value)}>
+                {t(roleLabelKey(value))}
+              </Tag>
+            ))}
+          </div>
+        ),
+      },
+    ],
+    [t]
+  );
+
+  return (
+    <Drawer
+      title={t("tenantResources.groups.createGroup")}
+      open={open}
+      onClose={onClose}
+      width="78%"
+      destroyOnHidden
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
+          {step === 1 && (
+            <Button onClick={() => setStep(0)}>
+              {t("tenantResources.groups.prevStep")}
+            </Button>
+          )}
+          {step === 0 ? (
+            <Button type="primary" onClick={goNext}>
+              {t("tenantResources.groups.nextStep")}
+            </Button>
+          ) : (
+            <Button type="primary" loading={submitting} onClick={handleCreate}>
+              {t("tenantResources.groups.createGroup")}
+            </Button>
+          )}
+        </div>
+      }
+    >
+      <Steps
+        current={step}
+        className="mb-6"
+        items={[
+          { title: t("tenantResources.groups.createGroup") },
+          { title: t("tenantResources.groups.stepBindUsers") },
+        ]}
+      />
+      <div hidden={step !== 0}>
+        <Form
+          layout="vertical"
+          form={form}
+          initialValues={{ parent_group_id: parentGroupId }}
+        >
+          <Form.Item
+            name="name"
+            label={t("tenantResources.groups.name")}
+            rules={[
+              {
+                required: true,
+                message: t("tenantResources.groups.enterName"),
+              },
+            ]}
+          >
+            <Input placeholder={t("tenantResources.groups.enterName")} />
+          </Form.Item>
+          <Form.Item name="description" label={t("common.description")}>
+            <Input.TextArea
+              placeholder={t("tenantResources.groups.enterDescription")}
+              rows={3}
+            />
+          </Form.Item>
+          <Form.Item
+            name="parent_group_id"
+            label={t("tenantResources.groups.parentGroup")}
+            extra={t("tenantResources.groups.parentHint")}
+          >
+            <GroupTreeSelect
+              groups={groups}
+              placeholder={t("tenantResources.groups.selectParent")}
+            />
+          </Form.Item>
+        </Form>
+      </div>
+      <div hidden={step !== 1}>
+        <div className="mb-1 font-medium">
+          {t("tenantResources.groups.stepBindUsers")}
+          <span
+            className="ml-1 text-xs font-normal"
+            style={{ color: "var(--color-text-secondary)" }}
+          >
+            {t("tenantResources.groups.optionalSuffix")}
+          </span>
+        </div>
+        <div
+          className="mb-3 text-xs"
+          style={{ color: "var(--color-text-secondary)" }}
+        >
+          {t("tenantResources.groups.bindUsersHint")}
+        </div>
+        <Input.Search
+          allowClear
+          className="mb-3 w-90"
+          placeholder={t("tenantResources.groups.searchEmailOrName")}
+          value={userSearch}
+          onChange={(event) => {
+            setUserPage(1);
+            setUserSearch(event.target.value);
+          }}
+        />
+        <Table
+          rowKey="id"
+          size="small"
+          loading={usersLoading}
+          dataSource={filteredUsers}
+          columns={userColumns}
+          rowSelection={{
+            selectedRowKeys: selectedUserIds,
+            onChange: (keys) => setSelectedUserIds(keys as string[]),
+            preserveSelectedRowKeys: true,
+          }}
+          pagination={{
+            current: userPage,
+            pageSize: BIND_USERS_PAGE_SIZE,
+            showSizeChanger: false,
+            onChange: (page) => setUserPage(page),
+          }}
+        />
+      </div>
+    </Drawer>
+  );
+}

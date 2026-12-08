@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { API_ENDPOINTS, ApiError } from "./api";
 import { fetchWithAuth } from "@/lib/auth";
 import type { User } from "./userService";
@@ -12,11 +14,15 @@ export interface Group {
   created_at?: string;
   updated_at?: string;
   user_count?: number;
+  parent_group_id?: number | null;
+  group_path?: string | null;
 }
 
 export interface CreateGroupRequest {
   group_name: string;
   group_description?: string;
+  parent_group_id?: number | null;
+  user_ids?: string[];
 }
 
 export interface UpdateGroupRequest {
@@ -48,6 +54,85 @@ export interface GroupMembersResponse {
 export interface CreateGroupResponse {
   data: Group;
   message: string;
+}
+
+export interface GroupTreeResponse {
+  data: Group[];
+  total: number;
+  message: string;
+}
+
+export interface MoveGroupResponse {
+  data: {
+    group_id: number;
+    parent_group_id: number | null;
+    group_path: string | null;
+    updated_count: number;
+  };
+  message: string;
+}
+
+export type GroupDeleteRejectionReason = "HAS_CHILDREN" | "HAS_MEMBERS";
+
+/**
+ * Structured delete rejection (HTTP 400) carrying the backend reason payload
+ * so the UI can localize the message instead of parsing a detail string.
+ */
+export class GroupDeleteRejectionError extends ApiError {
+  constructor(
+    public reason: GroupDeleteRejectionReason,
+    message: string,
+    public memberCount?: number,
+    public memberNames?: string[]
+  ) {
+    super(400, message);
+    this.name = "GroupDeleteRejectionError";
+  }
+}
+
+/**
+ * Fetch the full group tree of a tenant as a flat list ordered by creation
+ * time; each row carries parent_group_id, group_path and direct user_count.
+ */
+export async function fetchGroupTree(tenantId: string): Promise<Group[]> {
+  try {
+    const response = await fetchWithAuth(API_ENDPOINTS.groups.tree, {
+      method: "POST",
+      body: JSON.stringify({ tenant_id: tenantId }),
+    });
+
+    const result: GroupTreeResponse = await response.json();
+    return result.data || [];
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+    throw new ApiError(500, "Failed to fetch group tree");
+  }
+}
+
+/**
+ * Move a group under a new parent; explicit null moves it to top level.
+ * The whole active subtree moves with it; permissions are unaffected.
+ */
+export async function moveGroup(
+  groupId: number,
+  parentGroupId: number | null
+): Promise<MoveGroupResponse["data"]> {
+  try {
+    const response = await fetchWithAuth(API_ENDPOINTS.groups.move(groupId), {
+      method: "PUT",
+      body: JSON.stringify({ parent_group_id: parentGroupId }),
+    });
+
+    const result: MoveGroupResponse = await response.json();
+    return result.data;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+    throw new ApiError(500, "Failed to move group");
+  }
 }
 
 /**
@@ -182,7 +267,8 @@ export async function updateGroup(
 }
 
 /**
- * Delete a group
+ * Delete a group. Structured 400 rejections (HAS_CHILDREN / HAS_MEMBERS) are
+ * surfaced as GroupDeleteRejectionError with the backend payload preserved.
  */
 export async function deleteGroup(groupId: number): Promise<void> {
   try {
@@ -191,6 +277,24 @@ export async function deleteGroup(groupId: number): Promise<void> {
     });
   } catch (error) {
     if (error instanceof ApiError) {
+      const payload = error.payload;
+      const reason = payload?.reason;
+      if (reason === "HAS_CHILDREN" || reason === "HAS_MEMBERS") {
+        throw new GroupDeleteRejectionError(
+          reason,
+          typeof payload?.message === "string"
+            ? payload.message
+            : error.message,
+          typeof payload?.member_count === "number"
+            ? payload.member_count
+            : undefined,
+          Array.isArray(payload?.member_names)
+            ? payload.member_names.filter(
+                (name): name is string => typeof name === "string"
+              )
+            : undefined
+        );
+      }
       throw error;
     }
     throw new ApiError(500, "Failed to delete group");

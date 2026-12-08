@@ -28,7 +28,9 @@ import {
 import { copyToClipboard } from "@/lib/clipboard";
 import { ColumnsType } from "antd/es/table";
 import { useInvitationList } from "@/hooks/invitation/useInvitationList";
-import { useGroupList } from "@/hooks/group/useGroupList";
+import { useGroupTree } from "@/hooks/group/useGroupTree";
+import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
+import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { getTenantDefaultGroupId } from "@/services/groupService";
 import {
@@ -100,11 +102,10 @@ export default function InvitationList({
     }
   }, [refreshKey, tenantId, refetch]);
 
-  // Fetch groups for group selection
-  const { data: groupData } = useGroupList(
+  // Fetch the group tree for selection and disambiguated display names.
+  const { flat: groups } = useGroupTree(
     isAssetOwnerInviteContext ? null : tenantId
   );
-  const groups = groupData?.groups || [];
 
   const invitations = data?.items || [];
 
@@ -235,20 +236,17 @@ export default function InvitationList({
     }
   };
 
-  // Create group name mapping
-  const groupNameMap = useMemo(() => {
-    const map = new Map<number, string>();
-    groups.forEach((group) => {
-      map.set(group.group_id, group.group_name);
-    });
-    return map;
-  }, [groups]);
+  // Disambiguated display names: duplicate names carry their ancestor path.
+  const groupDisplayNameMap = useMemo(
+    () => buildDisplayNameMap(groups),
+    [groups]
+  );
 
-  // Get group names for invitation
+  // Get group display names for invitation
   const getGroupNames = (groupIds?: number[]) => {
     if (!groupIds || groupIds.length === 0) return [];
     return groupIds
-      .map((id) => groupNameMap.get(id) || `Group ${id}`)
+      .map((id) => groupDisplayNameMap.get(id) || `Group ${id}`)
       .filter(Boolean);
   };
 
@@ -259,22 +257,25 @@ export default function InvitationList({
         dataIndex: "invitation_code",
         key: "invitation_code",
         width: 80,
-        render: (code: string) => readOnly ? "—" : (
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono font-medium">{code}</span>
-            <Tooltip title={t("common.copy")}>
-              <Button
-                type="text"
-                icon={<Copy className="h-4 w-4" />}
-                onClick={async () => {
-                  await copyToClipboard(code);
-                  message.success(t("common.copied"));
-                }}
-                aria-label={t("common.copy")}
-              />
-            </Tooltip>
-          </div>
-        ),
+        render: (code: string) =>
+          readOnly ? (
+            "—"
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono font-medium">{code}</span>
+              <Tooltip title={t("common.copy")}>
+                <Button
+                  type="text"
+                  icon={<Copy className="h-4 w-4" />}
+                  onClick={async () => {
+                    await copyToClipboard(code);
+                    message.success(t("common.copied"));
+                  }}
+                  aria-label={t("common.copy")}
+                />
+              </Tooltip>
+            </div>
+          ),
       },
       {
         title: t("tenantResources.invitation.codeType"),
@@ -447,7 +448,7 @@ export default function InvitationList({
         ),
       },
     ],
-    [groupNameMap, readOnly, t]
+    [groupDisplayNameMap, readOnly, t]
   );
   const visibleColumns = readOnly
     ? columns.filter((column) => column.key !== "actions")
@@ -517,7 +518,9 @@ export default function InvitationList({
                     ? t("tenantResources.invitation.assetOwnerTab")
                     : t("tenantResources.invitation.tenantHeading", {
                         tenant:
-                          tenantId === "unknown" ? t("common.unknown") : tenantId,
+                          tenantId === "unknown"
+                            ? t("common.unknown")
+                            : tenantId,
                       })
                 }
                 key={tenantId}
@@ -656,14 +659,10 @@ export default function InvitationList({
               name="group_ids"
               label={t("tenantResources.invitation.groupNames")}
             >
-              <Select
-                mode="multiple"
-                showSearch={{ optionFilterProp: "label" }}
+              <GroupTreeSelect
+                multiple
+                groups={groups}
                 placeholder={t("tenantResources.invitation.groupNames")}
-                options={groups.map((group) => ({
-                  label: group.group_name,
-                  value: group.group_id,
-                }))}
               />
             </Form.Item>
           )}
