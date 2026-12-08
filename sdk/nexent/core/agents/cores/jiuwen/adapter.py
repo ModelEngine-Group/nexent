@@ -38,6 +38,7 @@ from nexent.core.agents.resources.monitoring import _is_retriever_tool, _wrap_to
 from nexent.core.agents.resources.provider import AgentResources
 from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
 from nexent.core.concurrency import ManagedTaskSpec, RunCancellationScope
+from nexent.core.prompts import load_prompt, render_prompt_text
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.tools.prompt_registry import PromptToolPolicySnapshot, filter_effective_prompt_tools
 from nexent.core.utils.observer import ProcessType
@@ -121,6 +122,7 @@ class JiuwenAdapter(AgentCoreAdapter):
         self._nl2agent_native = False
         self._parallel_children = {}
         self._parallel_skill_name = None
+        self._parallel_prompt_tools: set[str] = set()
         self._shared_workspace_executions = set()
         self._interrupted_workspace_executions = set()
         self._native_call_names = {}
@@ -508,6 +510,10 @@ class JiuwenAdapter(AgentCoreAdapter):
                 set(self.business_tools) | self.visible_tool_names, workbench=self.clarification.workbench,
             )
         self._enable_parallel_skill(native_tools)
+        self._parallel_prompt_tools = {
+            *(entry.card.name for entry in native_tools if entry.card.parallel_safe),
+            *(tool.name for tool, parallel_safe, _ in collaborators if parallel_safe),
+        }
         if self._parallel_skill_name is not None:
             resource_accesses[self._parallel_skill_name] = lambda _: (
                 workspace_access(info.workspace_path, write=True, shared_execution=True),
@@ -782,6 +788,7 @@ class JiuwenAdapter(AgentCoreAdapter):
 
     def _compile_context(self):
         from nexent.core.agents.cores.nl2agent_prompt import nl2agent_protocol
+        from nexent.core.agents.cores.nl2skill_prompt import nl2skill_protocol
         from nexent.core.agents.orchestration.execution import _get_authorized_context_items, _get_authorized_history
 
         config = self.run_info.agent_config
@@ -801,33 +808,32 @@ class JiuwenAdapter(AgentCoreAdapter):
         from nexent.core.agents.cores.jiuwen.protocol import NATIVE_PROTOCOL_INSTRUCTION
         from nexent.core.agents.prompt.policies import business_system_instructions
 
-        language = getattr(getattr(self.run_info, "observer", None), "lang", "en")
+        language = "zh" if getattr(self.run_info.observer, "lang", "en") == "zh" else "en"
         shared = business_system_instructions(
             config.instructions or config.description, items, language,
             is_subagent=not root_clarification_allowed(self.run_info),
         )
         creator = nl2agent_protocol(items, language, "jiuwen" if self.text_protocol else "native")
         self._nl2agent_native = creator is not None and not self.text_protocol
-        protocol = "" if self.text_protocol or self.artifact_output or creator is not None else NATIVE_PROTOCOL_INSTRUCTION
-        if self.native_parallel:
-            protocol += (
-                "\nFor independent tools or delegations, emit their individual native tool calls in the same response. "
-                "Separate steps that consume a previous result or change the same file, object, or remote resource. "
-                "Run direct Python in its own step."
-            )
-            if self._parallel_skill_name:
-                protocol += (
-                    f" Independent {self._parallel_skill_name} calls may also share a response. Each script sees "
-                    "the shared run workspace. Give concurrent writers different output paths, and use separate "
-                    "steps for calls that write the same path or depend on a previous output."
-                )
-        if self.run_info.parallel_child_mode == "read_only":
-            protocol = "This parallel delegation is read-only. Use only the listed read tools and return your findings."
+        protocol = ""
+        if not (self.text_protocol or self.artifact_output or creator is not None):
+            if config.response_mode == "chat":
+                execution = load_prompt(language, "core/jiuwen")
+                if self.run_info.parallel_child_mode == "read_only":
+                    protocol = execution["read_only"]
+                else:
+                    protocol = execution["native"]
+            else:
+                protocol = NATIVE_PROTOCOL_INSTRUCTION
         if self.artifact_output:
             shared = [config.instructions or "", *(
                 item.content.get("text", "") for item in items
                 if item.type == ContextItemType.SYSTEM
             )]
+            if config.output_protocol == "final_envelope":
+                skill_protocol = nl2skill_protocol(items, language)
+                if skill_protocol is not None:
+                    protocol = skill_protocol.content["text"]
         if config.response_mode == "python_workflow" and not self.text_protocol and creator is None:
             protocol += (
                 "\nThe shared creation workflow describes Python action PAYLOADS. Its code tags and print examples "
@@ -893,7 +899,9 @@ class JiuwenAdapter(AgentCoreAdapter):
                                   delegation=self.delegation, artifact_output=self.artifact_output,
                                   clarification=self.clarification,
                                   verification_pending=getattr(observer, "has_pending_nl2agent_verification", None),
-                                  full_generation_pending=getattr(observer, "pending_full_generation_action", None))
+                                  full_generation_pending=getattr(observer, "pending_full_generation_action", None),
+                                  prompt_language=("zh" if getattr(observer, "lang", "en") == "zh" else "en")
+                                  if info.agent_config.response_mode == "chat" else "en")
 
     def _bind_text_executor(self):
         from openjiuwen.core.foundation.tool import LocalFunction
@@ -1109,6 +1117,15 @@ class JiuwenAdapter(AgentCoreAdapter):
             raise asyncio.CancelledError()
         if self.mcp is not None and self.mcp.terminal_error is not None:
             raise self.mcp.terminal_error
+        if self.native_parallel and self._parallel_prompt_tools and self.run_info.parallel_child_mode != "read_only":
+            language = "zh" if self.run_info.observer.lang == "zh" else "en"
+            execution = load_prompt(language, "core/jiuwen")
+            parallel_prompt = execution["parallel"]
+            if self._parallel_skill_name:
+                parallel_prompt += "\n" + render_prompt_text(
+                    execution["parallel_skill"], {"tool_name": self._parallel_skill_name},
+                )
+            messages = _prepend_context_messages(messages, [{"role": "system", "content": parallel_prompt}])
         prepared = await self.context_bridge.prepare_messages(messages, tools)
         if self.mcp is not None and self.mcp.terminal_error is not None:
             raise self.mcp.terminal_error
@@ -1140,6 +1157,7 @@ class JiuwenAdapter(AgentCoreAdapter):
                 tool = collection.create_tool(tool_config)
                 tool.card.parallel_safe = self.native_parallel and tool.parallel_access is not None
                 if tool.card.parallel_safe:
+                    self._parallel_prompt_tools.add(tool.card.name)
                     # Bind the tool object, not its parallel_access value: the
                     # scheduler calls this resolver per batch, and the lazy
                     # collection backfills mcp_read_only onto the card at the

@@ -42,6 +42,7 @@ class ContentClassifier:
         self.tag_count = 0
         self.saw_control_tag = False
         self._origin_type: Optional[str] = None
+        self._in_final_envelope = False
         self._state_before_file = "others"
         self._known_tags = {
             FINAL_ANSWER_OPEN_TAG,
@@ -323,6 +324,8 @@ class ContentClassifier:
             }
         elif self.state == "summary":
             return {"type": "summary", "content": content, **metadata}
+        elif self._origin_type == "model_output" and self._in_final_envelope and not self.saw_metadata:
+            return {"type": "final_answer", "answer_phase": "delta", "content": content, **metadata}
         else:
             return {
                 "type": self._origin_type or "others",
@@ -334,6 +337,7 @@ class ContentClassifier:
         """Handle matched tag and update state."""
         if tag in {FINAL_ANSWER_OPEN_TAG, FINAL_ANSWER_CLOSE_TAG}:
             self.saw_control_tag = True
+            self._in_final_envelope = tag == FINAL_ANSWER_OPEN_TAG
             return None
 
         if tag == _METADATA_OPEN:

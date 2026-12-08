@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Immutable Agent prompt template snapshots."""
 
 import json
@@ -43,26 +45,36 @@ class AgentPromptBundle:
     template: Mapping[str, Any]
     system_sections: Mapping[str, str]
     digest: str
+    portable: bool = False
 
     @classmethod
     def from_resource(
         cls, *, role: str, language: str, template_override: Mapping[str, Any] | None = None,
+        portable: bool = False,
     ) -> "AgentPromptBundle":
         """Load a complete SDK-owned role template or validate an explicit override."""
         if role not in {"manager", "managed"}:
             raise ValueError("unsupported Agent prompt role")
         resource = "agent/agent_manager" if role == "manager" else "agent/agent_worker"
-        template = template_override if template_override is not None else load_prompt(language, resource)
-        return cls.from_mapping(role=role, language=language, template=template)
+        if template_override is not None:
+            template = template_override
+        else:
+            template = {**load_prompt(language, "agent/common_system"), **load_prompt(language, resource)}
+            if not portable:
+                from ..cores.smolagents.prompt import legacy_agent_template
+
+                template = legacy_agent_template(language, role, template)
+        return cls.from_mapping(role=role, language=language, template=template, portable=portable)
 
     @classmethod
     def from_mapping(
-        cls, *, role: str, language: str, template: Mapping[str, Any],
+        cls, *, role: str, language: str, template: Mapping[str, Any], portable: bool = False,
     ) -> "AgentPromptBundle":
         validate_agent_prompt_template(
             role=role,
             language=language,
             template=template,
+            portable=portable,
         )
         snapshot = _freeze(template)
         return cls(
@@ -71,6 +83,7 @@ class AgentPromptBundle:
             template=snapshot,
             system_sections=snapshot["system_sections"],
             digest=_digest(snapshot),
+            portable=portable,
         )
 
     @classmethod

@@ -31,6 +31,7 @@ from nexent.core.model_service.contracts import ModelError
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 from nexent.core.model_service.resource_conversion import ResourceConverterRegistry
 from nexent.core.model_service.service import ModelServiceError
+from nexent.core.prompts import load_prompt
 
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ class JiuwenServiceModel(Model):
     def __init__(self, service, profile, scope, *, prefix=(), run_id=None, deadline=None,
                  on_step=None, on_event=None, validate_input=None, prepare_messages=None,
                  on_error=None, on_recovery=None, delegation=None, artifact_output=False, clarification=None,
-                 verification_pending=None, full_generation_pending=None):
+                 verification_pending=None, full_generation_pending=None, prompt_language="en"):
         # Model's public invoke/stream seam is used without its provider-client constructor.
         self.service = service
         self.profile = ResolvedModelProfile.model_validate(profile.model_dump())
@@ -69,6 +70,10 @@ class JiuwenServiceModel(Model):
         self._client = None
         self.artifact_output = artifact_output
         self.text_protocol = not artifact_output and self.profile.capabilities.tools.status != "supported"
+        self.prompt_language = prompt_language
+        self.protocol_instruction = ""
+        if self.text_protocol:
+            self.protocol_instruction = load_prompt(prompt_language, "core/jiuwen")["text"]
         self.converter = ResourceConverterRegistry().resolve(self.profile.bindings.native_converter)
         self.prepare_messages = prepare_messages
         self._agent_context = None
@@ -120,7 +125,10 @@ class JiuwenServiceModel(Model):
         return request
 
     def _resource_view(self, messages, tools):
-        view = resource_view(messages, tools, prefix=self.prefix, text_protocol=self.text_protocol)
+        view = resource_view(
+            messages, tools, prefix=self.prefix, text_protocol=self.text_protocol,
+            protocol_instruction=self.protocol_instruction,
+        )
         if self.delegation is not None:
             terminal = [tool for tool in view.tool_definitions
                         if self.clarification is not None and tool.name == self.clarification.name]
@@ -378,6 +386,8 @@ class JiuwenServiceModel(Model):
             )
         elif category == WORKBENCH_CONFIRMATION_REQUIRED:
             guidance = self.clarification.workbench_repair_instruction()
+        elif category == "JIUWEN_INVALID_CLARIFICATION" and error.diagnostic_code == "clarification_text_has_choices":
+            guidance = load_prompt(self.prompt_language, "core/jiuwen")["clarification_text_repair"]
         else:
             guidance = "Regenerate this model step with a complete answer or a complete authorized call matching its schema."
         current.insert(0, {"role": "system", "content": (

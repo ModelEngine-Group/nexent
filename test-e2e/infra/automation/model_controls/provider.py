@@ -4,7 +4,14 @@
 
 import json
 import threading
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+@dataclass(frozen=True)
+class StreamedReply:
+    chunks: tuple[str, ...]
+    finish_reason: str = "stop"
 
 
 class Provider:
@@ -39,14 +46,19 @@ class Provider:
                     owner.release.wait(30)
                 answer = owner.responder(body) if owner.responder else owner.answer
                 streaming = body.get("stream", False)
-                message = {"role": "assistant", **(answer if isinstance(answer, dict) else {"content": answer})}
+                content = "".join(answer.chunks) if isinstance(answer, StreamedReply) else answer
+                message = {"role": "assistant", **(content if isinstance(content, dict) else {"content": content})}
                 finish_reason = "tool_calls" if message.get("tool_calls") else "stop"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream" if streaming else "application/json")
                 self.end_headers()
                 try:
                     if streaming:
-                        for delta, finish in [(message, None), ({}, finish_reason)]:
+                        deltas = [message]
+                        if isinstance(answer, StreamedReply):
+                            deltas = [{"role": "assistant", "content": chunk} for chunk in answer.chunks]
+                            finish_reason = answer.finish_reason
+                        for delta, finish in [*((delta, None) for delta in deltas), ({}, finish_reason)]:
                             chunk = {"id": "fixture", "object": "chat.completion.chunk", "created": 0,
                                      "model": body["model"], "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
                             self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())

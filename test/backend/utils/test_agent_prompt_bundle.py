@@ -87,19 +87,19 @@ def test_ut_be_dpr_002_unsupported_language_fails_before_template_read():
 
 def test_ut_be_dpr_002_unknown_variable_in_complete_template_is_rejected():
     """UT-BE-DPR-002: variable validation runs after structural validation."""
-    template = load_prompt("en", "agent/agent_worker")
+    template = {**load_prompt("en", "agent/common_system"), **load_prompt("en", "agent/agent_worker")}
     template["system_sections"]["header"] = "{{private_unknown_variable}}"
     with pytest.raises(ValueError, match="system_sections.header") as error:
-        load_agent_prompt_bundle(is_manager=False, language="en", template_override=template)
+        load_agent_prompt_bundle(is_manager=False, language="en", template_override=template, portable=True)
     assert "private_unknown_variable" not in str(error.value)
 
 
 def test_ut_be_dpr_002_known_variable_in_wrong_section_is_rejected():
     """UT-BE-DPR-002: a placeholder valid elsewhere cannot enter the header."""
-    template = load_prompt("en", "agent/agent_worker")
+    template = {**load_prompt("en", "agent/common_system"), **load_prompt("en", "agent/agent_worker")}
     template["system_sections"]["header"] = "{{duty}}"
     with pytest.raises(ValueError, match="system_sections.header"):
-        load_agent_prompt_bundle(is_manager=False, language="en", template_override=template)
+        load_agent_prompt_bundle(is_manager=False, language="en", template_override=template, portable=True)
 
 
 def test_ut_be_dpr_003_manager_orchestration_only_for_available_agents():
@@ -153,8 +153,7 @@ def test_ut_be_cftp_002_production_prompts_use_only_the_final_tag_contract():
     """UT-BE-cftp-002: model-facing completion prompts contain no final-answer tool call."""
     template_dir = Path(__file__).parents[3] / "sdk" / "nexent" / "core" / "prompts"
     prompt_paths = [
-        *template_dir.glob("*/agent/agent_manager.yaml"),
-        *template_dir.glob("*/agent/agent_worker.yaml"),
+        *template_dir.glob("*/core/smolagents.yaml"),
         *template_dir.glob("*/core/nl2agent.yaml"),
         *template_dir.glob("*/meta/nl2skill_*.yaml"),
         *template_dir.glob("*/meta/generate_prompt.yaml"),
@@ -177,10 +176,10 @@ def test_ut_be_cftp_002_production_prompts_use_only_the_final_tag_contract():
 
 def test_ut_be_dpr_004_orphan_yaml_field_is_rejected():
     """UT-BE-DPR-004: the loader keeps only fields with active consumers."""
-    template = load_prompt("en", "agent/agent_worker")
+    template = {**load_prompt("en", "agent/common_system"), **load_prompt("en", "agent/agent_worker")}
     template["verification"] = {"pre_messages": "unused"}
     with pytest.raises(ValueError, match="root fields"):
-        load_agent_prompt_bundle(is_manager=False, language="en", template_override=template)
+        load_agent_prompt_bundle(is_manager=False, language="en", template_override=template, portable=True)
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])

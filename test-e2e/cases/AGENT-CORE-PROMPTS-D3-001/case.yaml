@@ -1,0 +1,47 @@
+schema_version: '1.0'
+stage: D3
+module: AGENT-CORE
+case:
+  case_id: AGENT-CORE-PROMPTS-D3-001
+  feature_id: JIUWEN-RESOURCES
+  requirement_ids: [AGENT-CORE-PROMPTS-20261125]
+  business_rule_ids: [JIUWEN-RESOURCES-RULE-012]
+  title: Runtime composes one published Agent with each execution protocol
+  type: AGENT-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: Prove the three execution modes share one business prompt and expose only authorized capabilities.
+  preconditions:
+  - An isolated PostgreSQL published definition and a loopback protocol model provider are available.
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: Run the same published definition through smolagents, Jiuwen native, and Jiuwen text for both prompt languages and both collaboration roles.
+    expected: Each request preserves the public sections and business example once, adds its actual execution protocol, and returns the same tool-backed JSON answer.
+  - order: 2
+    action: Attempt a native call to an unregistered resource from the loopback model endpoint.
+    expected: Runtime rejects the call and no unauthorized implementation executes.
+  expected_results:
+  - All three modes run the authorized tool exactly once, preserve role-specific guidance, and return the same answer without changing the version or prompt.
+  - The invalid native call fails before tool execution and public success.
+  forbidden_side_effects:
+  - Do not rewrite the saved Agent revision, expose an unregistered resource, or invoke tools outside the fixture.
+  acceptance:
+  - id: AC-01
+    description: Verify actual request composition, authorized tool execution, and source revision preservation.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Reject an unauthorized tool call before executing it.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  integration_boundary:
+  - Real SDK Factory, Composer, adapter, model transport, tool dispatch and published-definition reads.
+  observations:
+  - Outbound model requests, actual tool side effects, public answer or error, and published row before and after.
+  cleanup:
+  - Close the owned loopback model endpoint, isolated database schema and Runtime workers after each run.

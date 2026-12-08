@@ -296,6 +296,10 @@ class NexentAgent(AgentResources):
             )
             from nexent.core.agents.prompt.policies import with_common_behavior
             from nexent.core.agents.cores.nl2agent_prompt import nl2agent_protocol
+            from nexent.core.agents.cores.nl2skill_prompt import nl2skill_protocol
+            from nexent.core.agents.cores.smolagents.prompt import (
+                assemble_portable_prompt, skill_creator_stage_templates, with_collaboration_examples,
+            )
 
             context_items = apply_model_visible_tool_schemas_to_context_items(
                 list(context_items_override)
@@ -304,9 +308,19 @@ class NexentAgent(AgentResources):
                 tool_list,
             )
             language = getattr(self.observer, "lang", "en")
+            if agent_config.response_mode == "chat":
+                prompt_language = "zh" if language == "zh" else "en"
+                prompt_templates, context_items = assemble_portable_prompt(agent_config, context_items, prompt_language)
+                context_items = with_collaboration_examples(context_items, prompt_language)
             creator_protocol = nl2agent_protocol(context_items, language, "smolagents")
             if creator_protocol is not None:
                 context_items.append(creator_protocol)
+            skill_protocol = None
+            if agent_config.response_mode == "artifact" and agent_config.output_protocol == "final_envelope":
+                skill_protocol = nl2skill_protocol(context_items, language)
+                if skill_protocol is not None:
+                    context_items.append(skill_protocol)
+                    prompt_templates = prompt_templates or skill_creator_stage_templates()
             resolved_external = {agent.agent_id: agent for agent in external_a2a_agents}
             for index, item in enumerate(context_items):
                 item_type = getattr(item, "type", None)
@@ -360,7 +374,8 @@ class NexentAgent(AgentResources):
                 items=(with_common_behavior(context_items, language,
                        is_subagent=not root_clarification_allowed(
                            self.core_run_info, managed_context=_managed_context))
-                       if any(item.type == ContextItemType.SYSTEM for item in context_items) else context_items),
+                       if skill_protocol is None and any(item.type == ContextItemType.SYSTEM for item in context_items)
+                       else context_items),
             )
 
             # Build one code executor for this agent. Worker-agent orchestration

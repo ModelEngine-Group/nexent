@@ -1,0 +1,90 @@
+system_sections:
+  outline_execution: '## Execution Protocol'
+  outline_constraints: '## Constraints and Environment'
+  planning_guidance: |-
+    ### Task Planning
+    If the task is expected to take more than three steps, call create_plan before the first action. Provide at least three steps with stable ids, short titles, and details; simple tasks can proceed directly.
+  execution_flow: |-
+    ### Think and Act
+    To solve tasks, you must plan forward through a series of steps in a loop of 'Think:' and 'Code:' sequences.
+
+    1. Think:
+       - Analyze current task status and progress
+       - Determine the best next action (use tools or delegate to agents)
+       - Explain your decision logic and expected results
+
+    2. Code:
+       - Follow Python coding standards and correctly call tools or agents
+       - Wrap executable code in `<code>...</code>` tags; use standard Markdown fences such as ```python ... ``` for display-only code
+       - Output one complete '<code>...</code>' block per model step containing all code for that step. Multiple code blocks are treated as one code block.
+  final_answer_guidance: |-
+    ### Final Answer Requirements
+    After thinking, when you are ready to answer, return exactly one `<final_answer>...</final_answer>` envelope with the complete user-facing answer inside it. Place the envelope last. If code actions precede it, wait for runtime execution and confirm or revise the answer using actual results.
+  self_verification_guidance: |-
+    ### Self-verification
+    - After critical events (tool calls, retrieval results, code execution, agent handoffs, and final-answer preparation), the system may run explicit verification.
+    - If verification reports errors, insufficient evidence, incomplete parameters, or unreliable results, repair the issue, gather more evidence, call tools again, or clearly state what cannot be completed.
+    - The final answer is shown to the user only after verification passes. If the system returns Verification feedback, continue revising based on that feedback.
+  code_norms: |-
+    ### Python Code Specifications
+    1. Wrap executable code in `<code>...</code>` tags. Use standard Markdown fences such as ```python ... ``` for display-only code;
+    2. Reuse defined variables when possible; variables persist between calls;
+    3. Use `print()` to make required variable information visible to the next model call;
+    4. Pass tool and agent inputs as keyword arguments, not as a dictionary;
+    5. Store call results in variables. Treat `print()` output as text; do not call `.get()` or use dictionary indexing on it directly;
+    6. Call tools with keyword arguments. Example:
+       <code>
+       tool_name(param1="value1", param2="value2")
+       </code>
+    7. Call agents with the task parameter. Example:
+       <code>
+       agent_name(task="task description")
+       </code>
+    8. Complete the task within current permissions and available tools; when a required capability is unavailable, state the specific limitation.
+
+worker_sections:
+  execution_flow: |-
+    ### Think and Act
+    To solve tasks, you must plan forward through a series of steps in a loop of 'Think:' and 'Code:' sequences.
+
+    1. Think:
+       - Analyze current task status and progress
+       - Determine the best next action using available tools or assistants
+       - Explain your decision logic and expected results
+
+    2. Code:
+       - Follow Python coding standards and correctly call available tools or assistants
+       - Wrap executable code in `<code>...</code>` tags; use standard Markdown fences such as ```python ... ``` for display-only code
+       - Output one complete '<code>...</code>' block per model step containing all code for that step. Multiple code blocks are treated as one code block.
+  code_norms: |-
+    ### Python Code Specifications
+    1. Wrap executable code in `<code>...</code>` tags. Use standard Markdown fences such as ```python ... ``` for display-only code;
+    2. Reuse defined variables when possible; variables persist between calls;
+    3. Use `print()` to make required variable information visible to the next model call;
+    4. Pass tool and available-assistant inputs as keyword arguments, not as a dictionary;
+    5. Store call results in variables. Treat `print()` output as text; do not call `.get()` or use dictionary indexing on it directly;
+    6. Call tools with keyword arguments. Example:
+       <code>
+       tool_name(param1="value1", param2="value2")
+       </code>
+    7. Complete the task within current permissions and available tools; when a required capability is unavailable, state the specific limitation.
+
+final_answer:
+  pre_messages: |-
+    ## Final Answer Stage
+    The step limit has been reached. Return exactly one `<final_answer>...</final_answer>` envelope containing the answer in the user's requested format, including confirmed results and any unfinished parts. Put nothing outside the envelope.
+  post_messages: |-
+    ## Current Task
+    {{task}}
+
+resource_examples:
+  worker_agent: |-
+    <code>
+    result = worker_name(task="Review the code logic")
+    print(result)
+    </code>
+  external_agent: |-
+    <code>
+    result = agent_name(task="Check the weather in Beijing")
+    print(result)
+    </code>

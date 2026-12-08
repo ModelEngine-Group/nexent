@@ -58,6 +58,10 @@ feature:
     description: Authorized A2A calls in one native Jiuwen batch use the Nexent per-batch default and available
       shared workers, including repeated calls to one endpoint. Dependent steps use the results of earlier batches.
       Each call owns its result, deadline and cancellation, including when its peer fails.
+  - rule_id: JIUWEN-RESOURCES-RULE-012
+    description: A published Agent version provides the same business prompt and authorized resources
+      to smolagents and to both Jiuwen execution modes. The selected adapter renders only its own
+      execution protocol and leaves the published definition unchanged.
   required_test_stages:
   - D3
   - D5
@@ -73,4 +77,5 @@ feature:
     - JIUWEN-SHARED-WORKSPACE-20261201
     - JIUWEN-PARALLEL-RESOURCES-20261130
     - JIUWEN-A2A-SAME-ENDPOINT-PARALLEL-20261130
+    - AGENT-CORE-PROMPTS-20261125
     spec_path: ../nexent-doc/docs/Developing/runtime-agent-core-factory/design.md

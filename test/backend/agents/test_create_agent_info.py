@@ -2351,18 +2351,21 @@ class TestCreateAgentConfig:
         mock_tool_config.reset_mock()
         mock_tool_config.side_effect = None
         components = [Mock(component_type="system_prompt")]
-        mocks = await self._run_context_manager_case(
-            enable_context_manager=True,
-            prepared_prompt="",
-            components=components,
-        )
+        with patch.object(preparation_compiler, "load_agent_prompt_bundle", wraps=_load_stub_prompt_bundle) as loader:
+            mocks = await self._run_context_manager_case(
+                enable_context_manager=True,
+                prepared_prompt="",
+                components=components,
+            )
 
+        loader.assert_called_once_with(is_manager=False, language="zh", portable=True)
         mocks["build_components"].assert_called_once()
         assert mocks["build_components"].call_args.kwargs["prompt"] == "test duty"
         assert "constraint" not in mocks["build_components"].call_args.kwargs
         assert "few_shots" not in mocks["build_components"].call_args.kwargs
         mocks["prepare_templates"].assert_not_awaited()
         assert mocks["agent_config"].call_args.kwargs["context_items"] is components
+        assert set(mocks["agent_config"].call_args.kwargs["prompt_templates"]) == {"managed_agent"}
         # UT-BE-TRACE-021: preserve the UI name separately from the variable name.
         assert mocks["agent_config"].call_args.kwargs["name"] == "test_agent"
         assert mocks["agent_config"].call_args.kwargs["display_name"] == "知识助手"

@@ -37,9 +37,10 @@ SKILL_GUIDANCE = (
 )
 
 COMMON_BEHAVIOR_GUIDANCE = CURRENT_TASK_GUIDANCE + "\n\n" + RESOURCE_GUIDANCE
-CORE_PROTOCOL_SYSTEM_IDS = frozenset({
+# Compatibility for signed Run snapshots compiled before portable prompts.
+_LEGACY_CORE_PROTOCOL_SYSTEM_IDS = frozenset({
     "system:execution_flow", "system:code_norms", "system:restricted_python_execution",
-    "system:final_answer_guidance", "system:clarification_protocol",
+    "system:final_answer_guidance", "system:clarification_protocol", "system:self_verification_guidance",
 })
 
 
@@ -74,5 +75,5 @@ def business_system_instructions(instructions, items, language="en", *, is_subag
     """Project shared authorized business/system sections without executable Core syntax."""
     return [instructions or "", *(
         item.content.get("text", "") for item in with_common_behavior(items, language, is_subagent=is_subagent)
-        if item.type == ContextItemType.SYSTEM and item.id not in CORE_PROTOCOL_SYSTEM_IDS
+        if item.type == ContextItemType.SYSTEM and item.id not in _LEGACY_CORE_PROTOCOL_SYSTEM_IDS
     )]

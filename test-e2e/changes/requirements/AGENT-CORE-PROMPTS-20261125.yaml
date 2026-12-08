@@ -1,0 +1,39 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-CORE-PROMPTS-20261125
+  change_type: requirement
+  requirement_id: AGENT-CORE-PROMPTS-20261125
+  title: Assemble ordinary Agent and Skill creator prompts with the selected Core protocol
+  description: Implement ordinary Agent prompt separation and Skill artifact termination from the Core prompt portability SPEC.
+  affected_features:
+    existing: [JIUWEN-OUTPUT, F-045]
+    modified: [JIUWEN-RESOURCES, F-078]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [JIUWEN-RESOURCES-D3-002, JIUWEN-OUTPUT-D3-001, NL2A-COMPLETION-D3-001, AOS-TRANSPORT-D3-001]
+    modified: []
+    added: [AGENT-CORE-PROMPTS-D3-001, NL2S-ARTIFACT-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Assemble bilingual shared and role-specific context without ordinary Core syntax before choosing an adapter.
+    - Preserve legacy explicit template callers and complete the current Core protocol using actual runtime resources.
+    - Keep the optimized NL2Agent protocol and saved definitions intact.
+    - Keep localized Skill metadata, body, file and summary examples in the shared creator prompt, and assemble one outer termination protocol for each Core.
+    - Preserve attempt rollback, clarification, targeted edits and precise Skill history projection.
+    reason: UT verifies prompt composition and parser boundaries. D3 verifies actual model requests, Core execution and saved Skill artifacts.
+    test_selectors:
+    - test/backend/agents/test_create_agent_info.py
+    - test/backend/services/test_nl2skill_prompt.py
+    - test/backend/services/test_nl2skill_service.py
+    - test/backend/services/test_nl2skill_stream.py
+    - test/backend/services/test_nl2skill_history_protocol.py
+    - test/sdk/core/agents/test_agent_prompt_composer.py
+    - test/sdk/core/agents/test_jiuwen_adapter_preflight.py
+    - test/backend/utils/test_agent_prompt_bundle.py
+  notes: >-
+    The JIUWEN-RESOURCES and Skill domains own the respective D3 cases. Each case owns its isolated schema,
+    loopback model provider and Runtime workers. The Skill case also owns its local artifact directory and turn state.
+    No shared preparation families are required. Existing NL2Agent behavior and user-maintained Agent prompts keep their current paths.

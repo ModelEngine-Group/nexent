@@ -49,7 +49,10 @@ class AgentPromptComposer:
         ))
 
     def render_system_section(self, section: str, **values: Any) -> str:
-        source = self.bundle.system_sections[section]
+        if self.bundle.portable and section in {"sandbox_workspace_guidance", "restricted_python_execution"}:
+            source = load_prompt(self.bundle.language, "agent/execution_environment")[section]
+        else:
+            source = self.bundle.system_sections[section]
         return _RENDERER.from_string(source).render(**values).strip()
 
     def render_delegated_task(self, *, name: str, task: str) -> str:
@@ -109,9 +112,11 @@ class AgentPromptComposer:
 
     def render_human_interaction(self, *, preserves_executor: bool) -> HumanInteractionPrompts:
         policy = load_prompt(self.bundle.language, "agent/human_interaction")
-        clarification = policy["clarification_policy"]
+        from .clarification import clarification_policy
+
+        clarification = clarification_policy("ask_user", self.bundle.language)
         questions = policy["questions_description"]
-        linear = policy["linear_execution_policy"]
+        linear = load_prompt(self.bundle.language, "core/code_clarification")["linear_execution_policy"]
         instructions = clarification if preserves_executor else f"{clarification}\n{linear}"
         return HumanInteractionPrompts(
             instructions=instructions,
@@ -286,17 +291,8 @@ class AgentPromptComposer:
                     },
                 ))
 
-        add_system(
-            "execution_flow",
-            composer.render_system_section("outline_execution") + "\n"
-            + composer.render_execution_flow(enable_planning=enable_planning),
-            60, 20, "platform",
-        )
         if is_manager:
             add_system("manager_orchestration", composer.bundle.template["manager_agent"]["orchestration"], 58, 22, "platform")
-        if verification_enabled:
-            add_system("self_verification_guidance", composer.render_system_section("self_verification_guidance"), 60, 24, "platform")
-        add_system("final_answer_guidance", composer.render_system_section("final_answer_guidance"), 60, 25, "platform")
         if has_resources:
             add_system("available_resources_header", composer.render_system_section("available_resources_header"), 55, 50, "platform")
 
@@ -378,12 +374,20 @@ class AgentPromptComposer:
                 ))
         if not sandbox_workspace_enabled and executor_context is not None:
             inputs.append(executor_context)
-        code_norms = (
-            composer.render_system_section("outline_constraints") + "\n"
-            + composer.render_system_section("code_norms")
-        )
-        add_system("code_norms", code_norms, 20, 31, "platform")
+        if not self.bundle.portable:
+            from ..cores.smolagents.prompt import protocol_context
+
+            inputs.extend(protocol_context(
+                self.bundle.system_sections,
+                enable_planning=enable_planning,
+                verification_enabled=verification_enabled,
+            ))
         return with_common_behavior(inputs, language)
+
+    def portable_stage_templates(self) -> dict[str, Any]:
+        """Return role facts for the selected runtime adapter to complete."""
+        key = f"{self.bundle.role}_agent"
+        return {key: _thaw(self.bundle.template[key])}
 
     def compatibility_templates(self) -> dict[str, Any]:
         """Provide mutable legacy SDK templates without mutating the bundle."""

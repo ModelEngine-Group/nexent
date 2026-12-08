@@ -104,6 +104,19 @@ def test_clarification_issues_preserve_safe_rules_and_hide_unknown_field_names()
     )
 
 
+@pytest.mark.parametrize("incompatible_fields", [
+    {"options": [{"id": "unknown", "label": "Unknown"}]},
+    {"allow_other": True},
+])
+def test_text_questions_reject_choice_fields_with_a_specific_diagnostic(incompatible_fields):
+    question = {**FORM["questions"][0], **incompatible_fields}
+    with pytest.raises(InvalidClarification) as caught:
+        control().form_for([call("ask_user", {"questions": [question]})], text_protocol=False)
+
+    assert caught.value.reason == "clarification_text_has_choices"
+    assert caught.value.issues == (("clarification_text_has_choices", ("questions", 0)),)
+
+
 def test_literal_prose_or_an_unrelated_call_does_not_become_a_form():
     assert control().form_for([], text_protocol=False) is None
     assert control().form_for([call(EXECUTION_TOOL, {"code": "print('ask_user')"})], text_protocol=True) is None
@@ -122,6 +135,8 @@ def test_protocol_only_changes_shared_policy_wire_example(language, text):
     instructions = control().instructions(language, text_protocol=text)
     assert "ask_user" in instructions
     assert ("<code>" in instructions) == text
+    text_rule = "省略 options 和 allow_other" if language == "zh" else "omit options and allow_other"
+    assert text_rule in instructions
 
 
 @pytest.mark.parametrize("mode,enabled", [("chat", True), ("artifact", False), ("python_workflow", False)])

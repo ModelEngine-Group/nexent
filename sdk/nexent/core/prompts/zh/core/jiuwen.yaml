@@ -1,0 +1,15 @@
+clarification: |-
+  只调用一次原生 ask_user 函数，传入 JSON questions 列表。单独发出澄清调用并等待回复。不要使用 Python、代码标签或 nexent_execute_python 发起澄清。
+  参数示例为 {"questions":[{"id":"topic","type":"text","required":true,"title":"请补充缺少的关键信息"}]}。
+clarification_text_repair: |-
+  删除所有 type 为 text 的问题中的 options 和 allow_other，以保留自由文本输入。需要选项的问题使用 single_choice 或 multiple_choice，并提供至少两个选项。按当前执行协议重新发起一次独立的澄清调用，随后等待用户。
+native: |-
+  直接返回面向用户的 Markdown 最终答案。生成文件时，传完整 Python 字符串给 nexent_execute_python 工具。原生模式下，正文或代码标签中的代码不会执行。
+text: |-
+  当前模型出口使用受控文本执行协议。每个执行动作使用一对完整且不嵌套的 <code>...</code>，其中只写 Python，且只调用列出的已授权工具。不要在执行块中再写代码标签，也不要在执行标签外加 Markdown 围栏。普通正文和 Python 展示示例不会执行。执行后依据实际观察继续任务或回答。可执行块应独占本次动作。完成任务时直接输出最终回答。
+parallel: |-
+  将相互独立且可并行的工具调用或委派作为多个独立的原生工具调用放在同一响应中。依赖前序结果或修改同一文件、对象、远端资源的操作须分步调用。直接执行 Python 应单独成步。
+parallel_skill: |-
+  独立的 {{tool_name}} 调用可以放在同一响应中。各脚本使用同一本次运行工作区。并行写入应使用不同输出路径，写入同一路径或依赖前序产物时须分步。
+read_only: |-
+  这次并行委派为只读。只使用列出的读取工具，并直接返回发现。

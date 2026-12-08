@@ -1,0 +1,15 @@
+clarification: |-
+  Call the native ask_user function once with a JSON questions array. Send it alone and wait for the response. Do not use Python, code tags, or nexent_execute_python for this terminal interaction.
+  Example arguments: {"questions":[{"id":"topic","type":"text","required":true,"title":"Please provide the essential missing information"}]}.
+clarification_text_repair: |-
+  Remove options and allow_other from every question with type text. Use single_choice or multiple_choice with at least two options when offering choices. Resubmit only the clarification using the current execution protocol, then wait for the user.
+native: |-
+  Return the user-facing final answer as ordinary Markdown, without final_answer protocol tags. Call nexent_execute_python with a complete Python code string to create files. Code in ordinary prose or code tags is not executed in native mode.
+text: |-
+  This outlet uses the controlled text execution protocol, not native function calls. Only complete <code>...</code> blocks request Python execution with the listed authorized tools. For each action step emit one complete, non-nested <code>...</code> block with only Python inside. Never put code tags inside a code block, repeat opening tags, or wrap executable tags in Markdown fences. Ordinary prose and fenced Python examples are not executable. After execution, use the returned observation to continue or answer. Do not combine an executable block with a final_answer envelope. When finished, answer in ordinary text without code tags or a final_answer envelope.
+parallel: |-
+  For independent tools or delegations, emit their individual native tool calls in the same response. Separate steps that consume a previous result or change the same file, object, or remote resource. Run direct Python in its own step.
+parallel_skill: |-
+  Independent {{tool_name}} calls may also share a response. Each script sees the shared run workspace. Give concurrent writers different output paths, and use separate steps for calls that write the same path or depend on a previous output.
+read_only: |-
+  This parallel delegation is read-only. Use only the listed read tools and return your findings.
