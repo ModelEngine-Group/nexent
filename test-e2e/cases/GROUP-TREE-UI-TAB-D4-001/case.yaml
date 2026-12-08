@@ -1,0 +1,81 @@
+schema_version: '1.0'
+stage: D4
+module: GROUP-TREE-UI
+case:
+  case_id: GROUP-TREE-UI-TAB-D4-001
+  feature_id: GROUP-TREE-UI
+  requirement_ids: [GROUP-HIERARCHY-20261208]
+  business_rule_ids:
+  - GROUP-TREE-UI-RULE-001
+  - GROUP-TREE-UI-RULE-002
+  - GROUP-TREE-UI-RULE-003
+  - GROUP-TREE-UI-RULE-004
+  - GROUP-TREE-UI-RULE-005
+  - GROUP-TREE-UI-RULE-006
+  - GROUP-TREE-UI-RULE-007
+  title: Manual browser acceptance of the user group tab tree, detail, create, move and delete
+  type: E2E
+  priority: P1
+  status: manual
+  automation: manual
+  actor: Tenant administrator (ADMIN/SU) in the browser, plus a non-manager user for permission visibility checks.
+  objective: Record the manual browser acceptance checkpoints for the rewritten user group tab. Per SDD
+    reply 10 no automated end-to-end or frontend unit case is added; each rule is verified by hand in the
+    browser with archived screenshots. The consumed APIs are proven by GROUP-TREE-API D2/D3.
+  preconditions:
+  - A deployed Nexent stack with the group hierarchy backend and the rewritten frontend is reachable in a browser.
+  - An ADMIN/SU account and a non-manager account are available, plus a tenant with a multi-level group tree
+    including two same-name groups under different parents.
+  test_data:
+    acceptance_mode: manual_browser
+    identities: [admin_or_su, non_manager]
+    evidence: archived screenshots per checkpoint
+  steps:
+  - order: 1
+    action: Open resource management -> user groups and confirm the tab position is unchanged with a left
+      organization tree, right detail, top search box and "new group" button.
+    expected: Layout matches RULE-001; screenshot archived.
+  - order: 2
+    action: Expand/collapse the tree, check per-node direct member counts and hover actions, select each of two
+      same-name groups, and search a shared name fragment.
+    expected: Both same-name groups show with their distinct full paths in the detail; search highlights both and
+      auto-expands their paths; detail shows name, level, full path, direct member count, child count and the two tabs.
+  - order: 3
+    action: Open the creation drawer, fill step 1 (name required, description optional, parent dropdown showing the
+      full path), advance to step 2, search and check users, and submit; also submit with step 2 skipped.
+    expected: Two-step drawer behaves per RULE-003; checked users join while keeping existing groups; skipping step 2
+      still creates the group.
+  - order: 4
+    action: Use "new child" on a node and confirm the parent is preselected; edit a group's name/description and attempt
+      a same-parent duplicate rename.
+    expected: The drawer opens with the parent preselected; the backend rejects the duplicate rename and the reason shows.
+  - order: 5
+    action: Move a group by drag and by dialog; attempt an invalid move (onto its descendant) and a drop on blank space;
+      view the tab as a non-manager.
+    expected: Invalid moves show the backend reason and the dragged node returns to its original position; blank-space drop
+      makes the group top level; the dialog greys out the moving group and its current parent; non-managers see no create
+      button or node actions.
+  - order: 6
+    action: Delete a group with members and a group with children, confirming the prompt text; then delete an empty group.
+    expected: The confirmation states grants are deleted together; backend rejection reasons (member list with "etc", or
+      child-first message) show verbatim in the confirmation; the empty group deletes successfully.
+  - order: 7
+    action: Open the members tab of a parent group that has a child group with members.
+    expected: Only directly joined users list; users of the child group do not appear in the parent's members tab; add/remove
+      works as in the current member window.
+  expected_results:
+  - Every RULE-001..007 checkpoint is verified by hand in the browser and matches the specified behavior.
+  - Screenshots are archived for each checkpoint as the acceptance evidence.
+  journey:
+  - Open the user group tab and inspect layout, tree, detail and search.
+  - Create a group via the two-step drawer with and without bound users.
+  - Create a child, edit, and attempt a duplicate rename.
+  - Move by drag and dialog including invalid and blank-space drops; check non-manager visibility.
+  - Delete groups with members, with children, and an empty group; read the prompts.
+  - Inspect the members tab for direct-only membership.
+  final_business_result:
+  - The user group tab behaves per RULE-001..007 and the manual acceptance is recorded with screenshots.
+  failure_evidence:
+  - A screenshot and the observed-versus-expected note for any checkpoint that deviates, archived outside Git.
+  forbidden_side_effects:
+  - Manual acceptance uses disposable groups and does not alter shared tenant configuration or other users' data.

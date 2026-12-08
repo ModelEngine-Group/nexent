@@ -1,0 +1,55 @@
+schema_version: '1.0'
+module:
+  id: GROUP-TREE-UI
+  name: Group tree tab UI
+feature:
+  feature_id: GROUP-TREE-UI
+  name: User group tab organization tree, detail, two-step create, move and delete prompts
+  status: active
+  description: The resource-management user group tab becomes a left organization tree plus
+    right detail, with search, a two-step creation drawer, drag/dialog move and backend-driven
+    delete prompts. Acceptance is manual browser verification with screenshots; no automated
+    end-to-end or frontend unit case is added (SDD reply 10). The endpoints it consumes are
+    proven by GROUP-TREE-API at D2/D3.
+  business_rules:
+  - rule_id: GROUP-TREE-UI-RULE-001
+    description: The tab position is unchanged; content becomes a left organization tree and
+      right selected-group detail, with a top search box and a "new group" button.
+  - rule_id: GROUP-TREE-UI-RULE-002
+    description: The tree shows all tenant groups by level with expand/collapse, a direct
+      member count per node and hover actions (new child, edit, move, delete). Same-name groups
+      are distinguished by position. Search highlights matches and auto-expands their path. The
+      right detail shows name, level, full path, direct member count, child count and the
+      "members" / "resources granted to this group" tabs.
+  - rule_id: GROUP-TREE-UI-RULE-003
+    description: Creation is a two-step drawer. Step 1 requires a name, optional description and
+      an optional parent selected from a group-tree dropdown showing the full path (none = top
+      level). Step 2 binds users (skippable), searchable by email/name, showing email/name/role;
+      checked users join while keeping their existing groups. Submit creates the group and binds
+      checked users in one backend transaction.
+  - rule_id: GROUP-TREE-UI-RULE-004
+    description: The new-child action opens the same creation drawer with the parent preselected.
+      Edit changes name/description; rename is checked by the backend under the sibling-name rule.
+  - rule_id: GROUP-TREE-UI-RULE-005
+    description: Move supports drag and dialog. In the dialog the moving group and its current
+      parent are greyed out and unselectable; backend rejection reasons show in the dialog. On
+      drag rejection the node returns to its original position with the reason. Dropping on blank
+      space outside the tree makes the group top level. Non-managers see neither the top "new
+      group" button nor the four node actions.
+  - rule_id: GROUP-TREE-UI-RULE-006
+    description: Delete first opens a confirmation stating that resources granted to the group
+      are deleted together. After confirmation the backend checks; when children or members
+      remain it rejects and the UI shows the returned reason verbatim in the confirmation without
+      judging itself. With many members the prompt lists the first few names followed by "etc".
+  - rule_id: GROUP-TREE-UI-RULE-007
+    description: The members tab lists only directly joined users and supports add/remove like the
+      current member window. Users who joined a child group never appear in the ancestor's members tab.
+  required_test_stages: []
+  source:
+    requirement_ids:
+    - GROUP-HIERARCHY-20261208
+    notes: SDD handoff package group-hierarchy/management-group-tree-ui. All rules are accepted
+      manually in the browser with archived screenshots (reply 10); no automated stage applies.
+      Per-rule automation exclusion rationale is recorded in the requirement change record. The
+      consumed APIs are verified by GROUP-TREE-API D2/D3. Frontend product code is owned by another
+      session and is not touched by this test-asset registration.

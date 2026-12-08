@@ -1,0 +1,20 @@
+schema_version: '1.0'
+case_id: GROUP-TREE-API-D3-005
+implementations:
+- framework: pytest
+  file: test_move_permissions.py
+  selector: test_move_preserves_membership_and_counts
+timeout_seconds: 180
+acceptance_bindings:
+  AC-01: [test_move_preserves_membership_and_counts]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained. UUID-named disposable groups and one membership are created through the real API
+  and released in reverse order via the real delete endpoint plus a scoped soft-delete sweep of groups
+  and membership rows. This Case proves the permission inputs (direct memberships and counts) are
+  invariant under a move; end-to-end resource-access equality across a move belongs to the resource-grant
+  block (management-grant-sdk-api) and is out of this feature's scope. Blocked because the deployed
+  stack/PostgreSQL is unavailable and the 021 hierarchy migration is missing.

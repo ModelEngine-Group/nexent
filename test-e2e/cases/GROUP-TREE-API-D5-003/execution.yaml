@@ -1,0 +1,20 @@
+schema_version: '1.0'
+case_id: GROUP-TREE-API-D5-003
+implementations:
+- framework: pytest
+  file: test_concurrent_rename.py
+  selector: test_concurrent_rename_same_name_yields_one
+timeout_seconds: 180
+acceptance_bindings:
+  AC-01: [test_concurrent_rename_same_name_yields_one]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained. UUID-named disposable groups are created through the real API and released in
+  reverse order via the real delete endpoint plus a scoped soft-delete sweep. This Case is the
+  decision-document addition (detailed design 5.1) covering the rename path of the shared tenant lock,
+  complementing D5-001 (create) and D5-004 (move). Concurrency uses asyncio.gather against the real
+  deployed API. Blocked because the deployed stack/PostgreSQL is unavailable and the 021 hierarchy
+  migration is missing.
