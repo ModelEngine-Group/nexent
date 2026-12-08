@@ -60,6 +60,7 @@ acceptance_bindings:
   - test_trj_query_facets_and_only_declared_trajectory_routes
   - test_trj_query_private_validation_under_api_root
   AC-05:
+  - test_trj_query_manual_year_cutoff_keeps_newer_archives
   - test_trj_query_cleaned_files_keep_persisted_summary_metrics
   - test_trj_query_su_manual_cleanup_deletes_only_the_selected_tenant
   - test_trj_query_cleanup_fixed_cutoff_revocation_and_expiry

@@ -592,14 +592,17 @@ def wait_for(condition, message):
     pytest.fail(message)
 
 
-def test_pg_schedule_policies_apply_on_managed_worker_midnight(files, retention_database):
-    expired = files.add(age_days=8)
-    fresh = files.add(age_days=6)
-    foreign = files.add(files.other, age_days=8)
+@pytest.mark.parametrize("days", [7, 365])
+def test_pg_schedule_policies_apply_on_managed_worker_midnight(files, retention_database, days):
+    expired = files.add(age_days=days)
+    fresh = files.add(age_days=days - 1)
+    foreign = files.add(files.other, age_days=days)
     retained = {run.path: digest(run.path) for run in (fresh, foreign)}
     policies = CleanupScheduleRepository()
-    policies.save(files.owner.tenant_id, {"enabled": True, "retention_days": 7}, "fixture-ops-a")
-    policies.save(files.other.tenant_id, {"enabled": False, "retention_days": 7}, "fixture-ops-b")
+    for identity, enabled in ((files.owner, True), (files.other, False)):
+        policy = {"enabled": enabled, "retention_days": days}
+        policies.save(identity.tenant_id, policy, "fixture-ops")
+        assert policies.read(identity.tenant_id) == policy
     with get_db_session() as session:
         session.add(
             TrajectoryExecution(

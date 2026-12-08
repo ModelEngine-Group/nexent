@@ -60,12 +60,12 @@ Cleanup skips active executions and preserves chat records and saved execution s
 ### Manual cleanup
 
 1. Select **Clean up traces → Manual cleanup**. Operations administrators clean up their own tenant. Super administrators must choose a tenant in the dialog.
-2. Enter the age in days, from 1 to 30. For example, entering 7 removes original trajectories older than seven days. **Cleanup covers all users, agents, and conversations in the selected tenant**, even if the current list is filtered to one record.
+2. Enter the age in days, from 1 to 365. For example, entering 7 removes original trajectories older than seven days. **Cleanup covers all users, agents, and conversations in the selected tenant**, even if the current list is filtered to one record.
 3. Check the tenant and number of days, then click **Confirm cleanup**. If the results include pending or failed items, run cleanup again.
 
 ### Scheduled cleanup
 
-Select **Clean up traces → Scheduled cleanup**, turn on **Enable scheduled cleanup**, choose an age from 1 to 30 days, and click **Save settings**. Changes take effect within 30 seconds. The task runs daily at midnight Beijing time (UTC+8). It applies the tenant's retention period to archives of deleted conversations as well.
+Select **Clean up traces → Scheduled cleanup**, turn on **Enable scheduled cleanup**, choose an age from 1 to 365 days, and click **Save settings**. Changes take effect within 30 seconds. The task runs daily at midnight Beijing time (UTC+8). It applies the tenant's retention period to archives of deleted conversations as well.
 
 Operations administrators set the schedule for their own tenant. When a super administrator clicks **Confirm and sync**, the settings replace the scheduled cleanup settings for **all existing tenants**, even if only one tenant is selected in the conversation list.
 

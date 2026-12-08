@@ -7309,7 +7309,7 @@
   "trajectory.cleanupScope": "All users, agents and conversations of the current tenant",
   "trajectory.cleanupWarning": "Delete original traces older than the specified days, independently of list filters. Chat messages remain.",
   "trajectory.cleanupContext": "Cleanup uses the authenticated tenant. Select that tenant explicitly to continue",
-  "trajectory.beforeDays": "Clean trajectories older than (1–30 days)",
+  "trajectory.beforeDays": "Clean trajectories older than (1–{{maxDays}} days)",
   "trajectory.cleanupPartial": "Pending or failed items remain. Run cleanup again to retry",
   "trajectory.cleanupDone": "Cleanup scan completed",
   "trajectory.cleanupRunning": "Processing cleanup batches",

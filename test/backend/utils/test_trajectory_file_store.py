@@ -382,11 +382,12 @@ def test_cleanup_uses_current_task_days_even_after_old_expiry(store, identity, s
     store.retention_days = 7
     with start(store, identity) as writer:
         writer.finish("completed")
-    now = NOW + timedelta(days=10)
-    assert store.cleanup(identity, before_days=30, scheduled=scheduled, now=now)["deleted_runs"] == 0
+    deadline = NOW + timedelta(days=365)
+    before = store.cleanup(identity, before_days=365, scheduled=scheduled, now=deadline - timedelta(microseconds=1))
+    assert before["deleted_runs"] == 0
     run = store.manifest(identity)["runs"][0]
     assert run["capture_state"] == "ready" and run["cleanup_reason"] is None
-    assert store.cleanup(identity, before_days=10, scheduled=scheduled, now=now)["deleted_runs"] == 1
+    assert store.cleanup(identity, before_days=365, scheduled=scheduled, now=deadline)["deleted_runs"] == 1
     reason = "retention" if scheduled else "manual"
     assert store.manifest(identity)["runs"][0]["cleanup_reason"] == reason
 

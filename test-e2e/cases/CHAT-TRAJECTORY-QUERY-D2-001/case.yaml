@@ -5,6 +5,7 @@ case:
   case_id: CHAT-TRAJECTORY-QUERY-D2-001
   feature_id: CHAT-TRAJECTORY
   requirement_ids:
+  - CHAT-TRAJECTORY-YEAR-RETENTION-20261208
   - CHAT-TRAJECTORY-TASK-CLEANUP-20261208
   - CHAT-TRAJECTORY-SQL-PAGINATION-20261202
   - CHAT-TRAJECTORY-FRESH-QUERIES-20261202
@@ -62,7 +63,7 @@ case:
     action: 使用快照中的output正文引用，经统一contents反复冷读工具结果并分块取大结果；以合法管理员篡改为内部文件来源及跨会话引用；完成新运行后再次查询，检查缺usage/时间记录及新增路由集合。
     expected: 工具结果和大正文共用contents且每块至多1MiB，通过普通HTTP读取；非白名单来源422、跨会话引用404。轨迹读取GET保持4条，另增设置GET/PUT，三级选择直接复用用户POST并扩展2个会话GET，未知指标为null，新归档仅在新查询中出现；页面的网络请求及交互均对应静态历史查看。
   - order: 5
-    action: 使用OPS/SU向POST /trajectory/cleanup提交before_days=7并沿next_cursor遍历；覆盖1/30边界、0/负数/小数/31、篡改/跨actor/跨租户游标、批次间撤权、409占用与503挂载失败；检查GET保持只读。
+    action: 使用OPS/SU向POST /trajectory/cleanup提交before_days=7并沿next_cursor遍历；覆盖1和365天的有效边界、原30和31天、0/负数/小数/366、篡改/跨actor/跨租户游标、批次间撤权、409占用与503挂载失败；检查GET保持只读。
     expected: 仅新增1个清理POST，轨迹读取GET保持4条，另增设置GET/PUT、2个会话GET的原分支保持兼容，用户POST直接复用；成功沿用code/message/data，逐批返回固定cutoff_at、scanned_runs/deleted_runs/deleted_bytes/skipped_active/pending_runs/failed_runs/next_cursor/done。统计为本批，done表示扫描及待删项均完成，失败或待处理明确展示；每批重新授权。非法参数/游标422、普通角色403、占用409且有Retry-After、挂载失败503；客户端传天数/游标及可选tenant_id；SU必须显式选择授权租户，OPS省略时使用本租户且不能越权，游标不可跨租户复用，无法指定路径。
   - order: 6
     action: 依次请求POST /users/list、两个现有会话GET的默认分支和view=trajectory分支；比较旧调用响应、普通身份自己的轨迹视图、跨用户/租户参数、工作台/NULL组、大量置顶项及篡改游标，核对路由数量。
@@ -82,7 +83,7 @@ case:
       PostgreSQL累计Token按NUMERIC/Decimal边界输入，HTTP返回JSON整数，null与零保持，普通列表可继续翻页。清理只删除文件，已清理执行的数据库摘要和已知耗时、Token保持，列表零文件读取且usage.complete不受文件清理影响。
   - order: 11
     action: 打开定时清理设置，修改并保存每日零点清理策略，重读并覆盖非SU、非法参数及故障。
-    expected: OPS/SU通过GET/PUT /trajectory/cleanup/schedule读取和持久化租户清理开关及1至30天天数，返回固定北京时间00:00，重读保留新值；SU可all_tenants=true读取统一/混合配置并在单事务同步所有现有有效租户，OPS全量请求403且仍限本租户；普通角色403、越权404，非法或冲突范围/未知字段422，数据库故障503；配置请求保持private,no-store且不访问轨迹文件。
+    expected: OPS/SU通过GET/PUT /trajectory/cleanup/schedule读取和持久化租户清理开关及1至365天天数，返回固定北京时间00:00，重读保留新值；SU可all_tenants=true读取统一/混合配置并在单事务同步所有现有有效租户，OPS全量请求403且仍限本租户；普通角色403、越权404，非法或冲突范围/未知字段422，数据库故障503；配置请求保持private,no-store且不访问轨迹文件。
   - order: 12
     action: 以受信内置身份查询已有草稿/发布版本记录，对比普通同名智能体及文件归档。
     expected: 内置智能体在列表、执行摘要和节点详情统一显示1/V1；普通同名智能体、草稿和未知版本保留原值，模型/工具无版本；归档文件及实际版本不变，列表只查PG。
@@ -109,7 +110,7 @@ case:
   - view=conversation每会话一行，最新执行状态优先于历史模型/ID条件；累计指标与命中执行汇总分开；四态可筛选且未知不填零。列表每次读取当前最新状态，打开详情后固定该详情的归档成员，按顺序分页返回round_no和版本，清理与撤权仍即时失效；省略view保留逐执行合同。
   - records与facet仅调用PG，摘要按会话聚合且NULL累计不冒充完整；搜索不匹配子Trace ID。同一执行同时命中模型/Agent/时间；最新状态先确定。列表每次重读当前PG摘要，无query_id返回，旧参数不影响读取；超过保留期的归档在任务清理前保持可读，撤权和清理仍即时生效。顶部统计不随列表筛选重算，读取完整统计行及computed_at；详情仍按需读取OTLP。
     PostgreSQL累计Token按NUMERIC/Decimal边界输入，HTTP返回JSON整数，null与零保持，普通列表可继续翻页。
-  - OPS/SU通过GET/PUT /trajectory/cleanup/schedule读取和持久化租户清理开关及1至30天天数，返回固定北京时间00:00，重读保留新值；SU可all_tenants=true读取统一/混合配置并在单事务同步所有现有有效租户，OPS全量请求403且仍限本租户；普通角色403、越权404，非法或冲突范围/未知字段422，数据库故障503；配置请求保持private,no-store且不访问轨迹文件。
+  - OPS/SU通过GET/PUT /trajectory/cleanup/schedule读取和持久化租户清理开关及1至365天天数，返回固定北京时间00:00，重读保留新值；SU可all_tenants=true读取统一/混合配置并在单事务同步所有现有有效租户，OPS全量请求403且仍限本租户；普通角色403、越权404，非法或冲突范围/未知字段422，数据库故障503；配置请求保持private,no-store且不访问轨迹文件。
   - 内置智能体在列表、执行摘要和节点详情统一显示1/V1；普通同名智能体、草稿和未知版本保留原值，模型/工具无版本；归档文件及实际版本不变，列表只查PG。
   - 列表仍显示unarchived时，首次打开详情可查看最新归档和根节点。新的归档只出现在新打开的详情。
   - 多个大正文的冷读返回有界节点页，稳定分页遍历全部节点，正文引用保留原始 UTF-8 内容和范围。
@@ -186,7 +187,7 @@ case:
     expected_results:
     - 10
   - id: AC-11
-    description: OPS/SU通过GET/PUT /trajectory/cleanup/schedule读取和持久化租户清理开关及1至30天天数，返回固定北京时间00:00，重读保留新值；SU可all_tenants=true读取统一/混合配置并在单事务同步所有现有有效租户，OPS全量请求403且仍限本租户；普通角色403、越权404，非法或冲突范围/未知字段422，数据库故障503；配置请求保持private,no-store且不访问轨迹文件。
+    description: OPS/SU通过GET/PUT /trajectory/cleanup/schedule读取和持久化租户清理开关及1至365天天数，返回固定北京时间00:00，重读保留新值；SU可all_tenants=true读取统一/混合配置并在单事务同步所有现有有效租户，OPS全量请求403且仍限本租户；普通角色403、越权404，非法或冲突范围/未知字段422，数据库故障503；配置请求保持private,no-store且不访问轨迹文件。
     steps:
     - 11
     expected_results:
@@ -236,7 +237,7 @@ case:
     request_expectations:
     - 所有轨迹读取（含view=trajectory分支）先校验OPS/SU、可信租户和选定用户/智能体/会话关联；会话列表要求view=trajectory、target_user_id和路径group_key，NULL组为other。
     - 服务端游标绑定actor/tenant/target_user/selected_agent/会话/快照；不接入实时协议。
-    - 清理POST接收before_days、cursor及可选tenant_id；OPS当前租户/SU显式选定受信目标租户，服务端游标绑定身份/租户/天数/固定UTC截止时间和扫描位置。
+    - 清理POST接收before_days、cursor及可选tenant_id；OPS当前租户/SU显式选定受信目标租户，服务端游标绑定身份/租户/天数/固定UTC截止时间和扫描位置。365天清理保留364天前的执行。
     response_expectations:
     - 用户/智能体/会话分页、静态节点DTO、正文引用、覆盖和错误符合设计“查询与自研展示”。
     - 思考只展示真实已采集值；静态快照及再次查询的成员规则明确，contents仅接受聊天正文和record的input/output/raw/reasoning。

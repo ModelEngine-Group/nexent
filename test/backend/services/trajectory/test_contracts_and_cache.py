@@ -50,13 +50,13 @@ def test_unarchived_filter_is_accepted_without_accepting_unknown_states(view):
         RecordsQuery(view=view, status="unarchive")
 
 
-@pytest.mark.parametrize("value", [0, -1, True, 7.0, "7", 31])
+@pytest.mark.parametrize("value", [0, -1, True, 7.0, "7", 366])
 def test_cleanup_requires_strict_integer_days(value):
     with pytest.raises(ValidationError):
         CleanupRequest(before_days=value)
 
 
-@pytest.mark.parametrize("value", [1, 30])
+@pytest.mark.parametrize("value", [1, 30, 31, 365])
 def test_cleanup_days_boundaries(value):
     assert CleanupRequest(before_days=value).before_days == value
 

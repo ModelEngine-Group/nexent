@@ -449,7 +449,7 @@ def test_trj_query_cleanup_fixed_cutoff_revocation_and_expiry(harness, caplog):
         ).status_code
         == 409
     )
-    for days in [0, -1, 1.5, True, 31]:
+    for days in [0, -1, 1.5, True, 366]:
         assert (
             harness.client.post(
                 "/trajectory/cleanup",
@@ -727,10 +727,27 @@ def test_trj_query_cleanup_batches_and_cursor_scope(harness):
     )
     assert last["cutoff_at"] == first["cutoff_at"]
     assert last["deleted_runs"] == 3 and last["done"]
-    for days in [1, 30]:
+    for days in [1, 30, 31, 365]:
         assert data(harness.client.post(
             "/trajectory/cleanup", json={"before_days": days}, headers={"Authorization": "admin"},
         ))["deleted_runs"] == 0
+
+
+def test_trj_query_manual_year_cutoff_keeps_newer_archives(harness):
+    older = harness.add_run(age_days=365)
+    newer = harness.add_run(age_days=364)
+    harness.run = older
+    assert snapshot(harness)["nodes"]
+    cleaned = data(harness.client.post(
+        "/trajectory/cleanup", json={"before_days": 365}, headers={"Authorization": "admin"}
+    ))
+    assert parse_time(cleaned["cutoff_at"]) == harness.now[0] - timedelta(days=365)
+    assert cleaned["done"] and cleaned["deleted_runs"] == 1
+    runs = {run["trajectory_id"]: run for run in harness.store.manifest(older.identity)["runs"]}
+    assert runs[older.id]["cleanup_reason"] == "manual" and runs[older.id]["file_deleted_at"]
+    assert runs[newer.id]["cleanup_reason"] is None
+    harness.run = newer
+    assert snapshot(harness)["nodes"]
 
 
 def test_trj_query_age_preserves_records_and_content_until_cleanup(harness):
@@ -1493,20 +1510,20 @@ def test_trj_query_tenant_cleanup_schedule_persists_and_rejects_other_scopes(har
         "tenant_id": "t1", "enabled": True, "retention_days": 30,
         "cleanup_time": "00:00", "timezone": "Asia/Shanghai",
     }
-    for actor, tenant, enabled, days in [("admin", "t1", True, 1), ("su", "t2", False, 30)]:
+    for actor, tenant, enabled, days in [("admin", "t1", True, 1), ("su", "t2", False, 30), ("su", "t2", False, 365)]:
         policy = {"enabled": enabled, "retention_days": days}
         saved = harness.client.put(path, json={"tenant_id": tenant, **policy}, headers={"Authorization": actor})
         assert data(saved) == {"tenant_id": tenant, **policy, "cleanup_time": "00:00", "timezone": "Asia/Shanghai"}
         assert saved.headers["cache-control"] == "private,no-store"
         assert data(get(harness, path, actor=actor, tenant_id=tenant)) == data(saved)
-    expected = {"t1": {"enabled": True, "retention_days": 1}, "t2": {"enabled": False, "retention_days": 30}}
+    expected = {"t1": {"enabled": True, "retention_days": 1}, "t2": {"enabled": False, "retention_days": 365}}
     assert values == expected
     policy = {"enabled": True, "retention_days": 7}
     assert get(harness, path, actor="admin", tenant_id="t2").status_code == 404
     assert harness.client.put(path, json={"tenant_id": "t2", **policy}, headers={"Authorization": "admin"}).status_code == 404
     assert get(harness, path, actor="user").status_code == 403
     assert harness.client.put(path, json=policy, headers={"Authorization": "user"}).status_code == 403
-    for field, invalid_values in [("retention_days", [0, 31, 1.5, "7", True]), ("enabled", [1, "true", None])]:
+    for field, invalid_values in [("retention_days", [0, 366, 1.5, "7", True]), ("enabled", [1, "true", None])]:
         for value in invalid_values:
             invalid = harness.client.put(path, json={**policy, field: value}, headers={"Authorization": "admin"})
             assert invalid.status_code == 422 and invalid.headers["cache-control"] == "private,no-store"

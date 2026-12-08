@@ -7306,7 +7306,7 @@
   "trajectory.cleanupScope": "清理当前租户的全部用户、智能体和会话",
   "trajectory.cleanupWarning": "此操作删除指定天数以前的原始轨迹。范围独立于列表筛选，聊天记录保留。",
   "trajectory.cleanupContext": "清理绑定当前登录租户；请明确选择该租户后操作",
-  "trajectory.beforeDays": "清理多少天以前的轨迹（1～30天）",
+  "trajectory.beforeDays": "清理多少天以前的轨迹（1～{{maxDays}} 天）",
   "trajectory.cleanupPartial": "存在待处理或失败项，尚未全部完成，可再次清理",
   "trajectory.cleanupDone": "清理扫描已完成",
   "trajectory.cleanupRunning": "正在分批清理",

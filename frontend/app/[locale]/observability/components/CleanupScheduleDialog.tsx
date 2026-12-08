@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Alert, InputNumber, Spin, Switch, Button, Modal } from "antd";
 import { useTranslation } from "react-i18next";
+import { MAX_TRAJECTORY_CLEANUP_DAYS } from "@/const/trajectory";
 import { useCleanupSchedule } from "@/hooks/trajectory/useCleanupSchedule";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { TrajectoryError } from "./TrajectoryFeedback";
@@ -21,6 +22,9 @@ export function CleanupScheduleDialog({
   onClose,
 }: CleanupScheduleDialogProps) {
   const { t } = useTranslation();
+  const daysLabel = t("trajectory.beforeDays", {
+    maxDays: MAX_TRAJECTORY_CLEANUP_DAYS,
+  });
   const { query, mutation } = useCleanupSchedule(scope, tenantId, allTenants);
   const { confirm } = useConfirmModal();
   const [editedDays, setEditedDays] = useState<number | null | undefined>();
@@ -29,7 +33,10 @@ export function CleanupScheduleDialog({
     editedDays === undefined ? query.data?.retention_days : editedDays;
   const enabled = editedEnabled ?? query.data?.enabled ?? false;
   const valid =
-    days != null && Number.isInteger(days) && days >= 1 && days <= 30;
+    days != null &&
+    Number.isInteger(days) &&
+    days >= 1 &&
+    days <= MAX_TRAJECTORY_CLEANUP_DAYS;
   const save = () => {
     if (!valid || !query.data || query.isError || mutation.isPending) return;
     mutation.mutate(
@@ -110,11 +117,11 @@ export function CleanupScheduleDialog({
               />
             </label>
             <label className="flex items-center gap-3">
-              <span>{t("trajectory.beforeDays")}</span>
+              <span>{daysLabel}</span>
               <InputNumber
-                aria-label={t("trajectory.beforeDays")}
+                aria-label={daysLabel}
                 min={1}
-                max={30}
+                max={MAX_TRAJECTORY_CLEANUP_DAYS}
                 precision={0}
                 value={days}
                 disabled={!enabled || mutation.isPending}

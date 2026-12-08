@@ -980,7 +980,7 @@ describe("administrator page and cleanup confirmation", () => {
     expect(api.cleanup.mock.calls[1][1]).toBe("next");
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
   });
-  it.each(["0", "31", ""])(
+  it.each(["0", "366", ""])(
     "blocks manual cleanup for invalid %s days",
     (value) => {
       render(<CleanupDialog onClose={vi.fn()} onComplete={vi.fn()} />, {
@@ -1079,7 +1079,7 @@ describe("administrator page and cleanup confirmation", () => {
     );
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
-  it("requires confirmation, validates days and keeps partial batch completion visible", async () => {
+  it.each([1, 365])("confirms %s days with pending runs", async (value) => {
     api.cleanup.mockResolvedValue({
       cutoff_at: "2026-11-03T01:00:00Z",
       scanned_runs: 5,
@@ -1104,7 +1104,7 @@ describe("administrator page and cleanup confirmation", () => {
     expect(
       screen.getByRole("button", { name: "trajectory.confirmCleanup" })
     ).toBeDisabled();
-    await userEvent.type(days, "7");
+    await userEvent.type(days, String(value));
     await userEvent.click(
       screen.getByRole("button", { name: "trajectory.confirmCleanup" })
     );
@@ -1112,7 +1112,7 @@ describe("administrator page and cleanup confirmation", () => {
     expect(
       screen.queryByText("trajectory.cleanupDone")
     ).not.toBeInTheDocument();
-    expect(api.cleanup.mock.calls[0][0]).toBe(7);
+    expect(api.cleanup.mock.calls[0][0]).toBe(value);
     expect(complete).toHaveBeenCalledOnce();
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(

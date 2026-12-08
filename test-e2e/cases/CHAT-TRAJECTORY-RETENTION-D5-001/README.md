@@ -28,7 +28,7 @@
 
 ## PostgreSQL 与受管线程
 
-`test_pg_schedule_policies_apply_on_managed_worker_midnight` 在独占 PostgreSQL 保存两个租户的策略，验证启动巡检保留待清理文件，开启的任务在北京时间零点回收符合截止时间的归档，数据库保留指标。
+`test_pg_schedule_policies_apply_on_managed_worker_midnight` 在独占 PostgreSQL 保存并重读两个租户的 7 天和 365 天策略，验证启动巡检保留待清理文件，开启的任务在北京时间零点回收符合截止时间的归档，数据库保留指标。
 
 `test_pg_restart_preserves_archives_until_enabled_midnight` 分别软删和移除测试会话行。关闭定时清理并越过午夜后，持锁归档、多轮文件和清单摘要保持一致。重新启动并启用定时清理后，下一次午夜任务只回收符合当前截止时间的归档。
 

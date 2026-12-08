@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from contracts.constants.constants import MAX_TRAJECTORY_CLEANUP_DAYS
 from contracts.trajectory import CleanupPolicy
 from nexent.monitor.duration import duration_attributes
 from opentelemetry import trace
@@ -400,7 +401,7 @@ class LocalTrajectoryProcessor(SpanProcessor):
     def _tenant_cleanup_policy(self, tenant, policies):
         return policies.get(tenant, {
             "enabled": self._cleanup_enabled,
-            "retention_days": min(self._maintenance_store.retention_days, 30),
+            "retention_days": min(self._maintenance_store.retention_days, MAX_TRAJECTORY_CLEANUP_DAYS),
         })
 
     def _maintain(self):
