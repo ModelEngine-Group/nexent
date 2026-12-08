@@ -5,6 +5,32 @@ import { baseUrl, installEditor, label } from "../../infra/automation/d4/fixture
 
 journey("JIUWEN-CONTEXT-D4-001", async ({ page, contract, expect }) => {
   const fixture = await installEditor(page);
+  await page.addInitScript(() => {
+    const fetchResponse = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const response = await fetchResponse(...args);
+      if (response.headers.get("x-test-summary-phases") !== "1") return response;
+
+      const chunks = (await response.text()).trimEnd().split("\n\n");
+      const readyAt = chunks.findIndex((chunk) => chunk.includes("summary-ready-gate"));
+      const responseAt = chunks.findIndex((chunk) => chunk.includes("summary-response-gate"));
+      const ready = new Promise<void>((resolve) => window.addEventListener("show-summary-ready", () => resolve(), {once:true}));
+      const output = new Promise<void>((resolve) => window.addEventListener("stream-summary-response", () => resolve(), {once:true}));
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const send = (frames: string[]) => controller.enqueue(encoder.encode(frames.join("\n\n") + "\n\n"));
+          send(chunks.slice(0, readyAt));
+          await ready;
+          send(chunks.slice(readyAt + 1, responseAt));
+          await output;
+          send(chunks.slice(responseAt + 1));
+          controller.close();
+        },
+      });
+      return new Response(body, {status: response.status, headers: response.headers});
+    };
+  });
   Object.assign(fixture.draft, { enable_context_manager: false });
   let deploymentCore = "smolagents";
   const messages: any[] = [
@@ -61,12 +87,17 @@ journey("JIUWEN-CONTEXT-D4-001", async ({ page, contract, expect }) => {
         ...(cards.length ? [
           summaryEvent(previousSummary),
           summaryEvent({ ...currentSummary, status: "compacting", summary: undefined }),
+          { type: "summary-ready-gate" },
+          summaryEvent({ ...currentSummary, status: "ready" }),
+          { type: "summary-response-gate" },
         ] : []),
         { type: "final_answer", content: answer },
         ...(cards.length ? [summaryEvent(currentSummary)] : []),
         { type: "agent_finish", content: "" },
       ];
-      return route.fulfill({status:200,contentType:"text/event-stream",headers:{conversation_id:"101"},
+      return route.fulfill({status:200,contentType:"text/event-stream",headers:{
+        conversation_id:"101", "x-test-summary-phases": cards.length ? "1" : "0",
+      },
         body:events.map(value=>`data: ${JSON.stringify(value)}\n\n`).join("")});
     }
     return route.fallback();
@@ -114,7 +145,15 @@ journey("JIUWEN-CONTEXT-D4-001", async ({ page, contract, expect }) => {
   await contract.step(steps[1],async()=>{
     await page.getByRole("textbox").fill("RECALL_CURRENT_ONLY");
     await page.getByRole("button",{name:"发送",exact:true}).click();
-    await expect(page.getByText("CONTINUED_ALPHA",{exact:false}).first()).toBeVisible();
+    const compacting = page.getByText("正在压缩上下文…", {exact:true});
+    const answer = page.getByText("CONTINUED_ALPHA", {exact:false}).first();
+    await expect(compacting).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("show-summary-ready")));
+    await distinctSummaryCards();
+    await expect(compacting).toHaveCount(0);
+    await expect(answer).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new Event("stream-summary-response")));
+    await expect(answer).toBeVisible();
     await distinctSummaryCards();
     expect(runs).toHaveLength(1);
     expect(runs[0].core).toBe("jiuwen");

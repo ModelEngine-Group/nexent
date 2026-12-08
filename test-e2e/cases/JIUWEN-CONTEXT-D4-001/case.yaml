@@ -42,7 +42,8 @@ case:
   - Both replies appear, both requests retain conversation_id 101 and only their respective
     new query, and old records and unrelated configuration remain intact.
   - A saved summary first appears at the beginning of the next response. An in-turn
-    summary retains its own position. Both cards appear once in the same order after reopening.
+    summary replaces its progress indicator at the same position before the retried model
+    emits output. Both cards appear once in the same order after reopening.
   forbidden_side_effects:
   - No historical tool replay, second authoritative memory, checkpoint corruption,
     cross-owner history or duplicate current input.

@@ -25,6 +25,7 @@ change:
     - Default to a 90 percent maintenance trigger through 128 Ki tokens. Keep configured policies and the post-compaction target.
     - Finish the answer before proactive compaction and summarize only prior turns on the next request.
     - Save an adopted recovery summary at the completed history boundary and reuse it on follow-up.
+    - Show the compressed context card before the retry emits output. Persist only accepted cards.
     test_selectors:
     - test/sdk/core/models/test_capacity_budget.py
     - test/sdk/core/models/test_two_capacity_policy.py

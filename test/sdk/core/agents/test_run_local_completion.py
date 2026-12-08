@@ -165,7 +165,7 @@ async def test_explicit_overflow_rebuilds_the_same_step_with_current_task_intact
         assert PROTOCOL_INSTRUCTION in str(sender.bodies[-1]["messages"][0]["content"])
     assert "OLD_HISTORY_TASK" not in final
     assert runtime.context_manager._agent_history.content["summary"]["markdown"] == "LOCAL_COMPACT_VIEW"
-    assert [event["status"] for event in statuses] == ["compacting", "accepted"]
+    assert [event["status"] for event in statuses] == ["compacting", "ready", "accepted"]
     assert statuses[-1]["persist_status"] == "not_configured"
     assert statuses[-1]["trigger"] == "provider_overflow_recovery"
     assert statuses[-1]["covered_through_message_id"] == 4

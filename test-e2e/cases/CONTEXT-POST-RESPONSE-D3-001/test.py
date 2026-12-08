@@ -230,6 +230,7 @@ def test_provider_overflow_splits_the_summary_and_resends_once(overflow_error):
         response = model.generate(prepared.messages)
 
         assert response.content == "FINAL_ANSWER" and len(bodies) == 6
+        assert [event["status"] for event in statuses] == ["compacting", "ready"]
         assert "OLD_USER" in json.dumps(bodies[2]) and "OLD_ANSWER" in json.dumps(bodies[3])
         assert "ordered_partial_summaries" in json.dumps(bodies[4])
         final = json.dumps(bodies[-1])
@@ -238,7 +239,7 @@ def test_provider_overflow_splits_the_summary_and_resends_once(overflow_error):
         response.nexent_context_accepted = True
         runtime.complete_step(model=model, memory=memory, current_run_start_idx=0, response=response)
         assert manager._agent_history.content["summary"]["markdown"] == "MERGED_SUMMARY"
-        assert [event["status"] for event in statuses] == ["compacting", "accepted"]
+        assert [event["status"] for event in statuses] == ["compacting", "ready", "accepted"]
         candidate = statuses[-1]
         assert candidate["covered_through_message_id"] == 2
         assert candidate["persist_status"] == "not_configured"

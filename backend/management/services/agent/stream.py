@@ -351,7 +351,7 @@ class AssistantMessageProjection:
             return None
 
         status = summary.get("status")
-        if status == "compacting":
+        if status in {"compacting", "ready"}:
             if display_id not in self._summary_display_slots:
                 self._summary_display_slots[display_id] = self.next_unit_index
                 self.next_unit_index += 1

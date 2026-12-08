@@ -73,6 +73,7 @@ class AgentRequestRecovery:
         if preview is not None and self._valid():
             self.preview_only = True
             self.rebuilt_request = request.model_copy(update={"messages": preview})
+            self._emit("ready", summary={"markdown": self._preview_note()})
             return self.rebuilt_request
 
         items = self.manager._selected_recovery_items
@@ -102,6 +103,7 @@ class AgentRequestRecovery:
         self.rebuilt_request = request.model_copy(
             update={"messages": [*request.messages[:start], replacement, *request.messages[end:]]},
         )
+        self._emit("ready", summary={"markdown": text})
         return self.rebuilt_request
 
     def _restore_references(self, request, convert_history):
@@ -153,11 +155,7 @@ class AgentRequestRecovery:
                 or physical.request_id != self.request_id or not self._valid()):
             return False
         if self.preview_only:
-            observer = getattr(self.model, "observer", None)
-            language = getattr(observer, "lang", "en")
-            note = ("已缩短模型输入中的工具结果，可按引用读取原文。"
-                    if language == "zh" else "Tool output was shortened in the model input. Its reference opens the original.")
-            self._emit("accepted", summary={"markdown": note})
+            self._emit("accepted", summary={"markdown": self._preview_note()})
             self.showing_progress = self.preview_only = False
             return True
         checkpoint = self._history_checkpoint()
@@ -169,6 +167,12 @@ class AgentRequestRecovery:
         self.showing_progress = False
         self.candidate = None
         return True
+
+    def _preview_note(self):
+        observer = getattr(self.model, "observer", None)
+        if getattr(observer, "lang", "en") == "zh":
+            return "已缩短模型输入中的工具结果，可按引用读取原文。"
+        return "Tool output was shortened in the model input. Its reference opens the original."
 
     def _history_checkpoint(self):
         """Propose only an authoritative, completed history prefix for persistence."""

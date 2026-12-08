@@ -64,6 +64,8 @@ def test_summary_keeps_progress_position_in_persisted_assistant_units(status):
         }))[1]["unit_index"]
 
     progress_index = summary("compacting")
+    assert summary("ready") == progress_index
+    assert projection.units == []
     projection.project(json.dumps({"type": "final_answer", "content": "Text already streamed"}))
     assert summary(status) == progress_index
 

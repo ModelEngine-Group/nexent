@@ -2743,7 +2743,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         if (existingIndex >= 0) contentParts.splice(existingIndex, 1);
         return true;
       }
-      if (payload.status !== "compacting" && payload.status !== "accepted") {
+      if (
+        payload.status !== "compacting" &&
+        payload.status !== "ready" &&
+        payload.status !== "accepted"
+      ) {
         return false;
       }
       const part = { type: "data", name: "history-summary", data: payload };
