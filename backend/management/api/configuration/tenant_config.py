@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 
 from management.api.configuration.resource_denylist import router as resource_denylist_router
 
-from contracts.constants.environment import APP_VERSION, DEPLOYMENT_VERSION, ENABLE_AIDP_KNOWLEDGE, ENABLE_AGENT_WORKBENCH, HIDE_HOME_PAGE
+from contracts.constants.environment import APP_VERSION, DEPLOYMENT_VERSION, ENABLE_AIDP_KNOWLEDGE, ENABLE_AGENT_WORKBENCH, ENABLE_INVITATION, HIDE_HOME_PAGE
 from contracts.constants.environment import NEXENT_AGENT_CORE
 
 logger = logging.getLogger("tenant_config_app")
@@ -32,6 +32,7 @@ def get_deployment_version():
                 "agent_core": NEXENT_AGENT_CORE,
                 "enable_aidp_knowledge": ENABLE_AIDP_KNOWLEDGE,
                 "enable_agent_workbench": ENABLE_AGENT_WORKBENCH,
+                "enable_invitation": ENABLE_INVITATION,
                 "hide_home_page": HIDE_HOME_PAGE,
                 "status": "success",
             },
