@@ -53,16 +53,18 @@ def database(mocker):
                                         side_effect=AssertionError("saved twice"))
     creates = []
 
-    def create(db_session, message, user, *, status, streaming_owner, message_source="CHAT"):
-        assert message["role"] == "assistant" and status == "streaming" and streaming_owner == "management"
+    def create(db_session, message, user, *, status="completed", streaming_owner=None, message_source="CHAT"):
+        role = message["role"]
+        assert (status, streaming_owner) == (("completed", None) if role == "user" else ("streaming", "management"))
+        message_id = 60 if role == "user" else 61
         creates.append(message)
         db_session.add(ConversationMessage(
-            message_id=61, conversation_id=message["conversation_id"], message_index=message["message_idx"],
-            message_role="assistant", message_content="", message_source=message_source, status=status,
+            message_id=message_id, conversation_id=message["conversation_id"], message_index=message["message_idx"],
+            message_role=role, message_content=message["content"], message_source=message_source, status=status,
             streaming_owner=streaming_owner, created_by=user, updated_by=user, delete_flag="N",
         ))
         db_session.flush()
-        return 61
+        return message_id
 
     mocker.patch.object(shared_admission, "insert_conversation_message", side_effect=create)
     with sessions() as session:
@@ -90,6 +92,24 @@ def stage(source):
         {"query": "hello", "minio_files": [{"name": "file.txt"}], "agent_id": 7, "chat_mode": "execution",
          "clarification_response": {"already": "persisted"}}, saved_user=source,
     )
+
+
+def test_confirmation_keeps_the_new_user_identity_on_reentry(database):
+    turn = store.stage_turn(
+        "scope", AgentRunReference(conversation_id=42, run_id="a" * 32), "actor", "tenant", 2,
+        {"query": "hello", "minio_files": None, "agent_id": 7, "chat_mode": "execution"},
+    )
+
+    assert turn.source_user_message_id is None
+    confirmed = store.confirm_turn(turn)
+    assert confirmed.source_user_message_id == 60
+    assert store.confirm_turn(turn) == confirmed
+    assert store.pending_turn(42, "actor", "tenant") == confirmed
+    with database.sessions() as session:
+        rows = session.scalars(select(ConversationMessage).order_by(ConversationMessage.message_index)).all()
+        assert [(row.message_id, row.message_role, row.message_index) for row in rows] == [
+            (23, "user", 0), (60, "user", 2), (61, "assistant", 3),
+        ]
 
 
 @pytest.mark.parametrize("source", ["CHAT", "AUTOMATION"])

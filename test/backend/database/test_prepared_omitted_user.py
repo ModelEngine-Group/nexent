@@ -43,6 +43,7 @@ def test_only_assistant_is_confirmed_at_the_original_history_index(database, moc
     first = store.confirm_turn(restored)
     again = store.confirm_turn(turn)
     assert first.assistant_message_id == again.assistant_message_id == 61
+    assert first.source_user_message_id is again.source_user_message_id is None
     assert first.message_index == prior_users * 2 + 1
     with database.sessions() as session:
         rows = session.scalars(select(ConversationMessage)).all()
