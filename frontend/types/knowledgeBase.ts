@@ -251,6 +251,8 @@ export interface KnowledgeBaseListQuery {
   keyword?: string;
   sources?: string[];
   models?: string[];
+  /** Limits the catalog to knowledge bases whose index name matches. */
+  pattern?: string;
 }
 
 export interface KnowledgeBaseDeletionPreview {

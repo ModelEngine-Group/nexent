@@ -868,6 +868,9 @@ class KnowledgeBaseService {
           if (query?.keyword?.trim()) {
             url.searchParams.set("keyword", query.keyword.trim());
           }
+          if (query?.pattern) {
+            url.searchParams.set("pattern", query.pattern);
+          }
           query?.sources?.forEach((source) =>
             url.searchParams.append(
               "sources",
@@ -1063,6 +1066,33 @@ class KnowledgeBaseService {
       log.error("Failed to get knowledge base list:", error);
       throw error;
     }
+  }
+
+  /**
+   * Read one knowledge base by its id (the index name).
+   *
+   * The catalog endpoint accepts an index pattern and keeps the caller's
+   * permission checks, so a deleted or invisible knowledge base yields no
+   * match instead of an error. DataMate records are synced as well because
+   * they are not part of the local catalog.
+   *
+   * @param id Knowledge base id
+   * @param datamateUrl Configured DataMate endpoint, if any
+   * @returns The knowledge base, or null when it is not visible
+   */
+  async getKnowledgeBase(
+    id: string,
+    datamateUrl: string | null = null
+  ): Promise<KnowledgeBase | null> {
+    const result = await this.getKnowledgeBasesInfo(
+      true,
+      true,
+      null,
+      datamateUrl,
+      { pattern: id },
+      { strict: true }
+    );
+    return result.knowledgeBases.find((kb) => kb.id === id) ?? null;
   }
 
   async getKnowledgeBases(skipHealthCheck = false): Promise<string[]> {

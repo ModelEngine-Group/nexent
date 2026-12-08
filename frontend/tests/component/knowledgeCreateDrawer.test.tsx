@@ -21,6 +21,9 @@ const knowledgeBaseService = vi.hoisted(() => ({
   checkKnowledgeBaseNameExists: vi.fn(async () => false),
 }));
 
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));

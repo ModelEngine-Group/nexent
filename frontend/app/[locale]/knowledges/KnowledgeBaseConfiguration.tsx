@@ -13,6 +13,7 @@ import {
   useMemo,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "next/navigation";
 
 import {
   App,
@@ -66,6 +67,8 @@ import {
 import { useUIContext, UIProvider } from "./contexts/UIStateContext";
 
 const EMBEDDING_MODEL_OPTION_DELIMITER = "::";
+// Address parameter that keeps the open knowledge base across refreshes.
+const KNOWLEDGE_BASE_URL_PARAM = "kb";
 const normalizeEmbeddingModelType = (type: string) =>
   (type || "").trim().toLowerCase();
 
@@ -363,6 +366,97 @@ function DataConfig({ isActive }: DataConfigProps) {
     listPage,
     listPageSize,
     searchQuery,
+  ]);
+
+  // The open knowledge base is mirrored into the address (`?kb=<id>`) so that
+  // a refresh or a shared link reopens it instead of falling back to the list.
+  const searchParams = useSearchParams();
+  const urlKnowledgeBaseId = searchParams.get(KNOWLEDGE_BASE_URL_PARAM);
+  const activeKnowledgeBaseId = kbState.activeKnowledgeBase?.id ?? null;
+  // Last values this effect has already reacted to. The address starts as
+  // `undefined` so that an id present on load counts as a change.
+  const handledUrlKnowledgeBaseIdRef = useRef<string | null | undefined>(
+    undefined
+  );
+  const handledActiveKnowledgeBaseIdRef = useRef<string | null>(null);
+  const restoreRequestIdRef = useRef(0);
+  const dataMateEndpoint = configData?.app?.datamateUrl ?? null;
+
+  const writeUrlKnowledgeBaseId = useCallback((id: string | null) => {
+    const url = new URL(window.location.href);
+    if (id) {
+      url.searchParams.set(KNOWLEDGE_BASE_URL_PARAM, id);
+    } else {
+      url.searchParams.delete(KNOWLEDGE_BASE_URL_PARAM);
+    }
+    const query = url.searchParams.toString();
+    window.history.replaceState(
+      null,
+      "",
+      `${url.pathname}${query ? `?${query}` : ""}${url.hash}`
+    );
+    // The router re-renders with this value; remember it so that render and a
+    // later external address change are told apart.
+    handledUrlKnowledgeBaseIdRef.current = id;
+  }, []);
+
+  useEffect(() => {
+    const urlChanged =
+      urlKnowledgeBaseId !== handledUrlKnowledgeBaseIdRef.current;
+    handledUrlKnowledgeBaseIdRef.current = urlKnowledgeBaseId;
+    const activeChanged =
+      activeKnowledgeBaseId !== handledActiveKnowledgeBaseIdRef.current;
+    handledActiveKnowledgeBaseIdRef.current = activeKnowledgeBaseId;
+
+    if (urlChanged) {
+      // The address changed outside this page (page load, pasted link, or a
+      // navigation back to the plain list address): apply it to the page.
+      if (urlKnowledgeBaseId === activeKnowledgeBaseId) return;
+      if (urlKnowledgeBaseId === null) {
+        setActiveKnowledgeBase(null);
+        return;
+      }
+      const requestId = ++restoreRequestIdRef.current;
+      const restore = async () => {
+        try {
+          const knowledgeBase = await knowledgeBaseService.getKnowledgeBase(
+            urlKnowledgeBaseId,
+            dataMateEndpoint
+          );
+          if (requestId !== restoreRequestIdRef.current) return;
+          if (knowledgeBase) {
+            setActiveKnowledgeBase(knowledgeBase);
+            void fetchDocuments(knowledgeBase.id, false, knowledgeBase.source);
+          } else {
+            // Deleted or not visible to the current user: show the list.
+            writeUrlKnowledgeBaseId(null);
+          }
+        } catch (error) {
+          if (requestId !== restoreRequestIdRef.current) return;
+          // Keep the id in the address so that a reload can try again.
+          log.error(
+            "Failed to restore the knowledge base from the address:",
+            error
+          );
+        }
+      };
+      void restore();
+      return;
+    }
+
+    if (activeChanged && activeKnowledgeBaseId !== urlKnowledgeBaseId) {
+      // The open knowledge base changed inside the page: mirror it into the
+      // address and drop any restore that is still in flight.
+      restoreRequestIdRef.current += 1;
+      writeUrlKnowledgeBaseId(activeKnowledgeBaseId);
+    }
+  }, [
+    urlKnowledgeBaseId,
+    activeKnowledgeBaseId,
+    setActiveKnowledgeBase,
+    fetchDocuments,
+    writeUrlKnowledgeBaseId,
+    dataMateEndpoint,
   ]);
 
   const availableEmbeddingModels = useMemo(() => {
