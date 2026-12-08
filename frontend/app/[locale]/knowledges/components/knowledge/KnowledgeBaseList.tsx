@@ -48,13 +48,21 @@ import ResourceTagChips from "@/components/tag/ResourceTagChips";
 import TagFilterTriggerButton from "@/components/tag/TagFilterTriggerButton";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import { tagManagementApi } from "@/services/tagManagementService";
-import type { TagResourcePredicate } from "@/types/tagManagement";
+import type {
+  TagDefinition,
+  TagResourcePredicate,
+} from "@/types/tagManagement";
 
 import { KnowledgeBase } from "@/types/knowledgeBase";
 import { KB_TAG_VARIANTS } from "@/const/knowledgeBaseLayout";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import { formatDateOrFallback } from "@/lib/date";
 import { formatFileSize } from "@/lib/utils";
+import {
+  getTagDefinitionDisplayName,
+  getTagValueDisplayName,
+} from "@/lib/systemTagLabels";
+import type { TFunction } from "i18next";
 import { getKnowledgeBaseQuotaDisplay } from "@/lib/knowledgeBaseQuota";
 
 import log from "@/lib/logger";
@@ -196,6 +204,47 @@ function KnowledgeValueTags({ values }: { values: string[] }) {
   );
 }
 
+interface TagFilterChip {
+  definitionId: number;
+  definitionLabel: string;
+  valueLabels: string[];
+}
+
+/**
+ * Resolves active tag predicates into display labels for the filter summary
+ * row. Labels come from the assign definitions; ids that no longer resolve
+ * fall back to a stable placeholder so a stale predicate stays removable.
+ */
+function buildTagFilterChips(
+  predicates: TagResourcePredicate[],
+  definitions: TagDefinition[],
+  t: TFunction
+): TagFilterChip[] {
+  return predicates.map(({ definition_id, value_ids }) => {
+    const definition = definitions.find(
+      (item) => item.definition_id === definition_id
+    );
+    const definitionKey = definition?.definition_key ?? "";
+    const definitionLabel = getTagDefinitionDisplayName(
+      definitionKey,
+      definition?.definition_name ?? `#${definition_id}`,
+      t
+    );
+    const valueLabels =
+      definition?.selection_mode === "no_value"
+        ? []
+        : value_ids.map((valueId) => {
+            const displayValue = definition?.values?.find(
+              (value) => value.value_id === valueId
+            )?.display_value;
+            return displayValue === undefined
+              ? `#${valueId}`
+              : getTagValueDisplayName(definitionKey, displayValue, t);
+          });
+    return { definitionId: definition_id, definitionLabel, valueLabels };
+  });
+}
+
 interface KnowledgeBaseListProps {
   knowledgeBases: KnowledgeBase[];
   activeKnowledgeBase: KnowledgeBase | null;
@@ -326,14 +375,16 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
     0
   );
   const [matchedTagIds, setMatchedTagIds] = useState<Set<string> | null>(null);
-  // Tag metadata is only read after the user opens a tag-related UI.
+  // Tag metadata is only read after the user opens a tag-related UI, or as
+  // soon as a tag filter is active so the summary row can resolve labels.
   const [tagsUiRequested, setTagsUiRequested] = useState(false);
+  const tagMetadataNeeded = tagsUiRequested || tagPredicates.length > 0;
   const {
     data: tagLibraries,
     loading: tagLibrariesLoading,
     error: tagLibrariesError,
     refresh: refreshTagLibraries,
-  } = useTagLibraries({ enabled: tagsUiRequested });
+  } = useTagLibraries({ enabled: tagMetadataNeeded });
   const defaultLibrary =
     tagLibraries?.find(
       (library) => library.bucket_key === "default_resource"
@@ -343,7 +394,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
     error: assignDefinitionsError,
     refresh: refreshAssignDefinitions,
   } = useTagDefinitions(defaultLibrary?.bucket_id ?? null, {
-    enabled: tagsUiRequested,
+    enabled: tagMetadataNeeded,
   });
 
   const [tagCandidates, setTagCandidates] = useState<KnowledgeBase[] | null>(
@@ -545,6 +596,23 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
     tagPredicates.length > 0 || !serverFiltered
       ? filteredKnowledgeBases.length
       : totalCount;
+  // Summary row: the unfiltered catalog size the tag filter narrows down.
+  const catalogTotal = serverFiltered ? totalCount : knowledgeBases.length;
+  const tagFilterChips = useMemo(
+    () =>
+      assignDefinitions
+        ? buildTagFilterChips(tagPredicates, assignDefinitions, t)
+        : [],
+    [assignDefinitions, tagPredicates, t]
+  );
+  const removeTagDimension = (definitionId: number) => {
+    setTagPredicates(
+      tagPredicates.filter(
+        (predicate) => predicate.definition_id !== definitionId
+      )
+    );
+    onPageChange?.(1);
+  };
   const pageCount = Math.max(1, Math.ceil(filteredTotal / pageSize));
   const currentPage = Math.min(page, pageCount);
   const pagedKnowledgeBases =
@@ -722,6 +790,48 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
           </Button>
         </div>
       </div>
+      {tagFilterChips.length > 0 && (
+        <div
+          data-testid="knowledge-tag-filter-summary"
+          className="-mt-2 mb-4 flex shrink-0 flex-wrap items-center gap-2 text-sm"
+        >
+          {tagFilterChips.map(
+            ({ definitionId, definitionLabel, valueLabels }) => (
+              <span
+                key={definitionId}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--color-border-separator)] px-2 py-0.5 text-[var(--color-text-primary)]"
+              >
+                <span className="truncate">
+                  {valueLabels.length
+                    ? t("knowledgeBase.tagFilter.dimensionValues", {
+                        dimension: definitionLabel,
+                        values: valueLabels.join(
+                          t("knowledgeBase.tagFilter.valueSeparator")
+                        ),
+                      })
+                    : definitionLabel}
+                </span>
+                <button
+                  type="button"
+                  className="inline-flex shrink-0 items-center justify-center rounded p-0.5 hover:bg-[var(--color-select)]"
+                  aria-label={t("knowledgeBase.tagFilter.removeDimension", {
+                    dimension: definitionLabel,
+                  })}
+                  onClick={() => removeTagDimension(definitionId)}
+                >
+                  <X className="size-3.5" aria-hidden />
+                </button>
+              </span>
+            )
+          )}
+          <span className="text-[var(--color-text-secondary)]">
+            {t("knowledgeBase.tagFilter.resultCount", {
+              filtered: filteredTotal,
+              total: catalogTotal,
+            })}
+          </span>
+        </div>
+      )}
       {isBatchMode && batchFailures.length > 0 && (
         <Alert
           className="mb-3 shrink-0"

@@ -359,6 +359,112 @@ describe("local knowledge catalog", () => {
     expect(await screen.findByText("Knowledge 2")).toBeVisible();
   });
 
+  it("summarizes active tag filters as removable chips with the result count", async () => {
+    tagDefinitions.mockReturnValue([
+      {
+        definition_id: 10,
+        definition_key: "topic",
+        definition_name: "Topic",
+        selection_mode: "multi_select",
+        status: "active",
+        values: [
+          { value_id: 11, display_value: "Engineering", status: "active" },
+        ],
+      },
+      {
+        definition_id: 30,
+        definition_key: "featured_example",
+        definition_name: "Featured",
+        selection_mode: "no_value",
+        status: "active",
+        values: [{ value_id: 31, display_value: "_", status: "active" }],
+      },
+    ]);
+    vi.mocked(
+      tagManagementApi.getKnowledgeAssignmentsBatch
+    ).mockResolvedValueOnce([
+      {
+        resource_type: "knowledge_base",
+        resource_id: "1",
+        assignment_count: 1,
+        assignment_capacity: 100,
+        assignments: [
+          {
+            definition_id: 10,
+            definition_key: "topic",
+            definition_name: "Topic",
+            selection_mode: "multi_select",
+            value_id: 11,
+            display_value: "Engineering",
+            value_status: "active",
+          },
+        ],
+      },
+    ]);
+    vi.mocked(tagManagementApi.filterResourceIds).mockResolvedValue({
+      resource_type: "knowledge_base",
+      matched_resource_ids: ["1"],
+    });
+    const props = baseProps();
+    const { container } = render(<KnowledgeBaseList {...props} />);
+    expect(
+      screen.queryByTestId("knowledge-tag-filter-summary")
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "knowledgeBase.tagFilter.button" })
+    );
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Engineering" })
+    );
+    await waitFor(() => expect(screen.queryByText("Knowledge 2")).toBeNull());
+
+    // One chip per active dimension, followed by the narrowed result count.
+    const summary = screen.getByTestId("knowledge-tag-filter-summary");
+    expect(
+      within(summary).getByText("knowledgeBase.tagFilter.dimensionValues")
+    ).toBeInTheDocument();
+    expect(
+      within(summary).getByText("knowledgeBase.tagFilter.resultCount")
+    ).toBeInTheDocument();
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+
+    // No-value dimensions render as a bare chip without a value list.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Featured" }));
+    expect(await within(summary).findByText("Featured")).toBeInTheDocument();
+
+    // Removing a chip drops only that dimension and resets paging.
+    const removeButtons = within(summary).getAllByRole("button", {
+      name: "knowledgeBase.tagFilter.removeDimension",
+    });
+    expect(removeButtons).toHaveLength(2);
+    fireEvent.click(removeButtons[0]);
+    await waitFor(() =>
+      expect(tagManagementApi.filterResourceIds).toHaveBeenLastCalledWith(
+        "knowledge_base",
+        ["1", "2"],
+        [{ definition_id: 30, value_ids: [31] }]
+      )
+    );
+    expect(
+      within(summary).queryByText("knowledgeBase.tagFilter.dimensionValues")
+    ).not.toBeInTheDocument();
+    expect(props.onPageChange).toHaveBeenCalledWith(1);
+
+    // Removing the last chip clears the filter and restores the full list.
+    fireEvent.click(
+      within(summary).getByRole("button", {
+        name: "knowledgeBase.tagFilter.removeDimension",
+      })
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("knowledge-tag-filter-summary")
+      ).not.toBeInTheDocument()
+    );
+    expect(await screen.findByText("Knowledge 2")).toBeVisible();
+  });
+
   it("opens a card directly and keeps creation and card metadata available", () => {
     const props = baseProps();
     const { container } = render(<KnowledgeBaseList {...props} />);
