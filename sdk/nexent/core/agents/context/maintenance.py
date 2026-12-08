@@ -31,7 +31,7 @@ def _maintenance_summary(manager, material, blocks, model, cancelled):
     return summarize_with_splits(material, blocks, summarize, cancelled=cancelled), attempts
 
 
-def complete_agent_context(*, manager, response, model, cancelled, display=False):
+def complete_agent_context(*, manager, response, model, cancelled, display=False, defer_to_next_turn=False):
     """Summarize one accepted physical completion, only into a run-local view."""
     from nexent.core.model_service.contracts import AgentCompletionInput
 
@@ -61,6 +61,9 @@ def complete_agent_context(*, manager, response, model, cancelled, display=False
         return None
     total = sum(counts)
     if manager.processing_mode != "adaptive_compact" or total < manager._compaction_trigger_threshold_tokens():
+        return None
+    if defer_to_next_turn:
+        manager._defer_next_turn_summary = True
         return None
     manager._agent_triggered = True
     if not boundary.items:
@@ -154,3 +157,56 @@ def finish_agent_context(*, manager, run_context, current_items, final_output, m
              "trigger": "completed_turn"}
     logger.info("event=context_completed_turn_checkpoint tail_items=%s", len(tail))
     return event
+
+
+def deferred_history_receipt(manager, cancelled):
+    if manager._defer_next_turn_summary and not cancelled():
+        return {"status": "deferred"}
+    return None
+
+
+def compact_deferred_history(manager, run_context, model):
+    """Summarize the authorized history before the new turn's first model call."""
+    from .models import ContextItemType
+
+    boundary_id = manager.config.pending_history_summary_message_id
+    if manager.processing_mode != "adaptive_compact":
+        return
+    turns = [item for item in run_context.items if item.type == ContextItemType.CONVERSATION_TURN]
+    if (not turns or turns[-1].content.get("assistant_message_id") != boundary_id
+            or any(type(item.content.get("assistant_message_id")) is not int
+                   or item.content["assistant_message_id"] <= 0 for item in turns)):
+        return
+    checkpoint = next((item for item in run_context.items if item.type == ContextItemType.HISTORY_SUMMARY), None)
+    items = ([checkpoint] if checkpoint is not None else []) + turns
+    original = manager.build_context_messages(items)
+    display = {"display_id": f"deferred:{boundary_id}", "display_scope": "turn_start"}
+    stop = getattr(model, "stop_event", None)
+    scope = getattr(getattr(model, "model", model), "scope", None)
+
+    def cancelled():
+        return bool((stop is not None and stop.is_set()) or (scope is not None and scope.cancelled))
+
+    if cancelled():
+        return
+    manager._emit_history_summary_status("compacting", **display)
+    adopted = False
+    try:
+        text, attempts = _maintenance_summary(manager, {"messages": original},
+            lambda: [{"messages": manager.build_context_messages([item])} for item in items], model, cancelled)
+        if not text or cancelled():
+            return
+        identity = tuple((item.id, manager._fingerprint(item.content)) for item in items)
+        manager._selected_agent_history = identity
+        adopted = manager.adopt_agent_summary(AgentHistoryBoundary(manager._agent_epoch, identity),
+                                             text, f"deferred:{boundary_id}")
+        if adopted:
+            manager._emit_history_summary_status("accepted", **display, persist_status="not_configured",
+                summary={"markdown": text}, covered_through_message_id=boundary_id,
+                previous_summary_unit_id=checkpoint.content.get("unit_id") if checkpoint else None,
+                compaction_attempts=attempts, trigger="deferred_completed_turn")
+    except Exception:
+        logger.warning("event=context_deferred_history_failed", exc_info=True)
+    finally:
+        if not adopted:
+            manager._emit_history_summary_status("idle", **display)

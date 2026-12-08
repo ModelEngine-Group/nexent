@@ -312,3 +312,23 @@ def test_legacy_checkpoint_extras_are_ignored_without_rewriting_rows_or_granting
         store.read('new', 'message:41/user-message')
     with module.get_db_session() as session:
         assert session.execute(text('SELECT unit_content FROM nexent.conversation_message_unit_t WHERE unit_id=11')).scalar_one() == raw
+
+
+@pytest.mark.parametrize("status, marked_id, expected", [
+    ("completed", 3, 3),
+    ("completed", 2, None),
+    ("stopped", 3, None),
+])
+def test_history_trigger_uses_only_the_latest_completed_reply(history_db, status, marked_id, expected):
+    module, message, unit = history_db
+    message(1, "user", "Old task", index=0)
+    message(2, "assistant", "Original answer", index=1)
+    message(3, "assistant", "Latest answer", status=status, index=1)
+    message(4, "user", "New request", index=2)
+    unit(1, marked_id, "history_summary_pending", "{}")
+
+    history = module.get_historical_context(1, 4, "owner", "tenant")
+
+    assert history.get("pending_history_summary_message_id") == expected
+    assert [turn["assistant_message_id"] for turn in history["conversation_turns"]] == [3]
+    assert [turn["user_message"] for turn in history["conversation_turns"]] == ["Old task"]

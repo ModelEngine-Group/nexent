@@ -88,6 +88,8 @@ class ContextManager:
         self._selected_agent_executions = ()
         self._agent_completions = set()
         self._agent_triggered = False
+        self._defer_next_turn_summary = False
+        self._pending_summary_checked = False
         self._agent_checkpoint_finished = False
         self._agent_summary_current = ()
         self._selected_agent_current = ()
@@ -138,6 +140,8 @@ class ContextManager:
         self._selected_agent_executions = ()
         self._agent_completions = set()
         self._agent_triggered = False
+        self._defer_next_turn_summary = False
+        self._pending_summary_checked = False
         self._agent_checkpoint_finished = False
         self._agent_summary_current = ()
         self._selected_agent_current = ()
@@ -201,6 +205,11 @@ class ContextManager:
         if purpose != "step" and (request_system_messages or request_tail_messages):
             raise ValueError("Request-only action messages require step purpose")
         run_context = run_context or self.prepare_items_context("")
+        if self.config.pending_history_summary_message_id is not None and not self._pending_summary_checked:
+            from .maintenance import compact_deferred_history
+
+            self._pending_summary_checked = True
+            compact_deferred_history(self, run_context, model)
         policy = resolve_policy(self.config.policy_layers)
         persisted_items = list(run_context.items)
         if self._history_candidate is not None:

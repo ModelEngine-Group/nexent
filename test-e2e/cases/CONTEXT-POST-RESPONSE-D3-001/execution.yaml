@@ -10,6 +10,7 @@ acceptance_bindings:
   AC-WHOLE-TURN: [test_usage_calibrates_post_response_maintenance]
   AC-CODE-END-STOP: [test_usage_calibrates_post_response_maintenance]
   AC-RECOVERY-SPLIT: [test_provider_overflow_splits_the_summary_and_resends_once]
+  AC-DEFERRED-TURN: [test_usage_calibrates_post_response_maintenance]
 preparation:
   families: []
   anchors: false

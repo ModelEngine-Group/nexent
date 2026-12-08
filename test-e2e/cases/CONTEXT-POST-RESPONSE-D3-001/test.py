@@ -23,7 +23,7 @@ pytestmark = [pytest.mark.case_id("CONTEXT-POST-RESPONSE-D3-001"), pytest.mark.s
 
 
 @pytest.mark.parametrize("old_input,old_reserve", [(2000, 1024), (9000, 512)])
-@pytest.mark.parametrize("entrypoint", ["runtime", "agent", "agent_tools"])
+@pytest.mark.parametrize("entrypoint", ["runtime", "agent", "agent_tools", "agent_deferred"])
 def test_usage_calibrates_post_response_maintenance(old_input, old_reserve, entrypoint):
     requests, main_requests, summaries = [], [], []
     window = 100000 if entrypoint.startswith("agent") else 10000
@@ -81,6 +81,36 @@ def test_usage_calibrates_post_response_maintenance(old_input, old_reserve, entr
                 ContextItemInput(id="old-turn", type="conversation_turn", content={
                     "user_message": "evidence " * (10000 if entrypoint.startswith("agent") else 1000),
                     "assistant_final_answer": "OLD_ANSWER", "user_message_id": 1, "assistant_message_id": 2})])
+        if entrypoint == "agent_deferred":
+            from nexent.core.agents.cores.smolagents.core_agent import CoreAgent
+
+            config = runtime.context_manager.config
+            config.defer_completed_turn_compaction = True
+            agent = CoreAgent(observer=model.observer, model=model, tools=[], name="context_policy",
+                enable_protocol_repair_retry=True, max_steps=2, context_runtime=runtime)
+            assert str(agent.run("Respond briefly")) == "HELLO"
+            assert len(requests) == 1 and not summaries
+            events = [json.loads(value) for value in model.observer.message_query]
+            assert [json.loads(event["content"]) for event in events if event["type"] == "history_summary"] == [
+                {"status": "deferred"},
+            ]
+
+            config.pending_history_summary_message_id = 2
+            model.observer.message_query.clear()
+            assert str(agent.run("NEXT_TURN_REQUEST")) == "HELLO"
+            assert len(requests) == 3 and len(summaries) == 1
+            assert requests[1] == summaries[0]
+            assert "OLD_ANSWER" in json.dumps(summaries[0])
+            assert "NEXT_TURN_REQUEST" not in json.dumps(summaries[0])
+            assert "NEXT_TURN_REQUEST" in json.dumps(main_requests[-1])
+            assert "COMPACT_VIEW" in json.dumps(main_requests[-1])
+            events = [json.loads(value) for value in model.observer.message_query]
+            cards = [json.loads(event["content"]) for event in events if event["type"] == "history_summary"]
+            assert [card["status"] for card in cards] == ["compacting", "accepted", "deferred"]
+            assert cards[0]["display_scope"] == cards[1]["display_scope"] == "turn_start"
+            assert cards[1]["covered_through_message_id"] == 2
+            return
+
         if entrypoint.startswith("agent"):
             from nexent.core.agents.cores.smolagents.core_agent import CoreAgent
             agent = CoreAgent(observer=model.observer, model=model, tools=[], name="context_policy",

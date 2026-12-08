@@ -331,6 +331,7 @@ def _prepare_conversation_history(history, user_id, tenant_id) -> PreparedConver
     snapshot = PreparedConversationHistory(
         history_summary=checkpoint, conversation_turns=turns,
         display_previous_summary=history.get("display_previous_summary"),
+        pending_history_summary_message_id=history.get("pending_history_summary_message_id"),
     )
     urls = {ref.url for turn in snapshot.conversation_turns for ref in turn.attachment_refs}
     validate_attachment_references(list(urls), user_id, tenant_id)

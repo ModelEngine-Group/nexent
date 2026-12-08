@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from nexent.core.agents.context import ContextItem, ContextManager, ContextManagerConfig
 from nexent.core.agents.context.maintenance import complete_agent_context as complete_context
-from nexent.core.agents.context.maintenance import finish_agent_context
+from nexent.core.agents.context.maintenance import deferred_history_receipt, finish_agent_context
 from nexent.core.agents.context.request_recovery import AgentRequestRecovery
 from nexent.core.agents.context.models import CurrentActionContextItem
 from nexent.core.agents.context.usage import ContextUsageBaseline
@@ -314,6 +314,8 @@ class JiuwenContextBridge:
         if self.info.model_deadline is not None:
             self._maintenance_deadline = min(self._maintenance_deadline, self.info.model_deadline)
         self._pending_maintenance = work
+        if self.context_manager.config.defer_completed_turn_compaction:
+            return
         if not self._submit_maintenance():
             logger.warning("event=jiuwen_context_maintenance_deferred lane=model-tool-io reason=capacity")
 
@@ -401,7 +403,10 @@ class JiuwenContextBridge:
         """Finalize through the owned bounded lane after all native work completed."""
         if self._finalization_blocked or self._pending_calls or self.scope.cancelled:
             return None
+        if self.context_manager.config.defer_completed_turn_compaction:
+            return deferred_history_receipt(self.context_manager, lambda: self.scope.cancelled)
         abandoned = False
+
         def work():
             return finish_agent_context(manager=self.context_manager, run_context=self.run_context,
                 current_items=self._current_items, final_output=final_output, model=self.summary_model,
@@ -423,7 +428,11 @@ class JiuwenContextBridge:
 
     def close(self):
         if self._pending_maintenance is not None:
-            self._finalization_blocked = True
+            if self.context_manager.config.defer_completed_turn_compaction:
+                complete_context(manager=self.context_manager, response=self._accepted_context_response,
+                    model=self.summary_model, cancelled=lambda: self.scope.cancelled, defer_to_next_turn=True)
+            else:
+                self._finalization_blocked = True
         self._pending_maintenance = None
         if self._maintenance_execution is not None and not self.scope.cancelled:
             try:

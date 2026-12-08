@@ -23,6 +23,7 @@ change:
     - Preserve the current user task on retry and continue eligible truncated text without tools.
     - Keep original tool history values and persist only accepted summary cards.
     - Default to a 90 percent maintenance trigger through 128 Ki tokens. Keep configured policies and the post-compaction target.
+    - Finish the answer before proactive compaction and summarize only prior turns on the next request.
     test_selectors:
     - test/sdk/core/models/test_capacity_budget.py
     - test/sdk/core/models/test_two_capacity_policy.py
@@ -32,3 +33,5 @@ change:
     - test/sdk/core/agents/test_run_local_completion.py
     - test/sdk/core/model_service/test_errors_registry.py
     - test/backend/services/test_agentos_conversation_projection.py
+    - test/backend/database/test_conversation_history_stopped.py
+    - test/backend/services/test_conversation_management_service.py

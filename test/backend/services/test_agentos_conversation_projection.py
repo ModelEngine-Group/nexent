@@ -36,6 +36,23 @@ def test_only_accepted_summary_cards_persist_once_in_conversation_projection():
     ]
 
 
+def test_deferred_summary_receipt_and_next_turn_checkpoint_project_independently():
+    projection = AssistantMessageProjection(persist_units=True)
+    projection.project(json.dumps({"type": "final_answer", "content": "Previous answer"}))
+    deferred = {"status": "deferred"}
+    projection.project(json.dumps({"type": "history_summary", "content": json.dumps(deferred)}))
+    assert [unit["type"] for unit in projection.units] == ["final_answer", "history_summary_pending"]
+
+    checkpoints = []
+    deferred_summary = {"status": "accepted", "display_id": "deferred:4", "display_scope": "turn_start",
+                        "covered_through_message_id": 4, "summary": {"markdown": "Prior facts"},
+                        "persist_status": "not_configured", "trigger": "deferred_completed_turn"}
+    prepared_projection._collect_checkpoint(checkpoints, deferred)
+    prepared_projection._collect_checkpoint(checkpoints, deferred_summary)
+    assert checkpoints == [{"covered_through_message_id": 4, "summary": {"markdown": "Prior facts"},
+                            "trigger": "deferred_completed_turn"}]
+
+
 @pytest.mark.parametrize("status", ["accepted", "idle"])
 def test_summary_keeps_progress_position_in_persisted_assistant_units(status):
     projection = AssistantMessageProjection(persist_units=True, next_unit_index=4)

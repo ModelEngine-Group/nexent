@@ -669,6 +669,7 @@ class PreparedConversationHistory(RunSpecModel):
     history_summary: PreparedHistoryCheckpoint | None = None
     conversation_turns: list[PreparedHistoryTurn] = Field(default_factory=list)
     display_previous_summary: Literal[True] | None = None
+    pending_history_summary_message_id: PositiveInt | None = None
 
 
 class PreparedConversationScope(AgentRunReference):

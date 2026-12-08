@@ -339,7 +339,12 @@ class AssistantMessageProjection:
             summary = json.loads(content)
         except (TypeError, ValueError):
             return None
-        if not isinstance(summary, dict) or summary.get("display_scope") not in {"run", "turn_start"}:
+        if not isinstance(summary, dict):
+            return None
+        if summary.get("status") == "deferred":
+            self._buffer_unit("history_summary_pending", "{}", data, False)
+            return self.current_unit["unit_index"]
+        if summary.get("display_scope") not in {"run", "turn_start"}:
             return None
         display_id = summary.get("display_id")
         if not isinstance(display_id, str) or display_id in self._accepted_summary_displays:

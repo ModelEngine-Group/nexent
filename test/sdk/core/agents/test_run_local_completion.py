@@ -384,3 +384,49 @@ def test_optional_execution_view_failure_does_not_block_run_local_history(saved_
     assert runtime.context_manager._agent_history is not None
     assert sender.summary_count == 1 and "event=context_execution_view_failed" in caplog.text
     assert response.raw._agent_input is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
+@pytest.mark.parametrize("counts, deferred", [((69, 30), False), ((70, 30), True)])
+async def test_final_answer_defers_compaction_until_next_turn(saved_profile, core, counts, deferred):
+    async def complete_turn(runtime, model, state):
+        if core == "jiuwen":
+            answer = await model.invoke([{"role": "user", "content": state.query}])
+            runtime.close()
+            return runtime.finish_run(answer.content)
+        prepared = runtime.prepare_step(model=model, memory=state, current_run_start_idx=0)
+        answer = model(prepared.messages)
+        answer.nexent_context_accepted = True
+        state.steps.append(SimpleNamespace(is_final_answer=True))
+        runtime.complete_step(model=model, memory=state, current_run_start_idx=0, response=answer)
+        return runtime.finish_run(model=model, memory=state, current_run_start_idx=0, final_output=answer.content)
+
+    sender, runtime, model, state = setup_core(core, saved_profile, counts)
+    runtime.context_manager.config.defer_completed_turn_compaction = True
+    receipt = await complete_turn(runtime, model, state)
+    assert receipt == ({"status": "deferred"} if deferred else None)
+    assert len(sender.bodies) == 1
+    assert sender.summary_count == 0
+
+    sender, runtime, model, state = setup_core(core, saved_profile, (1, 1))
+    config = runtime.context_manager.config
+    config.defer_completed_turn_compaction = True
+    config.pending_history_summary_message_id = 4 if receipt is not None else None
+    statuses = []
+    config.history_summary_status_sink = statuses.append
+    assert await complete_turn(runtime, model, state) is None
+    if not deferred:
+        assert len(sender.bodies) == 1 and not statuses
+        return
+
+    assert len(sender.bodies) == 2
+    source, primary = (json.dumps(body) for body in sender.bodies)
+    assert all(text in source for text in ("OLD_HISTORY_TASK", "OLD_HISTORY_ANSWER", "PRIOR_PERSISTED_SUMMARY"))
+    assert "CURRENT_TASK" not in source
+    assert "LOCAL_COMPACT_VIEW" in primary and "CURRENT_TASK" in primary
+    assert "OLD_HISTORY_TASK" not in primary
+    assert [status["status"] for status in statuses] == ["compacting", "accepted"]
+    assert all(status["display_scope"] == "turn_start" for status in statuses)
+    assert statuses[-1]["covered_through_message_id"] == 4
+    assert statuses[-1]["previous_summary_unit_id"] == 10

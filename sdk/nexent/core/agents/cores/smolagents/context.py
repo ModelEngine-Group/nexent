@@ -21,7 +21,7 @@ from smolagents.models import ChatMessage, MessageRole, Model
 from nexent.core.agents.context.budget import extract_message_text
 from nexent.core.agents.context.evidence import ContextEvidenceCollector
 from nexent.core.agents.context.maintenance import complete_agent_context as complete_context
-from nexent.core.agents.context.maintenance import finish_agent_context
+from nexent.core.agents.context.maintenance import deferred_history_receipt, finish_agent_context
 from nexent.core.agents.context.manager import ContextManager
 from nexent.core.agents.context.models import ContextItem, ContextItemInput, ContextItemType
 from nexent.core.agents.context.request_recovery import AgentRequestRecovery
@@ -208,15 +208,18 @@ class ManagedContextRuntime:
             recovery.accept(canonical)
         prior_view = (manager._agent_epoch, manager._agent_history, set(manager._agent_covered),
                       manager._selected_agent_history)
+        final_step = bool(memory.steps and getattr(memory.steps[-1], "is_final_answer", False))
+        defer_summary = manager.config.defer_completed_turn_compaction and final_step
         try:
             self.last_run_local_summary = complete_context(manager=self.context_manager, response=canonical,
                 model=adapt_context_model(model), cancelled=cancelled,
-                display=bool(memory.steps and getattr(memory.steps[-1], "tool_calls", None)
-                             and not getattr(memory.steps[-1], "is_final_answer", False)))
-            try:
-                self._complete_sent_execution_views(canonical, adapt_context_model(model), cancelled)
-            except Exception:
-                logger.warning("event=context_execution_view_failed", exc_info=True)
+                display=bool(memory.steps and getattr(memory.steps[-1], "tool_calls", None) and not final_step),
+                defer_to_next_turn=defer_summary)
+            if not defer_summary:
+                try:
+                    self._complete_sent_execution_views(canonical, adapt_context_model(model), cancelled)
+                except Exception:
+                    logger.warning("event=context_execution_view_failed", exc_info=True)
             if self.last_run_local_summary is not None:
                 self.usage_baseline.invalidate()
         finally:
@@ -294,13 +297,19 @@ class ManagedContextRuntime:
     def finish_run(self, *, model, memory, current_run_start_idx, final_output, cancelled=None):
         """Only the successful root loop may propose a completed-turn checkpoint."""
         stop = getattr(model, "stop_event", None)
+
+        def is_cancelled():
+            return cancelled() if cancelled is not None else stop is not None and stop.is_set() is True
+
+        if self.context_manager.config.defer_completed_turn_compaction:
+            return deferred_history_receipt(self.context_manager, is_cancelled)
         try:
             projection = SmolagentsMemoryAdapter(self.context_manager)
             # Final facts may have completed after the last request-time projection.
             projection._current_item_cache = {}
             return finish_agent_context(manager=self.context_manager, run_context=self._ensure_run_context(memory),
                 current_items=projection._project_current_run(memory, current_run_start_idx), final_output=final_output, model=adapt_context_model(model),
-                cancelled=cancelled or (lambda: stop is not None and stop.is_set() is True))
+                cancelled=is_cancelled)
         except Exception:
             logger.warning("event=context_completed_turn_checkpoint_failed", exc_info=True)
             return None
