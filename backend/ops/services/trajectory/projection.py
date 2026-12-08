@@ -175,7 +175,6 @@ class Projector:
                     None,
                 )
                 if current is None:
-                    self.repository.expire(identity, [run["trajectory_id"]])
                     continue
                 if (
                     current.get("confirmed_sha256") != run.get("confirmed_sha256")
@@ -185,9 +184,7 @@ class Projector:
                 values = execution_values(
                     identity.conversation_id, current, nodes, root
                 )
-                if self.archive.available(current) == "expired":
-                    values["status"] = "expired"
-                elif corrupt:
+                if corrupt and values["status"] != "expired":
                     values["status"] = "corrupt"
                 elif not complete and values["status"] in {"success", "error", "cancelled"}:
                     values["status"] = "partial"

@@ -169,21 +169,12 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     )
 
     trajectory_processor = MagicMock()
-    conversation_deleted = MagicMock()
     monkeypatch.setitem(
         sys.modules,
         "runtime.trajectory",
         _module(
             "runtime.trajectory",
             configure_runtime_trajectory=MagicMock(return_value=trajectory_processor),
-        ),
-    )
-    monkeypatch.setitem(
-        sys.modules,
-        "infrastructure.trace.trajectory_runtime",
-        _module(
-            "infrastructure.trace.trajectory_runtime",
-            conversation_deleted=conversation_deleted,
         ),
     )
 
@@ -280,9 +271,6 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     assert asyncio.run(configuration_io(lambda: "loaded")) == "loaded"
     trajectory_processor.start.assert_called_once()
     assert trajectory_processor.start.call_args.args[0] is manager
-    assert (
-        trajectory_processor.deleted_conversation_check is conversation_deleted
-    )
     trajectory_processor.request_stop.assert_called_once_with()
     trajectory_processor.shutdown.assert_called_once_with()
     initialize_sandbox.assert_called_once_with(manager, application.app.state)

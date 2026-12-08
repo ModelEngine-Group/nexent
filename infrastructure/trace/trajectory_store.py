@@ -539,7 +539,6 @@ class TrajectoryFileStore:
         delete_limit=100,
         lock_held=False,
         deadline=None,
-        force_reason=None,
         scheduled=False,
     ):
         """Clean bounded batches without waiting for a session or execution lock."""
@@ -555,10 +554,11 @@ class TrajectoryFileStore:
         ):
             try:
                 self._cleanup_runs(
-                    identity, result, before_days=before_days, now=now,
+                    identity, result, now=now,
                     cutoff=cutoff_at or now - timedelta(days=days), after_turn=after_turn,
                     scan_limit=min(1000, scan_limit), delete_limit=min(100, delete_limit),
-                    deadline=deadline, force_reason=force_reason, scheduled=scheduled,
+                    deadline=deadline,
+                    cleanup_reason="manual" if before_days is not None and not scheduled else "retention",
                 )
             except TrajectoryConflict as error:
                 if "locked" not in str(error):
@@ -570,8 +570,8 @@ class TrajectoryFileStore:
         return result
 
     def _cleanup_runs(
-        self, identity, result, *, before_days, now, cutoff, after_turn,
-        scan_limit, delete_limit, deadline, force_reason, scheduled,
+        self, identity, result, *, now, cutoff, after_turn,
+        scan_limit, delete_limit, deadline, cleanup_reason,
     ):
         def exhausted():
             return deadline is not None and time.monotonic() >= deadline
@@ -594,37 +594,29 @@ class TrajectoryFileStore:
                     break
                 result["scanned_runs"] += 1
                 last_turn = run["turn_no"]
-                if (not run["finished_at"] or run["publication_no"] is None) and force_reason != "conversation_deleted":
+                retention_start = run["finished_at"] if run["publication_no"] is not None else None
+                if not retention_start and run["capture_state"] == "expired" and run.get("cleanup_reason"):
+                    # Older versions could mark an unpublished run before its writer released the file.
+                    retention_start = run.get("cleanup_marked_at")
+                if not retention_start:
                     result["skipped_active"] += 1
                     continue
-                expires = None
-                if run["finished_at"] and run["expires_at"]:
-                    expires = min(
-                        parse_time(run["expires_at"]),
-                        parse_time(run["finished_at"]) + timedelta(days=self.retention_days),
-                    )
-                    if timestamp(expires) != run["expires_at"]:
-                        run["expires_at"] = timestamp(expires)
-                        changed = True
-                eligible = (
-                    bool(force_reason)
-                    or (not scheduled and expires is not None and expires <= now)
-                    or (before_days is not None and parse_time(run["finished_at"]) <= cutoff)
-                )
-                if not run["cleanup_reason"] and eligible:
+                if parse_time(retention_start) > cutoff:
+                    continue
+                if not run["cleanup_reason"]:
                     run.update(
                         capture_state="expired",
-                        cleanup_reason=force_reason or ("manual" if before_days is not None and not scheduled else "retention"),
+                        cleanup_reason=cleanup_reason,
                         cleanup_marked_at=timestamp(now),
                     )
                     meta["cleanup_version"] += 1
                     meta["had_expired_history"] = True
-                    meta["had_manual_cleanup"] |= before_days is not None and not scheduled
+                    meta["had_manual_cleanup"] |= cleanup_reason == "manual"
                     meta["expired_execution_count"] += 1
                     meta["earliest_expired_at"] = meta["earliest_expired_at"] or timestamp(now)
                     meta["latest_expired_at"] = timestamp(now)
                     changed = True
-                if run["cleanup_reason"] and not run["file_deleted_at"]:
+                if not run["file_deleted_at"]:
                     targets.append((run["turn_no"], run["trajectory_id"], run["confirmed_bytes"]))
             if changed:
                 self._save_manifest(directory, meta)

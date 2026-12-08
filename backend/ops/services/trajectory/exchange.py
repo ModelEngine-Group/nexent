@@ -84,7 +84,7 @@ def export_conversation(
     limits = limits or ExchangeLimits()
     budget = Budget(max_bytes=limits.unpacked_bytes, seconds=limits.seconds)
     row = service.resolve(actor, conversation_id, tenant_id, target_user_id)
-    meta = service.archive.manifest(row, persist_retention=False)
+    meta = service.archive.manifest(row)
     if not meta:
         raise QueryError("nothing_to_export", 409)
     snapshot = copy.deepcopy(meta)
@@ -160,9 +160,7 @@ def export_conversation(
             _limit(expanded_bytes + len(encoded), limits.unpacked_bytes)
             archive.writestr(f"{prefix}/meta.json", encoded)
         _limit(output.tell(), limits.compressed_bytes)
-        current = service.archive.manifest(
-            service.recheck(actor, row), persist_retention=False
-        )
+        current = service.archive.manifest(service.recheck(actor, row))
         if current is None or current["cleanup_version"] != meta["cleanup_version"]:
             raise QueryError("snapshot_reset", 409)
         for run in selected:

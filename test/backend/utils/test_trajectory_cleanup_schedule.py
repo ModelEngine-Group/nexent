@@ -110,14 +110,6 @@ def test_failed_first_refresh_only_maintains_and_does_not_use_default(
     store.cleanup.assert_not_called()
 
 
-def test_disabled_tenant_still_cleans_deleted_conversations(processor):
-    worker, provider, store, _, _ = processor
-    provider.return_value = {"tenant": {"enabled": False, "retention_days": 1}}
-    worker.deleted_conversation_check = lambda _: True
-    worker._maintain()
-    assert store.cleanup.call_args.kwargs["force_reason"] == "conversation_deleted"
-
-
 def test_batch_scan_freezes_cutoff_and_retention_days(processor):
     worker, provider, store, ticker, wall = processor
     worker._maintain()

@@ -213,6 +213,10 @@ def test_trj_query_whole_result_metrics_filters_and_fresh_pages(harness):
     assert missing["items"][0]["duration_ms"] is None
     assert missing["summary"]["duration"]["sample_count"] == 0
     harness.now[0] += timedelta(days=40)
+    cleaned = data(harness.client.post(
+        "/trajectory/cleanup", json={"before_days": 30}, headers={"Authorization": "admin"}
+    ))
+    assert cleaned["deleted_runs"] > 0
     expired = data(
         get(harness, "/trajectory/records", view="conversation", status="expired")
     )
@@ -398,7 +402,8 @@ def test_trj_query_conversation_and_message_snapshot_bounds(harness, monkeypatch
     assert fresh["coverage"]["chat"]["complete"] is None
     assert fresh["coverage"]["chat"]["reasons"] == ["not_requested"]
     assert len(fresh["executions"]) == 2
-    harness.add_run(age_days=31)
+    old = harness.add_run(age_days=31)
+    assert harness.store.cleanup(old.identity, before_days=30)["deleted_runs"] == 1
     hidden_expiry = data(get(harness, "/trajectory/conversations/123", limit=1))
     assert hidden_expiry["executions"][0]["availability"] == "available"
     assert "expired" in hidden_expiry["coverage"]["conversation"]["reasons"]
@@ -728,11 +733,19 @@ def test_trj_query_cleanup_batches_and_cursor_scope(harness):
         ))["deleted_runs"] == 0
 
 
-def test_trj_query_expiry_rechecks_records_and_content(harness):
+def test_trj_query_age_preserves_records_and_content_until_cleanup(harness):
     view = snapshot(harness)
     body = next(n for n in view["nodes"] if n["kind"] == "tool")["output"]["content_id"]
     assert data(get(harness, "/trajectory/records"))["items"][0]["trajectory_id"]
+    previous = harness.store.manifest(harness.run.identity)
     harness.now[0] += timedelta(days=31)
+    assert data(get(harness, "/trajectory/conversations/123/contents/" + body))["text"]
+    assert data(get(harness, "/trajectory/records"))["items"][0]["trajectory_id"] == harness.run.id
+    assert harness.store.manifest(harness.run.identity) == previous
+    cleaned = data(harness.client.post(
+        "/trajectory/cleanup", json={"before_days": 30}, headers={"Authorization": "admin"}
+    ))
+    assert cleaned["deleted_runs"] == 1
     assert (
         get(harness, "/trajectory/conversations/123/contents/" + body).status_code
         == 410
@@ -745,7 +758,7 @@ def test_trj_query_expiry_rechecks_records_and_content(harness):
 
 
 @pytest.mark.parametrize(
-    "transition", ["expiry", "manual_cleanup", "membership_revoked"]
+    "transition", ["age_threshold", "manual_cleanup", "membership_revoked"]
 )
 def test_trj_query_content_chunk_rechecks_state_after_physical_read(
     harness,
@@ -776,7 +789,7 @@ def test_trj_query_content_chunk_rechecks_state_after_physical_read(
         result = read_text(*args, **kwargs)
         observed.append(result["text"])
         assert result["text"]
-        if transition == "expiry":
+        if transition == "age_threshold":
             harness.now[0] = expires
         elif transition == "manual_cleanup":
             removed = harness.store.cleanup(harness.run.identity, before_days=7)
@@ -787,12 +800,16 @@ def test_trj_query_content_chunk_rechecks_state_after_physical_read(
 
     monkeypatch.setattr(service_module, "read_text", read_then_transition)
     response = get(harness, path, offset=first["next_offset"], limit=12)
+    assert len(observed) == 1
+    if transition == "age_threshold":
+        assert data(response)["text"] == observed[0]
+        assert harness.store.manifest(harness.run.identity)["runs"][-1]["cleanup_reason"] is None
+        return
     expected_status, expected_code = (
         (404, "trajectory_not_found")
         if transition == "membership_revoked"
         else (410, "content_expired")
     )
-    assert len(observed) == 1
     assert response.status_code == expected_status
     assert response.json() == {"detail": {"code": expected_code}}
     assert observed[0] not in response.text and "text" not in response.json()

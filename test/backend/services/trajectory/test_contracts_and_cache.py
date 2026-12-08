@@ -100,7 +100,7 @@ def test_safe_storage_error_mapping(error, code, status):
     assert "/private/path" not in str(result)
 
 
-def test_read_tightens_expiry_and_never_revives_after_extension():
+def test_read_does_not_rewrite_archive_when_retention_setting_changes():
     store, directory = MagicMock(), MagicMock()
     store._session.return_value.__enter__ = Mock(return_value=directory)
     store._session.return_value.__exit__ = Mock(return_value=False)
@@ -115,14 +115,12 @@ def test_read_tightens_expiry_and_never_revives_after_extension():
         ]
     }
     directory.read_json.return_value = meta
-    store.retention_days = 7
     archive = Archive(store)
-    archive.manifest(row)
-    assert meta["runs"][0]["expires_at"] == "2026-11-08T00:00:00Z"
-    store._save_manifest.assert_called_once()
-    store.retention_days = 30
-    archive.manifest(row)
-    store._save_manifest.assert_called_once()
+    for days in (7, 30):
+        store.retention_days = days
+        manifest = archive.manifest(row)
+        assert manifest["runs"][0]["expires_at"] == "2026-12-01T00:00:00Z"
+    store._save_manifest.assert_not_called()
 
 
 def test_fractional_second_range_compares_instants():

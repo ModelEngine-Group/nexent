@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import zipfile
+from datetime import timedelta
 
 import pytest
 
@@ -92,7 +93,7 @@ def test_missing_compacted_body_rechecks_capture_state(compacted, mocker, change
 
     def read_after_storage_change(*args, **kwargs):
         if change == "cleaned":
-            assert store.cleanup(OWNER, force_reason="conversation_deleted")["deleted_runs"] == 1
+            assert store.cleanup(OWNER, before_days=1, now=store.clock() + timedelta(days=2))["deleted_runs"] == 1
         else:
             block.unlink()
             if change == "removed_directory":

@@ -53,7 +53,9 @@ The label above the list shows **Global statistics** or **Current tenant statist
 
 ## Clean up original trajectories
 
-The default retention period for original trajectories is 30 days. Cleanup skips active executions and preserves chat records and saved execution summaries. Durations and token counts can still appear in the list after the underlying nodes and their content have been removed. Export a trajectory before cleanup if you need its call details.
+Only manual cleanup and an enabled scheduled cleanup task remove original trajectories. By default, a task cleans up trajectories older than 30 days. A trajectory past that age remains readable under the usual access rules until a cleanup task runs. Deleting a conversation, restarting a service, or running routine maintenance does not trigger trajectory cleanup.
+
+Cleanup skips active executions and preserves chat records and saved execution summaries. Durations and token counts can still appear in the list after the underlying nodes and their content have been removed. Export a trajectory before cleanup if you need its call details.
 
 ### Manual cleanup
 
@@ -63,7 +65,7 @@ The default retention period for original trajectories is 30 days. Cleanup skips
 
 ### Scheduled cleanup
 
-Select **Clean up traces → Scheduled cleanup**, turn on **Enable scheduled cleanup**, choose an age from 1 to 30 days, and click **Save settings**. Changes take effect within 30 seconds. The task runs daily at midnight Beijing time (UTC+8).
+Select **Clean up traces → Scheduled cleanup**, turn on **Enable scheduled cleanup**, choose an age from 1 to 30 days, and click **Save settings**. Changes take effect within 30 seconds. The task runs daily at midnight Beijing time (UTC+8). It applies the tenant's retention period to archives of deleted conversations as well.
 
 Operations administrators set the schedule for their own tenant. When a super administrator clicks **Confirm and sync**, the settings replace the scheduled cleanup settings for **all existing tenants**, even if only one tenant is selected in the conversation list.
 

@@ -310,19 +310,6 @@ class TrajectoryCatalog:
                 is not None
             )
 
-    def conversation_deleted(self, conversation_id, owner):
-        with _session() as session:
-            return (
-                session.query(ConversationRecord.conversation_id)
-                .filter(
-                    ConversationRecord.conversation_id == int(conversation_id),
-                    ConversationRecord.created_by == owner,
-                    ConversationRecord.delete_flag == "N",
-                )
-                .first()
-                is None
-            )
-
     def cleanup_candidates(self, tenant_id, after, *, limit):
         with _session() as session:
             rows = (

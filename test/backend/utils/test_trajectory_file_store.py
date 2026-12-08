@@ -377,15 +377,18 @@ def test_manual_cleanup_uses_requested_days_and_preserves_default_retention(stor
     assert not list(store.root.rglob("*.otlp.jsonl"))
 
 
-def test_shorter_retention_persists_and_later_extension_does_not_revive_history(store, identity):
+@pytest.mark.parametrize("scheduled", [True, False])
+def test_cleanup_uses_current_task_days_even_after_old_expiry(store, identity, scheduled):
+    store.retention_days = 7
     with start(store, identity) as writer:
         writer.finish("completed")
-    store.retention_days = 7
-    assert store.cleanup(identity, now=NOW + timedelta(days=2))["deleted_runs"] == 0
-    assert store.manifest(identity)["runs"][0]["expires_at"] == "2026-11-16T00:00:00Z"
-    store.retention_days = 30
-    assert store.cleanup(identity, now=NOW + timedelta(days=7))["deleted_runs"] == 1
-    assert store.manifest(identity)["runs"][0]["capture_state"] == "expired"
+    now = NOW + timedelta(days=10)
+    assert store.cleanup(identity, before_days=30, scheduled=scheduled, now=now)["deleted_runs"] == 0
+    run = store.manifest(identity)["runs"][0]
+    assert run["capture_state"] == "ready" and run["cleanup_reason"] is None
+    assert store.cleanup(identity, before_days=10, scheduled=scheduled, now=now)["deleted_runs"] == 1
+    reason = "retention" if scheduled else "manual"
+    assert store.manifest(identity)["runs"][0]["cleanup_reason"] == reason
 
 
 def test_deleted_tombstone_expires_after_seven_days_while_coverage_summary_remains(store, identity):

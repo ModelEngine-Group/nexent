@@ -9,7 +9,7 @@
 | `test_retention_run_lock_blocks_deletion_across_processes_without_losing_marker` | AC-07 的运行文件锁 | 子进程持有真实 flock，父进程清理产生 pending，释放后可重试 |
 | `test_retention_cleanup_batch_lock_is_exclusive_across_processes` | AC-07 的批次互斥 | 子进程持有实际 cleanup.lock，另一个进程的清理不能撤引用或删除 |
 | `test_retention_active_runs_and_fixed_storage_agent_survive_old_run_reclamation` | AC-01、AC-04 的文件部分 | 初始 Agent 目录固定；切换 Agent 后，长期活跃运行与今日运行保留，旧墓碑回收后可继续归档 |
-| `test_retention_terminal_boundary_and_shortening_never_extend_existing_expiry` | AC-01、AC-05 的存储期限部分 | 终态起算、收紧不可放宽、恰好到期边界 |
+| `test_retention_cleanup_uses_current_policy_and_inclusive_finish_boundary` | AC-01、AC-05 的存储期限部分 | 终态起算、当前任务保留天数、恰好到期边界 |
 | `test_retention_fixed_manual_cutoff_keeps_newer_run_and_default_policy` | AC-06 的文件截止部分 | 推进时钟后重用同一截止，保留较新运行，不修改默认保留期 |
 | `test_retention_independent_process_loads_cleanup_defaults_and_explicit_configuration` 的 3 个参数 | AC-05 的配置加载部分 | 独立进程从集中环境模块读取默认 30 天/3600 秒、关闭清理及显式 7 天/60 秒；实际后端工厂创建维护器，检查文件保留和下次维护截止 |
 | `test_retention_scheduled_slow_delete_yields_using_real_monotonic_deadline` | AC-07 的定时工作截止 | 独立进程的实际 unlink 延迟超过 2 秒，检查只完成当前删除原子步骤，其他已撤引用文件保留待删，冷读后重试 |
@@ -26,19 +26,13 @@
 
 配置子进程屏蔽本地 dotenv，只保留显式测试环境，从产品环境模块和工厂创建维护器并直接调用维护周期。1001/101 运行工作负载使用产品写入和归档接口构造，准备时间包含实际 meta 提交成本。
 
-## 会话删除清理增补
-
-`test_deleted_conversation_reclaims_fresh_rounds_in_fixed_agent_directory` 验证未过期多轮文件按初始 Agent 目录清理及重复清理幂等。`test_deleted_conversation_waits_for_other_process_file_lock` 使用独立子进程持锁，验证先标记待删、锁释放后冷打开重试删除。
-
 ## PostgreSQL 与受管线程
 
-`test_pg_schedule_policies_apply_on_managed_worker_midnight` 用真实 PostgreSQL 保存两个租户的清理策略，受管线程在启动巡检时保留到期候选，到北京时间零点再回收，核对同租户较新文件、另一租户文件及已清理执行的数据库指标。
+`test_pg_schedule_policies_apply_on_managed_worker_midnight` 在独占 PostgreSQL 保存两个租户的策略，验证启动巡检保留待清理文件，开启的任务在北京时间零点回收符合截止时间的归档，数据库保留指标。
 
-`test_pg_confirmed_deletion_queues_and_retries_while_periodic_cleanup_is_disabled` 让受管线程查询真实 PostgreSQL 的会话状态。会话标记删除前保留归档，提交删除后提交至维护队列，另一个进程释放文件锁后重试。每项使用独占数据库，线程和锁持有进程退出后删除临时资源。
+`test_pg_restart_preserves_archives_until_enabled_midnight` 分别软删和移除测试会话行。关闭定时清理并越过午夜后，持锁归档、多轮文件和清单摘要保持一致。重新启动并启用定时清理后，下一次午夜任务只回收符合当前截止时间的归档。
 
-`test_pg_delete_http_rolls_back_on_database_failure_and_hands_off_after_commit` 在独占数据库中用临时约束拒绝消息更新。Management 的单个和批量删除接口返回失败后，检查会话、消息和执行摘要回滚，归档与清单不变，清理队列未收到交接。解除约束后重试，验证提交后交接以及锁释放后的文件清理。批量请求中的另一租户会话和归档保持。
-
-`test_pg_worker_restart_recovers_a_committed_delete_when_cleanup_queue_is_full` 暂缓一个真实数据库核验，让有界队列达到容量。在 PostgreSQL 提交会话删除后确认队列拒绝新请求、归档保持。新受管线程在禁用定期过期清理的配置下启动，通过巡检找到未交接的已删除会话并持久化文件删除结果。
+`test_pg_delete_http_rolls_back_on_failure_and_preserves_archives_after_commit` 用临时约束触发消息更新失败，核对会话、消息和摘要均回滚。通过真实单个和批量 HTTP 删除后，核对业务数据原子软删、执行状态和归档摘要保持，重启巡检后重新校验文件；批量中的另一租户资源保持。
 
 ## 尚缺的完整验收断言
 

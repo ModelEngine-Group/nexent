@@ -95,7 +95,7 @@ def test_request_blocks_reuse_and_cleanup(tmp_path, legacy_history):
         finally:
             os.close(fd)
 
-    assert store.cleanup(identity, force_reason="conversation_deleted")["deleted_runs"] == 1
+    assert store.cleanup(identity, before_days=1, now=store.clock() + timedelta(days=2))["deleted_runs"] == 1
     assert not any(block.exists() for block in blocks)
     assert all((other_folder / f"{block.stem}.json").is_file() for block in blocks)
 

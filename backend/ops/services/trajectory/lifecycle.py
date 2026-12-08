@@ -5,7 +5,6 @@ from contracts.constants import environment as config
 from infrastructure.rdb.trajectory.repository import ExecutionRepository
 from infrastructure.trace.trajectory_notifications import PublicationSubscriber
 from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_runtime import conversation_deleted
 from infrastructure.trace.trajectory_store import TrajectoryFileStore
 from nexent.core.concurrency import ManagedTaskSpec, ManagedThreadSpec
 from ops.services.trajectory.cleanup_schedule import read_policies
@@ -69,7 +68,7 @@ def create_maintenance_processor(settings):
         storage_mode=getattr(settings, "TRAJECTORY_STORAGE_MODE", "single_node"),
         initialize_storage=False,
     )
-    processor = LocalTrajectoryProcessor(
+    return LocalTrajectoryProcessor(
         store,
         lambda: None,
         maintenance_store=store,
@@ -77,5 +76,3 @@ def create_maintenance_processor(settings):
         cleanup_interval_seconds=settings.TRAJECTORY_CLEANUP_INTERVAL_SECONDS,
         cleanup_policy_provider=read_policies,
     )
-    processor.deleted_conversation_check = conversation_deleted
-    return processor
