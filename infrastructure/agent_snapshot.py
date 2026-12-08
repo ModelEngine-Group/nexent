@@ -65,7 +65,7 @@ def _builtin_binding(tool):
     return ToolBinding(tool_id=tool.name, version="1", parameters=description.model_dump(mode="json"))
 
 
-def _export_analysis_binding(tool):
+def export_analysis_binding(tool):
     builtin = EvaluationAnalysisTool.for_class_name(tool.class_name)
     if builtin is None or tool.source != "local":
         raise ValueError("Unsupported analysis tool configuration")
@@ -305,7 +305,7 @@ def _export_resource(
         elif is_catalog_local_tool(tool):
             binding = export_local_tool(tool, local_candidates, agent.agent_id, agent.version_no, tenant_id, language, user_id=user_id)
         elif EvaluationAnalysisTool.for_class_name(tool.class_name) is not None:
-            binding = _export_analysis_binding(tool)
+            binding = export_analysis_binding(tool)
         elif tool.name == "parallel_executor":
             binding = _export_parallel_executor_binding(tool)
         elif tool.name in PLAN_TOOL_NAMES or tool.name == AUTOMATION_PROPOSAL_TOOL:

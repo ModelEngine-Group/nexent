@@ -77,9 +77,11 @@ def test_s3_bucket_is_part_of_query_and_not_inferred_from_filename(mocker, recor
 
 
 @pytest.mark.parametrize("paths", [["http://example.test/a"], ["s3://bucket/a?token=secret"], [""]])
-def test_unsupported_source_selectors_do_not_issue_queries(records, paths):
+def test_unsupported_source_selectors_do_not_query_files(mocker, records, paths):
+    authorize = mocker.patch("management.services.knowledge_base.tool_files.KnowledgeFileAuthorization")
     with pytest.raises(ScopeDenied):
         resolve_tool_files(records, "user", [1], paths, context="context")
+    authorize.return_value.resolve_knowledges.assert_called_once_with([1], edit=False, context="context")
     records.query.assert_not_called()
 
 

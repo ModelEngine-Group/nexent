@@ -94,7 +94,7 @@ def test_file_binding_exports_description_but_never_request_local_state(params, 
 def test_analysis_binding_never_accepts_a_different_source():
     tool = ToolConfig(name="analyze", class_name=EvaluationAnalysisTool.IMAGE.class_name, source="mcp")
     with pytest.raises(ValueError, match="Unsupported analysis tool configuration"):
-        agent_snapshot._export_analysis_binding(tool)
+        agent_snapshot.export_analysis_binding(tool)
 
 
 @pytest.mark.parametrize("case", ["wrong-revision", "unknown", "default", "default-foreign", "unsupported"])

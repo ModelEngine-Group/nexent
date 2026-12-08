@@ -253,8 +253,6 @@ def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_to
     data["outlet_id"] = data["connection"]["credential_ref"]["model_id"] = 11
     data["identity"]["tenant_id"] = "tenant-a"
     record.update(encode_resolved_model_profile(ResolvedModelProfile.model_validate(data), registered_references=references))
-    mocker.patch("management.services.agent.preparation.model_bindings.get_model_by_model_id", return_value=record)
-    mocker.patch("management.services.agent.preparation.model_bindings.read_agent_model_overrides", return_value={})
     model = create_model_config_from_record(record)
     child = AgentConfig(
         agent_id=8, version_no=4, name="child", description="child", model_name=model.cite_name, tools=[tool],

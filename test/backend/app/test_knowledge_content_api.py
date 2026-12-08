@@ -1,11 +1,16 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Public KB content requests retain identity, bounded error and response semantics."""
 
+import json
+import time
+from types import SimpleNamespace
+
 import httpx
 import pytest
 from contracts.agentos_knowledge import KnowledgeSearchHit
 from fastapi import FastAPI
 from management.api.file import knowledge_content as module
+from management.services.knowledge_base import image_ticket
 from management.services.knowledge_base.hybrid import project_retrieved_image
 from management.services.knowledge_base.image_ticket import (
     IMAGE_TICKET_PREFIX,
@@ -103,11 +108,15 @@ def image_hit(monkeypatch):
 @pytest.mark.parametrize("fault", [None, "user", "tenant", "tampered", "expired", "revoked"])
 @pytest.mark.asyncio
 async def test_image_url_has_bound_identity_and_live_content_check(image_hit, mocker, fault):
-    import json
-
     app = FastAPI()
     app.include_router(module.router)
-    clock = mocker.patch("cryptography.fernet.time.time", return_value=20_000)
+    if fault == "expired":
+        cipher = image_ticket._cipher()
+        issued_at = int(time.time()) - 601
+        mocker.patch.object(image_ticket, "_cipher", return_value=SimpleNamespace(
+            encrypt=lambda data: cipher.encrypt_at_time(data, issued_at),
+            decrypt=cipher.decrypt,
+        ))
     actor = ServicePrincipal("user", "tenant")
     document = project_retrieved_image(image_hit, actor)
     content = json.loads(document["content"])
@@ -119,8 +128,6 @@ async def test_image_url_has_bound_identity_and_live_content_check(image_hit, mo
     if fault == "tampered":
         start = address.index(IMAGE_TICKET_PREFIX) + len(IMAGE_TICKET_PREFIX) + 20
         address = address[:start] + ("A" if address[start] != "A" else "B") + address[start + 1:]
-    if fault == "expired":
-        clock.return_value += 601
     mocker.patch.object(module, "get_current_user_id", return_value=(
         "other" if fault == "user" else "user", "other" if fault == "tenant" else "tenant"))
     fetch = mocker.patch.object(module, "fetch_knowledge_content", return_value=(b"image", "source.pptx"))
@@ -156,7 +163,6 @@ def test_northbound_url_requires_the_northbound_audience(image_hit):
 
 @pytest.mark.asyncio
 async def test_northbound_fetch_uses_current_api_key_identity_for_image_ticket(image_hit, mocker):
-    from types import SimpleNamespace
     from urllib.parse import urlsplit
 
     from management.api import northbound

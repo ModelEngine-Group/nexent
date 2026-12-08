@@ -11,7 +11,8 @@ from management.services.permission.identity import tenants
 @pytest.fixture
 def cascade(monkeypatch):
     events, plans = [], {'u1': object(), 'u2': object()}
-    monkeypatch.setattr(tenants, 'get_single_config_info', Mock(return_value={'config_value': 'tenant'}))
+    exists = Mock(return_value=True)
+    monkeypatch.setattr(tenants, 'tenant_exists', exists)
     monkeypatch.setattr(tenants, 'deactivate_tenant_models', AsyncMock())
     monkeypatch.setattr(tenants, 'get_users_by_tenant_id', Mock(return_value={'users': [{'user_id': u} for u in plans]}))
 
@@ -52,12 +53,15 @@ def cascade(monkeypatch):
         return {'total': 1, 'succeeded': 1, 'failed': 0, 'pending': 0}
 
     monkeypatch.setattr(tenants, 'unlink_datamate_for_tenant', AsyncMock(side_effect=unlink))
-    monkeypatch.setattr(tenants, '_delete_skills_for_tenant', Mock())
+    delete_skills = AsyncMock()
+    monkeypatch.setattr(tenants, '_delete_skills_for_tenant', delete_skills)
     return SimpleNamespace(**locals())
 
 
 async def test_all_private_authority_precedes_bulk_disable_and_pending_parents_survive(cascade):
     assert await tenants.delete_tenant('target', 'su') is True
+    cascade.exists.assert_called_once_with('target')
+    cascade.delete_skills.assert_awaited_once_with('target', 'su')
     assert cascade.events[:5] == ['prepare-shared', 'unlink-datamate', 'prepare-u1', 'prepare-u2', 'bulk']
     assert set(cascade.events[5:-1]) == {'delete-u1', 'delete-u2'}
     assert cascade.events[-1] == 'execute-shared'

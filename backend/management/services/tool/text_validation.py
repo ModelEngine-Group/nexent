@@ -7,13 +7,11 @@ from contracts.agentos import AgentToolInvocation
 from contracts.constants import environment
 from contracts.errors.exceptions import ToolExecutionException
 from management.services.agent.preparation.analysis import prepare_analysis_tool
-from management.services.agent.preparation.evaluation_snapshot import (
-    _export_analysis_binding,
-)
 from nexent.core.agents.contracts.config import ToolConfig
 from nexent.core.concurrency import run_blocking
 
 from backend.http.client import create_httpx_client
+from infrastructure.agent_snapshot import export_analysis_binding
 from infrastructure.agentos_client import AgentOSClient
 
 
@@ -26,7 +24,7 @@ def _binding(params, tenant_id):
     )
     if not prepare_analysis_tool(config, tenant_id):
         raise ToolExecutionException("Unsupported text analysis configuration")
-    return _export_analysis_binding(config)
+    return export_analysis_binding(config)
 
 
 async def validate_text_tool(request, tenant_id, user_id):

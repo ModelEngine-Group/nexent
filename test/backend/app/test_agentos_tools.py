@@ -110,10 +110,13 @@ async def test_tool_router_scope_deadline_and_allowed_binding(mocker, caplog, mo
 @pytest.mark.asyncio
 async def test_management_compiles_trial_and_uses_agentos_only(mocker):
     from contracts.tool import ToolValidateRequest
+    from infrastructure import agent_preparation_analysis
     from management.services.tool import text_validation
 
-    binding = ToolBinding(tool_id="analyze_text_file", version="1")
-    mocker.patch.object(text_validation, "_binding", return_value=binding)
+    lookup = mocker.patch.object(
+        agent_preparation_analysis, "get_model_by_model_id",
+        return_value={"model_id": 9, "model_type": "llm", "update_time": "v1"},
+    )
     client = SimpleNamespace(
         invoke_tool=AsyncMock(return_value=AgentToolResult(result=["analysis"]))
     )
@@ -124,13 +127,17 @@ async def test_management_compiles_trial_and_uses_agentos_only(mocker):
 
     mocker.patch.object(text_validation, "run_blocking", side_effect=blocking)
     request = ToolValidateRequest(
-        name="analyze_text_file", source="local", inputs={"query": "hello"}
+        name="analyze_text_file", source="local", params={"selected_model_id": 9},
+        inputs={"query": "hello"},
     )
     assert await text_validation.validate_text_tool(request, "tenant-a", "user-a") == [
         "analysis"
     ]
     actual, user_id, tenant_id = client.invoke_tool.call_args.args
-    assert actual.tool == binding and actual.inputs == request.inputs
+    lookup.assert_called_once_with(9, "tenant-a")
+    assert (actual.tool.tool_id, actual.tool.version) == ("analyze_text_file", "1")
+    assert actual.tool.parameters["model"] == {"model_id": 9, "revision": "v1"}
+    assert actual.inputs == request.inputs
     assert len(actual.run_id) == 32 and (user_id, tenant_id) == ("user-a", "tenant-a")
 
 
