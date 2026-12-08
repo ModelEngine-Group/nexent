@@ -3745,87 +3745,75 @@ def build_python_executor(
     session: SandboxSession | None = None,
     check_policy: Callable[[Any], None] | None = None,
 ) -> Any:
-    """
-    Factory function: build a python_executor from ``SandboxConfig``.
+    """Build a Python executor from trusted sandbox configuration.
 
-    This is the canonical entry point used by ``NexentAgent.create_single_agent``.
-    It delegates to ``SandboxPoolManager`` for system-scoped executors and builds
-    a fresh per-run executor for session-scoped requests.
+    Both Agent cores acquire executors here. The local initialization phase
+    measures allocation through readiness in SandboxPoolManager.
 
     Args:
         config: sandbox configuration.
         logger_: logger instance.
-        worker_agents_exist: Deprecated compatibility flag. Worker-agent
-            orchestration is proxied to the Runtime process, so it no longer
-            requires disabling the configured sandbox.
-        session_container_group: Internal agent-tree container group. When set,
-            a session-scoped Docker executor leases a new isolated kernel from
-            the existing container instead of starting another container.
+        worker_agents_exist: Deprecated compatibility flag; worker orchestration
+            is proxied to the Runtime process.
+        host_tools_exist: Whether Python needs the existing host callback bridge.
+        session_container_group: Legacy internal Docker SESSION container group.
+        cancellation_scope: Run cancellation checked during startup and execution.
         session: Shared trusted Docker SESSION holder for Python and direct
             execution. Acquiring through it never falls back to local execution.
         check_policy: Optional policy verifier for the shared session path.
-
-    Returns:
-        A wrapped python_executor. Strict Docker policy propagates startup
-        failures; the compatibility policy permits local construction fallback.
     """
-    logger_.info(
-        "Sandbox requested_backend=%s scope=%s workspace_mode=%s failure_policy=%s image=%s",
-        config.level.value, config.scope.value, config.workspace_mode, config.failure_policy, config.docker_image,
-    )
-    if config.level == SandboxLevel.KUBERNETES and config.runtime_backend is None:
-        raise SandboxBackendUnavailableError('Kubernetes sandbox execution requires the T02 trusted Runtime backend')
-    if config.level == SandboxLevel.KUBERNETES:
-        if (config.scope != SandboxScope.SYSTEM or not isinstance(config.owner, SandboxOwner)
-                or not isinstance(config.system_profile, SystemSandboxProfile)):
-            raise ValueError('Kubernetes execution requires a trusted SYSTEM owner/profile')
-        config.system_profile.validate_config(config)
-    pool = SandboxPoolManager.get_instance()
+    from nexent.monitor.phase_capture import trace_phase
 
-    if session is not None:
-        if (config.level != SandboxLevel.DOCKER or config.scope != SandboxScope.SESSION
-                or session_container_group is not None):
+    with trace_phase(
+        "agent.sandbox.initialize",
+        input_value={"level": config.level.value, "scope": config.scope.value},
+    ) as phase:
+        logger_.info(
+            "Sandbox requested_backend=%s scope=%s workspace_mode=%s failure_policy=%s image=%s",
+            config.level.value, config.scope.value, config.workspace_mode, config.failure_policy, config.docker_image,
+        )
+        if config.level == SandboxLevel.KUBERNETES:
+            if config.runtime_backend is None:
+                raise SandboxBackendUnavailableError('Kubernetes sandbox execution requires the T02 trusted Runtime backend')
+            if (config.scope != SandboxScope.SYSTEM or not isinstance(config.owner, SandboxOwner)
+                    or not isinstance(config.system_profile, SystemSandboxProfile)):
+                raise ValueError('Kubernetes execution requires a trusted SYSTEM owner/profile')
+            config.system_profile.validate_config(config)
+        if session is not None and (
+            config.level != SandboxLevel.DOCKER or config.scope != SandboxScope.SESSION
+            or session_container_group is not None
+        ):
             raise ValueError("A shared session requires Docker SESSION without a legacy container group")
-        strict_config = replace(config, failure_policy="error")
-        with pool.acquire_environment(
-            strict_config, logger_, session=session, cancellation_scope=cancellation_scope,
-            check_policy=check_policy, host_tools_exist=host_tools_exist,
-        ) as environment:
-            executor = pool.acquire(
-                strict_config, logger_, host_tools_exist,
-                session_container_group=environment.session_container_group,
-                cancellation_scope=cancellation_scope,
-            )
-            try:
-                environment.connection  # Confirm generation and policy before handing out the kernel.
-            except BaseException:
-                pool.release_immediate(executor, logger_)
-                raise
-            return executor
-    if check_policy is not None:
-        raise ValueError("The kernel policy verifier requires a shared Docker session")
+        if check_policy is not None and session is None:
+            raise ValueError("The kernel policy verifier requires a shared Docker session")
 
-    if config.scope == SandboxScope.SESSION:
-        # Per-run fresh executor — pool manager still calls _build_executor
-        # but we immediately destroy it when release() is called.
-        if session_container_group is None:
-            executor = pool.acquire(
-                config, logger_, host_tools_exist, cancellation_scope=cancellation_scope
-            )
+        pool = SandboxPoolManager.get_instance()
+        if session is not None:
+            strict_config = replace(config, failure_policy="error")
+            with pool.acquire_environment(
+                strict_config, logger_, session=session, cancellation_scope=cancellation_scope,
+                check_policy=check_policy, host_tools_exist=host_tools_exist,
+            ) as environment:
+                executor = pool.acquire(
+                    strict_config, logger_, host_tools_exist,
+                    session_container_group=environment.session_container_group,
+                    cancellation_scope=cancellation_scope,
+                )
+                try:
+                    environment.connection  # Confirm generation and policy before handing out the kernel.
+                except BaseException:
+                    pool.release_immediate(executor, logger_)
+                    raise
         else:
+            options = {}
+            if config.scope == SandboxScope.SESSION and session_container_group is not None:
+                options["session_container_group"] = session_container_group
             executor = pool.acquire(
-                config,
-                logger_,
-                host_tools_exist,
-                session_container_group=session_container_group,
-                cancellation_scope=cancellation_scope,
+                config, logger_, host_tools_exist, cancellation_scope=cancellation_scope, **options,
             )
+        backend = getattr(executor, "_nexent_backend", "unknown")
+        phase.set_output({"backend": backend, "fallback": backend == "local" and config.level != SandboxLevel.LOCAL})
         return executor
-
-    # SYSTEM scope — pool manager handles lifecycle.
-    return pool.acquire(
-        config, logger_, host_tools_exist, cancellation_scope=cancellation_scope
-    )
 
 
 def release_python_executor(executor: Any, logger_: logging.Logger) -> None:

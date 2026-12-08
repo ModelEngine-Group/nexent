@@ -14,6 +14,8 @@ from pydantic import (
     model_validator,
 )
 
+from contracts.constants.constants import MAX_TRAJECTORY_CLEANUP_DAYS
+
 
 class RecordsQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -93,7 +95,7 @@ class RecordsQuery(BaseModel):
 class CleanupPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: StrictBool
-    retention_days: StrictInt = Field(ge=1, le=30)
+    retention_days: StrictInt = Field(ge=1, le=MAX_TRAJECTORY_CLEANUP_DAYS)
 
 
 class CleanupScheduleRequest(CleanupPolicy):
@@ -109,6 +111,6 @@ class CleanupScheduleRequest(CleanupPolicy):
 
 class CleanupRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    before_days: StrictInt = Field(ge=1, le=30)
+    before_days: StrictInt = Field(ge=1, le=MAX_TRAJECTORY_CLEANUP_DAYS)
     cursor: str | None = Field(None, max_length=8192)
     tenant_id: str | None = Field(None, min_length=1, max_length=128)

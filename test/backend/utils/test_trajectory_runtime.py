@@ -4,7 +4,6 @@
 import json
 import logging
 import os
-import sys
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -15,7 +14,6 @@ import pytest
 from infrastructure.trace.trajectory_runtime import (
     authorize_capture,
     create_local_processor,
-    request_conversation_cleanup,
 )
 from infrastructure.trace.trajectory_store import (
     CaptureIdentity,
@@ -165,28 +163,21 @@ def test_capture_authorization_requires_active_membership_and_actual_owner(
     assert session.query.called == (member and effective_tenant == "tenant")
 
 
-def test_deleted_conversation_reclamation_uses_confirmed_pg_result(tmp_path, caplog):
+def test_maintenance_keeps_unresolvable_conversation_without_querying_business_tables(tmp_path, mocker):
+    capture = mocker.patch("infrastructure.rdb.trajectory.capture.CaptureCatalog")
+    capture.return_value.conversation_deleted.return_value = True
     TrajectoryFileStore.provision(tmp_path)
     processor = create_maintenance_processor(configuration(tmp_path))
-    maintenance = processor._maintenance_store
+    store = processor._maintenance_store
     identity = CaptureIdentity("tenant", "owner", "1", "42")
-    with maintenance.start(identity, str(uuid4()), str(uuid4()), core_type="smolagents") as writer:
+    with store.start(identity, str(uuid4()), str(uuid4()), core_type="smolagents") as writer:
         writer.finish("completed")
-    processor.deleted_conversation_check = Mock(side_effect=ConnectionError("PG unavailable"))
-    with pytest.raises(ConnectionError):
-        processor._maintain()
-    event, = [json.loads(record.getMessage().removeprefix("trajectory.cleanup "))
-              for record in caplog.records if record.getMessage().startswith("trajectory.cleanup ")]
-    assert event["source"] == "scheduled" and event["status"] == "failed"
-    assert event["error_code"] == "storage_unavailable" and not event["counts_complete"]
-    assert "PG unavailable" not in caplog.text
-    assert maintenance.manifest(identity)["runs"][0]["cleanup_reason"] is None
-    processor._maintenance_iterator = None
-    processor.deleted_conversation_check = Mock(return_value=True)
+    path = tmp_path / "tenant/owner/42/1" / f"{writer.trajectory_id}.otlp.jsonl"
+    before = path.read_bytes()
     processor._maintain()
-    run = maintenance.manifest(identity)["runs"][0]
-    assert run["cleanup_reason"] == "conversation_deleted" and run["file_deleted_at"] is not None
-
+    assert path.read_bytes() == before
+    assert store.manifest(identity)["runs"][0]["cleanup_reason"] is None
+    capture.assert_not_called()
 
 
 @pytest.mark.parametrize("elapsed", [2.0, 2.1])
@@ -243,7 +234,7 @@ def test_scheduled_cleanup_yields_after_work_budget_and_retries_remaining(
 
 
 
-def test_local_provider_keeps_deletion_worker_when_capture_reads_and_retention_are_disabled(tmp_path):
+def test_local_provider_constructs_processor_with_capture_reads_and_retention_disabled(tmp_path):
     config = configuration(
         tmp_path, MONITORING_PROVIDER="local_file", TRAJECTORY_READ_ENABLED=False,
     )
@@ -253,26 +244,11 @@ def test_local_provider_keeps_deletion_worker_when_capture_reads_and_retention_a
     assert create_local_processor(config, lambda: None) is not None
 
 
-@pytest.mark.parametrize("present", [True, False])
-def test_deletion_handoff_uses_lifespan_owned_processor(monkeypatch, present):
-    from contracts.constants import environment as config
-
-    monkeypatch.setattr(config, "MONITORING_PROVIDER", "local_file")
-    processor = SimpleNamespace(request_conversation_cleanup=Mock(return_value=True)) if present else None
-    monkeypatch.setitem(sys.modules, "infrastructure.trace.bootstrap", SimpleNamespace(
-        local_trajectory_processor=processor,
-    ))
-    assert request_conversation_cleanup([123], "owner") is present
-    if processor:
-        processor.request_conversation_cleanup.assert_called_once_with([123], "owner")
-
-
 @pytest.fixture(autouse=True)
 def isolated_summary_database(mocker):
     from contextlib import nullcontext
     repository=mocker.patch("infrastructure.rdb.trajectory.repository.ExecutionRepository")
     mocker.patch("ops.db.trajectory.cleanup_schedule.CleanupScheduleRepository").return_value.read_all.return_value = {}
     mocker.patch("ops.services.trajectory.lifecycle.ExecutionRepository", repository)
-    mocker.patch("ops.services.trajectory.lifecycle.conversation_deleted", return_value=False)
     repository.return_value.initialize.side_effect=lambda identity:nullcontext()
     return repository

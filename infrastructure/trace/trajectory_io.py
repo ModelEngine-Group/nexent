@@ -94,11 +94,14 @@ def digest(value) -> str:
     return result.hexdigest()
 
 
-def prefix_hash(fd: int, size: int):
+def prefix_hash(fd: int, size: int, *, check=None):
     result = hashlib.sha256()
     position = 0
     while position < size:
-        chunk = os.pread(fd, min(65536, size - position), position)
+        length = min(65536, size - position)
+        if check is not None:
+            check(size=length)
+        chunk = os.pread(fd, length, position)
         if not chunk:
             raise TrajectoryCorrupt("Confirmed trajectory prefix is missing")
         position += len(chunk)
