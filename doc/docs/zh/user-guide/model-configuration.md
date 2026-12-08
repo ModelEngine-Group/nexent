@@ -84,6 +84,9 @@
 #### 🔃 重排模型
 使用与大语言模型相同的API Key，但模型URL一般会有所差异，一般以`/v1/rerank`为结尾。
 
+#### AssetFeed 向量与重排模型
+内置模型目录提供两个 AssetFeed 模型用于批量导入：`assetfeed/assetfeed-embed-v1`（向量模型，默认 1024 维）和 `assetfeed/assetfeed-rerank-v1`（重排模型）。在服务商中选择 **AssetFeed**，并填入在 [AssetFeed API 密钥页面](https://assetfeed.com/api-keys?utm_source=modelengine-group-nexent&utm_medium=integration)创建的 API Key。两个模型都可以在浏览器中试用：[向量模型页面](https://assetfeed.com/models/embeddings?utm_source=modelengine-group-nexent&utm_medium=integration)、[重排页面](https://assetfeed.com/models/reranker?utm_source=modelengine-group-nexent&utm_medium=integration)。接口地址为 `https://api.assetfeed.com/api/v1/models/embeddings` 和 `https://api.assetfeed.com/api/v1/models/rerank`。
+
 ### 🎤 语音模型
 
 **语音识别（STT）**将麦克风录入的语音转为聊天输入文字。**语音合成（TTS）**用于朗读助手回复。这两类模型可以分别配置。
