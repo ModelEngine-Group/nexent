@@ -1,12 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Public conversation run and replay endpoints owned by Runtime."""
 
-import time
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from starlette.responses import Response
 
@@ -30,7 +28,7 @@ from contracts.errors.exceptions import (
     RuntimeUpstreamError,
     ValidationError,
 )
-from backend.http.server.request_context import get_request_id
+from backend.http.server.request_context import ConversationRunRoute, get_request_id
 from gateway.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos.conversation_ingress import (
@@ -39,19 +37,6 @@ from runtime.agentos.conversation_ingress import (
     resume_conversation,
     resume_cursorless_conversation,
 )
-
-class ConversationRunRoute(APIRoute):
-    """Capture Runtime ingress before FastAPI parses the execution request."""
-
-    def get_route_handler(self):
-        handle = super().get_route_handler()
-
-        async def ingress(request: Request):
-            request.state.metrics_started_ns = time.time_ns()
-            return await handle(request)
-
-        return ingress
-
 
 router = APIRouter(prefix="/agent", route_class=ConversationRunRoute)
 

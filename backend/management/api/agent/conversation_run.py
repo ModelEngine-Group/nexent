@@ -2,14 +2,13 @@
 """Public conversation streaming facade backed by signed AgentOS calls."""
 
 import re
-import time
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
 from starlette.responses import Response
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
+from backend.http.server.request_context import ConversationRunRoute
 
 from contracts.agent import AgentRequest
 from contracts.agentos import (
@@ -27,19 +26,6 @@ from management.services.agent.runtime_client import (
 )
 from management.services.permission.identity.session import get_current_user_id
 from management.utils.request_context import get_request_id, get_user_language
-
-class ConversationRunRoute(APIRoute):
-    """Capture Management ingress before FastAPI parses the execution request."""
-
-    def get_route_handler(self):
-        handle = super().get_route_handler()
-
-        async def ingress(request: Request):
-            request.state.metrics_started_ns = time.time_ns()
-            return await handle(request)
-
-        return ingress
-
 
 router = APIRouter(prefix="/agent", route_class=ConversationRunRoute)
 

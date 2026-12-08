@@ -177,9 +177,8 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
     info = await load_prepared_run(payload, actor, prepare_run_snapshot, **options)
     from nexent.core.model_service.turn_usage import TurnMetrics
 
-    metrics = TurnMetrics(identity.run_id)
-    if not payload.automation_proposal_only:
-        info.turn_metrics = metrics
+    metrics = None if payload.automation_proposal_only else TurnMetrics(identity.run_id)
+    info.turn_metrics = metrics
     try:
         agent_run_manager.register_agent_run(identity.conversation_id, info, identity.user_id)
     except BaseException:
@@ -256,7 +255,7 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
         raise
     finally:
         try:
-            if info.turn_metrics is not None:
+            if metrics is not None:
                 index += 1
                 await _append_event(journal, index, "agentos_observer", {
                     "type": "turn_metrics_pending", "content": metrics.finish(),

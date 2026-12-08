@@ -7,6 +7,7 @@ from contextlib import nullcontext
 import pytest
 from contracts.agentos import PreparedAgentRun
 from infrastructure.rdb import conversation_projection as projection_store
+from infrastructure.rdb import conversation_turn_metrics as metrics_store
 from management.db.conversation import repository
 from management.db.conversation.projection_receipt import ConversationProjectionReceipt
 from management.services.agent.preparation.evaluation_snapshot import _prepare_conversation_history
@@ -190,11 +191,18 @@ async def test_runtime_commits_terminal_output_once_and_reuses_receipt(history_d
     reference = AgentRunReference(conversation_id=42, run_id="c" * 32)
     actor = ServicePrincipal("actor", "tenant")
     turn = PreparedTurn(reference, actor.user_id, actor.tenant_id, 3, 63, datetime.now(timezone.utc))
+    mocker.patch.object(metrics_store, "get_db_session", side_effect=history_db)
+    pending = {
+        "schema_version": 1, "run_id": reference.run_id, "usage": {"coverage": {}},
+        "context": {}, "compaction": {},
+    }
 
     async def frames():
         yield f"id: {reference.run_id}:1\nevent: agentos_observer\ndata: "
         yield '{"type":"final_answer","content":"complete"}\n\n'
-        yield f"id: {reference.run_id}:2\nevent: agentos_terminal\ndata: "
+        yield f"id: {reference.run_id}:2\nevent: agentos_observer\ndata: "
+        yield json.dumps({"type": "turn_metrics_pending", "content": pending}) + "\n\n"
+        yield f"id: {reference.run_id}:3\nevent: agentos_terminal\ndata: "
         yield '{"status":"completed"}\n\n'
 
     async def storage(_name, function, *args, **kwargs):
@@ -205,8 +213,12 @@ async def test_runtime_commits_terminal_output_once_and_reuses_receipt(history_d
     replay = mocker.patch.object(conversation_projection, "resume_run", return_value=StreamingResponse(frames()))
     ack = mocker.patch.object(conversation_projection, "acknowledge_projection")
 
-    await conversation_projection.finish_projection(turn, actor)
-    await conversation_projection.finish_projection(turn, actor)
+    metrics = await conversation_projection.finish_projection(turn, actor)
+    assert metrics["run_id"] == reference.run_id
+    assert await conversation_projection.finish_projection(turn, actor) == metrics
+    assert metrics_store.read_turn_metrics(reference, actor.user_id, actor.tenant_id) == {
+        "assistant_message_id": 63, "turn_metrics": metrics,
+    }
 
     with history_db() as session:
         parent = session.get(ConversationMessage, 63)

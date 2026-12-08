@@ -398,7 +398,7 @@ async def _stream_turn(
             logger.warning("Deferred terminal conversation projection run_id=%s error=%s",
                            reference.run_id, type(exc).__name__)
             return False
-        if metrics is not None:
+        if isinstance(metrics, dict) and turn.assistant_message_id is not None:
             return {"assistant_message_id": turn.assistant_message_id, "turn_metrics": metrics}
         return True
 
