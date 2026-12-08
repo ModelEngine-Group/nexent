@@ -7243,6 +7243,7 @@
   "nl2agent.history.restoreFailed": "Could not restore this conversation. Please retry.",
   "nl2agent.history.newFailed": "Could not start a new conversation. Please retry.",
   "modelProfile.selectionUnchecked": "Not checked",
+  "modelProfile.capacityNotConfigured": "This model is missing its context window configuration. Select another model or contact your administrator.",
   "modelProfile": {
     "legacyConnectionUnsupported": "Custom headers, skipped TLS verification and modified timeouts are currently supported only by LLM outlets in the current tenant. Model discovery remains available. Deselect other models or restore these connection options to their defaults before checking or adding them, so configuration is not silently lost.",
     "provider": "Model provider",
@@ -7372,6 +7373,7 @@
     "chooseThinkingMode": "Select configuration type",
     "thinkingBudgetPlaceholder": "Enter thinking budget",
     "thinkingLevel": {
+      "auto": "Auto",
       "none": "None",
       "minimal": "Minimal",
       "low": "Low",

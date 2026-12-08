@@ -1036,6 +1036,7 @@ export const Composer: FC<ComposerProps> = ({
               <div className="flex min-w-0 flex-[1_1_16rem] items-center justify-end gap-1">
                 {showModelSelector && (
                   <ModelSelector
+                    anchorAboveComposer
                     conversationId={conversationId}
                     models={models}
                     disabled={(modelSelectionDisabled ?? disabled) || isRunning}

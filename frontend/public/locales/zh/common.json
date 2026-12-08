@@ -7240,6 +7240,7 @@
   "nl2agent.history.restoreFailed": "恢复对话失败，请重试",
   "nl2agent.history.newFailed": "新会话创建失败，请重试",
   "modelProfile.selectionUnchecked": "未检测",
+  "modelProfile.capacityNotConfigured": "该模型缺少上下文窗口配置，请切换模型或联系管理员。",
   "modelProfile": {
     "legacyConnectionUnsupported": "自定义 Header、忽略 TLS 校验和修改超时目前仅支持当前租户的 LLM 模型出口。列表仍可获取；请取消选择其他模型，或恢复这些连接选项的默认值后再检测、添加，避免保存时丢失配置。",
     "provider": "模型服务提供商",
@@ -7369,6 +7370,7 @@
     "chooseThinkingMode": "请选择配置类型",
     "thinkingBudgetPlaceholder": "填写思考预算",
     "thinkingLevel": {
+      "auto": "自动",
       "none": "无",
       "minimal": "极低",
       "low": "低",

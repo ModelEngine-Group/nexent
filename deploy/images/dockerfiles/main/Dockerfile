@@ -41,10 +41,15 @@ RUN curl -fsSL --proto '=https' -o /litellm_models.json \
     https://cdn.jsdelivr.net/gh/BerriAI/litellm@main/model_prices_and_context_window.json \
     || echo '{}' > /litellm_models.json
 
+FROM base AS tiktoken-cache
+ARG TIKTOKEN_HF_ENDPOINT=https://huggingface.co
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
+RUN --mount=type=bind,source=deploy/images/cache_tiktoken.py,target=/tmp/cache_tiktoken.py,readonly \
+    python /tmp/cache_tiktoken.py "$TIKTOKEN_HF_ENDPOINT"
+
 FROM base AS builder
 ARG MIRROR
 ARG TARGETARCH
-ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /uvx /usr/local/bin/
 WORKDIR /opt/backend
@@ -58,8 +63,6 @@ RUN --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sh
     uv export --locked --only-group management --no-emit-project --no-hashes \
         $(test -n "$MIRROR" && echo "-i $MIRROR") \
         -o /opt/backend/management-requirements.txt
-RUN mkdir -p "$TIKTOKEN_CACHE_DIR" && \
-    /opt/backend/.venv/bin/python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
 # Layer 1: reinstall the sdk with its performance extra (non-editable)
 COPY sdk /opt/sdk
 RUN --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sharing=locked \
@@ -73,7 +76,7 @@ ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
 WORKDIR /opt/backend
 
 COPY --from=builder /opt/backend/.venv /opt/backend/.venv
-COPY --from=builder /opt/tiktoken-cache /opt/tiktoken-cache
+COPY --from=tiktoken-cache /opt/tiktoken-cache /opt/tiktoken-cache
 COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
 COPY infrastructure /opt/infrastructure
 COPY backend/http/rotating_file_handler.py /opt/backend/http/
