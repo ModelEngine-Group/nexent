@@ -3,7 +3,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { TreeSelect, theme } from "antd";
+import { TreeSelect, Typography } from "antd";
 import type { Group } from "@/services/groupService";
 import { useGroupTree } from "@/hooks/group/useGroupTree";
 import {
@@ -12,6 +12,8 @@ import {
   getFullNamePath,
   type GroupTreeNode,
 } from "@/hooks/group/groupDisplay";
+
+const { Text } = Typography;
 
 interface GroupTreeDataNode {
   key: number;
@@ -92,7 +94,6 @@ export default function GroupTreeSelect({
   className,
   style,
 }: GroupTreeSelectProps) {
-  const { token } = theme.useToken();
   const internal = useGroupTree(groups === undefined ? tenantId : null, {
     enabled: groups === undefined,
   });
@@ -152,12 +153,9 @@ export default function GroupTreeSelect({
         return (
           <div className="flex flex-col py-0.5">
             <span>{data.name}</span>
-            <span
-              className="text-xs"
-              style={{ color: token.colorTextTertiary }}
-            >
+            <Text type="secondary" className="text-xs">
               {data.disabledLabel ?? data.pathLabel}
-            </span>
+            </Text>
           </div>
         );
       }}

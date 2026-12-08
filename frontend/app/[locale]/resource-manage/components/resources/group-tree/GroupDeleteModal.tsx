@@ -4,7 +4,7 @@
 
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Modal, message } from "antd";
+import { Alert, Button, Modal, Typography, message } from "antd";
 import {
   deleteGroup,
   GroupDeleteRejectionError,
@@ -18,6 +18,8 @@ interface GroupDeleteModalProps {
   /** Reports the deleted group's parent so the owner can reselect it. */
   onDeleted: (parentId: number | null) => void;
 }
+
+const { Text } = Typography;
 
 /**
  * Delete confirmation with structured backend rejections rendered in place:
@@ -96,11 +98,11 @@ export default function GroupDeleteModal({
         </div>
       }
     >
-      <div>
+      <Text>
         {t("tenantResources.groups.deleteConfirmBody", {
           name: group?.group_name ?? "",
         })}
-      </div>
+      </Text>
       {rejectionText && (
         <Alert className="mt-3" type="error" showIcon message={rejectionText} />
       )}

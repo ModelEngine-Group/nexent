@@ -1556,8 +1556,4 @@ export default function UserManageComp() {
     max-width: 100%;
     overflow: hidden;
   }
-  .tenant-resource-tabs .ant-tabs-tabpane {
-    max-width: 100%;
-    overflow: hidden;
-  }
 `}</style>;

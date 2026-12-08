@@ -13,6 +13,7 @@ import {
   Tabs,
   Tag,
   Tree,
+  Typography,
   message,
   theme,
 } from "antd";
@@ -29,7 +30,7 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { Plus } from "lucide-react";
+import { Folder, Plus } from "lucide-react";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { hasRole } from "@/lib/roles";
 import { useGroupTree } from "@/hooks/group/useGroupTree";
@@ -46,12 +47,32 @@ import GroupMoveModal from "./group-tree/GroupMoveModal";
 import GroupDeleteModal from "./group-tree/GroupDeleteModal";
 import GroupMembersPanel from "./group-tree/GroupMembersPanel";
 
+const { Text, Title } = Typography;
+
 /** Droppable id of the tree container blank area: drop here = top level. */
 const ROOT_DROP_ID = "group-tree-root";
 
+/** Card surface shared with the tenant resource panels of this page. */
+const CARD_SURFACE =
+  "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md shadow-sm";
+
+/**
+ * Height budget of the master-detail row, measured against the viewport.
+ *
+ * The organization tree must scroll inside its own card, so the row needs a
+ * definite height. antd 6 ships no height on `.ant-tabs-body` or
+ * `.ant-tabs-content`, so the `h-full` chain down to this row collapses to
+ * auto and the card would grow with the tree instead of scrolling. Capping the
+ * row with a viewport value keeps the scroll area independent of the tab
+ * internals, matching how the sibling panels on this page size their tables
+ * (`scroll={{ y: "calc(100vh - ...)" }}`) and how TenantList caps its list.
+ */
+const ROW_MAX_HEIGHT = "calc(100vh - 360px)";
+
 /**
  * Tree container rendered inside DndContext so its root droppable (blank area
- * = move to top level) registers with the drag context.
+ * = move to top level) registers with the drag context. It doubles as the
+ * fixed-width organization card of the master-detail layout.
  */
 function GroupTreeBox({
   canManage,
@@ -72,14 +93,16 @@ function GroupTreeBox({
     id: ROOT_DROP_ID,
     disabled: !canManage,
   });
+  const rootHighlighted = isOver && dragActiveId != null;
   return (
     <div
       ref={setNodeRef}
-      className="w-100 shrink-0 overflow-auto rounded-lg border p-2"
+      className={`${CARD_SURFACE} min-h-0 w-[400px] shrink-0 overflow-auto p-3 transition-shadow`}
       style={{
-        borderColor: token.colorBorderSecondary,
-        backgroundColor:
-          isOver && dragActiveId != null ? token.colorPrimaryBg : undefined,
+        maxHeight: ROW_MAX_HEIGHT,
+        boxShadow: rootHighlighted
+          ? `inset 0 0 0 1px ${token.colorPrimary}`
+          : undefined,
       }}
     >
       {isLoading ? (
@@ -269,40 +292,35 @@ export default function GroupList({
 
   const detailPane = selectedGroup ? (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-3">
-        <h3 className="m-0 text-lg font-semibold">
+      <div className="flex items-center gap-2">
+        <Title level={5} className="!m-0">
           {selectedGroup.group_name}
-        </h3>
-        <Tag>
+        </Title>
+        <Tag color="geekblue">
           {t("tenantResources.groups.levelTag", {
             level: getGroupLevel(selectedGroup, byId),
           })}
         </Tag>
       </div>
-      <div
-        className="mt-2 mb-3 flex flex-wrap gap-x-6 gap-y-1 text-xs"
-        style={{ color: "var(--color-text-secondary)" }}
-      >
-        <span>
+      <div className="mt-2 mb-3 flex flex-wrap gap-x-6 gap-y-1 text-xs">
+        <Text type="secondary">
           {t("tenantResources.groups.locationLabel")}:{" "}
-          <b className="font-normal" style={{ color: token.colorText }}>
-            {getFullNamePath(selectedGroup, byId)}
-          </b>
-        </span>
-        <span>
+          <Text>{getFullNamePath(selectedGroup, byId)}</Text>
+        </Text>
+        <Text type="secondary">
           {t("tenantResources.groups.directMembersLabel")}:{" "}
-          <b className="font-normal" style={{ color: token.colorText }}>
+          <Text>
             {t("tenantResources.groups.memberCount", {
               count: selectedGroup.user_count ?? 0,
             })}
-          </b>
-        </span>
-        <span>
+          </Text>
+        </Text>
+        <Text type="secondary">
           {t("tenantResources.groups.childGroupsLabel")}:{" "}
-          <b className="font-normal" style={{ color: token.colorText }}>
+          <Text>
             {t("tenantResources.groups.childCount", { count: childCount })}
-          </b>
-        </span>
+          </Text>
+        </Text>
       </div>
       <Tabs
         activeKey={detailTab}
@@ -339,14 +357,14 @@ export default function GroupList({
   );
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden">
-      <div className="mb-4 flex flex-shrink-0 items-center gap-3">
+    <div className="flex w-full flex-col">
+      <div className="mb-4 flex flex-shrink-0 items-center justify-between gap-3">
         <Input.Search
           allowClear
           value={keyword}
           onChange={(event) => setKeyword(event.target.value)}
           placeholder={t("tenantResources.groups.searchPlaceholder")}
-          className="flex-1"
+          className="w-56"
         />
         {canManage && (
           <Button
@@ -359,7 +377,10 @@ export default function GroupList({
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1 gap-6">
+      <div
+        className="flex min-h-0 flex-1 gap-6"
+        style={{ maxHeight: ROW_MAX_HEIGHT }}
+      >
         <DndContext
           sensors={sensors}
           collisionDetection={collisionDetection}
@@ -388,18 +409,24 @@ export default function GroupList({
           <DragOverlay>
             {dragActiveId != null && (
               <div
-                className="rounded px-3 py-1 text-sm shadow"
-                style={{ backgroundColor: token.colorBgElevated }}
+                className="flex max-w-[280px] items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm shadow-lg dark:border-gray-700 dark:bg-gray-800"
+                style={{ borderColor: token.colorPrimaryBorder }}
               >
-                {byId.get(dragActiveId)?.group_name}
+                <Folder
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: token.colorPrimary }}
+                />
+                <span className="truncate">
+                  {byId.get(dragActiveId)?.group_name}
+                </span>
               </div>
             )}
           </DragOverlay>
         </DndContext>
 
         <div
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto rounded-lg border p-5"
-          style={{ borderColor: token.colorBorderSecondary }}
+          className={`${CARD_SURFACE} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-4`}
+          style={{ maxHeight: ROW_MAX_HEIGHT }}
         >
           {isLoading ? (
             <div className="flex h-40 items-center justify-center">

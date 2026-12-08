@@ -4,8 +4,16 @@
 
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Button, theme } from "antd";
+import { Button, Tooltip, theme } from "antd";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
+import {
+  ArrowRightLeft,
+  Edit,
+  Folder,
+  FolderPlus,
+  Trash2,
+  Users,
+} from "lucide-react";
 import type { Group } from "@/services/groupService";
 
 interface GroupTreeNodeTitleProps {
@@ -45,9 +53,11 @@ function HighlightedName({ name, keyword }: { name: string; keyword: string }) {
 }
 
 /**
- * Tree node title: name + direct member count; hover/selection reveals the
- * four management actions. Each node is both a drag source and a drop target
- * (drop = move under this group); management is hidden for non-managers.
+ * Tree node title: folder icon + name + direct member count; hover/selection
+ * reveals the four management actions as icon buttons (the icon-button plus
+ * tooltip pattern used by the user table). Each node is both a drag source and
+ * a drop target (drop = move under this group); management is hidden for
+ * non-managers.
  */
 export default function GroupTreeNodeTitle({
   group,
@@ -79,19 +89,31 @@ export default function GroupTreeNodeTitle({
   };
 
   const dropHighlighted = isOver && dragActiveId !== group.group_id;
-  const action = (label: string, onClick: () => void, danger = false) => (
-    <Button
-      type="link"
-      size="small"
-      danger={danger}
-      style={{ padding: 0 }}
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick();
-      }}
-    >
-      {label}
-    </Button>
+  // Pressing an action button must not arm a drag gesture; only the row does.
+  const stopDragActivation = (event: React.PointerEvent) => {
+    event.stopPropagation();
+  };
+  const action = (
+    label: string,
+    icon: React.ReactNode,
+    onClick: () => void,
+    danger = false
+  ) => (
+    <Tooltip key={label} title={label}>
+      <Button
+        type="text"
+        size="small"
+        danger={danger}
+        aria-label={label}
+        icon={icon}
+        className="!h-6 !w-6 !p-0"
+        onPointerDown={stopDragActivation}
+        onClick={(event) => {
+          event.stopPropagation();
+          onClick();
+        }}
+      />
+    </Tooltip>
   );
 
   return (
@@ -99,33 +121,60 @@ export default function GroupTreeNodeTitle({
       ref={setRefs}
       {...attributes}
       {...listeners}
-      className="group flex w-full items-center gap-2 rounded px-1"
+      className={`group flex w-full items-center gap-2 rounded px-1 transition-colors ${
+        canManage ? "cursor-grab active:cursor-grabbing" : ""
+      }`}
       style={{
         // The DragOverlay chip follows the pointer; the source only dims.
         opacity: isDragging ? 0.4 : undefined,
         backgroundColor: dropHighlighted ? token.colorPrimaryBg : undefined,
-        cursor: canManage ? "grab" : undefined,
+        // Inset ring instead of a border so the drop hint never shifts layout.
+        boxShadow: dropHighlighted
+          ? `inset 0 0 0 1px ${token.colorPrimary}`
+          : undefined,
       }}
     >
+      <Folder
+        className="h-4 w-4 shrink-0"
+        style={{ color: token.colorTextTertiary }}
+      />
       <span className="flex-1 truncate">
         <HighlightedName name={group.group_name} keyword={keyword} />
       </span>
       <span
-        className={`text-xs ${selected ? "hidden" : "group-hover:hidden"}`}
+        className={`flex shrink-0 items-center gap-1 text-xs ${
+          selected ? "hidden" : "group-hover:hidden"
+        }`}
         style={{ color: token.colorTextTertiary }}
       >
+        <Users className="h-3 w-3" />
         {group.user_count ?? 0}
       </span>
       {canManage && (
         <span
-          className={`items-center gap-2 ${selected ? "flex" : "hidden group-hover:flex"}`}
+          className={`shrink-0 items-center gap-0.5 ${
+            selected ? "flex" : "hidden group-hover:flex"
+          }`}
         >
-          {action(t("tenantResources.groups.createChild"), () =>
-            onCreateChild(group)
+          {action(
+            t("tenantResources.groups.createChild"),
+            <FolderPlus className="h-4 w-4" />,
+            () => onCreateChild(group)
           )}
-          {action(t("common.edit"), () => onEdit(group))}
-          {action(t("tenantResources.groups.move"), () => onMove(group))}
-          {action(t("common.delete"), () => onDelete(group), true)}
+          {action(t("common.edit"), <Edit className="h-4 w-4" />, () =>
+            onEdit(group)
+          )}
+          {action(
+            t("tenantResources.groups.move"),
+            <ArrowRightLeft className="h-4 w-4" />,
+            () => onMove(group)
+          )}
+          {action(
+            t("common.delete"),
+            <Trash2 className="h-4 w-4" />,
+            () => onDelete(group),
+            true
+          )}
         </span>
       )}
     </div>

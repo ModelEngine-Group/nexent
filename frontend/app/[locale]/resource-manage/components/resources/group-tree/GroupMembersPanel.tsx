@@ -5,10 +5,21 @@
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Modal, Select, Table, Tag, message } from "antd";
+import {
+  Alert,
+  Button,
+  Modal,
+  Select,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+  message,
+} from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Plus } from "lucide-react";
+import { Plus, UserMinus } from "lucide-react";
 import { UserIdentity } from "@/components/auth/UserIdentity";
+import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useUserList } from "@/hooks/user/useUserList";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
@@ -30,6 +41,8 @@ interface GroupMembersPanelProps {
   /** Notify the owner to refresh tree counts and user rows after a change. */
   onChanged: () => void;
 }
+
+const { Text } = Typography;
 
 /**
  * Direct-membership tab of the group detail pane: lists users who directly
@@ -125,7 +138,7 @@ export default function GroupMembersPanel({
   const columns: ColumnsType<User> = useMemo(
     () => [
       {
-        title: t("common.email"),
+        title: <UserIdentityLabel emailLabelKey="common.email" />,
         dataIndex: "username",
         key: "username",
         render: (value: string) => value || "-",
@@ -160,16 +173,18 @@ export default function GroupMembersPanel({
               title: t("common.actions"),
               key: "actions",
               width: 70,
+              align: "right" as const,
               render: (_: unknown, record: User) => (
-                <Button
-                  type="link"
-                  size="small"
-                  danger
-                  style={{ padding: 0 }}
-                  onClick={() => handleRemove(record)}
-                >
-                  {t("tenantResources.groups.removeMember")}
-                </Button>
+                <Tooltip title={t("tenantResources.groups.removeMember")}>
+                  <Button
+                    type="text"
+                    size="small"
+                    danger
+                    aria-label={t("tenantResources.groups.removeMember")}
+                    icon={<UserMinus className="h-4 w-4" />}
+                    onClick={() => handleRemove(record)}
+                  />
+                </Tooltip>
               ),
             } as ColumnsType<User>[number],
           ]
@@ -184,6 +199,7 @@ export default function GroupMembersPanel({
       {canManage && (
         <div className="flex justify-end">
           <Button
+            type="primary"
             icon={<Plus className="h-4 w-4" />}
             onClick={() => {
               setSelectedUserIds([]);
@@ -210,9 +226,9 @@ export default function GroupMembersPanel({
         pagination={false}
         locale={{ emptyText: t("tenantResources.groups.noMembers") }}
       />
-      <div className="text-xs" style={{ color: "var(--color-text-secondary)" }}>
+      <Text type="secondary" className="text-xs">
         {t("tenantResources.groups.memberNote", { name: group.group_name })}
-      </div>
+      </Text>
 
       <Modal
         title={t("tenantResources.groups.addMember")}

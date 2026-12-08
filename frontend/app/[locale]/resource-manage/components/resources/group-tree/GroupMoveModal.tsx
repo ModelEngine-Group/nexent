@@ -4,7 +4,7 @@
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Modal, message } from "antd";
+import { Alert, Modal, Typography, message } from "antd";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { getDescendantIds } from "@/hooks/group/groupDisplay";
 import { moveGroup, type Group } from "@/services/groupService";
@@ -15,6 +15,8 @@ interface GroupMoveModalProps {
   onClose: () => void;
   onMoved: (groupId: number) => void;
 }
+
+const { Text } = Typography;
 
 /**
  * Move dialog with a single-select group tree. The moving group, its whole
@@ -87,12 +89,9 @@ export default function GroupMoveModal({
       width={560}
       destroyOnHidden
     >
-      <div
-        className="mb-3 text-xs"
-        style={{ color: "var(--color-text-secondary)" }}
-      >
+      <Text type="secondary" className="mb-3 block text-xs">
         {t("tenantResources.groups.moveHint")}
-      </div>
+      </Text>
       <GroupTreeSelect
         groups={groups}
         value={newParentId}

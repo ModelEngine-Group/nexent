@@ -4,9 +4,20 @@
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Drawer, Form, Input, Steps, Table, Tag, message } from "antd";
+import {
+  Button,
+  Drawer,
+  Form,
+  Input,
+  Steps,
+  Table,
+  Tag,
+  Typography,
+  message,
+} from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { UserIdentity } from "@/components/auth/UserIdentity";
+import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
 import { useUserList } from "@/hooks/user/useUserList";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { getRoleColor } from "@/lib/auth";
@@ -20,6 +31,8 @@ import type { User } from "@/services/userService";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 
 const BIND_USERS_PAGE_SIZE = 10;
+
+const { Text } = Typography;
 
 interface GroupCreateDrawerProps {
   open: boolean;
@@ -116,7 +129,7 @@ export default function GroupCreateDrawer({
   const userColumns: ColumnsType<User> = useMemo(
     () => [
       {
-        title: t("common.email"),
+        title: <UserIdentityLabel emailLabelKey="common.email" />,
         dataIndex: "username",
         key: "username",
         render: (value: string) => value || "-",
@@ -154,7 +167,7 @@ export default function GroupCreateDrawer({
       title={t("tenantResources.groups.createGroup")}
       open={open}
       onClose={onClose}
-      width="78%"
+      size="min(760px, 100vw)"
       destroyOnHidden
       footer={
         <div className="flex justify-end gap-2">
@@ -178,6 +191,7 @@ export default function GroupCreateDrawer({
     >
       <Steps
         current={step}
+        size="small"
         className="mb-6"
         items={[
           { title: t("tenantResources.groups.createGroup") },
@@ -223,22 +237,16 @@ export default function GroupCreateDrawer({
       <div hidden={step !== 1}>
         <div className="mb-1 font-medium">
           {t("tenantResources.groups.stepBindUsers")}
-          <span
-            className="ml-1 text-xs font-normal"
-            style={{ color: "var(--color-text-secondary)" }}
-          >
+          <Text type="secondary" className="ml-1 text-xs">
             {t("tenantResources.groups.optionalSuffix")}
-          </span>
+          </Text>
         </div>
-        <div
-          className="mb-3 text-xs"
-          style={{ color: "var(--color-text-secondary)" }}
-        >
+        <Text type="secondary" className="mb-3 block text-xs">
           {t("tenantResources.groups.bindUsersHint")}
-        </div>
+        </Text>
         <Input.Search
           allowClear
-          className="mb-3 w-90"
+          className="mb-3 w-56"
           placeholder={t("tenantResources.groups.searchEmailOrName")}
           value={userSearch}
           onChange={(event) => {
