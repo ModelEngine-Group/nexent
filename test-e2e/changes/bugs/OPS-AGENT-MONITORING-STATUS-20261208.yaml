@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-AGENT-MONITORING-STATUS-20261208
+  change_type: bugfix
+  bug_id: OPS-AGENT-MONITORING-STATUS-20261208
+  title: Restore Agent monitoring statuses and readable detail metrics
+  description: Resolve current published Agent availability from the existing authorized tenant directory and format Agent and Model detail metrics consistently.
+  observed_behavior: Agent status cells always displayed a missing-value placeholder. Detail metrics used unsuitable rounding and long Token values crowded the tables.
+  expected_behavior: Deleted and unpublished Agents have explicit labels. Current published Agents show known availability; historical, missing, unauthorized and failed lookups retain the missing-value placeholder. Detail numbers use up to two decimal places and compact Token values retain exact hover text.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Component tests omitted current availability lookup results, failed and historical status fallback, and exact Token hover values in detail tables.
+  feature_contract_changed: false
+  affected_features:
+    existing: [OPS-MONITORING-UI]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - frontend/tests/component/agentMonitoringDeleted.test.tsx
+    - frontend/tests/component/modelMonitoring.test.tsx
+    - frontend/tests/component/agentMonitoring.test.tsx
+    behaviors:
+    - Resolve available and unavailable published Agents by tenant-qualified identity.
+    - Keep deleted, unpublished, historical and failed lookup states distinct.
+    - Preserve zero, missing values, small positive rates and exact large integer Token values.
+    reason: These are frontend lookup and presentation regressions with controlled API boundaries. Python behavior is unchanged, so Python UT is not applicable. Existing component suites cover the affected behavior without duplicating their assertions in a new formal D1.
+  notes: The existing monitoring UI SPEC and OPS-MONITORING-UI-D4-001 own dashboard filtering and drilldown. Their contracts and scripts are unchanged; no new API, deployment or model-execution boundary is introduced. Formal D4 was assessed but not executed in this PR preparation; component results and the user's local Docker verification are separate evidence and do not claim a formal D4 pass.

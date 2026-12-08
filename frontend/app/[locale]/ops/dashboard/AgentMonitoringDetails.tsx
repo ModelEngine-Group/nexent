@@ -1,9 +1,10 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Empty, Pagination, Table, Tooltip } from "antd";
 import type { TableProps } from "antd";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { fetchAgentList } from "@/services/agentConfigService";
 import { getAgentMonitoringList } from "@/services/agentMonitoringService";
 import type {
   AgentListRequest,
@@ -11,10 +12,12 @@ import type {
   AgentMonitoringRow,
 } from "@/types/agentMonitoring";
 import type { OperationsResource } from "@/types/operations";
+import { getAgentSuccessRate } from "./agentMonitoringValues";
 import {
-  formatAgentMetric,
-  getAgentSuccessRate,
-} from "./agentMonitoringValues";
+  formatMonitoringTableNumber,
+  formatMonitoringTableRate,
+  MonitoringTokenCell,
+} from "./components/shared/monitoringTableValues";
 import type { useAgentMonitoring } from "./useAgentMonitoring";
 import { resourceKey } from "./useMonitoringDirectories";
 import { MonitoringColumnSearch } from "./components/shared/MonitoringColumnSearch";
@@ -34,6 +37,7 @@ export function AgentMonitoringDetails({
   hasRange,
   selectedResource,
   inventory,
+  canReadInventory,
   canViewStatistics,
   onViewStatistics,
 }: {
@@ -42,6 +46,7 @@ export function AgentMonitoringDetails({
   hasRange: boolean;
   selectedResource: string;
   inventory: OperationsResource[] | undefined;
+  canReadInventory: boolean;
   canViewStatistics: (key: string) => boolean;
   onViewStatistics: (key: string) => void;
 }) {
@@ -64,6 +69,48 @@ export function AgentMonitoringDetails({
     placeholderData: keepPreviousData,
   });
   const response = details.isPlaceholderData ? undefined : details.data;
+  const statusTenants = canReadInventory
+    ? Array.from(
+        new Set(
+          response?.data.items
+            .filter(
+              (row) =>
+                row.is_current &&
+                !row.agent_deleted &&
+                row.current_version_no != null
+            )
+            .map((row) => row.tenant_id)
+        )
+      )
+    : [];
+  const availabilityQueries = useQueries({
+    queries: statusTenants.map((tenantId) => ({
+      queryKey: [...queryKey, "availability", tenantId],
+      queryFn: async () => {
+        const result = await fetchAgentList(tenantId);
+        if (!result.success) throw new Error(result.message);
+        return result.data;
+      },
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+  const availabilityByAgent = new Map<string, boolean>();
+  statusTenants.forEach((tenantId, index) => {
+    const lookup = availabilityQueries[index];
+    if (!lookup.isSuccess) return;
+    for (const agent of lookup.data) {
+      if (
+        agent.is_published === true &&
+        typeof agent.is_available === "boolean"
+      ) {
+        availabilityByAgent.set(
+          resourceKey(tenantId, agent.id),
+          agent.is_available
+        );
+      }
+    }
+  });
   const total = response?.data.total;
   const lastPage = Math.max(1, Math.ceil((total ?? 0) / list.pageSize));
   if (listScope === scope && response && list.page > lastPage) {
@@ -73,7 +120,7 @@ export function AgentMonitoringDetails({
   const label = (key: string) => t(`ops.monitoring.agent.details.${key}`);
   const loading = scopeLoading || (selection !== null && details.isPending);
   const number = (value: number | null | undefined) =>
-    formatAgentMetric(value ?? null, "execution_count", i18n.language);
+    formatMonitoringTableNumber(value, i18n.language);
   const modelNames = new Map(
     inventory
       ?.filter((item) => item.kind === "model")
@@ -150,7 +197,24 @@ export function AgentMonitoringDetails({
     {
       title: label("status"),
       key: "status",
-      render: () => <span title={label("statusMissing")}>—</span>,
+      render: (_, row) => {
+        if (row.agent_deleted) return label("statusDeleted");
+        if (!row.is_current || row.current_version_no === undefined) {
+          return <span title={label("statusMissing")}>—</span>;
+        }
+        if (row.current_version_no === null) return label("statusUnpublished");
+        const available = availabilityByAgent.get(
+          resourceKey(row.tenant_id, String(row.agent_id))
+        );
+        if (available === undefined) {
+          return <span title={label("statusMissing")}>—</span>;
+        }
+        return t(
+          available
+            ? "mcpConfig.status.available"
+            : "mcpConfig.status.unavailable"
+        );
+      },
     },
     {
       ...sortColumn("execution_count", t("ops.monitoring.agent.execution")),
@@ -159,13 +223,11 @@ export function AgentMonitoringDetails({
     {
       ...sortColumn("total_tokens", t("ops.monitoring.agent.tokenCard")),
       render: (_, row) => (
-        <span className={styles.tokenValue}>
-          {formatAgentMetric(
-            row.tokens.total_tokens?.value ?? null,
-            "total_tokens",
-            i18n.language
-          )}
-        </span>
+        <MonitoringTokenCell
+          className={styles.tokenValue}
+          value={row.tokens?.total_tokens?.value}
+          language={i18n.language}
+        />
       ),
     },
     {
@@ -179,9 +241,8 @@ export function AgentMonitoringDetails({
     {
       ...sortColumn("success_rate", t("ops.monitoring.agent.successCard")),
       render: (_, row) =>
-        formatAgentMetric(
+        formatMonitoringTableRate(
           row.metrics ? getAgentSuccessRate(row.metrics) : null,
-          "success_rate",
           i18n.language
         ),
     },

@@ -73,6 +73,8 @@ export interface AgentMonitoringRow {
   display_name?: string | null;
   model_ids?: number[] | null;
   is_current: boolean;
+  /** Current published version. Null means the current Agent has no published version. */
+  current_version_no?: number | null;
   /** True when the Agent was soft-deleted; historical metrics keep its name. */
   agent_deleted?: boolean;
   metrics:
