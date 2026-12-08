@@ -11,6 +11,7 @@ import pytest
 from contracts.errors.exceptions import AgentDraftEditError, UnauthorizedError
 from management.services.agent.nl2agent import Nl2AgentResourceError
 from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from infrastructure import nl2agent_resource_flow as shared_flow
 from tool_collection.mcp import nl2agent_resource_tools as tools
 
 
@@ -153,12 +154,12 @@ async def test_verify_reports_all_missing_candidates_for_the_active_batch(mocker
                    "verification_policy": "all_qualified"},
         },
     }
-    mocker.patch.object(tools.flow, "read_resource_state", return_value=state)
+    mocker.patch.object(shared_flow, "read_resource_state", return_value=state)
     authorize = mocker.patch.object(
-        tools.flow, "_authorized_batch_result",
-        return_value=tools.flow._batch_result(state), side_effect=None if authorized else PermissionError(),
+        shared_flow, "_authorized_batch_result",
+        return_value=shared_flow._batch_result(state), side_effect=None if authorized else PermissionError(),
     )
-    save = mocker.patch.object(tools.flow, "update_resource_state")
+    save = mocker.patch.object(shared_flow, "update_resource_state")
     result = await tools.verify_requirements("second", [
         {"requirement_id": "r2", "accepted": ["tool:7"],
          "assessments": [{"candidate_ref": "tool:7", "satisfies": True, "reason": "Searches references."}]},
@@ -187,15 +188,15 @@ async def test_early_resource_card_returns_only_the_authorized_pending_batch(moc
     batch = {"id": "second-batch", "requirements": ["r1"]}
     candidate = {"candidate_ref": "tool:1"}
     state = {"run_id": "run", "conversation_id": "7", "batch": batch, "requirements": {"r1": {}}}
-    mocker.patch.object(tools.flow, "read_resource_state", return_value=state)
+    mocker.patch.object(shared_flow, "read_resource_state", return_value=state)
     authorize = mocker.patch.object(
-        tools.flow, "_authorized_batch_result", new=AsyncMock(
+        shared_flow, "_authorized_batch_result", new=AsyncMock(
             return_value={"status": "success", "verification_batch_id": batch["id"],
                           "requirements": [{"requirement_id": "r1", "installed_candidates": [candidate]}]},
             side_effect=None if authorized else PermissionError(),
         ),
     )
-    save = mocker.patch.object(tools.flow, "update_resource_state")
+    save = mocker.patch.object(shared_flow, "update_resource_state")
     result = await tools.show_resource_card()
     content = json.loads(result.content[0].text)
     assert not result.meta

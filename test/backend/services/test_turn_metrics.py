@@ -2,7 +2,7 @@
 
 import pytest
 
-from management.db.conversation.turn_metrics import confirm_turn_metrics
+from infrastructure.rdb.conversation_turn_metrics import confirm_turn_metrics
 
 
 @pytest.fixture

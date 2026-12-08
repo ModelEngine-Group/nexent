@@ -114,6 +114,7 @@ async def test_semantic_events_retain_attempt_and_invocation_metadata(collect):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failed", ["<ski", "<skill>\nFAILED<fi", '<file path="bad.py">\nBAD</fi'])
 async def test_rollback_discards_failed_partial_tags_before_retry(collect, failed):
+    # Interrupt the first attempt at different tag boundaries, then retry with a complete answer.
     events = await collect([
         control("begin"), answer(failed, attempt_id="a1"), control("rollback"),
         control("begin", "a2"), answer(WIRE, attempt_id="a2"),
@@ -124,6 +125,7 @@ async def test_rollback_discards_failed_partial_tags_before_retry(collect, faile
     assert_skill_metadata(accepted)
     assert content(accepted, "skill_body") == SKILL
     assert content(accepted, "file_content") == 'print("ok")\n'
+    # Confirm the replacement artifacts and rule out any content from the failed attempt.
     assert "FAILED" not in content(accepted, "skill_body")
     assert not any(item.get("path") == "bad.py" for item in accepted)
     assert not any(item.get("content") in {"<ski", "<fi", "</fi"} for item in events)
@@ -175,6 +177,7 @@ async def test_real_observer_envelope_deltas_and_retry_reach_skill_files(collect
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [1, 64, len(WIRE)])
 async def test_explicit_reasoning_tag_examples_never_write_skill_files(collect, size):
+    # Embed the full protocol in reasoning, across chunk sizes that split tag boundaries.
     reasoning = f"Example only:\n<final_answer>\n{WIRE}</final_answer>\nUse this structure."
     events = await collect([
         control("begin"),
@@ -185,6 +188,7 @@ async def test_explicit_reasoning_tag_examples_never_write_skill_files(collect, 
         answer("<ski", attempt_id="a1"), answer(WIRE[4:], attempt_id="a1"),
         control("commit"), answer("", "complete"),
     ])
+    # Preserve reasoning verbatim while producing artifacts only from the final answer.
     assert content(events, "model_output_deep_thinking") == reasoning
     assert_skill_metadata(events)
     assert content(events, "skill_body") == SKILL

@@ -35,6 +35,7 @@ class CompatibilityConversationRun(CompatibilityRun):
     claimed_run_id: str | None = Field(default=None, pattern=RUN_ID_PATTERN)
     user_message: Literal["new", "saved"] = "new"
     invocation: Literal["northbound"] | None = None
+    metrics_started_ns: PositiveInt | None = None
 
     @model_serializer(mode="wrap")
     def omit_unused_handoff_fields(self, serialize):
@@ -45,6 +46,8 @@ class CompatibilityConversationRun(CompatibilityRun):
             payload.pop("user_message", None)
         if self.invocation is None:
             payload.pop("invocation", None)
+        if self.metrics_started_ns is None:
+            payload.pop("metrics_started_ns", None)
         return payload
 
 
@@ -53,6 +56,15 @@ class CompatibilityStop(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     conversation_id: PositiveInt
+
+
+class CreatorRunStop(CompatibilityStop):
+    generation: str | None = Field(default=None, pattern=RUN_ID_PATTERN)
+
+
+class CreatorRunStopResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    cancellation_requested: bool | None
 
 
 class BackgroundAgentResult(BaseModel):
@@ -76,6 +88,7 @@ class EvaluationAgentRun(BaseModel):
 class AgentOperation(str, Enum):
     RUN = NAMESPACE + "v1/agent/run"
     RUN_EPHEMERAL = NAMESPACE + "v1/agent/run-ephemeral"
+    APPLY_CREATOR_PROMPT = NAMESPACE + "v1/creator/apply-prompt"
     EVALUATION_CASE = NAMESPACE + "v1/agent/evaluation-case"
     RESUME = NAMESPACE + "v1/agent/resume"
     ACKNOWLEDGE_PROJECTION = NAMESPACE + "v1/agent/acknowledge-projection"
@@ -707,6 +720,24 @@ class PreparedAgentRun(AgentRunSpec, PreparedConversationScope):
     """Execute an authorized snapshot for an existing conversation."""
 
 
+class PreparedConversationIngress(RunSpecModel):
+    """Authorized input and response metadata for a Runtime conversation entrypoint."""
+
+    snapshot: PreparedAgentRun
+    created: bool
+    opening_events: list[dict[str, JsonValue]]
+    workbench_version: PositiveInt | None = None
+    source_user_message_id: PositiveInt | None = None
+    source_user_message_index: int | None = Field(default=None, ge=0)
+
+
+class CursorlessConversationResume(RunSpecModel):
+    kind: Literal["empty", "settled", "pending", "prepared", "legacy", "fallback"]
+    status: str | None = None
+    cursor: AgentResume | None = None
+    last_unit: int | None = None
+
+
 class PreparedEphemeralRun(AgentRunSpec):
     """Execute a request-owned snapshot without creating a conversation."""
 
@@ -714,17 +745,20 @@ class PreparedEphemeralRun(AgentRunSpec):
     runtime_metadata: dict[str, JsonValue] = Field(default_factory=dict)
     debug: Literal[True] | None = None
     native_knowledge: Literal[True] | None = None
+    workbench_debug: Literal[True] | None = None
 
     @model_validator(mode="after")
     def validate_ephemeral_scope(self):
         if self.native_knowledge is True and self.debug is not True:
             raise ValueError("Scoped ephemeral knowledge is supported only for debug runs")
+        if self.workbench_debug and (not self.debug or self.resource.origin != "SYSTEM" or self.native_knowledge):
+            raise ValueError("Workbench debug requires a system root and Workbench knowledge scope")
         return self
 
     @model_serializer(mode="wrap")
     def serialize_optional_scope(self, handler):
         data = handler(self)
-        for name in ("debug", "native_knowledge"):
+        for name in ("debug", "native_knowledge", "workbench_debug"):
             if data.get(name) is None:
                 data.pop(name, None)
         return data
@@ -733,6 +767,13 @@ class PreparedEphemeralRun(AgentRunSpec):
     @classmethod
     def validate_metadata(cls, value):
         return validate_runtime_metadata(value)
+
+
+class DebugConversationIngress(RunSpecModel):
+    snapshot: PreparedEphemeralRun
+    opening_events: list[dict[str, JsonValue]]
+    grant: "WorkbenchDebugSkillLookup | None" = None
+    preserve_image_grant: bool = False
 
 
 class SkillCreatorDraft(RunSpecModel):
@@ -906,6 +947,28 @@ class ManagementOperation(str, Enum):
     NL2AGENT_TOOL = NAMESPACE + "v1/agent/nl2agent/tool"
     WORKBENCH_SKILL_MOUNTS = NAMESPACE + "v1/agent/workbench-skill-mounts"
     WORKBENCH_DEBUG_SKILL_MOUNTS = NAMESPACE + "v1/agent/workbench-debug-skill-mounts"
+    CREATOR_RUN_STOP = NAMESPACE + "v1/agent/creator/stop"
+    PREPARE_CONVERSATION = NAMESPACE + "v1/conversation/prepare"
+    CONFIRM_CONVERSATION = NAMESPACE + "v1/conversation/confirm"
+    PROJECT_CONVERSATION = NAMESPACE + "v1/conversation/project"
+    RESOLVE_CURSORLESS_CONVERSATION = NAMESPACE + "v1/conversation/resolve-cursorless"
+    REJECT_CONVERSATION = NAMESPACE + "v1/conversation/reject"
+    PREPARE_DEBUG_CONVERSATION = NAMESPACE + "v1/conversation/prepare-debug"
+    RELEASE_DEBUG_CONVERSATION = NAMESPACE + "v1/conversation/release-debug"
+    PREPARE_NORTHBOUND_CHAT = NAMESPACE + "v1/northbound/chat/prepare"
+    NORTHBOUND_CHAT_RATE = NAMESPACE + "v1/northbound/chat/authorize-replay"
+    NORTHBOUND_CHAT_AUDIT = NAMESPACE + "v1/northbound/chat/audit"
+    LOOKUP_NORTHBOUND_STOP = NAMESPACE + "v1/northbound/chat/lookup-stop"
+    RECONCILE_NORTHBOUND_STOP = NAMESPACE + "v1/northbound/chat/reconcile-stop"
+    PREPARE_NORTHBOUND_A2A = NAMESPACE + "v1/northbound/a2a/prepare"
+    GET_NORTHBOUND_A2A_TASK = NAMESPACE + "v1/northbound/a2a/task"
+    PROJECT_NORTHBOUND_A2A = NAMESPACE + "v1/northbound/a2a/project"
+    PREPARE_EVALUATION_TRIAL = NAMESPACE + "v1/evaluation/trial/prepare"
+    SCORE_EVALUATION_TRIAL = NAMESPACE + "v1/evaluation/trial/score"
+    CANCEL_AUTOMATION_RUN = NAMESPACE + "v1/automation/cancel-manual-run"
+    PREPARE_AUTOMATION_RUN = NAMESPACE + "v1/automation/prepare-manual-run"
+    COMPLETE_AUTOMATION_RUN = NAMESPACE + "v1/automation/complete-manual-run"
+    PREPARE_CREATOR_RUN = NAMESPACE + "v1/creator/project-runtime-run"
 
 
 MANAGEMENT_OPERATION_PATHS = frozenset(operation.value for operation in ManagementOperation)

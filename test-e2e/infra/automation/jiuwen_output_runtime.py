@@ -93,13 +93,25 @@ async def persist_output(monkeypatch, info, output, *, metrics_run_id=None):
         if metrics_run_id is not None:
             import time
 
-            from management.db.conversation.turn_metrics import finalize_turn_metrics
+            from infrastructure.agentos_identity import ServicePrincipal
+            from runtime.agentos import conversation_projection
 
             turn = SimpleNamespace(reference=reference, assistant_message_id=projected.assistant_message_id,
-                                   user_id="owner", metrics_started_ns=time.time_ns() - 2_400_000_000)
-            metrics = finalize_turn_metrics(turn)
-            assert metrics is not None
-            return {"assistant_message_id": projected.assistant_message_id, "turn_metrics": metrics}
+                                   user_id="owner", tenant_id="spike-tenant", message_source=MessageSource.CHAT,
+                                   message_index=1, metrics_started_ns=time.time_ns() - 2_400_000_000)
+
+            async def projection_io(_task, function, *args, **kwargs):
+                if function is conversation_projection.store.read_prepared_turn:
+                    return turn
+                if function is not conversation_projection.store.close_turn:
+                    return function(*args, **kwargs)
+
+            async def acknowledge(*_args):
+                pass
+
+            monkeypatch.setattr(conversation_projection, "_io", projection_io)
+            monkeypatch.setattr(conversation_projection, "acknowledge_projection", acknowledge)
+            return await conversation_projection.project_conversation(reference, ServicePrincipal("owner", "spike-tenant"))
         return True
 
     async def public_wire():

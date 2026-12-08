@@ -9,6 +9,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from starlette.responses import Response
+from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 
 from contracts.agent import AgentRequest
 from contracts.agentos import (
@@ -107,6 +108,9 @@ async def run_conversation(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except RunModelControlsError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
+    except ProviderCapabilityUnknown as exc:
+        error = RunModelControlsError("model_capacity_not_configured")
+        raise HTTPException(status_code=error.status_code, detail=error.to_detail()) from exc
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeServiceTimeoutError as exc:

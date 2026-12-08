@@ -15,6 +15,7 @@ from contracts.nl2agent_resources import (
     ResourceLinkRequest,
 )
 from nexent.core import concurrency
+from infrastructure import nl2agent_resource_flow as shared_flow
 from services import nl2agent_resource_flow as flow
 from services.nl2agent_state_service import ResourceScope, ResourceStateError
 
@@ -27,8 +28,8 @@ def boundary(mocker):
              "requirements": {"r1": {"query": "Weather"}}}
     candidate = {"candidate_ref": "tenant_skill_repository:3", "resource_type": "skill",
                  "source": "TENANT_SKILL_REPOSITORY", "name": "Weather"}
-    mocker.patch.object(flow, "read_resource_state", new=AsyncMock(side_effect=lambda _: deepcopy(state)))
-    mocker.patch.object(flow, "coverage_rows", side_effect=lambda _: [{
+    mocker.patch.object(shared_flow, "read_resource_state", new=AsyncMock(side_effect=lambda _: deepcopy(state)))
+    mocker.patch.object(shared_flow, "coverage_rows", side_effect=lambda _: [{
         "requirement_id": "r1", "installable_resources": [candidate],
     }])
     catalog = mocker.patch.object(flow.legacy, "_load_installed_resource_catalog", new=AsyncMock(return_value=[
@@ -47,7 +48,7 @@ def boundary(mocker):
         state.update(next_state)
         return deepcopy(state)
 
-    write = mocker.patch.object(flow, "update_resource_state", new=AsyncMock(side_effect=update))
+    write = mocker.patch.object(shared_flow, "update_resource_state", new=AsyncMock(side_effect=update))
     return scope, state, candidate, catalog, lookup, write
 
 

@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from contracts.agentos import ChatMessage, EvaluationAgentRun
+from contracts.agentos import ChatMessage, EvaluationAgentResult, EvaluationAgentRun
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
 from contracts.evaluation import EvalCaseStatus, EvalPassStatus, EvalRunStatus
@@ -22,6 +22,7 @@ from infrastructure.rdb.client import get_db_session
 from management.db.models import ModelRecord
 from management.db.evaluation.sets import get_evaluation_set_cases_all, materialize_virtual_evaluation_set_for_run
 from management.db.evaluation.evaluator import get_evaluator
+from infrastructure.evaluation_scoring import EMPTY_ANSWER_REASON as _EMPTY_ANSWER_REASON
 from management.services.evaluation.common import logger
 from management.services.evaluation.dispatch import EvaluationSubmissionError
 from management.clients.model import invoke_chat_messages, invoke_chat_prompt_in_worker
@@ -29,7 +30,6 @@ from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 from nexent.core.concurrency import run_blocking
 
 # Reason recorded for every evaluator when the agent produced no final answer.
-_EMPTY_ANSWER_REASON = "Agent produced no final answer (no final_answer events in run)"
 
 
 def _is_llm_related_error(exc: Exception) -> bool:
@@ -676,6 +676,7 @@ async def _evaluate_query(
     history: list[dict[str, Any]] | None = None,
     expected: str = "",
     conversation_id: int | None = None,
+    agent_result: EvaluationAgentResult | None = None,
 ) -> tuple[str, list[dict] | None, dict, dict]:
     """Run agent + score with evaluators. Returns (answer, events, scores, reasons)."""
     if not evaluators:
@@ -683,15 +684,18 @@ async def _evaluate_query(
             ErrorCode.AGENT_EVALUATION_EVALUATOR_REQUIRED,
             "At least one published evaluator is required to score an evaluation.",
         )
-    answer_text, events = await _run_agent_to_final_answer(
-        agent_id=agent_id,
-        tenant_id=tenant_id,
-        user_id=user_id,
-        query=query,
-        version_no=agent_version_no,
-        history=history,
-        conversation_id=conversation_id,
-    )
+    if agent_result is None:
+        answer_text, events = await _run_agent_to_final_answer(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            query=query,
+            version_no=agent_version_no,
+            history=history,
+            conversation_id=conversation_id,
+        )
+    else:
+        answer_text, events = agent_result.answer, agent_result.events
     # Empty-output guard: when the agent produced no final answer (model
     # failure, max-steps, or extraction loss), scoring an empty "actual"
     # invites judge hallucination — vacuous passes on empty expected, JSON

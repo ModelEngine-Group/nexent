@@ -137,7 +137,7 @@ def message(conversation, index, role, content, files=None, status="completed"):
 def record_output(conversation, index, output):
     from contracts.conversation import MessageSource
     from management.db.conversation.repository import persist_prepared_assistant_projection
-    from management.services.agent.prepared_projection import _collect_checkpoint
+    from infrastructure.agent_output.prepared_projection import _collect_checkpoint
     from management.services.agent.stream import serialize_stream_unit_content
 
     answer = "".join(event.get("content", "") for event in output if event.get("type") == "final_answer")

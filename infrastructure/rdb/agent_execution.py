@@ -20,6 +20,7 @@ LEASE_INTERVAL = text("interval '60 seconds'")
 ACTIVE = ("starting", "running")
 TERMINAL = ("completed", "failed", "stopped")
 _MANAGEMENT_CREATOR_SCOPES = ("nl2agent_main", "nl2skill_main")
+RUNTIME_CREATOR_RESOURCES = {"stream_protocol": "runtime_creator"}
 _live_run_ids: set[str] = set()
 _live_run_lock = Lock()
 
@@ -87,6 +88,7 @@ def _insert_run(session, identity, **values):
 
 def begin_execution(
     identity: RunIdentity, *, agent_scope: str | None = None, agent_limit: int | None = None,
+    resource_versions: dict | None = None,
 ) -> None:
     with get_db_session() as session:
         if agent_scope is not None:
@@ -104,9 +106,10 @@ def begin_execution(
             ))
             if active_count >= agent_limit:
                 raise AgentRunConcurrencyExceededError("Agent has reached its concurrent run limit")
+        resources = {"resource_versions": resource_versions} if resource_versions is not None else {}
         if _insert_run(
             session, identity, status="starting", owner_id=OWNER_ID, agent_scope=agent_scope,
-            lease_until=func.clock_timestamp() + LEASE_INTERVAL,
+            lease_until=func.clock_timestamp() + LEASE_INTERVAL, **resources,
         ) is None:
             raise ActiveExecutionError
 
@@ -252,6 +255,21 @@ def bind_assistant_message(session, identity: RunIdentity, message_id: int) -> N
         raise RuntimeError("AgentOS execution no longer owns the assistant projection")
 
 
+def require_execution_assistant(session, identity: RunIdentity, message_id: int) -> None:
+    owner = session.scalar(select(AgentExecution.run_id).where(
+        *_scope(identity), *_live_owner(), AgentExecution.assistant_message_id == message_id,
+    ).with_for_update())
+    if owner is None:
+        raise ValueError("Creator no longer owns the assistant projection")
+
+
+def request_runtime_creator_stop(identity: RunIdentity) -> None:
+    with get_db_session() as session:
+        session.execute(update(AgentExecution).where(
+            *_scope(identity), *_active(), AgentExecution.resource_versions.contains(RUNTIME_CREATOR_RESOURCES),
+        ).values(cancellation_requested=True))
+
+
 def finish_execution(identity: RunIdentity, status: str, *, repair_journal: bool = True) -> bool:
     try:
         with get_db_session() as session:
@@ -303,10 +321,12 @@ def recover_stopped_execution(identity: RunIdentity) -> bool:
         return True
 
 
-def recover_expired_executions(*, offline_session=None) -> int:
+def recover_expired_executions(*, offline_session=None, runtime_creator_only=False) -> int:
     """Recover expired leases, or all active rows while Runtime is fully stopped."""
     with get_db_session(offline_session) as session:
         query = select(AgentExecution).where(*_active())
+        if runtime_creator_only:
+            query = query.where(AgentExecution.resource_versions.contains(RUNTIME_CREATOR_RESOURCES))
         if offline_session is None:
             query = query.where(AgentExecution.lease_until <= func.clock_timestamp()).with_for_update(
                 skip_locked=True,

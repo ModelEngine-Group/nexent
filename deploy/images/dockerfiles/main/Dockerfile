@@ -41,10 +41,15 @@ RUN curl -fsSL --proto '=https' -o /litellm_models.json \
     https://cdn.jsdelivr.net/gh/BerriAI/litellm@main/model_prices_and_context_window.json \
     || echo '{}' > /litellm_models.json
 
+FROM base AS tiktoken-cache
+ARG TIKTOKEN_HF_ENDPOINT=https://huggingface.co
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
+RUN --mount=type=bind,source=deploy/images/cache_tiktoken.py,target=/tmp/cache_tiktoken.py,readonly \
+    python /tmp/cache_tiktoken.py "$TIKTOKEN_HF_ENDPOINT"
+
 FROM base AS builder
 ARG MIRROR
 ARG TARGETARCH
-ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /uvx /usr/local/bin/
 WORKDIR /opt/backend
@@ -58,8 +63,6 @@ RUN --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sh
     uv export --locked --only-group management --no-emit-project --no-hashes \
         $(test -n "$MIRROR" && echo "-i $MIRROR") \
         -o /opt/backend/management-requirements.txt
-RUN mkdir -p "$TIKTOKEN_CACHE_DIR" && \
-    /opt/backend/.venv/bin/python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
 # Layer 1: reinstall the sdk with its performance extra (non-editable)
 COPY sdk /opt/sdk
 RUN --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sharing=locked \
@@ -73,7 +76,7 @@ ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
 WORKDIR /opt/backend
 
 COPY --from=builder /opt/backend/.venv /opt/backend/.venv
-COPY --from=builder /opt/tiktoken-cache /opt/tiktoken-cache
+COPY --from=tiktoken-cache /opt/tiktoken-cache /opt/tiktoken-cache
 COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
 COPY infrastructure /opt/infrastructure
 COPY backend/http/rotating_file_handler.py /opt/backend/http/
@@ -132,8 +135,6 @@ COPY backend/services/__init__.py \
     backend/services/nl2agent_knowledge_recommendations.py \
     backend/services/nl2agent_prompt_service.py \
     backend/services/nl2agent_resource_flow.py \
-    backend/services/nl2agent_retrieval_progress.py \
-    backend/services/nl2agent_semantic_retrieval.py \
     backend/services/nl2agent_state_service.py /opt/backend/services/
 COPY backend/tool_collection/mcp /opt/backend/tool_collection/mcp
 COPY backend/mcp /opt/backend/mcp
@@ -154,6 +155,7 @@ ENV NEXENT_SQL_STARTUP_MODE=off
 
 COPY backend/__init__.py /opt/backend/
 COPY backend/runtime /opt/backend/runtime
+COPY backend/memory_provider_plugins /opt/backend/memory_provider_plugins
 COPY backend/tool_collection/langchain /opt/backend/tool_collection/langchain
 COPY backend/contracts /opt/backend/contracts
 COPY backend/configs /opt/backend/configs

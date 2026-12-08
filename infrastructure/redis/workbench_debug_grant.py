@@ -45,6 +45,16 @@ def close_workbench_debug_grant(run_id: str) -> None:
     _store().delete(_key(run_id))
 
 
+def release_workbench_debug_grant(scope: WorkbenchDebugSkillLookup, actor: ServicePrincipal) -> None:
+    store = _store()
+    key = _key(scope.run_id)
+    raw = store.get(key)
+    if raw is not None:
+        grant = _WorkbenchDebugGrant.model_validate_json(raw)
+        if (grant.scope, grant.user_id, grant.tenant_id) == (scope, actor.user_id, actor.tenant_id):
+            store.delete(key)
+
+
 def read_workbench_debug_grant(
     lookup: WorkbenchDebugSkillLookup, actor: ServicePrincipal,
 ) -> WorkbenchSkillMounts | None:

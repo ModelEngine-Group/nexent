@@ -8,6 +8,7 @@ from management.services.agent.context import (
 )
 
 from management.services.automation import proposal as adapter_module
+from contracts.errors.exceptions import AgentAutomationError, AutomationConversationAlreadyBoundError, AutomationScheduleInvalidError
 from management.services.automation.proposal import (
     AgentLoopAutomationToolAdapter,
     AutomationToolRuntimeContext,
@@ -195,7 +196,7 @@ async def test_agent_loop_adapter_requires_persisted_source_message(monkeypatch)
 @pytest.mark.asyncio
 async def test_agent_loop_adapter_returns_schedule_clarification(monkeypatch):
     async def raise_schedule_error(*args, **kwargs):
-        raise adapter_module.AutomationScheduleInvalidError(
+        raise AutomationScheduleInvalidError(
             "缺少执行时间",
             details={
                 "missing_fields": ["schedule"],
@@ -229,7 +230,7 @@ async def test_agent_loop_adapter_returns_schedule_clarification(monkeypatch):
 @pytest.mark.asyncio
 async def test_agent_loop_adapter_returns_conversation_conflict(monkeypatch):
     async def raise_conflict(*args, **kwargs):
-        raise adapter_module.AutomationConversationAlreadyBoundError("already bound")
+        raise AutomationConversationAlreadyBoundError("already bound")
 
     monkeypatch.setattr(
         adapter_module.agent_automation_facade,
@@ -254,7 +255,7 @@ async def test_agent_loop_adapter_returns_conversation_conflict(monkeypatch):
 @pytest.mark.asyncio
 async def test_agent_loop_adapter_maps_domain_error(monkeypatch):
     async def raise_domain_error(*args, **kwargs):
-        raise adapter_module.AgentAutomationError("创建失败", details={"reason": "test"})
+        raise AgentAutomationError("创建失败", details={"reason": "test"})
 
     monkeypatch.setattr(
         adapter_module.agent_automation_facade,

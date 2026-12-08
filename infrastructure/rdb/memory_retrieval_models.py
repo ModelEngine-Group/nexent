@@ -1,0 +1,140 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Shared tables used by execution-time Memory retrieval."""
+
+from typing import ClassVar
+
+from sqlalchemy import (
+    TIMESTAMP,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Column,
+    Index,
+    Integer,
+    Numeric,
+    Sequence,
+    String,
+    Text,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.sql import func
+
+from infrastructure.rdb.base import SCHEMA, TableBase
+
+
+class MemoryUserConfig(TableBase):
+    """
+    Tenant configuration information table
+    """
+    __tablename__ = "memory_user_config_t"
+    __table_args__: ClassVar = {"schema": SCHEMA}
+
+    config_id = Column(Integer, Sequence("memory_user_config_t_config_id_seq",
+                       schema=SCHEMA), primary_key=True, nullable=False, doc="ID")
+    tenant_id = Column(String(100), doc="Tenant ID")
+    user_id = Column(String(100), doc="User ID")
+    value_type = Column(String(
+        100), doc=" the data type of config_value, optional values: single/multi", default="single")
+    config_key = Column(String(100), doc="the key of the config")
+    config_value = Column(String(10000), doc="the value of the config")
+
+
+class MemoryLongTermVersion(TableBase):
+    """Immutable Markdown long-term memory shared by tenant and user scopes."""
+
+    __tablename__ = "memory_long_term_version_t"
+    __table_args__ = (
+        CheckConstraint("scope IN ('tenant', 'user')", name="ck_memory_long_term_scope"),
+        Index(
+            "uq_memory_long_term_version_scope_no",
+            "tenant_id", "scope", "subject_id", "version_no", unique=True,
+        ),
+        Index(
+            "uq_memory_long_term_active_scope",
+            "tenant_id", "scope", "subject_id", unique=True,
+            postgresql_where=text("is_active AND delete_flag = 'N'"),
+        ),
+        Index("uq_memory_long_term_run", "dreaming_run_id", unique=True,
+              postgresql_where=text("dreaming_run_id IS NOT NULL")),
+        {"schema": SCHEMA},
+    )
+
+    version_id = Column(BigInteger, Sequence(
+        "memory_long_term_version_t_version_id_seq", schema=SCHEMA), primary_key=True)
+    tenant_id = Column(String(100), nullable=False)
+    scope = Column(String(20), nullable=False)
+    subject_id = Column(String(100), nullable=False)
+    version_no = Column(Integer, nullable=False)
+    parent_version_id = Column(BigInteger)
+    is_active = Column(Boolean, nullable=False, default=False)
+    content = Column(Text, nullable=False)
+    source = Column(String(20), nullable=False)
+    author_user_id = Column(String(100), nullable=False)
+    editor_user_id = Column(String(100), nullable=False)
+    authored_at = Column(TIMESTAMP(timezone=False), nullable=False, server_default=func.now())
+    dreaming_run_id = Column(BigInteger)
+    character_count = Column(Integer, nullable=False)
+    raw_dreaming_input = Column(Text)
+    generation_audit = Column(JSONB, nullable=False, default=dict)
+    evidence_ids = Column(JSONB, nullable=False, default=list)
+    fallback_details = Column(JSONB, nullable=False, default=dict)
+    omission_details = Column(JSONB, nullable=False, default=dict)
+
+
+class MemoryRetrievalHit(TableBase):
+    """Per-hit memory retrieval log row, sourced by ``search_memory`` tools.
+
+    Phase 2 only writes rows from internal PG-backed recalls. Dreaming
+    aggregates these rows in batch to update ``memory_records_t`` statistics.
+    """
+
+    __tablename__ = "memory_retrieval_hits_t"
+    __table_args__ = (
+        Index("idx_memory_retrieval_hits_memory", "memory_id", "occurred_at"),
+        Index(
+            "idx_memory_retrieval_hits_tenant_user_agent",
+            "tenant_id",
+            "user_id",
+            "agent_id",
+            "day",
+        ),
+        {"schema": SCHEMA},
+    )
+
+    hit_id = Column(Integer, primary_key=True, nullable=False, autoincrement=True,
+                    doc="Hit primary key (serial4).")
+    tenant_id = Column(String(100), nullable=True, doc="Tenant ID.")
+    user_id = Column(String(100), nullable=True, doc="User ID.")
+    agent_id = Column(String(100), nullable=True, doc="Agent ID.")
+    conversation_id = Column(String(100), nullable=True,
+                             doc="Conversation ID.")
+    memory_id = Column(Integer, nullable=True,
+                       doc="Recalled memory id (null on miss rows).")
+    query_text = Column(Text, nullable=True,
+                        doc="Original search query text.")
+    query_hash = Column(String(128), nullable=True,
+                        doc="Stable hash of the query text.")
+    retrieval_score = Column(Numeric(38, 18), nullable=True,
+                             doc="Similarity score reported by the backend.")
+    source = Column(String(100), nullable=False, default="nexent",
+                    doc="Hit origin: nexent | external_provider.")
+    occurred_at = Column(TIMESTAMP(timezone=False), nullable=False,
+                         server_default=func.now(),
+                         doc="Time the hit was recorded.")
+    day = Column(String(100), nullable=True,
+                 doc="ISO date string (occurred_at::date).")
+    grounded = Column(Boolean, nullable=False, default=False,
+                      doc="Whether the hit was verified/grounded.")
+    create_time = Column(TIMESTAMP(timezone=False), nullable=True,
+                         server_default=func.now(),
+                         doc="Row creation time.")
+    update_time = Column(TIMESTAMP(timezone=False), nullable=True,
+                         server_default=func.now(),
+                         doc="Row last update time.")
+    created_by = Column(String(100), nullable=True,
+                        doc="User that created the row.")
+    updated_by = Column(String(100), nullable=True,
+                        doc="User that last updated the row.")
+    delete_flag = Column(String(1), nullable=False, default="N",
+                         doc="Soft delete flag (N = active, Y = deleted).")

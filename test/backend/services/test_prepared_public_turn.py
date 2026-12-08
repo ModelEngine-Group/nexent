@@ -73,6 +73,23 @@ def flow(mocker):
 
 
 @pytest.mark.asyncio
+async def test_stage_conversation_returns_snapshot_before_runtime_admission(flow):
+    operations, compile_snapshot, client, turn = flow
+    staged = await prepared_turn.stage_conversation_turn(
+        PAYLOAD, AgentRequest.model_validate(PAYLOAD.request), *ACTOR,
+        find_active_run=client.find_active_run,
+    )
+
+    assert staged.turn is turn
+    assert staged.snapshot is compile_snapshot.return_value
+    assert staged.created is False
+    assert operations == ["stage"]
+    client.find_active_run.assert_awaited_once_with(REFERENCE.conversation_id, *ACTOR)
+    client.start_prepared_run.assert_not_awaited()
+    client.resume.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_public_prepared_stages_confirms_and_uses_signed_journal(flow):
     operations, compile_snapshot, client, _ = flow
     result = await prepared_turn.start_turn(PAYLOAD, AgentRequest.model_validate(PAYLOAD.request), *ACTOR, client)
@@ -177,12 +194,14 @@ async def test_restart_confirms_a_lost_ack_and_projects_into_the_reserved_messag
     ))
     mocker.patch.object(prepared_turn, "get_prepared_projection_receipt", return_value=None)
     project = mocker.patch.object(prepared_turn, "resume_assistant_projection")
+    finalize_metrics = mocker.patch.object(prepared_turn, "finalize_turn_metrics", return_value=None)
 
     await prepared_turn.reconcile_turn(staged, client)
 
     client.inspect_run.assert_awaited_once_with(AgentRunLookup(**REFERENCE.model_dump()), *ACTOR)
     assert project.await_args.args[1:] == (REFERENCE, *ACTOR)
     assert project.await_args.kwargs["assistant_message_id"] == 61
+    assert finalize_metrics.call_args.args[0].assistant_message_id == 61
     assert operations == ["confirm", "close"]
     client.start_prepared_run.assert_not_awaited()
 
@@ -677,7 +696,7 @@ async def test_workbench_stale_revision_rejects_before_runtime(mocker, stale):
 
     mocker.patch.object(prepared_turn, "_io", side_effect=inline)
     reject = mocker.patch.object(prepared_turn, "reject_unstaged_turn")
-    client = SimpleNamespace(start_prepared_run=AsyncMock())
+    client = SimpleNamespace(start_prepared_run=AsyncMock(), find_active_run=AsyncMock())
     if stale == "configuration":
         with pytest.raises(HTTPException) as error:
             await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, client)
@@ -690,6 +709,7 @@ async def test_workbench_stale_revision_rejects_before_runtime(mocker, stale):
         assert error.value.details == {"current_version": 4}
     reject.assert_awaited_once_with(PAYLOAD, *ACTOR)
     client.start_prepared_run.assert_not_awaited()
+    client.find_active_run.assert_not_awaited()
 
 
 @pytest.mark.asyncio

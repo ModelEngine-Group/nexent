@@ -1252,7 +1252,7 @@ stop_legacy_workbench_writers() {
 }
 
 publish_shared_workbench() {
-  # The config image entrypoint applies SQL before either Python command runs.
+  # This one-shot bootstrap applies SQL before either Python command runs.
   case " $DEPLOYMENT_SELECTED_DOCKER_SERVICES " in
     *" nexent-config "*) ;;
     *) return 0 ;;
@@ -1264,6 +1264,7 @@ publish_shared_workbench() {
   if ! MSYS2_ARG_CONV_EXCL="${MSYS2_ARG_CONV_EXCL:+$MSYS2_ARG_CONV_EXCL;}/opt/" \
     deployment_run_logged ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" \
     run --rm --no-deps --workdir /opt/backend -T \
+    --env NEXENT_SQL_STARTUP_MODE=migrate \
     --env NEXENT_SQL_SKIP_IF_CURRENT=false \
     --entrypoint /opt/nexent/scripts/start-backend.sh nexent-config \
     sh -c 'python -m management.services.agent.system_initialize && python -m management.services.agent.system_release'; then

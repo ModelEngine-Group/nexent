@@ -148,6 +148,46 @@ it("acknowledges only admitted sends, never resume or HTTP rejection", async () 
   expect(accepted).not.toHaveBeenCalled();
 });
 
+it("stops a connecting Workbench run by its exact server ID before sending a follow-up", async () => {
+  const controller = new AbortController();
+  const accepted = vi.fn();
+  const custom = { workbenchConfig: { mode: "generic_chat" }, onMessageAccepted: accepted };
+  let finishAdmission!: () => void;
+  let finishStop!: () => void;
+  const requestCount = api.runAgent.mock.calls.length;
+  api.stop.mockClear().mockImplementationOnce(() => new Promise<void>((resolve) => {
+    finishStop = resolve;
+  }));
+  api.runAgent.mockImplementationOnce((_params, _signal, onConversation, _onVersion, onRun) =>
+    new Promise((resolve) => {
+      finishAdmission = () => {
+        onConversation("93");
+        onRun("a".repeat(32));
+        resolve(new ReadableStream().getReader());
+      };
+    })
+  ).mockResolvedValueOnce({ type: "json", data: {} });
+
+  const first = (remoteChatModelAdapter.run({
+    ...options("93", custom),
+    abortSignal: controller.signal,
+  }) as AsyncGenerator).next();
+  await vi.waitFor(() => expect(finishAdmission).toBeDefined());
+  controller.abort();
+  expect(api.runAgent.mock.lastCall?.[1].aborted).toBe(false);
+  expect(api.stop).not.toHaveBeenCalled();
+  const followUp = (remoteChatModelAdapter.run(options("93", custom)) as AsyncGenerator).next();
+
+  finishAdmission();
+  await vi.waitFor(() => expect(api.stop).toHaveBeenCalledExactlyOnceWith("a".repeat(32)));
+  expect(api.runAgent.mock.calls).toHaveLength(requestCount + 1);
+  finishStop();
+  await first;
+  await followUp;
+  expect(accepted).toHaveBeenCalledExactlyOnceWith("execute");
+  expect(api.runAgent.mock.calls).toHaveLength(requestCount + 2);
+});
+
 it.each(["failed", "stopped"])(
   "retains the real %s terminal outcome",
   async (outcome) => {
