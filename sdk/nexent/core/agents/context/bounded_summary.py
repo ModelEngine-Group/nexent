@@ -18,7 +18,7 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def _partition(blocks):
+def _partition(blocks, *, native=False):
     if len(blocks) > 1:
         sizes = [len(_json(block).encode()) for block in blocks]
         target = sum(sizes) / 2
@@ -35,7 +35,9 @@ def _partition(blocks):
     if len(messages) > 1:
         groups = ordered_message_blocks(messages)
         if len(groups) > 1:
-            return _partition(groups)
+            return _partition(groups, native=native)
+    if native:
+        return _partition_native_calls(messages)
     for index, message in enumerate(messages):
         output = message.get("content")
         if (message.get("role") == "tool" and message.get("tool_call_id")
@@ -46,6 +48,58 @@ def _partition(blocks):
                 [{"messages": [{**message, "content": output[middle:]}, *messages[index + 1:]]}],
             )
     return None
+
+
+def _partition_native_calls(messages):
+    """Split a tool group while keeping every included result attached to its original call."""
+    if not messages or not messages[0].get("tool_calls"):
+        return None
+    assistant, *results = messages
+    calls = assistant["tool_calls"]
+    if len(results) > 1:
+        cut = len(results) // 2
+        groups = []
+        for index, subset in enumerate((results[:cut], results[cut:])):
+            identifiers = {result["tool_call_id"] for result in subset}
+            group = {**assistant, "tool_calls": [call for call in calls if call["id"] in identifiers]}
+            if index:
+                group["content"] = None
+            groups.append([{"messages": [group, *subset]}])
+        return tuple(groups)
+    if len(results) != 1:
+        return None
+    result = results[0]
+    output = result.get("content")
+    if (isinstance(output, list) and len(output) == 1 and isinstance(output[0], dict)
+            and output[0].get("type") == "text"):
+        output = output[0].get("text")
+    if not isinstance(output, str) or len(output) <= 1:
+        return None
+    cut = len(output) // 2
+    return ([{"messages": [assistant, {**result, "content": output[:cut]}]}],
+            [{"messages": [{**assistant, "content": None}, {**result, "content": output[cut:]}]}])
+
+
+def native_summary_source(model, messages):
+    """Use native transport only for Jiuwen outlets that can carry tool history."""
+    if getattr(model, "supports_native_summary", False) is not True:
+        return None
+    if not any(message.get("tool_calls") or message.get("role") == "tool" for message in messages):
+        return None
+    return [message for message in messages if message.get("role") not in {"system", "developer"}]
+
+
+def validate_native_summary_pairs(messages):
+    """Reject incomplete or ambiguous provider tool transactions before dispatch."""
+    for block in ordered_message_blocks(messages):
+        first, *rest = block["messages"]
+        calls = first.get("tool_calls") or []
+        if not calls and first.get("role") != "tool":
+            continue
+        expected = {call["id"] for call in calls}
+        observed = {result.get("tool_call_id") for result in rest}
+        if not expected or expected != observed or len(calls) != len(expected) or len(rest) != len(expected):
+            raise ValueError("Native summary tool calls must have exactly one matching result")
 
 
 def ordered_message_blocks(messages):
@@ -60,7 +114,7 @@ def ordered_message_blocks(messages):
     return blocks
 
 
-def summarize_with_splits(material, source_blocks, summarize, *, cancelled=lambda: False, deadline=None):
+def summarize_with_splits(material, source_blocks, summarize, *, cancelled=lambda: False, deadline=None, native=False):
     """Call once, split explicit overflows at most twice, then merge once."""
     stop = time.monotonic() + SUMMARY_TIMEOUT_SECONDS
     if deadline is not None:
@@ -73,7 +127,7 @@ def summarize_with_splits(material, source_blocks, summarize, *, cancelled=lambd
             return None, None
         remaining -= 1
         with single_model_attempt(stop):
-            result = summarize(_json(value), stop)
+            result = summarize(value if native else _json(value), stop)
         if cancelled() or time.monotonic() >= stop:
             return None, None
         text = result.summary_text
@@ -83,7 +137,7 @@ def summarize_with_splits(material, source_blocks, summarize, *, cancelled=lambd
     def split(blocks, depth):
         if depth >= _MAX_SPLIT_DEPTH:
             return None
-        parts = _partition(blocks)
+        parts = _partition(blocks, native=native)
         if parts is None:
             return None
         summaries = []

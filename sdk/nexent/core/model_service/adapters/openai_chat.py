@@ -226,6 +226,8 @@ class OpenAIChatAdapter:
             validate_saved_parameter_values(rules, profile.parameter_values)
             bindings = validate_parameter_bindings(rules, parameter_transform_references())
             omitted = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
+            if request.purpose == "history_summary":
+                omitted.update({"tools", "tool_choice", "parallel_tool_calls", "functions", "function_call"})
             if request.purpose == "text_continuation":
                 omitted.update({"tools", "tool_choice", "parallel_tool_calls", "response_format", "stop"})
             for key, binding in bindings.items():

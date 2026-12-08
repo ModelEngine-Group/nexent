@@ -8,8 +8,8 @@ from copy import deepcopy
 from nexent.core.model_service.contracts import ModelMessage
 from nexent.core.model_service.service import ModelServiceError
 
-from .bounded_summary import SUMMARY_TIMEOUT_SECONDS, summarize_with_splits
-from .maintenance import AgentHistoryBoundary
+from .bounded_summary import SUMMARY_TIMEOUT_SECONDS
+from .maintenance import AgentHistoryBoundary, summarize_history
 from .models import ContextItemType, CurrentActionContextItem
 
 
@@ -83,15 +83,11 @@ class AgentRequestRecovery:
             self.clear()
             raise ModelServiceError(error)
 
-        def summarize(text, _deadline):
-            return self.manager._llm.generate_summary(text, self.model, call_type="history_summary",
-                                                      retry_context_error=False)
-
         def blocks():
             return [{"messages": self.manager.build_context_messages([item])} for item in items]
 
-        text = summarize_with_splits({"messages": rendered}, blocks, summarize,
-                                     cancelled=lambda: not self._valid(), deadline=stop)
+        text, _ = summarize_history(self.manager, {"messages": rendered}, blocks, self.model,
+                                    lambda: not self._valid(), deadline=stop)
         if not text or not self._valid():
             self.clear()
             raise ModelServiceError(error)

@@ -28,6 +28,7 @@ change:
     - Show the compressed context card before the retry emits output. Persist only accepted cards.
     - Classify an explicit streaming context-limit completion before rejecting empty output.
     - Retain an addressable native tool result once in Jiuwen follow-up requests.
+    - Keep paired native tool calls and results in Jiuwen summary requests and reject any new tool call response.
     test_selectors:
     - test/sdk/core/models/test_capacity_budget.py
     - test/sdk/core/models/test_two_capacity_policy.py

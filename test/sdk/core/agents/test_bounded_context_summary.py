@@ -70,3 +70,33 @@ def test_large_tool_output_is_split_without_losing_content_or_call_id():
 
     assert "".join(fragment["content"] for fragment in fragments) == "abc😀\nxyz"
     assert [fragment["tool_call_id"] for fragment in fragments] == ["call-1", "call-1"]
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+def test_native_split_preserves_order_and_original_call_pair(multiple):
+    from nexent.core.agents.context.bounded_summary import validate_native_summary_pairs
+
+    outputs = {"a": "abc😀\nxyz"}
+    if multiple:
+        outputs["b"] = "second"
+    calls = [{"id": key, "type": "function", "function": {"name": "lookup", "arguments": "{}"}}
+             for key in outputs]
+    messages = [{"role": "assistant", "content": "calling", "tool_calls": calls}]
+    messages.extend({"role": "tool", "tool_call_id": key, "content": output} for key, output in outputs.items())
+    outcomes = iter([OVERFLOW, SummaryResult(summary_text="first"), SummaryResult(summary_text="second"),
+                     SummaryResult(summary_text="merged")])
+    requests = []
+
+    def summarize(payload, _deadline):
+        requests.append(payload)
+        for block in payload.get("ordered_source", []):
+            validate_native_summary_pairs(block["messages"])
+        return next(outcomes)
+
+    assert summarize_with_splits({"messages": messages}, lambda: [{"messages": messages}], summarize,
+                                 native=True) == "merged"
+    fragments = [request["ordered_source"][0]["messages"] for request in requests[1:3]]
+    assert [fragment[0]["content"] for fragment in fragments] == ["calling", None]
+    results = [message for fragment in fragments for message in fragment if message["role"] == "tool"]
+    assert "".join(result["content"] for result in results) == "".join(outputs.values())
+    assert requests[-1]["ordered_partial_summaries"] == ["first", "second"]

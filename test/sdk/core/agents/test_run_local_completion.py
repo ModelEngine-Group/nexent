@@ -343,7 +343,7 @@ async def test_acceptance_cancellation_and_empty_results_never_leak_to_checkpoin
 
 
 @pytest.mark.asyncio
-async def test_native_transaction_closes_before_summary_and_later_result_stays_out_of_material(saved_profile):
+async def test_native_transaction_closes_before_summary_and_is_kept_as_a_pair(saved_profile):
     from test_jiuwen_model_service import TOOLS
 
     sender, runtime, model, state = setup_core("jiuwen", saved_profile, (70, 30))
@@ -356,8 +356,11 @@ async def test_native_transaction_closes_before_summary_and_later_result_stays_o
     await asyncio.wrap_future(runtime._maintenance_execution.future)
     assert sender.summary_count == 1
     summary = sender.bodies[-1]
-    source = json.dumps(summary)
-    assert "new-call" in source and "AFTER_ACCEPTED_TOOL" not in source
+    tool_calls = [call for message in summary["messages"] for call in message.get("tool_calls", ())]
+    outputs = [message for message in summary["messages"] if message["role"] == "tool"]
+    assert len(tool_calls) == 1 and tool_calls[0]["id"] == "new-call"
+    assert outputs == [{"role": "tool", "tool_call_id": "new-call", "content": "AFTER_ACCEPTED_TOOL"}]
+    assert "tools" not in summary and "tool_choice" not in summary
     assert "tools" in json.loads(model.observed_input.semantic_json)
     await model.invoke([*messages, {"role": "assistant", "content": "VISIBLE_ACCEPTED_OUTPUT", "tool_calls": [
         {"id": "new-call", "type": "function", "function": {"name": "add", "arguments": '{"a":2,"b":3}'}}]},
@@ -438,3 +441,46 @@ async def test_final_answer_defers_compaction_until_next_turn(saved_profile, cor
     assert all(status["display_scope"] == "turn_start" for status in statuses)
     assert statuses[-1]["covered_through_message_id"] == 4
     assert statuses[-1]["previous_summary_unit_id"] == 10
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["overflow", "deferred"])
+async def test_jiuwen_history_summary_sends_saved_native_pairs(saved_profile, mode, monkeypatch):
+    from test_context_message_format import records
+
+    sender, runtime, model, state = setup_core("jiuwen", saved_profile, (1, 1))
+    prior_summary, prior_turn = old_items()
+    history = prior_turn.content.copy()
+    history["execution_records"] = records(count=1)
+    prior_turn = ContextItem.from_input(ContextItemInput(id="old-turn", type="conversation_turn", content=history))
+    runtime.run_context = runtime.context_manager.prepare_items_context("", [prior_summary, prior_turn])
+    if mode == "deferred":
+        runtime.context_manager.config.pending_history_summary_message_id = 4
+    else:
+        model.context_recovery = runtime
+        original = sender.invoke
+
+        def reject_first(request, **kwargs):
+            if not sender.bodies:
+                sender.bodies.append(json.loads(request.body_bytes))
+                raise ModelTransportError("HTTP_STATUS_ERROR", response=RawHttpResponse(
+                    400, {}, b'{"error":{"code":"context_length_exceeded"}}',
+                ))
+            return original(request, **kwargs)
+
+        monkeypatch.setattr(sender, "invoke", reject_first)
+
+    answer = await model.invoke([{"role": "user", "content": state.query}])
+
+    assert answer.content == "VISIBLE_ACCEPTED_OUTPUT"
+    assert sender.summary_count == 1
+    summary = next(body for body in sender.bodies if "Conversation content to summarize:" in json.dumps(body))
+    assert "CURRENT_TASK" not in json.dumps(summary)
+    assert "result-0" not in summary["messages"][-1]["content"]
+    calls = [call for message in summary["messages"] for call in message.get("tool_calls", ())]
+    observations = [message for message in summary["messages"] if message["role"] == "tool"]
+    assert len(calls) == 1 and calls[0]["id"] == "step-a-call-0"
+    assert observations == [{"role": "tool", "tool_call_id": "step-a-call-0", "content": "result-0"}]
+    assert all(key not in summary for key in ("tools", "tool_choice", "parallel_tool_calls"))
+    final = json.dumps(sender.bodies[-1])
+    assert "LOCAL_COMPACT_VIEW" in final and "CURRENT_TASK" in final

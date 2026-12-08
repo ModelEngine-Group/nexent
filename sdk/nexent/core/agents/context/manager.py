@@ -312,7 +312,11 @@ class ContextManager:
                 for _ in range(remaining_attempts if should_compress_history else 0):
                     self._run_compaction_attempts += 1
                     attempt = self._run_compaction_attempts
-                    result = self._history_compressor.compress(current_summary, current_turns, model)
+                    native_options = {}
+                    if getattr(model, "supports_native_summary", False) is True:
+                        source_items = ([current_summary] if current_summary is not None else []) + list(current_turns)
+                        native_options["history_messages"] = self.build_context_messages(source_items)
+                    result = self._history_compressor.compress(current_summary, current_turns, model, **native_options)
                     attempts = attempt
                     self._record_compression(result.records)
                     candidate = result.candidate

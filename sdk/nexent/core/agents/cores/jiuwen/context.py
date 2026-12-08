@@ -41,6 +41,11 @@ class SummaryModel:
         self.model = model
         self.model_id = model.profile.identity.request_model_id
 
+    @property
+    def supports_native_summary(self):
+        return (not self.model.text_protocol and self.model.converter.native
+                and self.model.profile.capabilities.tools.status == "supported")
+
     def __call__(self, messages, *, stop_sequences=None, max_tokens=None):
         if self.model.scope.cancelled:
             raise RunTerminated()
@@ -54,7 +59,9 @@ class SummaryModel:
             "role": getattr(message.role, "value", message.role), "content": message.content,
         } for message in messages]
         view = resource_view(normalized, [])
-        request = self.model.converter.convert(view, profile, stream=False, run_id=self.model.run_id).request
+        request = self.model.converter.convert(
+            view, profile, stream=False, purpose="history_summary", run_id=self.model.run_id,
+        ).request
         message = self.model.service.invoke(request, profile, scope=self.model.scope, deadline=self.model.deadline)
         if self.model.scope.cancelled:
             raise RunTerminated()
@@ -297,6 +304,9 @@ class JiuwenContextBridge:
         if self.scope.cancelled:
             return
         response, usage = self._accepted_context_response, self._pending_usage
+        result_count = len(self._completed_tool_ids)
+        tool_results = self.context_manager.build_context_messages(self._current_items[-result_count:]) if result_count else []
+
         def work():
             try:
                 if self.scope.cancelled:
@@ -304,7 +314,7 @@ class JiuwenContextBridge:
                 self.usage_baseline.accept(usage)
                 self.last_run_local_summary = complete_context(manager=self.context_manager, response=response,
                     model=self.summary_model, cancelled=lambda: self.scope.cancelled,
-                    display=bool(response.tool_calls))
+                    display=bool(response.tool_calls), completed_tool_results=tool_results)
                 if self.last_run_local_summary is not None:
                     self.usage_baseline.invalidate()
             finally:

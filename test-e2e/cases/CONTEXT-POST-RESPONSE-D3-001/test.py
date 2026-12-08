@@ -275,3 +275,73 @@ def test_provider_overflow_splits_the_summary_and_resends_once(overflow_error):
         server.server_close()
         thread.join(timeout=3)
         assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("unexpected_call", [False, True])
+def test_jiuwen_native_summary_sends_only_paired_history_to_provider(unexpected_call):
+    from nexent.core.agents.context.maintenance import summarize_history
+    from nexent.core.agents.cores.jiuwen.context import SummaryModel
+    from nexent.core.agents.cores.jiuwen.model import JiuwenServiceModel
+    from nexent.core.concurrency import RunCancellationScope
+
+    sent = []
+    output = "native output αβ " * 60
+    call = {"id": "prior-call", "type": "function", "function": {"name": "lookup", "arguments": '{"n":1}'}}
+    messages = [
+        {"role": "assistant", "content": None, "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": call["id"], "content": output},
+    ]
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            sent.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            reply = {"role": "assistant", "content": "summary"}
+            reason = "stop"
+            if unexpected_call:
+                reply.update(content=None, tool_calls=[{**call, "id": "unexpected-new-call"}])
+                reason = "tool_calls"
+            if len(sent) == 1 and not unexpected_call:
+                status = 400
+                response = {"error": {"code": "context_length_exceeded"}}
+            else:
+                status = 200
+                response = {"choices": [{"index": 0, "message": reply, "finish_reason": reason}]}
+            payload = json.dumps(response).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        profile = resolved_profile_for_test(f"http://127.0.0.1:{server.server_port}/v1")
+        client = LegacyChatModel.from_profile(profile, "controlled-key")
+        model = SummaryModel(JiuwenServiceModel(client.service, profile, RunCancellationScope()))
+        summary, attempts = summarize_history(ContextManager(), {"messages": messages},
+                                              lambda: [{"messages": messages}], model, lambda: False)
+        assert summary == (None if unexpected_call else "summary")
+        assert attempts == len(sent) == (1 if unexpected_call else 4)
+        bodies = sent if unexpected_call else sent[:3]
+        outcomes = []
+        for body in bodies:
+            assert not {"tools", "tool_choice", "parallel_tool_calls"}.intersection(body)
+            request_messages = body["messages"]
+            assert request_messages[1]["role"] == "assistant" and request_messages[1]["tool_calls"] == [call]
+            assert request_messages[2]["role"] == "tool" and request_messages[2]["tool_call_id"] == call["id"]
+            assert call["id"] not in request_messages[-1]["content"]
+            outcomes.append(request_messages[2]["content"])
+        assert outcomes[0] == output
+        if not unexpected_call:
+            assert "".join(outcomes[1:]) == output
+            assert all(message["role"] != "tool" for message in sent[-1]["messages"])
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        assert not thread.is_alive()
