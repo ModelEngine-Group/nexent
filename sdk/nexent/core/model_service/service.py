@@ -203,7 +203,9 @@ class _Call:
 
     def observe_completion(self, message, *, empty_response_policy="accept"):
         if (getattr(self.request_rebuild, "bounded_agent_recovery", False) is True and not self.visible
-                and message.finish_reason == "length" and not message.content_parts and not message.reasoning_parts
+                and message.finish_reason == "length"
+                and all(part.get("type") == "text" and part.get("text") in ("", None)
+                        for part in (*message.content_parts, *message.reasoning_parts))
                 and not message.tool_calls and message.refusal is None
                 and message.provider_metadata.get("length_reason") == "context_length_exceeded"):
             raise ModelServiceError(ModelError(category="MODEL_CONTEXT_EXCEEDED", scope="provider",

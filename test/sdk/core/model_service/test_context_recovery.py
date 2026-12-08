@@ -16,7 +16,7 @@ from nexent.core.model_service.http_contracts import (
 )
 from nexent.core.model_service.service import ModelServiceError
 from nexent.core.model_service.sse import SSEEvent
-from test_model_service import Sender, frame
+from test_model_service import Sender, complete, frame
 from test_model_service import setup as setup  # noqa: PLC0414 - Shared pytest fixture.
 
 
@@ -222,14 +222,15 @@ def test_sync_rebuild_cannot_dispatch_after_original_deadline(setup, monkeypatch
 @pytest.mark.asyncio
 @pytest.mark.parametrize("asynchronous", [False, True])
 @pytest.mark.parametrize("reason", ["context_length_exceeded", "max_output_tokens", None])
-async def test_explicit_empty_stream_overflow_is_classified_before_empty_policy(setup, asynchronous, reason):
+@pytest.mark.parametrize("content", [None, ""])
+async def test_explicit_empty_stream_overflow_is_classified_before_empty_policy(setup, asynchronous, reason, content):
     profile, request, limiter, factory = setup
     request = request.model_copy(update={
         "stream": True, "messages": [ModelMessage(
             semantic_role="user", content_parts=[{"type": "text", "text": "long history " * 100}],
         )],
     })
-    finish = {"index": 0, "delta": {}, "finish_reason": "length"}
+    finish = {"index": 0, "delta": {"content": content}, "finish_reason": "length"}
     if reason is not None:
         finish["finish_details"] = {"code": reason}
     first = [SSEEvent(json.dumps({"choices": [finish]})), SSEEvent("[DONE]")]
@@ -258,4 +259,52 @@ async def test_explicit_empty_stream_overflow_is_classified_before_empty_policy(
     else:
         assert not rebuilds and len(sender.calls) == 1
         assert events[-1].error.category == "MODEL_EMPTY_RESPONSE"
+    assert not limiter._entries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize(("content", "should_rebuild"), [
+    (None, True),
+    ("", True),
+    ([{"type": "text", "text": ""}], True),
+    ("partial answer", False),
+])
+async def test_explicit_empty_completion_overflow_rebuilds(setup, asynchronous, content, should_rebuild):
+    profile, request, limiter, factory = setup
+    request = request.model_copy(update={"messages": [
+        ModelMessage(semantic_role="user", content_parts=[{"type": "text", "text": "long history " * 100}]),
+    ]})
+    choice = {
+        "index": 0,
+        "message": {"role": "assistant", "content": content},
+        "finish_reason": "length",
+        "finish_details": {"code": "context_length_exceeded"},
+    }
+    sender = Sender([RawHttpResponse(200, {}, json.dumps({"choices": [choice]}).encode()), complete()])
+    rebuilds = []
+
+    def rebuild(error):
+        rebuilds.append(error.category)
+        return request.model_copy(update={"messages": [
+            ModelMessage(semantic_role="user", content_parts=[{"type": "text", "text": "short"}]),
+        ]})
+
+    async def arebuild(error):
+        return rebuild(error)
+
+    rebuild.bounded_agent_recovery = arebuild.bounded_agent_recovery = True
+    service = factory(sender)
+    if asynchronous:
+        result = await service.ainvoke(request, profile, request_rebuild=arebuild)
+    else:
+        result = service.invoke(request, profile, request_rebuild=rebuild)
+
+    if should_rebuild:
+        assert rebuilds == ["MODEL_CONTEXT_EXCEEDED"] and len(sender.calls) == 2
+        assert json.loads(sender.calls[1].body_bytes)["messages"] == [{"role": "user", "content": "short"}]
+        assert result.finish_reason == "stop"
+    else:
+        assert not rebuilds and len(sender.calls) == 1
+        assert result.finish_reason == "length"
     assert not limiter._entries
