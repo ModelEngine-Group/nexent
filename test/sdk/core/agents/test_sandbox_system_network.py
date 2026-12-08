@@ -216,6 +216,32 @@ def test_recovery_requires_matching_bind_mount(system, tmp_path, matching_mount)
     system.container.remove.assert_not_called()
 
 
+@pytest.mark.parametrize("mismatch", [None, "source", "destination"])
+@pytest.mark.parametrize("mount_type", ["bind", "volume"])
+def test_recovery_checks_legacy_workspace_before_reuse(system, tmp_path, mount_type, mismatch):
+    root = str(tmp_path.resolve())
+    system.config.extra_kwargs = {"workspace_root": root}
+    mount = {
+        "Type": mount_type,
+        "Destination": str(tmp_path / "other") if mismatch == "destination" else root,
+        "RW": True,
+    }
+    if mount_type == "volume":
+        system.config.extra_kwargs["workspace_volume_name"] = "workspace-a"
+        mount["Name"] = "workspace-b" if mismatch == "source" else "workspace-a"
+    else:
+        mount["Source"] = str(tmp_path / "other") if mismatch == "source" else root
+    system.container.attrs["Mounts"] = [mount]
+    owner = system.pool._recover_docker_container(system.config, system.logger, False)
+    if mismatch is None:
+        assert owner.container is system.container
+        system.get.assert_called_once()
+    else:
+        assert owner is None
+        system.get.assert_not_called()
+    system.container.remove.assert_not_called()
+
+
 @pytest.mark.parametrize('response', ['invalid', 'exception'])
 def test_system_startup_timeout_cleans_created_container(system, monkeypatch, response):
     times = iter([0, 0, 1000])

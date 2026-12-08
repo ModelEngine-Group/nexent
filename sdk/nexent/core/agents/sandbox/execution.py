@@ -41,13 +41,13 @@ from contextvars import Context, copy_context
 from dataclasses import dataclass, field, replace
 from enum import Enum, IntEnum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
 from nexent.core.agent_names import validate_callable_names
-from nexent.core.agents.resources.workspace import SandboxWorkspace, validate_container_root
+from nexent.core.agents.resources.workspace import DockerWorkspaceMount, SandboxWorkspace, validate_container_root
 from nexent.core.agents.sandbox.compatibility import (
     _AgentLoggerAdapter,
     _LogLevel,
@@ -1600,6 +1600,27 @@ def _published_sandbox_port(container: Any) -> int:
             return port
     raise RuntimeError("Docker sandbox has no effective loopback port mapping for Jupyter")
 
+def _legacy_docker_workspace(config: SandboxConfig) -> tuple[str, str] | None:
+    root = config.extra_kwargs.get("workspace_root")
+    if not root:
+        return None
+    target = str(Path(root).resolve())
+    return config.extra_kwargs.get("workspace_volume_name") or target, target
+
+
+def _docker_workspace_identity(
+    config: SandboxConfig,
+) -> tuple[SandboxWorkspace | None, DockerWorkspaceMount | tuple[str, str] | None]:
+    return config.bind_workspace(), config.docker_workspace() or _legacy_docker_workspace(config)
+
+
+def _matches_docker_workspace(owner, previous: SandboxConfig, requested: SandboxConfig) -> bool:
+    identity = getattr(owner, "_nexent_workspace_identity", None)
+    if identity is None:
+        identity = _docker_workspace_identity(previous)
+    return identity == _docker_workspace_identity(requested)
+
+
 class _RecoveredDockerExecutor:
     """Minimal Docker executor facade for a container owned by another runtime."""
 
@@ -2156,7 +2177,7 @@ class _DockerKernelLease(_JupyterKernelLease):
 
 
 class _SessionDockerContainerGroup:
-    """Reference-count the kernel leases that share one session container."""
+    """Reference-count the environment and kernel leases of one session container."""
 
     def __init__(self, container_executor: Any) -> None:
         self.container_executor = container_executor
@@ -2196,6 +2217,14 @@ class _SessionDockerContainerGroup:
                 should_cleanup = True
         if should_cleanup:
             self.container_executor.cleanup()
+
+    def close_for_shutdown(self) -> None:
+        """Close the owner even if a lease could not finish its cleanup."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        self.container_executor.cleanup()
 
 
 class _SessionDockerExecutor(_DockerKernelLease):
@@ -2409,13 +2438,27 @@ class SandboxPoolManager:
         For ``scope=SYSTEM`` this tries to pop from the pool first.
         """
         if config.scope == SandboxScope.SESSION:
-            return self._build_executor(
+            if config.level == SandboxLevel.DOCKER:
+                self._check_system_startup_cancelled(cancellation_scope)
+            executor = self._build_executor(
                 config,
                 logger_,
                 host_tools_exist,
                 session_container_group=session_container_group,
                 cancellation_scope=cancellation_scope,
             )
+            group = getattr(executor, "_nexent_session_container_group", None)
+            if isinstance(group, _SessionDockerContainerGroup):
+                try:
+                    with self._lock:
+                        self._check_system_startup_cancelled(cancellation_scope)
+                        self._executors[id(executor)] = executor
+                except FuturesCancelledError:
+                    self._destroy_executor(executor, logger_)
+                    if self._stop_evict.is_set():
+                        group.close_for_shutdown()
+                    raise
+            return executor
 
         if config.level == SandboxLevel.KUBERNETES:
             return self._acquire_kubernetes_kernel(config, logger_, host_tools_exist, cancellation_scope)
@@ -2563,8 +2606,7 @@ class SandboxPoolManager:
         if not isinstance(previous, SandboxConfig) or (
             previous.docker_image != config.docker_image
             or previous.scope != config.scope
-            or previous.bind_workspace() != config.bind_workspace()
-            or previous.docker_workspace() != config.docker_workspace()
+            or not _matches_docker_workspace(owner, previous, config)
             or previous.network_disabled != config.network_disabled
             or previous.memory_limit_mb != config.memory_limit_mb
             or previous.cpu_quota != config.cpu_quota
@@ -2632,9 +2674,8 @@ class SandboxPoolManager:
                 owner = self._system_containers.get(pool_key)
                 if owner is not None:
                     previous = getattr(owner, "_nexent_sandbox_config", None)
-                    if isinstance(previous, SandboxConfig) and (
-                        previous.bind_workspace() != config.bind_workspace()
-                        or previous.docker_workspace() != config.docker_workspace()
+                    if isinstance(previous, SandboxConfig) and not _matches_docker_workspace(
+                        owner, previous, config,
                     ):
                         raise RuntimeError("System sandbox workspace changed; restart runtime before reuse")
                 return owner
@@ -2917,10 +2958,20 @@ class SandboxPoolManager:
             all_executors: list[Any] = []
             for pool in self._pools.values():
                 all_executors.extend(pool)
-            self._pools.clear()
             all_executors.extend(self._executors.values())
             all_executors.extend(self._system_containers.values())
             environments = tuple(self._environment_leases.values())
+            session_groups = {
+                group for executor in self._executors.values()
+                if isinstance(
+                    group := getattr(executor, "_nexent_session_container_group", None),
+                    _SessionDockerContainerGroup,
+                )
+            }
+            session_groups.update(
+                environment._session_container_group for environment in environments
+                if environment._session_container_group is not None
+            )
             self._pools.clear()
             self._system_containers.clear()
             self._in_use.clear()
@@ -2935,6 +2986,11 @@ class SandboxPoolManager:
                 logger_.warning("Sandbox environment cleanup failed: %s", type(exc).__name__)
         for ex in {id(ex): ex for ex in all_executors}.values():
             self._destroy_executor(ex, logger_)
+        for group in session_groups:
+            try:
+                group.close_for_shutdown()
+            except Exception as exc:
+                logger_.warning("Session sandbox cleanup failed: %s", type(exc).__name__)
         logger_.info("SandboxPoolManager shut down")
 
     # ------------------------------------------------------------------
@@ -3011,33 +3067,30 @@ class SandboxPoolManager:
                 logger_.warning("Persisted sandbox container is not running (status=%s)", container.status)
                 return None
 
-            workspace_volume_name = config.extra_kwargs.get("workspace_volume_name")
-            workspace_root = config.extra_kwargs.get("workspace_root")
-            mapping = config.docker_workspace()
-            if mapping is not None:
-                mounts = container.attrs.get("Mounts") or []
-                if labels.get("com.nexent.workspace") != mapping.mount_id or not any(
-                    mapping.matches_mount(mount)
-                    for mount in mounts
+            workspace_identity = _docker_workspace_identity(config)
+            workspace_mount = workspace_identity[1]
+            mounts = container.attrs.get("Mounts") or []
+            if isinstance(workspace_mount, DockerWorkspaceMount):
+                if labels.get("com.nexent.workspace") != workspace_mount.mount_id or not any(
+                    workspace_mount.matches_mount(mount) for mount in mounts
                 ):
                     logger_.warning("Persisted sandbox bind workspace does not match configuration")
                     return None
-            elif workspace_volume_name and workspace_root:
-                expected_destination = str(Path(workspace_root).resolve())
-                mounts = container.attrs.get("Mounts") or []
-                has_expected_mount = any(
-                    mount.get("Type") == "volume"
-                    and mount.get("Name") == workspace_volume_name
-                    and mount.get("Destination") == expected_destination
-                    and mount.get("RW") is not False
-                    for mount in mounts
-                )
-                if not has_expected_mount:
-                    logger_.warning(
-                        "Persisted sandbox container does not use workspace volume %s at %s",
-                        workspace_volume_name,
-                        expected_destination,
+            elif workspace_mount is not None:
+                source, target = workspace_mount
+                if Path(source).is_absolute():
+                    bind = DockerWorkspaceMount(source, PurePosixPath(target))
+                    matches = any(bind.matches_mount(mount) for mount in mounts)
+                else:
+                    matches = any(
+                        mount.get("Type") == "volume"
+                        and mount.get("Name") == source
+                        and mount.get("Destination") == target
+                        and mount.get("RW") is not False
+                        for mount in mounts
                     )
+                if not matches:
+                    logger_.warning("Persisted sandbox legacy workspace does not match configuration")
                     return None
 
             networks = (container.attrs.get("NetworkSettings") or {}).get("Networks") or {}
@@ -3086,6 +3139,7 @@ class SandboxPoolManager:
             )
             tls_client = None
             recovered._nexent_sandbox_config = config
+            recovered._nexent_workspace_identity = workspace_identity
             recovered._nexent_kernel_count = len(kernels)
             logger_.info(
                 "Recovered persisted Docker sandbox container %s (url=%s, active_kernels=%d)",
@@ -3162,6 +3216,7 @@ class SandboxPoolManager:
         """Create a SESSION owner and wait for its gateway without creating a kernel."""
         import docker
 
+        workspace_identity = _docker_workspace_identity(config)
         client = docker.from_env()
         run_kwargs = dict(container_run_kwargs)
         _apply_legacy_docker_seccomp_compatibility(client, run_kwargs, logger_)
@@ -3256,6 +3311,7 @@ class SandboxPoolManager:
             )
             tls_client = None
             owner._nexent_sandbox_config = config
+            owner._nexent_workspace_identity = workspace_identity
             self._check_system_startup_cancelled(cancellation_scope)
             return _SessionDockerContainerGroup(owner)
         except BaseException:
@@ -3304,6 +3360,7 @@ class SandboxPoolManager:
         """Create a shared Docker sandbox and connect over host or container networking."""
         import docker
 
+        workspace_identity = _docker_workspace_identity(config)
         client = docker.from_env()
         run_kwargs = dict(container_run_kwargs)
         run_kwargs["command"] = _kernel_gateway_command()
@@ -3413,6 +3470,7 @@ class SandboxPoolManager:
             )
             tls_client = None
             executor._nexent_sandbox_config = config
+            executor._nexent_workspace_identity = workspace_identity
             logger_.info(
                 "Sandbox CREATED scope=system container_id=%s (url=%s, network=%s)",
                 container.short_id,
@@ -3487,7 +3545,6 @@ class SandboxPoolManager:
             container_environment = dict(container_run_kwargs.get("environment") or {})
             container_environment.update(_ONLINE_PACKAGE_ENV)
             container_run_kwargs["environment"] = container_environment
-        workspace_root = config.extra_kwargs.get("workspace_root")
         mapping = config.docker_workspace()
         if mapping is not None:
             from docker.types import Mount
@@ -3498,17 +3555,11 @@ class SandboxPoolManager:
                 source=mapping.source, target=str(mapping.target), type="bind",
             )]
             container_run_kwargs["labels"] = {"com.nexent.workspace": mapping.mount_id}
-        elif workspace_root:
-            resolved_workspace_root = str(Path(workspace_root).resolve())
-            workspace_volume_name = config.extra_kwargs.get("workspace_volume_name")
-            if not workspace_volume_name:
-                Path(resolved_workspace_root).mkdir(parents=True, exist_ok=True)
-            container_run_kwargs["volumes"] = {
-                (workspace_volume_name or resolved_workspace_root): {
-                    "bind": resolved_workspace_root,
-                    "mode": "rw",
-                }
-            }
+        elif legacy_workspace := _legacy_docker_workspace(config):
+            source, target = legacy_workspace
+            if not config.extra_kwargs.get("workspace_volume_name"):
+                Path(target).mkdir(parents=True, exist_ok=True)
+            container_run_kwargs["volumes"] = {source: {"bind": target, "mode": "rw"}}
         if config.scope == SandboxScope.SYSTEM:
             try:
                 import docker

@@ -17,3 +17,5 @@ acceptance_bindings:
   AC-02: [test_cancelled_or_denied_docker_borrow_preserves_existing_owner]
   AC-03: [test_offline_policy_cannot_reuse_an_online_or_legacy_bridge_owner]
   AC-04: [test_running_exec_keeps_its_session_until_exit_is_confirmed]
+  AC-05: [test_shutdown_reclaims_outstanding_session_kernel]
+  AC-06: [test_legacy_workspace_requirement_rejects_unmounted_system_owner]

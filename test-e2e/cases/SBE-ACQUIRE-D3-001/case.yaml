@@ -48,13 +48,25 @@
         "order": 5,
         "action": "Start a bounded real exec in a Docker SESSION and cancel the run or close its output stream while it is still running. Close the environment lease, then independently inspect exit and release the execution reference.",
         "expected": "The SESSION survives environment closure while exec is running, and is removed only after the exit is confirmed and the execution reference is released."
+      },
+      {
+        "order": 6,
+        "action": "Shut down the pool with an active Docker SESSION Python kernel, with and without a live environment lease.",
+        "expected": "The owned SESSION container is reclaimed in both cases."
+      },
+      {
+        "order": 7,
+        "action": "Ask to reuse an existing Docker SYSTEM owner without a legacy workspace mount using a request with a legacy workspace.",
+        "expected": "The mismatched reuse is refused and the existing owner and kernel list are unchanged."
       }
     ],
     "expected_results": [
       "Resource counts, container IDs and kernel counts verify independent lifecycles for both scopes.",
       "Pre-cancelled acquisition and an actual verifier failure are observed, with existing owners left usable.",
       "Metadata conflicts and actual network policy mismatches never return an executable environment.",
-      "Cancellation or a disconnected output stream does not release a running command's SESSION reference."
+      "Cancellation or a disconnected output stream does not release a running command's SESSION reference.",
+      "Permanent pool shutdown reclaims outstanding SESSION owners and kernels.",
+      "A changed legacy workspace requirement cannot reuse the original filesystem."
     ],
     "forbidden_side_effects": [
       "No local execution, new kernel during environment-only use, or deletion of another fixture's resources.",
@@ -134,6 +146,33 @@
         ],
         "expected_results": [
           4
+        ],
+        "forbidden_side_effects": [
+          1,
+          2
+        ]
+      },
+      {
+        "id": "AC-05",
+        "description": "Permanent shutdown covers both mixed and kernel-only SESSION ownership.",
+        "steps": [
+          6
+        ],
+        "expected_results": [
+          5
+        ],
+        "forbidden_side_effects": [
+          2
+        ]
+      },
+      {
+        "id": "AC-06",
+        "description": "Mismatch in legacy workspace configuration is rejected before reuse.",
+        "steps": [
+          7
+        ],
+        "expected_results": [
+          6
         ],
         "forbidden_side_effects": [
           1,

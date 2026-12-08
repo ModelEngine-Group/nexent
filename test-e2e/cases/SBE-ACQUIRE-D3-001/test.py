@@ -239,3 +239,39 @@ def test_running_exec_keeps_its_session_until_exit_is_confirmed(owned_pool, inte
             finish()
         with pytest.raises(docker.errors.NotFound):
             client.containers.get(container_id)
+
+
+@pytest.mark.parametrize("keep_environment", [True, False], ids=["mixed", "kernel-only"])
+def test_shutdown_reclaims_outstanding_session_kernel(owned_pool, keep_environment):
+    pool, client, image, prefix = owned_pool
+    config = sandbox.SandboxConfig(
+        level=sandbox.SandboxLevel.DOCKER, scope=sandbox.SandboxScope.SESSION, docker_image=image,
+        failure_policy="error", network_disabled=False, timeout_seconds=30,
+    )
+    session = sandbox.SandboxSession()
+    with pool.acquire_environment(config, LOGGER, session=session) as lease:
+        owner = lease.connection
+        kernel = sandbox.build_python_executor(config, LOGGER, session=session)
+        try:
+            assert kernel_ids(owner) == {kernel.kernel_id}
+            if not keep_environment:
+                lease.close()
+            pool.shutdown(LOGGER)
+            assert owned_containers(client, prefix) == []
+        finally:
+            pool.release(kernel, LOGGER)
+
+
+def test_legacy_workspace_requirement_rejects_unmounted_system_owner(owned_pool, tmp_path):
+    pool, client, image, prefix = owned_pool
+    config = sandbox.SandboxConfig(
+        level=sandbox.SandboxLevel.DOCKER, scope=sandbox.SandboxScope.SYSTEM, docker_image=image,
+        failure_policy="error", network_disabled=False, timeout_seconds=30,
+    )
+    with pool.acquire_environment(config, LOGGER) as lease:
+        owner = lease.connection
+        config.extra_kwargs["workspace_root"] = str(tmp_path / "workspace")
+        with pytest.raises(RuntimeError, match="workspace|does not match"), pool.acquire_environment(config, LOGGER):
+            pass
+        assert [container.id for container in owned_containers(client, prefix)] == [owner.container.id]
+        assert kernel_ids(owner) == set()

@@ -236,3 +236,72 @@ def test_python_shared_session_checks_policy_before_starting_kernel(docker_owner
         assert lease.connection is owner
     start_kernel.assert_not_called()
     assert build.call_args.args[0].failure_policy == "error"
+
+
+@pytest.mark.parametrize("scope", [sandbox.SandboxScope.SESSION, sandbox.SandboxScope.SYSTEM])
+@pytest.mark.parametrize("field", ["workspace_root", "workspace_volume_name"])
+def test_legacy_workspace_mismatch_rejects_owner(scope, field, tmp_path, docker_owner, mocker):
+    pool, original, owner, _build, _kernel = docker_owner
+    config = replace(original, scope=scope, extra_kwargs={
+        "workspace_root": str(tmp_path / "workspace-a"),
+        "workspace_volume_name": "workspace-a",
+    })
+    owner._nexent_sandbox_config = config
+    holder = sandbox.SandboxSession() if scope is sandbox.SandboxScope.SESSION else None
+    if holder is not None:
+        mocker.patch.object(
+            pool, "_build_docker_executor", return_value=sandbox._SessionDockerContainerGroup(owner),
+        )
+    different = replace(config, extra_kwargs={**config.extra_kwargs, field: (
+        str(tmp_path / "workspace-b") if field == "workspace_root" else "workspace-b"
+    )})
+    with pool.acquire_environment(config, LOGGER, session=holder) as valid:
+        with pytest.raises(RuntimeError, match="workspace|does not match"), pool.acquire_environment(
+            different, LOGGER, session=holder,
+        ):
+            pass
+        assert valid.connection is owner
+        owner.cleanup.assert_not_called()
+
+
+def test_shutdown_reclaims_session_owner_when_kernel_cleanup_cannot_run(docker_owner, mocker):
+    pool, original, owner, _build, _kernel = docker_owner
+    config = replace(original, scope=sandbox.SandboxScope.SESSION)
+    owner._nexent_sandbox_config = config
+    group = sandbox._SessionDockerContainerGroup(owner)
+    group.acquire()
+    kernel = SimpleNamespace(
+        _nexent_session_container_group=group, cleanup=Mock(side_effect=group.release),
+    )
+    mocker.patch.object(pool, "_build_executor", return_value=kernel)
+    mocker.patch.object(pool, "_build_docker_executor", return_value=group)
+    destroy = mocker.patch.object(pool, "_destroy_executor")
+
+    with pool.acquire_environment(config, LOGGER, session=sandbox.SandboxSession()):
+        assert pool.acquire(config, LOGGER, session_container_group=group) is kernel
+        pool.shutdown(LOGGER)
+    destroy.assert_called_once_with(kernel, LOGGER)
+    owner.cleanup.assert_called_once()
+    kernel.cleanup()
+    owner.cleanup.assert_called_once()
+
+
+def test_shutdown_during_session_kernel_creation_prevents_publication(docker_owner, mocker):
+    pool, original, owner, _build, _kernel = docker_owner
+    config = replace(original, scope=sandbox.SandboxScope.SESSION)
+    group = sandbox._SessionDockerContainerGroup(owner)
+    group.acquire()
+    kernel = SimpleNamespace(
+        _nexent_session_container_group=group, cleanup=Mock(side_effect=group.release),
+    )
+
+    def start_kernel(*_args, **_kwargs):
+        pool.shutdown(LOGGER)
+        return kernel
+
+    mocker.patch.object(pool, "_build_executor", side_effect=start_kernel)
+    with pytest.raises(CancelledError):
+        pool.acquire(config, LOGGER)
+    assert not pool._executors
+    kernel.cleanup.assert_called_once()
+    owner.cleanup.assert_called_once()

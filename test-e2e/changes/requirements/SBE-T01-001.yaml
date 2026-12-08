@@ -37,11 +37,14 @@
         "Cancellation, stale generation, unsupported backends, mismatched scope and policy failures deny the borrow.",
         "Existing Python paths and exact trusted-tool identity are preserved.",
         "Reject a shared Python SESSION policy before allocating a kernel.",
-        "An execution hold survives an environment close and cancellation; confirmed exit releases just that hold."
+        "An execution hold survives an environment close and cancellation; confirmed exit releases just that hold.",
+        "Pool shutdown reclaims a Docker SESSION owner with a remaining kernel reference.",
+        "SESSION and SYSTEM owner reuse rejects a different legacy workspace mount source or destination."
       ],
       "reason": "Use UT for cancellation/generation/ownership failure branches and real Docker D3 for resource and kernel behavior.",
       "test_selectors": [
         "test/sdk/core/agents/test_sandbox_environment.py",
+        "test/sdk/core/agents/test_sandbox_system_network.py",
         "test/sdk/core/agents/test_kubernetes_sandbox_pool.py",
         "test/sdk/core/agents/test_tool_fastpath_registry.py"
       ]
