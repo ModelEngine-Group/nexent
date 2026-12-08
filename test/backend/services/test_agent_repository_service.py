@@ -5,6 +5,7 @@
 from test.common.contract_stubs import install_business_contract_stubs
 from test.backend.management.import_patching import patch_import_context, patch_import_object_context, set_import_attribute
 
+import asyncio
 import sys
 import types
 from datetime import datetime
@@ -1855,6 +1856,31 @@ async def test_import_agent_from_repository_rejects_snapshotless_listing():
                 tenant_id="tenant_a",
                 authorization="Bearer token",
             )
+
+
+@pytest.mark.parametrize("status", ["pending_review", "rejected", "not_shared"])
+def test_import_agent_from_repository_rejects_non_shared_listing_before_snapshot_copy(
+    status,
+):
+    record = _repository_record(
+        agent_repository_id=42,
+        status=status,
+        publisher_tenant_id="tenant_source",
+    )
+
+    with patch_import_object_context(ars, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True), \
+        patch_import_object_context(ars, "get_agent_repository_by_id", return_value=record), \
+        patch_import_object_context(ars, "import_agent_impl", new_callable=AsyncMock) as mock_import:
+        with pytest.raises(ValueError, match="not available for import"):
+            asyncio.run(
+                ars.import_agent_from_repository_impl(
+                    agent_repository_id=42,
+                    tenant_id="tenant_target",
+                    authorization="Bearer token",
+                )
+            )
+
+    mock_import.assert_not_awaited()
 
 
 def test_list_official_agent_management_marks_records_as_official():
