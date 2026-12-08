@@ -12,7 +12,7 @@ from starlette.responses import StreamingResponse
 from jiuwen_context_runtime import context_database as context_database
 
 
-async def persist_output(monkeypatch, info, output):
+async def persist_output(monkeypatch, info, output, *, metrics_run_id=None):
     from contracts.agentos import AgentResume, AgentRunReference
     from contracts.conversation import MessageSource
     from management.db.conversation.repository import (
@@ -29,7 +29,7 @@ async def persist_output(monkeypatch, info, output):
     create_conversation_message({"conversation_id": conversation, "message_idx": 0, "role": "user",
                                  "content": "Current task"}, "owner")
     info.conversation_id, info.user_id = conversation, "owner"
-    reference = AgentRunReference(conversation_id=conversation, run_id=uuid.uuid4().hex)
+    reference = AgentRunReference(conversation_id=conversation, run_id=metrics_run_id or uuid.uuid4().hex)
     from runtime.agentos.prepared_run import _execution_record
 
     values = []
@@ -90,6 +90,16 @@ async def persist_output(monkeypatch, info, output):
         confirmed = await prepared_projection.resume_assistant_projection(
             resume, reference, "owner", "spike-tenant", message_index=1, message_source=MessageSource.CHAT)
         assert confirmed == projected
+        if metrics_run_id is not None:
+            import time
+
+            from management.db.conversation.turn_metrics import finalize_turn_metrics
+
+            turn = SimpleNamespace(reference=reference, assistant_message_id=projected.assistant_message_id,
+                                   user_id="owner", metrics_started_ns=time.time_ns() - 2_400_000_000)
+            metrics = finalize_turn_metrics(turn)
+            assert metrics is not None
+            return {"assistant_message_id": projected.assistant_message_id, "turn_metrics": metrics}
         return True
 
     async def public_wire():

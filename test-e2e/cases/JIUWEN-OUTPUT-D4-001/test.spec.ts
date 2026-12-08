@@ -39,6 +39,11 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
   const messages:any[]=[{role:"user",message_id:1,message_index:1,status:"completed",message:"Old task"},
     {role:"assistant",message_id:2,message_index:2,status:"completed",message:[{type:"model_output_thinking",content:"LEGACY_PROCESS",unit_index:0},{type:"tool",content:"",tool_name:"legacy_tool",tool_arguments:{value:1},tool_call_id:"legacy-call",unit_index:1},{type:"execution_logs",content:"LEGACY_RESULT",tool_call_id:"legacy-call",unit_index:2},{type:"final_answer",content:"LEGACY_ANSWER",unit_index:3}]}];
   const events:any[]=[];
+  const unknownUsage = (runId: string) => ({
+    schema_version: 1,
+    run_id: runId,
+    usage: { coverage: { total: "unknown", input: "unknown", output: "unknown", cache: "unknown" } },
+  });
   const seq:Record<string,number>={};
   const add=(type:string,content:string,extra:Record<string,unknown>={})=>{
     const turn=String(extra.turn_id || "root");
@@ -99,6 +104,10 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
       auth_provider:"local",group_ids:[],permissions:["agent:create"],accessiblePages:["/","/agents","/newchat","/workbench"],
     }}});
     if(path==="/memory/config/load")return respond({MEMORY_SWITCH:"N"});
+    if(path==="/agent/42/published")return respond({...fixture.draft,current_version_no:1});
+    if(path==="/conversation/agent_groups")return respond({code:0,data:[]});
+    if(path==="/conversation/workbench_pins")return respond({code:0,data:{items:[],total:0}});
+    if(path==="/conversation/generate_title")return respond({code:0,data:"Output contract"});
     if(path==="/conversation/list")return respond({code:0,data:{items:[{conversation_id:101,conversation_title:"Output contract",agent_id:42,create_time:Date.now(),update_time:Date.now()}],metadata:{total:1,today:1,last_7_days:0,older:0}}});
     if(path==="/conversation/101")return respond({code:0,data:[{conversation_id:101,conversation_title:"Output contract",agent_id:42,chat_mode:"execution",create_time:Date.now(),runtime_metadata:{},runtime_metadata_version:0,message:messages.map(message=>message.role==="assistant"?{...message,message:project(message.message,true,message.status)}:message)}]});
     if(path==="/agent/run"){
@@ -108,8 +117,13 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
       const status = failure ? "failed" : "completed";
       const index = messages.length + 1;
       messages.push({role:"user",message_id:index,message_index:index,status:"completed",message:failure ? `Test ${failure.reference}` : "Current task"});
-      messages.push({role:"assistant",message_id:index + 1,message_index:index + 1,status,message:frames.map((event,index)=>({...event,unit_index:index,content:event.runtime_mode?JSON.stringify(event):event.content}))});
-      return route.fulfill({status:200,contentType:"text/event-stream",headers:{conversation_id:"101"},body:project(frames).map((event:unknown)=>`data: ${JSON.stringify(event)}\n\n`).join("")});
+      const turnMetrics = failure ? undefined : unknownUsage("main-run");
+      messages.push({role:"assistant",message_id:index + 1,message_index:index + 1,status,turn_metrics:turnMetrics,message:frames.map((event,index)=>({...event,unit_index:index,content:event.runtime_mode?JSON.stringify(event):event.content}))});
+      const output = project(frames);
+      if (turnMetrics) output.push({
+        type: "turn_metrics", content: { assistant_message_id: index + 1, turn_metrics: turnMetrics },
+      });
+      return route.fulfill({status:200,contentType:"text/event-stream",headers:{conversation_id:"101"},body:output.map((event:unknown)=>`data: ${JSON.stringify(event)}\n\n`).join("")});
     }
     return route.fallback();
   });
@@ -135,7 +149,7 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     await expect(runtime.getByText(/INTERMEDIATE_TWO/).first()).toBeVisible();
     await expect(runtime.getByText("CHILD_ANSWER",{exact:true})).toBeVisible();
     await expect(runtime.getByText("A2A_RESULT",{exact:true})).toBeVisible();
-    await expect(runtime.locator('[data-token-usage="summary"]')).toContainText("输入 未知 / 输出 未知");
+    await expect(runtime.getByTestId("turn-metrics")).toContainText(label("chat.tokenUsage.unknown"));
     for(const [name,result] of [["local_tool","LOCAL_RESULT"],["mcp_tool","MCP_RESULT"],["run_skill_script","SKILL_RESULT"]]){
       const button=runtime.getByRole("button",{name:`Used tool: ${name}`,exact:true});
       if(await button.getAttribute("data-state")==="closed")await button.click();
@@ -170,7 +184,7 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     addFault("failed");addFault("stopped");
     messages.push({role:"user",message_id:messages.length+1,message_index:messages.length+1,status:"completed",message:"Simple task"});
     const simple={schema_version:1,runtime_mode:"native_agent",agent_core:"jiuwen",turn_id:"simple"};
-    messages.push({role:"assistant",message_id:messages.length+1,message_index:messages.length+1,status:"completed",message:[
+    messages.push({role:"assistant",message_id:messages.length+1,message_index:messages.length+1,status:"completed",turn_metrics:unknownUsage("simple"),message:[
       {type:"model_output",content:JSON.stringify({...simple,type:"model_output",sequence:1,block_id:"simple",content:"SIMPLE_FINAL"})},
       {type:"step_observation",content:JSON.stringify({...simple,type:"step_observation",sequence:2,block_id:"simple",content:"",step_number:1,duration:.1})},
       {type:"run_terminal",content:JSON.stringify({...simple,type:"run_terminal",sequence:3,status:"completed",end_reason:"runner_answer",final_content:"SIMPLE_FINAL",final_block_ids:["simple"],content:""})},
@@ -204,10 +218,10 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     await expect(page.getByText("LEGACY_ANSWER",{exact:true})).toBeVisible();
     const simpleMessage=messageFor("SIMPLE_FINAL");
     await expect(simpleMessage.locator(".aui-reasoning-root")).toHaveCount(0);
-    await expect(simpleMessage.locator('[data-token-usage="summary"]')).toContainText("输入 未知 / 输出 未知");
+    await expect(simpleMessage.getByTestId("turn-metrics")).toContainText(label("chat.tokenUsage.unknown"));
     await expect(simpleMessage.getByText("SIMPLE_FINAL",{exact:true})).toHaveCount(1);
     const noUsageMessage=messageFor("NO_USAGE_FINAL");
-    await expect(noUsageMessage.locator('[data-token-usage="summary"]')).toHaveCount(0);
+    await expect(noUsageMessage.getByTestId("turn-metrics")).toHaveCount(0);
     await expect(noUsageMessage.locator(".aui-reasoning-root")).toHaveCount(0);
     await expect(page.getByText("CODE_PARENT_FINAL",{exact:true})).toBeVisible();
     const mixedTrigger=page.getByRole("button",{name:"1 subagent call",exact:true});

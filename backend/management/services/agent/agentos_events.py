@@ -82,7 +82,7 @@ async def _present_observer(data, request, user_id):
     payload = json.loads(data[6:])
     if not isinstance(payload, dict) or payload.get("type") == "skill_artifact":
         raise ValueError("Unsupported AgentOS observer data")
-    if payload.get("type") == "execution_result":
+    if payload.get("type") in {"execution_result", "turn_metrics_pending"}:
         return None, False
     if payload.get("type") != "file_artifact":
         return data, payload.get("type") == "error"
@@ -405,6 +405,10 @@ def present_public_resume(
                             status = None
                         confirmed = await on_terminal() if on_terminal is not None else None
                         terminal_seen = status in {"completed", "failed", "stopped"}
+                        metrics = confirmed if isinstance(confirmed, dict) else None
+                        if metrics is not None:
+                            confirmed = True
+                            yield _public_sse({"type": "turn_metrics", "content": metrics})
                         close_status = status if terminal_seen and (on_terminal is None or confirmed is True) else "failed"
                         projected = [(_public_sse(event)[:-2], event) for event in native_output.close(close_status)]
                         rendered = await render(projected)

@@ -15,6 +15,7 @@ from contracts.agentos import (
     HistoryCheckpointCandidate,
 )
 from contracts.conversation import MessageSource
+from contracts.turn_metrics import PENDING_TURN_METRICS
 from contracts.errors.exceptions import (
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
@@ -128,6 +129,13 @@ def _collect_checkpoint(checkpoints, content):
 
 def _project_event(projection, files, checkpoints, data, payload, run_id, user_id):
     if payload.get("type") == "execution_result":
+        return
+    if payload.get("type") == PENDING_TURN_METRICS:
+        metrics = payload.get("content")
+        if isinstance(metrics, dict) and metrics.get("run_id") == run_id:
+            projection.project(json.dumps({
+                "type": PENDING_TURN_METRICS, "content": json.dumps(metrics, ensure_ascii=False),
+            }))
         return
     if payload.get("type") == "history_summary":
         _collect_checkpoint(checkpoints, payload.get("content"))

@@ -2,10 +2,12 @@
 """Public conversation streaming facade backed by signed AgentOS calls."""
 
 import re
+import time
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from starlette.responses import Response
 
 from contracts.agent import AgentRequest
@@ -25,7 +27,20 @@ from management.services.agent.runtime_client import (
 from management.services.permission.identity.session import get_current_user_id
 from management.utils.request_context import get_request_id, get_user_language
 
-router = APIRouter(prefix="/agent")
+class ConversationRunRoute(APIRoute):
+    """Capture Management ingress before FastAPI parses the execution request."""
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def ingress(request: Request):
+            request.state.metrics_started_ns = time.time_ns()
+            return await handle(request)
+
+        return ingress
+
+
+router = APIRouter(prefix="/agent", route_class=ConversationRunRoute)
 
 
 @router.post("/run")
@@ -38,6 +53,7 @@ async def run_conversation(
     after_event_id: Annotated[str | None, Query(pattern=EVENT_ID_PATTERN)] = None,
     idempotency_key: Annotated[str | None, Header(pattern=IDEMPOTENCY_KEY_PATTERN)] = None,
 ):
+    metrics_started_ns = getattr(request.state, "metrics_started_ns", None)
     try:
         user_id, tenant_id = get_current_user_id(authorization)
     except UnauthorizedError as exc:
@@ -62,7 +78,7 @@ async def run_conversation(
             timezone=timezone if timezone and len(timezone) <= 128 else None,
             idempotency_key=idempotency_key,
         )
-        return await forward_conversation_run(payload, user_id, tenant_id)
+        return await forward_conversation_run(payload, user_id, tenant_id, metrics_started_ns=metrics_started_ns)
     except AgentNotFoundError as exc:
         body = domain_error_body(exc, get_request_id(request))
         return JSONResponse(status_code=404, content=body)

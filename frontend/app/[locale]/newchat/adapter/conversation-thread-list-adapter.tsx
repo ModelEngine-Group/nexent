@@ -40,6 +40,7 @@ import type { ConversationListPage, WorkbenchPins } from "@/types/conversation";
 import { getConversationDateBoundaries } from "@/lib/conversationViewport";
 import { toMessageCreatedAt } from "@/lib/messageDate";
 import { buildHistoricalMessageTiming } from "@/lib/messageTiming";
+import { parseTurnMetrics } from "@/lib/turnMetrics";
 import {
   appendClarificationPart,
   parseClarificationResponse,
@@ -452,10 +453,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         )
       );
 
-      // Collect token_count units so the per-message `SingleTurnTokenUsage`
-      // can render the historical step breakdown. The streaming adapter writes
-      // the same data into the global registry, but historical restores have
-      // no streaming run to read from.
+      // Restore legacy step metadata from saved token_count units.
       const stepTokenCounts: StepTokenCount[] = [];
 
       // Populate conversationSourcesRegistry for historical assistant messages
@@ -835,9 +833,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           // below handles its own empty-content case (e.g. `parse` is now
           // intentionally skipped, mirroring the streaming adapter).
 
-          // Token count units are not part of the rendered content — they are
-          // parsed into the per-message step bucket below and consumed by
-          // `SingleTurnTokenUsage` via message metadata.
+          // Keep token_count units in per-message metadata.
           if (part.type === "token_count") {
             const parsed = parseStepTokenCount(part.content);
             if (parsed) stepTokenCounts.push(parsed);
@@ -1426,13 +1422,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         continue;
       }
 
-      // Persist the historical step breakdown on message metadata so
-      // `SingleTurnTokenUsage` can find it via the same selector it uses for
-      // the streaming flow (which writes to a global registry). assistant-ui
-      // requires `metadata.custom` to be present on every message, so we
-      // always include the field and only set the token bucket when we have
-      // historical step data.
+      // Keep legacy step metadata separate from the finalized turn summary.
       const createdAt = toMessageCreatedAt(msg.create_time);
+      const turnMetrics = parseTurnMetrics(msg.turn_metrics);
       const timing =
         msg.role === "assistant"
           ? buildHistoricalMessageTiming(stepTokenCounts)
@@ -1447,6 +1439,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           ...(historicalWorkflowStates.length ? { nl2agentStates: historicalWorkflowStates } : {}),
           // Empty saved usage must not fall back to another turn's live counters.
           stepTokenCounts,
+          ...(turnMetrics ? { turnMetrics } : {}),
           ...(msg.role === "user" && msg.annotations?.length
             ? { annotations: fromMessageAnnotationWireItems(msg.annotations) }
             : {}),

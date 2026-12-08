@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0",
+  "case_id": "CHAT-TURN-METRICS-D3-001",
+  "implementations": [
+    {
+      "framework": "pytest",
+      "file": "test_runtime.py",
+      "selector": "test_"
+    }
+  ],
+  "timeout_seconds": 300,
+  "acceptance_bindings": {
+    "AC-01": [
+      "test_real_jiuwen_provider_attempts",
+      "test_real_cores_count_reported_http_retry",
+      "test_child_uses_the_root_run_summary",
+      "test_summary_call_usage_and_context_evidence"
+    ]
+  },
+  "preparation": {
+    "families": [],
+    "anchors": false,
+    "special_assets": false,
+    "d4_groups": []
+  },
+  "notes": "Self-contained controlled provider, isolated persisted conversation, or browser fixtures depending on the case."
+}

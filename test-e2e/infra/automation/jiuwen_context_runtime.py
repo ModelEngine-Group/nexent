@@ -162,7 +162,7 @@ def record_output(conversation, index, output):
 
 
 async def run_context_scenario(monkeypatch, engine, original="smolagents", protocol="native", cm=False,
-                               fault=None, existing_checkpoint=False):
+                               fault=None, existing_checkpoint=False, turn_metrics=None):
     from management.db.agent.repository import search_agent_info_by_agent_id
     from management.db.agent.version import query_current_version_no
     from management.db.conversation.repository import (
@@ -326,6 +326,7 @@ async def run_context_scenario(monkeypatch, engine, original="smolagents", proto
             phase.update(value="followup", stage_calls=0)
             current_mid = message(conversation, 19, "user", "Recall the completed fact; do not repeat tools")
             info = info_for("CURRENT_FOLLOWUP_ONLY", current_mid, changed)
+            info.turn_metrics = turn_metrics
             async def cancel_summary():
                 for _ in range(1000):
                     if phase["summary_started"]:
