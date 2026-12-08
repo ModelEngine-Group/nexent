@@ -197,7 +197,7 @@ def test_provider_overflow_splits_the_summary_and_resends_once(overflow_error):
                 self.send_response(400)
                 self.send_header("Content-Type", "application/json")
             else:
-                text = {3: "first", 4: "second", 5: "MERGED_SUMMARY", 6: "FINAL_ANSWER"}[count]
+                text = {3: "first", 4: "second", 5: "MERGED_SUMMARY", 6: "FINAL_ANSWER", 7: "NEXT_ANSWER"}[count]
                 chunk = {"id": "controlled", "choices": [{"index": 0, "delta": {"content": text},
                                                            "finish_reason": "stop"}]}
                 response = "data: " + json.dumps(chunk) + "\n\ndata: [DONE]\n\n"
@@ -214,7 +214,10 @@ def test_provider_overflow_splits_the_summary_and_resends_once(overflow_error):
     try:
         profile = resolved_profile_for_test(f"http://127.0.0.1:{server.server_port}/v1")
         model = LegacyChatModel.from_profile(profile, "controlled-key")
-        manager = ContextManager(ContextManagerConfig(policy_layers={"platform": {"processing_mode": "adaptive_compact"}}))
+        statuses = []
+        manager = ContextManager(ContextManagerConfig(
+            defer_completed_turn_compaction=True, history_summary_status_sink=statuses.append,
+            policy_layers={"platform": {"processing_mode": "adaptive_compact"}}))
         runtime = ManagedContextRuntime(manager, items=[ContextItemInput(
             id="old-turn", type="conversation_turn", content={
                 "user_message": "OLD_USER " * 500, "assistant_final_answer": "OLD_ANSWER",
@@ -235,6 +238,30 @@ def test_provider_overflow_splits_the_summary_and_resends_once(overflow_error):
         response.nexent_context_accepted = True
         runtime.complete_step(model=model, memory=memory, current_run_start_idx=0, response=response)
         assert manager._agent_history.content["summary"]["markdown"] == "MERGED_SUMMARY"
+        assert [event["status"] for event in statuses] == ["compacting", "accepted"]
+        candidate = statuses[-1]
+        assert candidate["covered_through_message_id"] == 2
+        assert candidate["persist_status"] == "not_configured"
+        assert candidate["trigger"] == "provider_overflow_recovery"
+
+        # Management's separate projection test saves this checkpoint. Exercise
+        # the actual model request made after the saved prefix has been restored.
+        next_turn = ManagedContextRuntime(ContextManager(manager.config), items=[
+            ContextItemInput(id="persisted:1", type="history_summary",
+                content={"unit_id": 1, "summary": candidate["summary"], "covered_through_message_id": 2}),
+            ContextItemInput(id="prior-turn", type="conversation_turn", content={
+                "user_message": "CURRENT_TASK", "assistant_final_answer": "FINAL_ANSWER",
+                "user_message_id": 3, "assistant_message_id": 4,
+            }),
+        ])
+        followup = SimpleNamespace(steps=[TaskStep(task="FOLLOWUP_ONLY")])
+        next_turn.prepare_run(memory=followup, fallback_system_prompt="FIXED_POLICY")
+        prepared = next_turn.prepare_step(model=model, memory=followup, current_run_start_idx=0)
+        assert model.generate(prepared.messages).content == "NEXT_ANSWER"
+        assert len(bodies) == 7
+        next_request = json.dumps(bodies[-1])
+        assert all(value in next_request for value in ("MERGED_SUMMARY", "CURRENT_TASK", "FINAL_ANSWER", "FOLLOWUP_ONLY"))
+        assert "OLD_USER" not in next_request
     finally:
         server.shutdown()
         server.server_close()

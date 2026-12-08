@@ -930,9 +930,9 @@ class TestConversationManagementService(unittest.TestCase):
         }])
 
     @patch('management.services.conversation.service.get_conversation_history')
-    def test_history_exposes_deferred_summary_only_on_the_adopting_reply(self, mock_get_conversation_history):
+    def test_history_exposes_recovery_summary_only_on_the_adopting_reply(self, mock_get_conversation_history):
         summary = ('{"summary":{"markdown":"Prior facts"},"covered_through_message_id":24,'
-                   '"trigger":"deferred_completed_turn","display_scope":"turn_start"}')
+                   '"trigger":"provider_overflow_recovery","display_scope":"run"}')
         mock_get_conversation_history.return_value = {
             "conversation_id": 123, "create_time": "2023-04-01",
             "message_records": [

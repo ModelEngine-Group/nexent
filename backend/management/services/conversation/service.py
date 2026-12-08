@@ -1000,7 +1000,7 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                                 unit_id,
                             )
                             continue
-                        if summary_payload.get("trigger") == "deferred_completed_turn":
+                        if summary_payload.get("trigger") in {"deferred_completed_turn", "provider_overflow_recovery"}:
                             # The adopting reply owns the visible history_summary_display unit.
                             continue
                         if covered_message_id != int(message_id):

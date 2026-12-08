@@ -10,7 +10,7 @@ from nexent.core.model_service.service import ModelServiceError
 
 from .bounded_summary import SUMMARY_TIMEOUT_SECONDS, summarize_with_splits
 from .maintenance import AgentHistoryBoundary
-from .models import CurrentActionContextItem
+from .models import ContextItemType, CurrentActionContextItem
 
 
 _PREVIEW_EDGE = 800
@@ -160,14 +160,32 @@ class AgentRequestRecovery:
             self._emit("accepted", summary={"markdown": note})
             self.showing_progress = self.preview_only = False
             return True
+        checkpoint = self._history_checkpoint()
         if not self.manager.adopt_agent_summary(self.boundary, self.candidate, self.request_id):
             return False
         self.manager._agent_triggered = True
         self.manager._agent_summary_current = ()
-        self._emit("accepted", summary={"markdown": self.candidate})
+        self._emit("accepted", summary={"markdown": self.candidate}, **checkpoint)
         self.showing_progress = False
         self.candidate = None
         return True
+
+    def _history_checkpoint(self):
+        """Propose only an authoritative, completed history prefix for persistence."""
+        if not self.manager.config.defer_completed_turn_compaction:
+            return {}
+        items = self.manager._selected_recovery_items
+        turns = [item for item in items if item.type == ContextItemType.CONVERSATION_TURN]
+        if not turns or any(type(item.content.get("assistant_message_id")) is not int
+                            or item.content["assistant_message_id"] <= 0 for item in turns):
+            return {}
+        previous = next((item for item in items if item.type == ContextItemType.HISTORY_SUMMARY), None)
+        previous_id = previous.content.get("unit_id") if previous is not None else None
+        if previous is not None and (type(previous_id) is not int or previous_id <= 0):
+            return {}
+        return {"persist_status": "not_configured", "trigger": "provider_overflow_recovery",
+                "covered_through_message_id": turns[-1].content["assistant_message_id"],
+                "previous_summary_unit_id": previous_id}
 
     def _emit(self, status, **fields):
         self.manager._emit_history_summary_status(status, display_id=f"recovery:{self.request_id}",
