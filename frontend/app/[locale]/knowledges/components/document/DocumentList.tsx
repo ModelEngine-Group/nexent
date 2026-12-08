@@ -48,6 +48,7 @@ import {
   DOCUMENT_NAME_CONFIG,
   LAYOUT,
   DOCUMENT_STATUS,
+  KNOWLEDGE_BASE_MAX_FILE_SIZE_MB,
 } from "@/const/knowledgeBase";
 import { FrequencyOption } from "@/const/scheduler";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
@@ -71,7 +72,7 @@ import { useGroupDetails, useGroupList } from "@/hooks/group/useGroupList";
 
 import DocumentStatus from "./DocumentStatus";
 import DocumentChunk from "./DocumentChunk";
-import UploadArea from "../upload/UploadArea";
+import UploadArea, { type UploadAreaRef } from "../upload/UploadArea";
 import UploadFormatsPopover from "../upload/UploadFormatsPopover";
 import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
 import TagChips from "@/components/tag/TagChips";
@@ -215,6 +216,8 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
   ) => {
     const { message } = App.useApp();
     const uploadAreaRef = useRef<any>(null);
+    const detailUploadRef = useRef<UploadAreaRef>(null);
+    const [isFileOverList, setIsFileOverList] = useState(false);
     const isDataMate = (knowledgeBaseSource || "").toLowerCase() === "datamate";
     const { state: docState } = useDocumentContext();
     const { modelConfig } = useConfig();
@@ -449,10 +452,54 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       totalCapacity: quotaTotal,
       usagePercent: quotaUsagePercent,
     } = getKnowledgeBaseQuotaDisplay(quotaStatus, t);
-    const documentListClassName = isCreatingMode ? "w-full" : "min-w-0";
+    const documentListClassName = isCreatingMode
+      ? "w-full"
+      : "relative min-w-0";
 
     // Determine if user has read-only permission
     const isReadOnlyMode = permission === "READ_ONLY";
+    const supportsListUpload =
+      !isCreatingMode && !showChunk && !isDataMate && !isReadOnlyMode;
+    const showDropOverlay =
+      isFileOverList && supportsListUpload && !isUploading;
+
+    const handleDocumentDrag = (event: React.DragEvent<HTMLDivElement>) => {
+      if (!supportsListUpload || !event.dataTransfer.types.includes("Files")) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      const canDrop = detailUploadRef.current?.canUpload ?? false;
+      event.dataTransfer.dropEffect = canDrop ? "copy" : "none";
+      setIsFileOverList(canDrop);
+    };
+
+    const handleDocumentDragLeave = (
+      event: React.DragEvent<HTMLDivElement>
+    ) => {
+      if (
+        event.relatedTarget instanceof Node &&
+        event.currentTarget.contains(event.relatedTarget)
+      ) {
+        return;
+      }
+      setIsFileOverList(false);
+    };
+
+    const handleDocumentDrop = (event: React.DragEvent<HTMLDivElement>) => {
+      const files = Array.from(event.dataTransfer.files);
+      setIsFileOverList(false);
+      if (!files.length) return;
+
+      event.preventDefault();
+      if (!supportsListUpload) return;
+
+      event.stopPropagation();
+      void detailUploadRef.current?.uploadDroppedFiles(files).catch(() => {
+        // The upload handler reports the error to the user.
+      });
+    };
     const canToggleMultimodal =
       isCreatingMode && typeof onMultimodalChange === "function";
 
@@ -770,12 +817,12 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
 
     return (
       <div
-        className={`relative flex w-full flex-col overflow-x-hidden shadow-sm ${
-          isCreatingMode ? "" : "h-full min-h-0 overflow-y-auto p-1"
+        className={`relative flex w-full flex-col overflow-x-hidden ${
+          isCreatingMode ? "shadow-sm" : "h-full min-h-0 overflow-y-auto"
         }`}
       >
         {!isCreatingMode && (
-          <header className="mb-4 flex flex-wrap items-start justify-between gap-4 border-b border-[var(--color-border-separator)] pb-4">
+          <header className="mb-4 flex shrink-0 flex-wrap items-start justify-between gap-4 border-b border-gray-200 bg-[var(--navigation-surface)] px-4 py-4 sm:px-6">
             <div className="flex min-w-0 gap-3">
               <span className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-[var(--color-select)] text-[var(--color-brand)]">
                 <FolderOpen size={24} aria-hidden />
@@ -858,6 +905,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
               <div className="flex flex-wrap items-center gap-2">
                 {!isReadOnlyMode && (
                   <UploadArea
+                    ref={detailUploadRef}
                     indexName={knowledgeBaseId || knowledgeBaseName}
                     onFileSelect={onFileSelect}
                     onUpload={onUpload}
@@ -916,11 +964,17 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
         <div
           className={
             showSummary
-              ? "grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(280px,28%)]"
-              : undefined
+              ? "grid min-w-0 gap-4 px-1 pb-1 xl:grow xl:grid-cols-[minmax(0,1fr)_minmax(280px,28%)]"
+              : isCreatingMode
+                ? undefined
+                : "px-1 pb-1"
           }
         >
-          <div className="min-w-0">
+          <div
+            className={
+              isCreatingMode ? "min-w-0" : "min-w-0 rounded-lg bg-white p-4"
+            }
+          >
             {!isCreatingMode && !isDataMate && (
               <>
                 <Tabs
@@ -1008,8 +1062,11 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
 
             <div
               className={documentListClassName}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={(event) => event.preventDefault()}
+              onDragEnter={handleDocumentDrag}
+              onDragOver={handleDocumentDrag}
+              onDragLeave={handleDocumentDragLeave}
+              onDragEnd={() => setIsFileOverList(false)}
+              onDrop={handleDocumentDrop}
             >
               {showChunk ? (
                 <div className="flex h-[65vh] min-h-96 flex-col">
@@ -1286,7 +1343,9 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                   )}
                 </div>
               ) : filteredDocuments.length > 0 ? (
-                <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-gray-200">
+                <div
+                  className={`flex h-full flex-col overflow-hidden rounded-xl border border-[var(--color-border-separator-subtle)] ${isDataMate ? "min-h-0" : "min-h-72"}`}
+                >
                   <div className="min-h-0 flex-1 overflow-auto">
                     <table className="min-w-full bg-white">
                       <thead className="sticky top-0 z-10 bg-gray-50">
@@ -1545,38 +1604,30 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                   )}
                 </div>
               ) : (
-                <div className="flex h-full min-h-[180px] items-center justify-center rounded-xl border border-dashed border-gray-200 bg-gray-50/40 text-center text-sm text-gray-400">
+                <div className="flex h-full min-h-[180px] items-center justify-center rounded-xl border border-dashed border-[var(--color-border-separator-subtle)] bg-gray-50/40 text-center text-sm text-gray-400">
                   {normalizedDocumentSearch || documentPredicates.length > 0
                     ? t("knowledgeBase.detail.noMatchingDocuments")
                     : t("document.hint.noDocuments")}
                 </div>
               )}
-            </div>
-
-            {!isCreatingMode &&
-              !showChunk &&
-              !isDataMate &&
-              !isReadOnlyMode &&
-              knowledgeBaseId && (
-                <div className="mt-3">
-                  <UploadArea
-                    ref={uploadAreaRef}
-                    indexName={knowledgeBaseId}
-                    onFileSelect={onFileSelect}
-                    onUpload={onUpload}
-                    isUploading={isUploading}
-                    disabled={uploadStorageBlocked}
-                    disabledMessage={
-                      uploadStorageBlocked
-                        ? uploadStorageBlockedMessage ||
-                          t("quota.uploadBlocked")
-                        : undefined
-                    }
-                    componentHeight={uploadHeight}
-                    modelMismatch={modelMismatch}
-                  />
+              {showDropOverlay && (
+                <div
+                  role="status"
+                  className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[var(--color-brand)] bg-[color-mix(in_srgb,var(--color-select)_65%,transparent)] p-4 text-center text-[var(--color-brand)] backdrop-blur-[1px]"
+                >
+                  <Upload size={24} aria-hidden />
+                  <p className="font-medium">
+                    {t("knowledgeBase.upload.dropToUpload")}
+                  </p>
+                  <p className="text-xs">
+                    {t("knowledgeBase.upload.supportedFormats")} ·{" "}
+                    {t("knowledgeBase.upload.fileSizeLimit", {
+                      limit: KNOWLEDGE_BASE_MAX_FILE_SIZE_MB,
+                    })}
+                  </p>
                 </div>
               )}
+            </div>
 
             {!isCreatingMode && isDataMate && (
               <p className="pt-3 text-sm text-[var(--color-text-secondary)]">
@@ -1585,8 +1636,12 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
             )}
           </div>
           {showSummary && (
-            <aside className="min-w-0 space-y-4">
-              <Card size="small" variant="outlined">
+            <aside className="flex min-w-0 flex-col gap-4 rounded-lg bg-white">
+              <Card
+                size="small"
+                variant="borderless"
+                className="!shadow-none ring-1 ring-inset ring-gray-100 hover:ring-gray-200 focus-within:ring-gray-200"
+              >
                 <div className="flex min-w-0 flex-col">
                   <div className="mb-3 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1663,7 +1718,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                     </div>
                   </div>
                   {isLoadingSummary || isReadOnlyMode || isSummarizing ? (
-                    <div className="min-h-48 max-h-96 overflow-auto rounded-lg border border-[var(--color-border)]">
+                    <div className="min-h-48 max-h-96 overflow-auto rounded-lg border border-[var(--color-border-separator)]">
                       {isLoadingSummary ? (
                         <div className="flex justify-center py-10">
                           <Spin />

@@ -24,12 +24,8 @@ import {
   Button,
   Input,
 } from "antd";
-import { FolderPlus } from "lucide-react";
-import {
-  ArrowLeftOutlined,
-  ExclamationCircleFilled,
-  WarningFilled,
-} from "@ant-design/icons";
+import { ArrowLeft, FolderOpen, FolderPlus } from "lucide-react";
+import { ExclamationCircleFilled, WarningFilled } from "@ant-design/icons";
 import {
   DOCUMENT_ACTION_TYPES,
   KNOWLEDGE_BASE_ACTION_TYPES,
@@ -1234,37 +1230,39 @@ function DataConfig({ isActive }: DataConfigProps) {
     );
   };
 
+  const pageClassName = `h-full w-full p-6${
+    kbState.activeKnowledgeBase ? " bg-[var(--navigation-surface)]" : ""
+  }`;
+  const contentStyle = kbState.activeKnowledgeBase
+    ? {
+        maxWidth: SETUP_PAGE_CONTAINER.MAX_WIDTH,
+        padding: `0 ${SETUP_PAGE_CONTAINER.HORIZONTAL_PADDING}`,
+      }
+    : undefined;
+
   // If Embedding model is not configured, show warning container instead of content
   if (showEmbeddingWarning) {
     return (
-      <div
-        className="w-full h-full mx-auto relative"
-        style={{
-          maxWidth: kbState.activeKnowledgeBase
-            ? SETUP_PAGE_CONTAINER.MAX_WIDTH
-            : undefined,
-          padding: kbState.activeKnowledgeBase
-            ? `0 ${SETUP_PAGE_CONTAINER.HORIZONTAL_PADDING}`
-            : undefined,
-        }}
-      >
-        <div
-          className={STANDARD_CARD.BASE_CLASSES}
-          style={{
-            height: SETUP_PAGE_CONTAINER.MAIN_CONTENT_HEIGHT,
-            padding: STANDARD_CARD.PADDING,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <div className="text-center">
-            <WarningFilled
-              className="text-yellow-500 mb-4"
-              style={{ fontSize: 48 }}
-            />
-            <div className="text-base text-gray-800 font-semibold">
-              {t("embedding.knowledgeBaseDisabledWarningModal.title")}
+      <div className={pageClassName}>
+        <div className="w-full h-full mx-auto relative" style={contentStyle}>
+          <div
+            className={STANDARD_CARD.BASE_CLASSES}
+            style={{
+              height: SETUP_PAGE_CONTAINER.MAIN_CONTENT_HEIGHT,
+              padding: STANDARD_CARD.PADDING,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <div className="text-center">
+              <WarningFilled
+                className="text-yellow-500 mb-4"
+                style={{ fontSize: 48 }}
+              />
+              <div className="text-base text-gray-800 font-semibold">
+                {t("embedding.knowledgeBaseDisabledWarningModal.title")}
+              </div>
             </div>
           </div>
         </div>
@@ -1273,17 +1271,10 @@ function DataConfig({ isActive }: DataConfigProps) {
   }
 
   return (
-    <>
+    <div className={pageClassName}>
       <div
         className="w-full h-full mx-auto relative"
-        style={{
-          maxWidth: kbState.activeKnowledgeBase
-            ? SETUP_PAGE_CONTAINER.MAX_WIDTH
-            : undefined,
-          padding: kbState.activeKnowledgeBase
-            ? `0 ${SETUP_PAGE_CONTAINER.HORIZONTAL_PADDING}`
-            : undefined,
-        }}
+        style={contentStyle}
         ref={contentRef}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -1447,12 +1438,13 @@ function DataConfig({ isActive }: DataConfigProps) {
               </Drawer>
             </>
           ) : (
-            <div className="flex h-full min-h-0 flex-col gap-3">
-              <div className="flex shrink-0 items-center">
+            <div className="flex h-full min-h-0 flex-col">
+              <header className="flex min-h-16 shrink-0 items-center border-b border-gray-200 bg-[var(--navigation-surface)] px-4 py-3 sm:px-6">
                 <Button
                   type="text"
-                  className="!px-1 text-gray-500 hover:!text-blue-600"
-                  icon={<ArrowLeftOutlined />}
+                  className="!inline-flex !h-10 min-w-0 max-w-full !gap-2 !rounded-lg !bg-white !px-3 hover:!bg-[var(--color-select)]"
+                  aria-label={t("knowledgeBase.page.back")}
+                  title={t("knowledgeBase.page.back")}
                   onClick={() => {
                     setActiveKnowledgeBase(null);
                     setIsCreatingMode(false);
@@ -1460,9 +1452,13 @@ function DataConfig({ isActive }: DataConfigProps) {
                     setUploadFiles([]);
                   }}
                 >
-                  {t("knowledgeBase.page.back")}
+                  <ArrowLeft size={14} className="shrink-0" aria-hidden />
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded bg-[var(--color-select)] text-[var(--color-brand)]">
+                    <FolderOpen size={14} aria-hidden />
+                  </span>
+                  <span className="truncate">{viewingKbName}</span>
                 </Button>
-              </div>
+              </header>
               <div className="min-h-0 flex-1">
                 <DocumentList
                   key={`kb-${kbState.activeKnowledgeBase.id}`}
@@ -1618,6 +1614,6 @@ function DataConfig({ isActive }: DataConfigProps) {
           </div>
         </div>
       </Modal>
-    </>
+    </div>
   );
 }

@@ -52,6 +52,8 @@ interface UploadAreaProps {
 
 export interface UploadAreaRef {
   fileList: UploadFile[];
+  canUpload: boolean;
+  uploadDroppedFiles: (files: File[]) => Promise<void>;
 }
 
 const UploadArea = forwardRef<UploadAreaRef, UploadAreaProps>(
@@ -160,13 +162,31 @@ const UploadArea = forwardRef<UploadAreaRef, UploadAreaProps>(
       };
     }, [indexName, isCreatingMode, resetAllStates, t, message]);
 
-    // Expose file list to parent component
+    const loading = isLoading || isUploading;
+    const canUpload =
+      !disabled && !loading && isKnowledgeBaseReady && !modelMismatch;
+    const validateFile = useCallback(
+      (file: File) =>
+        validateKnowledgeBaseFileSize(file, t, message) &&
+        validateFileType(file, t, message),
+      [t, message]
+    );
+
     useImperativeHandle(
       ref,
       () => ({
         fileList,
+        canUpload,
+        uploadDroppedFiles: async (files) => {
+          if (!canUpload || !onUpload) return;
+
+          const validFiles = files.filter(validateFile);
+          if (validFiles.length > 0) {
+            await onUpload(validFiles);
+          }
+        },
       }),
-      [fileList]
+      [fileList, canUpload, onUpload, validateFile]
     );
 
     // Check if knowledge base name already exists
@@ -294,29 +314,14 @@ const UploadArea = forwardRef<UploadAreaRef, UploadAreaProps>(
         format: (percent?: number) =>
           percent ? `${parseFloat(percent.toFixed(2))}%` : "0%",
       },
-      beforeUpload: (file) => {
-        if (
-          !validateKnowledgeBaseFileSize(file, t, message) ||
-          !validateFileType(file, t, message)
-        ) {
-          return Upload.LIST_IGNORE;
-        }
-        return true;
-      },
+      beforeUpload: (file) => validateFile(file) || Upload.LIST_IGNORE,
     };
 
     if (renderTrigger) {
-      const loading = isLoading || isUploading;
-      const triggerDisabled =
-        disabled || loading || !isKnowledgeBaseReady || modelMismatch;
       return (
         <span className="inline-flex items-center">
-          <Upload
-            {...uploadProps}
-            disabled={triggerDisabled}
-            showUploadList={false}
-          >
-            {renderTrigger({ disabled: triggerDisabled, loading })}
+          <Upload {...uploadProps} disabled={!canUpload} showUploadList={false}>
+            {renderTrigger({ disabled: !canUpload, loading })}
           </Upload>
           {triggerSuffix}
         </span>

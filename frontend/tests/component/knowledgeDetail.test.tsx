@@ -692,34 +692,60 @@ describe("knowledge base detail", () => {
     await waitFor(() => expect(onUpload).toHaveBeenCalledWith([slides]));
   });
 
-  it("uploads through the restored drop zone below the document table", async () => {
+  it("highlights the document list only during a file drag and uploads valid dropped files", async () => {
     const onUpload = vi
       .fn<(files: File[]) => Promise<void>>()
       .mockResolvedValue(undefined);
     renderDetail("EDIT", onUpload);
-    const hint = await screen.findByText("knowledgeBase.upload.dragHint");
-    expect(screen.getByRole("table").compareDocumentPosition(hint)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "knowledgeBase.detail.upload" })
+      ).toBeEnabled()
     );
-    const zone = hint.closest(".ant-upload-drag")!;
-    const input = zone.querySelector<HTMLInputElement>('input[type="file"]')!;
-    const click = vi.spyOn(input, "click");
-    fireEvent.click(hint);
-    expect(click).toHaveBeenCalledOnce();
+    const table = screen.getByRole("table");
+    const heading = screen.getByRole("columnheader", {
+      name: "document.table.header.name",
+    });
+    const dropHint = "knowledgeBase.upload.dropToUpload";
+    expect(
+      screen.queryByText("knowledgeBase.upload.dragHint")
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(dropHint)).not.toBeInTheDocument();
+
+    fireEvent.dragOver(table, { dataTransfer: { types: ["text/plain"] } });
+    expect(screen.queryByText(dropHint)).not.toBeInTheDocument();
 
     const document = new File(["notes"], "notes.txt", { type: "text/plain" });
     const unsupported = new File(["old spreadsheet"], "legacy.xls", {
       type: "application/vnd.ms-excel",
     });
     const dataTransfer = { types: ["Files"], files: [document, unsupported] };
-    fireEvent.drop(hint, { dataTransfer });
+    fireEvent.dragEnter(table, { dataTransfer });
+    expect(screen.getByText(dropHint)).toBeVisible();
+
+    const leaveForChild = new MouseEvent("dragleave", {
+      bubbles: true,
+      relatedTarget: heading,
+    });
+    fireEvent(table, leaveForChild);
+    expect(screen.getByText(dropHint)).toBeVisible();
+
+    fireEvent.dragLeave(table);
+    expect(screen.queryByText(dropHint)).not.toBeInTheDocument();
+    expect(onUpload).not.toHaveBeenCalled();
+
+    fireEvent.dragOver(heading, { dataTransfer });
+    expect(screen.getByText(dropHint)).toBeVisible();
+    fireEvent.drop(heading, { dataTransfer });
+    expect(screen.queryByText(dropHint)).not.toBeInTheDocument();
     await waitFor(() =>
       expect(onUpload).toHaveBeenCalledExactlyOnceWith([document])
     );
   });
 
   it("keeps the summary readable without exposing upload, delete or edit for read-only access", async () => {
-    renderDetail("READ_ONLY");
+    const onUpload = vi.fn<(files: File[]) => Promise<void>>();
+    renderDetail("READ_ONLY", onUpload);
     expect(await screen.findByText("Existing summary")).toBeVisible();
     expect(
       screen.queryByRole("button", {
@@ -743,6 +769,17 @@ describe("knowledge base detail", () => {
     expect(
       screen.queryByRole("button", { name: "knowledgeBase.detail.upload" })
     ).not.toBeInTheDocument();
+    const table = screen.getByRole("table");
+    const dataTransfer = {
+      types: ["Files"],
+      files: [new File(["notes"], "notes.txt")],
+    };
+    fireEvent.dragOver(table, { dataTransfer });
+    fireEvent.drop(table, { dataTransfer });
+    expect(
+      screen.queryByText("knowledgeBase.upload.dropToUpload")
+    ).not.toBeInTheDocument();
+    expect(onUpload).not.toHaveBeenCalled();
     expect(
       screen.queryByRole("button", { name: "knowledgeBase.detail.delete" })
     ).not.toBeInTheDocument();

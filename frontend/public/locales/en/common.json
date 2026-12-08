@@ -1374,6 +1374,7 @@
   "knowledgeBase.hint.selectFirst": "Please select a knowledge base to upload files",
   "knowledgeBase.hint.changeName": "Please modify the knowledge base name to continue",
   "knowledgeBase.upload.dragHint": "Click or drag files to this area to upload and add knowledge to the knowledge base",
+  "knowledgeBase.upload.dropToUpload": "Drop files to upload them to this knowledge base",
   "knowledgeBase.upload.supportedFormats": "Supports PDF, Word, PPT, Excel, MD, TXT, EPUB, CSV, JSON, HTML, XML file formats",
   "knowledgeBase.upload.fileSizeLimit": "Each file must not exceed {{limit}} MB",
   "knowledgeBase.upload.formats.title": "Supported file formats",

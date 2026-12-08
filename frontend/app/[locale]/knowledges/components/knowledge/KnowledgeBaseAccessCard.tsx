@@ -118,7 +118,8 @@ export default function KnowledgeBaseAccessCard({
   return (
     <Card
       size="small"
-      variant="outlined"
+      variant="borderless"
+      className="!shadow-none ring-1 ring-inset ring-gray-100 hover:ring-gray-200 focus-within:ring-gray-200"
       title={t("knowledgeBase.detail.access")}
     >
       <div className="space-y-3">
@@ -204,7 +205,7 @@ export default function KnowledgeBaseAccessCard({
             )}
           </div>
         )}
-        <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border-separator)] pt-3">
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border-separator-subtle)] pt-3">
           <div>
             <p>{t("knowledgeBase.detail.preserveSource")}</p>
             <p className="text-xs text-[var(--color-text-secondary)]">
