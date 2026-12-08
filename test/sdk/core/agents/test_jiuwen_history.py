@@ -129,7 +129,7 @@ def test_history_preserves_native_tool_calls_and_structured_content(dictionary_i
 def test_native_prompt_and_retry_configuration(monkeypatch, saved_profile):
     from openjiuwen.harness.rails import model_anomaly_detection_rail
 
-    from nexent.core.agents.cores.jiuwen import adapter as jiuwen, collaboration
+    from nexent.core.agents.cores.jiuwen import adapter as jiuwen, native_dependencies
 
     adapter = adapter_with_history([AgentHistory(role="user", content="Analyze an old image")], saved_profile)
     adapter.run_info.thread_manager = SimpleNamespace()
@@ -141,7 +141,7 @@ def test_native_prompt_and_retry_configuration(monkeypatch, saved_profile):
     ))
     factory = Mock()
     retry_factory = Mock()
-    monkeypatch.setattr(collaboration, "create_collaboration_host", factory)
+    monkeypatch.setattr(native_dependencies, "create_collaboration_host", factory)
     monkeypatch.setattr(model_anomaly_detection_rail, "ModelAnomalyDetectionRail", retry_factory)
     adapter.prepare()
     bind_executor.assert_called_once_with()

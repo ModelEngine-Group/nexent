@@ -31,7 +31,7 @@ from runtime.agentos.ephemeral import create_ephemeral_run_router
 from runtime.agentos.evaluation import create_evaluation_router
 from runtime.api.voice.streaming import voice_runtime_router as voice_router
 from contracts.constants.environment import (
-    NEXENT_RECOVERY_MODE, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+    NEXENT_AGENT_CORE, NEXENT_RECOVERY_MODE, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
 )
 from runtime.api.exception_handler import ExceptionHandlerMiddleware
 from runtime.api.sandbox import router as sandbox_router
@@ -39,6 +39,7 @@ from infrastructure.system_configuration.runtime import (
     start_system_configuration,
     stop_system_configuration,
 )
+from nexent.core.agents.factory import AgentCoreFactory
 from nexent.core.concurrency import (
     ManagedTaskSpec,
     ManagedThreadSpec,
@@ -53,6 +54,24 @@ from runtime.sandbox_runtime import configure_runtime_coordination
 from infrastructure.redis.run_state import runtime_state_service
 
 logger = logging.getLogger("runtime_app")
+
+
+async def _warm_agent_core(core: str) -> None:
+    started = time.monotonic()
+    try:
+        await runtime_thread_manager.run(
+            "control-io",
+            ManagedTaskSpec(task_name="agent-core-warmup", owner=__name__),
+            AgentCoreFactory.warmup,
+            core,
+        )
+    except Exception as error:
+        logger.error(
+            "event=agent_core_warmup_failed core=%s elapsed_ms=%.1f exception_type=%s",
+            core, (time.monotonic() - started) * 1000, type(error).__name__,
+        )
+        raise
+    logger.info("event=agent_core_warmup_completed core=%s elapsed_ms=%.1f", core, (time.monotonic() - started) * 1000)
 
 
 async def recover_runtime_state():
@@ -117,6 +136,7 @@ async def runtime_lifespan(_app):
             runtime_thread_manager,
             getattr(_app, "state", None),
         )
+        await _warm_agent_core(NEXENT_AGENT_CORE)
         recovery = asyncio.create_task(recover_pending_turns(), name="prepared-public-turn-recovery")
         memory_recovery = asyncio.create_task(recover_memory_jobs(), name="prepared-memory-recovery")
         automation_recovery = asyncio.create_task(recover_pending_manual_projections(), name="manual-automation-recovery")

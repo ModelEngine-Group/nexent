@@ -149,6 +149,10 @@ class JiuwenAdapter(AgentCoreAdapter):
         ) else None
 
     @classmethod
+    def warmup(cls) -> None:
+        import_module("nexent.core.agents.cores.jiuwen.native_dependencies")
+
+    @classmethod
     def capabilities(cls):
         return frozenset({"tools", "mcp", "skills", "streaming", "history", "cancellation", "workers", "a2a",
                           "human_interaction"})
@@ -425,11 +429,9 @@ class JiuwenAdapter(AgentCoreAdapter):
         self.run_info.observer.add_message(self.run_info.agent_config.name, ProcessType.EXECUTION_LOGS, log_text)
 
     def prepare(self):
-        from openjiuwen.core.foundation.tool import LocalFunction
-        from openjiuwen.core.single_agent import AgentCard
-        from openjiuwen.harness.factory import create_deep_agent
-
-        from nexent.core.agents.cores.jiuwen.collaboration import CollaborationAgent, create_collaboration_host
+        from nexent.core.agents.cores.jiuwen.native_dependencies import (
+            AgentCard, CollaborationAgent, LocalFunction, create_collaboration_host, create_deep_agent,
+        )
         from nexent.core.agents.orchestration.children import child_invocation_factory
         from nexent.core.agents.orchestration.execution import _get_default_agent_thread_manager
 

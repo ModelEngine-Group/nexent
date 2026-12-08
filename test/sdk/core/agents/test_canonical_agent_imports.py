@@ -112,13 +112,19 @@ def test_canonical_contract_serialization_validation_and_answer_errors():
         normalize_public_answer("<completed_action_history>private")
 
 
-def test_factory_extension_registration_dispatch_and_rejection(monkeypatch):
+@pytest.mark.parametrize("custom_warmup", [False, True])
+def test_factory_extension_registration_dispatch_and_rejection(monkeypatch, custom_warmup):
     from nexent.core.agents.contracts.adapter import AgentCoreAdapter, UnsupportedAgentCoreConfig
     from nexent.core.agents.factory import AgentCoreFactory
 
     monkeypatch.setattr(AgentCoreFactory, "_adapters", {})
+    calls = []
+
     class Extension(AgentCoreAdapter):
         core_name = "fixture"
+        def __init__(self, run_info):
+            calls.append("create")
+            super().__init__(run_info)
         @classmethod
         def capabilities(cls):
             return frozenset()
@@ -126,13 +132,21 @@ def test_factory_extension_registration_dispatch_and_rejection(monkeypatch):
             pass
         def run(self):
             return "extension result"
+
+    if custom_warmup:
+        monkeypatch.setattr(Extension, "warmup", classmethod(lambda cls: calls.append("warmup")))
     AgentCoreFactory.register("fixture", Extension)
     info = SimpleNamespace(agent_config=SimpleNamespace(agent_core="fixture"))
+    AgentCoreFactory.warmup("fixture")
+    assert calls == (["warmup"] if custom_warmup else [])
     assert AgentCoreFactory.create(info).run() == "extension result"
+    assert calls[-1] == "create"
     with pytest.raises(ValueError, match="already registered"):
         AgentCoreFactory.register("fixture", Extension)
     with pytest.raises(UnsupportedAgentCoreConfig, match="Unknown agent core"):
         AgentCoreFactory.create(SimpleNamespace(agent_config=SimpleNamespace(agent_core="missing")))
+    with pytest.raises(UnsupportedAgentCoreConfig, match="Unknown agent core"):
+        AgentCoreFactory.warmup("missing")
 
 
 @pytest.mark.parametrize("name,adapter,error", [("Invalid-name", object, ValueError), ("fixture", object, TypeError)])
@@ -154,14 +168,17 @@ from nexent.core.agents.factory import AgentCoreFactory
 from types import SimpleNamespace
 assert not any(name.startswith('openjiuwen') for name in sys.modules)
 info = SimpleNamespace(agent_config=SimpleNamespace(agent_core='smolagents'))
+AgentCoreFactory.warmup('smolagents')
+assert 'nexent.core.agents.cores.smolagents.runner' not in sys.modules
 assert AgentCoreFactory.create(info, smolagents_executor=lambda value:'ok').run() == 'ok'
 info.agent_config.agent_core='jiuwen'
-try:
-    AgentCoreFactory.create(info).prepare()
-except ModuleNotFoundError as error:
-    assert error.name.startswith('openjiuwen')
-else:
-    raise AssertionError('Jiuwen must not silently fall back')
+for load in (lambda: AgentCoreFactory.warmup('jiuwen'), lambda: AgentCoreFactory.create(info).prepare()):
+    try:
+        load()
+    except ModuleNotFoundError as error:
+        assert error.name.startswith('openjiuwen')
+    else:
+        raise AssertionError('Jiuwen must not silently fall back')
 print(json.dumps({'status':'PASS'}))
 ''')
     assert json.loads(output.splitlines()[-1])["status"] == "PASS"
