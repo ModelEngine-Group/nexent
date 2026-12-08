@@ -17,13 +17,15 @@ export default function OAuthCompletePage() {
   const locale = params?.locale === "en" ? "en" : "zh";
   const { t } = useTranslation("common");
   const { openRegisterModal } = useAuthenticationContext();
-  const { enableInvitation } = useDeployment();
+  const { invitationState } = useDeployment();
   const [status, setStatus] = useState<"loading" | "ready" | "expired">(
     "loading"
   );
 
   useEffect(() => {
-    if (!enableInvitation) return;
+    // "unknown" keeps waiting for the deployment config; only an explicit
+    // "enabled" state proceeds with the pending OAuth completion.
+    if (invitationState !== "enabled") return;
 
     let mounted = true;
 
@@ -46,10 +48,11 @@ export default function OAuthCompletePage() {
     return () => {
       mounted = false;
     };
-  }, [openRegisterModal, enableInvitation]);
+  }, [openRegisterModal, invitationState]);
 
-  // Derived during render: no state transition needed when the feature is off.
-  if (!enableInvitation) {
+  // Derived during render: show the notice only when the deployment
+  // explicitly disabled invitation registration; "unknown" keeps waiting.
+  if (invitationState === "disabled") {
     return (
       <div className="min-h-full w-full flex items-center justify-center px-4 py-8">
         <Card className="w-full max-w-md">
@@ -58,7 +61,11 @@ export default function OAuthCompletePage() {
             showIcon
             title={t("auth.registrationDisabled")}
           />
-          <Button className="mt-6 w-full" type="primary" href={withBasePath(`/${locale}`)}>
+          <Button
+            className="mt-6 w-full"
+            type="primary"
+            href={withBasePath(`/${locale}`)}
+          >
             {t("auth.oauthBackHome")}
           </Button>
         </Card>
@@ -75,7 +82,11 @@ export default function OAuthCompletePage() {
             showIcon
             title={t("auth.oauthPendingExpired")}
           />
-          <Button className="mt-6 w-full" type="primary" href={withBasePath(`/${locale}`)}>
+          <Button
+            className="mt-6 w-full"
+            type="primary"
+            href={withBasePath(`/${locale}`)}
+          >
             {t("auth.oauthBackHome")}
           </Button>
         </Card>
