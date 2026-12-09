@@ -18,6 +18,16 @@ map $request_uri $nexent_relative_request {
     ~^${WEB_PREFIX}(?<raw_query>\?.*)?$ /$raw_query;
 }
 
+# Supply the public entry only for Agent Card discovery.
+map "$request_method:$nexent_relative_request" $nexent_card_base {
+    default '';
+    ~^GET:/(?:api/)?nb/a2a/[^/?]+/\.well-known/agent-card\.json(?:\?|$) $scheme://$http_host${WEB_PREFIX};
+}
+map $nexent_card_base $nexent_northbound_request {
+    '' $nexent_relative_request;
+    default /_web$nexent_relative_request;
+}
+
 # Keep request path encoding in logs and omit the query string.
 map $nexent_relative_request $nexent_log_original_path {
     default -;
@@ -109,6 +119,7 @@ server {
     proxy_set_header X-Forwarded-Host $http_host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Nexent-Web-Base $nexent_card_base;
     proxy_set_header Upgrade $voice_upgrade;
     proxy_set_header Connection $proxy_connection;
     proxy_buffering off;
@@ -134,7 +145,7 @@ server {
 
     location ~ ^/(?:api/)?nb/ {
         proxy_read_timeout ${WEB_NORTHBOUND_TIMEOUT};
-        proxy_pass http://nexent_gateway$nexent_relative_request;
+        proxy_pass http://nexent_gateway$nexent_northbound_request;
     }
     location /api/ {
         proxy_pass http://nexent_gateway/_web$nexent_relative_request;

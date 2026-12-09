@@ -23,6 +23,7 @@ http {
     server {
         listen 127.0.0.1:5013;
         listen 127.0.0.1:9000;
+        add_header X-Probe-Web-Base $http_x_nexent_web_base;
         return 200 "$request_uri|$http_host|$http_cookie|$http_authorization|$server_port|$http_upgrade|$http_connection";
     }
 }
@@ -108,6 +109,20 @@ check_forward /api/agent/nl2agent/run /_web/api/agent/nl2agent/run 5013
 check_forward /api/skills/nl2skill/run /_web/api/skills/nl2skill/run 5013
 check_forward /nb/v1/agents /nb/v1/agents 5013
 check_forward /api/nb/v1/agents /api/nb/v1/agents 5013
+for route in /nb /api/nb; do
+    card="$route/a2a/example/.well-known/agent-card.json?key=a%2Fb"
+    for method in GET POST; do
+        result=$(curl -kfSs -X "$method" -w '|%header{x-probe-web-base}' \
+            -H 'Host: web.example:30000' -H 'X-Nexent-Web-Base: https://ignored.invalid' "$base$prefix$card")
+        if [ "$method" = GET ]; then
+            test "$result" = "/_web$card|web.example:30000|||5013|||$scheme://web.example:30000$prefix"
+        else
+            test "$result" = "$card|web.example:30000|||5013|||"
+        fi
+    done
+    check_forward "$route/a2a/example/.well-known/agent-card.json/" "$route/a2a/example/.well-known/agent-card.json/" 5013
+    check_forward "$route/a2a/example/message:send" "$route/a2a/example/message:send" 5013
+done
 check_forward '/api/web_branding/assets/locales/en/custom.json?version=123' '/api/web_branding/assets/locales/en/custom.json?version=123' 5013
 check_forward '/locales/en/custom.json?version=123' '/api/web_branding/assets/locales/en/custom.json?version=123' 5013
 for resource in /api/web_branding/assets/modelengine-logo.png /modelengine-logo.png; do

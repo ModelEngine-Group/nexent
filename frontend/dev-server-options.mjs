@@ -2,6 +2,19 @@
 
 import fs from "node:fs";
 
+const agentCardPath =
+  /^\/(?:api\/)?nb\/a2a\/[^/?]+\/\.well-known\/agent-card\.json(?:\?|$)/;
+
+export function prepareNorthboundProxyRequest(req, basePath) {
+  req.url = req.url.slice(basePath.length);
+  delete req.headers["x-nexent-web-base"];
+  if (req.method === "GET" && agentCardPath.test(req.url)) {
+    const scheme = req.socket.encrypted ? "https" : "http";
+    req.headers["x-nexent-web-base"] = `${scheme}://${req.headers.host}${basePath}`;
+    req.url = "/_web" + req.url;
+  }
+}
+
 export function getDevBundlerOptions(dev, nodeModulesPath) {
   if (!dev) return {};
 

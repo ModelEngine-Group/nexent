@@ -13,11 +13,12 @@ from starlette.middleware.cors import CORSMiddleware
 from gateway.configuration import load_settings
 from gateway.exposure.middleware import ExposureMiddleware
 from gateway.exposure.registry import default_registry
+from gateway.identity.policy import is_agent_card_request
 from gateway.identity.protocol import IDENTITY_HEADER, IdentityError, sign_identity
 from gateway.proxy.browser_auth import AUTH_PATHS, forward_browser_auth, browser_error
 from gateway.proxy.http import forward_http
 from gateway.proxy.websocket import forward_websocket
-from gateway.routing import exposure_target, filtered_headers
+from gateway.routing import agent_card_public_base, exposure_target, filtered_headers
 from gateway.security.browser_session import BrowserSession
 from gateway.security.credentials import IdentityUnavailable, authorization_for, resolve_identity
 from gateway.security.delegation import DELEGATION_PATH, delegate_mcp
@@ -109,6 +110,9 @@ def create_gateway_app(*, settings=None, transport=None, upstreams=None, authent
                 headers.append(("authorization", credential))
         if authenticate:
             method = connection.scope.get("method", "GET")
+            public_base = None
+            if is_agent_card_request(method, connection.scope["path"]):
+                public_base = agent_card_public_base(connection)
             principal = await resolve_identity(connection, settings=settings,
                                                identity_lookup=connection.app.state.identity_lookup)
             match = connection.scope["gateway.exposure"]
@@ -121,8 +125,8 @@ def create_gateway_app(*, settings=None, transport=None, upstreams=None, authent
             # alias had to be translated here — real service names need no
             # special case.
             audience = target
-            token = sign_identity(principal, audience,
-                                  method, connection.url.path, connection.scope["query_string"], key=settings.signing_key())
+            token = sign_identity(principal, audience, method, connection.url.path, connection.scope["query_string"],
+                                  key=settings.signing_key(), public_base_url=public_base)
             headers.append((IDENTITY_HEADER, token))
             if not browser and connection.scope["type"] == "http" and not connection.headers.get("authorization") and authorization_for(connection):
                 headers.append(("authorization", authorization_for(connection)))

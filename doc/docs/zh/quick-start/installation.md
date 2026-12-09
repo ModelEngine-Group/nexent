@@ -566,11 +566,15 @@ kubectl exec -i -n model-engine $(kubectl get pods -n model-engine -l app=oms --
 
 Web 界面中的北向 API 和 A2A 示例沿用浏览器当前的协议、主机、端口和部署前缀。例如，从 `https://example.com/team/web/zh/` 进入时，北向 API 示例使用 `https://example.com/team/web/nb/v1/chat/run`。
 
-后端使用 `NORTHBOUND_EXTERNAL_URL` 生成 Agent Card 中的协议地址和对外文件链接，默认值为 `http://localhost:5013/api`。如果第三方系统也通过上面的 Web 入口访问，在 `deploy/env/.env` 中填写包含部署前缀的 Web 地址。后端会自动在该地址后拼接 `/nb/...`。
+当 `NORTHBOUND_EXTERNAL_URL` 未设置或为空时，已发布的 Agent Card 会根据获取卡片的地址生成协议地址。通过 Web 获取时保留 Web 的协议、主机、端口和部署前缀，直连 Gateway 时使用 Gateway 地址。例如，从 `https://example.com/team/web/` 获取卡片，协议地址就位于 `https://example.com/team/web/nb/a2a/` 下。
+
+如需公布固定地址，在 `deploy/env/.env` 中设置 `NORTHBOUND_EXTERNAL_URL`，填写带路径前缀的公开地址。外层反向代理终止 HTTPS 或改写公开路径时，也使用此设置。后端会在该地址后拼接 `/nb/...`。已发现的智能体可通过刷新记录获取新地址。对外文件链接也使用此设置，未设置时仍使用 `http://localhost:5013/api`。
 
 ```dotenv
 NORTHBOUND_EXTERNAL_URL=https://example.com/team/web
 ```
+
+直接使用 Helm 安装时，将 `nexent-common.config.services.northboundExternalUrl` 设为相同的地址。
 
 ## 🤖 官方智能体部署
 

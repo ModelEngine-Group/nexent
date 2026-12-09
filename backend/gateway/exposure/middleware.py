@@ -5,6 +5,7 @@ from starlette.responses import JSONResponse
 
 from gateway.access_log import request_context, request_log_context
 from gateway.exposure.registry import valid_path
+from gateway.identity.policy import is_agent_card_request
 from gateway.identity.protocol import DELEGATION_PATH
 from gateway.proxy.browser_auth import AUTH_PATHS
 
@@ -17,13 +18,15 @@ class ExposureMiddleware:
         if scope["type"] not in {"http", "websocket"}:
             return await self.app(scope, receive, send)
         path, method = scope["path"], scope.get("method", "GET")
-        if path.startswith("/_web/api/"):
+        if path.startswith("/_web/"):
             raw = scope.get("raw_path", path.encode())
-            if (raw.startswith(b"/_web/api/") and valid_path(path, raw)
-                    and not path.startswith("/_web/api/nb/")):
-                path = path.removeprefix("/_web")
-                raw = raw.removeprefix(b"/_web")
-                scope = {**scope, "path": path, "raw_path": raw, "gateway.browser": True}
+            public_path = path.removeprefix("/_web")
+            card = scope["type"] == "http" and is_agent_card_request(method, public_path)
+            browser = public_path.startswith("/api/") and not public_path.startswith("/api/nb/")
+            if (card or browser) and raw.startswith((b"/_web/api/", b"/_web/nb/")) and valid_path(path, raw):
+                path = public_path
+                scope = {**scope, "path": path, "raw_path": raw.removeprefix(b"/_web"),
+                         "gateway.web_card": card, "gateway.browser": browser}
         local = scope["type"] == "http" and (
             method == "GET" and path in {"/health/live", "/health/ready"}
             or method == "POST" and path == DELEGATION_PATH)

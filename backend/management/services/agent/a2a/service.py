@@ -20,7 +20,7 @@ from infrastructure.agent_output.a2a import (
 )
 from infrastructure.rdb.client import get_db_session
 from contracts.a2a import A2AAgentCard, A2AAgentCapabilities, A2AAgentProvider
-from contracts.constants.environment import NORTHBOUND_EXTERNAL_URL
+from contracts.constants.environment import CONFIGURED_NORTHBOUND_EXTERNAL_URL
 from contracts.errors.exceptions import RuntimeUpstreamError
 from contracts.agent import AgentRequest
 from management.services.agent.a2a.adapter import A2AAgentAdapter, A2AExecutionContext
@@ -322,8 +322,8 @@ class A2AServerService:
 
     def _resolve_base_url(self, use_northbound: bool, base_url: Optional[str]) -> str:
         """Resolve effective base URL with priority: NORTHBOUND_EXTERNAL_URL > base_url > empty."""
-        if use_northbound:
-            return NORTHBOUND_EXTERNAL_URL
+        if use_northbound and CONFIGURED_NORTHBOUND_EXTERNAL_URL:
+            return CONFIGURED_NORTHBOUND_EXTERNAL_URL
         if base_url:
             return base_url
         logger.warning("A2A Agent Card: no base URL available")

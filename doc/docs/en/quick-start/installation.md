@@ -566,11 +566,15 @@ kubectl exec -i -n model-engine $(kubectl get pods -n model-engine -l app=oms --
 
 The Northbound API and A2A examples in the Web interface use the current browser origin and deployment prefix. For example, opening `https://example.com/team/web/en/` yields `https://example.com/team/web/nb/v1/chat/run` in the API example.
 
-The backend uses `NORTHBOUND_EXTERNAL_URL` to generate the protocol URLs in the Agent Card and external file links. The default is `http://localhost:5013/api`. If third-party clients use the same Web entry point as the browser, set this variable in `deploy/env/.env` to the public Web address, including the deployment prefix. The backend appends `/nb/...` to that address.
+When `NORTHBOUND_EXTERNAL_URL` is unset or empty, a published Agent Card advertises the address used to fetch it. A request through Web preserves the Web protocol, host, port, and deployment prefix. A request sent directly to Gateway uses the Gateway address. For example, fetching a card through `https://example.com/team/web/` yields protocol URLs under `https://example.com/team/web/nb/a2a/`.
+
+To publish a fixed address, set `NORTHBOUND_EXTERNAL_URL` in `deploy/env/.env` to the public base URL including its path prefix. Use this setting when a reverse proxy terminates HTTPS or rewrites the public path before forwarding to Web. The backend appends `/nb/...` to this value. Refresh existing discovery records to pick up the new URLs. External file links also use this setting and retain their default base of `http://localhost:5013/api` when it is unset.
 
 ```dotenv
 NORTHBOUND_EXTERNAL_URL=https://example.com/team/web
 ```
+
+For direct Helm installs, set `nexent-common.config.services.northboundExternalUrl` to the same URL.
 
 ## 🤖 Official Agent Deployment
 

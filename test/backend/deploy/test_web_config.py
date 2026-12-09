@@ -95,7 +95,8 @@ def test_compose_mounts_custom_routes_read_only(filename):
 def test_northbound_routes_use_fixed_gateway(render):
     conf = render(NORTHBOUND_API_SERVER="https://unused.test:19000/api")
     assert "upstream nexent_gateway { server nexent-gateway:5013; }" in conf
-    assert "proxy_pass http://nexent_gateway$nexent_relative_request;" in conf
+    assert "proxy_pass http://nexent_gateway$nexent_northbound_request;" in conf
+    assert "'' $nexent_relative_request;" in conf
     assert "unused.test" not in conf
 
 

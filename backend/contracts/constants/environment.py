@@ -490,8 +490,13 @@ MODEL_ENGINE_ENABLED = os.getenv('MODEL_ENGINE_ENABLED')
 IS_DEPLOYED_BY_KUBERNETES = os.getenv('IS_DEPLOYED_BY_KUBERNETES', 'false').lower() == 'true'
 KUBERNETES_NAMESPACE = os.getenv('KUBERNETES_NAMESPACE', 'nexent')
 
-# Northbound API public base URL (used for A2A agent cards and external file proxy links)
-NORTHBOUND_EXTERNAL_URL = os.getenv('NORTHBOUND_EXTERNAL_URL', 'http://localhost:5013/api').rstrip('/')
+# Agent Cards use the request entry point unless an external URL is configured.
+_northbound_external_url = os.getenv('NORTHBOUND_EXTERNAL_URL')
+CONFIGURED_NORTHBOUND_EXTERNAL_URL = (_northbound_external_url or '').strip().rstrip('/')
+# File links retain their existing local default and support an explicitly empty base.
+NORTHBOUND_EXTERNAL_URL = (
+    'http://localhost:5013/api' if _northbound_external_url is None else _northbound_external_url.rstrip('/')
+)
 APP_VERSION = _resolve_app_version(version_file=os.getenv("APP_VERSION_FILE"))
 
 # =============================================================================

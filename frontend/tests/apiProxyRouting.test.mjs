@@ -4,6 +4,29 @@ import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { prepareNorthboundProxyRequest } from "../dev-server-options.mjs";
+
+test("Vite forwards the actual Web entry only for Agent Card discovery", () => {
+  const card = "/nb/a2a/demo/.well-known/agent-card.json";
+  for (const [method, path, prefix, encrypted, isCard] of [
+    ["GET", card + "?filter=a%2Fb", "", false, true],
+    ["GET", "/api" + card, "/team/web", true, true],
+    ["GET", card + "/", "/team/web", true, false],
+    ["POST", card, "/team/web", true, false],
+    ["GET", card + ".old", "", true, false],
+    ["GET", "/nb/v1/agents?path=" + card, "", false, false],
+  ]) {
+    const req = {
+      method, url: prefix + path, socket: { encrypted },
+      headers: { host: "[::1]:30000", "x-nexent-web-base": "https://ignored.invalid" },
+    };
+    prepareNorthboundProxyRequest(req, prefix);
+    assert.equal(req.url, isCard ? "/_web" + path : path);
+    assert.equal(req.headers["x-nexent-web-base"], isCard
+      ? (encrypted ? "https" : "http") + "://[::1]:30000" + prefix
+      : undefined);
+  }
+});
 
 // Exercise the production handler without starting Next.js or opening sockets.
 const source = readFileSync(new URL("../server.js", import.meta.url), "utf8");

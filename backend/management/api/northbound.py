@@ -1277,23 +1277,26 @@ async def get_agent_card(
     Supports HTTP caching via ETag.
     """
     try:
-        base_url = str(request.base_url).rstrip("/")
+        base_url = getattr(request.state, "public_base_url", None)
+        if not base_url:
+            base_url = str(request.url.replace(path="", query=""))
 
         card = a2a_server_service.get_agent_card(endpoint_id=endpoint_id, base_url=base_url, use_northbound=True)
 
         card_json = json.dumps(card, sort_keys=True)
-        etag = hashlib.md5(card_json.encode()).hexdigest()
-
-        if if_none_match == etag:
-            return JSONResponse(status_code=304)
+        digest = hashlib.md5(card_json.encode(), usedforsecurity=False).hexdigest()
+        etag = f'"{digest}"'
+        cache_headers = {"Cache-Control": "private, max-age=3600", "ETag": etag}
+        # Older Nexent responses used an unquoted digest as their validator.
+        if if_none_match and any(
+            tag.strip().removeprefix("W/") in (etag, digest, "*") for tag in if_none_match.split(",")
+        ):
+            return Response(status_code=HTTPStatus.NOT_MODIFIED, headers=cache_headers)
 
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content=card,
-            headers={
-                "Cache-Control": "public, max-age=3600",
-                "ETag": etag,
-            },
+            headers=cache_headers,
         )
 
     except EndpointNotFoundError as e:

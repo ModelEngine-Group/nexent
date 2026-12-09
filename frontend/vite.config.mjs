@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { BASE_PATH, buildPublicFrontendConfig } from "./base-path.mjs";
+import { prepareNorthboundProxyRequest } from "./dev-server-options.mjs";
 import { preparePdfAssets } from "./scripts/prepare-pdf-assets.mjs";
 import {
   collectPages,
@@ -29,7 +30,13 @@ const proxy = {
     target: gateway,
     rewrite: (url) => "/api/web_branding/assets" + stripBase(url),
   },
-  ["^" + prefix + "/(?:api/)?nb/"]: { target: gateway, rewrite: stripBase },
+  ["^" + prefix + "/(?:api/)?nb/"]: {
+    target: gateway,
+    // Vite runs this hook before forwarding, with access to the incoming socket.
+    bypass(req) {
+      prepareNorthboundProxyRequest(req, BASE_PATH);
+    },
+  },
   ["^" + prefix + "/api/"]: {
     target: gateway,
     ws: true,
