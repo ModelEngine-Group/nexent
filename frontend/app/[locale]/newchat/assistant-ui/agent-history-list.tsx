@@ -1204,9 +1204,17 @@ function AgentHistoryGroupSection({
       : undefined;
 
   const agentId = group.agent_id;
+  const startConversation =
+    !batch?.batchMode &&
+    agentId !== null &&
+    group.agent_available &&
+    !group.agent_deleted &&
+    onStartAgentConversation
+      ? () => onStartAgentConversation(agentId)
+      : undefined;
   const newConversationLabel = t("chat.sidebar.newConversation");
   const header = (
-    <div className="mb-1 flex h-9 w-full min-w-0 items-center gap-1 rounded-lg px-1 hover:bg-[var(--color-hover)]">
+    <div className="relative mb-1 flex h-9 w-full min-w-0 items-center gap-1 rounded-lg px-1 hover:bg-[var(--color-hover)]">
       {selection && (
         <Checkbox
           aria-label={t("chat.threadList.selectAgentConversations", {
@@ -1249,26 +1257,23 @@ function AgentHistoryGroupSection({
         <ChevronRight
           className={cn(
             "size-3.5 shrink-0 text-[#808080] transition-transform duration-200",
+            startConversation && "ml-9",
             expanded && "rotate-90"
           )}
           aria-hidden
         />
       </button>
-      {!batch?.batchMode &&
-        agentId !== null &&
-        group.agent_available &&
-        !group.agent_deleted &&
-        onStartAgentConversation && (
-          <TooltipIconButton
-            type="button"
-            tooltip={newConversationLabel}
-            aria-label={`${newConversationLabel} · ${title}`}
-            className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-            onClick={() => onStartAgentConversation(agentId)}
-          >
-            <SquarePenIcon className="size-4" aria-hidden />
-          </TooltipIconButton>
-        )}
+      {startConversation && (
+        <TooltipIconButton
+          type="button"
+          tooltip={newConversationLabel}
+          aria-label={`${newConversationLabel} · ${title}`}
+          className="absolute right-6 size-7 text-muted-foreground hover:text-foreground"
+          onClick={startConversation}
+        >
+          <SquarePenIcon className="size-4" aria-hidden />
+        </TooltipIconButton>
+      )}
       {selection?.loading ? (
         <LoaderCircle
           aria-hidden
