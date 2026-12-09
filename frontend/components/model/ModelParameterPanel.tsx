@@ -79,7 +79,7 @@ export function ModelParameterPanel({
           ["thinkingGroup", BrainCircuit, hasModel && thinking],
           ["toolsGroup", Wrench, hasModel && tools],
           ["capacityGroup", Layers, hasModel && capacity],
-          ["extraParameters", Braces, requestParameters],
+          ["extraParameters", Braces, hasModel && requestParameters],
         ] as const
       )
         .filter(([, , content]) => content != null && content !== false)

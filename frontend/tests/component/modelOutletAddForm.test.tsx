@@ -361,8 +361,8 @@ it("opens advanced settings for Other without rewriting the requested model ID",
   fillIdentity("deployment-custom-id");
   await waitForSaveReady();
   expect(
-    screen.queryByRole("switch", { name: "modelProfile.nativeTools" })
-  ).not.toBeInTheDocument();
+    screen.getByRole("switch", { name: "modelProfile.nativeTools" })
+  ).toBeDisabled();
   const profile = screen.getByLabelText("modelProfile.modelProfile");
   fireEvent.mouseDown(profile);
   fireEvent.change(profile, { target: { value: "deployment-custom-id" } });
@@ -384,8 +384,16 @@ it("opens advanced settings for Other without rewriting the requested model ID",
     name: "modelProfile.nativeTools",
   });
   expect(tools).not.toBeChecked();
-  fireEvent.click(tools);
-  expect(tools).toBeChecked();
+  expect(tools).toBeEnabled();
+  expect(
+    within(parameters).getByRole("switch", { name: "modelProfile.thinkingToggle" })
+  ).not.toBeChecked();
+  expect(
+    within(parameters).getByRole("spinbutton", { name: "modelProfile.combined_window" })
+  ).toHaveDisplayValue("32768");
+  expect(
+    within(parameters).getByRole("spinbutton", { name: "modelProfile.maximumOutput" })
+  ).toHaveDisplayValue("8192");
   await waitForSaveReady();
   fireEvent.click(saveButton());
   await waitFor(() => expect(api.createModelOutlet).toHaveBeenCalledOnce());
@@ -393,7 +401,10 @@ it("opens advanced settings for Other without rewriting the requested model ID",
     selection_mode: "manual",
     model_profile: null,
     request_model_id: "deployment-custom-id",
-    native_tool_call_supported: true,
+    native_tool_call_supported: false,
+    context_limits: { combined_window: 32768, output_limit: 8192 },
+    parameter_values: {},
+    extra_api_parameters: [],
   });
 }, 15000);
 
@@ -502,7 +513,7 @@ it.each(["siliconflow-cn", "siliconflow", null])(
       name: "modelProfile.nativeTools",
     });
     if (providerId) {
-      expect(tools).not.toBeInTheDocument();
+      expect(tools).toBeDisabled();
     } else {
       expect(tools).toBeEnabled();
       fireEvent.click(tools!);
@@ -536,6 +547,7 @@ it("suggests qwen3.8, exposes thinking controls and keeps capacity settings to t
   api.previewModelProfile.mockImplementation(async (draft) => ({
     ...preview,
     selected: { model: "alibaba/qwen3.8-27b", provider: null },
+    capabilities: { tools: { status: "supported" } },
     parameter_values: draft.parameter_values,
     field_specs:
       draft.thinking_control !== "profile_default"
@@ -560,6 +572,9 @@ it("suggests qwen3.8, exposes thinking controls and keeps capacity settings to t
     ).toEqual({ key: "alibaba/qwen3.8-27b", revision: "r1" })
   );
   expect(screen.getByText("modelProfile.approximateMatch")).toBeVisible();
+  const tools = screen.getByRole("switch", { name: "modelProfile.nativeTools" });
+  expect(tools).toBeChecked();
+  expect(tools).toBeDisabled();
   fireEvent.click(screen.getByText("modelProfile.advanced"));
   expect(
     screen.queryByText("modelProfile.input_limit")
@@ -960,6 +975,9 @@ it("UI-LAYOUT-03 keeps the parameter panel visible and restores only model overr
   }));
   setup();
   expect(screen.getByText("modelProfile.layout.emptyTitle")).toBeVisible();
+  expect(
+    screen.queryByRole("region", { name: "modelProfile.extraParameters" })
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole("spinbutton", { name: "temperature" })
   ).not.toBeInTheDocument();

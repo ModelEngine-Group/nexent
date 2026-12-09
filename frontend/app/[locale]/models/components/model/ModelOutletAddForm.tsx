@@ -46,6 +46,7 @@ import {
 } from "@/services/modelProfileService";
 import type {
   ModelOutletValidationResponse,
+  ModelOutletProfile,
   ModelOutletResponse,
   ModelOutletPatchRequest,
   ModelProfileDraftRequest,
@@ -60,6 +61,11 @@ import {
   isApproximateProfile,
   matchesProfileKeywords,
 } from "./profileSuggestion";
+
+const otherProfileLimits = {
+  combined_window: 32768,
+  output_limit: 8192,
+};
 
 interface ModelOutletAddFormProps {
   editing?: ModelOutletResponse;
@@ -218,9 +224,10 @@ export function ModelOutletAddForm({
   const provider = providers.data?.items.find(
     (item) => item.key === providerKey
   );
-  const showNativeTools =
+  const isOther = modelKey === "__other__";
+  const canEditNativeTools =
     providerKey === "__custom__" &&
-    modelKey === "__other__" &&
+    isOther &&
     !provider &&
     !configuration?.draft.provider_info.provider_id;
   const model = useMemo(
@@ -230,6 +237,10 @@ export function ModelOutletAddForm({
         : suggestModelProfile(name, models.data?.items ?? []),
     [modelKey, models.data, name]
   );
+  const hasModel = !!name.trim() || !!model || isOther;
+  useEffect(() => {
+    if (!hasModel) setExtrasValid(true);
+  }, [hasModel]);
   const parsedExtras = useMemo(
     () => (extrasValid ? parseRequestParameters(extras) : null),
     [extras, extrasValid]
@@ -237,15 +248,15 @@ export function ModelOutletAddForm({
 
   const draft = useMemo<ModelProfileDraftRequest>(
     () => ({
-      selection_mode: modelKey === "__other__" ? "manual" : "auto",
+      selection_mode: isOther ? "manual" : "auto",
       provider_profile: provider
         ? { key: provider.key, revision: provider.revision }
         : null,
       model_profile: model
         ? { key: model.key, revision: model.revision }
         : null,
-      native_tool_call_supported: showNativeTools
-        ? (nativeTools ?? (editing ? undefined : false))
+      native_tool_call_supported: canEditNativeTools
+        ? (nativeTools ?? false)
         : undefined,
       provider_info: {
         ...initial?.provider_info,
@@ -260,7 +271,14 @@ export function ModelOutletAddForm({
         : apiKey.trim()
           ? "bearer_token_v1"
           : "no_auth_v1",
-      context_limits: limits,
+      context_limits: isOther
+        ? {
+            ...limits,
+            combined_window:
+              limits.combined_window ?? otherProfileLimits.combined_window,
+            output_limit: limits.output_limit ?? otherProfileLimits.output_limit,
+          }
+        : limits,
       context_configuration: {
         output_reserve_tokens: reserve,
         tokenizer_family: tokenizer || null,
@@ -281,8 +299,8 @@ export function ModelOutletAddForm({
       thinkingMode,
       editing,
       resetParameters,
-      modelKey,
-      showNativeTools,
+      isOther,
+      canEditNativeTools,
       nativeTools,
       provider,
       model,
@@ -376,6 +394,7 @@ export function ModelOutletAddForm({
   };
   const previewIdentity = (request: ModelProfileDraftRequest) =>
     JSON.stringify([
+      request.selection_mode,
       request.model_profile,
       request.provider_profile,
       request.request_model_id,
@@ -417,18 +436,28 @@ export function ModelOutletAddForm({
   });
   const previewCurrent = previewIdentity(debounced) === currentIdentity;
   const fullPreview = previewCurrent ? preview.data : undefined;
-  const view =
+  const matchingPreview =
     fullPreview ??
     (lastPreview?.identity === currentIdentity
       ? lastPreview.result
-      : undefined) ??
-    (editing
+      : undefined);
+  const view =
+    matchingPreview ??
+    (editing && !selectionChanged
       ? {
           field_specs: editing.profile.parameter_rules,
           parameter_values: editing.profile.parameter_values,
           capabilities: editing.profile.capabilities,
         }
       : undefined);
+  const toolsCapability = (
+    matchingPreview?.capabilities.tools ??
+    (editing && !selectionChanged
+      ? editing.profile.capabilities.tools
+      : undefined) ??
+    model?.configuration?.capabilities.tools ??
+    provider?.configuration?.capabilities.tools
+  ) as ModelOutletProfile["capabilities"]["tools"];
   const reasoningSupported =
     (view?.capabilities.reasoning as { status?: string } | undefined)
       ?.status === "supported";
@@ -688,6 +717,21 @@ export function ModelOutletAddForm({
     view?.capabilities.context,
     limits.combined_window
   );
+  const changeModelProfile = (key: string | undefined) => {
+    setModelKey(key);
+    setSelectionChanged(true);
+    setThinkingControl("profile_default");
+    setThinkingMode(undefined);
+    if (key === "__other__") {
+      setAdvanced(["advanced"]);
+      if (!isOther) {
+        if (editing) setResetParameters(true);
+        setValues({});
+        setLimits({});
+        setNativeTools(undefined);
+      }
+    }
+  };
   const field = (rule: ModelParameterRule) => (
     <ModelParameterField
       key={rule.key}
@@ -903,21 +947,9 @@ export function ModelOutletAddForm({
                   { value: "__other__", label: t("modelProfile.otherProfile") },
                 ]}
                 onSelect={(key) => {
-                  setModelKey(key);
-                  setSelectionChanged(true);
-                  setThinkingControl("profile_default");
-                  setThinkingMode(undefined);
-                  if (key === "__other__") {
-                    setAdvanced(["advanced"]);
-                  }
+                  if (key === modelKey) changeModelProfile(key);
                 }}
-                onChange={(key) => {
-                  setModelKey(key);
-                  setSelectionChanged(true);
-                  setThinkingControl("profile_default");
-                  setThinkingMode(undefined);
-                  if (key === "__other__") setAdvanced(["advanced"]);
-                }}
+                onChange={changeModelProfile}
               />
             </Form.Item>
             <Form.Item label={t("modelConfig.addDialog.displayName")}>
@@ -988,13 +1020,14 @@ export function ModelOutletAddForm({
             )}
           </div>
           <ModelParameterPanel
-            hasModel={!!name.trim() || !!model || modelKey === "__other__"}
-            source={model?.name ?? initial?.model_profile?.key}
+            hasModel={hasModel}
+            source={model?.name ?? (isOther ? undefined : initial?.model_profile?.key)}
             pending={save.isPending}
             onReset={() => {
               setResetParameters(true);
               setValues({});
               setLimits({});
+              if (canEditNativeTools) setNativeTools(undefined);
               setThinkingControl("profile_default");
               setThinkingMode(undefined);
             }}
@@ -1120,32 +1153,34 @@ export function ModelOutletAddForm({
               </div>
             }
             tools={
-              showNativeTools ? (
-                <Form.Item
-                  label={t("modelProfile.nativeTools")}
-                  tooltip={t("modelProfile.nativeToolsHelp")}
-                  className="!mb-0"
-                >
-                  <Switch
-                    aria-label={t("modelProfile.nativeTools")}
-                    checked={nativeTools === true}
-                    disabled={save.isPending}
-                    onChange={setNativeTools}
-                  />
-                </Form.Item>
-              ) : undefined
+              <Form.Item
+                label={t("modelProfile.nativeTools")}
+                tooltip={t("modelProfile.nativeToolsHelp")}
+                className="!mb-0"
+              >
+                <Switch
+                  aria-label={t("modelProfile.nativeTools")}
+                  checked={
+                    canEditNativeTools
+                      ? nativeTools === true
+                      : toolsCapability?.status === "supported"
+                  }
+                  disabled={save.isPending || !canEditNativeTools}
+                  onChange={setNativeTools}
+                />
+              </Form.Item>
             }
             capacity={
               <ModelCapacityFields
                 contextWindow={
-                  limits.combined_window ??
+                  draft.context_limits?.combined_window ??
                   (
                     view?.capabilities?.context as
                       { combined_window?: number } | undefined
                   )?.combined_window
                 }
                 outputLimit={
-                  limits.output_limit ?? inheritedOutputLimit ?? null
+                  draft.context_limits?.output_limit ?? inheritedOutputLimit ?? null
                 }
                 onChange={(key, value) => {
                   const next = { ...limits };
