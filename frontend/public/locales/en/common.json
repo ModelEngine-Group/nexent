@@ -351,6 +351,8 @@
   "filePreview.pdf.fitPage": "Fit Page",
   "filePreview.pdf.showOutline": "Show Outline",
   "filePreview.pdf.hideOutline": "Hide Outline",
+  "chatInterface.firstSubmissionPending": "Checking the first message submission",
+  "chatInterface.firstSubmissionRetry": "Retry confirmation",
   "chatInterface.newConversation": "New Conversation",
   "chatInterface.componentUnmount": "Component Unmounted",
   "chatInterface.errorCancelingRequest": "Error canceling request",

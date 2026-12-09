@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
   type FC,
   type ReactNode,
+  useContext,
 } from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -72,6 +73,7 @@ import {
 } from "@/types/knowledgeScope";
 import { ConversationKnowledgeScopeModal } from "./conversation-knowledge-scope-modal";
 import { useDeployment } from "@/components/providers/deploymentProvider";
+import { HistoryThreadSelectionContext } from "./history-thread-trigger";
 import type { SkillFileContent } from "@/types/skill";
 import { SkillFileMentionPopover } from "../ui/skill-file-mention";
 import { DirectiveChip } from "../ui/directive-text";
@@ -352,6 +354,7 @@ export const Composer: FC<ComposerProps> = ({
 }) => {
   const { t, i18n } = useTranslation();
   const aui = useAui();
+  const historySelection = useContext(HistoryThreadSelectionContext);
   const modelParameterScope = useAuiState(
     (state) => state.threads?.mainThreadId
   );
@@ -359,6 +362,10 @@ export const Composer: FC<ComposerProps> = ({
   const [sendError, setSendError] = useState("");
   const [removingResource, setRemovingResource] = useState(false);
   const prepareSend = (event?: { preventDefault: () => void }) => {
+    if (historySelection?.blocksSubmit()) {
+      event?.preventDefault();
+      return;
+    }
     if (!runtime || runtime.thread.getState().isRunning) return;
     const threadId = runtime.threads.getState().mainThreadId;
     const thread = runtime.threads.getById(threadId);
@@ -897,7 +904,7 @@ export const Composer: FC<ComposerProps> = ({
                 event.preventDefault();
             }}
             onSubmitCapture={(event) => {
-              if (disabled) {
+              if (disabled || historySelection?.blocksSubmit()) {
                 event.preventDefault();
                 event.stopPropagation();
               }

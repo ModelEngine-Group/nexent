@@ -104,6 +104,11 @@ def close_prepared_turn(
     if row.prepared_assistant_id is None:
         row.status = "rejected"
         row.journal_available = False
+        if conversation is not None and (row.prepared_user_turn or {}).get("first_submission"):
+            insert_conversation_message(session, {
+                "conversation_id": conversation_id, "message_idx": row.prepared_message_index,
+                "role": "assistant", "content": "",
+            }, user_id, status=failure_status or "failed")
         if (conversation is not None and (row.prepared_user_turn or {}).get("new_conversation")
                 and next_message_index_in_session(session, conversation_id) == 0):
             conversation.delete_flag = "Y"
@@ -473,7 +478,8 @@ def confirm_turn_in_session(session, conversation, turn: PreparedTurn) -> Prepar
         row.prepared_user_turn = {
             key: user_turn[key]
             for key in ("memory_agent_id", "workbench_skill_root", "source_user_message_source",
-                        "source_user_message_id", "background_run", "metrics_started_ns") if key in user_turn
+                        "source_user_message_id", "background_run", "first_opening_events", "metrics_started_ns")
+            if key in user_turn
         } or None
         if omitted_user and user_turn.get("memory_agent_id") is not None:
             row.prepared_user_turn = {**(row.prepared_user_turn or {}), "omitted_user_query": user_turn["query"]}
