@@ -368,6 +368,7 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
     migrated = {
         "search_method": method,
+        "rerank_method": "doc_name|ontology_entity_enhance",
         "vector_candidates": 10, "full_text_candidates": 10, "hybrid_top_k": 0, "graph_top_k": 0,
         "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0, "graph_score_threshold": 0.0,
         "graph_reranking_enable": True, "query_expansion_enable": False, "kwargs": None,
@@ -413,6 +414,7 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
     {"graph_top_k": -1},
     {"vector_score_threshold": 1.1},
     {"graph_reranking_enable": 1},
+    {"rerank_method": "bogus"},
     {"kwargs": {"server_url": "unexpected"}},
     {"api_key": "unexpected"},
 ])
