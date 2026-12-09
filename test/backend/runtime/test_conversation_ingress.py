@@ -29,6 +29,7 @@ from contracts.errors.exceptions import AgentRunConcurrencyExceededError, Runtim
 from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_admission_state import SavedUserTurn
+from infrastructure.rdb.first_conversation_submission import FirstTurnJob
 from runtime.agentos import conversation_ingress, conversation_preparation, conversation_projection
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record
 
@@ -128,6 +129,47 @@ async def test_runtime_retry_stages_original_user_and_returns_its_message_header
     response = await conversation_ingress.open_staged_conversation(staged, ACTOR)
     assert response.headers["X-User-Message-Id"] == "23"
     assert response.headers["X-User-Message-Index"] == "0"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write_fails", [False, True])
+async def test_preaccepted_first_turn_stages_the_saved_user_under_its_lease(mocker, write_fails):
+    preparation = conversation_preparation
+    request = AgentRequest(query="hello", agent_id=7)
+    payload = CompatibilityConversationRun(
+        request=request.model_dump(), claimed_run_id=REFERENCE.run_id, metrics_started_ns=12345,
+    )
+    source = SavedUserTurn(23, 0, "CHAT")
+    job = FirstTurnJob(payload, ACTOR, REFERENCE, source, "first-turn-lease")
+    opening = [{"type": "workbench_config_resolved", "content": {"config_version": 3}}]
+
+    async def inline(_task, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    mocker.patch.object(preparation, "_io", side_effect=inline)
+    allocate = mocker.patch.object(preparation.store, "allocate_conversation_id")
+    compile_turn = mocker.patch.object(preparation, "_compile_turn", return_value=SimpleNamespace(snapshot=SNAPSHOT))
+    mocker.patch.object(preparation, "prepare_snapshot_memory", return_value=SNAPSHOT)
+    mocker.patch.object(preparation, "_turn_record", return_value=({"query": "hello"}, opening))
+    reject = mocker.patch.object(preparation, "set_conversation_admission")
+    error = RuntimeError("Could not stage the saved turn") if write_fails else None
+    stage = mocker.patch.object(preparation.store, "stage_turn", side_effect=error)
+
+    if write_fails:
+        with pytest.raises(RuntimeError, match="Could not stage the saved turn"):
+            await preparation._stage_claimed(payload, request, ACTOR, first_job=job)
+    else:
+        result = await preparation._stage_claimed(payload, request, ACTOR, first_job=job)
+        assert (result.source_user_message_id, result.source_user_message_index) == (23, 0)
+    allocate.assert_not_called()
+    reject.assert_not_called()
+    assert compile_turn.call_args.args[2] == REFERENCE
+    assert compile_turn.call_args.kwargs["saved_user"] == source
+    assert stage.call_args.kwargs["saved_user"] == source
+    assert stage.call_args.kwargs["retry_user"] is False
+    assert stage.call_args.kwargs["first_lease"] == job.lease
+    assert stage.call_args.kwargs["first_opening_events"] == opening
+    assert stage.call_args.args[5]["metrics_started_ns"] == 12345
 
 
 @pytest.mark.asyncio

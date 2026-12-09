@@ -23,6 +23,7 @@ import { Chat } from "./assistant-ui/chat";
 import type { ChatMode } from "./assistant-ui/composer";
 import { readSessionRecentAgentIds } from "./assistant-ui/recent-agent-ids";
 import { ThreadListSidebar } from "./assistant-ui/threadlist-sidebar";
+import { HistoryThreadSelectionContext } from "./assistant-ui/history-thread-trigger";
 import toolbarStyles from "@/components/common/ConversationToolbar.module.css";
 import {
   cacheHistoricalChatMode,
@@ -82,6 +83,12 @@ import {
 } from "@/lib/workbenchPins";
 import { useTranslation } from "react-i18next";
 import { useConversationResume } from "@/hooks/chat/useConversationResume";
+import {
+  clearFirstConversationRoute,
+  FirstConversationRecovery,
+  hasPendingFirstConversation,
+  useFirstConversationSubmission,
+} from "@/hooks/chat/useFirstConversationSubmission";
 import { useConversationScopedState } from "@/hooks/chat/useConversationScopedState";
 import { useConversationRouteGuard } from "@/features/workbench/hooks/useConversationRouteGuard";
 import type {
@@ -249,14 +256,16 @@ const PersistentChatHome: FC = () => {
   useEffect(() => {
     if (deepLinkedAgentId == null || consumedDeepLinkRef.current || startupAgent.isLoading) return;
     consumedDeepLinkRef.current = true;
+    if (hasPendingFirstConversation(identity, "chat")) return;
     if (startupAgent.data) void handleAgentSelected(startupAgent.data);
-  }, [deepLinkedAgentId, handleAgentSelected, startupAgent.data, startupAgent.isLoading]);
+  }, [deepLinkedAgentId, handleAgentSelected, identity, startupAgent.data, startupAgent.isLoading]);
 
   useEffect(() => {
     if (blankRestoreId == null || didRestoreLastAgentRef.current || startupAgent.isLoading) return;
     didRestoreLastAgentRef.current = true;
+    if (hasPendingFirstConversation(identity, "chat")) return;
     if (startupAgent.data) void handleAgentSelected(startupAgent.data);
-  }, [blankRestoreId, handleAgentSelected, startupAgent.data, startupAgent.isLoading]);
+  }, [blankRestoreId, handleAgentSelected, identity, startupAgent.data, startupAgent.isLoading]);
 
   const handleBack = useCallback(() => {
     setSelectedAgent(null);
@@ -349,7 +358,34 @@ const HomeContent: FC<{
   }, [isThreadRunning, runtimeMainThreadId]);
   const threadItems = useAuiState((s) => s.threads.threadItems);
   // Sidebar metadata reloads must not unmount the active chat and composer.
-  const ready = runtimeMainThreadId !== undefined && !isThreadLoading;
+  const threadReady = runtimeMainThreadId !== undefined && !isThreadLoading;
+  const pendingSelection = useRef<{ id: string; loaded: boolean } | null>(null);
+  const [switchingTo, setSwitchingTo] = useState<string | null>(null);
+  const ready = threadReady && switchingTo === null;
+  const selectHistoryThread = useCallback(async (id: string, selected?: () => void) => {
+    const request = { id, loaded: false };
+    pendingSelection.current = request;
+    setSwitchingTo(id);
+    try {
+      await runtime.threads.switchToThread(id);
+      if (pendingSelection.current !== request) return;
+      await selected?.();
+      if (pendingSelection.current !== request) return;
+      request.loaded = true;
+      setSelectionVersion((version) => version + 1);
+    } catch (error) {
+      if (pendingSelection.current !== request) return;
+      pendingSelection.current = null;
+      setSwitchingTo(null);
+      log.error("[HomeContent] Failed to open conversation:", error);
+      message.error(t("chat.threadList.historyLoadFailed"));
+    }
+  }, [runtime, t]);
+  const [selectionVersion, setSelectionVersion] = useState(0);
+  const historySelection = useMemo(() => ({
+    select: selectHistoryThread,
+    blocksSubmit: () => pendingSelection.current !== null,
+  }), [selectHistoryThread]);
 
   // Maintain thread ID state to pass conversation_id to the adapter reliably
   const [activeThreadId, setActiveThreadId] = useState<string | undefined>(
@@ -383,7 +419,7 @@ const HomeContent: FC<{
   >(new Map());
 
   const handleServerConversationId = useCallback(
-    (threadId: string, serverId: string, initialQuestion?: string) => {
+    (threadId: string, serverId: string, initialQuestion?: string, titleManaged = false) => {
       const map = serverConversationIdsRef.current;
       const previous = map.get(threadId);
       const numericId = String(Number(serverId));
@@ -400,7 +436,7 @@ const HomeContent: FC<{
         setServerConversationIds(new Map(map));
       }
 
-      if (initialQuestion && previous !== numericId) {
+      if (initialQuestion && previous !== numericId && !titleManaged) {
         const revision = titleGuard.current.capture(threadId);
         void generateConversationTitle(numericId, initialQuestion)
           .then((title) => {
@@ -464,6 +500,14 @@ const HomeContent: FC<{
   const activeRemoteId =
     serverConversationIdForActiveThread ?? activeThread?.remoteId;
   const activeConversationId = activeRemoteId ?? activeThreadId;
+  const showSavedTitle = useCallback((id: string, title: string) => {
+    setGeneratedTitles((titles) => titles.has(id) ? titles : new Map(titles).set(id, title));
+  }, []);
+  const { handle: firstSubmissionHandle, discardReceipt, ...firstSubmission } = useFirstConversationSubmission({
+    identity, entrypoint: "chat", ready: ready && restoreViewTarget !== undefined,
+    canRestore: !restoreViewTarget?.conversationId && !(Number(activeConversationId) > 0),
+    onTitle: showSavedTitle,
+  });
   const knowledgeScopeKey = JSON.stringify([
     activeThreadId,
     activeConversationId,
@@ -866,7 +910,14 @@ const HomeContent: FC<{
     const numericRemoteId = Number(activeRemoteId);
     const hasServerConversation =
       Number.isInteger(numericRemoteId) && numericRemoteId > 0;
-    applyComposerRunConfig(runtime, activeThreadId, {
+    const selection = pendingSelection.current;
+    if (selection && (
+      !selection.loaded || !threadReady ||
+      (activeConversationId !== selection.id && activeThreadId !== selection.id) ||
+      (activeAgentId != null && Number(activeAgentId) !== Number(selectedAgent?.id))
+    )) return;
+    const applied = applyComposerRunConfig(runtime, activeThreadId, {
+      firstSubmission: firstSubmissionHandle,
       ...(selectedAgent?.id ? { agentId: selectedAgent.id } : {}),
       ...(selectedAgent?.current_version_no
         ? {
@@ -892,19 +943,29 @@ const HomeContent: FC<{
         ? {
             onServerConversationId: (
               serverId: string,
-              initialQuestion?: string
+              initialQuestion?: string,
+              titleManaged?: boolean
             ) =>
               handleServerConversationId(
                 activeThreadId,
                 serverId,
-                initialQuestion
+                initialQuestion,
+                titleManaged
               ),
           }
         : {}),
     });
+    if (applied && selection && pendingSelection.current === selection) {
+      pendingSelection.current = null;
+      setSwitchingTo(null);
+    }
   }, [
     runtime,
     selectedAgent,
+    activeAgentId,
+    threadReady,
+    selectionVersion,
+    firstSubmissionHandle,
     activeConversationId,
     activeThreadId,
     activeRemoteId,
@@ -976,10 +1037,14 @@ const HomeContent: FC<{
   }, [onBack, runtime]);
 
   const handlePrepareNewConversation = useCallback(() => {
+    discardReceipt();
+    clearFirstConversationRoute();
+    pendingSelection.current = null;
+    setSwitchingTo(null);
     // Do not restore the agent from the thread that is being left.
     shouldRestoreAgentRef.current = false;
     onBack();
-  }, [onBack]);
+  }, [discardReceipt, onBack]);
 
   const handleNewConversation = useCallback(async () => {
     shouldRestoreAgentRef.current = false;
@@ -1057,6 +1122,7 @@ const HomeContent: FC<{
   );
 
   return (
+    <HistoryThreadSelectionContext.Provider value={historySelection}>
     <div
       data-agent-chat-page
       className={`relative flex w-full h-full [&:has([data-floating-sidebar-trigger])_[data-agent-landing-title]]:pl-10 [&:has([data-agent-landing-title])_[data-floating-sidebar-trigger]]:top-[22px] ${toolbarStyles.page}`}
@@ -1085,8 +1151,9 @@ const HomeContent: FC<{
 
       <div className="flex min-h-0 flex-1 min-w-0 flex-col">
         <ConversationLoadingBoundary loading={!ready}>
+          {firstSubmission.waiting && <FirstConversationRecovery {...firstSubmission} />}
           <Chat
-            readOnly={!ready || isDeletedAgentSelection(selectedAgent)}
+            readOnly={!ready || firstSubmission.waiting || firstSubmission.checking || isDeletedAgentSelection(selectedAgent)}
             readOnlyReason={
               isDeletedAgentSelection(selectedAgent)
                 ? t("chatInterface.deletedAgentReadOnly")
@@ -1094,7 +1161,8 @@ const HomeContent: FC<{
             }
             newChatDesign
             generatedTitle={
-              activeThreadId ? generatedTitles.get(activeThreadId) : undefined
+              (activeThreadId ? generatedTitles.get(activeThreadId) : undefined) ??
+              (activeConversationId ? generatedTitles.get(activeConversationId) : undefined)
             }
             conversationId={
               activeConversationId && Number(activeConversationId) > 0
@@ -1119,5 +1187,6 @@ const HomeContent: FC<{
         </ConversationLoadingBoundary>
       </div>
     </div>
+    </HistoryThreadSelectionContext.Provider>
   );
 };
