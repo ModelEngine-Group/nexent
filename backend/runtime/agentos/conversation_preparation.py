@@ -325,6 +325,8 @@ async def _stage_claimed(payload, request, actor, *, northbound=False):
         if not created and (await find_active(CompatibilityStop(conversation_id=conversation_id), actor)).run_id is not None:
             raise _active_conflict()
         user_turn, opening_events = _turn_record(request, prepared, snapshot, conversation, confirmation)
+        if payload.metrics_started_ns is not None:
+            user_turn["metrics_started_ns"] = payload.metrics_started_ns
         initial_title = (DEFAULT_EN_TITLE if payload.language == "en" else DEFAULT_ZH_TITLE) if created else None
         if northbound and created:
             initial_title = "New Conversation"

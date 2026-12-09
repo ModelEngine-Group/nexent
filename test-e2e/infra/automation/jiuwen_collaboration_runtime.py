@@ -181,7 +181,8 @@ async def collaboration_provider(parent_core, child_core, protocol, remote_proto
 
 async def run_collaboration(monkeypatch, parent_core="jiuwen", child_core="jiuwen", protocol="native",
                             remote_protocol="JSONRPC", fault=None, run_timeouts=None, remote_delay=0,
-                            remote_stream=False, repeat_child=False, use_deployment_timeouts=False):
+                            remote_stream=False, repeat_child=False, use_deployment_timeouts=False,
+                            turn_metrics=None):
     monitoring = Mock()
     monitoring.trace_llm_request.side_effect = lambda *args, **kwargs: nullcontext(None)
     monkeypatch.setattr("nexent.core.model_service.service.get_monitoring_manager", lambda: monitoring)
@@ -301,6 +302,7 @@ async def run_collaboration(monkeypatch, parent_core="jiuwen", child_core="jiuwe
             stop_event=Event(), thread_manager=manager, **timeouts,
             tenant_id="spike-tenant", user_context={"user_id": "trusted"})
         info.runtime_metadata = {"user_context": {"user_id": "spoof"}, "request_tag": "authorized-metadata"}
+        info.turn_metrics = turn_metrics
 
         async def cancel():
             async with asyncio.timeout(5):

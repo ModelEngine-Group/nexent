@@ -968,10 +968,20 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                     message_content, message_units
                 )
                 processed_units = []
+                turn_metrics = None
                 for unit in message_units:
                     unit_id = unit.get('unit_id')
                     unit_type = unit.get('unit_type')
                     unit_content = unit.get('unit_content')
+
+                    if unit_type == "turn_metrics_pending":
+                        continue
+                    if unit_type == "turn_metrics":
+                        try:
+                            turn_metrics = json.loads(unit_content)
+                        except (TypeError, ValueError):
+                            logger.warning("Invalid turn metrics unit_id=%s", unit_id)
+                        continue
 
                     if unit_type == 'history_summary':
                         try:
@@ -1049,6 +1059,9 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                     'create_time': msg.get('create_time'),
                     'opinion_flag': msg['opinion_flag']
                 }
+
+                if isinstance(turn_metrics, dict):
+                    message_item["turn_metrics"] = turn_metrics
 
                 # Add minio_files field (if any, e.g., skill-generated attachments)
                 if 'minio_files' in msg and msg['minio_files']:

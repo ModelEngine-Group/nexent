@@ -35,6 +35,7 @@ class CompatibilityConversationRun(CompatibilityRun):
     claimed_run_id: str | None = Field(default=None, pattern=RUN_ID_PATTERN)
     user_message: Literal["new", "saved"] = "new"
     invocation: Literal["northbound"] | None = None
+    metrics_started_ns: PositiveInt | None = None
 
     @model_serializer(mode="wrap")
     def omit_unused_handoff_fields(self, serialize):
@@ -45,6 +46,8 @@ class CompatibilityConversationRun(CompatibilityRun):
             payload.pop("user_message", None)
         if self.invocation is None:
             payload.pop("invocation", None)
+        if self.metrics_started_ns is None:
+            payload.pop("metrics_started_ns", None)
         return payload
 
 

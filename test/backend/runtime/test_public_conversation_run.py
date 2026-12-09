@@ -63,6 +63,7 @@ def test_runtime_starts_a_public_turn_with_identity_and_request_context(client, 
     payload, actor = dispatch.await_args.args
     assert actor == ACTOR
     assert payload.request["agent_id"] == 7
+    assert payload.metrics_started_ns > 0
     assert (payload.idempotency_key, payload.language, payload.timezone) == ("submit-once", "en", "Asia/Shanghai")
 
 

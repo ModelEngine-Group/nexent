@@ -77,6 +77,7 @@ async def test_saved_turn_projection_uses_the_reserved_message_origin(mocker, so
     mocker.patch.object(service, "_io", side_effect=inline)
     receipt = mocker.patch.object(service, "get_prepared_projection_receipt", return_value=None)
     project = mocker.patch.object(service, "resume_assistant_projection", new=AsyncMock())
+    metrics = mocker.patch.object(service, "finalize_turn_metrics", return_value=None)
     close = mocker.patch.object(service.store, "close_turn")
 
     async def acknowledge(*_args):
@@ -88,4 +89,5 @@ async def test_saved_turn_projection_uses_the_reserved_message_origin(mocker, so
     assert receipt.call_args.kwargs["message_source"] == source
     assert project.await_args.kwargs["message_source"] == source
     client.acknowledge_projection.assert_awaited_once_with(turn.reference, turn.user_id, turn.tenant_id)
+    metrics.assert_called_once_with(turn)
     close.assert_called_once_with(turn)
