@@ -4010,9 +4010,11 @@ def retry_documents(
 # FusionSearch (preserved from reference mock)
 # =============================================================================
 
-# External online image URLs for multi-modal search results
+# FusionSearch image locators. The first entry uses AIDP's live ViewImage shape
+# so the seeded image chunk can exercise image download paths; the mock serves
+# it through the ViewImage endpoint below.
 _MOCK_IMAGE_URLS = [
-    "https://vcg02.cfp.cn/creative/vcg/nowater800/new/VCG211574918167.jpeg",
+    "aidp-kb-faq/ViewImage/1008_00000000-0000-4000-8000-000000000008.png",
     "https://www.bing.com/th/id/OIP.eAfcHNjS5p2djMc0zAUAXQHaLH?w=193&h=290&c=8&rs=1&qlt=90&o=6&pid=3.1&rm=2",
 ]
 

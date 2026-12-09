@@ -255,7 +255,10 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
         ),
     }
     if workbench is None:
-        snapshot = compile_native_conversation_snapshot(request.agent_id, version, scope, resolved_input, actor, **options)
+        snapshot = compile_native_conversation_snapshot(
+            request.agent_id, version, scope, resolved_input, actor,
+            northbound_run=northbound, **options,
+        )
     else:
         snapshot = compile_workbench_snapshot(
             workbench, scope, resolved_input, actor, plan=plan, deny_unavailable_knowledge=False, **options,

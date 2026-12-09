@@ -71,6 +71,11 @@
   ],
   [
     "GET",
+    "/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download",
+    "download_knowledge_base_image"
+  ],
+  [
+    "GET",
     "/nb/v1/knowledge-bases/{kds_id}/files/{file_uuid}/download",
     "download_knowledge_base_file"
   ],

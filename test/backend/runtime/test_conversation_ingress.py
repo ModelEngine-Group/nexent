@@ -502,3 +502,35 @@ async def test_cursorless_plan_does_not_subscribe_to_an_unrelated_conversation(s
         assert await conversation_ingress.resume_cursorless_conversation(payload, ACTOR) is sentinel.legacy
         legacy.assert_awaited_once_with(payload, ACTOR)
     read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_northbound_turn_passes_northbound_run_to_the_native_snapshot(mocker):
+    """Northbound chat must mark the prepared resource for download links."""
+    preparation = conversation_preparation
+    request = AgentRequest(agent_id=7, query="hello")
+    payload = CompatibilityConversationRun(
+        request=request.model_dump(mode="json"), claimed_run_id=REFERENCE.run_id,
+    )
+
+    async def inline(_task, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    mocker.patch.object(preparation, "_io", side_effect=inline)
+    mocker.patch.object(
+        preparation.store, "allocate_conversation_id", return_value=REFERENCE.conversation_id,
+    )
+    mocker.patch.object(preparation, "resolve_root_version", return_value=2)
+    mocker.patch.object(preparation, "build_evaluation_input", return_value=SNAPSHOT.input)
+    compile_snapshot = mocker.patch.object(
+        preparation, "compile_native_conversation_snapshot", return_value=SNAPSHOT,
+    )
+    mocker.patch.object(preparation, "prepare_runtime_monitoring_catalog", return_value=None)
+    mocker.patch.object(preparation, "prepare_snapshot_memory", return_value=SNAPSHOT)
+    mocker.patch.object(preparation, "_turn_record", return_value=({"query": "hello"}, []))
+    mocker.patch.object(preparation, "set_conversation_admission")
+    mocker.patch.object(preparation.store, "stage_turn")
+
+    await preparation._stage_claimed(payload, request, ACTOR, northbound=True)
+
+    assert compile_snapshot.call_args.kwargs["northbound_run"] is True

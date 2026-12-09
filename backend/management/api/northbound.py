@@ -128,6 +128,28 @@ async def _stream_aidp_doc(server_url, api_key, kds_id, file_uuid):
     return await stream_aidp_doc_impl(server_url, api_key, kds_id, file_uuid)
 
 
+async def _load_aidp_image(server_url, api_key, kb_id, image_id):
+    """Fetch one AIDP chunk image through the shared blocking lane."""
+    from ext_components.aidp.services.aidp_chunk_service import (
+        get_aidp_image_impl,
+    )
+    from nexent.core.concurrency import run_blocking
+
+    return await run_blocking(
+        "northbound-aidp-view-image",
+        get_aidp_image_impl,
+        server_url,
+        api_key,
+        kb_id,
+        image_id,
+        lane="control-io",
+        owner="northbound",
+    )
+
+
+_AIDP_IMAGE_FILE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+\.png$")
+
+
 def _resolve_proxy_download_filename(presigned_url: str, content_disposition: str) -> str:
     """Resolve a stable download filename for the northbound file proxy."""
     if content_disposition:
@@ -705,6 +727,104 @@ async def download_knowledge_base_file(
         media_type=content_type,
         headers=response_headers,
         background=BackgroundTask(aidp_response.aclose),
+    )
+
+
+@router.get(
+    "/knowledge-bases/{kb_id}/images/{image_id}/download",
+    tags=["northbound-knowledge"],
+    summary="Download one knowledge-base image with an API key",
+    description=(
+        "Returns one knowledge-base image chunk as PNG bytes. The caller must "
+        "authenticate with a northbound API key and hold READ permission on "
+        "the target knowledge base. Use source=aidp for AIDP knowledge bases; "
+        "source=local is reserved for Nexent local knowledge bases."
+    ),
+)
+async def download_knowledge_base_image(
+    request: Request,
+    kb_id: Annotated[str, Path(description="Knowledge base ID")],
+    image_id: Annotated[str, Path(description="Knowledge-base image identifier")],
+    source: Annotated[
+        Literal["aidp", "local"],
+        Query(description="Image source: aidp or local"),
+    ],
+):
+    ctx: NorthboundContext = await _get_northbound_context(request)
+    if source == "local":
+        raise HTTPException(
+            status_code=HTTPStatus.NOT_IMPLEMENTED,
+            detail="Local knowledge base image download is not supported yet",
+        )
+    if not _AIDP_IMAGE_FILE_ID_PATTERN.fullmatch(image_id):
+        raise HTTPException(
+            status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+            detail="Invalid AIDP image file id",
+        )
+
+    from ext_components.aidp.consts.aidp_exceptions import (
+        AidpKbNotFoundError,
+        AidpKbPermissionDeniedError,
+    )
+
+    try:
+        _require_aidp_permission(
+            kb_id=kb_id,
+            user_id=ctx.user_id,
+            tenant_id=ctx.tenant_id,
+            required="READ",
+        )
+    except AidpKbNotFoundError as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.NOT_FOUND,
+            detail="AIDP knowledge base not found",
+        ) from exc
+    except AidpKbPermissionDeniedError as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.FORBIDDEN,
+            detail="No read permission for this AIDP knowledge base",
+        ) from exc
+
+    server_url, api_key = _aidp_file_credentials()
+    try:
+        content = await _load_aidp_image(server_url, api_key, kb_id, image_id)
+    except AppException as exc:
+        upstream_status = (exc.details or {}).get("upstream_status")
+        upstream_code = (exc.details or {}).get("upstream_code")
+        logger.warning(
+            "Northbound AIDP image download failed: kb_id=%s image_id=%s "
+            "user_id=%s upstream_status=%s upstream_code=%s",
+            kb_id,
+            image_id,
+            ctx.user_id,
+            upstream_status,
+            upstream_code,
+        )
+        if upstream_status == HTTPStatus.NOT_FOUND:
+            raise HTTPException(
+                status_code=HTTPStatus.NOT_FOUND,
+                detail="Image not found in the AIDP knowledge base",
+            ) from exc
+        raise HTTPException(
+            status_code=exc.http_status,
+            detail="Failed to fetch the image from AIDP",
+        ) from exc
+    except Exception as exc:
+        logger.exception(
+            "Northbound AIDP image download failed: kb_id=%s image_id=%s user_id=%s",
+            kb_id,
+            image_id,
+            ctx.user_id,
+        )
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_GATEWAY,
+            detail="Failed to fetch the image from AIDP",
+        ) from exc
+
+    return Response(
+        content=content,
+        media_type="image/png",
+        headers={"X-Content-Type-Options": "nosniff"},
     )
 
 

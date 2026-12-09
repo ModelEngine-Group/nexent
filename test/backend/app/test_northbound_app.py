@@ -1969,3 +1969,178 @@ class TestAidpFileDownload:
         assert response.status_code == 401
         perm.assert_not_called()
         stream.assert_not_awaited()
+
+
+# =============================================================================
+# AIDP image download
+# =============================================================================
+
+class TestAidpImageDownload:
+    IMAGE_ID = "142515840_4e779b95-bc61-4d2d-bec4-3405717e1836.png"
+    PATH = f"/nb/v1/knowledge-bases/kb-42/images/{IMAGE_ID}/download"
+    PNG_BYTES = b"\x89PNG\r\n\x1a\nimage-bytes"
+
+    def _patch(self, *, permission_error=None, upstream=None):
+        permission_mock = MagicMock(side_effect=permission_error)
+        upstream_mock = (
+            upstream
+            if upstream is not None
+            else AsyncMock(return_value=self.PNG_BYTES)
+        )
+        return (
+            patch(
+                "management.api.northbound._get_northbound_context",
+                new_callable=AsyncMock,
+                return_value=MagicMock(
+                    user_id="user-1", tenant_id="tenant-1", token_id=1
+                ),
+            ),
+            patch(
+                "management.api.northbound._require_aidp_permission",
+                new=permission_mock,
+            ),
+            patch(
+                "management.api.northbound._aidp_file_credentials",
+                return_value=("https://aidp.internal", "aidp-secret"),
+            ),
+            patch("management.api.northbound._load_aidp_image", new=upstream_mock),
+        )
+
+    def test_download_returns_png_bytes_with_source_aidp(self):
+        ctx, perm, creds, load = self._patch()
+        with ctx, perm as permission, creds, load as upstream:
+            response = client.get(
+                self.PATH,
+                params={"source": "aidp"},
+                headers=_build_headers(),
+            )
+
+        assert response.status_code == 200
+        assert response.content == self.PNG_BYTES
+        assert response.headers["content-type"].startswith("image/png")
+        assert response.headers["x-content-type-options"] == "nosniff"
+        permission.assert_called_once_with(
+            kb_id="kb-42",
+            user_id="user-1",
+            tenant_id="tenant-1",
+            required="READ",
+        )
+        upstream.assert_awaited_once_with(
+            "https://aidp.internal", "aidp-secret", "kb-42", self.IMAGE_ID
+        )
+
+    @pytest.mark.parametrize("source", [None, "unknown"])
+    def test_missing_or_invalid_source_is_rejected_before_context(self, source):
+        params = {} if source is None else {"source": source}
+        with patch(
+            "management.api.northbound._get_northbound_context",
+            new_callable=AsyncMock,
+        ) as ctx, patch(
+            "management.api.northbound._require_aidp_permission"
+        ) as perm, patch(
+            "management.api.northbound._load_aidp_image"
+        ) as upstream:
+            response = client.get(self.PATH, params=params, headers=_build_headers())
+
+        assert response.status_code == 422
+        ctx.assert_not_awaited()
+        perm.assert_not_called()
+        upstream.assert_not_awaited()
+
+    def test_local_source_is_reserved_and_does_not_reach_aidp(self):
+        ctx, perm, creds, load = self._patch()
+        with ctx as context, perm as permission, creds, load as upstream:
+            response = client.get(
+                self.PATH,
+                params={"source": "local"},
+                headers=_build_headers(),
+            )
+
+        assert response.status_code == 501
+        context.assert_awaited_once()
+        permission.assert_not_called()
+        upstream.assert_not_awaited()
+
+    def test_invalid_aidp_image_id_is_rejected_before_permission(self):
+        ctx, perm, creds, load = self._patch()
+        with ctx, perm as permission, creds, load as upstream:
+            response = client.get(
+                "/nb/v1/knowledge-bases/kb-42/images/not-an-image/download",
+                params={"source": "aidp"},
+                headers=_build_headers(),
+            )
+
+        assert response.status_code == 422
+        permission.assert_not_called()
+        upstream.assert_not_awaited()
+
+    @pytest.mark.parametrize("error,expected", [
+        (AidpKbPermissionDeniedError(kb_id="kb-42", user_id="user-1", required="READ"), 403),
+        (AidpKbNotFoundError(kb_id="kb-42", tenant_id="tenant-1"), 404),
+    ])
+    def test_permission_failures_never_reach_aidp(self, error, expected):
+        ctx, perm, creds, load = self._patch(permission_error=error)
+        with ctx, perm, creds, load as upstream:
+            response = client.get(
+                self.PATH,
+                params={"source": "aidp"},
+                headers=_build_headers(),
+            )
+
+        assert response.status_code == expected
+        upstream.assert_not_awaited()
+
+    def test_aidp_image_not_found_maps_to_404(self):
+        async def missing(*_args, **_kwargs):
+            raise AppException(
+                ErrorCode.AIDP_SERVICE_ERROR,
+                "upstream detail",
+                details={"upstream_status": 404},
+            )
+
+        ctx, perm, creds, load = self._patch(upstream=AsyncMock(side_effect=missing))
+        with ctx, perm, creds, load:
+            response = client.get(
+                self.PATH,
+                params={"source": "aidp"},
+                headers=_build_headers(),
+            )
+
+        assert response.status_code == 404
+        assert "upstream detail" not in response.text
+
+    def test_upstream_failure_maps_to_502_without_leaking_details(self):
+        async def broken(*_args, **_kwargs):
+            raise RuntimeError("aidp-secret upstream failure")
+
+        ctx, perm, creds, load = self._patch(upstream=AsyncMock(side_effect=broken))
+        with ctx, perm, creds, load:
+            response = client.get(
+                self.PATH,
+                params={"source": "aidp"},
+                headers=_build_headers(),
+            )
+
+        assert response.status_code == 502
+        assert "aidp-secret" not in response.text
+        assert "upstream failure" not in response.text
+
+    def test_invalid_api_key_returns_401_without_permission_or_upstream(self):
+        with patch(
+            "management.api.northbound._get_northbound_context",
+            new_callable=AsyncMock,
+            side_effect=HTTPException(status_code=401, detail="Invalid API key"),
+        ), patch(
+            "management.api.northbound._require_aidp_permission"
+        ) as perm, patch(
+            "management.api.northbound._load_aidp_image"
+        ) as upstream:
+            response = client.get(
+                self.PATH,
+                params={"source": "aidp"},
+                headers={"Authorization": "Bearer wrong"},
+            )
+
+        assert response.status_code == 401
+        perm.assert_not_called()
+        upstream.assert_not_awaited()

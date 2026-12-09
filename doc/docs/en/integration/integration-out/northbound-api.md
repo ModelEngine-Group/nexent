@@ -971,6 +971,55 @@ curl "https://your-nexent-domain.com/api/nb/v1/file/download/knowledge_base/42/a
 
 > The presigned URL returned in `ignore` mode allows **anyone** holding the URL to download within its validity period. Treat it like a password: do not write it to logs or anywhere visible to the frontend.
 
+## 🆕 Download a Knowledge Base Image
+
+Download the PNG original of an AIDP image chunk returned by knowledge base retrieval. AIDP serves image chunks through `ViewImage` by image file ID; this endpoint uses the northbound API key instead of AIDP credentials, so the caller does not need an AIDP API key.
+
+```http
+GET /api/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download?source=aidp
+```
+
+### Path parameters
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `kb_id` | string | Yes | Knowledge base ID; in the AIDP case this is the `kds_id` |
+| `image_id` | string | Yes | Image file ID; in the AIDP case the format is `{file_ino_no}_{image_uuid}.png` |
+
+### Query parameters
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `source` | string | Yes | Image source: `aidp` is available; `local` is reserved for Nexent local knowledge bases and currently returns `501` |
+
+### Authentication and permission
+
+Send `Authorization: Bearer {access_key}`. The caller must hold `READ` permission on the target knowledge base; no permission returns `403`, and a missing knowledge base returns `404`.
+
+### Response
+
+Success returns `200` with `Content-Type: image/png` and a PNG byte stream. Failures:
+
+| HTTP | Scenario |
+|------|----------|
+| `401` | Missing or invalid API Key |
+| `403` | No READ permission on the knowledge base |
+| `404` | Knowledge base or image not found |
+| `422` | `source` missing/invalid, or `image_id` is not a valid AIDP image ID |
+| `501` | `source=local` (not implemented yet) |
+| `502` | AIDP image fetch failed |
+
+### How to obtain the download URL
+
+In a **northbound run**, an AIDP image chunk's tool result carries `northbound_api_image_download_url`, whose value is the URL above (with `source=aidp`). When the northbound caller asks for the image download link, the model writes that URL into its final answer; the caller then uses the same API key to download it. Page runs never produce this field.
+
+```bash
+# Using the URL from the previous answer
+curl -H "Authorization: Bearer your-access-key-here" \
+  "https://your-nexent-domain.com/api/nb/v1/knowledge-bases/kb-42/images/142515840_4e779b95-bc61-4d2d-bec4-3405717e1836.png/download?source=aidp" \
+  -o image.png
+```
+
 ## Monitoring Dashboard APIs
 
 The northbound monitoring surface reuses the platform monitoring dashboard's
@@ -1081,6 +1130,7 @@ Beyond the conversation and chat APIs, the northbound API also provides the foll
 | `/api/nb/v1/api-keys` | DELETE | Revoke an API Key |
 | `/api/nb/v1/api-users/batch` | POST | Batch-create northbound caller accounts |
 | `/api/nb/v1/file/fetch?presigned_url=...` | GET | Proxy-fetch file content via a presigned URL (for object storage reachable only from the container network; verified by signature, no API Key required) |
+| `/api/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download?source=aidp` | GET | Download the original image of an AIDP knowledge base retrieval hit |
 | `/api/nb/v1/knowledge/*` | — | Knowledge base asset APIs (indices, chunks, hybrid search, file upload/download), restricted to the asset-owner tenant |
 
 The A2A service additionally supports:
