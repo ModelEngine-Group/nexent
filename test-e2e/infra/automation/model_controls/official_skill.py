@@ -88,13 +88,18 @@ def publish_official_agent(runtime):
 
 
 def run_official_tool(runtime, tool_name, arguments, result_marker, **request):
+    """Drive one tool attempt when no success marker is expected."""
     code_arguments = ", ".join(f"{parameter}={value!r}" for parameter, value in arguments.items())
+    tool_requested = False
 
     def reply(body):
+        nonlocal tool_requested
         if not body.get("stream"):
             return "Official Skill fixture"
-        if result_marker in json.dumps(body["messages"]):
+        completed = tool_requested if result_marker is None else result_marker in json.dumps(body["messages"])
+        if completed:
             return f"<final_answer>{ANSWER}</final_answer>"
+        tool_requested = True
         if body.get("tools"):
             return {"content": "", "tool_calls": [{
                 "id": "official-skill-call", "type": "function",

@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: SKILL-OFFICIAL-MEDIA-D3-001
+  feature_id: F-072
+  requirement_ids: [OFFICIAL-SKILL-TOOL-BINDING-20261208]
+  business_rule_ids: [F-072-RULE-03, F-072-RULE-04, F-072-RULE-05]
+  title: Official image and text analysis use the selected model and enforce file access in both Cores
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Prove that actual file bytes reach the pinned VLM or LLM, and that unauthorized input is rejected before storage or model calls.
+  preconditions:
+  - Disposable PostgreSQL, Redis and MinIO connections and the pinned Jiuwen runtime are available.
+  - Loopback model and text extraction listeners are owned by the case.
+  test_data:
+    profile: mock
+    packages: [analyze-image, analyze-text-file]
+    cores: [smolagents, jiuwen]
+  steps:
+  - order: 1
+    action: Install an official package, reject a wrong-type model, then bind and publish a supported model before changing the draft selection.
+    expected: Failed validation leaves no Tool or Skill instance, and successful publication pins the bound model separately from the draft.
+  - order: 2
+    action: Invoke the published Tool against an authorized MinIO object, then start a Workbench turn with a temporary mount configured to use another valid model.
+    expected: Both turns register one target Tool. Image bytes reach the selected VLM, or text bytes reach the extraction endpoint and the selected LLM receives the extracted text.
+  - order: 3
+    action: Invoke the published Tool with an owned URL followed by a second synthetic object whose path belongs to another user.
+    expected: Runtime rejects the request before either object is fetched and the analysis model is not called. Both versions retain their original Tool bindings.
+  expected_results:
+  - The actual image is sent to the published and Workbench VLMs on both Cores.
+  - The actual text file is extracted and reaches the published and Workbench LLMs on both Cores.
+  - Invalid model type and unauthorized file access are rejected. Temporary Workbench settings do not alter either persisted version.
+  forbidden_side_effects:
+  - No external storage or model is contacted, unauthorized objects are never fetched, and credentials and unauthorized content do not appear in public results or model inputs.
+  integration_boundary:
+  - Official ZIP installation, shared Skill binding, Management publication, ordinary chat and Workbench, signed AgentOS, actual MinIO read, both Core executors and real analysis adapters with controlled HTTP endpoints.
+  observations: [Published model ID, Workbench model ID, File reads, Uploaded bytes, Model request, Access denied, Persisted binding]
+  cleanup: [Remove owned MinIO objects and bucket, drop the owned SQL schema, and close listeners and workers.]
+  acceptance:
+  - id: AC-IMAGE-MODEL
+    description: Both Cores send the authorized image to the VLM selected for the published or Workbench Tool.
+    steps: [1, 2, 3]
+    expected_results: [1, 3]
+    forbidden_side_effects: [1]
+  - id: AC-TEXT-MODEL
+    description: Both Cores process the authorized file and send extracted text to the LLM selected for the published or Workbench Tool.
+    steps: [1, 2, 3]
+    expected_results: [2, 3]
+    forbidden_side_effects: [1]
