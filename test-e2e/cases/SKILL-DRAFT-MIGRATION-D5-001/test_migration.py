@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy import URL, create_engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from contracts.constants import environment
 from contracts.errors.exceptions import AppException, ResourceBindingError
 from contracts.tool import ToolInstanceInfoRequest
 from infrastructure.rdb.client import db_client
@@ -44,6 +45,9 @@ def docker(*args):
 
 @pytest.fixture
 def postgres(monkeypatch, tmp_path):
+    scope = f"{TENANT}/{PACKAGE}"
+    monkeypatch.setenv("OFFICIAL_SKILL_SHARED_WRITE_SCOPE", scope)
+    monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", scope)
     name = "nexent-skill-draft-d5-" + uuid4().hex[:12]
     docker("run", "--detach", "--name", name, "--publish", "127.0.0.1::5432",
            "-e", "POSTGRES_PASSWORD=" + SECRET, "postgres:15-alpine")
@@ -158,7 +162,7 @@ def publication_guard(engine, agent_id):
         validate_publication(db, TENANT, agent_id, [as_dict(skill) for skill in skills])
 
 
-def test_migration_and_compatibility_rollback(postgres):
+def test_migration_and_compatibility_rollback(postgres, monkeypatch):
     engine, command = postgres
     with Session(engine) as db, db.begin():
         db.add_all([tool_definition(70, TENANT), tool_definition(71, OTHER)])
@@ -205,6 +209,12 @@ def test_migration_and_compatibility_rollback(postgres):
     assert 7 not in preview and 9 not in preview
     assert snapshot(engine) == before
 
+    with monkeypatch.context() as rollout:
+        rollout.setenv("OFFICIAL_SKILL_SHARED_WRITE_SCOPE", f"{OTHER}/*")
+        denied = {row["agent_id"]: row for row in command("--apply", "--actor", "migration-fixture", expect=1)["rows"]}
+        assert denied[1]["reason"] == "official_skill_rollout_disabled"
+        assert snapshot(engine) == before
+
     applied = command("--apply", "--actor", "migration-fixture", expect=1)
     assert {row["agent_id"] for row in applied["rows"] if row["status"] == "migrated"} == {1, 2, 3}
     migrated = snapshot(engine)
@@ -231,6 +241,10 @@ def test_migration_and_compatibility_rollback(postgres):
                                            params={"max_results": 15, "tavily_api_key": SECRET + "-rotated"}),
                      TENANT, "later-editor")
     edited = snapshot(engine)
+    monkeypatch.setenv("OFFICIAL_SKILL_SHARED_WRITE_SCOPE", "")
+    monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", "")
+    with pytest.raises(ResourceBindingError, match="official_skill_rollout_disabled"):
+        publication_guard(engine, 1)
     rollback_preview = command("--rollback", read_only=True)
     assert len(rollback_preview["rows"]) == 3
     assert all(row["status"] == "would_restore" for row in rollback_preview["rows"])

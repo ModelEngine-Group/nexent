@@ -53,7 +53,7 @@ from infrastructure.nl2agent_resource_recommendation import (
     recommend_installable_resources,
 )
 from management.db.agent.repository import query_all_agent_info_by_tenant_id, update_agent_draft_fields
-from management.db.skill.repository import query_enabled_skill_instances
+from management.db.skill.repository import get_official_package_names, query_enabled_skill_instances
 from management.db.tool.repository import query_all_enabled_tool_instances, query_all_tools
 from management.services.agent.authorization import require_agent_draft_edit
 from management.services.knowledge_base.recommendation import load_visible_knowledge
@@ -242,9 +242,12 @@ async def _load_installed_resource_catalog(
     from management.services.configuration.resource_denylist import load_tool_denylist
 
     skill_policy = load_tool_denylist(tenant_id) if skills else None
-    if any(skill.get("config_source") == "tool" for skill in skills):
+    scoped = [skill["skill_id"] for skill in skills if skill.get("config_source") == "tool"]
+    if scoped:
+        package_names = get_official_package_names(tenant_id, scoped)
         root = service._local_skills_dir(tenant_id)
-        skills = [{**skill, "official_manifest_available": installed_manifest_exists(root, skill["name"])}
+        skills = [{**skill, "official_manifest_available": installed_manifest_exists(root, skill["name"]),
+                   "official_package": {"name": package_names.get(skill["skill_id"])}}
                   if skill.get("config_source") == "tool" else skill for skill in skills]
     return build_creator_catalog(
         tools, skills, visible_mcp_names, policy=skill_policy, enable_aidp=ENABLE_AIDP_KNOWLEDGE,
@@ -265,7 +268,7 @@ async def search_installed_resources_impl(
     )
     return _rank_resource_catalog(
         requirements=requirements,
-        catalog=recommendation_catalogs(catalog, [])[0],
+        catalog=recommendation_catalogs(catalog, [], tenant_id=tenant_id)[0],
     )
 
 
@@ -354,7 +357,7 @@ async def search_uninstalled_resources_impl(
     )
     if any(item.get("declared_tool_name") for item in catalog):
         installed = await _load_installed_resource_catalog(tenant_id=tenant_id, user_id=user_id)
-        _, catalog = recommendation_catalogs(installed, catalog)
+        _, catalog = recommendation_catalogs(installed, catalog, tenant_id=tenant_id)
     excluded = set(exclude_refs)
     return _rank_resource_catalog(
         requirements=requirements,
@@ -379,7 +382,7 @@ async def recommend_uninstalled_resources_impl(
     )
     if any(item.get("declared_tool_name") for item in internal_catalog):
         installed = await _load_installed_resource_catalog(tenant_id=tenant_id, user_id=user_id)
-        _, internal_catalog = recommendation_catalogs(installed, internal_catalog)
+        _, internal_catalog = recommendation_catalogs(installed, internal_catalog, tenant_id=tenant_id)
     return recommend_installable_resources(internal_catalog, candidates, recommended_refs)
 
 
@@ -402,6 +405,7 @@ async def recommend_installed_resources_impl(
             tenant_id=tenant_id,
             user_id=user_id,
         )
+        catalog = recommendation_catalogs(catalog, [], tenant_id=tenant_id)[0]
     bound_instances = query_all_enabled_tool_instances(
         agent_id=agent_id, tenant_id=tenant_id, version_no=0
     )
@@ -444,7 +448,7 @@ async def recommend_resources_impl(
     sources = {candidate.source for candidate in candidates}
     if sources and sources.issubset(INSTALLED_RESOURCE_SOURCES):
         catalog = await _load_installed_resource_catalog(tenant_id=tenant_id, user_id=user_id)
-        catalog = recommendation_catalogs(catalog, [])[0]
+        catalog = recommendation_catalogs(catalog, [], tenant_id=tenant_id)[0]
         return await recommend_installed_resources_impl(
             catalog=catalog,
             agent_id=agent_id,

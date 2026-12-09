@@ -7,6 +7,7 @@ from sqlalchemy import select
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingError, ValidationError
 from contracts.tool import ToolInstanceInfoRequest
+from infrastructure.official_skill_rollout import shared_write_enabled
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 from infrastructure.shared_tool_configuration import (
@@ -92,24 +93,31 @@ def _validate_tool_references(tool, params, changes, tenant_id, user_id):
             raise ValidationError("Selected model is unavailable for this Tool")
 
 
+def _active_shared_packages(session, tenant_id, agent_id, tool_id):
+    return session.scalars(_scoped_tool_skills(session, tenant_id, tool_id).join(
+        SkillInstance, SkillInstance.skill_id == SkillInfo.skill_id,
+    ).with_only_columns(SkillInfo.official_package["name"].astext).where(
+        SkillInstance.tenant_id == tenant_id, SkillInstance.agent_id == agent_id,
+        SkillInstance.version_no == 0, SkillInstance.delete_flag == "N", SkillInstance.enabled.is_(True),
+        SkillInstance.uses_shared_tool_config.is_(True),
+    ).distinct()).all()
+
+
 def _save_tool(session, tool, incoming, tenant_id, user_id):
     agent_id, tool_id = incoming.agent_id, incoming.tool_id
     current = _tool_instance(session, tenant_id, agent_id, tool_id)
     params = current.params if current else {}
     if incoming.enabled:
         require_tool_allowed(tenant_id, tool["name"], tool_id, session=session)
+        if incoming.params and any(
+            not shared_write_enabled(tenant_id, package)
+            for package in _active_shared_packages(session, tenant_id, agent_id, tool_id)
+        ):
+            raise ResourceBindingError("official_skill_rollout_disabled")
         params = merge_shared_values(tool, params, incoming.params)
         _validate_tool_references(tool, params, incoming.params, tenant_id, user_id)
-    else:
-        bound = session.scalar(_scoped_tool_skills(session, tenant_id, tool_id).join(
-            SkillInstance, SkillInstance.skill_id == SkillInfo.skill_id,
-        ).where(
-            SkillInstance.tenant_id == tenant_id, SkillInstance.agent_id == agent_id,
-            SkillInstance.version_no == 0, SkillInstance.delete_flag == "N", SkillInstance.enabled.is_(True),
-            SkillInstance.uses_shared_tool_config.is_(True),
-        ).limit(1))
-        if bound is not None:
-            raise ResourceBindingError("official_skill_requires_tool")
+    elif _active_shared_packages(session, tenant_id, agent_id, tool_id):
+        raise ResourceBindingError("official_skill_requires_tool")
     return create_or_update_tool_by_tool_info(
         incoming.model_copy(update={"params": params or {}}), tenant_id, user_id, db_session=session,
     )
@@ -145,6 +153,10 @@ def save_skill_binding(incoming, tenant_id, user_id, *, db_session=None, version
             ))
             if fields.get("enabled", True):
                 require_skill_allowed(tenant_id, skill.skill_name, skill.skill_id, session=session)
+                if not shared_write_enabled(tenant_id, skill.official_package["name"]):
+                    if current is not None and current.enabled and not fields.get("config_values"):
+                        return as_dict(current)
+                    raise ResourceBindingError("official_skill_rollout_disabled")
                 tool = _dependency(session, tenant_id, skill.skill_id)
                 request = ToolInstanceInfoRequest(
                     tool_id=tool["tool_id"], agent_id=fields["agent_id"],
@@ -210,7 +222,7 @@ def validate_publication(session, tenant_id, agent_id, skills):
         SkillInfo.skill_id.in_({instance["skill_id"] for instance in enabled}),
     ).order_by(SkillInfo.skill_id).with_for_update())
     official = {
-        skill.skill_id: skill.skill_name for skill in bound
+        skill.skill_id: skill for skill in bound
         if isinstance(skill.official_package, dict) and skill.official_package.get("name")
     }
     seen = set()
@@ -220,10 +232,13 @@ def validate_publication(session, tenant_id, agent_id, skills):
             continue
         if skill_id not in official:
             raise ResourceBindingError("official_skill_dependency_unavailable")
+        skill = official[skill_id]
+        if instance.get("uses_shared_tool_config") and not shared_write_enabled(tenant_id, skill.official_package["name"]):
+            raise ResourceBindingError("official_skill_rollout_disabled")
         if skill_id in seen:
             raise ResourceBindingError("duplicate_resource_binding")
         seen.add(skill_id)
-        require_skill_allowed(tenant_id, official[skill_id], skill_id, session=session)
+        require_skill_allowed(tenant_id, skill.skill_name, skill_id, session=session)
         tool = _dependency(session, tenant_id, skill_id)
         linked = _tool_instance(session, tenant_id, agent_id, tool["tool_id"])
         if linked is None or not linked.enabled:

@@ -109,6 +109,8 @@ CONTAINER_SKILLS_PATH = os.getenv('SKILLS_PATH')
 
 # Container-internal official skills ZIP directory
 OFFICIAL_SKILLS_ZIP_PATH = os.getenv('OFFICIAL_SKILLS_ZIP_PATH', '/mnt/nexent/official-skills-zip')
+OFFICIAL_SKILL_SHARED_WRITE_SCOPE = os.getenv('OFFICIAL_SKILL_SHARED_WRITE_SCOPE', '')
+OFFICIAL_SKILL_RECOMMENDATION_SCOPE = os.getenv('OFFICIAL_SKILL_RECOMMENDATION_SCOPE', '')
 
 # Container-internal official agents bundle directory (one JSON per agent)
 OFFICIAL_AGENTS_PATH = os.getenv('OFFICIAL_AGENTS_PATH', '/mnt/nexent/official-agents')

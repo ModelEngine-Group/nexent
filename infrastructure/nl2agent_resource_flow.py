@@ -67,7 +67,7 @@ async def _current_recommendations(scope, sources, *, installed=None, include_in
         or any(item.get("declared_tool_name") for item in installable)
     ):
         ready = await sources.bound_refs(scope)
-    return recommendation_catalogs(installed, installable, ready_refs=ready)
+    return recommendation_catalogs(installed, installable, tenant_id=scope.tenant_id, ready_refs=ready)
 
 
 class VerificationBatchRetry(ResourceStateError):

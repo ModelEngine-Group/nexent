@@ -18,14 +18,14 @@ case:
     profile: isolated-postgresql
   steps:
     - order: 1
-      action: Preview and apply the migration for one tenant.
-      expected: Preview makes zero changes. Apply resolves legacy and explicit configuration in the required order, reports unresolved and duplicate bindings, and changes neither published versions nor the other tenant. The publication guard rejects drafts with no explicit Tool.
+      action: Preview the migration for one tenant, reject apply outside the shared-write scope, then opt in and apply.
+      expected: Preview and out-of-scope apply make zero changes. Enabled apply resolves legacy and explicit configuration in the required order, reports unresolved and duplicate bindings, and changes neither published versions nor the other tenant. The publication guard rejects drafts with no explicit Tool.
     - order: 2
       action: Repeat the migration and edit the successfully migrated Tool using the regular shared configuration service.
       expected: A second apply writes zero rows and the subsequent edit becomes the current authoritative value.
     - order: 3
-      action: Preview and apply legacy compatibility rollback.
-      expected: Skill compatibility values reflect the latest non-sensitive Tool values, and Tool settings, credentials and later user changes are preserved.
+      action: Close the shared-write scope, reject a new shared snapshot, then preview and apply legacy compatibility rollback.
+      expected: Rollback remains available with shared writes closed. Skill compatibility values reflect the latest non-sensitive Tool values, and Tool settings, credentials and later user changes are preserved.
     - order: 4
       action: Inject a failure while persisting the Skill half of a migration.
       expected: The draft keeps exactly its old Skill and Tool state.

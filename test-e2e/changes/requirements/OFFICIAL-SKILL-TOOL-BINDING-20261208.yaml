@@ -34,6 +34,7 @@ change:
     - Historical official provenance requires a reviewed record, a full archive match and the uniquely declared tenant Tool; custom and modified copies stay unverified.
     - Workbench mount credentials are sealed to their execution scope and masked in public configuration projections.
     - First-turn Workbench queue recovery restores credentials only for the reserved conversation scope.
+    - Shared writes and recommendation preference are independently enabled for an exact tenant and trusted package; a closed recommendation scope leaves eligible Local Tools visible.
     - The shared Tool editor computes its patch against the values loaded into its own dialog and waits for the save response.
     - The Skill selection drawer sends edited shared fields, preserves legacy Skill configuration and reads back the linked Tool before updating the editor.
     test_selectors:

@@ -32,8 +32,8 @@ case:
       action: Execute the same Tool call over the ordinary debug route and signed AgentOS, and compare the stored binding before and after execution.
       expected: Each Core registers one Tavily Tool; the loopback provider receives one search with the expected query and configured limit.
     - order: 5
-      action: Publish the trusted binding, change its draft limit, and call Tavily in an ordinary conversation and through a temporary same-Skill Workbench mount.
-      expected: The provider receives the published limit and the temporary limit once each. Both configured versions keep their original settings.
+      action: Publish the trusted binding, change its draft limit, then close shared writes and preference. Reject another draft edit and call Tavily in an ordinary conversation and through a temporary same-Skill Workbench mount.
+      expected: The disabled write scope preserves previous settings. The provider receives the published limit and the temporary limit once each. Both configured versions keep their original settings.
   expected_results:
     - Missing relationship is observable before provider execution.
     - The installed and bound package reaches the actual Tavily client in both Cores.

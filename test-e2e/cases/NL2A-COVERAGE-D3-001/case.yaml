@@ -108,7 +108,7 @@ case:
     action: Save tenant tool, MCP service and skill exclusions; add global names after a card is issued, then remove the global exclusions.
     expected: Tenant references exclude only their own definitions, global names block same-name resources, service rules cover child tools, stale cards cannot continue and removing a global rule retains tenant selections. Existing enabled bindings remain configurable and present in execution binding reads; disabling them prevents re-enabling while blocked.
   - order: 16
-    action: Discover the official package, reserve its installation, install the bundled ZIP through Management with an unverified same-name record already present, then link the actual Skill and confirm the original card. Revoke the resulting installed Skill and retry its recommendation.
+    action: Discover resources outside the shared-write scope and with only shared writes enabled, then enable preference for the verified package. Reserve its installation, install the bundled ZIP through Management with an unverified same-name record already present, then link the actual Skill and confirm the original card. Revoke the resulting installed Skill and retry its recommendation.
     expected: Official status and installation recovery both resolve the numbered alias to the same Skill ID. Linking the unverified record fails. Confirmation reverifies the installed Skill and returns a new card that still requires configuration and binding before continuing. The revoked recommendation is rejected and fresh discovery offers the Local Tool.
   expected_results:
   - Coverage is based on complete checked candidate sets and current evidence.
@@ -137,7 +137,7 @@ case:
   - An authorized current-card HTTP request recommends compatible visible knowledge metadata with a nondefault model using real ES and controlled
     embeddings, reuses metadata vectors, falls back to text, rejects stale cards and preserves the draft and resource state.
   - Tool, MCP service and skill exclusions apply to current discovery and earlier cards without adding a binding; tenant isolation and saved tenant rules survive global exclusion removal.
-  - The installed official alias replaces its matching Local Tool and is reverified through the installation and confirmation endpoints. The original confirmation becomes stale, and revocation restores the independently available Local Tool.
+  - The Local Tool stays visible until the matching tenant and trusted package are enabled for both writes and preference. The installed official alias then replaces the Tool and is reverified through the installation and confirmation endpoints. The original confirmation becomes stale, and revocation restores the independently available Local Tool.
   forbidden_side_effects:
   - Candidate discovery and returning to clarification never create a resource or modify the draft.
   integration_boundary:

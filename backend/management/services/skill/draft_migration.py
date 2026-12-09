@@ -150,6 +150,9 @@ def _change_draft(session, tenant_id, agent_id, skill_id, declarations, actor, a
             instance.updated_by = actor
         return {"status": "restored" if apply else "would_restore"}
 
+    if apply and not shared_tool.shared_write_enabled(tenant_id, skill.official_package["name"]):
+        raise ResourceBindingError("official_skill_rollout_disabled")
+
     if not current_enabled:
         contributors = read_tool_skill_pairs(agent_id, 0, tenant_id, db_session=session)
         if sum(tool["tool_id"] in record["tool_ids"] for _, record in contributors) != 1:

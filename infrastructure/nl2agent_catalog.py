@@ -15,6 +15,7 @@ from infrastructure.nl2agent_binding_facts import (
     _parse_tool_inputs,
 )
 from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
+from infrastructure.official_skill_rollout import recommendation_preferred, shared_write_enabled
 from infrastructure.nl2agent_tool_config import (
     NL2A_MCP_LEGACY_TOOL_NAMES,
     NL2A_MCP_TOOL_NAMES,
@@ -95,8 +96,9 @@ def build_creator_catalog(tools, skills, visible_mcp_names, *, policy, enable_ai
         if not isinstance(skill_id, int) or skill_id <= 0 or not name:
             continue
         source = skill.get("official_package")
+        package = source.get("name") if isinstance(source, dict) else None
         trusted = skill.get("config_source") == "tool" or (
-            isinstance(source, dict) and source.get("name") in OFFICIAL_SINGLE_TOOL_PACKAGES
+            isinstance(package, str) and package in OFFICIAL_SINGLE_TOOL_PACKAGES
         )
         pair = None
         if trusted:
@@ -123,7 +125,7 @@ def build_creator_catalog(tools, skills, visible_mcp_names, *, policy, enable_ai
                 "tool_ids": skill.get("tool_ids"),
             }),
             "config": pair["config"] if pair else _normalize_skill_config(skill),
-            **({"paired_tool_ref": pair["candidate_ref"]} if pair else {}),
+            **({"paired_tool_ref": pair["candidate_ref"], "official_package_name": package} if pair else {}),
             "form_kind": "SKILL_CONFIG",
             "inputs": {},
             "installed": True,
@@ -133,7 +135,7 @@ def build_creator_catalog(tools, skills, visible_mcp_names, *, policy, enable_ai
 
 
 def recommendation_catalogs(
-    installed: list[dict], installable: list[dict], *, ready_refs: set[str] = frozenset(),
+    installed: list[dict], installable: list[dict], *, tenant_id: str, ready_refs: set[str] = frozenset(),
 ) -> tuple[list[dict], list[dict]]:
     """Substitute only an eligible official Skill for its exact Local Tool."""
     from collections import defaultdict
@@ -151,7 +153,13 @@ def recommendation_catalogs(
         pair = item.get("paired_tool_ref")
         if pair is None:
             visible.append(item)
-        elif pair not in ready_refs and pair not in chosen and pair in tools_by_ref:
+            continue
+        package = item.get("official_package_name")
+        if pair not in tools_by_ref or not shared_write_enabled(tenant_id, package):
+            continue
+        if not recommendation_preferred(tenant_id, package):
+            visible.append(item)
+        elif pair not in ready_refs and pair not in chosen:
             visible.append(_present_tool_capability(item, tools_by_ref[pair]))
             chosen.add(pair)
     eligible_official = []
@@ -160,12 +168,17 @@ def recommendation_catalogs(
         if dependency is None:
             eligible_official.append(item)
             continue
+        package = item["name"]
+        if not shared_write_enabled(tenant_id, package):
+            continue
         matches = tools_by_name.get(dependency, [])
         if len(matches) != 1:
             continue
         tool = matches[0]
         pair = tool["candidate_ref"]
-        if pair not in ready_refs and pair not in chosen:
+        if not recommendation_preferred(tenant_id, package):
+            eligible_official.append(_present_tool_capability(item, tool))
+        elif pair not in ready_refs and pair not in chosen:
             eligible_official.append(_present_tool_capability(item, tool))
             chosen.add(pair)
     return [item for item in visible if item["candidate_ref"] not in chosen], eligible_official

@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend"), str(ROOT / "sdk")]
 
 from backend.http.server.exception_handlers import register_exception_handlers
+from contracts.constants import environment
 from infrastructure.rdb import agent_snapshot_records
 from management.api.agent import agent as agent_api
 from management.api.skill import skill as skill_api
@@ -39,6 +40,7 @@ MODEL_TABLES = [AgentInfo, ToolInfo, ToolInstance, SkillInfo, SkillInstance, Ski
 
 @pytest.fixture
 def app_client(monkeypatch, tmp_path):
+    monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", f"{TENANT}/{PACKAGE}")
     engine = create_engine(os.environ["NEXENT_OFFICIAL_SKILL_TEST_DSN"])
     with engine.begin() as connection:
         # Requiring a new schema prevents this fixture from running against a configured Nexent database.
@@ -179,6 +181,16 @@ def test_trusted_skill_and_tool_share_a_transactional_binding(app_client, monkey
     bound = save_skill({"tavily_api_key": "fixture-key", "max_results": 0})
     assert bound["config_values"]["max_results"] == 0 and bound["configured_fields"] == ["tavily_api_key"]
     assert "fixture-key" not in str(bound)
+    with monkeypatch.context() as rollout:
+        rollout.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", "another-tenant/*")
+        blocked_skill = _ok(client.post("/skills/instance/update", json={
+            **skill_request, "config_values": {"max_results": 4},
+        }), 400)
+        blocked_tool = _ok(client.post("/tool/update", json={
+            **tool_request, "params": {"max_results": 4},
+        }), 400)
+        assert blocked_skill["message"]["code"] == blocked_tool["message"]["code"] == "official_skill_rollout_disabled"
+        assert _ok(client.get("/skills/instance", params=query))["config_values"]["max_results"] == 0
     with ThreadPoolExecutor(2) as workers:
         jobs = (workers.submit(save_tool, {"image_filter": False}), workers.submit(save_skill, {"max_results": 9}))
         for job in jobs:
@@ -200,9 +212,13 @@ def test_trusted_skill_and_tool_share_a_transactional_binding(app_client, monkey
         tool = session.scalars(select(ToolInstance)).one()
         assert skill.uses_shared_tool_config and skill.config_values is None
         assert tool.enabled and tool.params == {"tavily_api_key": "fixture-key", "image_filter": False}
-    _ok(client.post("/skills/instance/update", json={**skill_request, "enabled": False}))
-    assert _ok(client.post("/tool/search", json=tool_request))["enabled"]
-    _ok(client.post("/tool/update", json={**tool_request, "enabled": False, "params": {}}))
+    with monkeypatch.context() as rollout:
+        rollout.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", "")
+        _ok(client.post("/skills/instance/update", json={**skill_request, "enabled": False}))
+        assert _ok(client.post("/tool/search", json=tool_request))["enabled"]
+        save_tool({"max_results": 3})
+        assert _ok(client.post("/tool/search", json=tool_request))["params"]["max_results"] == 3
+        _ok(client.post("/tool/update", json={**tool_request, "enabled": False, "params": {}}))
 
 
 @pytest.mark.case_id("SKILL-TOOL-CONFIG-D2-001")
@@ -222,6 +238,13 @@ def test_bulk_skill_selection_auto_binds_and_merges_shared_fields(app_client, mo
     def reject_skill_write(*args, **kwargs):
         raise RuntimeError("Injected selection write failure")
 
+    with monkeypatch.context() as rollout:
+        rollout.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", f"{TENANT}/search-web-exa")
+        result = _ok(select_skill({"tavily_api_key": "fixture-selection-key"}), 400)
+        assert result["message"]["code"] == "official_skill_rollout_disabled"
+        with sessions() as session:
+            assert session.scalars(select(SkillInstance)).all() == []
+            assert session.scalars(select(ToolInstance)).all() == []
     _ok(select_skill({}), 400)
     with monkeypatch.context() as context:
         context.setattr(shared_tool, "create_or_update_skill_by_skill_info", reject_skill_write)

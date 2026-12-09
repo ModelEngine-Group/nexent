@@ -877,6 +877,17 @@ def find_official_install(tenant_id: str, package_name: str) -> Optional[str]:
         ).order_by(SkillInfo.skill_id).limit(1))
 
 
+def get_official_package_names(tenant_id: str, skill_ids: list[int]) -> dict[int, str]:
+    """Read the canonical package names for visible Skill IDs inside their tenant."""
+    package_name = SkillInfo.official_package["name"].astext
+    with get_db_session() as session:
+        rows = session.execute(select(SkillInfo.skill_id, package_name).where(
+            SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag == "N",
+            SkillInfo.skill_id.in_(skill_ids), package_name.is_not(None),
+        ))
+        return {skill_id: name for skill_id, name in rows}
+
+
 def _require_skill_content_editable(skill: SkillInfo) -> None:
     if isinstance(getattr(skill, "official_package", None), dict):
         raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Copy the official Skill before editing it")

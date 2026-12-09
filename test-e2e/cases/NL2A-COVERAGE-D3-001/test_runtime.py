@@ -1584,6 +1584,15 @@ def test_official_skill_replaces_local_tool_until_access_is_revoked(monkeypatch,
             return cid, get_card(events)
 
         install_ref = f"nexent_official_skill:{package_name}"
+        tool_ref = f"tool:{tool_id}"
+        rollout = f"{tenant}/{package_name}"
+        monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", "unrelated-tenant/*")
+        monkeypatch.setattr(environment, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE", rollout)
+        discover([tool_ref], [], purpose="generate")
+        monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", rollout)
+        monkeypatch.setattr(environment, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE", "")
+        discover([tool_ref], [install_ref], purpose="generate")
+        monkeypatch.setattr(environment, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE", rollout)
         install_cid, install_card = discover([], [install_ref], purpose="generate")
         assert install_card["requirements"][0]["coverage_status"] == "installable"
         assert install_card["requirements"][0]["installable_resources"][0]["source"] == "NEXENT_OFFICIAL_SKILL"

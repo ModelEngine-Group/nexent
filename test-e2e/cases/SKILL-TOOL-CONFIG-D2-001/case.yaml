@@ -25,13 +25,13 @@ case:
     action: Bind without a key, then inject failure at the second write and retry with valid fields.
     expected: Both errors preserve prior bindings; success writes one Tool and one Skill with a shared marker.
   - order: 3
-    action: Save different fields concurrently from each entry point, read both and clear an override.
-    expected: Both fields persist and the cleared field uses its Tool default. The credential value is redacted.
+    action: Reject edits through both entry points with the tenant outside the shared-write scope, then opt in, save different fields concurrently, read both and clear an override.
+    expected: Closed scope preserves the binding. Both allowed fields persist and the cleared field uses its Tool default. The credential value is redacted.
   - order: 4
-    action: Disable the Tool before and after unbinding the official Skill.
-    expected: A live Skill prevents disabling the Tool. Removing the Skill alone preserves the Tool.
+    action: Disable the Tool before unbinding the official Skill. Close shared writes, unbind the Skill, and edit and disable the now-independent Tool.
+    expected: A live Skill prevents disabling the Tool. Removing the Skill alone preserves the Tool, which remains independently editable with shared writes closed.
   - order: 5
-    action: From a fresh draft, reject an incomplete bulk selection, inject a second-write failure, retry and send a one-field selection edit after another Tool update.
+    action: From a fresh draft, reject a bulk selection outside the enabled package scope and an incomplete selection, inject a second-write failure, retry and send a one-field selection edit after another Tool update.
     expected: The failed selection leaves no bindings. Retrying creates one shared pair, and subsequent selection requests preserve all omitted Tool fields.
   expected_results:
   - Package provenance persists under the installed name and changes on refresh.

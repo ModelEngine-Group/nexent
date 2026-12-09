@@ -38,6 +38,7 @@ def official_skill_runtime(monkeypatch, skill_root, core):
                         lambda self, tenant_id=None: str(skill_root / (tenant_id or self.tenant_id)))
     monkeypatch.setattr(service.SkillService, "_resolve_local_skills_dir_for_overlay", lambda self: None)
     with runtime_fixture(monkeypatch) as runtime:
+        monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", f"{runtime.storage['tenant']}/*")
         monkeypatch.setattr(db_client, "session_maker", sessionmaker(bind=runtime.storage["engine"]))
         for module in (service, shared_tool, versions):
             monkeypatch.setattr(module, "get_db_session", runtime.storage["sessions"])
