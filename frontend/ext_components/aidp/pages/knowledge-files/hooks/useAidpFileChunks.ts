@@ -73,7 +73,6 @@ export const useAidpChunkSearch = (
       try {
         return await aidpKnowledgeService.searchChunks(
           id,
-          fileUuid,
           fileName,
           normalizedQuery,
           topk,

@@ -197,8 +197,8 @@ def get_aidp_image_impl(
     kds_id: str,
     file_id: str,
     tenant_id: str | None = None,
-) -> tuple[bytes, str]:
-    """Fetch one chunk image's binary content and its content type.
+) -> bytes:
+    """Fetch one chunk image's binary content.
 
     Unlike the JSON endpoints, ViewImage answers raw image bytes on success,
     so this reads the body without JSON decoding. Failures follow AIDP's JSON
@@ -244,8 +244,8 @@ def search_aidp_chunks_impl(
     does not call the ``aidp_search`` agent tool: the tool has its own
     model-facing response shaping, while this endpoint needs raw chunk hits
     for the current file only. The wire payload is built with the same SDK
-    retrieval policy used by agents, then constrained with the documented
-    ``metadata_condition.original_file_name`` filter. Only vector and
+    retrieval policy used by agents, then constrained with an exact
+    ``metadata_condition.original_file_name = <name>`` filter. Only vector and
     full-text channels consume that filter, so graph retrieval is excluded.
     """
     normalized_file_name = file_name.strip()
@@ -271,7 +271,7 @@ def search_aidp_chunks_impl(
             "enabled": True,
             "match": "any",
             "conditions": [
-                {"operator": "contains", "value": normalized_file_name}
+                {"operator": "is", "value": normalized_file_name}
             ],
         }
     )
@@ -290,8 +290,8 @@ def search_aidp_chunks_impl(
     for hit in records:
         chunks.append(
             {
-                # The request is already scoped to the current KB and file by
-                # ``kds_list`` and ``metadata_condition``; map the fixed
+                # ``kds_list`` plus the exact original_file_name condition
+                # scopes the request to the current file; map the fixed
                 # FusionSearch fields without re-filtering the response.
                 "chunk_id": hit["id"],
                 "chunk_text": hit["text"],
@@ -328,12 +328,13 @@ def update_chunk_metadata_impl(
     file_uuid_list: List[str] | None = None,
     tenant_id: str | None = None,
 ) -> Dict[str, Any]:
-    """Batch-apply user metadata or entity tags to chunks of one knowledge base.
+    """Batch-apply user metadata and/or entity tags to chunks of one knowledge base.
 
-    Exactly one payload kind is expected from the caller: ``metadata_json``
-    carries field values (``None`` deletes the field), while ``tag`` replaces
-    the complete tag set (an empty list clears it). The sync route caps
-    ``chunk_id_list`` at 300 ids; ``file_uuid_list`` stays capped at 100.
+    At least one payload kind is required: ``metadata_json`` carries field
+    values (``None`` deletes the field), while ``tag`` replaces the complete
+    tag set (an empty list clears it). Both may be sent together. The sync
+    route caps ``chunk_id_list`` at 300 ids; ``file_uuid_list`` stays capped
+    at 100.
     """
     body: Dict[str, Any] = {"od_id": od_id}
     if metadata_json is not None:

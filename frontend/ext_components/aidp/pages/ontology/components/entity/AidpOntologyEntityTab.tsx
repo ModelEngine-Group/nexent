@@ -92,6 +92,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
     const timer = window.setTimeout(() => {
       setAppliedKeyword(keyword.trim());
       setPage(1);
+      setSelectedKeys([]);
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [keyword]);
@@ -464,16 +465,20 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
 
   const columnKeys = columns.map((column) => String(column.key));
   const { tableContainer, columnWidths, totalWidth, handleResize } =
-    useAidpOntologyColumnWidths(columnKeys, {
-      display_name: 1.3,
-      kind: 1.3,
-      description: 1.8,
-      parents: 1,
-      synonyms: 1,
-      children: 1,
-      create_time: 1.7,
-      actions: 1.3,
-    });
+    useAidpOntologyColumnWidths(
+      columnKeys,
+      {
+        display_name: 1.3,
+        kind: 1.3,
+        description: 1.8,
+        parents: 1,
+        synonyms: 1,
+        children: 1,
+        create_time: 1.7,
+        actions: 1.3,
+      },
+      canManage ? 32 : 0
+    );
   const resizableColumns = columns.map((column, index) => {
     const key = columnKeys[index];
     const nextKey = columnKeys[index + 1];
@@ -745,10 +750,14 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
                   })
                 : undefined
             }
-            onPageChange={setPage}
+            onPageChange={(nextPage) => {
+              setPage(nextPage);
+              setSelectedKeys([]);
+            }}
             onPageSizeChange={(nextSize) => {
               setPageSize(nextSize);
               setPage(1);
+              setSelectedKeys([]);
             }}
           />
         </div>

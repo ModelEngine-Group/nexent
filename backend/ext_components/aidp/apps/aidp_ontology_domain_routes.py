@@ -153,7 +153,7 @@ async def get_ontology_domain(
     request: Request,
     domain_id: Annotated[str, _domain_id_path()],
 ) -> JSONResponse:
-    user_id, tenant_id = await _auth(request)
+    await _auth(request)
     server_url, api_key = _credentials()
 
     async def load_entity_count() -> int | None:
@@ -204,7 +204,7 @@ async def get_ontology_domain(
             lane="control-io",
             owner="config",
         ),
-        _binding_count(domain_id, user_id, tenant_id),
+        _binding_count(domain_id),
         load_entity_count(),
         load_metadata_count(),
     )
@@ -236,7 +236,7 @@ async def update_ontology_domain(
         lane="control-io",
         owner="config",
     )
-    count = await _binding_count(domain_id, user_id, tenant_id)
+    count = await _binding_count(domain_id)
     return JSONResponse(
         status_code=HTTPStatus.OK, content=_domain_summary(result, count)
     )
@@ -518,7 +518,8 @@ async def list_ontology_relations(
     request: Request,
     domain_id: Annotated[str, _domain_id_path()],
     page: Annotated[int, Query(ge=1)] = 1,
-    size: Annotated[int, Query(ge=1, le=500)] = 100,
+    # AIDP rejects Relations size > 100 with a 422 before pagination starts.
+    size: Annotated[int, Query(ge=1, le=100)] = 100,
     relation_type: Annotated[Literal["is", "is-a"] | None, Query()] = None,
 ) -> JSONResponse:
     await _auth(request)

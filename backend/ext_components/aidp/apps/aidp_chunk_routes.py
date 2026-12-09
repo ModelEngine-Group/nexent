@@ -108,9 +108,10 @@ AIDP_BATCH_METADATA_FILE_MAX_IDS = 100
 class BatchChunkMetadataRequest(BaseModel):
     """Body for a batch chunk-metadata edit; one id list is required.
 
-    AIDP accepts either user metadata or entity tags in one request:
+    AIDP accepts metadata, tags, or both in one request:
     ``metadata_json`` may carry ``null`` values to delete a field, while
     ``tag`` replaces the complete tag set (an empty list clears every tag).
+    At least one of them must be present.
     Field limits: at most 20 fields, keys <= 64 bytes, values <= 256 bytes.
     """
 
@@ -214,13 +215,12 @@ async def list_chunks(
 async def search_chunks(
     request: Request,
     kds_id: Annotated[str, Path(description="Knowledge base ID")],
-    file_uuid: Annotated[str, Query(pattern=AIDP_FILE_UUID_PATTERN, description="AIDP file UUID")],
     file_name: Annotated[
         str,
         Query(
             min_length=1,
             max_length=255,
-            description="Current file name used by the AIDP file-name filter",
+            description="Exact current file name used by the AIDP file-name filter",
         ),
     ],
     query: Annotated[
@@ -232,9 +232,9 @@ async def search_chunks(
     """Search chunk content in one file through AIDP FusionSearch.
 
     AIDP's list endpoint has no keyword parameter, so this dedicated route
-    builds a FusionSearch request constrained by the documented
-    ``metadata_condition.original_file_name`` filter. ``file_uuid`` keeps the
-    route tied to the current file; ``file_name`` is the filter value.
+    builds a FusionSearch request constrained by an exact
+    ``metadata_condition.original_file_name`` value. The file name must be the
+    original name with its suffix.
     """
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="READ")

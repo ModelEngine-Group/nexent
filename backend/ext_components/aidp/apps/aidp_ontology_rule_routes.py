@@ -42,7 +42,8 @@ async def list_ontology_rules(
     request: Request,
     domain_id: Annotated[str, _domain_id_path()],
     page: Annotated[int, Query(ge=1)] = 1,
-    size: Annotated[int, Query(ge=1, le=200)] = 20,
+    # AIDP rejects Rules size > 100 with a 422; the UI fetches all 100 at once.
+    size: Annotated[int, Query(ge=1, le=100)] = 20,
     enabled_only: Annotated[bool, Query()] = False,
 ) -> JSONResponse:
     await _auth(request)

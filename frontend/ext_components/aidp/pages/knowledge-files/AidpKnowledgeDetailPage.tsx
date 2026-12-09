@@ -153,7 +153,10 @@ const AidpKnowledgeDetailPage: React.FC = () => {
     (file: AidpDocumentItem, folderPath: string) => {
       if (!kbId || !file.file_uuid) return;
       const search = new URLSearchParams({ kb: kbId, file: file.file_uuid });
-      if (file.file_name) search.set("name", file.file_name);
+      // AIDP list rows may carry only the suffix-less file_name; retrieval
+      // filters on the extension-bearing original_file_name.
+      const originalName = file.original_file_name || file.file_name;
+      if (originalName) search.set("name", originalName);
       if (file.file_type) search.set("type", file.file_type);
       if (typeof file.file_size === "number") {
         search.set("size", String(file.file_size));

@@ -47,8 +47,8 @@ async def list_domain_bindings(
     request: Request,
     domain_id: Annotated[str, _domain_id_path()],
 ) -> JSONResponse:
-    user_id, tenant_id = await _auth(request)
-    rows = await _load_bindings(user_id, tenant_id, domain_id=domain_id)
+    _, tenant_id = await _auth(request)
+    rows = await _load_bindings(domain_id=domain_id)
     names = await _domain_names(tenant_id)
     enriched = await run_blocking(
         "aidp-ontology-binding-enrich-domain",

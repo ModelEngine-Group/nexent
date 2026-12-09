@@ -5299,7 +5299,7 @@ def _rule_or_404(domain_id: str, rule_id: str) -> Dict[str, Any]:
 def list_ontology_rules(
     domain_id: str,
     page: int = Query(1, ge=1),
-    size: int = Query(20, ge=1, le=200),
+    size: int = Query(20, ge=1, le=100),
     enabled_only: bool = False,
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
@@ -5311,8 +5311,14 @@ def list_ontology_rules(
     items.sort(key=lambda item: int(item.get("rule_id") or 0))
     total = len(items)
     start = (page - 1) * size
+    next_link = (
+        f"{_ONTOLOGY_PREFIX}/{domain_id}/Rules"
+        f"?page={page + 1}&size={size}"
+        f"{'&enabled_only=true' if enabled_only else ''}"
+    )
     return {
         "value": [_public_rule(item) for item in items[start:start + size]],
+        "next_link": next_link,
         "total_count": total,
     }
 
@@ -5817,7 +5823,7 @@ def _public_entity_with_relations(
 def list_ontology_relations(
     domain_id: str,
     page: int = Query(1, ge=1),
-    size: int = Query(100, ge=1, le=500),
+    size: int = Query(100, ge=1, le=100),
     relation_type: Optional[str] = None,
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:

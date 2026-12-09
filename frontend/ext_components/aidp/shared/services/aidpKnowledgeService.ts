@@ -700,19 +700,17 @@ class AidpKnowledgeService {
 
   /**
    * Search chunk content in one file through the Nexent backend's dedicated
-   * FusionSearch proxy. The backend applies the AIDP file-name condition; the
-   * page does not call the model-facing aidp_search tool.
+   * FusionSearch proxy. The backend applies an exact AIDP original file-name
+   * condition; the page does not call the model-facing aidp_search tool.
    */
   async searchChunks(
     id: string,
-    fileUuid: string,
     fileName: string,
     query: string,
     topk: number = 20,
     signal?: AbortSignal
   ): Promise<AidpChunkListResponse> {
     const url = buildUrl(API_ENDPOINTS.aidpMgmt.kbChunkSearch(id), {
-      file_uuid: fileUuid,
       file_name: fileName,
       query,
       topk,

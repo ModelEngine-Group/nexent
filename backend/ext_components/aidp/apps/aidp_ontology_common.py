@@ -14,7 +14,6 @@ from nexent.core.concurrency import run_blocking
 from contracts.errors.exceptions import AppException
 from ext_components.aidp.apps.aidp_mgmt_common import _credentials
 from ext_components.aidp.database import aidp_permission_db
-from ext_components.aidp.services import aidp_permission_service as perms
 from ext_components.aidp.services.aidp_ontology_binding_service import (
     list_ontology_bindings_impl,
 )
@@ -35,19 +34,16 @@ logger = logging.getLogger("aidp_ontology_app")
 
 
 async def _load_bindings(
-    user_id: str,
-    tenant_id: str,
     *,
     domain_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Load binding rows and keep only KBs the caller can edit.
+    """Load every binding row for the domain.
 
-    The ontology page is shared by management roles and KB owners; a binding
-    row is actionable only when the caller has EDIT on that KB, so rows below
-    EDIT are dropped for every role.
+    The ontology page shows the complete binding set; the bind and unbind
+    routes enforce KB EDIT permission when the user acts on a row.
     """
     server_url, api_key = _credentials()
-    rows = await run_blocking(
+    return await run_blocking(
         "aidp-ontology-bindings",
         list_ontology_bindings_impl,
         server_url,
@@ -56,20 +52,6 @@ async def _load_bindings(
         lane="control-io",
         owner="config",
     )
-    if rows:
-        allowed = await run_blocking(
-            "aidp-ontology-binding-access",
-            perms.filter_accessible_kds,
-            [row["kds_id"] for row in rows],
-            user_id,
-            tenant_id,
-            required=perms.REQUIRE_EDIT,
-            lane="control-io",
-            owner="config",
-        )
-        allowed_set = set(allowed)
-        rows = [row for row in rows if row["kds_id"] in allowed_set]
-    return rows
 
 
 def _enrich_bindings_sync(
@@ -109,10 +91,8 @@ def _enrich_bindings_sync(
     return enriched
 
 
-async def _binding_count(
-    domain_id: str, user_id: str, tenant_id: str
-) -> int | None:
-    """Return the caller-visible (EDIT) binding count, or ``None``."""
+async def _binding_count(domain_id: str) -> int | None:
+    """Return the total binding count, or ``None`` when AIDP is unavailable."""
     server_url, api_key = _credentials()
     try:
         rows = await run_blocking(
@@ -124,19 +104,6 @@ async def _binding_count(
             lane="control-io",
             owner="config",
         )
-        if rows:
-            allowed = await run_blocking(
-                "aidp-ontology-binding-count-access",
-                perms.filter_accessible_kds,
-                [row["kds_id"] for row in rows],
-                user_id,
-                tenant_id,
-                required=perms.REQUIRE_EDIT,
-                lane="control-io",
-                owner="config",
-            )
-            allowed_set = set(allowed)
-            rows = [row for row in rows if row["kds_id"] in allowed_set]
         return len(rows)
     except AppException as error:
         logger.warning(
