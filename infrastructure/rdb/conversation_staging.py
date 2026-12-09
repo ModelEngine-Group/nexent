@@ -88,14 +88,16 @@ def _create_staged_conversation(
     reserved_conversation_id, db_session, selected_model_id=None, model_parameter_preferences=None,
 ):
     enforce_user_conversation_limit(db_session, user_id)
-    data = add_creation_tracking({
+    data = {
         "conversation_id": reserved_conversation_id, "conversation_title": title, "agent_id": agent_id,
-        "chat_mode": chat_mode, "workbench_config": workbench_config,
-        "workbench_config_version": 1 if workbench_config is not None else 0,
+        "chat_mode": chat_mode,
         "knowledge_scope": knowledge_scope, "selected_model_id": selected_model_id,
         "model_parameter_preferences": model_parameter_preferences or {}, "delete_flag": "N",
-    }, user_id)
-    db_session.execute(insert(ConversationRecord).values(**data))
+    }
+    # Omit absent JSONB configuration so the column stores SQL NULL.
+    if workbench_config is not None:
+        data.update(workbench_config=workbench_config, workbench_config_version=1)
+    db_session.execute(insert(ConversationRecord).values(**add_creation_tracking(data, user_id)))
     seed_conversation(db_session, reserved_conversation_id, user_id, agent_id)
 
 
