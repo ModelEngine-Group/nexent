@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "antd";
+import { Plus, Tag } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Can } from "@/components/permission/Can";
@@ -39,58 +40,65 @@ export default function KnowledgeBaseDetailTags({
   } = useTagDefinitions(library?.bucket_id ?? null, { enabled });
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="text-sm text-[var(--color-text-secondary)]">
+    <div className="contents">
+      <dt className="flex items-center gap-2 self-center text-[var(--color-text-secondary)]">
+        <Tag size={15} className="shrink-0" aria-hidden />
         {t("document.table.header.tags")}
-      </span>
-      <ResourceTagChips
-        key={revision}
-        resourceType="knowledge_base"
-        resourceId={knowledgeBaseId}
-      />
-      <Can permission="kb:update">
-        <Button
-          size="small"
-          type="dashed"
-          onClick={() => setAssignmentOpen(true)}
-        >
-          {t(
-            readOnly
-              ? "knowledgeBase.action.viewTags"
-              : "knowledgeBase.action.assignTags"
-          )}
-        </Button>
-      </Can>
-      {assignmentOpen && (
-        <ResourceTagAssignmentModal
-          open
-          onClose={() => setAssignmentOpen(false)}
+      </dt>
+      <dd className="flex min-w-0 flex-wrap items-center gap-2">
+        <ResourceTagChips
+          key={revision}
           resourceType="knowledge_base"
           resourceId={knowledgeBaseId}
-          definitions={definitions ?? []}
-          definitionsLoading={loadingLibraries || loadingDefinitions}
-          canEdit={!readOnly}
-          onManageDefinitions={
-            readOnly ? undefined : () => setManagementOpen(true)
-          }
-          onSaved={() => {
-            setRevision((value) => value + 1);
-            onChange?.();
-          }}
+          className="max-w-full"
+          tagClassName="!m-0 !rounded-full !border-[var(--palette-brand-10)] !bg-[var(--color-select)] !px-2.5 !text-[var(--color-brand)]"
         />
-      )}
-      {managementOpen && library && !readOnly && (
-        <TagDefinitionManagementModal
-          open
-          onClose={() => {
-            setManagementOpen(false);
-            void refresh();
-          }}
-          bucketId={library.bucket_id}
-          bucketName={library.bucket_name}
-          canManage
-        />
-      )}
+        <Can permission="kb:update">
+          <Button
+            size="small"
+            type="dashed"
+            className="!rounded-full"
+            icon={readOnly ? undefined : <Plus size={14} aria-hidden />}
+            onClick={() => setAssignmentOpen(true)}
+          >
+            {t(
+              readOnly
+                ? "knowledgeBase.action.viewTags"
+                : "tagManagement.action.addTags"
+            )}
+          </Button>
+        </Can>
+        {assignmentOpen && (
+          <ResourceTagAssignmentModal
+            open
+            onClose={() => setAssignmentOpen(false)}
+            resourceType="knowledge_base"
+            resourceId={knowledgeBaseId}
+            definitions={definitions ?? []}
+            definitionsLoading={loadingLibraries || loadingDefinitions}
+            canEdit={!readOnly}
+            onManageDefinitions={
+              readOnly ? undefined : () => setManagementOpen(true)
+            }
+            onSaved={() => {
+              setRevision((value) => value + 1);
+              onChange?.();
+            }}
+          />
+        )}
+        {managementOpen && library && !readOnly && (
+          <TagDefinitionManagementModal
+            open
+            onClose={() => {
+              setManagementOpen(false);
+              void refresh();
+            }}
+            bucketId={library.bucket_id}
+            bucketName={library.bucket_name}
+            canManage
+          />
+        )}
+      </dd>
     </div>
   );
 }

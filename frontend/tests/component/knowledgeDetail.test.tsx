@@ -459,7 +459,43 @@ describe("knowledge base detail", () => {
     ).not.toBeInTheDocument();
     await waitFor(() => expect(groups).toBeEnabled());
     expect(selection.queryByText("Default Group")).not.toBeInTheDocument();
-    expect(screen.getByText("common.disabled")).toBeVisible();
+    expect(
+      screen.getByRole("checkbox", { name: "knowledgeBase.detail.preserveSource" })
+    ).not.toBeChecked();
+  });
+
+  it("saves source retention independently and restores it if saving fails", async () => {
+    const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
+    update
+      .mockClear()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("Could not save source retention"))
+      .mockResolvedValueOnce(undefined);
+    renderDetail();
+    const sourceCopy = await screen.findByRole("checkbox", {
+      name: "knowledgeBase.detail.preserveSource",
+    });
+    expect(sourceCopy).toBeEnabled();
+    expect(sourceCopy).not.toBeChecked();
+    fireEvent.click(sourceCopy);
+    expect(update).toHaveBeenNthCalledWith(1, "test-kb", {
+      preserve_source_file: true,
+    });
+    await waitFor(() => expect(sourceCopy).toBeEnabled());
+    expect(sourceCopy).toBeChecked();
+
+    fireEvent.click(sourceCopy);
+    expect(update).toHaveBeenNthCalledWith(2, "test-kb", {
+      preserve_source_file: false,
+    });
+    await screen.findByText("Could not save source retention");
+    expect(sourceCopy).toBeChecked();
+    fireEvent.click(sourceCopy);
+    expect(update).toHaveBeenNthCalledWith(3, "test-kb", {
+      preserve_source_file: false,
+    });
+    await waitFor(() => expect(sourceCopy).toBeEnabled());
+    expect(sourceCopy).not.toBeChecked();
   });
 
   it("clears assigned groups when private access is selected", async () => {
@@ -638,7 +674,9 @@ describe("knowledge base detail", () => {
     renderDetail();
     expect(await screen.findByDisplayValue("Existing summary")).toBeVisible();
     expect(screen.getByText("knowledgeBase.detail.access")).toBeVisible();
-    expect(screen.getByText("common.disabled")).toBeVisible();
+    expect(
+      screen.getByRole("checkbox", { name: "knowledgeBase.detail.preserveSource" })
+    ).not.toBeChecked();
     const search = screen.getByRole("textbox", {
       name: "knowledgeBase.detail.documentSearch",
     });
@@ -747,6 +785,11 @@ describe("knowledge base detail", () => {
     const onUpload = vi.fn<(files: File[]) => Promise<void>>();
     renderDetail("READ_ONLY", onUpload);
     expect(await screen.findByText("Existing summary")).toBeVisible();
+    const sourceCopy = screen.getByRole("checkbox", {
+      name: "knowledgeBase.detail.preserveSource",
+    });
+    expect(sourceCopy).toBeDisabled();
+    expect(sourceCopy).not.toBeChecked();
     expect(
       screen.queryByRole("button", {
         name: "tenantResources.knowledgeBase.edit",

@@ -136,13 +136,14 @@ export default function KnowledgeBaseDetailTitle({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-1">
+    <div className="group/kb-title flex w-fit max-w-full flex-wrap items-center gap-1">
       <h2 className={`break-words ${titleClassName}`}>{name}</h2>
       {knowledgeBase && onChange && (
         <Can permission="kb:update">
           <Button
             type="text"
             size="small"
+            className="group-hover/kb-title:opacity-100 focus-visible:opacity-100 [@media(hover:hover)]:opacity-0"
             aria-label={t("tenantResources.knowledgeBase.edit")}
             title={t("tenantResources.knowledgeBase.edit")}
             icon={<Pencil size={16} aria-hidden />}

@@ -1847,6 +1847,31 @@ async def test_update_index_partial_update(auth_data):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("value, expected_status", [(True, 200), (False, 200), ("false", 400), (None, 400)])
+async def test_update_index_source_retention(auth_data, value, expected_status):
+    """Forward a boolean retention update and reject other JSON types."""
+    with patch(
+        "management.api.knowledge_base.vectordatabase.get_current_user_context",
+        return_value=(auth_data["user_id"], auth_data["tenant_id"], "ADMIN"),
+    ), patch(
+        "management.api.knowledge_base.vectordatabase.ElasticSearchService.update_knowledge_base",
+        return_value=True,
+    ) as update:
+        response = client.patch(
+            f"/indices/{auth_data['index_name']}",
+            json={"preserve_source_file": value},
+            headers=auth_data["auth_header"],
+        )
+
+    assert response.status_code == expected_status
+    if expected_status == 200:
+        update.assert_called_once()
+        assert update.call_args.kwargs["preserve_source_file"] is value
+    else:
+        update.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_update_index_clear_quota(auth_data):
     """Test that an explicit null quota removes the knowledge base limit."""
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_context", return_value=(auth_data["user_id"], auth_data["tenant_id"], "ADMIN")), \

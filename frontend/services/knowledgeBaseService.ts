@@ -1971,6 +1971,7 @@ class KnowledgeBaseService {
       knowledge_name?: string;
       ingroup_permission?: string;
       group_ids?: number[];
+      preserve_source_file?: boolean;
     }
   ): Promise<void> {
     try {

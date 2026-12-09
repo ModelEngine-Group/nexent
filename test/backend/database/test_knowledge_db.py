@@ -628,6 +628,7 @@ def test_update_knowledge_record_updates_all_fields(monkeypatch, mock_session):
     mock_record.knowledge_describe = "Old description"
     mock_record.ingroup_permission = "READ_ONLY"
     mock_record.group_ids = "1,2"
+    mock_record.preserve_source_file = True
     mock_record.updated_by = "old_user"
 
     mock_filter = MagicMock()
@@ -651,6 +652,7 @@ def test_update_knowledge_record_updates_all_fields(monkeypatch, mock_session):
         "knowledge_describe": "Updated description",
         "ingroup_permission": "EDIT",
         "group_ids": "3,4,5",
+        "preserve_source_file": False,
         "user_id": "test_user"
     }
 
@@ -661,6 +663,7 @@ def test_update_knowledge_record_updates_all_fields(monkeypatch, mock_session):
     assert mock_record.knowledge_describe == "Updated description"
     assert mock_record.ingroup_permission == "EDIT"
     assert mock_record.group_ids == "3,4,5"
+    assert mock_record.preserve_source_file is False
     assert mock_record.updated_by == "test_user"
     session.flush.assert_called_once()
     session.commit.assert_called_once()

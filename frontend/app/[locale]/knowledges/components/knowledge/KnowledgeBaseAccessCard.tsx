@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { DownOutlined } from "@ant-design/icons";
-import { App, Card, Select, Tag } from "antd";
+import { App, Card, Checkbox, Select, Tag } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { buildGroupSelectOptions } from "@/hooks/group/buildGroupSelectOptions";
@@ -24,6 +24,10 @@ interface AccessSettings {
   groupIds: number[];
 }
 
+type PendingSettings =
+  | { access: AccessSettings }
+  | { preserveSourceFile: boolean };
+
 const groupPermissions = ["EDIT", "READ_ONLY", "PRIVATE"];
 
 export default function KnowledgeBaseAccessCard({
@@ -35,7 +39,7 @@ export default function KnowledgeBaseAccessCard({
   const { t } = useTranslation("common");
   const { message } = App.useApp();
   const { can } = usePermission();
-  const [pending, setPending] = useState<AccessSettings | null>(null);
+  const [pending, setPending] = useState<PendingSettings | null>(null);
   const [groupDraft, setGroupDraft] = useState<{
     knowledgeBaseId: KnowledgeBase["id"];
     ids: number[];
@@ -51,18 +55,29 @@ export default function KnowledgeBaseAccessCard({
     };
   }, [knowledgeBase, onChange]);
   const saving = pending !== null;
-  const canEdit =
+  const canEditKnowledgeBase =
     Boolean(onChange) &&
     knowledgeBase.permission !== "READ_ONLY" &&
-    can("kb:update") &&
-    can("kb.groups:update");
+    can("kb:update");
+  const canEdit = canEditKnowledgeBase && can("kb.groups:update");
+  const canEditSourceCopy =
+    canEditKnowledgeBase &&
+    (!knowledgeBase.source ||
+      knowledgeBase.source === "nexent" ||
+      knowledgeBase.source === "elasticsearch");
   const canViewGroups = can("group:read");
   const savedPermission = knowledgeBase.ingroup_permission || "READ_ONLY";
   const savedGroups = knowledgeBase.group_ids ?? [];
-  const { permission, groupIds: persistedGroupIds } = (canEdit ? pending : null) ?? {
+  const pendingAccess =
+    canEdit && pending && "access" in pending ? pending.access : null;
+  const { permission, groupIds: persistedGroupIds } = pendingAccess ?? {
     permission: savedPermission,
     groupIds: savedPermission === "PRIVATE" ? [] : savedGroups,
   };
+  const preserveSourceFile =
+    pending && "preserveSourceFile" in pending
+      ? pending.preserveSourceFile
+      : knowledgeBase.preserve_source_file !== false;
   const isPrivate = permission === "PRIVATE";
   const activeDraft =
     canEdit && !isPrivate && groupDraft?.knowledgeBaseId === knowledgeBase.id
@@ -80,7 +95,7 @@ export default function KnowledgeBaseAccessCard({
   const selectableIds = new Set(groupOptions.map(({ value }) => value));
   const selectedGroups = groupIds.filter((id) => selectableIds.has(id));
 
-  const save = async (next: AccessSettings) => {
+  const save = (next: AccessSettings) => {
     if (!canEdit || saving) return;
     const permissionChanged = next.permission !== savedPermission;
     const groupsChanged =
@@ -94,6 +109,14 @@ export default function KnowledgeBaseAccessCard({
         group_ids: next.groupIds,
       }),
     };
+    void saveChanges(changes, { access: next });
+  };
+
+  const saveChanges = async (
+    changes: Parameters<typeof knowledgeBaseService.updateKnowledgeBase>[1],
+    next: PendingSettings
+  ) => {
+    if (saving) return;
     setPending(next);
     try {
       await knowledgeBaseService.updateKnowledgeBase(knowledgeBase.id, changes);
@@ -209,16 +232,23 @@ export default function KnowledgeBaseAccessCard({
           <div>
             <p>{t("knowledgeBase.detail.preserveSource")}</p>
             <p className="text-xs text-[var(--color-text-secondary)]">
-              {t("knowledgeBase.detail.preserveSourceFixed")}
+              {t("knowledgeBase.detail.preserveSourceHint")}
             </p>
           </div>
-          <Tag className="!m-0 shrink-0">
-            {t(
-              knowledgeBase.preserve_source_file === false
-                ? "common.disabled"
-                : "common.enabled"
-            )}
-          </Tag>
+          <Checkbox
+            className="shrink-0"
+            aria-label={t("knowledgeBase.detail.preserveSource")}
+            checked={preserveSourceFile}
+            disabled={!canEditSourceCopy || saving}
+            onChange={({ target: { checked } }) => {
+              if (canEditSourceCopy && checked !== preserveSourceFile) {
+                void saveChanges(
+                  { preserve_source_file: checked },
+                  { preserveSourceFile: checked }
+                );
+              }
+            }}
+          />
         </div>
         {saving && (
           <p

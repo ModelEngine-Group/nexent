@@ -4196,6 +4196,24 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertNotIn("ingroup_permission", call_args)
         self.assertNotIn("group_ids", call_args)
         self.assertNotIn("quota_limit_bytes", call_args)
+        self.assertNotIn("preserve_source_file", call_args)
+
+    @patch('management.services.knowledge_base.management.update_knowledge_record')
+    def test_update_knowledge_base_source_retention(self, mock_update_record):
+        """A retention update writes the boolean without changing other settings."""
+        mock_update_record.return_value = True
+        for preserve_source_file in (False, True):
+            mock_update_record.reset_mock()
+            assert self.es_service.update_knowledge_base(
+                index_name="test_index",
+                user_id="test_user",
+                preserve_source_file=preserve_source_file,
+            )
+            mock_update_record.assert_called_once_with({
+                "index_name": "test_index",
+                "updated_by": "test_user",
+                "preserve_source_file": preserve_source_file,
+            })
 
     @patch('management.services.knowledge_base.management.update_knowledge_record')
     def test_update_knowledge_base_clear_quota(self, mock_update_record):

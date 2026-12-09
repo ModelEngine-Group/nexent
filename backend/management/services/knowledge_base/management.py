@@ -455,9 +455,10 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
         user_id: Optional[str] = None,
         quota_limit_bytes: Any = _QUOTA_LIMIT_UNSET,
         user_role: Optional[str] = None,
+        preserve_source_file: Optional[bool] = None,
     ) -> bool:
         """
-        Update knowledge base information (name, group permission, group assignments).
+        Partially update knowledge base settings.
 
         Args:
             index_name: Internal index name of the knowledge base
@@ -469,6 +470,7 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
             quota_limit_bytes: New soft quota in bytes; None removes the quota
             user_role: Caller role. USER callers may only manage PRIVATE
                 personal knowledge bases and cannot turn them into shared KBs.
+            preserve_source_file: Whether processing should retain original files (optional)
 
         Returns:
             bool: Whether the update was successful
@@ -526,6 +528,8 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
 
         if quota_limit_bytes is not _QUOTA_LIMIT_UNSET:
             update_data["quota_limit_bytes"] = quota_limit_bytes
+        if preserve_source_file is not None:
+            update_data["preserve_source_file"] = preserve_source_file
 
         # Call database update function
         result = update_knowledge_record(update_data)

@@ -27,8 +27,10 @@ const { TextArea } = Input;
 import { ReloadOutlined } from "@ant-design/icons";
 import {
   Clock3,
+  Cpu,
   FileText,
   FolderOpen,
+  HardDrive,
   Layers,
   Search,
   Sparkles,
@@ -824,7 +826,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
         {!isCreatingMode && (
           <header className="mb-4 flex shrink-0 flex-wrap items-start justify-between gap-4 border-b border-gray-200 bg-[var(--navigation-surface)] px-4 py-4 sm:px-6">
             <div className="flex min-w-0 gap-3">
-              <span className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-[var(--color-select)] text-[var(--color-brand)]">
+              <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-[var(--color-select)] text-[var(--color-brand)]">
                 <FolderOpen size={24} aria-hidden />
               </span>
               <div className="min-w-0 space-y-2">
@@ -853,51 +855,58 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                     })}
                   </div>
                 )}
-                {knowledgeBaseModel && (
-                  <div className="flex flex-wrap gap-x-3 text-sm">
-                    <span className="text-[var(--color-text-secondary)]">
-                      {t("knowledgeBase.create.field.embeddingModel")}
-                    </span>
-                    <span className="break-all">{knowledgeBaseModel}</span>
-                  </div>
-                )}
-                {quotaStatus && (
-                  <div className="max-w-md text-sm">
-                    <div className="flex flex-wrap gap-x-3">
-                      <span className="text-[var(--color-text-secondary)]">
-                        {t("knowledgeBase.capacity.title")}
-                      </span>
-                      <span>
-                        {quotaStatus.actual_readable ||
-                          formatFileSize(quotaStatus.actual_bytes)}{" "}
-                        / {quotaTotal}
-                      </span>
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-3 pt-2 text-sm sm:gap-x-5">
+                  {knowledgeBaseModel && (
+                    <div className="contents">
+                      <dt className="flex items-center gap-2 text-[var(--color-text-secondary)]">
+                        <Cpu size={15} className="shrink-0" aria-hidden />
+                        {t("knowledgeBase.create.field.embeddingModel")}
+                      </dt>
+                      <dd className="break-all font-mono">
+                        {knowledgeBaseModel}
+                      </dd>
                     </div>
-                    {hasQuota && (
-                      <Progress
-                        percent={quotaUsagePercent}
-                        size="small"
-                        showInfo={false}
-                        status={
-                          quotaStatus.kb_warning_level === "exceeded"
-                            ? "exception"
-                            : "normal"
-                        }
-                      />
-                    )}
-                  </div>
-                )}
+                  )}
+                  {quotaStatus && (
+                    <div className="contents">
+                      <dt className="flex items-center gap-2 text-[var(--color-text-secondary)]">
+                        <HardDrive size={15} className="shrink-0" aria-hidden />
+                        {t("knowledgeBase.capacity.usage")}
+                      </dt>
+                      <dd className="max-w-md">
+                        {quotaStatus.actual_readable ||
+                          formatFileSize(quotaStatus.actual_bytes)}
+                        <span className="text-[var(--color-text-secondary)]">
+                          {" / "}
+                          {quotaTotal}
+                        </span>
+                        {hasQuota && (
+                          <Progress
+                            percent={quotaUsagePercent}
+                            size="small"
+                            showInfo={false}
+                            status={
+                              quotaStatus.kb_warning_level === "exceeded"
+                                ? "exception"
+                                : "normal"
+                            }
+                          />
+                        )}
+                      </dd>
+                    </div>
+                  )}
+                  {catalogKnowledgeBase && (
+                    <KnowledgeBaseDetailTags
+                      knowledgeBaseId={knowledgeBaseId}
+                      readOnly={isReadOnlyMode}
+                      onChange={onCatalogRefresh}
+                    />
+                  )}
+                </dl>
                 {modelMismatch && (
                   <div className="text-sm text-[var(--color-warning)]">
                     {getMismatchInfo()}
                   </div>
-                )}
-                {catalogKnowledgeBase && (
-                  <KnowledgeBaseDetailTags
-                    knowledgeBaseId={knowledgeBaseId}
-                    readOnly={isReadOnlyMode}
-                    onChange={onCatalogRefresh}
-                  />
                 )}
               </div>
             </div>
@@ -1445,20 +1454,22 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                               </div>
                             </td>
                             {!isDataMate && (
-                              <td className="px-4 py-3 align-top">
-                                {knowledgeBaseId &&
-                                (doc.tags ?? []).length > 0 ? (
-                                  <TagChips
-                                    assignments={doc.tags ?? []}
-                                    max={5}
-                                    overflowLabel="..."
-                                    singleLine
-                                  />
-                                ) : (
-                                  <span className="text-sm text-gray-400">
-                                    —
-                                  </span>
-                                )}
+                              <td className="px-4 py-3 align-middle">
+                                <div className="flex items-center">
+                                  {knowledgeBaseId &&
+                                  (doc.tags ?? []).length > 0 ? (
+                                    <TagChips
+                                      assignments={doc.tags ?? []}
+                                      max={5}
+                                      overflowLabel="..."
+                                      singleLine
+                                    />
+                                  ) : (
+                                    <span className="text-sm text-gray-400">
+                                      —
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                             )}
                             <td className="px-4 py-3">
