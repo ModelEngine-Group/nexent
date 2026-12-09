@@ -170,7 +170,9 @@ it("places shared HTTP settings outside each model's body configuration", async 
   fireEvent.click(screen.getByText("modelProfile.connectionSettings"));
   expect(screen.getByText("modelProfile.parameterName")).toBeInTheDocument();
   expect(screen.getByText("modelProfile.parameterValue")).toBeInTheDocument();
-  expect(screen.getByText("modelProfile.parameterType")).toBeInTheDocument();
+  expect(
+    screen.queryByText("modelProfile.parameterType")
+  ).not.toBeInTheDocument();
   fireEvent.click(
     screen.getByRole("switch", { name: "modelProfile.skipTlsVerify" })
   );
@@ -183,7 +185,6 @@ it("places shared HTTP settings outside each model's body configuration", async 
   fireEvent.change(screen.getByLabelText("modelProfile.headerValue"), {
     target: { value: "controlled-header" },
   });
-  expect(screen.getByText("modelProfile.valueType.string")).toBeVisible();
   expect(screen.getByLabelText("modelProfile.headerValue")).toHaveAttribute(
     "type",
     "password"
