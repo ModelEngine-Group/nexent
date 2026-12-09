@@ -7040,6 +7040,8 @@
     "otherProfile": "其他",
     "nativeTools": "原生工具调用",
     "nativeToolsHelp": "开启后，此模型会标记为支持原生工具调用，可在原生工具模式下接收工具定义。",
+    "nativeToolsLockedOn": "当前模型配置要求开启原生工具调用，无法关闭。",
+    "nativeToolsLockedOff": "当前模型配置不允许开启原生工具调用。",
     "toolsGroup": "工具调用",
     "sharedCredential": "使用批量添加的 API Key",
     "serviceSamplingDefault": "留空使用模型服务默认值",
@@ -7116,6 +7118,8 @@
       "chat_template": "chat_template_kwargs.enable_thinking"
     },
     "thinkingToggle": "启用思考",
+    "thinkingLockedOn": "该模型不支持关闭思考。",
+    "thinkingLockedOff": "当前模型配置不允许开启思考。",
     "thinkingMode": "思考程度类型",
     "chooseThinkingMode": "请选择配置类型",
     "thinkingBudgetPlaceholder": "填写思考预算",

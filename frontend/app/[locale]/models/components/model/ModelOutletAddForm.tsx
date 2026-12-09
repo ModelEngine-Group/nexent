@@ -21,7 +21,7 @@ import {
 import { ModelRequestSettings } from "@/components/model/ModelRequestSettings";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Alert, App, Button, Form, Input, Select, Switch } from "antd";
+import { Alert, App, Button, Form, Input, Select, Switch, Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { ShieldCheck } from "lucide-react";
@@ -458,6 +458,9 @@ export function ModelOutletAddForm({
     model?.configuration?.capabilities.tools ??
     provider?.configuration?.capabilities.tools
   ) as ModelOutletProfile["capabilities"]["tools"];
+  const nativeToolsEnabled = canEditNativeTools
+    ? nativeTools === true
+    : toolsCapability?.status === "supported";
   const reasoningSupported =
     (view?.capabilities.reasoning as { status?: string } | undefined)
       ?.status === "supported";
@@ -1158,16 +1161,33 @@ export function ModelOutletAddForm({
                 tooltip={t("modelProfile.nativeToolsHelp")}
                 className="!mb-0"
               >
-                <Switch
-                  aria-label={t("modelProfile.nativeTools")}
-                  checked={
-                    canEditNativeTools
-                      ? nativeTools === true
-                      : toolsCapability?.status === "supported"
+                <Tooltip
+                  title={
+                    !canEditNativeTools &&
+                    t(
+                      nativeToolsEnabled
+                        ? "modelProfile.nativeToolsLockedOn"
+                        : "modelProfile.nativeToolsLockedOff"
+                    )
                   }
-                  disabled={save.isPending || !canEditNativeTools}
-                  onChange={setNativeTools}
-                />
+                  trigger={["hover", "focus"]}
+                >
+                  <span
+                    className={
+                      canEditNativeTools
+                        ? "inline-flex"
+                        : "inline-flex cursor-not-allowed [&>button]:pointer-events-none"
+                    }
+                    tabIndex={canEditNativeTools ? undefined : 0}
+                  >
+                    <Switch
+                      aria-label={t("modelProfile.nativeTools")}
+                      checked={nativeToolsEnabled}
+                      disabled={save.isPending || !canEditNativeTools}
+                      onChange={setNativeTools}
+                    />
+                  </span>
+                </Tooltip>
               </Form.Item>
             }
             capacity={

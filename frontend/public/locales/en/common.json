@@ -7043,6 +7043,8 @@
     "otherProfile": "Other",
     "nativeTools": "Native tool calling",
     "nativeToolsHelp": "Marks this model as supporting native tool calling so it can receive tool definitions in native mode.",
+    "nativeToolsLockedOn": "This model configuration requires native tool calling to stay on.",
+    "nativeToolsLockedOff": "This model configuration does not allow native tool calling to be enabled.",
     "toolsGroup": "Tool calling",
     "sharedCredential": "Uses the shared batch API key",
     "serviceSamplingDefault": "Leave empty to use the model service default",
@@ -7119,6 +7121,8 @@
       "chat_template": "chat_template_kwargs.enable_thinking"
     },
     "thinkingToggle": "Enable thinking",
+    "thinkingLockedOn": "Thinking cannot be turned off for this model.",
+    "thinkingLockedOff": "This model configuration does not allow thinking to be enabled.",
     "thinkingMode": "Thinking control type",
     "chooseThinkingMode": "Select configuration type",
     "thinkingBudgetPlaceholder": "Enter thinking budget",

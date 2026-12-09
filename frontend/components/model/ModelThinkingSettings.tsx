@@ -3,7 +3,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { Form, Select, Switch } from "antd";
+import { Form, Select, Switch, Tooltip } from "antd";
 import { parameterIsActive } from "@/lib/modelParameterLayers";
 import { ModelParameterField, ThinkingDegreeHint } from "./ModelParameterField";
 import { useTranslation } from "react-i18next";
@@ -125,6 +125,15 @@ export function ModelThinkingSettings({
   const effective = { ...defaults, ...values };
   const state = thinkingDisplayState(rules, effective, reasoningSupported);
   const { toggle, enabled } = state;
+  const toggleLocked =
+    state.alwaysOn ||
+    (canDisable === false && enabled) ||
+    toggle?.editable === false ||
+    (declaredControlsOnly && !toggle && !state.offEffort) ||
+    state.offEffort?.editable === false ||
+    (!!state.offEffort &&
+      declaredControlsOnly &&
+      !state.offEffort.allowed_scopes.includes("conversation"));
   const overrideMode = detectThinkingMode([], values);
   const selectedMode =
     mode && mode !== "default"
@@ -196,30 +205,41 @@ export function ModelThinkingSettings({
     >
       <Form.Item label={t("modelProfile.thinkingToggle")}>
         <div className="flex min-h-8 items-center">
-          <Switch
-            aria-label={t("modelProfile.thinkingToggle")}
-            checked={enabled}
-            disabled={
-              state.alwaysOn ||
-              (canDisable === false && enabled) ||
-              pending ||
-              toggle?.editable === false ||
-              (declaredControlsOnly && !toggle && !state.offEffort) ||
-              state.offEffort?.editable === false ||
-              (!!state.offEffort &&
-                declaredControlsOnly &&
-                !state.offEffort.allowed_scopes.includes("conversation"))
+          <Tooltip
+            title={
+              toggleLocked &&
+              t(
+                enabled
+                  ? "modelProfile.thinkingLockedOn"
+                  : "modelProfile.thinkingLockedOff"
+              )
             }
-            onChange={(enabled) => {
-              if (state.offEffort) {
-                const value = enabled
-                  ? enabledThinkingEffort(state.offEffort, defaults)
-                  : "none";
-                if (value !== undefined)
-                  onValueChange("reasoning_effort", value);
-              } else onToggle(enabled);
-            }}
-          />
+            trigger={["hover", "focus"]}
+          >
+            <span
+              className={
+                toggleLocked
+                  ? "inline-flex cursor-not-allowed [&>button]:pointer-events-none"
+                  : "inline-flex"
+              }
+              tabIndex={toggleLocked ? 0 : undefined}
+            >
+              <Switch
+                aria-label={t("modelProfile.thinkingToggle")}
+                checked={enabled}
+                disabled={toggleLocked || pending}
+                onChange={(enabled) => {
+                  if (state.offEffort) {
+                    const value = enabled
+                      ? enabledThinkingEffort(state.offEffort, defaults)
+                      : "none";
+                    if (value !== undefined)
+                      onValueChange("reasoning_effort", value);
+                  } else onToggle(enabled);
+                }}
+              />
+            </span>
+          </Tooltip>
         </div>
       </Form.Item>
       {(enabled || !!state.offEffort) && modes.length > 0 && (
