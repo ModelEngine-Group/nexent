@@ -105,6 +105,11 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
     [chunk, metadataFields]
   );
   const initialTags = useMemo(() => chunk?.tag ?? [], [chunk]);
+  const [metadataTouched, setMetadataTouched] = useState(false);
+  // The ontology schema may arrive after the drawer opens. Until the user
+  // edits metadata, derive the rows from the current chunk and schema so an
+  // initially empty schema cannot turn untouched fields into deletions.
+  const effectiveRows = metadataTouched ? rows : initialRows;
 
   // TABLE chunks edit the HTML source; the preview renders it only when it
   // sanitizes cleanly, otherwise the toggle surfaces a format error.
@@ -233,7 +238,7 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
 
   const metadataJson = useMemo(() => {
     const current: Record<string, string> = {};
-    for (const row of rows) {
+    for (const row of effectiveRows) {
       const value = row.value.trim();
       if (row.fieldName && value) current[row.fieldName] = value;
     }
@@ -246,7 +251,7 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
       if (!(fieldName in result)) result[fieldName] = value;
     }
     return result;
-  }, [initialRows, rows]);
+  }, [effectiveRows, initialRows]);
 
   const cleanedTags = useMemo(
     () => Array.from(new Set(tagRows.map((tag) => tag.trim()).filter(Boolean))),
@@ -467,8 +472,11 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
           {hasOntology && metadataFields.length > 0 && (
             <AidpMetadataEditor
               fields={metadataFields}
-              rows={rows}
-              onChange={setRows}
+              rows={effectiveRows}
+              onChange={(nextRows) => {
+                setMetadataTouched(true);
+                setRows(nextRows);
+              }}
               submitting={submitting}
             />
           )}
