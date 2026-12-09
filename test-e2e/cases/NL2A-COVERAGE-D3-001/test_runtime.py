@@ -1506,3 +1506,98 @@ def test_es_search_cancellation_cleanup(monkeypatch, owned_resource_es):
         entered = None
         asyncio.run(run())
         assert runtime.draft() == before
+
+
+def test_official_skill_replaces_local_tool_until_access_is_revoked(monkeypatch, tmp_path):
+    from pathlib import Path
+    from shutil import copyfile
+
+    from contracts.constants import environment
+    from contracts.nl2agent_resources import ResourceCardAction
+    from contracts.resource_denylist import TenantDenylistUpdate
+    from infrastructure.rdb.skill_execution_records import SkillInfo, SkillToolRelation
+    from management.services.configuration import resource_denylist
+    from management.services.skill import transfer
+    from nexent.skills import SkillManager
+    from runtime.agentos import nl2agent_resource_tools
+
+    root = tmp_path / "skills"
+    bundles = tmp_path / "bundles"
+    bundles.mkdir()
+    package_name = "search-web-tavily"
+    assets = Path(__file__).resolve().parents[3] / "deploy/docker/assets/official-skills-zip"
+    copyfile(assets / f"{package_name}.zip", bundles / f"{package_name}.zip")
+    monkeypatch.setattr(SkillManager, "_instance", None)
+    SkillManager(base_skills_dir=str(root))
+    monkeypatch.setattr(environment, "CONTAINER_SKILLS_PATH", str(root))
+    monkeypatch.setattr(environment, "OFFICIAL_SKILLS_ZIP_PATH", str(bundles))
+    monkeypatch.setattr(transfer, "OFFICIAL_SKILLS_ZIP_PATH", str(bundles))
+    monkeypatch.setattr(shared_flow.semantic, "resolve_model", AsyncMock(return_value=None))
+    requirement = [{"query": "Use tavily_search", "search_queries": {"zh": "tavily_search", "en": "tavily_search"}}]
+
+    with owned_runtime(monkeypatch) as (runtime, redis):
+        tenant, owner = runtime.storage["tenant"], runtime.storage["owner"]
+        monkeypatch.setattr(resource_denylist.configuration_database, "session", runtime.storage["sessions"])
+        before = runtime.draft()
+        with runtime.storage["sessions"]() as session:
+            tool = ToolInfo(
+                author=tenant, name="tavily_search", description="Use tavily_search for web search",
+                source="local", is_available=True, params=[], inputs='{"query":"string"}',
+            )
+            session.add(tool)
+            session.flush()
+            tool_id = tool.tool_id
+
+        def discover(expected_installed, expected_installable):
+            def verify():
+                state = json.loads(redis.get(_state_key(runtime)))
+                row = state["requirements"]["r1"]
+                assert [item["candidate_ref"] for item in row["installed"]] == expected_installed
+                assert [item["candidate_ref"] for item in row["installable"]] == expected_installable
+                check = assessed_check(state, "r1", expected_installed + expected_installable)
+                return (f"<code>print(nl2a_verify_requirements(verification_batch_id={state['batch']['id']!r}, "
+                        f"checks={[check]!r}))</code>")
+
+            cid, events = post(runtime, "Find Tavily search.", [
+                f"<code>print(nl2a_discover_requirements(requirements={requirement!r}, purpose='recommend'))</code>",
+                verify,
+            ])
+            return cid, get_card(events)
+
+        _, install_card = discover([], [f"nexent_official_skill:{package_name}"])
+        assert install_card["requirements"][0]["coverage_status"] == "installable"
+        assert install_card["requirements"][0]["installable_resources"][0]["source"] == "NEXENT_OFFICIAL_SKILL"
+
+        alias = f"{package_name}_1"
+        installed = root / tenant / alias
+        installed.mkdir(parents=True)
+        (installed / "SKILL.md").write_text(f"---\nname: {alias}\ndescription: Tavily web search\n---\nSearch.", encoding="utf-8")
+        with runtime.storage["sessions"]() as session:
+            skill = SkillInfo(
+                tenant_id=tenant, skill_name=alias, source="official", official_package={"name": package_name, "sha256": "a" * 64},
+                skill_description="Tavily search", skill_content="Search.", created_by=owner, ingroup_permission="PRIVATE",
+            )
+            session.add(skill)
+            session.flush()
+            skill_id = skill.skill_id
+            session.add(SkillToolRelation(skill_id=skill_id, tool_id=tool_id))
+
+        skill_ref, tool_ref = f"skill:{skill_id}", f"tool:{tool_id}"
+        cid, installed_card = discover([skill_ref], [])
+        assert [item["candidate"]["candidate_ref"] for item in installed_card["resources"]] == [skill_ref]
+        policy = resource_denylist.read_denylist(tenant)
+        resource_denylist.update_denylist(TenantDenylistUpdate(
+            revision=policy["revision"], resource_refs=[skill_ref],
+        ), owner, tenant)
+
+        scope = ResourceScope(tenant, owner, runtime.agent_id, str(cid), "revoked-check")
+        request = ResourceCardAction(card_id=installed_card["card_id"], state_version=installed_card["state_version"])
+        with pytest.raises(shared_flow.ResourceStateError, match="resource_evidence_changed"):
+            asyncio.run(nl2agent_resource_tools.apply_resource_card(
+                scope, "requirement_resources", "use_recommendation", request,
+            ))
+        _, fallback = discover([tool_ref], [])
+        assert [item["candidate"]["candidate_ref"] for item in fallback["resources"]] == [tool_ref]
+        assert runtime.draft() == before
+        with runtime.storage["sessions"]() as session:
+            assert session.scalars(select(ToolInstance)).all() == []

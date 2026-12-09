@@ -70,12 +70,14 @@ async def _recommend_installed(scope, candidates, recommended, catalog, binding_
         catalog=catalog, candidates=candidates, recommended_refs=recommended,
         bound_instances=records["tools"],
         bound_skill_params={f"skill:{row['skill_id']}": row.get("config_values") for row in records["skills"]},
+        shared_bound_skill_refs={f"skill:{row['skill_id']}" for row in records["skills"]
+                                 if row.get("uses_shared_tool_config")},
         load_knowledge=None, draft_description=draft_description, binding_facts=binding_facts,
     )
 
 
 def _sources():
-    return flow.ResourceSources(_installed, _installable, _mcp_status, _recommend_installed)
+    return flow.ResourceSources(_installed, _installable, _mcp_status, _recommend_installed, _bound_refs)
 
 
 async def _visible_repository_mcps(scope, refs):

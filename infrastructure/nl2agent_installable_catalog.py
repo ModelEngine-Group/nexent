@@ -105,6 +105,7 @@ def project_installable_catalog(
             "interfaces": [],
             "installed": False,
             "quality": 1.0,
+            **({"declared_tool_name": skill["declared_tool_name"]} if skill.get("declared_tool_name") else {}),
             "form_kind": option.form_kind,
             "config": option.config,
             "installation_options": [option],

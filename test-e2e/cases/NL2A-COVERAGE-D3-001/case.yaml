@@ -10,6 +10,7 @@ case:
   - F-045-RULE-09
   - F-045-RULE-10
   - F-045-RULE-12
+  - F-045-RULE-13
   title: NL2Agent uses verified requirements and current cards through the creation run
   type: INTEGRATION
   priority: P1
@@ -106,6 +107,9 @@ case:
   - order: 15
     action: Save tenant tool, MCP service and skill exclusions; add global names after a card is issued, then remove the global exclusions.
     expected: Tenant references exclude only their own definitions, global names block same-name resources, service rules cover child tools, stale cards cannot continue and removing a global rule retains tenant selections. Existing enabled bindings remain configurable and present in execution binding reads; disabling them prevents re-enabling while blocked.
+  - order: 16
+    action: Discover a bundled single-tool Skill, repeat after installing its trusted alias, then revoke access and retry the earlier recommendation.
+    expected: The valid installable and installed candidates each replace the matching Local Tool. The revoked card is rejected and fresh discovery offers the Local Tool.
   expected_results:
   - Coverage is based on complete checked candidate sets and current evidence.
   - Card actions are authorized, versioned and isolated to their Agent and conversation.
@@ -133,6 +137,7 @@ case:
   - An authorized current-card HTTP request recommends compatible visible knowledge metadata with a nondefault model using real ES and controlled
     embeddings, reuses metadata vectors, falls back to text, rejects stale cards and preserves the draft and resource state.
   - Tool, MCP service and skill exclusions apply to current discovery and earlier cards without adding a binding; tenant isolation and saved tenant rules survive global exclusion removal.
+  - Recommendation substitutes the authorized official Skill by dependency and restores the independently available Local Tool after revocation.
   forbidden_side_effects:
   - Candidate discovery and returning to clarification never create a resource or modify the draft.
   integration_boundary:
@@ -144,6 +149,11 @@ case:
   - Release owned ES indices/client/container, disposable Redis keys or instance, PostgreSQL schema, model provider, MCP listener,
     workspace and workers.
   acceptance:
+  - id: AC-OFFICIAL-SKILL-PREFERENCE
+    description: A valid official package replaces its Local Tool in real discovery, installed aliases resolve by provenance, stale permissions reject old cards, and fallback performs no draft write.
+    steps: [16]
+    expected_results: [16]
+    forbidden_side_effects: [1]
   - id: AC-TOOL-DENYLIST
     description: Tenant and global tool, MCP service and skill rules filter current catalogs, block new bindings and cached card continuation, preserve tenant isolation and retain tenant choices on global removal. Exclusion catalogs omit intrinsically unselectable tools and reject new hidden tool selections. Equivalent global options with different descriptions are merged while tenant identities remain distinct.
     steps: [15]

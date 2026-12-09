@@ -108,6 +108,7 @@ async def recommend_installed_resources(
     load_knowledge: Callable[[str], Awaitable[list[dict]]] | None,
     draft_description: Callable[[], Awaitable[str]],
     binding_facts: dict[str, dict[str, Any]] | None = None,
+    shared_bound_skill_refs: set[str] = frozenset(),
 ) -> RecommendResourcesOutput:
     """Resolve authorized installed resources and enrich knowledge tool cards."""
     by_ref = {item["candidate_ref"]: item for item in catalog}
@@ -210,7 +211,14 @@ async def recommend_installed_resources(
         if binding_facts is not None:
             saved_params = bound_skill_params if actual["resource_type"] == "skill" else bound_tool_params
             exists = supplied.candidate_ref in saved_params
-            ready = exists and _bound_config_ready(actual, saved_params[supplied.candidate_ref])
+            pair = actual.get("paired_tool_ref")
+            if pair:
+                ready = (supplied.candidate_ref in shared_bound_skill_refs and pair in bound_tool_params
+                         and _bound_config_ready(actual, bound_tool_params[pair]))
+            else:
+                ready = exists and _bound_config_ready(actual, saved_params[supplied.candidate_ref])
+            if ready and pair:
+                resource.is_bound = True
             binding_facts[supplied.candidate_ref] = {
                 "is_bound": exists, "readiness": "ready" if ready else "not_ready" if exists else "unbound",
             }

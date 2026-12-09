@@ -5,13 +5,18 @@ import logging
 import os
 
 from contracts.constants import environment
-from nexent.skills import SkillManager
+from nexent.skills.paths import resolve_contained_path, validate_path_component
 
 from infrastructure.local_tool_catalog import (
     get_local_tools_description_zh,
     project_catalog_tool,
 )
 from infrastructure.nl2agent_catalog import build_creator_catalog
+from infrastructure.official_skill_packages import (
+    OFFICIAL_SINGLE_TOOL_PACKAGES,
+    installed_manifest_exists,
+    read_official_declaration,
+)
 from infrastructure.nl2agent_installable_catalog import (
     filter_installable_catalog,
     project_installable_catalog,
@@ -38,14 +43,15 @@ def project_creator_catalog(records: dict, tenant_id: str) -> list[dict]:
     skills = records["skill_catalog"]
     if skills and environment.CONTAINER_SKILLS_PATH:
         root = environment.CONTAINER_SKILLS_PATH
-        directory = SkillManager(base_skills_dir=root).resolve_tenant_dir(tenant_id=tenant_id)
+        directory = resolve_contained_path(root, validate_path_component(tenant_id))
         paths = SkillConfigPaths(directory, allowed_root=root)
         skills = [
-            overlay_skill_config_files(
+            ({**skill, "official_manifest_available": installed_manifest_exists(directory, skill["name"])}
+             if isinstance(skill.get("official_package"), dict) else overlay_skill_config_files(
                 skill, paths.files_for(skill["name"]), cache=skill_yaml_cache,
                 parse_config=_parse_skill_params_from_config_bytes, parse_schema=_parse_skill_schema_from_yaml_bytes,
                 logger=logger,
-            ) for skill in skills
+             )) for skill in skills
         ]
     return build_creator_catalog(
         tools, skills, records["mcp_names"], policy=records["policy"], enable_aidp=environment.ENABLE_AIDP_KNOWLEDGE,
@@ -60,4 +66,13 @@ def load_installable_catalog(agent_id: int, tenant_id: str, user_id: str) -> lis
         entries = []
     archive_names = [entry[:-4] for entry in entries if entry.lower().endswith(".zip") and len(entry) > 4]
     official, skills, mcps, policy = read_creator_installable_records(agent_id, tenant_id, user_id, archive_names)
-    return filter_installable_catalog(project_installable_catalog(official, skills, mcps), policy)
+    eligible = []
+    for row in official:
+        name = row["name"]
+        if name in OFFICIAL_SINGLE_TOOL_PACKAGES:
+            declaration = read_official_declaration(environment.OFFICIAL_SKILLS_ZIP_PATH, name)
+            if declaration is None:
+                continue
+            row = {**row, **declaration}
+        eligible.append(row)
+    return filter_installable_catalog(project_installable_catalog(eligible, skills, mcps), policy)

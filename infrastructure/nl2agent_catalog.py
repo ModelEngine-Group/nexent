@@ -14,6 +14,7 @@ from infrastructure.nl2agent_binding_facts import (
     _normalize_tool_config,
     _parse_tool_inputs,
 )
+from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
 from infrastructure.nl2agent_tool_config import (
     NL2A_MCP_LEGACY_TOOL_NAMES,
     NL2A_MCP_TOOL_NAMES,
@@ -85,6 +86,7 @@ def build_creator_catalog(tools, skills, visible_mcp_names, *, policy, enable_ai
             "quality": 1.0,
         })
 
+    local_tools = {item["candidate_ref"]: item for item in catalog if item["source"] == "LOCAL_TOOL"}
     for skill in skills:
         skill_id = skill.get("skill_id")
         name = str(skill.get("name") or "")
@@ -92,13 +94,25 @@ def build_creator_catalog(tools, skills, visible_mcp_names, *, policy, enable_ai
             continue
         if not isinstance(skill_id, int) or skill_id <= 0 or not name:
             continue
+        source = skill.get("official_package")
+        trusted = skill.get("config_source") == "tool" or (
+            isinstance(source, dict) and source.get("name") in OFFICIAL_SINGLE_TOOL_PACKAGES
+        )
+        pair = None
+        if trusted:
+            ids = skill.get("tool_ids") or []
+            if len(ids) != 1 or not skill.get("official_manifest_available"):
+                continue
+            pair = local_tools.get(f"tool:{ids[0]}")
+            if pair is None:
+                continue
         catalog.append({
             "candidate_ref": f"skill:{skill_id}",
             "resource_type": "skill",
             "source": "INSTALLED_SKILL",
             "name": name,
             "description": _collapse_whitespace(str(skill.get("description") or "")),
-            "names": [name],
+            "names": [name, *pair["names"]] if pair else [name],
             "labels": _normalize_labels(skill.get("tags")),
             "descriptions": [
                 str(skill.get("description") or ""),
@@ -108,10 +122,59 @@ def build_creator_catalog(tools, skills, visible_mcp_names, *, policy, enable_ai
                 "config_schemas": skill.get("config_schemas"),
                 "tool_ids": skill.get("tool_ids"),
             }),
-            "config": _normalize_skill_config(skill),
+            "config": pair["config"] if pair else _normalize_skill_config(skill),
+            **({"paired_tool_ref": pair["candidate_ref"]} if pair else {}),
             "form_kind": "SKILL_CONFIG",
             "inputs": {},
             "installed": True,
             "quality": 1.0,
         })
     return catalog
+
+
+def recommendation_catalogs(
+    installed: list[dict], installable: list[dict], *, ready_refs: set[str] = frozenset(),
+) -> tuple[list[dict], list[dict]]:
+    """Substitute only an eligible official Skill for its exact Local Tool."""
+    from collections import defaultdict
+
+    tools_by_name = defaultdict(list)
+    tools_by_ref = {}
+    for item in installed:
+        if item.get("source") == "LOCAL_TOOL":
+            tools_by_name[item["name"]].append(item)
+            tools_by_ref[item["candidate_ref"]] = item
+
+    chosen = set()
+    visible = []
+    for item in sorted(installed, key=lambda entry: entry["candidate_ref"]):
+        pair = item.get("paired_tool_ref")
+        if pair is None:
+            visible.append(item)
+        elif pair not in ready_refs and pair not in chosen and pair in tools_by_ref:
+            visible.append(_present_tool_capability(item, tools_by_ref[pair]))
+            chosen.add(pair)
+    eligible_official = []
+    for item in sorted(installable, key=lambda entry: entry["candidate_ref"]):
+        dependency = item.get("declared_tool_name")
+        if dependency is None:
+            eligible_official.append(item)
+            continue
+        matches = tools_by_name.get(dependency, [])
+        if len(matches) != 1:
+            continue
+        tool = matches[0]
+        pair = tool["candidate_ref"]
+        if pair not in ready_refs and pair not in chosen:
+            eligible_official.append(_present_tool_capability(item, tool))
+            chosen.add(pair)
+    return [item for item in visible if item["candidate_ref"] not in chosen], eligible_official
+
+
+def _present_tool_capability(item, tool):
+    """Keep lexical and semantic recall of the underlying authorized capability."""
+    return {
+        **item, "paired_tool_ref": tool["candidate_ref"],
+        **{key: list(dict.fromkeys([*item.get(key, []), *tool.get(key, [])]))
+           for key in ("names", "descriptions", "labels", "interfaces")},
+    }

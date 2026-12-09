@@ -113,7 +113,10 @@ def _query_routes(value: str | dict[str, str]) -> list[str]:
 
 
 def resource_revision(resource):
-    return digest([resource["candidate_ref"], PROJECTION_VERSION, digest(_text(resource))])
+    identity = [resource["candidate_ref"], PROJECTION_VERSION, digest(_text(resource))]
+    if resource.get("paired_tool_ref"):
+        identity.append(resource["paired_tool_ref"])
+    return digest(identity)
 
 
 def _prepare(tenant_id, model, queries, installed, installable, progress, budget, stopped):

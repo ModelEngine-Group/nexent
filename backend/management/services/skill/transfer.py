@@ -11,6 +11,7 @@ import aiofiles
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import OFFICIAL_SKILLS_ZIP_PATH
 from contracts.errors.exceptions import AppException
+from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES, read_official_declaration
 from management.db.skill import repository as skill_db
 from management.services.skill.files import (
     _local_skill_schema_yaml_path,
@@ -23,19 +24,6 @@ from management.services.skill.params import (
 )
 
 logger = logging.getLogger(__name__)
-
-OFFICIAL_SINGLE_TOOL_PACKAGES = frozenset({
-    "analyze-image",
-    "analyze-text-file",
-    "run-shell-ssh",
-    "search-datamate",
-    "search-dify",
-    "search-idata",
-    "search-knowledge-base",
-    "search-web-exa",
-    "search-web-linkup",
-    "search-web-tavily",
-})
 
 
 async def init_skill_list_for_tenant(tenant_id: str, user_id: str):
@@ -411,6 +399,7 @@ def install_skills_from_zip_for_tenant(
 
 def get_official_skills_with_status(
     tenant_id: Optional[str] = None,
+    *, include_dependency: bool = False,
 ) -> List[Dict[str, Any]]:
     """Return all official skills with their installation status for a tenant.
 
@@ -451,13 +440,17 @@ def get_official_skills_with_status(
         has_resources = True
 
         if tenant_id:
-            existing = skill_db_module.get_skill_by_name(skill_name, tenant_id)
+            installed_name = (
+                skill_db_module.find_official_install(tenant_id, skill_name)
+                if skill_name in OFFICIAL_SINGLE_TOOL_PACKAGES else skill_name
+            )
+            existing = skill_db_module.get_skill_by_name(installed_name, tenant_id) if installed_name else None
             if existing:
                 skill_id = existing.get("skill_id")
                 is_installed = True
                 skill_manager = get_skill_manager()
                 skill_dir = os.path.join(
-                    skill_manager.resolve_tenant_dir(tenant_id=tenant_id), skill_name
+                    skill_manager.resolve_tenant_dir(tenant_id=tenant_id), installed_name
                 )
                 has_resources = os.path.isdir(skill_dir)
 
@@ -487,6 +480,13 @@ def get_official_skills_with_status(
             if db_global:
                 description = db_global.get("description", "")
 
+        dependency = {}
+        if include_dependency and skill_name in OFFICIAL_SINGLE_TOOL_PACKAGES and status == "installable":
+            declaration = read_official_declaration(zip_dir, skill_name)
+            if declaration is None:
+                continue
+            description = declaration["description"] or description
+            dependency["declared_tool_name"] = declaration["declared_tool_name"]
         result.append(
             {
                 "skill_id": skill_id if skill_id is not None else 0,
@@ -494,6 +494,7 @@ def get_official_skills_with_status(
                 "description": description,
                 "source": "official",
                 "status": status,
+                **dependency,
             }
         )
 

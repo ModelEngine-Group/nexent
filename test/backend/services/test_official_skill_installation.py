@@ -32,6 +32,9 @@ def skill_modules():
 @pytest.fixture
 def official_install(mocker, tmp_path, skill_modules):
     service, transfer = skill_modules
+    from management.services.skill import files
+
+    mocker.patch.object(files, "CONTAINER_SKILLS_PATH", str(tmp_path))
     archive = tmp_path / f"{PACKAGE}.zip"
     mocker.patch.object(transfer, "OFFICIAL_SKILLS_ZIP_PATH", str(tmp_path))
     repository = service.skill_db

@@ -47,7 +47,7 @@ async def _recommend_installed(scope, candidates, recommended_refs, catalog, bin
 
 
 def _sources() -> flow.ResourceSources:
-    return flow.ResourceSources(_installed, _installable, _repository_mcp_installation_status, _recommend_installed)
+    return flow.ResourceSources(_installed, _installable, _repository_mcp_installation_status, _recommend_installed, _bound_refs)
 
 
 async def _authorized_batch_result(scope, state, *, catalogs=None):
@@ -203,12 +203,21 @@ async def installation_attempt(scope: ResourceScope, request: ResourceInstallati
         "nl2agent-installation-lookup", _lookup_installation, scope, candidate, target_name,
         lane="control-io", owner="services.nl2agent_resource_flow",
     )
+    from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
+
+    scoped_official = candidate["source"] == "NEXENT_OFFICIAL_SKILL" and candidate["name"] in OFFICIAL_SINGLE_TOOL_PACKAGES
     if result:
+        if scoped_official:
+            ref = f"skill:{result['resource_id']}"
+            if not any(item["candidate_ref"] == ref for item in await _installed(scope)):
+                raise ResourceStateError("installed_resource_not_visible", retryable=True)
         if previous is None and candidate["source"] != "NEXENT_OFFICIAL_SKILL" and request.target_name:
             raise ResourceStateError("installation_name_conflict")
         return {"status": "installed", **result}
     if previous and request.operation != "release":
         return {"status": "pending", "target_name": target_name}
+    if scoped_official and request.operation == "claim":
+        await _authorized_batch_result(scope, state)
     claim_id = uuid4().hex
 
     def reserve(current):

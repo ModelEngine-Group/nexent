@@ -14,7 +14,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.mcp_execution_records import McpRecord, ToolInfo, ToolInstance
 from infrastructure.rdb.nl2agent_drafts import _owned_editable_draft
 from infrastructure.rdb.orm import as_dict
-from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance
+from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
 from infrastructure.resource_denylist import load_tool_denylist
 from infrastructure.workbench_skill_execution import can_view_skill
 
@@ -71,6 +71,15 @@ def _skill_catalog(session, tenant_id, user_id, role, groups, *, skill_ids=None)
                 "tags": normalized_tags,
                 "content": row.skill_content or "",
             })
+    trusted = {
+        skill["skill_id"]: skill for skill in catalog
+        if isinstance(skill.get("official_package"), dict)
+    }
+    if trusted:
+        for skill_id, tool_id in session.execute(select(SkillToolRelation.skill_id, SkillToolRelation.tool_id).where(
+            SkillToolRelation.skill_id.in_(trusted), SkillToolRelation.delete_flag == "N",
+        )):
+            trusted[skill_id].setdefault("tool_ids", []).append(tool_id)
     return catalog
 
 

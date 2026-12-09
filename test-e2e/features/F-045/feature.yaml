@@ -135,6 +135,8 @@ feature:
       validate current rules before continuing a card or adding a binding, preserve existing bindings and tenant selections.
       Existing enabled bindings remain usable and configurable; removing blocked resources requires a warning confirmation.
       Global tool options are unique by name, source and MCP service, regardless of tenant description differences.
+  - rule_id: F-045-RULE-13
+    description: Prefer a verified, eligible official single-tool Skill in Creator recommendations and preserve authorized Local Tool fallback and independent bindings.
   required_test_stages:
   - D4
   - D1

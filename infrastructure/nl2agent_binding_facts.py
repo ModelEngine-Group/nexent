@@ -211,19 +211,29 @@ def verified_binding_facts(catalog, tools, skills, *, config_ready=_bound_config
             "description": resource["description"],
             "runtime_inputs": runtime_input_contract(resource, set(params) if isinstance(params, dict) else set()),
         })
+    bound_tools = {f"tool:{row['tool_id']}": row.get("params") for row in tools}
+    paired_refs = set()
     for instance in skills:
         skill_id = instance.get("skill_id")
         resource = by_ref.get(f"skill:{skill_id}")
         if resource is None:
             continue
-        if not config_ready(resource, instance.get("config_values")):
+        pair = resource.get("paired_tool_ref")
+        if pair:
+            if (not instance.get("uses_shared_tool_config") or pair not in bound_tools
+                    or not config_ready(resource, bound_tools[pair])):
+                continue
+            paired_refs.add(pair)
+        elif not config_ready(resource, instance.get("config_values")):
             continue
         facts.append({
             "resource_type": "skill",
             "resource_id": skill_id,
             "name": resource["name"],
             "description": resource["description"],
-            "runtime_inputs": [],
+            "runtime_inputs": runtime_input_contract(by_ref[pair], set(bound_tools[pair] or {}))
+            if pair else [],
         })
+    facts = [item for item in facts if f'{item["resource_type"]}:{item["resource_id"]}' not in paired_refs]
     facts.sort(key=lambda item: (item["resource_type"], item["resource_id"]))
     return facts
