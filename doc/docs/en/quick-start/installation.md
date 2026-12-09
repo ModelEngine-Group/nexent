@@ -566,10 +566,10 @@ kubectl exec -i -n model-engine $(kubectl get pods -n model-engine -l app=oms --
 
 The Northbound API and A2A examples in the Web interface use the current browser origin and deployment prefix. For example, opening `https://example.com/team/web/en/` yields `https://example.com/team/web/nb/v1/chat/run` in the API example.
 
-Gateway serves the Northbound APIs on port `5013` by default. Nexent uses `NORTHBOUND_EXTERNAL_URL` to generate A2A agent addresses and external file links. The default is `http://localhost:5013/api`. If a third-party system connects from another host, set this variable in `deploy/env/.env` to a Gateway or reverse proxy address that system can reach. Keep the trailing `/api`, as in the following HTTPS example.
+The backend uses `NORTHBOUND_EXTERNAL_URL` to generate the protocol URLs in the Agent Card and external file links. The default is `http://localhost:5013/api`. If third-party clients use the same Web entry point as the browser, set this variable in `deploy/env/.env` to the public Web address, including the deployment prefix. The backend appends `/nb/...` to that address.
 
 ```dotenv
-NORTHBOUND_EXTERNAL_URL=https://api.yourdomain.com/api
+NORTHBOUND_EXTERNAL_URL=https://example.com/team/web
 ```
 
 ## 🤖 Official Agent Deployment
