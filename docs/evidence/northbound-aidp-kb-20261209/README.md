@@ -3,7 +3,7 @@
 ## Environment
 
 - Baseline: `develop` @ `42db9eeb6` (serial per-KB detail calls)
-- Fix: `fix-northbound-aidp-kb-detail` @ `849c8ca57`
+- Fix: `fix-northbound-aidp-kb-detail` @ `849c8ca57` (timing run), follow-up `3ffdd67af` (only simplifies the `is_multimodal` derivation)
 - Local stack: `worktrees/deploy` + `backend.http.config_service` + `backend.http.gateway_service`
 - AIDP: local mock on `127.0.0.1:30081` (27 KBs; Agent `oiwqjqea` can access 23)
 - Endpoint: `GET /nb/v1/agents/oiwqjqea/knowledge-bases`
@@ -38,6 +38,10 @@ The timed requests were also checked against the AIDP mock log:
 
 `document_count` and `chunk_count` are removed: AIDP's catalog and detail contracts do
 not provide either value, so the previous zeros were not real data.
+
+`is_multimodal` uses AIDP's top-level `vlm_model` field: non-empty means a vision model
+is configured. The follow-up `3ffdd67af` replaces the earlier `caption_enable` parsing
+with this single check; it does not affect the timing or detail-call count above.
 
 ## Screenshots
 
