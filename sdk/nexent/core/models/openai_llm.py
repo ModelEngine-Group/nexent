@@ -50,6 +50,7 @@ from .message_utils import (
     merge_system_messages,
     prepare_messages_for_smolagents_text_flattening,
 )
+from ..model_service.turn_usage import record_chat_usage, register_attempt
 from .prompt_cache import (
     apply_cache_directives,
     cache_directive_advice,
@@ -604,7 +605,9 @@ class OpenAIModel(OpenAIServerModel):
                         self.concurrency_wait_timeout_seconds,
                         self.stop_event,
                     )
+                usage_keys = []
                 current_request = self._dispatch_chat_completion(
+                    _usage_keys=usage_keys,
                     context_budget_snapshot=trusted_budget_snapshot,
                     capacity_snapshot=self.capacity_snapshot,
                     _trajectory_capture=_trajectory_capture,
@@ -663,6 +666,9 @@ class OpenAIModel(OpenAIServerModel):
                 try:
                     for chunk in current_request:
                         received_chunk_count += 1
+                        reported_usage = getattr(chunk, "usage", None)
+                        if usage_keys and hasattr(reported_usage, "model_dump"):
+                            record_chat_usage(reported_usage.model_dump(), key=usage_keys[-1])
                         if _trajectory_capture is not None:
                             _trajectory_capture.legacy_chunk(chunk)
                         diagnostics.add(chunk)
@@ -1145,6 +1151,7 @@ class OpenAIModel(OpenAIServerModel):
         context_budget_snapshot: Optional[ContextBudgetSnapshot | Dict[str, Any]] = None,
         capacity_snapshot: Optional[Dict[str, Any]] = None,
         _trajectory_capture=None,
+        _usage_keys=None,
         **completion_kwargs: Any,
     ) -> Any:
         """Dispatch the OpenAI chat completion request.
@@ -1198,6 +1205,10 @@ class OpenAIModel(OpenAIServerModel):
             ),
         )
         def dispatch(parameters):
+            if _usage_keys is not None:
+                key = (uuid.uuid4().hex, 1)
+                _usage_keys.append(key)
+                register_attempt(key)
             if _trajectory_capture is not None:
                 wire_body = {key: value for key, value in parameters.items()
                              if key not in {"extra_headers", "extra_query", "extra_body", "timeout"}}
@@ -1215,6 +1226,14 @@ class OpenAIModel(OpenAIServerModel):
         try:
             return dispatch(completion_kwargs)
         except Exception as exc:
+            response = getattr(exc, "response", None)
+            if _usage_keys and response is not None:
+                try:
+                    body = response.json()
+                except (AttributeError, ValueError):
+                    body = None
+                if isinstance(body, dict):
+                    record_chat_usage(body.get("usage"), key=_usage_keys[-1])
             if _is_reasoning_parameter_error(exc, completion_kwargs):
                 raise ReasoningConfigurationError(
                     "The provider rejected the configured reasoning parameters"

@@ -301,7 +301,7 @@ async def get_skill_file_tree(skill_name: str, authorization: Optional[str] = He
     try:
         _, tenant_id = get_current_user_id(authorization)
         service = SkillService(tenant_id=tenant_id)
-        skill = service.get_skill(skill_name)
+        skill = service.get_skill_visibility_metadata(skill_name)
         if not skill:
             raise HTTPException(status_code=404, detail=f"Skill not found: {skill_name}")
 

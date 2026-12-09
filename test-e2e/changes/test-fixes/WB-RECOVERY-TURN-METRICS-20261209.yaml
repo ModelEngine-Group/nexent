@@ -1,0 +1,21 @@
+schema_version: '1.0'
+change:
+  change_id: WB-RECOVERY-TURN-METRICS-20261209
+  change_type: test-fix
+  title: Verify persisted turn duration after Workbench recovery
+  description: Provide the completed turn metrics in the replay stream and the saved message response.
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: This change updates the formal browser test fixture only.
+  affected_features:
+    existing: [F-065]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [WB-EXECUTION-RECOVERY-D4-001]
+    added: []
+    retired: []
+  notes: Keep the legacy step statistics in the fixture and use a distinct server duration to verify the completed-turn value before and after reload.

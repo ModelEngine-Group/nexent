@@ -205,12 +205,15 @@ def test_activity_page_uses_time_and_id_boundary_and_last_visible_cursor(session
         assert f"tenant_id = '{ASSET_OWNER_TENANT_ID}'" in literal_sql
         assert "agent_origin = 'SYSTEM'" in literal_sql
         assert "version_no = 0" in literal_sql
-        standalone_filter = "workbench_config IS NULL"
-        assert (standalone_filter in literal_sql) == (conversation_type == "workbench")
+        config_filter = (
+            "nexent.conversation_record_t.workbench_config IS NOT NULL AND "
+            "nexent.conversation_record_t.workbench_config != 'null'::jsonb"
+        )
         if conversation_type == "workbench":
+            assert f"NOT (NOT ({config_filter}) AND (EXISTS" in literal_sql
             assert "system_key = 'nl2agent_main'" in literal_sql
         if conversation_type == "agent_chat":
-            assert re.search(r"NOT \([\w.]*workbench_config IS NOT NULL OR \(EXISTS", sql)
+            assert f"NOT ({config_filter} OR (EXISTS" in literal_sql
 
 
 def test_exhausted_activity_cursor_retains_scope_counts_without_another_cursor(session):

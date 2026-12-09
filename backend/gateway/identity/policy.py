@@ -10,7 +10,7 @@ _PUBLIC = {
             "/user/oauth/authorize", "/user/oauth/callback", "/user/oauth/pending",
             "/user/cas/config", "/user/cas/login", "/user/cas/callback", "/user/cas/renew",
             "/user/cas/renew_callback", "/nb/v1/health", "/nb/v1/file/fetch",
-            "/user/current_user_info"},
+            "/user/current_user_info", "/tenant_config/deployment_version"},
 }
 
 

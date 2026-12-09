@@ -18,8 +18,8 @@ case:
     profile: isolated-postgresql
   steps:
     - order: 1
-      action: Stage and admit a Workbench conversation with synthetic credential and public mount parameters.
-      expected: Staged and committed rows contain ciphertext. The signed mount callback restores the exact values in both states and denies a different actor.
+      action: Stage and admit a Workbench conversation with synthetic credential and public mount parameters, both directly and through the durable first-turn queue.
+      expected: Queued, staged and committed rows contain ciphertext. The recovered request reaches preparation with the exact credential. The signed mount callback restores the exact values in both stages and denies a different actor.
     - order: 2
       action: Read the conversation over HTTP, update the public value with its masked credential, and reload the saved declaration.
       expected: Public payloads mask the credential, the edit preserves its underlying value and the earlier run cannot request the newer settings.
@@ -29,7 +29,7 @@ case:
   forbidden_side_effects:
     - No plaintext or internal reference in public HTTP. No real provider use or surviving owned schema.
   integration_boundary:
-    - Workbench admission, PostgreSQL conversation and staging records, Management conversation routes and signed AgentOS mount callback.
+    - Durable first-turn queue and recovery, Workbench admission, PostgreSQL conversation and staging records, Management conversation routes and signed AgentOS mount callback.
   observations: [Stored configuration JSON, Signed callback authorization, HTTP history and update payloads]
   cleanup: [Drop the owned PostgreSQL schema and close case-owned threads and HTTP listeners.]
   acceptance:

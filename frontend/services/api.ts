@@ -149,6 +149,7 @@ export const API_ENDPOINTS = {
   },
   agent: {
     run: `${API_BASE_URL}/agent/run`,
+    firstSubmission: `${API_BASE_URL}/agent/run/submission`,
     nl2agentRun: `${API_BASE_URL}/agent/nl2agent/run`,
     nl2agentResourceInstallations: `${API_BASE_URL}/agent/nl2agent/resource_installations`,
     nl2agentResourceInstallationAttempts: `${API_BASE_URL}/agent/nl2agent/resource_installation_attempts`,

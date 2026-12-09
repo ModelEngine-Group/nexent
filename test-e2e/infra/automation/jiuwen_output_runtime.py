@@ -12,7 +12,7 @@ from starlette.responses import StreamingResponse
 from jiuwen_context_runtime import context_database as context_database
 
 
-async def persist_output(monkeypatch, info, output):
+async def persist_output(monkeypatch, info, output, *, metrics_run_id=None):
     from contracts.agentos import AgentResume, AgentRunReference
     from contracts.conversation import MessageSource
     from management.db.conversation.repository import (
@@ -29,7 +29,7 @@ async def persist_output(monkeypatch, info, output):
     create_conversation_message({"conversation_id": conversation, "message_idx": 0, "role": "user",
                                  "content": "Current task"}, "owner")
     info.conversation_id, info.user_id = conversation, "owner"
-    reference = AgentRunReference(conversation_id=conversation, run_id=uuid.uuid4().hex)
+    reference = AgentRunReference(conversation_id=conversation, run_id=metrics_run_id or uuid.uuid4().hex)
     from runtime.agentos.prepared_run import _execution_record
 
     values = []
@@ -90,6 +90,28 @@ async def persist_output(monkeypatch, info, output):
         confirmed = await prepared_projection.resume_assistant_projection(
             resume, reference, "owner", "spike-tenant", message_index=1, message_source=MessageSource.CHAT)
         assert confirmed == projected
+        if metrics_run_id is not None:
+            import time
+
+            from infrastructure.agentos_identity import ServicePrincipal
+            from runtime.agentos import conversation_projection
+
+            turn = SimpleNamespace(reference=reference, assistant_message_id=projected.assistant_message_id,
+                                   user_id="owner", tenant_id="spike-tenant", message_source=MessageSource.CHAT,
+                                   message_index=1, metrics_started_ns=time.time_ns() - 2_400_000_000)
+
+            async def projection_io(_task, function, *args, **kwargs):
+                if function is conversation_projection.store.read_prepared_turn:
+                    return turn
+                if function is not conversation_projection.store.close_turn:
+                    return function(*args, **kwargs)
+
+            async def acknowledge(*_args):
+                pass
+
+            monkeypatch.setattr(conversation_projection, "_io", projection_io)
+            monkeypatch.setattr(conversation_projection, "acknowledge_projection", acknowledge)
+            return await conversation_projection.project_conversation(reference, ServicePrincipal("owner", "spike-tenant"))
         return True
 
     async def public_wire():

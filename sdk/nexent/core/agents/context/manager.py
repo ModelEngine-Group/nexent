@@ -233,6 +233,18 @@ class ContextManager:
             "tail_messages": purpose_dynamic, "tools": canonical_tools,
         })
         raw_tokens = self._estimate_items(items, purpose_stable, purpose_dynamic, canonical_tools)
+        from nexent.core.model_service.turn_usage import root_turn_metrics
+
+        metrics = root_turn_metrics()
+        if metrics is not None:
+            self._metrics_tools = canonical_tools
+            metrics.update_context(
+                used_tokens=self.estimate_reusable_context(run_context.items, tools=canonical_tools),
+                window_tokens=self.config.context_window_tokens or None,
+                count_source="estimated",
+                auto_compaction_enabled=policy.processing_mode == ContextProcessingMode.ADAPTIVE_COMPACT,
+                compaction_trigger_tokens=self._compaction_trigger_threshold_tokens() or None,
+            )
         final_items = list(items)
         history_triggered = False
         new_coverage = None
@@ -407,6 +419,10 @@ class ContextManager:
             stable_fp, self._stable_item_fingerprints(final_items, purpose_stable, canonical_tools)
         )
         self._previous_stable_fingerprint = stable_fp
+        if metrics is not None:
+            self._metrics_history_items = tuple(item for item in final_items if item.type in {
+                ContextItemType.HISTORY_SUMMARY, ContextItemType.CONVERSATION_TURN,
+            })
         selected_ids = tuple(item.id for item in final_items)
         message_roles = tuple(message_role(message) for message in messages)
         system_messages = [message for message in messages if message_role(message) in {"system", "developer"}]
@@ -715,6 +731,10 @@ class ContextManager:
             ContextItemType.HISTORY_SUMMARY, ContextItemType.CONVERSATION_TURN}]
         return max(0, self._estimate_items(items, stable, dynamic, tools)
                    - self._estimate_items(without_history, stable, dynamic, tools))
+
+    def estimate_reusable_context(self, items, *, messages=(), tools=()):
+        """Estimate a reusable fragment, which need not form a valid new request."""
+        return self._message_tokens([*self.build_context_messages(items), *messages]) + self._tools_tokens(tools)
 
     def estimate_request_tokens(self, messages, tools):
         if self._request_token_estimator is not None:

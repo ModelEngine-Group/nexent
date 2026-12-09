@@ -140,8 +140,7 @@ import { BranchPicker } from "../ui/branch-picker";
 import { getCreationRetryTarget } from "@/features/workbench/creationRetry";
 import { getConversationRetryTarget } from "@/lib/conversationRetry";
 import { DotMatrix } from "../ui/dot-matrix";
-import { MessageTiming } from "../ui/message-timing";
-import { SingleTurnTokenUsage } from "../ui/token-usage";
+import { TurnMetrics } from "../ui/turn-metrics";
 import { ToolFallback } from "../ui/tool-fallback";
 import { ToolRecommendations } from "../ui/tool-recommendations";
 import { AgentDraftCard } from "../ui/agent-draft-card";
@@ -1520,7 +1519,7 @@ const getDatabaseCreateTime = (metadata: unknown): number | undefined => {
   return custom?.databaseCreateTime;
 };
 
-const MessageTimestamp: FC<{ className?: string }> = ({ className }) => {
+const MessageTimestamp: FC = () => {
   const createTime = useAuiState((s) =>
     getDatabaseCreateTime(s.message.metadata)
   );
@@ -1531,7 +1530,7 @@ const MessageTimestamp: FC<{ className?: string }> = ({ className }) => {
   return (
     <time
       dateTime={new Date(createTime!).toISOString()}
-      className={cn("text-xs text-muted-foreground", className)}
+      className="text-xs text-muted-foreground"
     >
       {displayTime}
     </time>
@@ -2128,8 +2127,7 @@ const AssistantActionBar: FC<{ conversationId?: number }> = ({
         </ActionBarMorePrimitive.Root>
       </div>
       <div className="flex items-center gap-1 ml-auto">
-        <MessageTiming />
-        <SingleTurnTokenUsage />
+        <TurnMetrics />
       </div>
     </ActionBarPrimitive.Root>
   );
@@ -2149,10 +2147,13 @@ const UserMessage: FC<{
       <div className="col-start-2 flex flex-col gap-2">
         <UserMessageAttachments />
 
-        <div className="aui-user-message-content-wrapper relative self-end inline-block min-w-0">
+        <div className="aui-user-message-content-wrapper group/user-message pointer-events-none flex min-w-0 max-w-full flex-col items-end self-end [&>.aui-user-message-content]:pointer-events-auto">
           {/* Reply annotations ("add to chat") render as a compact badge
               above the message text; data rides the structured metadata. */}
-          <MessageAnnotationCards className="mb-1.5" />
+          <MessageAnnotationCards className="pointer-events-auto mb-1.5" />
+          <div className="mb-4 flex empty:hidden">
+            <MessageTimestamp />
+          </div>
           <UserMessageBubble>
             <MessagePrimitive.Quote>
               {(quote) => <QuoteBlock {...quote} />}
@@ -2166,12 +2167,11 @@ const UserMessage: FC<{
             />
           </UserMessageBubble>
           {!readOnly && (
-            <div className="aui-user-action-bar-wrapper absolute top-1/2 left-0 -translate-x-full -translate-y-1/2 pr-2 peer-empty:hidden">
+            <div className="aui-user-action-bar-wrapper pointer-events-none flex w-full justify-end pt-1 opacity-0 group-hover/user-message:pointer-events-auto group-hover/user-message:opacity-100 group-focus-within/user-message:pointer-events-auto group-focus-within/user-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
               <UserActionBar />
             </div>
           )}
         </div>
-        <MessageTimestamp className="self-end" />
       </div>
 
       {!readOnly && (
@@ -2190,15 +2190,25 @@ const UserActionBar: FC = () => {
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning
-      autohide="not-last"
-      className="aui-user-action-bar-root flex flex-col items-end"
+      autohide="never"
+      className="aui-user-action-bar-root flex items-center gap-1 text-muted-foreground"
     >
+      <ActionBarPrimitive.Copy asChild>
+        <TooltipIconButton tooltip={t("chat.thread.copy")}>
+          <AuiIf condition={(s) => s.message.isCopied}>
+            <CheckIcon className="size-3.5" />
+          </AuiIf>
+          <AuiIf condition={(s) => !s.message.isCopied}>
+            <CopyIcon className="size-3.5" />
+          </AuiIf>
+        </TooltipIconButton>
+      </ActionBarPrimitive.Copy>
       <ActionBarPrimitive.Edit asChild>
         <TooltipIconButton
           tooltip={t("chat.thread.edit")}
           className="aui-user-action-edit"
         >
-          <PencilIcon />
+          <PencilIcon className="size-3.5" />
         </TooltipIconButton>
       </ActionBarPrimitive.Edit>
     </ActionBarPrimitive.Root>

@@ -134,6 +134,12 @@ def _tool_call(raw, index):
         raise ModelAdapterError("MODEL_TOOL_CALL_INVALID") from None
 
 
+def record_openai_usage(raw, profile):
+    from nexent.core.model_service.turn_usage import record_chat_usage
+
+    record_chat_usage(raw, input_includes_cache=profile.capabilities.usage.input_includes_cached != "unsupported")
+
+
 class OpenAIChatAdapter:
     """Single-choice messages with declared parameter bindings and wire metadata."""
 
@@ -265,11 +271,21 @@ class OpenAIChatAdapter:
         except (ParameterValidationError, ValueError, TypeError):
             raise ModelAdapterError("MODEL_REQUEST_CONFIGURATION_INVALID") from None
 
+    def observe_error_usage(self, raw: RawHttpResponse, profile: ResolvedModelProfile) -> None:
+        try:
+            body = parse_json(raw.body.decode("utf-8"))
+        except (ValueError, TypeError, UnicodeError, RecursionError):
+            return
+        if isinstance(body, dict):
+            record_openai_usage(body.get("usage"), profile)
+
     def decode_response(
         self, raw: RawHttpResponse, request: ModelRequest, profile: ResolvedModelProfile
     ) -> AssistantMessage:
         try:
             body = parse_json(raw.body.decode("utf-8"))
+            if isinstance(body, dict):
+                record_openai_usage(body.get("usage"), profile)
             if isinstance(body, dict) and body.get("error") is not None:
                 raise ModelAdapterError("MODEL_PROVIDER_ERROR", response=raw)
             if not isinstance(body, dict) or not isinstance(body.get("choices"), list) or len(body["choices"]) != 1:

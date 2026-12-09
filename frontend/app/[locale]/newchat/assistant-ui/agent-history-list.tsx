@@ -29,6 +29,7 @@ import {
   PencilIcon,
   PinIcon,
   PinOffIcon,
+  SquarePenIcon,
   TrashIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -47,6 +48,8 @@ import { ConversationRunIndicator } from "@/components/common/ConversationRunInd
 import { ConversationHistoryLabel } from "@/components/common/ConversationHistoryLabel";
 import { ConversationRunIndicatorsContext } from "@/hooks/chat/useConversationRunIndicators";
 import agentChatStyles from "../agent-chat.module.css";
+import { TooltipIconButton } from "../ui/tooltip-icon-button";
+import { HistoryThreadSelectionContext } from "./history-thread-trigger";
 import { usePinnedThreads } from "./thread-pins";
 import {
   resolveThreadAgentId,
@@ -103,6 +106,7 @@ export interface AgentHistoryListProps {
     title: string
   ) => void;
   onNewConversation?: () => void | Promise<void>;
+  onStartAgentConversation?: (agentId: number) => void;
   batch?: AgentHistoryBatchControls | null;
 }
 
@@ -237,6 +241,7 @@ export function AgentHistoryList({
   onHistoryAgentSelected,
   onRenameSuccess,
   onNewConversation,
+  onStartAgentConversation,
   batch,
 }: AgentHistoryListProps) {
   const { t } = useTranslation();
@@ -717,6 +722,7 @@ export function AgentHistoryList({
             onHistoryAgentSelected={onHistoryAgentSelected}
             onRenameSuccess={onRenameSuccess}
             onNewConversation={onNewConversation}
+            onStartAgentConversation={onStartAgentConversation}
             onVisibleIdsChange={updateGroupVisibleIds}
           />
         );
@@ -776,6 +782,7 @@ interface AgentHistoryGroupSectionProps {
   ) => void;
   onRenameSuccess?: AgentHistoryListProps["onRenameSuccess"];
   onNewConversation?: AgentHistoryListProps["onNewConversation"];
+  onStartAgentConversation?: AgentHistoryListProps["onStartAgentConversation"];
   onVisibleIdsChange: (groupKey: string, ids: readonly string[]) => void;
 }
 
@@ -794,6 +801,7 @@ function AgentHistoryGroupSection({
   onHistoryAgentSelected,
   onRenameSuccess,
   onNewConversation,
+  onStartAgentConversation,
   onVisibleIdsChange,
 }: AgentHistoryGroupSectionProps) {
   const { t } = useTranslation();
@@ -1196,8 +1204,10 @@ function AgentHistoryGroupSection({
         )
       : undefined;
 
+  const agentId = group.agent_id;
+  const newConversationLabel = t("chat.sidebar.newConversation");
   const header = (
-    <div className="flex h-10 w-full min-w-0 items-center gap-1 rounded-lg px-1 hover:bg-[#e5e7eb]">
+    <div className="mb-1 flex h-9 w-full min-w-0 items-center gap-1 rounded-lg px-1 hover:bg-[var(--color-hover)]">
       {selection && (
         <Checkbox
           aria-label={t("chat.threadList.selectAgentConversations", {
@@ -1218,7 +1228,7 @@ function AgentHistoryGroupSection({
         type="button"
         data-slot="aui_thread-list-group-label"
         className={cn(
-          "group flex h-full min-w-0 flex-1 items-center gap-5 rounded-lg px-0 text-left text-[14px] text-[#191919]",
+          "flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg px-0 text-left text-[14px] text-[#191919]",
           selectedAgent && "hidden"
         )}
         onClick={onToggleGroup}
@@ -1239,12 +1249,27 @@ function AgentHistoryGroupSection({
         )}
         <ChevronRight
           className={cn(
-            "size-3.5 w-0 shrink-0 overflow-hidden text-[#808080] opacity-0 transition-all duration-200 group-hover:w-3.5 group-hover:opacity-100 group-focus-visible:w-3.5 group-focus-visible:opacity-100",
+            "size-3.5 shrink-0 text-[#808080] transition-transform duration-200",
             expanded && "rotate-90"
           )}
           aria-hidden
         />
       </button>
+      {!batch?.batchMode &&
+        agentId !== null &&
+        group.agent_available &&
+        !group.agent_deleted &&
+        onStartAgentConversation && (
+          <TooltipIconButton
+            type="button"
+            tooltip={newConversationLabel}
+            aria-label={`${newConversationLabel} · ${title}`}
+            className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+            onClick={() => onStartAgentConversation(agentId)}
+          >
+            <SquarePenIcon className="size-4" aria-hidden />
+          </TooltipIconButton>
+        )}
       {selection?.loading ? (
         <LoaderCircle
           aria-hidden
@@ -1494,6 +1519,7 @@ function AgentHistoryRow({
   const [saving, setSaving] = useState(false);
   const conversationId = String(item.conversation_id);
   const indicators = useContext(ConversationRunIndicatorsContext);
+  const historySelection = useContext(HistoryThreadSelectionContext);
   const selected = batch?.isSelected(conversationId) ?? false;
   const timestamp = item.last_activity_time ?? item.create_time;
 
@@ -1567,8 +1593,8 @@ function AgentHistoryRow({
       data-conversation-id={conversationId}
       onClickCapture={() => indicators.acknowledge(conversationId)}
       className={cn(
-        "group/item relative flex h-10 w-full min-w-0 items-center rounded-lg hover:bg-[#e5e7eb]",
-        active && "bg-[#e5e7eb]"
+        "group/item relative mb-1 flex h-9 w-full min-w-0 items-center rounded-lg",
+        active ? "bg-[var(--color-select)]" : "hover:bg-[var(--color-hover)]"
       )}
     >
       {editing ? (
@@ -1635,12 +1661,16 @@ function AgentHistoryRow({
               type="button"
               className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 pr-2 text-left text-[14px] text-[#595959] group-hover/item:text-[#191919]"
               onClick={() => {
-                // Select the Agent (or a deleted-Agent placeholder) synchronously
-                // so the chat area leaves the landing page immediately, instead of
-                // waiting for the async thread switch to finish loading history.
-                if (item.agent_id !== null && item.agent_id !== undefined) {
-                  onHistoryAgentSelected?.(item.agent_id);
+                const selectAgent = () => {
+                  if (item.agent_id !== null && item.agent_id !== undefined) {
+                    return onHistoryAgentSelected?.(item.agent_id);
+                  }
+                };
+                if (historySelection) {
+                  void historySelection.select(conversationId, selectAgent);
+                  return;
                 }
+                selectAgent();
                 void Promise.resolve()
                   .then(onSelect)
                   .catch((error) => {

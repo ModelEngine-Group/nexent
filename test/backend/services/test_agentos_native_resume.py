@@ -10,7 +10,7 @@ from starlette.background import BackgroundTask
 from starlette.responses import StreamingResponse
 from .test_agentos_native_projection import REQUEST, RUN, chain, collect, observer, response, terminal
 
-from management.services.agent import runtime_client
+from management.services.agent import prepared_turn, runtime_client
 
 
 @pytest.fixture(autouse=True)
@@ -24,6 +24,7 @@ def cursor(index):
 
 @pytest.mark.parametrize("after", [1, 2, 3, 4, 5, 6])
 async def test_native_cursor_replays_only_suffix_with_original_pairing(mocker, after):
+    read_metrics = mocker.patch.object(prepared_turn, "read_turn_metrics", return_value=True)
     closed = []
     frames = [observer(index, value) for index, value in enumerate(chain(), 1)] + [terminal(6)]
     async def suffix_source():
@@ -52,6 +53,10 @@ async def test_native_cursor_replays_only_suffix_with_original_pairing(mocker, a
     if after < 6:
         expected_calls.append((REQUEST, "owner", "tenant"))
     assert [call.args for call in resume.await_args_list] == expected_calls
+    if after < 6:
+        read_metrics.assert_called_once_with(request, "owner", "tenant")
+    else:
+        read_metrics.assert_not_called()
     assert not any(value.get("runtime_mode") for _, value in rows)
     assert not any(value.get("type") == "error" for _, value in rows)
     assert all(int(event_id.rsplit(":", 1)[1]) > after for event_id, _ in rows if event_id)

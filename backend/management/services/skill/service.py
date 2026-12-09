@@ -177,6 +177,8 @@ from management.services.skill.files import (
     _local_skill_config_yaml_path,
     _local_skill_schema_yaml_path,
     _normalize_zip_entry_path,
+    _preview_status_from_path,
+    _probe_skill_file_preview_statuses,
     _read_zip_member,
     _remove_local_skill_config_yaml,
     _replace_skill_frontmatter_name,
@@ -475,6 +477,15 @@ class SkillService(SkillArchiveOperations):
     ) -> Optional[Dict[str, Any]]:
         """Get a skill ID with the shared configuration overlay."""
         return self._get_skill(skill_id, tenant_id=tenant_id, by_id=True)
+
+    def get_skill_visibility_metadata(self, skill_name: str) -> Optional[Dict[str, Any]]:
+        """Read the tenant needed to check file tree access."""
+        tenant_id = self._require_tenant_id(None)
+        try:
+            return skill_db.get_skill_visibility_metadata(skill_name, tenant_id)
+        except Exception as exc:
+            logger.error("Error getting skill visibility for %s: %s", skill_name, exc)
+            raise SkillException(f"Failed to get skill: {exc}") from exc
 
     def _get_skill(self, identifier, *, tenant_id: Optional[str], by_id: bool = False):
         tenant_id = self._require_tenant_id(tenant_id)
@@ -1250,9 +1261,9 @@ class SkillService(SkillArchiveOperations):
             if not tree:
                 return tree
 
-            local_skills_dir = self._local_skills_dir(effective_tenant_id)
+            to_probe: list[tuple[Dict[str, Any], str]] = []
 
-            def annotate(node: Dict[str, Any], parent_path: str = "") -> None:
+            def collect_files(node: Dict[str, Any], parent_path: str = "") -> None:
                 is_root = (
                     not parent_path
                     and node.get("type") == "directory"
@@ -1268,15 +1279,23 @@ class SkillService(SkillArchiveOperations):
                     )
                 )
                 if node.get("type") == "file":
-                    node["preview_status"] = _skill_file_preview_status(
-                        local_skills_dir,
-                        skill_name,
-                        relative_path,
-                    )
+                    status = _preview_status_from_path(relative_path)
+                    if status is None:
+                        to_probe.append((node, relative_path))
+                    else:
+                        node["preview_status"] = status
                 for child in node.get("children") or []:
-                    annotate(child, relative_path)
+                    collect_files(child, relative_path)
 
-            annotate(tree)
+            collect_files(tree)
+            if to_probe:
+                statuses = _probe_skill_file_preview_statuses(
+                    self._local_skills_dir(effective_tenant_id),
+                    skill_name,
+                    [path for _, path in to_probe],
+                )
+                for (node, _), status in zip(to_probe, statuses):
+                    node["preview_status"] = status
             return tree
         except Exception as e:
             logger.error(f"Error getting skill file tree: {e}")

@@ -47,6 +47,7 @@ const_mock.DEPLOYMENT_VERSION = 'test_version'
 const_mock.APP_VERSION = 'v1.2.3'
 const_mock.ENABLE_AIDP_KNOWLEDGE = False
 const_mock.ENABLE_AGENT_WORKBENCH = False
+const_mock.ENABLE_INVITATION = True
 const_mock.HIDE_HOME_PAGE = False
 const_mock.NEXENT_AGENT_CORE = 'jiuwen'
 
@@ -138,8 +139,9 @@ class TestTenantConfigApp(unittest.TestCase):
         self.assertIn("enable_aidp_knowledge", data)
         self.assertIs(data["enable_agent_workbench"], False)
         self.assertIs(data["hide_home_page"], False)
+        self.assertIs(data["enable_invitation"], True)
         self.assertEqual(data["agent_core"], "jiuwen")
-        self.assertEqual(len(data.keys()), 7)
+        self.assertEqual(len(data.keys()), 8)
 
 
 if __name__ == '__main__':

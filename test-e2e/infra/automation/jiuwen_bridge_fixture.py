@@ -98,6 +98,16 @@ async def provider(scenario, protocol):
                 writer.write(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 await writer.drain()
                 return
+            if scenario.startswith("turn_metrics_") and first:
+                failure = json.dumps({
+                    "error": {"message": "Mock retry", "type": "server_error"},
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12,
+                              "prompt_tokens_details": {"cached_tokens": 0}},
+                }).encode()
+                writer.write(b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: "
+                             + str(len(failure)).encode() + b"\r\nConnection: close\r\n\r\n" + failure)
+                await writer.drain()
+                return
             if scenario == "auth":
                 payload = json.dumps({"error": {"message": "fixture authentication failure", "type": "auth"}}).encode()
                 writer.write(b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: "
@@ -107,7 +117,10 @@ async def provider(scenario, protocol):
             call = {"id": "provider-call-1", "type": "function", "function": {
                 "name": "add", "arguments": '{"a":2,"b":3}' if scenario != "bad_args" else '{"a":',
             }}
-            if scenario == "artifact":
+            if scenario.startswith("turn_metrics_"):
+                content = "<final_answer>done</final_answer>" if scenario.endswith("smolagents") else "done"
+                calls = []
+            elif scenario == "artifact":
                 content = (
                     '<final_answer>\n<skill_metadata>\n'
                     '{"name":"bridge-fixture","description":"Controlled Skill","tags":["fixture"]}'
@@ -185,11 +198,14 @@ async def provider(scenario, protocol):
                 finish = "mystery_control"
             if body.get("stream"):
                 writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+                usage = {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}
+                if scenario.startswith("turn_metrics_"):
+                    usage.update(prompt_cache_hit_tokens=2, prompt_cache_miss_tokens=1)
                 async def frame(delta, finish_reason=None):
                     value = {"id": "fixture-response", "object": "chat.completion.chunk", "model": body["model"],
                              "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}]}
-                    if scenario == "duplicate_usage" and finish_reason:
-                        value["usage"] = {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}
+                    if (scenario == "duplicate_usage" or scenario.startswith("turn_metrics_")) and finish_reason:
+                        value["usage"] = usage
                     writer.write(("data: " + json.dumps(value) + "\n\n").encode())
                     await writer.drain()
                 if calls:
@@ -225,8 +241,8 @@ async def provider(scenario, protocol):
                         return
                     await frame({"content": content[half:]})
                 await frame({}, finish)
-                if scenario == "duplicate_usage":
-                    value = {"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}
+                if scenario == "duplicate_usage" or scenario.startswith("turn_metrics_"):
+                    value = {"choices": [], "usage": usage}
                     writer.write(("data: " + json.dumps(value) + "\n\n").encode())
                 writer.write(b"data: [DONE]\n\n")
                 await writer.drain()

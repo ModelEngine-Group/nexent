@@ -1,0 +1,171 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Acknowledge a durable first turn before preparing its Agent and model."""
+
+import asyncio
+import json
+import logging
+import re
+from contextlib import aclosing
+
+from fastapi import HTTPException
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.responses import StreamingResponse
+
+from contracts.agent import AgentRequest
+from contracts.agentos import MAX_REQUEST_BYTES, AgentResume
+from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE, SAFE_AGENT_STREAM_ERROR_MESSAGE
+from infrastructure.agent_knowledge_scope import resolve_root_version
+from infrastructure.agent_output.agentos_events import present_public_resume
+from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
+from infrastructure.rdb.first_conversation_submission import (
+    enqueue_first_turn, fail_queued_turn, read_submission, take_queued_turns,
+)
+from infrastructure.rdb.workbench_skill_records import read_published_workbench_main
+from infrastructure.workbench_credentials import conversation_mount_scope, open_workbench_config
+from nexent.core.concurrency import run_blocking
+from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
+from runtime.agentos.conversation_ingress import admit_staged_conversation, project_conversation, sign_outputs
+from runtime.agentos.conversation_preparation import _stage_claimed
+from runtime.agentos.conversation_title import generate_first_title
+from runtime.agentos.resume import resume_run
+from contracts.constants.environment import NEXENT_AGENT_CORE
+
+logger = logging.getLogger(__name__)
+FIRST_KEY = re.compile(r"first-[0-9a-f]{32}")
+QUEUE_POLL_SECONDS = 0.5
+_title_tasks: set[asyncio.Task[None]] = set()
+
+
+def is_first_key(value):
+    return bool(value and FIRST_KEY.fullmatch(value))
+
+
+async def _io(name, fn, *args):
+    return await run_blocking(name, fn, *args, lane="control-io", owner="runtime")
+
+
+def _first_agent_id(request, actor):
+    if request.entrypoint == "workbench":
+        root = read_published_workbench_main()
+        if root is None:
+            raise HTTPException(status_code=404, detail={"code": "WORKBENCH_MAIN_UNAVAILABLE"})
+        return root["agent_id"]
+    if not request.agent_id:
+        raise HTTPException(status_code=422, detail={"code": "AGENTOS_INVALID_REQUEST"})
+    resolve_root_version(request.agent_id, actor.tenant_id, request.version_no, is_debug=False)
+    return request.agent_id
+
+
+async def first_submission_status(actor, key):
+    try:
+        receipt = await _io("first-conversation-status", read_submission, actor, key)
+    except AdmissionScopeError:
+        receipt = None
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail={"code": "AGENTOS_ADMISSION_UNAVAILABLE"}) from exc
+    if receipt is None:
+        raise HTTPException(status_code=404, detail={"code": "AGENTOS_SUBMISSION_NOT_FOUND"})
+    return receipt
+
+
+def _sse(kind, content, *, code=None):
+    frame = {"type": kind, "content": content}
+    if code is not None:
+        frame["code"] = code
+    return f"data: {json.dumps(frame, ensure_ascii=False)}\n\n"
+
+
+async def _first_events(receipt, actor, key):
+    conversation_id = receipt["conversation_id"]
+    yield _sse("conversation_created", {"conversation_id": conversation_id, "title_managed": True})
+    try:
+        while receipt["status"] == "queued":
+            await asyncio.sleep(QUEUE_POLL_SECONDS)
+            receipt = await first_submission_status(actor, key)
+        if receipt["status"] == "stopped":
+            yield 'event: stream_status\ndata: {"status":"stopped"}\n\n'
+            return
+        if receipt["status"] != "admitted":
+            yield _sse("error", SAFE_AGENT_STREAM_ERROR_MESSAGE, code=receipt.get("error_code"))
+            return
+        cursor = AgentResume(conversation_id=conversation_id, run_id=receipt["run_id"])
+        upstream = await resume_run(cursor, actor)
+
+        async def project():
+            return await project_conversation(cursor, actor)
+
+        response = present_public_resume(
+            upstream, cursor, actor.user_id, on_terminal=project, sign_outputs=sign_outputs,
+            agent_core=NEXENT_AGENT_CORE, opening_events=receipt.get("opening_events", ()),
+        )
+        if response.status_code != 200:
+            yield _sse("error", SAFE_AGENT_STREAM_ERROR_MESSAGE)
+            return
+        async with aclosing(response.body_iterator) as frames:
+            async for frame in frames:
+                yield frame
+    except (HTTPException, RuntimeError, SQLAlchemyError):
+        logger.warning("Could not attach first conversation stream conversation_id=%s", conversation_id)
+        yield _sse("error", SAFE_AGENT_STREAM_ERROR_MESSAGE)
+
+
+async def open_first_conversation(payload, request, actor):
+    if request.conversation_id is not None or request.clarification_response is not None or request.entrypoint == "automation":
+        raise HTTPException(status_code=422, detail={"code": "AGENTOS_INVALID_FIRST_TURN"})
+    if len(payload.model_dump_json().encode()) > MAX_REQUEST_BYTES:
+        raise HTTPException(status_code=413, detail={"code": "AGENTOS_REQUEST_TOO_LARGE"})
+    try:
+        agent_id = await _io("first-conversation-agent", _first_agent_id, request, actor)
+        title = DEFAULT_EN_TITLE if payload.language == "en" else DEFAULT_ZH_TITLE
+        receipt, question = await _io(
+            "first-conversation-enqueue", enqueue_first_turn, payload, request, actor, agent_id, title,
+        )
+    except AdmissionScopeError as exc:
+        raise HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"}) from exc
+    except AdmissionRequestConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "AGENTOS_IDEMPOTENCY_CONFLICT"}) from exc
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail={"code": "AGENTOS_ADMISSION_UNAVAILABLE"}) from exc
+    if question and question.strip():
+        # The title belongs to the conversation, even if the browser closes its stream.
+        task = asyncio.create_task(generate_first_title(receipt["conversation_id"], question, payload.language, actor))
+        _title_tasks.add(task)
+        task.add_done_callback(_title_tasks.discard)
+    headers = {
+        "conversation_id": str(receipt["conversation_id"]), "run_id": receipt["run_id"],
+        "X-AgentOS-Run-ID": receipt["run_id"], "Cache-Control": "no-store", "X-Accel-Buffering": "no",
+        "X-Conversation-Title-Managed": "true",
+    }
+    if receipt["user_message_id"] is not None:
+        headers.update({"X-User-Message-Id": str(receipt["user_message_id"]), "X-User-Message-Index": "0"})
+    return StreamingResponse(_first_events(receipt, actor, payload.idempotency_key),
+                             media_type="text/event-stream", headers=headers)
+
+
+async def _prepare_job(job):
+    try:
+        queued_request = job.payload.request
+        if queued_request.get("workbench") is not None:
+            scope = conversation_mount_scope(job.actor.user_id, job.reference.conversation_id)
+            queued_request = {**queued_request, "workbench": open_workbench_config(queued_request["workbench"], scope)}
+        request = AgentRequest.model_validate(queued_request)
+        prepared = await _stage_claimed(job.payload, request, job.actor, first_job=job)
+        await admit_staged_conversation(prepared, job.actor)
+    except Exception as exc:
+        error_code = "model_capacity_not_configured" if isinstance(exc, ProviderCapabilityUnknown) else None
+        if isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
+            if exc.detail.get("code") == "model_capacity_not_configured":
+                error_code = "model_capacity_not_configured"
+        logger.warning("First conversation preparation failed run_id=%s error=%s status=%s",
+                       job.reference.run_id, type(exc).__name__, getattr(exc, "status_code", None))
+        await _io("first-conversation-failure", fail_queued_turn, job, error_code)
+
+
+async def recover_first_turns():
+    while True:
+        try:
+            jobs = await _io("first-conversation-claim", take_queued_turns, 4)
+            await asyncio.gather(*(_prepare_job(job) for job in jobs))
+        except Exception as exc:
+            logger.warning("Could not recover first conversation turns error=%s", type(exc).__name__)
+        await asyncio.sleep(QUEUE_POLL_SECONDS)
