@@ -66,6 +66,12 @@ export interface AgentListRequest {
   descending: boolean;
 }
 
+export interface AgentMonitoringStatus {
+  agent_id: number;
+  enabled: boolean;
+  is_available: boolean | null;
+}
+
 export interface AgentMonitoringRow {
   tenant_id: string;
   agent_id: number;

@@ -7586,6 +7586,7 @@
   "ops.monitoring.agent.details.status": "状态",
   "ops.monitoring.agent.details.statusUnpublished": "未发布",
   "ops.monitoring.agent.details.statusDeleted": "已删除",
+  "ops.monitoring.agent.details.statusDisabled": "已禁用",
   "ops.monitoring.agent.details.statusMissing": "暂无智能体状态",
   "ops.monitoring.agent.details.duration": "平均执行耗时（ms）",
   "ops.monitoring.agent.details.firstToken": "平均首 Token 耗时（ms）",

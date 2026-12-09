@@ -1,13 +1,20 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, renderHook, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentMonitoringDetails } from "@/app/ops/dashboard/AgentMonitoringDetails";
-import { fetchAgentList } from "@/services/agentConfigService";
-import { getAgentMonitoringList } from "@/services/agentMonitoringService";
+import {
+  agentMonitoringStatusKey,
+  useAgentMonitoring,
+} from "@/app/ops/dashboard/useAgentMonitoring";
+import {
+  getAgentMonitoringList,
+  getAgentMonitoringStatuses,
+} from "@/services/agentMonitoringService";
 import type { AgentMonitoringRow } from "@/types/agentMonitoring";
 
 vi.mock("react-i18next", () => ({
@@ -15,13 +22,13 @@ vi.mock("react-i18next", () => ({
 }));
 vi.mock("@/services/agentMonitoringService", () => ({
   getAgentMonitoringList: vi.fn(),
-}));
-vi.mock("@/services/agentConfigService", () => ({
-  fetchAgentList: vi.fn(),
+  getAgentMonitoringStatuses: vi.fn(),
+  getAgentMonitoringSummary: vi.fn(),
+  getAgentMonitoringTrends: vi.fn(),
 }));
 
 const listApi = vi.mocked(getAgentMonitoringList);
-const resourceListApi = vi.mocked(fetchAgentList);
+const resourceListApi = vi.mocked(getAgentMonitoringStatuses);
 
 const selection = {
   tenantId: "tenant",
@@ -50,11 +57,8 @@ function row(overrides: Partial<AgentMonitoringRow>): AgentMonitoringRow {
 }
 
 function wrapper({ children }: { children: ReactNode }) {
-  return (
-    <QueryClientProvider client={new QueryClient()}>
-      {children}
-    </QueryClientProvider>
-  );
+  const [client] = useState(() => new QueryClient());
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
 beforeEach(() => {
@@ -62,6 +66,26 @@ beforeEach(() => {
 });
 
 describe("agent monitoring deleted-agent display", () => {
+  it("invalidates cached tenant statuses on manual refresh", async () => {
+    const client = new QueryClient();
+    const key = [
+      ...agentMonitoringStatusKey("user", "tenant"),
+      "target-tenant",
+    ];
+    client.setQueryData(key, []);
+    const { result } = renderHook(
+      () => useAgentMonitoring("user", "tenant", null),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      }
+    );
+
+    await result.current.refresh();
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
   it("keeps a deleted agent's name and appends the deleted suffix", async () => {
     listApi.mockResolvedValue({
       data: {
@@ -104,15 +128,12 @@ describe("agent monitoring deleted-agent display", () => {
   it("reuses availability per tenant and keeps unknown statuses blank", async () => {
     resourceListApi.mockImplementation(async (tenantId) => {
       if (tenantId === "unavailable-lookup") {
-        return { success: false, data: [], message: "Unavailable" };
+        throw new Error("Unavailable");
       }
-      return {
-        success: true,
-        data: [
-          { id: "9", is_published: true, is_available: tenantId === "tenant" },
-        ] as never,
-        message: "",
-      };
+      return [
+        { agent_id: 9, enabled: true, is_available: tenantId === "tenant" },
+        { agent_id: 13, enabled: false, is_available: null },
+      ];
     });
     listApi.mockResolvedValue({
       data: {
@@ -130,6 +151,12 @@ describe("agent monitoring deleted-agent display", () => {
             current_version_no: null,
           }),
           row({ agent_id: 11, display_name: "Historical Agent" }),
+          row({
+            agent_id: 13,
+            display_name: "Disabled Agent",
+            is_current: true,
+            current_version_no: 3,
+          }),
           row({
             agent_id: 12,
             display_name: "Agent without version metadata",
@@ -150,8 +177,8 @@ describe("agent monitoring deleted-agent display", () => {
             current_version_no: 2,
           }),
         ],
-        total: 6,
-        current_agent_count: 5,
+        total: 7,
+        current_agent_count: 6,
       },
       coverage_state: "covered",
       data_as_of: null,
@@ -163,9 +190,14 @@ describe("agent monitoring deleted-agent display", () => {
       },
     } as never);
 
-    render(
+    const detailsFor = (startDate: string) => (
       <AgentMonitoringDetails
-        queryKey={["agentMonitoring", "user", "tenant", selection] as never}
+        queryKey={[
+          "agentMonitoring",
+          "user",
+          "tenant",
+          { ...selection, startDate },
+        ]}
         scopeLoading={false}
         hasRange
         selectedResource=""
@@ -173,9 +205,9 @@ describe("agent monitoring deleted-agent display", () => {
         canReadInventory
         canViewStatistics={() => false}
         onViewStatistics={vi.fn()}
-      />,
-      { wrapper }
+      />
     );
+    const { rerender } = render(detailsFor(selection.startDate), { wrapper });
 
     const cell = await screen.findByText("Live Agent");
     expect(cell).not.toHaveTextContent("common.deletedAgentSuffix");
@@ -189,7 +221,20 @@ describe("agent monitoring deleted-agent display", () => {
       screen.getByText("ops.monitoring.agent.details.statusUnpublished")
     ).toBeInTheDocument();
     expect(
+      screen.getByText("ops.monitoring.agent.details.statusDisabled")
+    ).toBeInTheDocument();
+    expect(
       screen.getAllByTitle("ops.monitoring.agent.details.statusMissing")
     ).toHaveLength(3);
+    // An unsuccessful status request has no reusable result.
+    const callsToTenant = () =>
+      resourceListApi.mock.calls.filter(([tenantId]) => tenantId === "tenant");
+    expect(callsToTenant()).toHaveLength(1);
+    rerender(detailsFor("2026-11-16"));
+    await waitFor(() => expect(listApi).toHaveBeenCalledTimes(2));
+    expect(
+      await screen.findByText("mcpConfig.status.available")
+    ).toBeInTheDocument();
+    expect(callsToTenant()).toHaveLength(1);
   });
 });

@@ -18,6 +18,7 @@ from management.db.a2a import repository as a2a_repository
 from management.db.agent.repository import (
     is_system_agent,
     query_agent_info_by_ids,
+    query_agent_list_candidates_by_tenant_id,
     query_all_agent_info_by_tenant_id,
     query_published_discovery_candidates,
 )
@@ -414,6 +415,27 @@ def get_version_detail_impl(
         email_fields={"author_cas_username": "author"},
     )
 
+    return result
+
+
+def list_agent_monitoring_statuses(tenant_id: str) -> list[dict]:
+    """Return status for an authorized tenant without exposing snapshot contents."""
+    agents = query_agent_list_candidates_by_tenant_id(tenant_id, include_disabled=True)
+    versions = {
+        agent["agent_id"]: agent["current_version_no"]
+        for agent in agents
+        if agent["enabled"] and agent["current_version_no"] is not None
+    }
+    snapshots = query_agent_snapshots(versions, tenant_id, include_shared=False)
+    result = []
+    for agent in agents:
+        agent_id = agent["agent_id"]
+        snapshot = snapshots.get(agent_id)
+        available = (
+            _check_version_snapshot_availability(agent_id, tenant_id, snapshot[0], snapshot[1])[0]
+            if snapshot is not None else None
+        )
+        result.append({"agent_id": agent_id, "enabled": agent["enabled"], "is_available": available})
     return result
 
 

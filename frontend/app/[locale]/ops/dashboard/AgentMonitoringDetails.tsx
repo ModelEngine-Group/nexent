@@ -1,15 +1,23 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  queryOptions,
+  useQueries,
+  useQuery,
+} from "@tanstack/react-query";
 import { Alert, Button, Empty, Pagination, Table, Tooltip } from "antd";
 import type { TableProps } from "antd";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { fetchAgentList } from "@/services/agentConfigService";
-import { getAgentMonitoringList } from "@/services/agentMonitoringService";
+import {
+  getAgentMonitoringList,
+  getAgentMonitoringStatuses,
+} from "@/services/agentMonitoringService";
 import type {
   AgentListRequest,
   AgentListSort,
   AgentMonitoringRow,
+  AgentMonitoringStatus,
 } from "@/types/agentMonitoring";
 import type { OperationsResource } from "@/types/operations";
 import { getAgentSuccessRate } from "./agentMonitoringValues";
@@ -18,7 +26,10 @@ import {
   formatMonitoringTableRate,
   MonitoringTokenCell,
 } from "./components/shared/monitoringTableValues";
-import type { useAgentMonitoring } from "./useAgentMonitoring";
+import {
+  agentMonitoringStatusKey,
+  type useAgentMonitoring,
+} from "./useAgentMonitoring";
 import { resourceKey } from "./useMonitoringDirectories";
 import { MonitoringColumnSearch } from "./components/shared/MonitoringColumnSearch";
 import styles from "./agentMonitoring.module.css";
@@ -73,42 +84,30 @@ export function AgentMonitoringDetails({
     ? Array.from(
         new Set(
           response?.data.items
-            .filter(
-              (row) =>
-                row.is_current &&
-                !row.agent_deleted &&
-                row.current_version_no != null
-            )
+            .filter((row) => row.is_current && !row.agent_deleted)
             .map((row) => row.tenant_id)
         )
       )
     : [];
   const availabilityQueries = useQueries({
-    queries: statusTenants.map((tenantId) => ({
-      queryKey: [...queryKey, "availability", tenantId],
-      queryFn: async () => {
-        const result = await fetchAgentList(tenantId);
-        if (!result.success) throw new Error(result.message);
-        return result.data;
-      },
-      staleTime: 60_000,
-      retry: false,
-    })),
+    queries: statusTenants.map((tenantId) =>
+      queryOptions({
+        queryKey: [
+          ...agentMonitoringStatusKey(queryKey[1], queryKey[2]),
+          tenantId,
+        ],
+        queryFn: ({ signal }) => getAgentMonitoringStatuses(tenantId, signal),
+        staleTime: Infinity,
+        retry: false,
+      })
+    ),
   });
-  const availabilityByAgent = new Map<string, boolean>();
+  const statusByAgent = new Map<string, AgentMonitoringStatus>();
   statusTenants.forEach((tenantId, index) => {
     const lookup = availabilityQueries[index];
     if (!lookup.isSuccess) return;
     for (const agent of lookup.data) {
-      if (
-        agent.is_published === true &&
-        typeof agent.is_available === "boolean"
-      ) {
-        availabilityByAgent.set(
-          resourceKey(tenantId, agent.id),
-          agent.is_available
-        );
-      }
+      statusByAgent.set(resourceKey(tenantId, agent.agent_id), agent);
     }
   });
   const total = response?.data.total;
@@ -199,14 +198,18 @@ export function AgentMonitoringDetails({
       key: "status",
       render: (_, row) => {
         if (row.agent_deleted) return label("statusDeleted");
-        if (!row.is_current || row.current_version_no === undefined) {
+        if (!row.is_current)
+          return <span title={label("statusMissing")}>—</span>;
+        const status = statusByAgent.get(
+          resourceKey(row.tenant_id, row.agent_id)
+        );
+        if (status?.enabled === false) return label("statusDisabled");
+        if (row.current_version_no === undefined) {
           return <span title={label("statusMissing")}>—</span>;
         }
         if (row.current_version_no === null) return label("statusUnpublished");
-        const available = availabilityByAgent.get(
-          resourceKey(row.tenant_id, String(row.agent_id))
-        );
-        if (available === undefined) {
+        const available = status?.is_available;
+        if (available == null) {
           return <span title={label("statusMissing")}>—</span>;
         }
         return t(
