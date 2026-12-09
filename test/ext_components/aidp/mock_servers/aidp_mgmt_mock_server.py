@@ -1655,6 +1655,39 @@ def _public_kb_detail(kb: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
+_LIST_KB_FIELDS = (
+    "kds_id",
+    "kds_name",
+    "description",
+    "create_time",
+    "kms_config_str",
+    "is_private",
+    "state",
+    "similarity",
+    "topk",
+    "vlm_model",
+    "role",
+    "is_exist_graph",
+    "graph_config",
+    "chunk_mode",
+)
+
+
+def _public_kb_list_item(kb: Dict[str, Any]) -> Dict[str, Any]:
+    """Mirror the live AIDP catalog item, not the mock's internal record.
+
+    The live list response exposes ``vlm_model`` at the top level and keeps
+    ``caption_enable`` inside ``kms_config_str``; it does not expose the
+    mock-only top-level ``caption_enable`` or internal audit fields.
+    """
+    detail = _public_kb_detail(kb)
+    item = {key: detail.get(key) for key in _LIST_KB_FIELDS}
+    item["is_private"] = kb.get("is_private", 0)
+    item["topk"] = kb.get("topk", 10)
+    item["chunk_mode"] = kb.get("chunk_mode", 0)
+    return item
+
+
 def _same_file_uuid(left: Any, right: Any) -> bool:
     """Compare uuids across the two shapes AIDP deployments report."""
     return _uuid_hex(left) == _uuid_hex(right)
@@ -2330,10 +2363,10 @@ def list_knowledge_bases(
     start = (page - 1) * page_size
     end = start + page_size
     # Match AIDP's catalog response: file counts come from the dedicated
-    # KnowledgeFiles/Count endpoint, not from each KB row.
+    # KnowledgeFiles/Count endpoint, and configuration fields stay inside
+    # kms_config_str. ``vlm_model`` remains a top-level catalog field.
     items = [
-        {key: value for key, value in kb.items() if key != "document_count"}
-        for kb in all_items[start:end]
+        _public_kb_list_item(kb) for kb in all_items[start:end]
     ]
 
     next_link = None
