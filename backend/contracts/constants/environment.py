@@ -494,9 +494,7 @@ KUBERNETES_NAMESPACE = os.getenv('KUBERNETES_NAMESPACE', 'nexent')
 _northbound_external_url = os.getenv('NORTHBOUND_EXTERNAL_URL')
 CONFIGURED_NORTHBOUND_EXTERNAL_URL = (_northbound_external_url or '').strip().rstrip('/')
 # File links retain their existing local default and support an explicitly empty base.
-NORTHBOUND_EXTERNAL_URL = (
-    'http://localhost:5013/api' if _northbound_external_url is None else _northbound_external_url.rstrip('/')
-)
+NORTHBOUND_EXTERNAL_URL = 'http://localhost:5013/api' if _northbound_external_url is None else _northbound_external_url.rstrip('/')
 APP_VERSION = _resolve_app_version(version_file=os.getenv("APP_VERSION_FILE"))
 
 # =============================================================================
