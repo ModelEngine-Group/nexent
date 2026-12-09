@@ -42,13 +42,16 @@ def build_expected_skill_files(directory, package, skill_name):
             raise ValueError
         with ZipFile(archive) as bundle:
             for entry in bundle.infolist():
-                parts = entry.filename.rstrip("/").split("/")
-                if parts == [package] and entry.is_dir():
+                # The legacy installer normalized Windows ZIP paths before saving the files.
+                member = entry.orig_filename.replace("\\", "/")
+                directory_entry = member.endswith("/")
+                parts = member.rstrip("/").split("/")
+                if parts == [package] and directory_entry:
                     continue
                 if len(parts) < 2 or parts[0] != package or S_ISLNK(entry.external_attr >> 16):
                     raise ValueError
                 relative = "/".join(skill_path_segment(part) for part in parts[1:])
-                if entry.is_dir():
+                if directory_entry:
                     continue
                 if relative.casefold() in names or len(files) >= MAX_SKILL_FILES or entry.file_size > remaining:
                     raise ValueError

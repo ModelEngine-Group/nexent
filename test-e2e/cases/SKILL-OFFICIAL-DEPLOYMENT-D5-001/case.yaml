@@ -1,0 +1,58 @@
+schema_version: '1.0'
+stage: D5
+module: V5-BASELINE
+case:
+  case_id: SKILL-OFFICIAL-DEPLOYMENT-D5-001
+  feature_id: F-072
+  requirement_ids: [OFFICIAL-SKILL-TOOL-BINDING-20261208]
+  business_rule_ids: [F-072-RULE-06, F-072-RULE-07]
+  title: Upgrade and roll back the Management and Runtime images with existing Skill drafts
+  type: DEPLOYMENT
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify the operator workflow against locally built release images and an isolated database initialized by the baseline release.
+  preconditions:
+    - Locally available baseline and candidate Management and Runtime images declare Git revisions present in the checkout.
+    - Locally available PostgreSQL and Redis images and a Docker daemon that can create an internal fixture network.
+  test_data:
+    profile: isolated-release-image-upgrade
+  steps:
+    - order: 1
+      action: Initialize PostgreSQL using the baseline SQL mount and start both baseline services. Install the historical bundle before its tenant Tool is available, then create draft, published and unrelated tenant fixture records.
+      expected: Both services become ready and the historical Skill has no Tool relation. The baseline Runtime resolver finds no Tavily Tool for the draft. The database has no shared configuration columns.
+    - order: 2
+      action: Apply the candidate deployment SQL and start both candidate services. Review provenance against the candidate and then the historical bundle, approve the exact matching Skill, and attempt migration with shared writes disabled.
+      expected: The additive migration is applied exactly once. Only the historical bundle matches. The reviewed Skill gets one tenant Tool relation and the out-of-scope draft stays unchanged.
+    - order: 3
+      action: Enable the pilot tenant and package, migrate the draft twice, and edit the paired Tool through the Management image.
+      expected: One explicit binding is created, the second apply makes no changes, and the Runtime resolver picks up the authoritative Management edit.
+    - order: 4
+      action: Close the rollout, apply the compatibility rollback, and restart both baseline services with the same database and Skill store.
+      expected: Both baseline services become ready and read the latest compatible values. Published and unrelated tenant rows are unchanged and credentials stay out of the legacy Skill configuration and operator output.
+  expected_results:
+    - SQL deployment readiness succeeds on baseline, candidate and restored baseline images while the upgrade ledger retains the applied migration.
+    - Provenance and draft changes apply only to the reviewed installation in the pilot tenant and preserve user edits during compatibility rollback.
+  forbidden_side_effects:
+    - No network traffic outside the fixture network, credential values in operator output, writes to the published version or other tenant, or leftover owned Docker resources.
+  risk_type: DEPLOYMENT
+  risk: Deployment order or historical data prevents safe image rollback or exposes a stored credential.
+  condition:
+    - Baseline and candidate images run on the same isolated database with release-specific SQL and official package mounts.
+  metrics:
+    - Image revisions, readiness, actual migration ledger, row snapshots, sanitized CLI statuses and cleanup.
+  thresholds:
+    - Both services ready in each phase, exactly one scoped Tool binding, and zero repeat writes or credential disclosures.
+  recovery_expectations:
+    - Rollout closure allows draft compatibility recovery before restoring the baseline services.
+  acceptance:
+    - id: AC-IMAGE-UPGRADE
+      description: Baseline databases and historical package files can be upgraded without rebuilding the deployment data.
+      steps: [1, 2]
+      expected_results: [1]
+      forbidden_side_effects: [1]
+    - id: AC-IMAGE-ROLLBACK
+      description: The gated pilot migration preserves neighboring rows and compatibility rollback restores the latest safe values for baseline images.
+      steps: [3, 4]
+      expected_results: [2]
+      forbidden_side_effects: [1]
