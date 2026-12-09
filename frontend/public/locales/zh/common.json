@@ -3030,7 +3030,6 @@
   "tenantResources.groups.members": "组成员",
   "tenantResources.groups.name": "用户组名称",
   "tenantResources.groups.noGroups": "暂无用户组",
-  "tenantResources.groups.noMembers": "该组暂无成员",
   "tenantResources.groups.required": "请选择用户组或创建一个新的",
   "tenantResources.groups.selectGroup": "选择用户组",
   "tenantResources.groups.selectUsers": "选择用户",
@@ -5258,7 +5257,6 @@
   "tenantResources.groups.removeMember": "移除",
   "tenantResources.groups.removeMemberConfirm": "确定移除成员「{{name}}」？",
   "tenantResources.groups.memberName": "姓名",
-  "tenantResources.groups.memberNote": "只列出直接加入「{{name}}」的用户。加入下级用户组的用户不在这里显示。",
   "tenantResources.groups.parentGroup": "上级用户组",
   "tenantResources.groups.parentHint": "不选上级用户组，就是顶级用户组。最多 5 级。",
   "tenantResources.groups.selectParent": "选择上级用户组",
@@ -7743,11 +7741,8 @@
   "memory.manager.tenantMemoryLoadError": "无法加载租户记忆设置。",
   "tenantResources.tabs.memory": "记忆设置",
   "tenantResources.groups.memberBatchMode": "批量移除",
-  "tenantResources.groups.scopeDirect": "直接成员 {{count}}",
-  "tenantResources.groups.scopeSubtree": "含下级 {{count}}",
   "tenantResources.groups.memberGroups": "所属用户组",
   "tenantResources.groups.noSubtreeMembers": "本组及下级用户组都没有成员",
-  "tenantResources.groups.subtreeNote": "列出「{{name}}」及其下级共 {{groups}} 个用户组的成员，同一个人只显示一行。",
-  "tenantResources.groups.subtreePartialFailed": "部分下级用户组的成员没能加载，列表可能不完整。",
-  "tenantResources.groups.scopeSubtreePlain": "含下级"
+  "tenantResources.groups.subtreeNote": "共 {{count}} 人，来自「{{name}}」及其下级 {{groups}} 个用户组，同一个人只显示一行；只有直接加入本组的成员可以移除。",
+  "tenantResources.groups.subtreePartialFailed": "部分下级用户组的成员没能加载，列表可能不完整。"
 }
