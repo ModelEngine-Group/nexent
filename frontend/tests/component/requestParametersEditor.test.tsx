@@ -27,12 +27,14 @@ function Harness({
   );
 }
 
-it("preserves typed false, zero, null, objects and arrays without a JSON text field", () => {
+it("edits numbers, booleans and JSON using one text field per value", () => {
   const changed = vi.fn();
   const initial = [
     { path: "/flag", value: false },
     { path: "/count", value: 0 },
     { path: "/empty", value: null },
+    { path: "/text", value: "false" },
+    { path: "/list", value: ["one", false, null] },
     {
       path: "/options",
       value: { nested: { size: 3 }, tags: ["one", false, null] },
@@ -40,23 +42,28 @@ it("preserves typed false, zero, null, objects and arrays without a JSON text fi
   ];
   render(<Harness initial={initial} changed={changed} />);
   expect(
-    screen.queryByRole("textbox", { name: "modelProfile.extraParameters" })
-  ).not.toBeInTheDocument();
+    screen.getAllByRole("textbox", { name: /^modelProfile\.parameterValue / })
+  ).toHaveLength(initial.length);
   fireEvent.change(
-    screen.getAllByRole("textbox", { name: "modelProfile.parameterName 1" })[0],
+    screen.getByRole("textbox", { name: "modelProfile.parameterName 1" }),
     { target: { value: "renamed" } }
   );
   expect(JSON.parse(changed.mock.calls.at(-1)![0])).toEqual([
     { path: "/renamed", value: false },
     ...initial.slice(1),
   ]);
-  fireEvent.change(
-    screen.getByRole("spinbutton", { name: "modelProfile.parameterValue 1" }),
-    { target: { value: "0" } }
-  );
-  expect(JSON.parse(changed.mock.calls.at(-1)![0])[3].value.nested.size).toBe(
-    0
-  );
+  const object = screen.getByRole("textbox", {
+    name: "modelProfile.parameterValue 6",
+  });
+  fireEvent.change(object, { target: { value: '{"nested":{"size":1e999}}' } });
+  expect(object).toHaveAttribute("aria-invalid", "true");
+  expect(changed).toHaveBeenCalledTimes(1);
+  fireEvent.change(object, { target: { value: '{"nested":{"size":0}}' } });
+  expect(JSON.parse(changed.mock.calls.at(-1)![0])).toEqual([
+    { path: "/renamed", value: false },
+    ...initial.slice(1, 5),
+    { path: "/options", value: { nested: { size: 0 } } },
+  ]);
 });
 
 it("retains incomplete and duplicate rows for correction and deletes only the selected row", () => {
