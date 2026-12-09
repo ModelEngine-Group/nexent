@@ -202,9 +202,30 @@ export function isAnonymousConversationSharePath(pathname: string): boolean {
   return pathname.startsWith("/share/");
 }
 
-export function buildNorthboundRunUrl(northboundBaseUrl?: string): string {
-  const baseUrl = northboundBaseUrl?.trim().replace(/\/+$/, "");
-  return `${baseUrl || "http://localhost:5013/api"}/nb/v1/chat/run`;
+function webNorthboundBase(origin: string, basePath: string): string {
+  return `${origin}${basePath}/api/nb`;
+}
+
+export function buildNorthboundRunUrl(
+  origin: string,
+  basePath = BASE_PATH
+): string {
+  return `${webNorthboundBase(origin, basePath)}/v1/chat/run`;
+}
+
+export function buildA2AUrls(
+  origin: string,
+  endpointId: string,
+  basePath = BASE_PATH
+) {
+  const agent = `${webNorthboundBase(origin, basePath)}/a2a/${encodeURIComponent(endpointId)}`;
+  return {
+    agentCard: `${agent}/.well-known/agent-card.json`,
+    send: `${agent}/message:send`,
+    stream: `${agent}/message:stream`,
+    task: `${agent}/tasks/{task_id}`,
+    rpc: `${agent}/v1`,
+  };
 }
 
 export function buildUserApiKeyPath(locale: string): string {

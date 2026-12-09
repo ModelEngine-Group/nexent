@@ -54,13 +54,9 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 
 > 完整的接口定义、请求/响应示例、错误码说明，请参阅 [调用 Agent 北向 API](./northbound-api)。
 
-### 本地开发注意事项
+### 复制调用地址
 
-| 部署方式 | 路径前缀 |
-|----------|----------|
-| Docker 部署 | 替换为 `http://localhost:5013/api/nb/v1` |
-| Kubernetes 部署 | 替换为 `http://localhost:30013/api/nb/v1` |
-| 生产环境 | 替换为实际服务器域名或公网 IP |
+在智能体发布页或「我的智能体 → 调用与分享」复制 cURL 示例。地址使用当前 Web 的协议、主机、端口和部署前缀。例如从 `https://portal.example/nexent/zh/` 打开页面时，调用地址为 `https://portal.example/nexent/api/nb/v1/chat/run`。
 
 ## 🌐 方式二：发布为 A2A Agent
 
@@ -136,11 +132,7 @@ Content-Type: application/json
 }
 ```
 
-### 本地开发注意事项
-
-- **Docker 部署**：路径前缀 `/api/nb/a2a` 替换为 `http://localhost:5013/api/nb/a2a`
-- **Kubernetes 部署**：路径前缀 `/api/nb/a2a` 替换为 `http://localhost:30013/api/nb/a2a`
-- **生产环境**：替换为实际服务器域名或公网 IP 地址
+页面显示的 Agent Card、REST 和 JSON-RPC 地址可直接使用，均包含当前 Web 入口和部署前缀。
 
 ## 🔒 认证与安全
 

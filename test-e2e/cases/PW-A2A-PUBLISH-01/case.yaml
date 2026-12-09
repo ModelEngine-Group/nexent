@@ -31,8 +31,8 @@ case:
     expected: 返回本次动态 A2A endpoint_id 和 version_no
   - order: 4
     action: 读取该 Agent A2A 设置
-    expected: Registration matches the published version and the publication page shows its Agent Card URL, development
-      links and advertised REST/JSON-RPC interfaces.
+    expected: Registration matches the published version. The publication page shows complete Agent Card and supported
+      REST and JSON-RPC URLs using the current Web origin and deployment prefix.
   - order: 5
     action: 独立外部客户端实际发现卡片
     expected: 真实 Northbound 返回已发布 Agent Card

@@ -27,7 +27,6 @@ config:
   sseProxyTimeoutMs: "600000"
   shareBaseUrl: ""
   nextPublicShareBaseUrl: ""
-  northboundExternalUrl: ""
 
 services:
   web:

@@ -333,7 +333,7 @@ def test_public_configuration_and_atomic_branding(release):
     with client(release) as anonymous, browser_session(release, role="admin") as admin:
         config = anonymous.get("/api/frontend-config")
         require_status(config, 200, "Public deployment configuration")
-        assert config.json() == release["public_config"] and set(config.json()) <= {"shareBaseUrl", "northboundBaseUrl"}
+        assert config.json() == {"shareBaseUrl": release["public_config"]["shareBaseUrl"]}
         assert "no-store" in config.headers["cache-control"]
         initial = branding_snapshot(anonymous)
         initial_version = initial[0][0].strip('"')

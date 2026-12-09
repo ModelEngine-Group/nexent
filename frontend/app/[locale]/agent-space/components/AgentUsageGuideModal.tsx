@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, App, Button, Modal, Spin, Tabs, Typography } from "antd";
 import { Copy, ExternalLink } from "lucide-react";
@@ -19,8 +19,8 @@ import {
 } from "@/lib/agentUsageGuide";
 import { a2aClientService } from "@/services/a2aService";
 import { withBasePath } from "@/lib/basePath";
+import { copyToClipboard } from "@/lib/clipboard";
 import { fetchPublishedAgentList } from "@/services/agentConfigService";
-import { configService } from "@/services/configService";
 import type { Agent } from "@/types/agentConfig";
 import type { MyEditableAgentItem } from "@/types/agentRepository";
 
@@ -52,11 +52,6 @@ export function AgentUsageGuideModal({
     }
   }, [agentId, open]);
 
-  const frontendConfigQuery = useQuery({
-    queryKey: ["frontend-config"],
-    queryFn: () => configService.fetchRuntimeFrontendConfig(),
-    enabled: open && activeTab === "northbound",
-  });
   const a2aQuery = useQuery({
     queryKey: ["a2aServerSettings", agentId],
     queryFn: () => a2aClientService.getServerSettings(agentId!),
@@ -71,15 +66,11 @@ export function AgentUsageGuideModal({
     (candidate: Agent) => candidate.id === String(agentId)
   );
 
-  const shareUrl = useMemo(() => {
-    if (!open || !canOpen || agentId == null || typeof window === "undefined") {
-      return "";
-    }
-    return buildAgentShareUrl(window.location.origin, locale, agentId);
-  }, [agentId, canOpen, locale, open]);
-  const northboundUrl = buildNorthboundRunUrl(
-    frontendConfigQuery.data?.northboundBaseUrl
-  );
+  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  const shareUrl = open && canOpen && agentId != null && origin
+    ? buildAgentShareUrl(origin, locale, agentId)
+    : "";
+  const northboundUrl = buildNorthboundRunUrl(origin);
   const northboundCurl = buildNorthboundCurl(
     publishedAgent?.name?.trim() || agentName,
     northboundUrl
@@ -93,7 +84,7 @@ export function AgentUsageGuideModal({
   });
   const copy = async (value: string) => {
     try {
-      await navigator.clipboard.writeText(value);
+      await copyToClipboard(value);
       message.success(t("common.copied"));
     } catch {
       message.error(t("agentUsageGuide.copyFailed"));
@@ -180,10 +171,10 @@ export function AgentUsageGuideModal({
                     <li>{t("agentUsageGuide.northbound.stepCall")}</li>
                     <li>{t("agentUsageGuide.northbound.stepResult")}</li>
                   </ol>
-                  {frontendConfigQuery.isLoading ? (
+                  {publishedAgentsQuery.isLoading ? (
                     <Spin />
-                  ) : frontendConfigQuery.isError ? (
-                    <Button onClick={() => frontendConfigQuery.refetch()}>
+                  ) : publishedAgentsQuery.isError ? (
+                    <Button onClick={() => publishedAgentsQuery.refetch()}>
                       {t("common.retry")}
                     </Button>
                   ) : (

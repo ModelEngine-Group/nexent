@@ -66,7 +66,7 @@ EOF
 
 render_config() {
     local config=$1 runtime=$2 site=$3
-    local prefix listen_ssl='' tls_config='' proxy_timeout northbound_timeout northbound_url
+    local prefix listen_ssl='' tls_config='' proxy_timeout northbound_timeout
     prefix=$(trim "${NEXT_PUBLIC_BASE_PATH:-}")
     [[ $prefix != / ]] || prefix=''
     [[ -z $prefix || $prefix =~ ^(/[a-zA-Z0-9_~-]+)+$ ]] || fail 'Invalid NEXT_PUBLIC_BASE_PATH'
@@ -94,11 +94,8 @@ render_config() {
     sed "s|<base data-nexent-base href=\"\./\"|<base data-nexent-base href=\"$prefix/\"|" \
         "$site/index.html" > "$runtime/index.html"
 
-    northbound_url=$(trim "${NORTHBOUND_EXTERNAL_URL:-}")
-    while [[ $northbound_url == */ ]]; do northbound_url=${northbound_url%/}; done
-    jq -n --arg share_url "${SHARE_BASE_URL:-${NEXT_PUBLIC_SHARE_BASE_URL:-}}" --arg northbound_url "$northbound_url" \
-        '{shareBaseUrl: $share_url} + (if $northbound_url == "" then {} else {northboundBaseUrl: $northbound_url} end)' \
-        > "$runtime/frontend-config.tmp"
+    jq -n --arg share_url "${SHARE_BASE_URL:-${NEXT_PUBLIC_SHARE_BASE_URL:-}}" \
+        '{shareBaseUrl: $share_url}' > "$runtime/frontend-config.tmp"
     mv "$runtime/frontend-config.tmp" "$runtime/frontend-config.json"
 }
 

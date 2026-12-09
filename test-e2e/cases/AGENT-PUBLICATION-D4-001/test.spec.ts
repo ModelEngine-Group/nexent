@@ -109,7 +109,8 @@ journey("AGENT-PUBLICATION-D4-001", async (context) => {
           "open",
           "",
         );
-        await expect(publication.content.locator("pre")).toContainText("curl");
+        const runUrl = await page.evaluate(() => new URL("api/nb/v1/chat/run", document.baseURI).href);
+        await expect(publication.content.locator("pre")).toContainText(`curl -N -X POST '${runUrl}'`);
         return "same-route publication opens all sections and the curl example";
       },
       async () => {

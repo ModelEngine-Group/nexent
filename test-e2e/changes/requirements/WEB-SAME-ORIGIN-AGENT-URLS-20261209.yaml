@@ -1,0 +1,30 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-SAME-ORIGIN-AGENT-URLS-20261209
+  change_type: requirement
+  requirement_id: WEB-SAME-ORIGIN-AGENT-URLS-20261209
+  title: 从当前 Web 入口生成北向和 A2A 示例
+  description: 调用与分享及发布页根据浏览器协议、主机、端口和部署前缀生成完整调用地址。
+  feature_contract_changed: true
+  affected_features:
+    existing: [F-173]
+    added: []
+    modified: [AGENT-PUBLICATION, V5-PW-A2A-PUBLISH-01]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AGENT-PUBLICATION-D4-001, PW-A2A-PUBLISH-01, WEB-STATIC-ENTRY-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 地址生成、公开配置以及两个页面的展示和复制有独立的单元测试。
+    behaviors:
+    - 根路径、子路径、NodePort 及反向代理部署使用当前 Web 的公开地址。
+    - 北向 cURL、Agent Card 和已开启的协议使用对应的北向路由。
+    test_selectors:
+    - frontend/tests/agentUsageGuide.test.ts
+    - frontend/tests/component/agentUsageGuide.test.tsx
+    - frontend/tests/component/agentPublication.test.tsx
+    - frontend/tests/frontendConfig.test.ts
+  notes: D4 复用专用环境中创建、发布并回收测试智能体的流程，D3 检查启动时的公开配置。后端对外发布的 Agent Card 继续使用后端配置。

@@ -49,8 +49,6 @@ spec:
               value: {{ .Values.config.shareBaseUrl | quote }}
             - name: NEXT_PUBLIC_SHARE_BASE_URL
               value: {{ .Values.config.nextPublicShareBaseUrl | quote }}
-            - name: NORTHBOUND_EXTERNAL_URL
-              value: {{ .Values.config.northboundExternalUrl | quote }}
             {{- range list "LOG_ROTATION_INTERVAL" "LOG_MAX_BYTES" "LOG_BACKUP_COUNT" }}
             - name: {{ . }}
               valueFrom:

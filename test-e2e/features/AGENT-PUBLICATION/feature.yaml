@@ -11,7 +11,7 @@ feature:
   business_rules:
   - rule_id: AGENT-PUBLICATION-RULE-001
     description: Draft agents show an empty publication page; switching workflow tabs preserves editor state. Published
-      access sections and the request example start expanded.
+      access sections and the request example start expanded. The example uses the Web origin and deployment prefix.
   - rule_id: AGENT-PUBLICATION-RULE-002
     description: Preview opens the selected agent in normal chat and API key settings opens the user page, both
       in the current browser tab without running the agent or rotating keys.

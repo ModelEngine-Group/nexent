@@ -136,9 +136,7 @@ def test_public_json_escapes_values_and_contains_only_public_addresses(render, t
     assert json.loads(output.read_text()) == {"shareBaseUrl": share}
     render(SHARE_BASE_URL="explicit", NEXT_PUBLIC_SHARE_BASE_URL=share,
            NORTHBOUND_EXTERNAL_URL="  https://outside.example/api///  ", PRIVATE_TOKEN="test-only")
-    assert json.loads(output.read_text()) == {
-        "shareBaseUrl": "explicit", "northboundBaseUrl": "https://outside.example/api",
-    }
+    assert json.loads(output.read_text()) == {"shareBaseUrl": "explicit"}
 
 
 @pytest.mark.parametrize(("overrides", "interval", "size", "count"), [

@@ -54,13 +54,9 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 
 > For complete API definitions, request/response examples, and error codes, see [Northbound API](./northbound-api).
 
-### Local Development Notes
+### Copy the call URL
 
-| Deployment | Path Prefix |
-|------------|-------------|
-| Docker deployment | Replace with `http://localhost:5013/api/nb/v1` |
-| Kubernetes deployment | Replace with `http://localhost:30013/api/nb/v1` |
-| Production | Replace with actual server domain name or public IP |
+Copy the cURL example from the Agent publication page or the usage guide in My Agents. The URL uses the current Web protocol, host, port, and deployment prefix. For example, opening `https://portal.example/nexent/en/` gives `https://portal.example/nexent/api/nb/v1/chat/run`.
 
 ## Method 2: A2A Publishing
 
@@ -136,11 +132,7 @@ Content-Type: application/json
 }
 ```
 
-### Local Development Notes
-
-- **Docker deployment**: Replace path prefix `/api/nb/a2a` with `http://localhost:5013/api/nb/a2a`
-- **Kubernetes deployment**: Replace path prefix `/api/nb/a2a` with `http://localhost:30013/api/nb/a2a`
-- **Production**: Replace with actual server domain name or public IP address
+The Agent Card, REST, and JSON-RPC URLs shown in the UI include the current Web origin and deployment prefix and can be used directly.
 
 ## Authentication and Security
 

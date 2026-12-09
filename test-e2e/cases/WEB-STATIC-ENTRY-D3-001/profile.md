@@ -16,7 +16,7 @@ releases:
       - {route: agents/123, marker: "本次独有的 Agent 名称"}
       - {route: evaluation/456, marker: "本次评估详情可见的标识"}
       - {route: share/case-generated-id, marker: "本次分享中可见的消息"}
-    public_config: {shareBaseUrl: "", northboundBaseUrl: "本次公开北向地址"}
+    public_config: {shareBaseUrl: ""}
     model_control: http://127.0.0.1:8090
     voice_provider: ws://voice-fixture.test:8091
     s3_origin: http://case-minio.test:9000

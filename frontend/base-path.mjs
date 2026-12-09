@@ -28,20 +28,11 @@ export const BASE_PATH = normalizeBasePath(
   browserBasePath ?? process.env.NEXT_PUBLIC_BASE_PATH ?? "/"
 );
 
-function trimTrailingSlashes(value) {
-  return value.trim().replace(/\/+$/, "");
-}
-
 export function buildPublicFrontendConfig(environment) {
-  const config = {
+  return {
     shareBaseUrl:
       environment.SHARE_BASE_URL ||
       environment.NEXT_PUBLIC_SHARE_BASE_URL ||
       "",
   };
-  const northboundBaseUrl = environment.NORTHBOUND_EXTERNAL_URL;
-  if (northboundBaseUrl?.trim()) {
-    config.northboundBaseUrl = trimTrailingSlashes(northboundBaseUrl);
-  }
-  return config;
 }

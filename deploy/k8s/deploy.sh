@@ -528,7 +528,6 @@ render_k8s_runtime_config_values() {
     echo "  config:"
     printf '    shareBaseUrl: %s\n' "$(yaml_quote "${SHARE_BASE_URL:-}")"
     printf '    nextPublicShareBaseUrl: %s\n' "$(yaml_quote "${NEXT_PUBLIC_SHARE_BASE_URL:-}")"
-    printf '    northboundExternalUrl: %s\n' "$(yaml_quote "${NORTHBOUND_EXTERNAL_URL:-}")"
     echo "nexent-config:"
     echo "  config:"
     printf '    fileUploadSizeLimit: %s\n' "$(yaml_quote "$(env_or_default FILE_UPLOAD_SIZE_LIMIT "10")")"

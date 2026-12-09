@@ -564,6 +564,8 @@ kubectl exec -i -n model-engine $(kubectl get pods -n model-engine -l app=oms --
 
 ### 北向接口配置 (NORTHBOUND_EXTERNAL_URL)
 
+Web 界面中的北向 API 和 A2A 示例沿用浏览器当前的协议、主机、端口和部署前缀。例如，从 `https://example.com/team/web/zh/` 进入时，北向 API 示例使用 `https://example.com/team/web/api/nb/v1/chat/run`。
+
 Gateway 提供北向接口，默认端口为 `5013`。Nexent 使用 `NORTHBOUND_EXTERNAL_URL` 生成 A2A 智能体地址和对外文件链接，默认值为 `http://localhost:5013/api`。第三方系统从其他主机调用时，请在 `deploy/env/.env` 中填写对方能访问的 Gateway 或反向代理地址，保留末尾的 `/api`。以下示例使用 HTTPS 域名。
 
 ```dotenv
