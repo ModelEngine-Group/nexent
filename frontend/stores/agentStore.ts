@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { safeStringify } from "@/lib/utils";
 import { queryClient } from "@/lib/queryClient";
 import {
+  searchAgentInfo,
   searchToolConfig,
   updateAgentInfo,
   updateToolConfig,
@@ -68,6 +69,24 @@ export interface AgentSaveTask {
 export interface PersistedResourceBindings {
   tools?: Tool[];
   skills?: Skill[];
+}
+
+export async function refreshDraftResourceBindings(agentId: number): Promise<boolean> {
+  const store = useAgentStore.getState();
+  if (store.agentId !== agentId) return false;
+  if (!(await store.waitForIdle())) return false;
+  if (useAgentStore.getState().agentId !== agentId) return false;
+  const result = await searchAgentInfo(agentId, undefined, 0);
+  if (!result.success || !result.data || Number(result.data.id) !== agentId) return false;
+  const applied = useAgentStore.getState().applyPersistedResourceBindings(agentId, {
+    tools: result.data.tools,
+    skills: result.data.skills,
+  });
+  if (applied) {
+    void queryClient.invalidateQueries({ queryKey: ["agentSkillInstances", agentId] });
+    void queryClient.invalidateQueries({ queryKey: ["toolInfo"] });
+  }
+  return applied;
 }
 
 interface AgentStoreState {

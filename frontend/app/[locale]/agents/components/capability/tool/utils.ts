@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import type { Tool, ToolParam } from "@/types/agentConfig";
 
 // Shared tool helpers used by Agent configuration and NL2Agent resource cards.
@@ -30,6 +32,21 @@ export function mergeToolParamValues(
     Object.prototype.hasOwnProperty.call(values, param.name)
       ? { ...param, value: values[param.name] }
       : { ...param }
+  );
+}
+
+export function diffSharedToolParams(
+  edited: ToolParam[],
+  initial: ToolParam[]
+): Record<string, unknown> {
+  const baseline = new Map(initial.map(({ name, value }) => [name, value]));
+  return Object.fromEntries(
+    edited
+      .filter(({ name, value }) =>
+        value !== undefined &&
+        JSON.stringify(value ?? null) !== JSON.stringify(baseline.get(name) ?? null)
+      )
+      .map(({ name, value }) => [name, value])
   );
 }
 

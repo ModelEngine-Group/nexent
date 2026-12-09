@@ -125,6 +125,7 @@ export default function SkillConfigModal({
     string[]
   >([]);
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   // Fetch knowledge bases based on skill tool type
   const { data: knowledgeBases = [], isLoading: kbLoading } =
@@ -420,6 +421,7 @@ export default function SkillConfigModal({
   };
 
   const handleSave = async () => {
+    if (saving) return;
     if (!currentAgentId) {
       message.error(t("agentConfig.skill.noAgentSelected"));
       return;
@@ -463,11 +465,14 @@ export default function SkillConfigModal({
       };
     });
 
+    setSaving(true);
     try {
       await onSave?.(paramsToSave);
     } catch (error) {
       message.error(error instanceof Error ? error.message : t("agentConfig.skills.saveFailed"));
       return;
+    } finally {
+      setSaving(false);
     }
     message.success(t("toolConfig.message.saveSuccess"));
     onCancel();
@@ -480,6 +485,7 @@ export default function SkillConfigModal({
       title={skill.name}
       onClose={onCancel}
       onConfirm={handleSave}
+      confirmLoading={saving}
       confirmText={t("common.save")}
       cancelText={t("common.cancel")}
       zIndex={zIndex}

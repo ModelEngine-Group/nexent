@@ -8,11 +8,11 @@ change:
   affected_features:
     existing: [F-072]
     added: []
-    modified: [F-072, F-045, WB-CONTROLS]
+    modified: [F-072, F-045, WB-CONTROLS, AGENT-EDITOR-WORKFLOWS]
     retired: []
   affected_cases:
     existing: [WB-SKILL-SUMMARY-D2-001, AOS-TRANSPORT-D3-001, AGENT-CORE-GLOBAL-D3-001]
-    added: [SKILL-OFFICIAL-INSTALL-D2-001, SKILL-TOOL-CONFIG-D2-001, SKILL-OFFICIAL-TAVILY-D3-001, SKILL-DRAFT-MIGRATION-D5-001, WB-SKILL-CREDENTIALS-D3-001]
+    added: [SKILL-OFFICIAL-INSTALL-D2-001, SKILL-TOOL-CONFIG-D2-001, SKILL-OFFICIAL-TAVILY-D3-001, SKILL-DRAFT-MIGRATION-D5-001, WB-SKILL-CREDENTIALS-D3-001, SKILL-TOOL-CONFIG-D4-001]
     modified: [NL2A-COVERAGE-D3-001, WB-SKILL-PRECEDENCE-D1-001]
     retired: []
   traditional_ut:
@@ -33,6 +33,7 @@ change:
     - Read-only Agent viewers cannot publish through the Management route.
     - Historical official provenance requires a reviewed record, a full archive match and the uniquely declared tenant Tool; custom and modified copies stay unverified.
     - Workbench mount credentials are sealed to their execution scope and masked in public configuration projections.
+    - The shared Tool editor computes its patch against the values loaded into its own dialog and waits for the save response.
     test_selectors:
     - test/backend/services/test_official_skill_installation.py
     - test/backend/app/test_agentos_workbench_tools.py
@@ -44,6 +45,7 @@ change:
     - test/backend/services/test_official_skill_provenance.py
     - test/backend/services/test_workbench_mount_credentials.py
     - test/backend/services/test_workbench_debug_runtime_grant.py::test_debug_grant_seals_credentials_until_membership_is_confirmed
+    - frontend/tests/workbench/SharedToolConfigPatch.test.ts
     - test/backend/app/test_agent_app.py::test_read_only_editor_cannot_publish
     - test/backend/app/test_agent_app.py::test_publish_version_api_reports_missing_shared_tool
     - test/backend/services/test_official_skill_recommendation.py

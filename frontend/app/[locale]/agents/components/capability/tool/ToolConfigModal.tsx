@@ -25,7 +25,7 @@ function safeSetFieldValue(form: FormInstance, field: string, value: unknown) {
   });
 }
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useAgentStore } from "@/stores/agentStore";
+import { refreshDraftResourceBindings, useAgentStore } from "@/stores/agentStore";
 import { CloseOutlined } from "@ant-design/icons";
 import { SlidersHorizontal, Wrench } from "lucide-react";
 
@@ -66,6 +66,7 @@ import {
   parseKbIds,
 } from "@/lib/utils";
 import { ModelOption, ModelType } from "@/types/modelConfig";
+import { diffSharedToolParams } from "./utils";
 
 export interface ToolConfigModalProps {
   isOpen: boolean;
@@ -1496,7 +1497,7 @@ export default function ToolConfigModal({
   };
 
   const handleSave = async () => {
-    if (aidpInvalid) return;
+    if (aidpInvalid || isLoading) return;
     // Mark that user has attempted to submit the form
     setHasSubmitted(true);
 
@@ -1554,13 +1555,30 @@ export default function ToolConfigModal({
           }
         });
       }
-      const paramsObj = syncedParams.reduce(
-        (acc, param) => {
-          acc[param.name] = param.value;
-          return acc;
-        },
-        {} as Record<string, any>
-      );
+      if (!localOnly && currentAgentId && toolToSave.config_source === "tool") {
+        const fields = diffSharedToolParams(
+          syncedParams,
+          withExtraToolParams(initialParams, toolToSave.name)
+        );
+        if (Object.keys(fields).length > 0) {
+          setIsLoading(true);
+          try {
+            const result = await updateToolConfig(Number(toolToSave.id), currentAgentId, fields, true);
+            if (!result.success) {
+              message.error(result.message);
+              return;
+            }
+            if (!(await refreshDraftResourceBindings(currentAgentId))) {
+              message.warning(t("nl2agent.resourceBinding.syncFailed"));
+            }
+          } finally {
+            setIsLoading(false);
+          }
+        }
+        message.success(t("toolConfig.message.saveSuccess"));
+        handleClose();
+        return;
+      }
 
       // Update local state: Add tool to selected tools with updated params and display_names
       // Include display_names for knowledge base tools to pass to prompt generation

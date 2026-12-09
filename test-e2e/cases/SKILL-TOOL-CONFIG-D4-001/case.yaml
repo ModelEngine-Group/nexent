@@ -1,0 +1,53 @@
+schema_version: '1.0'
+stage: D4
+module: AGENT-EDITOR
+case:
+  case_id: SKILL-TOOL-CONFIG-D4-001
+  feature_id: AGENT-EDITOR-WORKFLOWS
+  requirement_ids: [OFFICIAL-SKILL-TOOL-BINDING-20261208]
+  business_rule_ids: [AGENT-EDITOR-RULE-010]
+  title: Shared official Skill and Tool configuration in the Agent editor
+  type: E2E
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify alternate edits, live readback and retry in the two configuration dialogs.
+  preconditions:
+  - Local Agent editor is reachable with an owned browser fixture for an already bound official Tavily Skill and its Tool.
+  test_data:
+    profile: mock
+    locale: zh
+  steps:
+    - order: 1
+      action: Open the Skill configuration and save zero as its result limit.
+      expected: The Skill request contains only the edited field and the Tool dialog reads the saved zero.
+    - order: 2
+      action: Change the result limit from another client while the Tool dialog is open and turn off its boolean setting.
+      expected: The Tool request sends only the boolean. The Skill dialog shows the latest limit and unchecked toggle.
+    - order: 3
+      action: Edit the Skill again, then reject and retry a Tool update before reloading the editor.
+      expected: The rejected Tool edit retains input without mutating the shared configuration. Retry succeeds and both dialogs show the committed fields on reopen.
+    - order: 4
+      action: Reload as a read-only Agent viewer.
+      expected: Both configuration controls and publication are disabled.
+  expected_results:
+    - Numeric zero, boolean false and later saved values round-trip between the dialogs.
+    - A failed save preserves the user's input and supports retry. A concurrent edit to a different field stays intact.
+    - The read-only editor prevents an attempt to configure either resource or publish.
+  forbidden_side_effects:
+    - No synthetic credential reaches a browser field, editable request or unrelated Agent write. No external provider or real tenant data is used.
+  actor: Agent draft editor, then a read-only viewer
+  journey: [Save through Skill, Save through Tool, Retry and restore, Open read-only editor]
+  final_business_result: [The Agent has one shared configuration visible from both controls and only editors can change it.]
+  failure_evidence: [Fixed Playwright assertions, request field names and the controlled draft record.]
+  acceptance:
+    - id: AC-ALTERNATE-EDITORS
+      description: Both dialogs send only touched fields, read current persisted values and support recovery after rejected saves.
+      steps: [1, 2, 3]
+      expected_results: [1, 2]
+      forbidden_side_effects: [1]
+    - id: AC-READ-ONLY
+      description: Read-only viewers cannot activate the configuration or publication controls.
+      steps: [4]
+      expected_results: [3]
+      forbidden_side_effects: [1]

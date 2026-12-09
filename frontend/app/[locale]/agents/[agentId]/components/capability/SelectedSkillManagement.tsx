@@ -18,7 +18,7 @@ import {
 
 import { useSkillList } from "@/hooks/agent/useSkillList";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
-import { useAgentStore } from "@/stores/agentStore";
+import { refreshDraftResourceBindings, useAgentStore } from "@/stores/agentStore";
 import { fetchSkillInstanceConfig, saveSkillInstance } from "@/services/agentConfigService";
 import type { Skill, SkillParam } from "@/types/agentConfig";
 import SkillDetailModal from "../../../components/capability/SkillDetailModal";
@@ -189,9 +189,12 @@ export default function SelectedSkillManagement({
       if (param.changed !== false) configValues[param.name] = param.value;
     });
     if (skill.config_source === "tool" && currentAgentId) {
+      if (!Object.keys(configValues).length) return;
       const result = await saveSkillInstance(skill.skill_id, currentAgentId, true, 0, configValues);
       if (!result.success) throw new Error(result.message);
-      setConfigSkill(null);
+      if (!(await refreshDraftResourceBindings(currentAgentId))) {
+        message.warning(t("nl2agent.resourceBinding.syncFailed"));
+      }
       return;
     }
     updateSkills(
