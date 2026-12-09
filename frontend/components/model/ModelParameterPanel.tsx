@@ -12,7 +12,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Card, Button } from "antd";
+import { Button } from "antd";
 
 /** Shared by onboarding, batch configuration, and saved outlet editing. */
 export function ModelParameterPanel({
@@ -40,21 +40,23 @@ export function ModelParameterPanel({
   return (
     <section
       aria-label={t("modelProfile.modelParameters")}
-      className="min-w-0 space-y-3 bg-muted/30 p-6 lg:border-l"
+      className="min-w-0 space-y-5 border-t p-6 lg:border-l lg:border-t-0"
     >
       <h3 className="text-sm font-semibold">
         {t("modelProfile.modelParameters")}
       </h3>
       {!hasModel ? (
-        <div className="flex min-h-72 flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-background/50 p-6 text-center text-xs text-muted-foreground">
-          <SlidersHorizontal className="mb-2 size-5" />
-          <p className="font-medium text-foreground">
-            {t("modelProfile.layout.emptyTitle")}
-          </p>
-          <p>{t("modelProfile.layout.emptyDescription")}</p>
+        <div className="flex items-start gap-2 text-xs text-muted-foreground">
+          <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />
+          <div className="space-y-1">
+            <p className="font-medium text-foreground">
+              {t("modelProfile.layout.emptyTitle")}
+            </p>
+            <p>{t("modelProfile.layout.emptyDescription")}</p>
+          </div>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed bg-background px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="min-w-0 break-words text-muted-foreground">
             {t("modelProfile.layout.source")}{" "}
             <span className="font-medium text-foreground">
@@ -84,21 +86,13 @@ export function ModelParameterPanel({
       )
         .filter(([, , content]) => content != null && content !== false)
         .map(([key, Icon, content]) => (
-          <Card
-            key={key}
-            variant="outlined"
-            role="region"
-            aria-label={t(`modelProfile.${key}`)}
-            className="!mb-3 !bg-background shadow-sm [&_.ant-card-body]:!p-4"
-          >
-            <h4 className="mb-3 flex items-center gap-2 text-sm font-medium">
-              <span className="text-primary">
-                <Icon size={16} />
-              </span>
+          <section key={key} aria-label={t(`modelProfile.${key}`)}>
+            <h4 className="mb-2 flex items-center gap-2 text-sm font-medium">
+              <Icon size={16} className="shrink-0 text-primary" aria-hidden="true" />
               {t(`modelProfile.${key}`)}
             </h4>
             {content}
-          </Card>
+          </section>
         ))}
     </section>
   );
